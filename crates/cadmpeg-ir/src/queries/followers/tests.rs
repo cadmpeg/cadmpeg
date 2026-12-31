@@ -161,6 +161,17 @@ fn a_follower_keeps_the_coordinates_at_which_its_components_stand() {
     assert_eq!(rows.len(), 2);
 }
 
+#[test]
+fn a_coupling_that_a_parameter_suppresses_gives_no_follower() {
+    let mut ir = document(
+        &[("a", HINGE), ("b", HINGE)],
+        &[("gear", gear(-2.0), ["a", "b"])],
+    );
+    assert_eq!(found(&ir).len(), 1);
+    crate::test_support::suppress_by_parameter(&mut ir, &feature_id("gear"));
+    assert!(found(&ir).is_empty());
+}
+
 /// The first side of the joint is on a component at scale 2, whose frame the
 /// joint locks 60 mm along y from its own.
 #[test]

@@ -13,6 +13,7 @@ use std::f64::consts::PI;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::Fraction;
 use roxmltree::Node;
 
 use crate::planar::{
@@ -313,14 +314,22 @@ fn resolve_property_brush(
                 return None;
             };
             if let Some(opacity_str) = inner.attribute("Opacity") {
-                if let Ok(opacity) = opacity_str.trim().parse::<f64>() {
-                    if opacity.is_finite() {
-                        let clamped = opacity.clamp(0.0, 1.0);
-                        let scaled = (f64::from(rgba.a) * clamped).round();
-                        if let Some(byte) = rounded_u8(scaled) {
+                match opacity_str
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .and_then(Fraction::new)
+                {
+                    Some(opacity) => {
+                        if let Some(byte) =
+                            rounded_u8((f64::from(rgba.a) * opacity.get()).round())
+                        {
                             rgba.a = byte;
                         }
                     }
+                    None => out.note_unsupported(format!(
+                        "XPS `<SolidColorBrush>` opacity `{opacity_str}` is not a number from 0 to 1"
+                    )),
                 }
             }
             return Some(rgba);

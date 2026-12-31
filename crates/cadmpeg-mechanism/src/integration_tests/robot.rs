@@ -268,6 +268,28 @@ fn the_axes_of_a_joint_move_a_link_as_its_frames_do() {
 }
 
 #[test]
+fn a_joint_that_a_parameter_suppresses_holds_no_link() {
+    let mut ir = pair();
+    ground(&mut ir, "", "a");
+    let sides = [
+        ("a", translation(30.0, 0.0, 0.0)),
+        ("b", Transform::identity()),
+    ];
+    let limits = vec![angles(FrameAxis::Z, [-0.5, 1.5])];
+    let motion = JointMotion::Revolute { axis: FrameAxis::Z };
+    joint(&mut ir, "held", sides, motion, limits, Vec::new());
+    let holds = |ir: &CadIr| {
+        let (found, _) = robot(ir);
+        let by_joint =
+            |link: &&Link| matches!(&link.held, Held::By(hold) if hold.joint.freedoms.len() == 1);
+        found.links.iter().filter(by_joint).count()
+    };
+    assert_eq!(holds(&ir), 1);
+    cadmpeg_ir::test_support::suppress_by_parameter(&mut ir, &feature_id("held"));
+    assert_eq!(holds(&ir), 0);
+}
+
+#[test]
 fn limits_and_drives_are_in_metres_radians_and_newtons() {
     let real = |value| FiniteReal::new(value);
     let least = |value| NonNegativeReal::new(value);

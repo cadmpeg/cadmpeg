@@ -343,6 +343,35 @@ impl CadIr {
         })
     }
 
+    /// Whether `feature` is suppressed in `configuration`, by the levels of
+    /// the configuration, a literal, or a parameter; `None` where the
+    /// document states no suppression or no value of the parameter. A feature
+    /// whose operation changes no state is stateless without being suppressed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error as [`Self::is_stateless`] does.
+    pub fn suppression(
+        &self,
+        feature: &FeatureId,
+        configuration: Option<&ConfigurationId>,
+    ) -> Result<Option<bool>, EditError> {
+        let record = self.design_feature(feature)?;
+        let chain = match configuration {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        let levels = chain.iter().map(|level| &level.overrides);
+        record.suppressed_under(Overrides::feature_states(levels, &record.id), |parameter| {
+            self.design_parameter(parameter)?;
+            Ok(crate::design::expr_eval::boolean_parameter_value(
+                &chain,
+                parameter,
+                &&self.design,
+            ))
+        })
+    }
+
     /// The last of `features` that is not stateless in the configuration
     /// (§5.4), after which the state of all of them is evaluated, or `None`
     /// where each is stateless.

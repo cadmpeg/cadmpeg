@@ -14,7 +14,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion};
@@ -329,7 +328,7 @@ impl Relations {
             }
         }
         for feature in &ir.design.features {
-            if feature.unstated.is_some() || feature.suppressed == Some(Dimension::Literal(true)) {
+            if !sides.applies(feature) {
                 continue;
             }
             let owner = sides.owner(feature);

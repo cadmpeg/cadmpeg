@@ -434,13 +434,12 @@ pub(crate) fn format_guid_uuid(bytes: [u8; 16]) -> String {
 
 /// Converts a stored `SketchUp` transparency value (`0.0` opaque, `1.0` clear)
 /// into linear opacity (`0.0` clear, `1.0` opaque). When `use_alpha` is `false`
-/// or `stored_transparency` is absent or non-finite, returns `1.0`.
+/// or `stored_transparency` is absent, returns `1.0`. A stored value outside
+/// the unit range gives an opacity outside it, which the reader of the material
+/// reports.
 pub(crate) fn opacity_from_transparency(use_alpha: bool, stored_transparency: Option<f64>) -> f64 {
-    if !use_alpha {
-        return 1.0;
-    }
     match stored_transparency {
-        Some(t) if t.is_finite() => (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0),
+        Some(transparency) if use_alpha => 1.0 - transparency,
         _ => 1.0,
     }
 }

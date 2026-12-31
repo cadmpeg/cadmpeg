@@ -605,8 +605,6 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
     })))
 }
 
-const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
-
 pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let mut defaulted = false;
     let source_standard = source.hole_standard();
@@ -741,7 +739,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
                     source.quantity("tipAngle", Some)?
                 }
             };
-            let bottom = if HoleBottom::is_flat_tip_angle(tip, DRILL_TIP_ANGLE_TOLERANCE) {
+            let bottom = if HoleBottom::is_flat_tip_angle(tip) {
                 if preset.is_none() && owned("TipAngle").is_some() {
                     source.usage.remark(
                         "tipAngle",

@@ -1980,3 +1980,19 @@ fn dim_annot_non_uniform_circle_stays_unclaimed() {
 mod perimeter_curves;
 mod styles_and_strokes;
 mod views;
+
+#[test]
+fn a_dimension_option_stated_twice_with_another_value_is_charged() {
+    let mut s = Stream::new();
+    s.header(2).open("dim_annot").open("dim1").raw(b"U");
+    let opt = b"entitytype=0:,annotdimcategory=2:,mbvname=A,mbvname=B";
+    s.raw(&u16::try_from(opt.len()).unwrap().to_le_bytes());
+    s.raw(opt);
+    s.close().close().trailer_and_end();
+
+    let (_, losses) = run_annotations(s, true);
+    assert!(losses.iter().any(|loss| {
+        loss.code == EdrawingsLossCode::PropertyNotTransferred.kind()
+            && loss.message.contains("repeat a key")
+    }));
+}

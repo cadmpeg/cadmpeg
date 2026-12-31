@@ -34,8 +34,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint2, Fraction};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
     MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
@@ -220,6 +220,7 @@ struct Tallies {
     ranges: usize,
     display_colors: BTreeSet<String>,
     materials: BTreeSet<String>,
+    unread_opacities: BTreeSet<String>,
     binding_drops: BTreeSet<String>,
     texture_mappings: BTreeSet<String>,
     texture_values: BTreeSet<String>,
@@ -1435,6 +1436,11 @@ impl Builder<'_, '_, '_, '_> {
             self.tallies.materials.insert(surface.material.clone());
         }
         if self.appearances.insert(surface.material.clone()) {
+            if Fraction::new(base_color(surface).1).is_none() {
+                self.tallies
+                    .unread_opacities
+                    .insert(surface.material.clone());
+            }
             let mut record = surface_appearance(surface);
             record.textures = self.textures(surface)?;
             record.library_id = self.module(surface);
@@ -2001,7 +2007,8 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
     let base_color = (!surface.base_color_unsupported)
         .then(|| {
             let rgb = [r, g, b].map(channel).map(crate::color::encode);
-            Color::new(rgb[0], rgb[1], rgb[2], channel(opacity))
+            let opacity = Fraction::new(opacity).map_or(1.0, |_| channel(opacity));
+            Color::new(rgb[0], rgb[1], rgb[2], opacity)
         })
         .flatten();
     let mut properties = BTreeMap::new();
@@ -2108,6 +2115,14 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
             losses.push(code.note(message));
         }
     };
+    push(
+        UsdLossCode::AttributeValueMalformed,
+        !tallies.unread_opacities.is_empty(),
+        format!(
+            "{} material(s) state an opacity outside 0 to 1; read as opaque",
+            tallies.unread_opacities.len()
+        ),
+    );
     push(
         UsdLossCode::AttributeValueMalformed,
         metrics.malformed_units,

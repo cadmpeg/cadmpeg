@@ -875,7 +875,8 @@ impl LowerState<'_> {
             };
 
             let text_id = self.mint_entity_id()?;
-            let anchor_id = self.mint_entity_id()?;
+            let anchor_id = SketchEntity::text_anchor_id(&text_id)
+                .ok_or_else(|| CodecError::malformed("invalid SVG sketch text anchor id"))?;
             let font = text.font.clone().and_then(NonBlankString::new);
             let height = text
                 .height_mm

@@ -114,7 +114,7 @@ pub(crate) fn solve(ir: &CadIr, assembly: &mut Assembly) -> Solved {
     let mut fixed = Vec::new();
     let mut moving = Vec::new();
     for feature in &ir.design.features {
-        if let Some((joint, motion)) = applied_motion(feature) {
+        if let Some((joint, motion)) = applied_motion(&sides, feature) {
             let joined = match motion {
                 JointMotion::Rigid => &mut fixed,
                 _ => &mut moving,

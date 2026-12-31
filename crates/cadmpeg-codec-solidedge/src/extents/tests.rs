@@ -1068,9 +1068,19 @@ fn a_protrusion_after_an_unreadable_feature_still_joins() {
         });
         let protrusion = entry(object, Kind::Function(Some(EXTRUDE.to_owned())));
         let listed: Vec<Listed> = before.into_iter().chain([protrusion]).collect();
-        super::create_first_body(&listed, &mut ir);
+        let mut marks = Vec::new();
+        super::create_first_body(&listed, &mut ir, &mut marks);
         let operation = &mut ir.design.features[0].definition.operation;
-        operation.solid_output_mut().unwrap().boolean.take()
+        let boolean = operation.solid_output_mut().unwrap().boolean.take();
+        // A new body that only the order of the features says is inferred.
+        assert_eq!(
+            marks.iter().any(|(_, field, exactness)| {
+                *field == "definition.operation.value.output.boolean"
+                    && *exactness == cadmpeg_ir::Exactness::Inferred
+            }),
+            boolean == Some(Boolean::NewBody)
+        );
+        boolean
     };
     assert_eq!(boolean_after(None), Some(Boolean::NewBody));
     assert!(matches!(

@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_ir::scalar::Fraction;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
@@ -80,6 +81,8 @@ pub(crate) struct SmartPaint {
     pub(crate) diffuse_intensity: Option<FiniteReal>,
     pub(crate) specular_intensity: Option<FiniteReal>,
     pub(crate) ior: Option<FiniteReal>,
+    /// Whether the stored transparency is outside 0 to 1.
+    pub(crate) transparency_unread: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +150,7 @@ pub(crate) fn project(
         {
             return Ok(Err(container::unheld(&limit, "the appearances")));
         }
+        note_unread_transparency(&unique, &mut losses);
         bind(unique, &part_appearance_index, result_bodies, ir);
         admit_facets(ctx, facets, result_bodies, ir, &mut losses);
         Ok(Ok(()))
@@ -822,6 +826,7 @@ pub(crate) fn project_legacy(
                         .map(|(bodies, _)| bodies.clone())
                         .collect();
                     let indices: Vec<usize> = binding_pairs.iter().map(|(_, idx)| *idx).collect();
+                    note_unread_transparency(&unique, losses);
                     bind(unique, &indices, &bodies_per_part, ir);
                 }
             }
@@ -829,6 +834,18 @@ pub(crate) fn project_legacy(
     }
     if facets.len() == result_bodies.len() {
         admit_facets(ctx, facets, result_bodies, ir, losses);
+    }
+}
+
+fn note_unread_transparency(paints: &[SmartPaint], losses: &mut Vec<LossNote>) {
+    let unread = paints
+        .iter()
+        .filter(|paint| paint.transparency_unread)
+        .count();
+    if unread > 0 {
+        losses.push(IronCadLossCode::PropertyUnread.note(format!(
+            "{unread} SmartPaint material(s) state a transparency outside 0 to 1; read as opaque"
+        )));
     }
 }
 
@@ -843,7 +860,8 @@ fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
     let g = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(8)?)?;
     let b = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(16)?)?;
     let transparency = View::f64_le_at(payload, field(TRANSPARENCY_OFFSET)?)?;
-    let color = Color::new(r, g, b, transparency)?.invert_alpha();
+    let stated = Fraction::new(transparency);
+    let color = Color::new(r, g, b, stated.map_or(1.0, |t| t.complement().get()))?;
     let shininess = View::f64_le_at(payload, field(SHININESS_OFFSET)?).and_then(FiniteReal::new);
     let diffuse_intensity =
         View::f64_le_at(payload, field(DIFFUSE_INTENSITY_OFFSET)?).and_then(FiniteReal::new);
@@ -856,6 +874,7 @@ fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
         diffuse_intensity,
         specular_intensity,
         ior,
+        transparency_unread: stated.is_none(),
     })
 }
 

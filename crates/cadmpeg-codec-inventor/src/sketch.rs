@@ -2340,6 +2340,13 @@ pub(crate) fn project(
             |token, reference| {
                 let native = parameter_native_id(token, reference)?;
                 let id = parameter_index.get(&native)?;
+                // The one parameter that a pattern binds is its pitch.
+                let held = parameter_kinds.get(id).copied().map(ValueKind::Quantity);
+                if dimension_binding(held.as_ref(), Quantity::LENGTH, false)
+                    != DimensionBinding::Parameter
+                {
+                    return None;
+                }
                 Some((id.clone(), *parameter_numbers.get(id)?))
             },
         )

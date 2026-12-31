@@ -14,6 +14,7 @@ use cadmpeg_ir::physics::material_data::{
 };
 use cadmpeg_ir::physics::{PhysicalMaterial, KG_PER_M3_TO_KG_PER_MM3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
@@ -154,23 +155,29 @@ pub(crate) fn emit_looks_ir(
             }
         }
 
+        let opacity = mat.transparency.and_then(|transparency| {
+            let opacity = Fraction::new(transparency).map(Fraction::complement);
+            if opacity.is_none() {
+                losses.push(RvtLossCode::MaterialUnreadable.note(format!(
+                    "material `{}` states a transparency {transparency} outside 0 to 1; read as opaque",
+                    mat.name
+                )));
+            }
+            opacity
+        });
         // Fall back to graphic shading color when no appearance color exists.
         if app.base_color.is_none() {
             if let Some([r, g, b]) = mat.color_rgb {
-                let alpha = mat
-                    .transparency
-                    .map_or(1.0, |t| (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0));
                 let base = Color::from_rgba8(r, g, b, 255);
+                let alpha = opacity.map_or(1.0, Fraction::get);
                 app.base_color = Some(base.with_alpha(alpha).unwrap_or(base));
             }
         }
         if let Some(t) = mat.transparency.filter(|v| v.is_finite()) {
             push_prop(&mut app, "rvt.transparency", t);
-            push_prop(
-                &mut app,
-                "opacity",
-                (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0),
-            );
+        }
+        if let Some(opacity) = opacity {
+            push_prop(&mut app, "opacity", opacity.get());
         }
         if let Some(sh) = mat.shininess.filter(|v| v.is_finite()) {
             push_prop(&mut app, "rvt.shininess", sh);

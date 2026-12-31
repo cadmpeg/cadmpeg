@@ -149,6 +149,8 @@ pub(crate) struct Transfer {
     pub(crate) parameters: FileParameters,
     pub(crate) features: Vec<ReadFeature>,
     pub(crate) native_losses: Vec<NativeLoss>,
+    /// The features that only their place in a body says start it.
+    pub(crate) first_in_body: BTreeSet<FeatureId>,
 }
 
 pub(crate) struct NativeLoss {
@@ -511,7 +513,13 @@ pub(crate) fn transfer(
                 note,
             }),
     );
+    let first_in_body = features
+        .iter()
+        .filter(|feature| starts_body.get(feature.object.as_str()) == Some(&true))
+        .map(|feature| feature.id.clone())
+        .collect();
     Ok(Transfer {
+        first_in_body,
         in_cycle,
         losses,
         sketches: stored_sketches,

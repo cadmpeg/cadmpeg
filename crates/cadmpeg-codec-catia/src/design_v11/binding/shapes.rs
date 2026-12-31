@@ -454,17 +454,14 @@ const fn whole(relation: Relation) -> InputRole {
     }
 }
 
-/// The split tool that `tools` name: a sole plane record, else geometry.
+/// The split tool that `tools` name.
 pub(super) fn split_tool(tools: &[Target], reach: Reach<'_>) -> Result<SplitTool, CodecError> {
+    // A sole plane record can name a datum, which geometry cannot hold.
     let field = match tools {
-        [plane] if plane.is_plane() => return Ok(SplitTool::plane(reach.one(plane, Field::Any)?)),
-        [_] => Field::Geometry,
+        [tool] if !tool.is_plane() => Field::Geometry,
         _ => Field::Any,
     };
-    Ok(SplitTool::Geometry {
-        tools: reach.records(tools, field)?,
-        extend: None,
-    })
+    Ok(SplitTool::of(reach.records(tools, field)?, None))
 }
 
 pub(super) fn on<K: ConstructionKind>(

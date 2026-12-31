@@ -63,9 +63,6 @@ use super::names;
 use super::sketch::{self, Frame, V3};
 use super::{pattern_keys, RunFields, SketchUse, COUNT_EXTENT, RUN_FIELDS};
 
-/// How near a half turn a stored tip angle is to state a flat hole bottom.
-const FLAT_TIP_TOLERANCE_RAD: f64 = 1.0e-9;
-
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
 
 pub(super) struct Inputs<'i> {
@@ -299,9 +296,7 @@ impl Inputs<'_> {
                 if self
                     .scope
                     .eval_json(angle, Kind::Angle)
-                    .is_some_and(|angle| {
-                        HoleBottom::is_flat_tip_angle(angle, FLAT_TIP_TOLERANCE_RAD)
-                    }) =>
+                    .is_some_and(|angle| HoleBottom::is_flat_tip_angle(angle)) =>
             {
                 Some(HoleBottom::Flat)
             }
@@ -525,28 +520,19 @@ impl Inputs<'_> {
             "face_names": record.get("face_names"),
         }))?;
         let mut native_options = NativeOptions::new();
-        let standard = match record.get("designation").and_then(Value::as_str) {
-            Some(designation)
-                if designation
-                    .strip_prefix('M')
-                    .is_some_and(|size| size.starts_with(|digit: char| digit.is_ascii_digit())) =>
-            {
-                Some(StandardSize::sized(
-                    make::text("metric")?,
-                    make::text(designation),
-                ))
-            }
-            Some(designation) => {
-                if let (Some(name), Some(value)) = (
-                    make::codec_name("designation"),
-                    make::option(&Value::String(designation.to_owned())),
-                ) {
-                    native_options.insert(name, value);
-                }
-                None
-            }
-            None => None,
-        };
+        let designation = record.get("designation").and_then(Value::as_str);
+        let metric = designation
+            .and_then(|designation| designation.strip_prefix('M'))
+            .is_some_and(|size| size.starts_with(|digit: char| digit.is_ascii_digit()));
+        let (standard, [_, unplaced, _]) = StandardSize::of_parts(
+            metric.then(|| make::text("metric")).flatten(),
+            None,
+            designation.and_then(make::text),
+            None,
+        );
+        if let (Some(name), Some(size)) = (make::codec_name("designation"), unplaced) {
+            native_options.insert(name, NativeOption::Text(Dimension::Literal(size)));
+        }
         Some(FeatureOperation::Thread(Box::new(Thread {
             native_options,
             ..Thread::new(

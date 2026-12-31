@@ -104,5 +104,19 @@ fn a_designation_without_a_standard_name_stays_stated() {
         0,
         ["", "Socket Head", "M4"],
     ));
-    assert_ne!(value.designation, Field::Unstated);
+    assert_eq!(value.designation, Field::Unstated);
+    assert_ne!(value.unplaced, Field::Unstated);
+}
+
+#[test]
+fn a_designation_with_a_standard_wins_over_one_without() {
+    let record = |designation| data(["Hole Dia.", "Hole Depth"], [220, 0], 0, designation);
+    let named = read(&record(["ISO", "Socket Head", "M4"]));
+    let nameless = read(&record(["", "Socket Head", "M4"]));
+    for merged in [
+        named.clone().merge(nameless.clone()),
+        nameless.merge(named.clone()),
+    ] {
+        assert_eq!(merged.designation, named.designation);
+    }
 }

@@ -1291,6 +1291,12 @@ fn thread(
 
 fn symbolic_thread(value: &SymbolicThread) -> Stated {
     let mut options = NativeOptions::new();
+    if let Some(size) = &value.size {
+        options.insert(
+            cadmpeg_ir::codec_name!("nx:thread_size"),
+            NativeOption::Text(Dimension::Literal(size.clone())),
+        );
+    }
     if let Some(mode) = &value.mode {
         options.insert(
             cadmpeg_ir::codec_name!("nx:mode"),

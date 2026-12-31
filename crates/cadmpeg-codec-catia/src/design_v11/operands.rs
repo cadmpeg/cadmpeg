@@ -90,9 +90,6 @@ impl Domain {
 
 const SKETCH_CURVE: &str = "FeatureWIREREDGE";
 
-/// How near a half turn a stored tip angle is to state a flat hole bottom.
-const FLAT_TIP_TOLERANCE_RAD: f64 = 1.0e-9;
-
 const CONSTANT_RIBBON: &str = "CstEdgeRibbon";
 const VARIABLE_RIBBON: &str = "VarEdgeRibbon";
 
@@ -1526,10 +1523,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     let angle = self.value(limit, "BottomAngle", Domain::InteriorAngle.kind())?;
                     Some(match angle {
                         Some(angle)
-                            if HoleBottom::is_flat_tip_angle(
-                                degrees_to_radians(angle.stored),
-                                FLAT_TIP_TOLERANCE_RAD,
-                            ) =>
+                            if HoleBottom::is_flat_tip_angle(degrees_to_radians(angle.stored)) =>
                         {
                             HoleBottom::Flat
                         }
@@ -1557,7 +1551,6 @@ impl<'r, 'a> Reader<'r, 'a> {
                 record,
                 ["DiameterThread", "InternalDiameter", "Pas", "ThreadDepth"],
                 standard,
-                "StandardTable",
                 &mut options,
             )?;
             if spec.hand.is_some() {
@@ -1590,7 +1583,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             record,
             ["Diameter", "InternalDiameter", "Pitch", "Depth"],
             standard,
-            "StandardType",
             &mut options,
         )?;
         let start = self.only(record, "FaceLimit")?;
@@ -1611,7 +1603,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         record: &NamedRecord<'a>,
         [major, minor, pitch, depth]: [&str; 4],
         standard: Option<NonBlankString>,
-        standard_key: &str,
         options: &mut Vec<(String, OptionValue)>,
     ) -> Result<ThreadSpec, CodecError> {
         let length = |name| -> Result<Option<Value>, CodecError> {
@@ -1628,15 +1619,9 @@ impl<'r, 'a> Reader<'r, 'a> {
         });
         let pitch = length(pitch)?;
         let depth = length(depth)?;
-        let standard = match (standard, self.text(record, "ThreadDescription")) {
-            (Some(standard), Some(size)) => Some(StandardSize::sized(standard, Some(size))),
-            (standard, size) => {
-                for (name, text) in [(standard_key, standard), ("ThreadDescription", size)] {
-                    options.extend(text.map(|text| (name.to_owned(), OptionValue::Text(text))));
-                }
-                None
-            }
-        };
+        let (standard, [_, size, _]) =
+            StandardSize::of_parts(standard, None, self.text(record, "ThreadDescription"), None);
+        options.extend(size.map(|size| ("ThreadDescription".to_owned(), OptionValue::Text(size))));
         let sense = record.properties().integer("SensThread");
         if let Some(sense) = sense.filter(|sense| *sense != 0) {
             options.push(("SensThread".to_owned(), OptionValue::Integers(vec![sense])));

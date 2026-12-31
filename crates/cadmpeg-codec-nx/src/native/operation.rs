@@ -326,6 +326,8 @@ pub(crate) struct SymbolicThread {
     pub(crate) diameter: Option<PositiveLength>,
     pub(crate) pitch: Option<PositiveLength>,
     pub(crate) standard: Option<StandardSize>,
+    /// The designation where no thread profile names its standard.
+    pub(crate) size: Option<NonBlankString>,
     pub(crate) mode: Option<NonBlankString>,
 }
 

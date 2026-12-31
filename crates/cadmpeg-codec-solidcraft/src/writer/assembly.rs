@@ -11,6 +11,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::nested_override::NestedOverride;
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint, JointConnector};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
@@ -469,7 +470,7 @@ enum Freedom {
 }
 
 fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom, Value)> {
-    fn range<Q: Copy>(
+    fn range<Q: Copy + PartialOrd>(
         limits: Option<&Bounds<Q>>,
         number: fn(Q) -> f64,
         zero: f64,
@@ -482,6 +483,9 @@ fn limit_record(limit: &AxisLimits, offset: f64, angle: f64) -> Option<(Freedom,
         else {
             return None;
         };
+        if bounds_reversed(minimum, maximum) {
+            return None;
+        }
         Some(json!([number(*minimum) - zero, number(*maximum) - zero]))
     }
     match limit {

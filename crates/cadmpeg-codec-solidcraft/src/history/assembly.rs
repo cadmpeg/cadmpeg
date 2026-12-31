@@ -32,6 +32,7 @@ use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::nested_override::NestedOverride;
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
@@ -326,7 +327,7 @@ fn bounds<Q: Copy + PartialOrd>(
         return None;
     };
     let (first, second) = (first.as_f64()?, second.as_f64()?);
-    let inverted = first > second;
+    let inverted = bounds_reversed(&first, &second);
     let minimum = value(zero + first.min(second))?;
     let maximum = value(zero + first.max(second))?;
     Some((

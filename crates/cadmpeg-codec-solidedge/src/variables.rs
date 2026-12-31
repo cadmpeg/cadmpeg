@@ -21,7 +21,8 @@ use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+    dimension_binding, DesignParameter, DimensionBinding, ParameterDefinition, ParameterOwner,
+    ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
@@ -136,7 +137,7 @@ impl BoundParam {
     }
 
     fn holds(&self, stored: f64, quantity: Quantity) -> bool {
-        self.kind == Some(ValueKind::Quantity(quantity))
+        dimension_binding(self.kind.as_ref(), quantity, false) == DimensionBinding::Parameter
             && self.value.is_some_and(|value| same_value(stored, value))
     }
 }
@@ -1105,25 +1106,27 @@ fn link_sketch_dimensions(
                 } => (angle.get(), Quantity::ANGLE),
                 _ => continue,
             };
-            let mismatch = if *qty != quantity {
-                Some("has a different quantity from the sketch constraint".to_owned())
-            } else if !same_value(stated, *param_val) {
-                Some(format!(
-                    "holds {param_val} but the sketch constraint states {stated}"
-                ))
-            } else {
-                match &mut constraint.relation {
-                    SketchRelation::Distance { value, .. }
-                    | SketchRelation::Radial { value, .. } => {
-                        *value = Dimension::Parameter(param_id.clone());
+            let held = ValueKind::Quantity(*qty);
+            let mismatch =
+                if dimension_binding(Some(&held), quantity, false) != DimensionBinding::Parameter {
+                    Some("has a different quantity from the sketch constraint".to_owned())
+                } else if !same_value(stated, *param_val) {
+                    Some(format!(
+                        "holds {param_val} but the sketch constraint states {stated}"
+                    ))
+                } else {
+                    match &mut constraint.relation {
+                        SketchRelation::Distance { value, .. }
+                        | SketchRelation::Radial { value, .. } => {
+                            *value = Dimension::Parameter(param_id.clone());
+                        }
+                        SketchRelation::Angle { value, .. } => {
+                            *value = Dimension::Parameter(param_id.clone());
+                        }
+                        _ => {}
                     }
-                    SketchRelation::Angle { value, .. } => {
-                        *value = Dimension::Parameter(param_id.clone());
-                    }
-                    _ => {}
-                }
-                None
-            };
+                    None
+                };
             if let Some(reason) = mismatch {
                 losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(
                     "sketch dimension object {member:#x}: parameter {} {reason}; the constraint \

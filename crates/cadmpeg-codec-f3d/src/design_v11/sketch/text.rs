@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch text and the relation that places it (§3.1).
 
+use cadmpeg_ir::design::parameter::{dimension_binding, DimensionBinding};
 use cadmpeg_ir::scalar::scalar_close;
 use std::collections::{HashMap, HashSet};
 
@@ -11,7 +12,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityForm, Planar, PlanarCurve, SketchEntity, SketchText, TextAlign, TextContent, TextLayout,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
@@ -177,10 +178,10 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
                     format!("names the height owner {index}, which owns no single parameter")
                 })?;
             let value = scope.records.stored_value(parameter, Quantity::LENGTH);
+            let held = scope.parameters.iter().find(|p| p.id == *parameter);
+            let held = held.and_then(|p| p.kind.as_ref());
             if value.is_none_or(|v| !scalar_close(v.get(), stored.height.get()))
-                || !scope.parameters.iter().any(|p| {
-                    p.id == *parameter && p.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
-                })
+                || dimension_binding(held, Quantity::LENGTH, false) != DimensionBinding::Parameter
             {
                 return Err(format!("cannot bind its height to {parameter}"));
             }

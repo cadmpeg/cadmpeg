@@ -121,6 +121,12 @@ fn a_block_that_its_record_and_its_part_confirm_is_an_extruded_rectangle() {
     let block = extrude(&result, "ironcad:design:feature#0-1");
     assert_eq!(depth(block), 25.0);
     assert_eq!(block.output.boolean, Some(Boolean::NewBody));
+    assert_eq!(
+        result.source_fidelity().annotations.exactness()["ironcad:design:feature#0-1"]
+            .fields()
+            .get("definition.operation.value.output.boolean"),
+        Some(&cadmpeg_ir::Exactness::Inferred)
+    );
     let mut lengths: Vec<f64> = result
         .ir()
         .design

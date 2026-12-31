@@ -18,7 +18,9 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, Limit, LinearLayout, LinearRun, Locus, MirrorLayout, PatternLayout, Span,
 };
 use cadmpeg_ir::design::ops::swept::{ExtrudeOrigin, SweepSection};
-use cadmpeg_ir::design::options::{BodyForm, LimitOffset, NativeOption, SolidOutput, ThinWall};
+use cadmpeg_ir::design::options::{
+    state_option, BodyForm, LimitOffset, NativeOption, SolidOutput, ThinWall,
+};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, PrincipalEntity, Selection};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -43,7 +45,7 @@ pub(super) fn bind(
     match (&operands.shape, &operands.sheet) {
         (Some(shape), _) => whole = shapes::bind(operation, shape, reach)?,
         (None, Some(kind)) => *operation = sheet_metal::state(kind, operands, reach)?,
-        (None, None) => fields(operation, operands, reach)?,
+        (None, None) => whole = fields(operation, operands, reach)?,
     }
     let (options, unique) = shapes::options(&operands.options, reach)?;
     Ok(shapes::hold(operation, options) && unique && whole)
@@ -53,7 +55,8 @@ fn fields(
     operation: &mut FeatureOperation,
     operands: &Operands,
     reach: Reach<'_>,
-) -> Result<(), CodecError> {
+) -> Result<bool, CodecError> {
+    let mut whole = true;
     match operation {
         FeatureOperation::Extrude(extrude) => {
             if drawn(
@@ -158,13 +161,11 @@ fn fields(
                 .flatten();
             if let Some(section) = &operands.hole_section {
                 if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("catia"), "Profile") {
-                    hole.native_options.insert(
-                        key,
-                        NativeOption::OrderedSelection(selections::named(
-                            reach.place.anchor(),
-                            vec![Picked::new(PickTarget::Sketch(section.clone()))],
-                        )?),
-                    );
+                    let section = NativeOption::OrderedSelection(selections::named(
+                        reach.place.anchor(),
+                        vec![Picked::new(PickTarget::Sketch(section.clone()))],
+                    )?);
+                    whole &= state_option(&mut hole.native_options, key, section);
                 }
             }
             hole.extent = operands
@@ -195,7 +196,7 @@ fn fields(
         }
         FeatureOperation::Draft(draft) => {
             let Some(slope) = &operands.slope else {
-                return Ok(());
+                return Ok(whole);
             };
             if let Some(set) = draft.sets.first_mut() {
                 if let Some(faces) = &mut set.faces {
@@ -278,7 +279,7 @@ fn fields(
         }
         _ => {}
     }
-    Ok(())
+    Ok(whole)
 }
 
 fn ball(radius: &BallRadius, reach: Reach<'_>) -> Result<FilletSize, CodecError> {

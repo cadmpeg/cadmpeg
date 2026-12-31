@@ -1659,14 +1659,12 @@ pub struct SketchOffset<S: SketchSpace> {
 }
 
 impl<S: SketchSpace> SketchOffset<S> {
-    /// The offsets of `pairs`, each with its direction: the pairs of the
-    /// first pair's direction at `distance`, and the others at the negated
-    /// distance. `None` where there is no pair.
+    /// The direction of the first of `pairs`, the pairs of that direction, and
+    /// the pairs of the other one. `None` where there is no pair.
     #[must_use]
-    pub fn by_direction(
-        pairs: impl IntoIterator<Item = (bool, [S::Entity; 2])>,
-        distance: Dimension<Length>,
-    ) -> Option<(Self, Option<Self>)> {
+    pub fn split_by_direction<T>(
+        pairs: impl IntoIterator<Item = (bool, T)>,
+    ) -> Option<(bool, Vec<T>, Vec<T>)> {
         let mut pairs = pairs.into_iter();
         let (first, pair) = pairs.next()?;
         let mut along = vec![pair];
@@ -1678,6 +1676,18 @@ impl<S: SketchSpace> SketchOffset<S> {
                 against.push(pair);
             }
         }
+        Some((first, along, against))
+    }
+
+    /// The offsets of `pairs`, each with its direction: the pairs of the
+    /// first pair's direction at `distance`, and the others at the negated
+    /// distance. `None` where there is no pair.
+    #[must_use]
+    pub fn by_direction(
+        pairs: impl IntoIterator<Item = (bool, [S::Entity; 2])>,
+        distance: Dimension<Length>,
+    ) -> Option<(Self, Option<Self>)> {
+        let (_, along, against) = Self::split_by_direction(pairs)?;
         let against = (!against.is_empty()).then(|| Self {
             pairs: against,
             ..Self::new(distance.clone().opposite(Length::negated))

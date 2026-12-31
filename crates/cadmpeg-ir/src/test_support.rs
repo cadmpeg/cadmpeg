@@ -5,12 +5,13 @@
 
 use crate::brep::Topology;
 use crate::design::construction::{Construction, ConstructionKind};
-use crate::design::dimension::ParameterRef;
+use crate::design::dimension::{Dimension, ParameterRef};
 use crate::design::expr::{Neutral, Node, UnaryOp};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::design::ids::{FeatureId, ParameterId};
-use crate::design::parameter::{DesignParameter, ParameterDefinition};
+use crate::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use crate::design::parameter::{FitZone, LimitsAndFits};
+use crate::design::units::ValueKind;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{ProductDefinitionId, UnknownId};
 use crate::process::technology::Technology;
@@ -111,6 +112,20 @@ pub fn with_depth_limit<T>(
 
 pub fn driven_parameter(id: ParameterId, scope: ProductDefinitionId) -> DesignParameter {
     DesignParameter::new(id, scope, ParameterDefinition::Driven)
+}
+
+/// Suppresses the feature `id` of `ir` through a Boolean parameter that states
+/// true, not through a literal.
+pub fn suppress_by_parameter(ir: &mut crate::CadIr, id: &FeatureId) {
+    let parameter = ParameterId::try_from("test:design:parameter#suppression").expect("id");
+    let scope = ProductDefinitionId::try_from("test:model:definition#suppression").expect("id");
+    ir.design.parameters.push(DesignParameter {
+        kind: Some(ValueKind::Boolean),
+        value: Some(ParameterValue::Boolean(true)),
+        ..driven_parameter(parameter.clone(), scope)
+    });
+    let feature = ir.design.features.iter_mut().find(|item| item.id == *id);
+    feature.expect("feature").suppressed = Some(Dimension::Parameter(parameter));
 }
 
 pub fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {

@@ -6,6 +6,8 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
+
 use crate::schema::physx::Freedom;
 use crate::schema::{boolean, choice, real, token, vector, Issues};
 use crate::stage::Prim;
@@ -123,7 +125,7 @@ impl Limit {
     /// Whether the ends are reversed, which locks the freedom of a
     /// `PhysicsLimitAPI`.
     pub(crate) fn locks(&self) -> bool {
-        matches!((self.low, self.high), (Some(low), Some(high)) if low > high)
+        matches!((self.low, self.high), (Some(low), Some(high)) if bounds_reversed(&low, &high))
     }
 
     /// The ends that bound the freedom; an infinite end does not.

@@ -191,7 +191,7 @@ fn project(
             keep,
         } => body::split(
             selections::set(selections::state_body(Some(targets))?)?,
-            body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
+            body_ops::SplitTool::plane(swept::datum_pick(plane)?),
             kept(*keep),
         ),
         Operation::TrimAtSketch {
@@ -221,9 +221,7 @@ fn project(
                 SplitTool::Plane { plane } if extend.is_some() => {
                     return Err("the split body states a tool extension beside a plane");
                 }
-                SplitTool::Plane { plane } => {
-                    body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?))
-                }
+                SplitTool::Plane { plane } => body_ops::SplitTool::plane(swept::datum_pick(plane)?),
                 SplitTool::Surface { native } => body_ops::SplitTool::Geometry {
                     tools: selections::native(native)?,
                     extend: extend.map(|extended| {
@@ -247,7 +245,7 @@ fn project(
         Operation::SplitFace { targets, tool } => {
             let (tools, method) = match tool {
                 SplitFaceTool::Plane { plane } => (
-                    body_ops::SplitTool::Plane(Box::new(swept::datum_plane(plane)?)),
+                    body_ops::SplitTool::plane(swept::datum_pick(plane)?),
                     Some(body_ops::SplitMethod::Intersect),
                 ),
                 SplitFaceTool::Sketch { native, curves } => {

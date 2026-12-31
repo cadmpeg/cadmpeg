@@ -1134,6 +1134,7 @@ impl CodecBackend for FcstdCodec {
                 parameters: Vec::new(),
                 sheets: Vec::new(),
             };
+            let mut first_in_body = std::collections::BTreeSet::new();
             if ctx.wants(Product::ModelingHistory) {
                 let design::Transfer {
                     in_cycle,
@@ -1142,6 +1143,7 @@ impl CodecBackend for FcstdCodec {
                     parameters: stated,
                     features,
                     native_losses,
+                    first_in_body: firsts,
                 } = design::transfer(
                     ctx,
                     &ir,
@@ -1158,6 +1160,7 @@ impl CodecBackend for FcstdCodec {
                     &entry_records,
                     document.program_version.as_deref(),
                 )?;
+                first_in_body = firsts;
                 stored_sketches = sketches;
                 read = stated;
                 read_features = features;
@@ -1369,6 +1372,23 @@ impl CodecBackend for FcstdCodec {
                 ));
                 for unfold in design::v11::unfolds::derived(&ir.design.features).into_values() {
                     builder.exactness(unfold, cadmpeg_ir::Exactness::Derived);
+                }
+                for feature in &ir.design.features {
+                    let operation = &feature.definition.operation;
+                    if first_in_body.contains(&feature.id)
+                        && operation.boolean()
+                            == cadmpeg_ir::design::feature::BooleanField::Stated(
+                                &cadmpeg_ir::design::options::Boolean::NewBody,
+                            )
+                    {
+                        if let Some(field) = operation.boolean_field_path() {
+                            builder.field_exactness(
+                                &feature.id,
+                                field,
+                                cadmpeg_ir::Exactness::Inferred,
+                            )?;
+                        }
+                    }
                 }
                 source_fidelity.annotations = builder.build();
                 let read = process::project(

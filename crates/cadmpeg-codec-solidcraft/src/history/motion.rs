@@ -19,7 +19,7 @@ use cadmpeg_ir::design::motion::{
 use cadmpeg_ir::design::ops::shared::{
     Cam, CamFollower, Coupling, DriveAxis, Joint, JointConnector, JointKind,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
@@ -103,9 +103,19 @@ fn section_list<'a>(assembly: &'a Map<String, Value>, key: &str) -> &'a [Value] 
         .map_or(&[][..], Vec::as_slice)
 }
 
-fn option(options: &mut NativeOptions, key: &str, value: NativeOption) {
-    if let Some(name) = make::codec_name(key) {
-        options.insert(name, value);
+/// States `value` under `key`, and returns whether `options` now hold it.
+fn option(options: &mut NativeOptions, key: &str, value: NativeOption) -> bool {
+    make::codec_name(key).is_none_or(|name| state_option(options, name, value))
+}
+
+/// States the options `from` in `options`, and names in `omitted` each key
+/// that holds another value.
+fn merge(options: &mut NativeOptions, from: NativeOptions, omitted: &mut Vec<String>) {
+    for (name, value) in from {
+        let key = name.to_string();
+        if !state_option(options, name, value) {
+            omitted.push(key);
+        }
     }
 }
 
@@ -278,7 +288,7 @@ impl Mechanism<'_> {
                     _ => return None,
                 };
                 let stated = own.rest();
-                options.extend(stated.options);
+                merge(&mut options, stated.options, &mut omitted);
                 omitted.extend(stated.omitted);
                 if offset != 0.0 {
                     let offset =
@@ -287,13 +297,15 @@ impl Mechanism<'_> {
                         } else {
                             NativeOption::Length(make::length(offset)?)
                         };
-                    option(&mut options, "offset", offset);
+                    if !option(&mut options, "offset", offset) {
+                        omitted.push("offset".to_owned());
+                    }
                 }
                 coupling
             }
         };
         let stated = fields.rest();
-        options.extend(stated.options);
+        merge(&mut options, stated.options, &mut omitted);
         omitted.extend(stated.omitted);
         let (connectors, joints) = if a == b {
             (self.joints.get(&a)?.connectors.clone(), None)
@@ -517,8 +529,8 @@ impl Mechanism<'_> {
         trace.samples = fields.count("samples").filter(|samples| *samples > 0);
         let left = fields.rest();
         trace.native_options = left.options;
-        trace.native_options.extend(bounds);
         let mut omitted = left.omitted;
+        merge(&mut trace.native_options, bounds, &mut omitted);
         match positions {
             Some(positions) => trace.positions = positions,
             None => omitted.push("curve".to_owned()),

@@ -66,12 +66,11 @@ struct Relation<'ir> {
 
 /// The coupling of a feature that applies, with the joints that it picks.
 #[must_use]
-pub fn applied_coupling(feature: &Feature) -> Option<(&Coupling, Option<&OrderedSelection>)> {
-    coupling(feature).filter(|_| applies(feature))
-}
-
-fn applies(feature: &Feature) -> bool {
-    feature.unstated.is_none() && feature.suppressed != Some(Dimension::Literal(true))
+pub fn applied_coupling<'f>(
+    sides: &JointSides<'_>,
+    feature: &'f Feature,
+) -> Option<(&'f Coupling, Option<&'f OrderedSelection>)> {
+    coupling(feature).filter(|_| sides.applies(feature))
 }
 
 fn coupling(feature: &Feature) -> Option<(&Coupling, Option<&OrderedSelection>)> {
@@ -486,10 +485,15 @@ pub fn followers(ir: &CadIr, usable: impl Fn(&Coordinate<'_>) -> bool) -> Vec<Fo
     let mut relations = Vec::new();
     let couplings = Couplings::new(ir);
     for feature in &ir.design.features {
-        let Some(coupled) = couplings.of(feature).filter(|_| applies(feature)) else {
+        let Some(coupled) = couplings
+            .of(feature)
+            .filter(|_| couplings.sides().applies(feature))
+        else {
             continue;
         };
-        let apply = |end: &Coordinate<'_>| applied_motion(end.feature).is_some() && usable(end);
+        let apply = |end: &Coordinate<'_>| {
+            applied_motion(couplings.sides(), end.feature).is_some() && usable(end)
+        };
         if coupled.ends.iter().all(apply) {
             relations.extend(relation(couplings.sides(), feature, &coupled));
         }

@@ -19,7 +19,7 @@ use cadmpeg_ir::physics::material_data::{
 };
 use cadmpeg_ir::physics::{PhysicalMaterial, KG_PER_M3_TO_KG_PER_MM3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, Fraction, PositiveReal};
 use cadmpeg_ir::topology::Color;
 
 use crate::loss::IfcLossCode;
@@ -589,8 +589,16 @@ fn extract_surface_style_from_list(
                         ) else {
                             continue;
                         };
-                        let transparency = elem.number_arg(1).unwrap_or(0.0).clamp(0.0, 1.0);
-                        let alpha = 1.0 - transparency;
+                        let stated = elem.number_arg(1).unwrap_or(0.0);
+                        let alpha = Fraction::new(stated).map_or_else(
+                            || {
+                                losses.push(IfcLossCode::MaterialUnsupported.note(format!(
+                                    "surface style #{elem_id} has a transparency {stated} outside 0 to 1; read as opaque"
+                                )));
+                                1.0
+                            },
+                            |transparency| transparency.complement().get(),
+                        );
                         let Some(color) = Color::new(
                             r.clamp(0.0, 1.0),
                             g.clamp(0.0, 1.0),

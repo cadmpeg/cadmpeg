@@ -47,6 +47,7 @@ pub(super) struct LooksTallies {
     pub(super) colorized_shift: usize,
     pub(super) colorized_tint: usize,
     pub(super) ignored_color_alpha: usize,
+    pub(super) unread_opacities: usize,
     pub(super) textures_over_budget: usize,
     pub(super) textures_missing: usize,
     pub(super) textures_bad_scale: usize,
@@ -647,6 +648,16 @@ fn emit_losses(tallies: &LooksTallies, losses: &mut Vec<LossNote>) -> Result<(),
                     tallies.ignored_color_alpha
                 ))
                 .with_count(u64_from_index(tallies.ignored_color_alpha)),
+        );
+    }
+    if tallies.unread_opacities > 0 {
+        losses.push(
+            SkpLossCode::LooksRecordDamaged
+                .note(format!(
+                    "{} material(s) state a transparency outside 0 to 1; read as opaque",
+                    tallies.unread_opacities
+                ))
+                .with_count(u64_from_index(tallies.unread_opacities)),
         );
     }
     if tallies.textures_over_budget > 0 {

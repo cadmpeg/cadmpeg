@@ -19,7 +19,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
-use cadmpeg_ir::{CadIr, SourceFidelity};
+use cadmpeg_ir::{AnnotationBuilder, CadIr, SourceFidelity};
 
 use crate::{
     assembly, body_records, brep, container, dialect, embedded, extent_proofs, face_names,
@@ -315,8 +315,9 @@ pub(crate) fn decode(
                 Ok((parsed, types, _)) => {
                     stored_bodies.sole =
                         all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
-                    producer_links =
+                    let (links, marks) =
                         project_layer(ctx, &codec, &mut ir, &mut body.losses, |ir, losses| {
+                            let mut marks = crate::extents::FieldMarks::new();
                             let links = features::project(
                                 ctx,
                                 &member,
@@ -325,11 +326,19 @@ pub(crate) fn decode(
                                 &stored_bodies,
                                 ir,
                                 losses,
+                                &mut marks,
                             )?;
                             variables::project(ctx, parsed, types, &definition, ir, losses)?;
-                            Ok(links)
+                            Ok((links, marks))
                         })?
                         .unwrap_or_default();
+                    producer_links = links;
+                    let mut annotations =
+                        AnnotationBuilder::resume(std::mem::take(&mut fidelity.annotations));
+                    for (feature, field, exactness) in marks {
+                        annotations.field_exactness(&feature, field, exactness)?;
+                    }
+                    fidelity.annotations = annotations.build();
                 }
                 Err(error) => {
                     body.losses

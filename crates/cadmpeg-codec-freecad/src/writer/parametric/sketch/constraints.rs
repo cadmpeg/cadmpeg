@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::equal_takes;
 use cadmpeg_ir::numeric::planar::orientation;
 
 use super::super::local_settings;
@@ -304,10 +305,10 @@ pub(super) fn lower(
             };
             out.first = operand(a)?;
             out.second = operand(b)?;
-            if !matches!(
-                (out.first.curve(geometry), out.second.curve(geometry)),
-                (Some(Curve::Line { .. }), Some(Curve::Line { .. }))
-                    | (Some(Curve::Circle { .. }), Some(Curve::Circle { .. }))
+            if !equal_takes(
+                [out.first.curve(geometry), out.second.curve(geometry)].into_iter(),
+                |curve| matches!(curve, Some(Curve::Line { .. })),
+                |curve| matches!(curve, Some(Curve::Circle { .. })),
             ) {
                 return Err(refuse("Equal needs two lines or two circles"));
             }

@@ -21,6 +21,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
+use cadmpeg_ir::Exactness;
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 
@@ -397,8 +398,12 @@ fn from_kernel(
         )?;
         let mut annotations =
             AnnotationBuilder::resume(std::mem::take(&mut source_fidelity.annotations));
-        for (feature, field) in derived.into_iter().flatten() {
+        let fields = derived.unwrap_or_default();
+        for (feature, field) in fields.derived {
             annotations.derived_field(&feature, field);
+        }
+        for (feature, field) in fields.inferred {
+            annotations.field_exactness(&feature, field, Exactness::Inferred)?;
         }
         source_fidelity.annotations = annotations.build();
     }

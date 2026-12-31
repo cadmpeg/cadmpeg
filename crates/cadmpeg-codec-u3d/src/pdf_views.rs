@@ -14,6 +14,7 @@ use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, SavedViewId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -114,7 +115,7 @@ fn apply_single_node_override(
     };
 
     let validated_opacity = match node_ov.opacity {
-        Some(raw) if raw.is_finite() && (0.0..=1.0).contains(&raw) => Some(raw),
+        Some(raw) if Fraction::new(raw).is_some() => Some(raw),
         Some(raw) => {
             losses.push(U3dLossCode::PdfViewIncomplete.note(format!(
                 "PDF /Type /3DView obj {} {} /Type /3DNode `/N ({node_name})` carries invalid opacity /O {raw}",

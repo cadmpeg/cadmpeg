@@ -438,6 +438,18 @@ fn a_disabled_coupling_stays_disabled_and_nothing_follows() {
 }
 
 #[test]
+fn a_joint_that_a_parameter_suppresses_is_written_disabled() {
+    let mut ir = decode(COUPLED).ir().clone();
+    assert!(!encode(&ir).0.contains("physics:jointEnabled = 0"));
+    let followed = followers(&ir, |_| true);
+    let id = followed[0].coupling.id.clone();
+    drop(followed);
+    cadmpeg_ir::test_support::suppress_by_parameter(&mut ir, &id);
+    let (text, _) = encode(&ir);
+    assert!(text.contains("physics:jointEnabled = 0"), "{text}");
+}
+
+#[test]
 fn a_mimic_and_a_start_position_of_the_source_stay() {
     let mimic = "(\n        prepend apiSchemas = [\"NewtonMimicAPI\", \"PhysicsJointStateAPI:angular\"]\n    )\n    {\n        rel newton:mimicJoint = </World/HingeL>\n        float newton:mimicCoef0 = 30\n        float newton:mimicCoef1 = -2\n        float state:angular:physics:position = 30\n";
     let source = COUPLED.replace(

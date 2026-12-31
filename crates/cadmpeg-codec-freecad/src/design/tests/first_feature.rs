@@ -170,6 +170,27 @@ fn later_pad_joins_the_body_that_owns_it() {
     assert_eq!(extrude_op(&result, "Pad"), "new_body");
     assert_eq!(extrude_op(&result, "Pad2"), "join");
     assert_eq!(extrude_op(&result, "ExtraPad"), "new_body");
+    let marked = |name: &str| {
+        let feature = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|feature| crate::test_support::of_object(feature, name))
+            .expect("feature");
+        result
+            .source_fidelity()
+            .annotations
+            .exactness()
+            .get(feature.id.as_str())
+            .and_then(|note| {
+                note.fields()
+                    .get("definition.operation.value.output.boolean")
+            })
+            .copied()
+    };
+    assert_eq!(marked("Pad"), Some(cadmpeg_ir::Exactness::Inferred));
+    assert_eq!(marked("Pad2"), None);
     assert_base_dependency(&result, "Pad2", "Pad");
     assert_body_members(&result, "Part", &["Pad", "Pad2"]);
     assert_body_members(&result, "Extra", &["ExtraPad"]);

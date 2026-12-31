@@ -9,6 +9,7 @@ use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceBindingId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::topology::{Body, Color, Face};
 
 use crate::loss::RhinoLossCode;
@@ -456,13 +457,22 @@ fn build_material_spec(
     } else {
         [255, 255, 255, 0]
     };
+    let mut unwritten_fractions = Vec::new();
+    let mut fraction = |keys: &[&str], named: &str| {
+        let value = prop(appearance, keys)?;
+        let fraction = Fraction::new(value);
+        if fraction.is_none() {
+            unwritten_fractions.push(format!("its {named}, which is outside 0 to 1"));
+        }
+        fraction
+    };
+    let stated_transparency = fraction(&["transparency"], "transparency");
+    let stated_opacity = fraction(&["opacity", "geometry_opacity"], "opacity");
     let transparency = appearance
         .base_color
-        .map(|c| (1.0 - c.a()).clamp(0.0, 1.0))
-        .or_else(|| prop(appearance, &["transparency"]).map(|v| v.clamp(0.0, 1.0)))
-        .or_else(|| {
-            prop(appearance, &["opacity", "geometry_opacity"]).map(|v| (1.0 - v).clamp(0.0, 1.0))
-        })
+        .map(|c| 1.0 - c.a())
+        .or_else(|| stated_transparency.map(Fraction::get))
+        .or_else(|| stated_opacity.map(|opacity| opacity.complement().get()))
         .unwrap_or(0.0);
     let index_of_refraction =
         prop(appearance, &["index_of_refraction", "ior", "opacity_ior"]).unwrap_or(1.0);
@@ -487,7 +497,7 @@ fn build_material_spec(
         let alpha = appearance
             .base_color
             .map(Color::a)
-            .or_else(|| prop(appearance, &["opacity", "geometry_opacity"]))
+            .or_else(|| stated_opacity.map(Fraction::get))
             .unwrap_or(1.0);
         Some(PbrSpec {
             base_color,
@@ -504,7 +514,7 @@ fn build_material_spec(
             clearcoat_roughness: prop(appearance, &["clearcoat_roughness"]).unwrap_or(0.0),
             opacity_ior: prop(appearance, &["opacity_ior", "ior", "index_of_refraction"])
                 .unwrap_or(1.52),
-            opacity: prop(appearance, &["opacity", "geometry_opacity"]).unwrap_or(1.0),
+            opacity: stated_opacity.map_or(1.0, Fraction::get),
             opacity_roughness: prop(appearance, &["opacity_roughness"]).unwrap_or(0.0),
             alpha,
         })
@@ -512,7 +522,7 @@ fn build_material_spec(
         None
     };
 
-    let mut omitted = Vec::new();
+    let mut omitted = unwritten_fractions;
     for (field, present) in [
         ("asset_guid", appearance.asset_guid.is_some()),
         ("library_id", appearance.library_id.is_some()),

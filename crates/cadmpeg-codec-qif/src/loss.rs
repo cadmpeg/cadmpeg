@@ -33,6 +33,7 @@ pub(crate) enum QifLossCode {
     SchemaDependencyUnresolved,
     SignatureNotVerified,
     SharedQpidConflict,
+    AppearanceOpacityUnread,
 }
 }
 
@@ -116,6 +117,10 @@ impl QifLossCode {
             Self::SharedQpidConflict => (
                 "document.shared-qpid-conflict",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AppearanceOpacityUnread => (
+                "appearance.opacity-unread",
+                LossTaxonomy::MaterialNotTransferred,
             ),
         }
     }
@@ -206,6 +211,10 @@ mod tests {
             (
                 QifLossCode::SharedQpidConflict,
                 "document.shared-qpid-conflict",
+            ),
+            (
+                QifLossCode::AppearanceOpacityUnread,
+                "appearance.opacity-unread",
             ),
         ];
         assert_eq!(QifLossCode::ALL.len(), expected.len());

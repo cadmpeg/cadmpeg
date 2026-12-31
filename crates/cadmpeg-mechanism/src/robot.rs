@@ -15,7 +15,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::codec::write::{
     ArenaDisposition, ArenaDispositions, DesignArenaDispositions, ProcessArenaDispositions,
 };
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::DriveAxis;
 use cadmpeg_ir::ids::OccurrenceId;
@@ -584,9 +583,7 @@ impl<'ir> Builder<'ir> {
             }
         }
         let ranges = self.ir.design.features.iter().filter(|feature| {
-            let stated =
-                feature.unstated.is_none() && feature.suppressed != Some(Dimension::Literal(true));
-            stated
+            self.sides.applies(feature)
                 && matches!(&feature.definition.operation, FeatureOperation::Joint(joint)
                     if crate::parts::ranges(joint))
         });
@@ -684,7 +681,7 @@ impl<'ir> Builder<'ir> {
 
     /// Adds a joint between two components that joints hold already.
     fn close(&mut self, feature: &'ir Feature) -> Option<()> {
-        let (joint, _) = applied_motion(feature)?;
+        let (joint, _) = applied_motion(&self.sides, feature)?;
         let pair = self.sides.of(feature, joint)?;
         let mut parts = [None; 2];
         for (part, side) in parts.iter_mut().zip(pair) {
@@ -733,7 +730,7 @@ impl<'ir> Builder<'ir> {
         let found = followers(self.ir, |end| at(end).is_some());
         let held: BTreeSet<_> = found.iter().map(|follower| &follower.coupling.id).collect();
         let features = self.ir.design.features.iter();
-        let couplings = features.filter(|feature| applied_coupling(feature).is_some());
+        let couplings = features.filter(|feature| applied_coupling(&self.sides, feature).is_some());
         let uncoupled = couplings.filter(|feature| !held.contains(&feature.id));
         let uncoupled = uncoupled.map(|feature| feature.id.as_str()).collect();
         let found = found.iter().filter_map(|follower| {

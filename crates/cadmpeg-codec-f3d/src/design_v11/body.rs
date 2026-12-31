@@ -938,7 +938,13 @@ fn project_feature<'s>(
     }
     let update = if let Some(mut operation) = operation {
         if scope.enters_empty_state() {
-            first_body(&mut operation);
+            if let Some(field) = first_body(&mut operation) {
+                marks.push(Mark {
+                    owner: MarkOwner::Feature(feature.id.clone()),
+                    field: field.trim_start_matches("definition.operation.").to_owned(),
+                    exactness: Exactness::Inferred,
+                });
+            }
         }
         Some(FeatureUpdate::Operation {
             operation,
@@ -1171,16 +1177,15 @@ pub(super) fn project<'s>(
     Ok(projected)
 }
 
-fn first_body(operation: &mut FeatureOperation) {
-    if operation.promote_leading_new_body().is_none() {
-        return;
-    }
+fn first_body(operation: &mut FeatureOperation) -> Option<&'static str> {
+    let field = operation.promote_leading_new_body()?;
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
             NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join"))),
         );
     }
+    Some(field)
 }
 
 fn operation(

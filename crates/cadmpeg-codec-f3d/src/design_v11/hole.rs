@@ -606,10 +606,7 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
             let Some(ParameterValue::Number(angle)) = &tip.value else {
                 return None;
             };
-            if HoleBottom::is_flat_tip_angle(
-                angle.get(),
-                crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE,
-            ) {
+            if HoleBottom::is_flat_tip_angle(angle.get()) {
                 Some(HoleBottom::Flat)
             } else {
                 (angle.get() > 0.0 && angle.get() < std::f64::consts::PI).then(|| {

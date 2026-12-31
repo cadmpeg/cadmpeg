@@ -1020,6 +1020,9 @@ fn the_first_join_makes_a_new_body() {
     let stated = document.stated();
     let extrude = extrude(&stated);
     assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
+    assert!(stated.marks.iter().any(|mark| {
+        mark.field == "value.output.boolean" && mark.exactness == Exactness::Inferred
+    }));
     assert_eq!(
         extrude.source_settings[&cadmpeg_ir::codec_name!("f3d:operation")],
         NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!("join")))

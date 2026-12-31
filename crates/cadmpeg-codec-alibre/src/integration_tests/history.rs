@@ -1306,6 +1306,38 @@ pub(super) mod synthetic {
     }
 
     #[test]
+    fn a_new_body_that_only_the_feature_order_says_is_inferred() {
+        let mut h = history();
+        h.features.truncate(2);
+        h.features.push(feature(
+            30,
+            "R",
+            Operation::Revolve {
+                sketch: 1,
+                axis_origin: [0.0; 3],
+                axis_direction: [0.0, 0.0, 1.0],
+                axis_feature: None,
+                angle: 0,
+            },
+        ));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let mut ir = CadIr::empty();
+        let definition = ProductDefinitionId::compose(
+            &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
+            cadmpeg_ir::identity_key!("root"),
+        );
+        let fields =
+            crate::design::project(&ctx, &mut ir, &h, None, &definition, &mut Vec::new()).unwrap();
+        let [(marked, field)] = fields.inferred.as_slice() else {
+            panic!("one inferred field: {:?}", fields.inferred);
+        };
+        assert!(ir.design.features.iter().any(|item| item.id == *marked));
+        assert_eq!(*field, "definition.operation.value.output.boolean");
+    }
+
+    #[test]
     fn a_hole_whose_sketch_has_no_point_charges_its_name() {
         let mut history = history();
         let Operation::Sketch(sketch) = &mut history.features[1].operation else {

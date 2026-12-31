@@ -261,7 +261,7 @@ impl<'ir> Builder<'ir> {
     /// The motion of `feature` in the document. `None` where its frames are not
     /// placed or its motion is not read.
     pub(super) fn placed(&self, feature: &'ir Feature) -> Option<Placed<'ir>> {
-        let (joint, motion) = applied_motion(feature)?;
+        let (joint, motion) = applied_motion(&self.sides, feature)?;
         let JointKind::Motion {
             axes: None,
             limits,

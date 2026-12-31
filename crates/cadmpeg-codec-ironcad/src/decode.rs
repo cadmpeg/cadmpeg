@@ -18,6 +18,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::feature::BooleanField;
+use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{
     AttributeId, BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId,
@@ -28,6 +30,7 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind,
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::Exactness;
 use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
@@ -546,6 +549,18 @@ fn transfer(
         }
     };
     let settled = history::project(ctx, &mut ir, &parts, &features, &mut losses)?;
+    // Only the order of the shapes says that one creates the body.
+    let mut annotations =
+        AnnotationBuilder::resume(std::mem::take(&mut source_fidelity.annotations));
+    for feature in &ir.design.features {
+        let operation = &feature.definition.operation;
+        if operation.boolean() == BooleanField::Stated(&Boolean::NewBody) {
+            if let Some(field) = operation.boolean_field_path() {
+                annotations.field_exactness(&feature.id, field, Exactness::Inferred)?;
+            }
+        }
+    }
+    source_fidelity.annotations = annotations.build();
     for record in features {
         let class = match settled.get(&record.ordinal) {
             Some(Held::All) => continue,

@@ -1301,7 +1301,7 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
             },
         );
     let id = sketch.add_to(&mut ir);
-    let planned = plan(&ir, &[&id], None, &std::collections::BTreeMap::new());
+    let planned = plan(&ir, &[&id], None, &std::collections::BTreeMap::new(), None);
     let [item] = planned.items.as_slice() else {
         panic!("one written sketch: {:?}", planned.unwritten);
     };

@@ -28,7 +28,7 @@ use crate::design::ops::shared::{
 use crate::design::ops::surface::ExtendMethod;
 use crate::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use crate::design::selection::{
-    Members, OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
+    DatumPart, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use crate::ids::OccurrenceId;
 use crate::provenance::ExternalDocument;
@@ -449,15 +449,22 @@ pub enum SplitTool {
 
 impl SplitTool {
     /// The pick of `tools` where they are one datum or origin plane alone,
-    /// which is a plane tool and no tool geometry.
+    /// which is a plane tool and no tool geometry. An origin axis, point or
+    /// frame is no plane, and neither is such a part of a datum. A pick of a
+    /// whole datum feature is taken to be a plane.
     #[must_use]
     pub fn sole_plane(tools: &SetSelection) -> Option<&Picked> {
         match &tools.picks {
             Picks::Named(picks) => match picks.as_slice() {
-                [pick] => matches!(
-                    pick.target,
-                    PickTarget::Datum { .. } | PickTarget::Principal { .. }
-                )
+                [pick] => match &pick.target {
+                    PickTarget::Datum { part: None, .. } => true,
+                    PickTarget::Datum {
+                        part: Some(DatumPart::Principal(entity)),
+                        ..
+                    }
+                    | PickTarget::Principal { entity, .. } => entity.plane_normal().is_some(),
+                    _ => false,
+                }
                 .then_some(pick),
                 _ => None,
             },

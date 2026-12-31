@@ -10,7 +10,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
-    Thread, ThreadLength, ThreadSpec,
+    Thread, ThreadLength, ThreadSpec, UnplacedSize,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -38,11 +38,10 @@ use crate::history::literals::{
 use crate::history::parameters::EndConditionToken as Token;
 use crate::records;
 use crate::records::classify;
-use crate::resolved_features::hole_profile::SAME_ANGLE_RAD;
 use crate::resolved_features::hole_profile::{
     DrawnHole, HoleHead as Head, HoleTip, ProfileSizes, Shown,
 };
-use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
+use crate::resolved_features::holes::catalog::{EndCondition, Family, Field, HoleData, TypeEnd};
 use crate::resolved_features::holes::{
     outlined_hole, stated_recesses, unique_thread_major_diameter, ProfileGeometry, ThreadMajor,
 };
@@ -744,11 +743,9 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         type_end,
         family,
         designation,
+        unplaced,
     } = reader.context.read.hole_data(reader.record);
-    let family_conflicting = matches!(
-        family,
-        crate::resolved_features::holes::catalog::Field::Conflicting
-    );
+    let family_conflicting = matches!(family, Field::Conflicting);
     let family = family.value();
     if family_conflicting {
         reader.unread("the family of a hole");
@@ -810,7 +807,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             let flat = reader
                 .value("DrillPointAngle", &ANGLE, Angle::new)
                 .and_then(|Value(angle)| angle)
-                .is_some_and(|angle| HoleBottom::is_flat_tip_angle(angle.get(), SAME_ANGLE_RAD));
+                .is_some_and(|angle| HoleBottom::is_flat_tip_angle(angle.get()));
             if flat {
                 bore.bottom = Some(HoleBottom::Flat);
             } else if let Some(angle) =
@@ -955,7 +952,11 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             thread = Some(UNREAD_THREAD);
         }
     }
-    let (mut standard, unplaced) = designation.value().unwrap_or_default();
+    let unplaced = match designation {
+        Field::Unstated => unplaced.value().unwrap_or_default(),
+        Field::Stated(_) | Field::Conflicting => UnplacedSize::default(),
+    };
+    let mut standard = designation.value();
     if standard.is_none() {
         reader.unread("the catalogue designation of a hole");
     }
@@ -1291,7 +1292,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if major_diameter.is_none() {
         reader.unread("the diameter of a thread");
     }
-    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value()?.0);
+    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value()?);
     if standard.is_some() {
         reader.inferred("definition.operation.value.spec.standard");
     }

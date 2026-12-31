@@ -567,6 +567,16 @@ fn decode_design(src: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
         .expect("decode")
 }
 
+#[test]
+fn an_opacity_outside_the_unit_range_is_reported_and_read_as_opaque() {
+    let result = decode_design(b"color([1, 0, 0, 2]) cube([1, 1, 1]);\n");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == OpenScadLossCode::AppearanceOpacityUnread.kind()));
+}
+
 fn signed_area_from_loop(
     ir: &cadmpeg_ir::CadIr,
     sketch: &cadmpeg_ir::design::ops::sketch::Sketch,

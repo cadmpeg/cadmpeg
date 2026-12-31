@@ -315,6 +315,13 @@ fn the_active_configuration_states_the_written_features() {
     assert_boss_left_out_because(&ir, "it is suppressed");
 }
 
+#[test]
+fn a_feature_that_a_parameter_suppresses_is_left_out() {
+    let mut ir = cube_with_extrusion();
+    cadmpeg_ir::test_support::suppress_by_parameter(&mut ir, &design::feature_id("Boss"));
+    assert_boss_left_out_because(&ir, "it is suppressed");
+}
+
 fn line_with_a_start_point() -> CadIr {
     let mut ir = design::cube();
     design::push_sketch(

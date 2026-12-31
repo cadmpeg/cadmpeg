@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_container::{ArchiveSnapshot, MemberPath};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
 use cadmpeg_ir::assets::{image_media_type, image_media_type_from_bytes};
+use cadmpeg_ir::scalar::Fraction;
 
 use crate::model::{
     AttrDict, AttrEntry, AttrValue, DiagnosticKind, PbrProperties, Rgba, SkpModel, Span, Texture,
@@ -251,7 +252,7 @@ fn parse_material_xml_doc(
     let use_alpha = mat_el.attribute("useTrans").is_some_and(|v| v == "1");
     let opacity = crate::model::opacity_from_transparency(use_alpha, raw_trans);
     let alpha = Some(opacity);
-    let alpha_byte = cadmpeg_core::convert::unit_f64_to_u8(opacity);
+    let alpha_byte = Fraction::new(opacity).map_or(u8::MAX, Fraction::to_byte);
     let color = match (red, green, blue) {
         (Some(r), Some(g), Some(b)) => Some(Rgba {
             r,

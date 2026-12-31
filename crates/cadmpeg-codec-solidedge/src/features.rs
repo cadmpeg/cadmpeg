@@ -1486,6 +1486,7 @@ pub(crate) fn project<'a>(
     stored: &crate::brep::StoredBodies,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    marks: &mut crate::extents::FieldMarks,
 ) -> Result<crate::face_names::ProducerLinks, CodecError> {
     let (cluster, types) = psm;
     charge_assembly_copy_reading(ir, losses);
@@ -1652,7 +1653,7 @@ pub(crate) fn project<'a>(
     crate::sheet_metal::corner::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::lofted::project(cluster, types, &listed, ir, losses);
     crate::lofts::project(cluster, types, &listed, ir, losses);
-    crate::extents::create_first_body(&listed, ir);
+    crate::extents::create_first_body(&listed, ir, marks);
     crate::dressup::project(cluster, types, &listed, ir, losses);
     crate::thread::project(cluster, types, &listed, ir, losses);
     crate::draft_move::project(cluster, types, &listed, ir, losses);
@@ -1702,7 +1703,7 @@ pub(crate) fn project<'a>(
             losses,
         );
         if !one_design_body {
-            crate::body_targets::recorded::project(cluster, types, &listed, ir, losses);
+            crate::body_targets::recorded::project(cluster, types, &listed, ir, losses, marks);
         } else if crate::body_records::older::stores_no_record(cluster, types) {
             crate::body_targets::unrecorded::project(&listed, ir, losses);
         }

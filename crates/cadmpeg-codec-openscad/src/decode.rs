@@ -35,6 +35,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::scalar::{
     Angle, FinitePoint3, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
 };
@@ -144,6 +145,7 @@ struct LowerCounts {
     nonrigid_transforms: usize,
     mesh_noncanonical: usize,
     disabled_calls: usize,
+    unread_opacities: usize,
     capped: bool,
 }
 
@@ -429,6 +431,12 @@ fn emit_summary_losses(counts: &LowerCounts, external_count: usize, losses: &mut
         losses.push(OpenScadLossCode::MeshNoncanonical.note(format!(
             "{} polyhedron mesh(es) skipped or partially triangulated due to unevaluated, degenerate, or out-of-range geometry",
             counts.mesh_noncanonical
+        )));
+    }
+    if counts.unread_opacities > 0 {
+        losses.push(OpenScadLossCode::AppearanceOpacityUnread.note(format!(
+            "{} color call(s) state an opacity outside 0 to 1; their colors are taken as opaque",
+            counts.unread_opacities
         )));
     }
     if counts.capped {
@@ -2369,6 +2377,14 @@ impl Lowerer<'_> {
     fn eval_color(&mut self, args: &[CallArg]) -> Option<Color> {
         let c = self.arg_value(args, "c", 0)?;
         let alpha = self.arg_value(args, "alpha", 1);
+        let stated = alpha
+            .as_ref()
+            .and_then(Value::as_f64)
+            .or_else(|| c.as_vec()?.get(3)?.as_f64());
+        if stated.is_some_and(|stated| Fraction::new(stated).is_none()) {
+            self.counts.unread_opacities = self.counts.unread_opacities.saturating_add(1);
+            return parse_color_arg(&c, Some(&Value::Number(1.0)));
+        }
         parse_color_arg(&c, alpha.as_ref())
     }
 

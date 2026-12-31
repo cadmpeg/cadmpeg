@@ -295,13 +295,10 @@ pub(super) fn move_faces(
 }
 
 /// The native options that keep the designation and the class of a thread
-/// with no stored standard, which no size can name.
-fn unsized_thread<'a>(
-    standard: Option<&NonBlankString>,
-    designation: Option<&'a NonBlankString>,
-    class: Option<&'a NonBlankString>,
-) -> impl Iterator<Item = (CodecName, NativeOption)> + 'a {
-    let lost = standard.is_none();
+/// with no stored standard.
+fn unsized_thread(
+    [_, designation, class]: new::UnplacedSize,
+) -> impl Iterator<Item = (CodecName, NativeOption)> {
     [
         (
             cadmpeg_ir::codec_name!("inventor:thread_designation"),
@@ -310,8 +307,7 @@ fn unsized_thread<'a>(
         (cadmpeg_ir::codec_name!("inventor:thread_class"), class),
     ]
     .into_iter()
-    .filter(move |_| lost)
-    .filter_map(|(key, text)| Some((key, NativeOption::Text(Dimension::Literal(text?.clone())))))
+    .filter_map(|(key, text)| Some((key, NativeOption::Text(Dimension::Literal(text?)))))
 }
 
 pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
@@ -323,6 +319,18 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
         mode: None,
         resolved_in: BTreeMap::default(),
     };
+    let (standard, rest) = hole
+        .thread
+        .as_ref()
+        .map(|fields| {
+            new::StandardSize::of_parts(
+                fields.standard.clone(),
+                None,
+                fields.designation.clone(),
+                fields.class.clone(),
+            )
+        })
+        .unwrap_or_default();
     Ok(FeatureOperation::Hole(Box::new(new::Hole {
         direction: Some(swept::direction(NonzeroVector3::from(hole.direction))?),
         extent: match &hole.end {
@@ -342,10 +350,7 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
             }),
         },
         thread: hole.thread.as_ref().map(|fields| new::ThreadSpec {
-            standard: fields.standard.as_ref().map(|standard| new::StandardSize {
-                class: fields.class.clone(),
-                ..new::StandardSize::sized(standard.clone(), fields.designation.clone())
-            }),
+            standard,
             minor_diameter: fields.minor_diameter.map(Dimension::Literal),
             pitch: fields.pitch.map(Dimension::Literal),
             ..new::ThreadSpec::new()
@@ -353,17 +358,7 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
         targets: Some(cadmpeg_ir::design::options::Targets::unread(
             cadmpeg_ir::design::selection::Anchor::Input,
         )),
-        native_options: hole
-            .thread
-            .iter()
-            .flat_map(|fields| {
-                unsized_thread(
-                    fields.standard.as_ref(),
-                    fields.designation.as_ref(),
-                    fields.class.as_ref(),
-                )
-            })
-            .collect(),
+        native_options: unsized_thread(rest).collect(),
         ..new::Hole::new(
             new::HolePositions::Placed(hole.points.iter().map(center).collect()),
             new::HoleShape::Bore(bore(&hole.head, hole.diameter)),
@@ -421,15 +416,16 @@ pub(super) fn thread(
     standard: Option<&NonBlankString>,
     designation: Option<&NonBlankString>,
 ) -> Projected<FeatureOperation> {
+    let (standard, rest) =
+        new::StandardSize::of_parts(standard.cloned(), None, designation.cloned(), None);
     let spec = new::ThreadSpec {
-        standard: standard
-            .map(|standard| new::StandardSize::sized(standard.clone(), designation.cloned())),
+        standard,
         major_diameter: diameter.map(Dimension::Literal),
         pitch: pitch.map(Dimension::Literal),
         ..new::ThreadSpec::new()
     };
     Ok(FeatureOperation::Thread(Box::new(new::Thread {
-        native_options: unsized_thread(standard, designation, None).collect(),
+        native_options: unsized_thread(rest).collect(),
         ..new::Thread::new(selections::faces(face)?, spec)
     })))
 }

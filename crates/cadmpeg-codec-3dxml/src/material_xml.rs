@@ -6,6 +6,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::Fraction;
 use roxmltree::Node;
 
 use crate::xml_util::{self, ColorParse, MaterialTargetRef, RgbaColor};
@@ -463,8 +464,8 @@ pub(crate) fn parse_techrep_xml(
             }
             "Transparency" => {
                 if let Some(t) = parse_scalar_value(node) {
-                    if (0.0..=1.0).contains(&t) {
-                        params.opacity = Some(1.0 - t);
+                    if let Some(t) = Fraction::new(t) {
+                        params.opacity = Some(t.complement().get());
                         params.decoded_any = true;
                     } else {
                         params.had_error = true;
@@ -473,8 +474,8 @@ pub(crate) fn parse_techrep_xml(
             }
             "Opacity" => {
                 if let Some(o) = parse_scalar_value(node) {
-                    if (0.0..=1.0).contains(&o) {
-                        params.opacity = Some(o);
+                    if let Some(o) = Fraction::new(o) {
+                        params.opacity = Some(o.get());
                         params.decoded_any = true;
                     } else {
                         params.had_error = true;
@@ -599,8 +600,8 @@ fn parse_parameter_node(
         }
         "transparency" | "generic_transparency" => {
             if let Some(t) = parse_scalar_value(node) {
-                if (0.0..=1.0).contains(&t) {
-                    params.opacity = Some(1.0 - t);
+                if let Some(t) = Fraction::new(t) {
+                    params.opacity = Some(t.complement().get());
                     params.decoded_any = true;
                 } else {
                     params.had_error = true;
@@ -611,8 +612,8 @@ fn parse_parameter_node(
         }
         "opacity" | "alpha" => {
             if let Some(o) = parse_scalar_value(node) {
-                if (0.0..=1.0).contains(&o) {
-                    params.opacity = Some(o);
+                if let Some(o) = Fraction::new(o) {
+                    params.opacity = Some(o.get());
                     params.decoded_any = true;
                 } else {
                     params.had_error = true;

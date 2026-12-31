@@ -9,6 +9,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
+use cadmpeg_ir::design::stated_relation::equal_takes;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
@@ -1169,10 +1170,10 @@ fn decode_geo_constraint(
             let (Some(ea), Some(eb)) = (env.geom_entities.get(a), env.geom_entities.get(b)) else {
                 return ConstraintOutcome::Unread;
             };
-            if matches!(
-                (ea.kind, eb.kind),
-                (GeomEntityKind::Line, GeomEntityKind::Line)
-                    | (GeomEntityKind::Circular, GeomEntityKind::Circular)
+            if equal_takes(
+                [ea.kind, eb.kind].into_iter(),
+                |kind| matches!(kind, GeomEntityKind::Line),
+                |kind| matches!(kind, GeomEntityKind::Circular),
             ) {
                 ConstraintOutcome::Decoded(ResolvedConstraintKind::Equal(
                     ea.object_id,

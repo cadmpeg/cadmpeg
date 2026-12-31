@@ -27,6 +27,7 @@ unicode-ident.workspace = true
 zmij = "1"
 
 [dev-dependencies]
+cadmpeg-ir = { workspace = true, features = ["test-support"] }
 cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 # Test-only IR example documents for writer goldens.

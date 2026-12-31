@@ -15,6 +15,7 @@ pub(crate) enum OpenScadLossCode {
     ProceduralUnevaluated,
     OperationPending,
     MeshNoncanonical,
+    AppearanceOpacityUnread,
 }
 }
 
@@ -43,6 +44,10 @@ impl OpenScadLossCode {
                 LossTaxonomy::GeometryNotTransferred,
             ),
             Self::MeshNoncanonical => ("mesh.noncanonical", LossTaxonomy::GeometryNotTransferred),
+            Self::AppearanceOpacityUnread => (
+                "appearance.opacity-unread",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
         }
     }
 
@@ -83,6 +88,10 @@ mod tests {
                 "operation.decode-pending",
             ),
             (OpenScadLossCode::MeshNoncanonical, "mesh.noncanonical"),
+            (
+                OpenScadLossCode::AppearanceOpacityUnread,
+                "appearance.opacity-unread",
+            ),
         ];
         assert_eq!(OpenScadLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

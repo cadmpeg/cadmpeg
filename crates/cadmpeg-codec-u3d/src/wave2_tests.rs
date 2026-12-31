@@ -248,6 +248,20 @@ fn build_material_block(name: &str, diffuse: [f32; 3], opacity: f32) -> Vec<u8> 
     build_block(0xFFFF_FF54, &data, &[])
 }
 
+#[test]
+fn an_opacity_outside_the_unit_range_is_reported_and_read_as_opaque() {
+    let material = build_material_block("Glass", [0.8, 0.8, 0.8], 2.0);
+    let u3d = build_u3d_file(PROFILE_NO_COMPRESSION, Some(0.001), &[], &[material], &[]);
+    let decoded = U3dCodec
+        .decode(&mut Cursor::new(&u3d), &DecodeOptions::default())
+        .expect("decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::U3dLossCode::AppearanceOpacityUnread.kind()));
+}
+
 fn build_shader_block(name: &str, material_name: &str, tex_name: &str, repeat: bool) -> Vec<u8> {
     let mut data = Vec::new();
     push_u3d_string(&mut data, name);

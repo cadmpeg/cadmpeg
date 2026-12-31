@@ -7,7 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureOperation};
 use crate::design::ops::shared::{Joint, JointKind, JointMotion};
 use crate::document::CadIr;
@@ -59,8 +58,11 @@ struct Edge<'ir> {
 
 /// The motion joint of a feature that applies, or `None` for another feature.
 #[must_use]
-pub fn applied_motion(feature: &Feature) -> Option<(&Joint, &JointMotion)> {
-    if feature.unstated.is_some() || feature.suppressed == Some(Dimension::Literal(true)) {
+pub fn applied_motion<'f>(
+    sides: &JointSides<'_>,
+    feature: &'f Feature,
+) -> Option<(&'f Joint, &'f JointMotion)> {
+    if !sides.applies(feature) {
         return None;
     }
     let FeatureOperation::Joint(joint) = &feature.definition.operation else {
@@ -136,7 +138,7 @@ impl<'ir> Forest<'ir> {
         let features = ir.design.features.iter();
         let mut edges: Vec<Edge<'ir>> = features
             .filter_map(|feature| {
-                let (joint, motion) = applied_motion(feature)?;
+                let (joint, motion) = applied_motion(&sides, feature)?;
                 let sides = sides.of(feature, joint)?.map(|side| side.component);
                 let (order, reverses) =
                     takes(feature, joint, u8::from(*motion != JointMotion::Rigid));

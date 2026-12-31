@@ -1063,7 +1063,7 @@ fn a_threaded_hole_states_its_thread() {
 }
 
 #[test]
-fn a_threaded_hole_without_size_keeps_standard_under_standard_table() {
+fn a_threaded_hole_without_size_states_its_standard() {
     let result = user(
         NamedEntity::new(USER, "Hole")
             .one("Diameter", 10)
@@ -1074,9 +1074,10 @@ fn a_threaded_hole_without_size_keeps_standard_under_standard_table() {
             NamedEntity::new(15, "DesignTable").property("comment", Property::Text("Metric")),
         ],
     );
-    let options = operation(result.ir(), USER)["native_options"].clone();
-    assert_eq!(options["catia:StandardTable"]["value"]["value"], "Metric");
-    assert!(options["catia:StandardType"].is_null());
+    let hole = operation(result.ir(), USER);
+    assert_eq!(hole["thread"]["standard"]["standard"], "Metric");
+    assert!(hole["thread"]["standard"]["size"].is_null());
+    assert!(hole["native_options"]["catia:StandardTable"].is_null());
 }
 
 #[test]

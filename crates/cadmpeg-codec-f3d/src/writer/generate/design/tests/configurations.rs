@@ -424,6 +424,15 @@ fn a_rewritten_design_omits_the_sketch_that_the_active_configuration_suppresses(
     assert_active_row_agrees(&report);
 }
 
+#[test]
+fn a_rewritten_design_omits_the_sketch_that_a_parameter_suppresses() {
+    let mut decoded = decoded_with_a_sketch_column();
+    let sketch = sketch_feature(&decoded).unwrap();
+    cadmpeg_ir::test_support::suppress_by_parameter(&mut decoded, &sketch);
+    let (report, rewritten) = write(&decoded);
+    assert!(sketch_feature(&rewritten).is_none(), "{:#?}", report.losses);
+}
+
 #[track_caller]
 fn assert_active_row_agrees(report: &cadmpeg_ir::report::export::ExportReport) {
     assert!(

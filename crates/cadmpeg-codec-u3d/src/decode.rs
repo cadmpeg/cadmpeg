@@ -24,7 +24,7 @@ use cadmpeg_ir::point_cloud::PointCloud;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteReal, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteReal, FiniteVector3, Fraction};
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshColors, Meshed, ShadedTriangle, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
@@ -663,6 +663,7 @@ fn emit_stream_model(
         &stream.parsed.shaders,
         &embedded_assets_by_name,
         ir,
+        losses,
     )?;
     let shaders_by_name: BTreeMap<&str, &U3dLitTextureShader> = stream
         .parsed
@@ -912,6 +913,7 @@ fn emit_appearances(
     shaders: &[U3dLitTextureShader],
     embedded_assets_by_name: &BTreeMap<String, AssetId>,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, AppearanceId>, CodecError> {
     let mut map: BTreeMap<String, AppearanceId> = BTreeMap::new();
     for (mat_idx, mat) in materials.iter().enumerate() {
@@ -931,13 +933,20 @@ fn emit_appearances(
         let r = f64::from(mat.diffuse[0]);
         let g = f64::from(mat.diffuse[1]);
         let b = f64::from(mat.diffuse[2]);
-        let a = f64::from(mat.opacity);
-        if r.is_finite() && g.is_finite() && b.is_finite() && a.is_finite() {
+        let stated = f64::from(mat.opacity);
+        let opacity = Fraction::new(stated);
+        if opacity.is_none() {
+            losses.push(U3dLossCode::AppearanceOpacityUnread.note(format!(
+                "material `{}` states opacity {stated}, which is not from 0 to 1; read as opaque",
+                mat.name
+            )));
+        }
+        if r.is_finite() && g.is_finite() && b.is_finite() {
             appearance.base_color = Color::new(
                 r.clamp(0.0, 1.0),
                 g.clamp(0.0, 1.0),
                 b.clamp(0.0, 1.0),
-                a.clamp(0.0, 1.0),
+                opacity.map_or(1.0, Fraction::get),
             );
         }
 
@@ -955,12 +964,10 @@ fn emit_appearances(
                     .insert(cadmpeg_core::nonblank_const!("roughness"), val);
             }
         }
-        if a.is_finite() {
-            if let Some(val) = FiniteReal::new(a.clamp(0.0, 1.0)) {
-                appearance
-                    .properties
-                    .insert(cadmpeg_core::nonblank_const!("opacity"), val);
-            }
+        if let Some(val) = opacity.and_then(|opacity| FiniteReal::new(opacity.get())) {
+            appearance
+                .properties
+                .insert(cadmpeg_core::nonblank_const!("opacity"), val);
         }
         for (key, raw) in [
             (cadmpeg_core::nonblank_const!("ambient_r"), mat.ambient[0]),

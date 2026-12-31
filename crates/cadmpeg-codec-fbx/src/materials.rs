@@ -16,7 +16,7 @@ use cadmpeg_ir::appearance::{
 use cadmpeg_ir::assets::{image_media_type_from_bytes, Asset, AssetId};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, TessellationId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, Length};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
@@ -371,12 +371,20 @@ pub(crate) fn lower_materials_and_assets(
                 .unwrap_or_else(|| "FbxMaterial".to_owned()),
         );
 
-        let alpha = if let Some(t) = mat.transparency_factor {
-            clamp_unit(1.0 - t).unwrap_or(1.0)
-        } else if let Some(o) = mat.opacity {
-            clamp_unit(o).unwrap_or(1.0)
-        } else {
-            1.0
+        let stated = mat
+            .transparency_factor
+            .map(|t| (t, Fraction::new(t).map(Fraction::complement)))
+            .or_else(|| mat.opacity.map(|o| (o, Fraction::new(o))));
+        let alpha = match stated {
+            Some((_, Some(opacity))) => opacity.get(),
+            Some((value, None)) => {
+                losses.push(FbxLossCode::AppearanceOpacityUnread.note(format!(
+                    "material `{}` states {value}, which is not from 0 to 1; read as opaque",
+                    mat.name
+                )));
+                1.0
+            }
+            None => 1.0,
         };
 
         let base_rgb = mat.base_color.or_else(|| {

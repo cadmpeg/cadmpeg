@@ -37,6 +37,7 @@ serde_json.workspace = true
 rmp.workspace = true
 
 [dev-dependencies]
+cadmpeg-ir = { workspace = true, features = ["test-support"] }
 cadmpeg-test-features.workspace = true
 allocation-counter.workspace = true
 # Test-only golden harness and round-trip helpers.

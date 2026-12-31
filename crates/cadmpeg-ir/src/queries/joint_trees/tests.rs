@@ -149,6 +149,14 @@ fn a_suppressed_joint_and_a_joint_of_one_component_connect_nothing() {
     assert!(joint_trees(&ir).is_empty());
 }
 
+#[test]
+fn a_joint_that_a_parameter_suppresses_connects_nothing() {
+    let mut ir = document(&[("1", ["a", "b"], HINGE)]);
+    let id = ir.design.features[0].id.clone();
+    crate::test_support::suppress_by_parameter(&mut ir, &id);
+    assert!(joint_trees(&ir).is_empty());
+}
+
 fn joint(ir: &mut CadIr, index: usize) -> &mut Joint {
     match &mut ir.design.features[index].definition.operation {
         FeatureOperation::Joint(joint) => joint,

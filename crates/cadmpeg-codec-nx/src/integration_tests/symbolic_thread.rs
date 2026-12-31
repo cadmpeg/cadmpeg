@@ -10,8 +10,12 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::selection::Picks;
 
 fn decode(selector: u8) -> cadmpeg_ir::codec::DecodeResult {
+    decode_with_profile(selector, "M Profile")
+}
+
+fn decode_with_profile(selector: u8, profile: &str) -> cadmpeg_ir::codec::DecodeResult {
     let mut payload = vec![selector];
-    for text in ["M Profile", "M3_x_0.5"] {
+    for text in [profile, "M3_x_0.5"] {
         payload.extend([3, u8::try_from(text.len() + 2).unwrap()]);
         payload.extend(text.as_bytes());
         payload.push(0);
@@ -81,6 +85,20 @@ fn symbolic_thread_pipeline_checks_witness_without_inventing_faces_or_extent() {
         };
         assert!(thread.spec.major_diameter.is_none());
     }
+}
+
+#[test]
+fn a_thread_without_a_profile_keeps_its_designation_as_a_native_option() {
+    let result = decode_with_profile(3, "");
+    let FeatureOperation::Thread(thread) = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("thread")
+    };
+    assert!(thread.spec.standard.is_none());
+    assert!(thread
+        .native_options
+        .iter()
+        .any(|(key, _)| key.as_str() == "nx:thread_size"));
 }
 
 #[test]

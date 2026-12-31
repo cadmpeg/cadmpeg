@@ -137,6 +137,32 @@ fn a_joint_limit_with_one_side_costs_only_the_limit() {
 }
 
 #[test]
+fn a_reversed_joint_limit_is_not_written() {
+    let mut ir = crate::test_support::design_ir(&pair(
+        "revolute",
+        false,
+        &json!([0.0]),
+        &json!([[-0.5, 1.0]]),
+    ));
+    let FeatureOperation::Joint(joint) = &mut ir.design.features[0].definition.operation else {
+        panic!("a joint")
+    };
+    let JointKind::Motion { limits, .. } = &mut joint.kind else {
+        panic!("a motion")
+    };
+    let [AxisLimits::Rotation {
+        limits: Some(limits),
+        ..
+    }] = limits.as_mut_slice()
+    else {
+        panic!("one limit")
+    };
+    std::mem::swap(&mut limits.min, &mut limits.max);
+    let record = written(&ir).unwrap();
+    assert_eq!(record["limits"], json!([null]));
+}
+
+#[test]
 fn a_relation_joint_is_written_as_it_was_read() {
     for kind in ["parallel", "perpendicular", "angle"] {
         for flip in [false, true] {

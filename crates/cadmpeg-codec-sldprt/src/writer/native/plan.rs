@@ -18,7 +18,6 @@ use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
 use cadmpeg_ir::design::expr::{Expression, Node};
-use cadmpeg_ir::design::expr_eval::boolean_parameter_value;
 use cadmpeg_ir::design::feature::{
     BesideOperation, Feature as DesignFeature, FeatureDefinition, FeatureOperation, FuzzyTolerance,
 };
@@ -446,16 +445,8 @@ impl<'a> Step<'a> {
             if self.feature.suppressed.is_none() {
                 return Some(false);
             }
-            self.feature
-                .suppressed_under([], |parameter| {
-                    Ok::<_, std::convert::Infallible>(boolean_parameter_value(
-                        &[],
-                        parameter,
-                        &&ir.design,
-                    ))
-                })
-                .ok()
-                .flatten()
+            // The states of an active configuration are in `state`.
+            ir.suppression(&self.feature.id, None).ok().flatten()
         })
     }
 

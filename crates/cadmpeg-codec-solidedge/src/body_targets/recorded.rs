@@ -6,15 +6,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::body_count::BodyEffect;
+use cadmpeg_ir::design::feature::BooleanField;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::options::Targets;
+use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::Exactness;
 
 use super::{creates_body, effect, targets_of};
 use crate::body_records::{design_records, DesignBody};
-use crate::extents::{create_body, extrude_profile_shift, named_of_class, slot};
+use crate::extents::{create_body, extrude_profile_shift, named_of_class, slot, FieldMarks};
 use crate::feature_list::{feature_id, part_functions, Listed};
 use crate::layout::cutout_target_slot;
 use crate::loss::SolidEdgeLossCode;
@@ -57,6 +59,7 @@ pub(crate) fn project(
     listed: &[Listed],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
+    marks: &mut FieldMarks,
 ) {
     let records = design_records(cluster, types);
     let operands = part_functions(cluster, types, listed, |name| name == "JMCutoutFunction")
@@ -77,6 +80,13 @@ pub(crate) fn project(
             .is_some_and(|records| creates_recorded_body(entry, records))
         {
             create_body(operation);
+            // The stored body creator record states what the order alone
+            // would only suggest.
+            if operation.boolean() == BooleanField::Stated(&Boolean::NewBody) {
+                if let Some(field) = operation.boolean_field_path() {
+                    marks.push((feature.id.clone(), field, Exactness::Derived));
+                }
+            }
         }
         let Some(targets) =
             targets_of(operation).filter(|targets| targets.as_ref().is_none_or(unread))

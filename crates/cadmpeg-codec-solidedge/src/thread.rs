@@ -207,16 +207,6 @@ fn parse_hole_prop_thread(bytes: &[u8]) -> Option<ParsedProp> {
     Some(ParsedProp { thread, depth_mode })
 }
 
-/// The size of the designation in the stored standard. `None` where no
-/// standard name is stored: a size names its standard.
-pub(crate) fn standard_size(
-    designation: &NonBlankString,
-    standard: Option<String>,
-) -> Option<StandardSize> {
-    let standard = standard.and_then(NonBlankString::new)?;
-    Some(StandardSize::sized(standard, Some(designation.clone())))
-}
-
 /// The native option that keeps a designation of no stored standard.
 pub(crate) fn designation_option(designation: NonBlankString) -> (CodecName, NativeOption) {
     (
@@ -336,11 +326,14 @@ fn read_thread(
 
     let designation =
         NonBlankString::new(parsed.thread.designation).ok_or("thread designation is blank")?;
-    let standard = standard_size(&designation, parsed.thread.standard);
+    let (standard, [_, unplaced, _]) = StandardSize::of_parts(
+        parsed.thread.standard.and_then(NonBlankString::new),
+        None,
+        Some(designation),
+        None,
+    );
     let standard_absent = standard.is_none();
-    if standard_absent {
-        native_options.extend([designation_option(designation)]);
-    }
+    native_options.extend(unplaced.map(designation_option));
     let spec = ThreadSpec {
         standard,
         major_diameter: PositiveLength::new(parsed.thread.major_mm).map(Dimension::Literal),

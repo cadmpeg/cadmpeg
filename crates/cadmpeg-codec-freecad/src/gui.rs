@@ -411,7 +411,25 @@ fn transfer_schema_one(
             .get("ShapeMaterial")
             .map(|node| MaterialElement::new(*node, requires_alpha_conversion));
         let shape_color = match packed_color {
-            Some(packed) => Some(decode_color(packed, transparency)?),
+            Some(packed) => {
+                let transparency = match transparency {
+                    Some(stated)
+                        if cadmpeg_ir::scalar::Fraction::new(f64::from(stated)).is_none() =>
+                    {
+                        push_gui_appearance_loss(
+                            &mut losses,
+                            FreecadLossCode::AppearanceStateNotTransferred,
+                            format_args!(
+                                "FCStd provider {name} stores a Transparency outside 0 to 100 percent; its ShapeColor is taken as opaque"
+                            ),
+                            property_provenance("Transparency", "App::PropertyPercent"),
+                        );
+                        Some(0.0)
+                    }
+                    stated => stated,
+                };
+                Some(decode_color(packed, transparency)?)
+            }
             None => match &material {
                 Some(material) => material.base_color_or_opaque(
                     name,

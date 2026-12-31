@@ -962,3 +962,61 @@ fn feature(
         ..Feature::new(id, FeatureDefinition::new(stated.operation))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::options::NativeOptions;
+
+    use super::super::operands::{Operands, OptionValue};
+    use super::super::operations::Stated;
+    use super::{feature, Charges, FeatureFacts, Homes, Place, Reach};
+    use crate::loss::CatiaLossCode;
+
+    #[test]
+    fn two_values_for_one_option_are_charged() {
+        let value = |stored| ("AnchorType".to_owned(), OptionValue::Integers(vec![stored]));
+        let facts = FeatureFacts {
+            name: None,
+            parameters: Vec::new(),
+            operands: Operands {
+                options: vec![value(1), value(2)],
+                ..Operands::default()
+            },
+        };
+        let homes = Homes {
+            features: BTreeMap::new(),
+            stateless: BTreeSet::new(),
+            sketches: BTreeMap::new(),
+        };
+        let mut charges = Charges::default();
+        feature(
+            FeatureId::mint("catia:design:feature#1").unwrap(),
+            Stated {
+                operation: FeatureOperation::Unresolved {
+                    family: OperationFamily::TemplateInstance,
+                    native_options: NativeOptions::new(),
+                    source_settings: NativeOptions::new(),
+                },
+                unstated: None,
+            },
+            None,
+            false,
+            Some(&facts),
+            Reach {
+                place: Place::Unordered { container: None },
+                homes: &homes,
+            },
+            &mut charges.repeated_options,
+        )
+        .unwrap();
+        let mut losses = Vec::new();
+        charges.push_to(&mut losses);
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == CatiaLossCode::DesignOptionRepeated.note("").code));
+    }
+}

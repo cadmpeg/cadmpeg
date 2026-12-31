@@ -32,6 +32,7 @@ pub(crate) enum U3dLossCode {
     UnsupportedBlock,
     PmiSemanticsUnavailable,
     OccurrenceAssociationUnresolved,
+    AppearanceOpacityUnread,
 }
 }
 
@@ -107,6 +108,10 @@ impl U3dLossCode {
             Self::OccurrenceAssociationUnresolved => (
                 "association.occurrence-unresolved",
                 LossTaxonomy::SourceAssociationOmitted,
+            ),
+            Self::AppearanceOpacityUnread => (
+                "appearance.opacity-unread",
+                LossTaxonomy::MaterialNotTransferred,
             ),
         }
     }

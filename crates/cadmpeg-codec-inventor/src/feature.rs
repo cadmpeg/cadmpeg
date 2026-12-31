@@ -4746,16 +4746,9 @@ fn project_hole(
     noted_result(ctx, source, index, result, operation).ok_or(NO_RESULT)
 }
 
-/// How near a half turn a stored tip angle is to state a flat hole bottom.
-const FLAT_TIP_TOLERANCE_RAD: f64 = 1.0e-9;
-
 /// A drill point angle of zero or of a half turn is a flat bottom.
 fn flat_point(radians: f64) -> bool {
-    radians == 0.0
-        || cadmpeg_ir::design::ops::dressup::HoleBottom::is_flat_tip_angle(
-            radians,
-            FLAT_TIP_TOLERANCE_RAD,
-        )
+    radians == 0.0 || cadmpeg_ir::design::ops::dressup::HoleBottom::is_flat_tip_angle(radians)
 }
 
 fn hole_operation(

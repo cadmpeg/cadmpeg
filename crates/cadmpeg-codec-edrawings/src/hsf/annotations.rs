@@ -39,7 +39,7 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
@@ -129,6 +129,7 @@ struct Counters {
     duplicate_massprops: usize,
     assumed_encoding: usize,
     unattached_node_properties: usize,
+    repeated_dimension_options: usize,
     dropped_sketch_bitmaps: usize,
     inactive_sketch_bitmaps: usize,
     inactive_hole_markers: usize,
@@ -836,6 +837,7 @@ impl Projector<'_, '_> {
         let mut normal_opt: Option<Vector3> = None;
         let mut entity_type: Option<String> = None;
         let mut dim_category: Option<String> = None;
+        let mut repeated = 0_usize;
         for record in &segment.records {
             let mut record_assumed = false;
             for_each_option(record.kind, |key, value, assumed| {
@@ -853,7 +855,10 @@ impl Projector<'_, '_> {
                         CodecName::try_from(format!("edrawings:{key}")),
                         NonBlankString::new(trimmed.to_owned()),
                     ) {
-                        native_options.insert(k, NativeOption::Text(Dimension::Literal(v)));
+                        let value = NativeOption::Text(Dimension::Literal(v));
+                        if !state_option(&mut native_options, k, value) {
+                            repeated = repeated.saturating_add(1);
+                        }
                     }
                 } else if DIM_SETTING_KEYS.contains(&key) && !trimmed.is_empty() {
                     record_assumed |= assumed && !trimmed.is_ascii();
@@ -861,7 +866,10 @@ impl Projector<'_, '_> {
                         CodecName::try_from(format!("edrawings:{key}")),
                         NonBlankString::new(trimmed.to_owned()),
                     ) {
-                        source_settings.insert(k, NativeOption::Text(Dimension::Literal(v)));
+                        let value = NativeOption::Text(Dimension::Literal(v));
+                        if !state_option(&mut source_settings, k, value) {
+                            repeated = repeated.saturating_add(1);
+                        }
                     }
                 }
             });
@@ -872,6 +880,12 @@ impl Projector<'_, '_> {
                 )?;
             }
         }
+
+        bump_by(
+            &mut self.counters.repeated_dimension_options,
+            repeated,
+            "repeated dimension option count overflow",
+        )?;
 
         let mut collected = DimCollect::default();
         collect_dim_subtree(
@@ -1656,6 +1670,12 @@ impl Projector<'_, '_> {
             losses.push(EdrawingsLossCode::AnnotationColourUnresolved.note(format!(
                 "{} indexed annotation text colour records referenced a missing or out-of-range colour map and were dropped",
                 c.palette_drops
+            )));
+        }
+        if c.repeated_dimension_options > 0 {
+            losses.push(EdrawingsLossCode::PropertyNotTransferred.note(format!(
+                "{} dimension option value(s) repeat a key that already holds another value and are not transferred",
+                c.repeated_dimension_options
             )));
         }
         if c.unattached_node_properties > 0 {

@@ -14,6 +14,7 @@ use cadmpeg_ir::assets::{
 };
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::native::NativeRecord;
+use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
@@ -98,13 +99,15 @@ pub(super) fn invert_3x3(m: [f64; 9]) -> Option<[f64; 9]> {
 
 fn material_opacity(mat: &Material, tallies: &mut LooksTallies) -> Result<f64, CodecError> {
     if mat.use_alpha {
-        if let Some(raw) = mat.alpha {
-            if raw.is_finite() {
-                // `model::Material::alpha` stores opacity (0 = clear, 1 = opaque),
-                // converted from stored transparency via `opacity_from_transparency`.
-                return Ok(raw.clamp(0.0, 1.0));
-            }
+        // `model::Material::alpha` stores opacity (0 = clear, 1 = opaque),
+        // converted from stored transparency via `opacity_from_transparency`.
+        let Some(stated) = mat.alpha else {
+            return Ok(1.0);
+        };
+        if let Some(opacity) = Fraction::new(stated) {
+            return Ok(opacity.get());
         }
+        bump(&mut tallies.unread_opacities)?;
         Ok(1.0)
     } else {
         if mat.color.is_some_and(|c| c.a < 255) {

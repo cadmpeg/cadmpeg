@@ -411,6 +411,7 @@ struct StructureBuilder<'a, 'ctx> {
     unverified_legacy_non_ascii: u64,
     unresolved_palette_colors: u64,
     unread_opacities: u64,
+    unread_plain_transparency: u64,
 }
 
 impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
@@ -479,6 +480,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             unverified_legacy_non_ascii: 0,
             unresolved_palette_colors: 0,
             unread_opacities: 0,
+            unread_plain_transparency: 0,
         }
     }
 
@@ -833,6 +835,12 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                                 &mut self.unverified_plain_transparency,
                                 "unverified_plain_transparency",
                             )?;
+                            if Fraction::new(op).is_none() {
+                                inc_u64(
+                                    &mut self.unread_plain_transparency,
+                                    "unread_plain_transparency",
+                                )?;
+                            }
                         }
                     }
                     "NNAMaxon Image Color" => {
@@ -854,7 +862,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 }
             }
 
-            let alpha = opacity.map_or(1.0, |stated| self.alpha(stated));
+            let alpha = opacity.and_then(Fraction::new).map_or(1.0, Fraction::get);
             let base_color = if let Some([r, g, b]) = plain_rgb {
                 let br = brightness.unwrap_or(1.0).clamp(0.0, 1.0);
                 Color::new(r * br, g * br, b * br, alpha)
@@ -1107,8 +1115,8 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                             vec![Some(vec)],
                         )?;
                     }
-                    let alpha =
-                        read_class_opacities(rec).map_or(1.0, |o| f64::from(o[0].min(100)) / 100.0);
+                    let alpha = read_class_opacities(rec)
+                        .map_or(1.0, |o| self.alpha(f64::from(o[0]) / 100.0));
                     if let Some(color) = Color::new(
                         f64::from(rgb[0]) / 255.0,
                         f64::from(rgb[1]) / 255.0,
@@ -2351,8 +2359,8 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         if self.unverified_plain_transparency > 0 {
             self.losses
                 .push(VwxLossCode::LayoutUnsupported.note(format!(
-                    "{} NNAMaxon Plain Transparency opacity value(s) are not fully verified across 3 design groups",
-                    self.unverified_plain_transparency
+                    "{} NNAMaxon Plain Transparency opacity value(s) are not fully verified across 3 design groups; {} outside 0 to 1 were read as opaque",
+                    self.unverified_plain_transparency, self.unread_plain_transparency
                 )));
         }
         if self.unverified_legacy_non_ascii > 0 {
@@ -3386,9 +3394,11 @@ mod tests {
             .find(|(name, _)| name.as_str() == "opacity")
             .map(|(_, value)| value.get());
         assert_eq!(opacity, Some(2.0));
-        assert!(decoded
-            .report()
-            .losses
+        let losses = &decoded.report().losses;
+        assert!(losses
+            .iter()
+            .any(|l| l.message.ends_with("1 outside 0 to 1 were read as opaque")));
+        assert!(!losses
             .iter()
             .any(|l| VwxLossCode::AppearanceOpacityUnread.matches(l)));
     }

@@ -17,6 +17,7 @@ cadmpeg-measure.workspace = true
 cadmpeg-tessellate.workspace = true
 
 [dev-dependencies]
+cadmpeg-ir = { workspace = true, features = ["test-support"] }
 cadmpeg-core = { workspace = true, features = ["test-support"] }
 cadmpeg-check.workspace = true
 cadmpeg-measure = { workspace = true, features = ["test-support"] }

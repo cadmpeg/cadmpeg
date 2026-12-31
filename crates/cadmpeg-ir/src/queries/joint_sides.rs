@@ -58,6 +58,7 @@ pub struct JointSide<'ir> {
 
 /// The structure of a document that resolves the sides of its joints.
 pub struct JointSides<'ir> {
+    ir: &'ir CadIr,
     records: DesignRecords<'ir>,
     placements: Placements<'ir>,
     presence: Presence<'ir>,
@@ -91,6 +92,7 @@ impl<'ir> JointSides<'ir> {
             .map(|(occurrence, _)| occurrence)
             .collect();
         Self {
+            ir,
             records: DesignRecords::new(ir),
             placements,
             presence: Presence::new(ir),
@@ -104,6 +106,28 @@ impl<'ir> JointSides<'ir> {
     #[must_use]
     pub fn owner(&self, feature: &Feature) -> Option<&'ir ProductDefinitionId> {
         self.records.owner_definition(feature.id.as_str())
+    }
+
+    /// Whether the joint feature `feature` applies: the document states it
+    /// whole, and it is not suppressed.
+    #[must_use]
+    pub fn applies(&self, feature: &Feature) -> bool {
+        feature.unstated.is_none() && !self.suppressed(feature)
+    }
+
+    /// Whether the joint feature `feature` is suppressed in the active
+    /// configuration of the definition that owns it, by a literal or by a
+    /// parameter.
+    #[must_use]
+    pub fn suppressed(&self, feature: &Feature) -> bool {
+        let configuration = self
+            .owner(feature)
+            .and_then(|definition| self.ir.design.design_scope(definition))
+            .and_then(|scope| scope.active_configuration.as_ref());
+        // A feature that the design does not hold states its own.
+        self.ir
+            .suppression(&feature.id, configuration)
+            .map_or_else(|_| feature.is_suppressed(), |value| value == Some(true))
     }
 
     /// Whether the document states `occurrence` to be a rigid body.

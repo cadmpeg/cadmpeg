@@ -68,10 +68,7 @@ pub(super) fn combine(
 pub(super) fn split(targets: SetSelection, tools: SetSelection) -> FeatureOperation {
     FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
         targets: Some(targets),
-        tools: SplitTool::Geometry {
-            tools,
-            extend: None,
-        },
+        tools: SplitTool::of(tools, None),
         method: None,
         kept: None::<cadmpeg_ir::design::ops::body::Kept<Dimension<bool>>>,
     })))

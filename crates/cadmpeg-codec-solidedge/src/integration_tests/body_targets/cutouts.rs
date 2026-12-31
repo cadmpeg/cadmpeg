@@ -83,6 +83,13 @@ fn check(form: &CutoutBodies<'_>, expected: &[(u32, i64)], assumed: bool) {
             panic!("extrusion")
         };
         assert_eq!(extrude.output.boolean, Some(Boolean::NewBody));
+        // The stored body creator record says so, not the order alone.
+        assert_eq!(
+            result.source_fidelity().annotations.exactness()[feature.id.as_str()]
+                .fields()
+                .get("definition.operation.value.output.boolean"),
+            Some(&cadmpeg_ir::Exactness::Derived)
+        );
     }
     let extrude = readable_cutout(&result, form.profiles);
     let Some(Boolean::Apply {

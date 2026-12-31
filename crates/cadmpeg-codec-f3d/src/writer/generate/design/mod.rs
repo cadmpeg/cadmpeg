@@ -526,6 +526,7 @@ pub(super) fn plan_with_expressions<'a>(
         &features,
         fallback.reason(Part::Planes),
         &fallback.sketches,
+        scope.active_configuration.as_ref(),
     );
     let mut ordinal = 1;
     if let Some(reason) = fallback.reason(Part::Sketches) {
@@ -1399,11 +1400,12 @@ fn sketch_plan<'a>(
     features: &[&'a FeatureId],
     planes: Option<&str>,
     dropped: &BTreeMap<SketchId, String>,
+    configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
 ) -> SketchPlan<'a> {
     if target.geometry.bodies.is_empty() {
         SketchPlan::default()
     } else {
-        sketch::plan(target, features, planes, dropped)
+        sketch::plan(target, features, planes, dropped, configuration)
     }
 }
 
@@ -1423,6 +1425,7 @@ pub(super) fn written_sketch_records<'a>(
         &features,
         fallback.reason(Part::Planes),
         &fallback.sketches,
+        scope.active_configuration.as_ref(),
     );
     plan.items
         .iter()

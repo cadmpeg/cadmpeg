@@ -57,9 +57,6 @@ impl Family {
     }
 }
 
-/// The catalogue designation: the size of a standard, else its other parts.
-pub(crate) type Designation = (Option<StandardSize>, UnplacedSize);
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Field<T> {
     Unstated,
@@ -94,7 +91,9 @@ pub(crate) struct HoleData {
     pub(crate) end: Field<EndCondition>,
     pub(crate) type_end: Field<TypeEnd>,
     pub(crate) family: Field<Family>,
-    pub(crate) designation: Field<Designation>,
+    pub(crate) designation: Field<StandardSize>,
+    /// The parts of designations that name no standard.
+    pub(crate) unplaced: Field<UnplacedSize>,
 }
 
 impl HoleData {
@@ -103,6 +102,7 @@ impl HoleData {
         type_end: Field::Unstated,
         family: Field::Unstated,
         designation: Field::Unstated,
+        unplaced: Field::Unstated,
     };
 
     pub(crate) fn checked(mut self) -> Self {
@@ -120,6 +120,7 @@ impl HoleData {
             type_end: self.type_end.merge(other.type_end),
             family: self.family.merge(other.family),
             designation: self.designation.merge(other.designation),
+            unplaced: self.unplaced.merge(other.unplaced),
         }
     }
 }
@@ -163,7 +164,7 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
     let standard = text(&mut tail)?;
     let kind = text(&mut tail)?;
     let size = text(&mut tail)?;
-    let designation = StandardSize::of_parts(
+    let (designation, unplaced) = StandardSize::of_parts(
         NonBlankString::new(standard),
         NonBlankString::new(kind),
         NonBlankString::new(size),
@@ -181,7 +182,8 @@ fn record(bytes: &[u8], offset: usize) -> Option<HoleData> {
             9 => Some(Family::Slot),
             _ => None,
         }),
-        designation: Field::of((designation != Designation::default()).then_some(designation)),
+        designation: Field::of(designation),
+        unplaced: Field::of((unplaced != UnplacedSize::default()).then_some(unplaced)),
     })
 }
 

@@ -5,7 +5,7 @@
 use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
 
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, SketchOffset};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::Tolerances;
@@ -224,8 +224,7 @@ pub(super) fn decode_offset_constraint(
         return ConstraintOutcome::Unread;
     }
     let tol = env.tolerances.linear.get();
-    let mut pos_pairs = Vec::new();
-    let mut neg_pairs = Vec::new();
+    let mut directed = Vec::new();
     let mut seen_results = BTreeSet::new();
     let mut sources = BTreeSet::new();
     for &(src_idx, dst_idx) in pairs {
@@ -251,35 +250,27 @@ pub(super) fn decode_offset_constraint(
         if (signed.abs() - expected).abs() > tol {
             return ConstraintOutcome::Unread;
         }
-        if signed < 0.0 {
-            neg_pairs.push([src_ent.object_id, dst_ent.object_id]);
-        } else {
-            pos_pairs.push([src_ent.object_id, dst_ent.object_id]);
-        }
+        directed.push((signed < 0.0, [src_ent.object_id, dst_ent.object_id]));
     }
-    if seen_results.iter().any(|r| sources.contains(r))
-        || (pos_pairs.is_empty() && neg_pairs.is_empty())
-    {
+    if seen_results.iter().any(|r| sources.contains(r)) {
         return ConstraintOutcome::Unread;
     }
+    // The pairs at the positive distance come first.
+    directed.sort_by_key(|&(negative, _)| negative);
+    let Some((negative, along, against)) = SketchOffset::<Planar>::split_by_direction(directed)
+    else {
+        return ConstraintOutcome::Unread;
+    };
+    let sign = if negative { -1.0 } else { 1.0 };
     let mut out = Vec::with_capacity(2);
-    if !pos_pairs.is_empty() {
-        let Some(len) = Length::new(expected) else {
+    for (pairs, signed) in [(along, sign * expected), (against, -sign * expected)] {
+        if pairs.is_empty() {
+            continue;
+        }
+        let Some(distance) = Length::new(signed) else {
             return ConstraintOutcome::Unread;
         };
-        out.push(ResolvedConstraintKind::Offset {
-            pairs: pos_pairs,
-            distance: len,
-        });
-    }
-    if !neg_pairs.is_empty() {
-        let Some(len) = Length::new(-expected) else {
-            return ConstraintOutcome::Unread;
-        };
-        out.push(ResolvedConstraintKind::Offset {
-            pairs: neg_pairs,
-            distance: len,
-        });
+        out.push(ResolvedConstraintKind::Offset { pairs, distance });
     }
     match out.len() {
         1 => out

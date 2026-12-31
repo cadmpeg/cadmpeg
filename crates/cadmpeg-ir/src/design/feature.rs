@@ -1104,16 +1104,28 @@ impl FeatureOperation {
         built!(self, &mut).solid()
     }
 
+    /// The exactness field path of the `Boolean` of a solid, thicken, or
+    /// boundary-fill result. A reader marks it where no record states the
+    /// `Boolean`.
+    #[must_use]
+    pub fn boolean_field_path(&self) -> Option<&'static str> {
+        match self {
+            Self::Thicken(_) | Self::BoundaryFill(_) => Some("definition.operation.value.boolean"),
+            _ => self
+                .solid_output()
+                .map(|_| "definition.operation.value.output.boolean"),
+        }
+    }
+
     /// Promote a leading `Boolean::Apply { op: BooleanOp::Join, .. }` on a
     /// solid, thicken, or boundary-fill output to `Boolean::NewBody`, returning
     /// the exactness field path to mark `Exactness::Inferred`.
     pub fn promote_leading_new_body(&mut self) -> Option<&'static str> {
-        const OUTPUT: &str = "definition.operation.value.output.boolean";
-        const BOOLEAN: &str = "definition.operation.value.boolean";
-        let (boolean, field) = match self {
-            Self::Thicken(op) => (&mut op.boolean, BOOLEAN),
-            Self::BoundaryFill(op) => (&mut op.boolean, BOOLEAN),
-            _ => (&mut self.solid_output_mut()?.boolean, OUTPUT),
+        let field = self.boolean_field_path()?;
+        let boolean = match self {
+            Self::Thicken(op) => &mut op.boolean,
+            Self::BoundaryFill(op) => &mut op.boolean,
+            _ => &mut self.solid_output_mut()?.boolean,
         };
         if matches!(
             boolean,

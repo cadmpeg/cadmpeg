@@ -109,15 +109,12 @@ fn sketch_records(
         let SolvedGeometry::Text { anchor, .. } = &entity.geometry else {
             continue;
         };
-        let mut name = format!("{}.anchor", entity.id);
-        let id = loop {
-            let id = SketchEntityId::mint(name.as_str())
+        let mut id = SketchEntity::text_anchor_id(&entity.id)
+            .ok_or("the sketch text anchor id is invalid")?;
+        while ids.contains(&id) {
+            id = SketchEntityId::mint(format!("{id}_"))
                 .map_err(|_| "the sketch text anchor id is invalid")?;
-            if !ids.contains(&id) {
-                break id;
-            }
-            name.push('_');
-        };
+        }
         let at = FinitePoint2::new(*anchor).ok_or("the sketch text anchor is invalid")?;
         anchors.push(SketchEntity::text_anchor(
             id,

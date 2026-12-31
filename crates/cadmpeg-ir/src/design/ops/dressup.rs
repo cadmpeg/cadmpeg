@@ -1705,11 +1705,12 @@ pub enum HoleBottom {
 }
 
 impl HoleBottom {
-    /// Whether a drill point of the included angle `radians` is flat: within
-    /// `tolerance` of a half turn.
+    /// Whether a drill point of the included angle `radians` is flat: a half
+    /// turn.
     #[must_use]
-    pub fn is_flat_tip_angle(radians: f64, tolerance: f64) -> bool {
-        (radians - std::f64::consts::PI).abs() <= tolerance
+    pub fn is_flat_tip_angle(radians: f64) -> bool {
+        const TOLERANCE_RAD: f64 = 1.0e-9;
+        (radians - std::f64::consts::PI).abs() <= TOLERANCE_RAD
     }
 }
 

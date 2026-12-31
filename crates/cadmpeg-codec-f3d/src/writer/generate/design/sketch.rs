@@ -20,7 +20,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{ConfigurationId, SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{
     Contact, DefiningRole, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch,
@@ -28,6 +28,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::regions::Arrangements;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity};
+use cadmpeg_ir::design::stated_relation::equal_takes;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
@@ -515,6 +516,7 @@ pub(super) fn plan<'a>(
     features: &[&'a FeatureId],
     planes: Option<&str>,
     dropped: &BTreeMap<SketchId, String>,
+    configuration: Option<&ConfigurationId>,
 ) -> SketchPlan<'a> {
     let tolerance = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);
     let mut out = SketchPlan::default();
@@ -524,9 +526,14 @@ pub(super) fn plan<'a>(
         };
         let kept = !matches!(feature.definition.operation, FeatureOperation::Sketch(_));
         for sketch in sketches_of(target, feature) {
-            if let Err(reason) =
-                out.add(target, feature, kept, sketch, (planes, dropped), tolerance)
-            {
+            if let Err(reason) = out.add(
+                target,
+                feature,
+                kept,
+                sketch,
+                (planes, dropped),
+                (tolerance, configuration),
+            ) {
                 out.unwritten.insert(sketch, reason);
             }
         }
@@ -556,7 +563,7 @@ impl<'a> SketchPlan<'a> {
         kept: bool,
         id: &'a SketchId,
         (planes, dropped): (Option<&str>, &BTreeMap<SketchId, String>),
-        tolerance: f64,
+        (tolerance, configuration): (f64, Option<&ConfigurationId>),
     ) -> Result<(), String> {
         match unwritten_beside(feature)
             .find(|beside| !(kept && matches!(beside, BesideOperation::Unstated)))
@@ -576,7 +583,12 @@ impl<'a> SketchPlan<'a> {
             .iter()
             .find(|sketch| &sketch.id == id)
             .ok_or("has no sketch record")?;
-        if feature.is_suppressed() {
+        if target
+            .suppression(&feature.id, configuration)
+            .ok()
+            .flatten()
+            == Some(true)
+        {
             return Err("is suppressed".into());
         }
         if let Some(reason) = dropped.get(id) {
@@ -1259,15 +1271,25 @@ fn relations<'a>(
             let [first, rest @ ..] = members.as_slice() else {
                 return Err("an equality names no entity");
             };
-            let round = |entity: &Entity| match entity {
-                Entity::Curve(curve) => curves
-                    .get(*curve)
-                    .map(|curve| !matches!(curve.geometry, CurveGeometry::Line { .. })),
+            let curve = |entity: &Entity| match entity {
+                Entity::Curve(curve) => curves.get(*curve).map(|curve| &curve.geometry),
                 Entity::Point(_) | Entity::Origin => None,
             };
-            let kind = match members.iter().map(round).collect::<Option<Vec<_>>>() {
-                Some(round) if round.iter().all(|r| !r) => RelationKind::EqualLength,
-                Some(round) if round.iter().all(|r| *r) => RelationKind::EqualRadius,
+            let line = |curve: &CurveGeometry| matches!(curve, CurveGeometry::Line { .. });
+            let round = |curve: &CurveGeometry| {
+                matches!(
+                    curve,
+                    CurveGeometry::Arc { .. } | CurveGeometry::Circle { .. }
+                )
+            };
+            let kind = match members.iter().map(curve).collect::<Option<Vec<_>>>() {
+                Some(curves) if equal_takes(curves.iter().copied(), line, round) => {
+                    if curves.iter().copied().all(line) {
+                        RelationKind::EqualLength
+                    } else {
+                        RelationKind::EqualRadius
+                    }
+                }
                 _ => return Err("an equality names a point, or a line with an arc or circle"),
             };
             Ok(rest

@@ -261,8 +261,12 @@ fn threaded_hole_spec(prop: &Object<'_>) -> Option<(ThreadSpec, Option<NonBlankS
         return None;
     }
     let designation = NonBlankString::new(parsed.designation)?;
-    let standard = crate::thread::standard_size(&designation, parsed.standard);
-    let designation = standard.is_none().then_some(designation);
+    let (standard, [_, designation, _]) = StandardSize::of_parts(
+        parsed.standard.and_then(NonBlankString::new),
+        None,
+        Some(designation),
+        None,
+    );
     let major_mm = PositiveLength::new(parsed.major_mm).map(Dimension::Literal)?;
     let minor_mm = PositiveLength::new(parsed.minor_mm).map(Dimension::Literal)?;
     let depth = View::f64_le_at(bytes, hole_prop_data::THREAD_DEPTH)

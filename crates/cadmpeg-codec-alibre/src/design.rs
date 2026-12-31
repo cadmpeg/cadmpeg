@@ -17,7 +17,7 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::Expression;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::{BooleanField, Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SheetMetalRuleId, SketchConstraintId, SketchEntityId,
     SketchId, SpatialSketchEntityId, SpatialSketchId,
@@ -1397,6 +1397,13 @@ fn datum(element: DatumElement) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum::new(element)))
 }
 
+/// The feature fields that no record states, by how each was reached.
+#[derive(Default)]
+pub(crate) struct ProjectedFields {
+    pub(crate) derived: Vec<(FeatureId, FieldName)>,
+    pub(crate) inferred: Vec<(FeatureId, &'static str)>,
+}
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1404,7 +1411,7 @@ pub(crate) fn project(
     autograph: Option<Autograph>,
     definition: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<(FeatureId, FieldName)>, CodecError> {
+) -> Result<ProjectedFields, CodecError> {
     let stored = StoredShapes::read(ctx, ir, history)?;
     let mut notes = history.losses.clone();
     notes.extend(stored.notes(history));
@@ -1557,6 +1564,7 @@ pub(crate) fn project(
         .ok_or_else(|| invalid("Alibre design record count overflows"))?;
     ctx.charge_entities(record_count, "project Alibre design records")?;
     let mut features = Vec::new();
+    let mut inferred = Vec::new();
     let mut sketches = Vec::new();
     let mut spatial_sketches = Vec::new();
     let mut spatial_entities = Vec::new();
@@ -1619,11 +1627,18 @@ pub(crate) fn project(
             sketch_constraints.extend(constraints);
         }
         let no_body = features.iter().all(Feature::is_stateless);
+        let operation = projection.operation(at, feature, no_body)?;
+        // Only the order of the features says that one creates the body.
+        if operation.boolean() == BooleanField::Stated(&Boolean::NewBody) {
+            if let Some(field) = operation.boolean_field_path() {
+                inferred.push((projection.features[at].clone(), field));
+            }
+        }
         features.push(Feature {
             name: Some(feature.name.clone()),
             ..Feature::new(
                 projection.features[at].clone(),
-                FeatureDefinition::new(projection.operation(at, feature, no_body)?),
+                FeatureDefinition::new(operation),
             )
         });
     }
@@ -1717,5 +1732,5 @@ pub(crate) fn project(
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
     let mut derived = projection.stored.derived(&projection.features);
     derived.extend(projection.derived_fields());
-    Ok(derived)
+    Ok(ProjectedFields { derived, inferred })
 }

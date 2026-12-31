@@ -9,6 +9,7 @@ use std::num::NonZeroU64;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Fraction;
 
 use crate::loss::SkpLossCode;
 use crate::model::{
@@ -659,7 +660,7 @@ fn register_material(
         *color
     };
     let opacity = crate::model::opacity_from_transparency(*use_transparency, Some(*transparency));
-    let alpha_byte = cadmpeg_core::convert::unit_f64_to_u8(opacity);
+    let alpha_byte = Fraction::new(opacity).map_or(u8::MAX, Fraction::to_byte);
     let Some(idx) = MaterialIdx::from_usize(model.materials.len()) else {
         return Ok(None);
     };

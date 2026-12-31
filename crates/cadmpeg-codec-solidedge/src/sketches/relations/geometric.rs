@@ -13,6 +13,7 @@ use cadmpeg_ir::design::ops::sketch::{
     Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Tolerance};
+use cadmpeg_ir::design::stated_relation::equal_takes;
 use cadmpeg_ir::design::stated_relation::EntityClass;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
@@ -349,7 +350,7 @@ fn project_pair(
             b,
             contact: None,
         },
-        PairKind::Equal if (is_line(ca) && is_line(cb)) || (is_circular(ca) && is_circular(cb)) => {
+        PairKind::Equal if equal_takes([ca, cb].into_iter(), is_line, is_circular) => {
             SketchRelation::Equal {
                 members: vec![a, b],
             }

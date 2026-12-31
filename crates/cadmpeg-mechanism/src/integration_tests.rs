@@ -519,6 +519,15 @@ fn a_joint_that_the_source_suppresses_moves_no_part() {
     assert!(ir.model.articulations.is_empty());
 }
 
+#[test]
+fn a_joint_that_a_parameter_suppresses_moves_no_part() {
+    let mut ir = pair();
+    hinge(&mut ir, "", "hinge", [&["b"], &["a"]]);
+    cadmpeg_ir::test_support::suppress_by_parameter(&mut ir, &feature_id("hinge"));
+    complete(&mut ir, None);
+    assert!(ir.model.articulations.is_empty());
+}
+
 /// The keys of the occurrences that move as rigid bodies.
 fn rigid_bodies(ir: &CadIr) -> Vec<&str> {
     let bodies = ir.model.rigid_bodies.iter();

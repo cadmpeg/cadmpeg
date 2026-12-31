@@ -287,25 +287,25 @@ pub(super) fn threads<'a>(
             ),
             None => (None, None, FaceOperand::Unread),
         };
+        let (standard, [_, size, _]) = StandardSize::of_parts(
+            thread.profile().and_then(NonBlankString::new),
+            None,
+            NonBlankString::new(designation),
+            None,
+        );
         result.insert(
             thread.operation_label.as_str(),
             SymbolicThread {
                 face,
                 diameter,
                 pitch,
-                standard: standard(thread.profile(), designation),
+                standard,
+                size,
                 mode: thread.mode().and_then(NonBlankString::new),
             },
         );
     }
     Ok(result)
-}
-
-fn standard(profile: Option<&str>, designation: &str) -> Option<StandardSize> {
-    Some(StandardSize::sized(
-        NonBlankString::new(profile?)?,
-        Some(NonBlankString::new(designation)?),
-    ))
 }
 
 fn cylinder_face(

@@ -321,7 +321,7 @@ fn add_joints(
     let mut held = BTreeSet::new();
     let mut fixed = BTreeSet::new();
     for feature in &ir.design.features {
-        let Some((joint, motion)) = applied_motion(feature) else {
+        let Some((joint, motion)) = applied_motion(&sides, feature) else {
             continue;
         };
         let Some(pair) = sides.of(feature, joint) else {
@@ -344,13 +344,13 @@ fn add_joints(
     // A solver couples two joints of one articulation only.
     let couplings = Couplings::new(ir);
     for feature in &ir.design.features {
-        let applied = applied_coupling(feature).and_then(|_| couplings.of(feature));
+        let applied = applied_coupling(&sides, feature).and_then(|_| couplings.of(feature));
         let Some(coupled) = applied else {
             continue;
         };
         let [first, second] = coupled.ends.map(|end| end.feature);
         let part = |feature| {
-            let (joint, _) = applied_motion(feature)?;
+            let (joint, _) = applied_motion(&sides, feature)?;
             let pair = sides.of(feature, joint)?;
             pair.into_iter()
                 .find_map(|side| of.get(side.component?).copied())
@@ -539,6 +539,7 @@ fn add_articulations(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
             apart.join(", ")
         )));
     }
+    let sides = JointSides::new(ir);
     let articulations: Vec<Articulation> = trees
         .iter()
         .filter(|tree| !tree.joints.is_empty())
@@ -557,7 +558,7 @@ fn add_articulations(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
                     .first()
                     // PhysX fixes the base where a joint is the root.
                     .filter(|held| {
-                        let motion = applied_motion(held.feature).map(|(_, motion)| motion);
+                        let motion = applied_motion(&sides, held.feature).map(|(_, motion)| motion);
                         held.parent.is_none() && motion == Some(&JointMotion::Rigid)
                     })
                     .map(|joint| joint.feature.id.clone()),
@@ -585,7 +586,7 @@ fn apart<'ir>(ir: &'ir CadIr, trees: &[JointTree<'ir>]) -> Vec<&'ir str> {
     let closing = trees.iter().flat_map(|tree| &tree.closing);
     closing
         .filter(|feature| {
-            let Some((joint, _)) = applied_motion(feature) else {
+            let Some((joint, _)) = applied_motion(&sides, feature) else {
                 return false;
             };
             let Some(pair) = sides.of(feature, joint) else {

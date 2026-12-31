@@ -16,6 +16,7 @@ pub(crate) enum FbxLossCode {
     GeometryInvalid,
     NurbsSubdNotTransferred,
     MaterialTextureNotTransferred,
+    AppearanceOpacityUnread,
     DeformerNotTransferred,
     AnimationNotTransferred,
     LightCameraNotTransferred,
@@ -52,6 +53,10 @@ impl FbxLossCode {
             ),
             Self::MaterialTextureNotTransferred => (
                 "material.texture-not-transferred",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
+            Self::AppearanceOpacityUnread => (
+                "appearance.opacity-unread",
                 LossTaxonomy::MaterialNotTransferred,
             ),
             Self::DeformerNotTransferred => (
@@ -115,6 +120,10 @@ mod tests {
             (
                 FbxLossCode::MaterialTextureNotTransferred,
                 "material.texture-not-transferred",
+            ),
+            (
+                FbxLossCode::AppearanceOpacityUnread,
+                "appearance.opacity-unread",
             ),
             (
                 FbxLossCode::DeformerNotTransferred,

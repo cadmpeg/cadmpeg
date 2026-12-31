@@ -146,6 +146,8 @@ pub(super) struct Plan {
 
 /// The sides of a joint.
 struct Attached {
+    /// The joint is suppressed, so it is written as disabled.
+    suppressed: bool,
     /// The component, `None` for the world, and the frame of each side.
     sides: [(Option<OccurrenceId>, Transform); 2],
     /// The place of the second frame in the first, in millimetres of the
@@ -446,6 +448,7 @@ impl Plan {
             }
             let places = pair.map(|side| resolved.placement(side.component));
             let sides = Attached {
+                suppressed: resolved.suppressed(feature),
                 apart: resolved.apart(&pair),
                 places,
                 scales: places.map(|placed| {
@@ -1228,6 +1231,7 @@ impl Writer<'_> {
             first.compose(apart).ok()?.compose(second).ok()
         });
         let mut sides = Vec::new();
+        let suppressed = attached.suppressed;
         let mut scales = attached.scales;
         let mut places = attached.places;
         let aside = self.physics.couplings.aside(&feature.id);
@@ -1595,7 +1599,7 @@ impl Writer<'_> {
             }
             self.frame_lines(side, frame);
         }
-        if feature.is_suppressed() {
+        if suppressed {
             self.out.line("bool physics:jointEnabled = 0");
         }
         {

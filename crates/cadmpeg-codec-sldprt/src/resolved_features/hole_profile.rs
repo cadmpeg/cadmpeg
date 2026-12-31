@@ -165,7 +165,7 @@ pub(crate) struct ProfileSizes<'a> {
 }
 
 const SAME_LENGTH_MM: f64 = 1.0e-9;
-pub(crate) const SAME_ANGLE_RAD: f64 = 1.0e-12;
+const SAME_ANGLE_RAD: f64 = 1.0e-12;
 const KIND_SIZES: usize = 3;
 
 /// Adds the value `shown` to `sizes`. A size that is there already within `tolerance` then names no
@@ -229,7 +229,7 @@ impl<'a> ProfileSizes<'a> {
             let new = add_size(&mut self.angles, shown, SAME_ANGLE_RAD)?;
             (SizeKind::Angle, new)
         } else if let Some(angle) = parse_angle_rad(text) {
-            self.flat_bottom |= HoleBottom::is_flat_tip_angle(angle.get(), SAME_ANGLE_RAD);
+            self.flat_bottom |= HoleBottom::is_flat_tip_angle(angle.get());
             return Some(());
         } else if mark == Some(DimensionDisplay::Radius) {
             return Some(());

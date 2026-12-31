@@ -739,6 +739,33 @@ fn cameras_perspective_and_orthographic_lower_to_saved_views() {
 }
 
 #[test]
+fn an_opacity_outside_the_unit_range_is_reported_and_read_as_opaque() {
+    let model = Node::new("Model")
+        .prop(Prop::L(10))
+        .prop(Prop::S("Card\0\x01Model".to_owned()))
+        .prop(Prop::S("Mesh".to_owned()));
+    let material = Node::new("Material")
+        .prop(Prop::L(20))
+        .prop(Prop::S("Glass\0\x01Material".to_owned()))
+        .child(Node::new("Properties70").child(p70_d("Opacity", 2.0)));
+    let bytes = build_bin74(&[
+        Node::new("Objects").child(model).child(material),
+        Node::new("Connections")
+            .child(conn_oo(10, 0))
+            .child(conn_oo(20, 10)),
+    ]);
+
+    let decoded = FbxCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::FbxLossCode::AppearanceOpacityUnread.kind()));
+}
+
+#[test]
 fn multi_uv_channels_and_extended_pbr_phong_materials() {
     let mesh = Node::new("Geometry")
         .prop(Prop::L(1))

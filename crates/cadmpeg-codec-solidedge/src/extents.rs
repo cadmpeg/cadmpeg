@@ -24,7 +24,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
@@ -44,6 +44,7 @@ use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::Exactness;
 
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::{
@@ -1164,16 +1165,21 @@ fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
         .map(|entry| entry.object)
 }
 
-pub(crate) fn create_body(operation: &mut FeatureOperation) {
-    operation.promote_leading_new_body();
+/// The exactness of feature fields that no record states.
+pub(crate) type FieldMarks = Vec<(FeatureId, &'static str, Exactness)>;
+
+pub(crate) fn create_body(operation: &mut FeatureOperation) -> Option<&'static str> {
+    operation.promote_leading_new_body()
 }
 
 /// Let the first active feature, and each suppressed one before it, create the
 /// part's body where it is a protrusion of any kind (§6.1).
-pub(crate) fn create_first_body(listed: &[Listed], ir: &mut CadIr) {
+pub(crate) fn create_first_body(listed: &[Listed], ir: &mut CadIr, marks: &mut FieldMarks) {
     for id in first_features(listed).map(feature_id) {
         if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
-            create_body(&mut feature.definition.operation);
+            if let Some(field) = create_body(&mut feature.definition.operation) {
+                marks.push((id, field, Exactness::Inferred));
+            }
         }
     }
 }
