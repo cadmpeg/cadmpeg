@@ -1175,6 +1175,7 @@ impl F3dLossCode {
 /// the writer of the loss built `written`. A label that composition put before
 /// it stays.
 pub(crate) fn restate_tail(loss: &mut LossNote, written: &str, now: &str) -> bool {
+    // message-text: the read finds the text that the writer of the loss built, to rewrite it
     let Some(label) = loss.message.strip_suffix(written) else {
         return false;
     };
