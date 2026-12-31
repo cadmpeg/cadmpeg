@@ -90,6 +90,35 @@ pub struct Appearance {
 entity_schema!(Appearance, Appearance);
 
 impl Appearance {
+    /// Stores `{channel}.{r,g,b[,a]}` scalars in `properties` for each present
+    /// finite value in `components` without overwriting existing entries.
+    /// Returns `false` if any present component fails to insert (non-finite or
+    /// blank channel name).
+    pub fn set_channel(
+        properties: &mut BTreeMap<NonBlankString, FiniteReal>,
+        channel: &str,
+        components: &[Option<f64>],
+    ) -> bool {
+        let mut ok = true;
+        for (suffix, value) in ["r", "g", "b", "a"].into_iter().zip(components) {
+            let Some(value) = *value else {
+                continue;
+            };
+            match (
+                NonBlankString::new(format!("{channel}.{suffix}")),
+                FiniteReal::new(value),
+            ) {
+                (Some(key), Some(real)) => {
+                    properties.entry(key).or_insert(real);
+                }
+                _ => ok = false,
+            }
+        }
+        ok
+    }
+}
+
+impl Appearance {
     /// The appearance `id` that states nothing yet.
     #[must_use]
     pub fn new(id: AppearanceId) -> Self {

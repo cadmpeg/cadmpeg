@@ -669,7 +669,7 @@ pub(super) enum ExpressionUnit {
     Native(String),
 }
 
-const INCH_TO_MILLIMETERS: f64 = 25.4;
+const INCH_TO_MILLIMETERS: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 impl ExpressionUnit {
     pub(super) fn property_name(&self) -> String {

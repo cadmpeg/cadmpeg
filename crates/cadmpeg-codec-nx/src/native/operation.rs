@@ -217,7 +217,7 @@ pub(crate) struct Extrude {
     pub(crate) limits: Option<ResolvedExtrudeLimits>,
     pub(crate) boolean: Option<FeatureBooleanMode>,
     pub(crate) new_body: bool,
-    pub(crate) form: Option<ExtrudeForm>,
+    pub(crate) form: Option<cadmpeg_ir::design::options::BodyForm>,
     /// The curves of the profile in loop order, where they are a part of the
     /// curves of `sketch` or lie in several sketches.
     pub(crate) curves: Vec<SketchEntityId>,
@@ -311,12 +311,6 @@ pub(crate) struct Cylinder {
     pub(crate) axis: Option<UnitVector3>,
     pub(crate) diameter_expression: Option<String>,
     pub(crate) height_expression: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExtrudeForm {
-    Solid,
-    Sheet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -4,6 +4,7 @@ use crate::test_support::name;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use super::scene_units;
+
 fn entry(scale: f64, unit: &str, abbreviation: &str) -> Vec<u8> {
     [
         vec![0, 0],
@@ -28,7 +29,7 @@ fn document(length: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn a_listed_name_selects_the_unit_and_a_contradicting_scale_is_noted() {
-    let scene = scene_units(&document(entry(0.0254, "Millimeters", "mm")));
+    let scene = scene_units(&document(entry(0.0254, "Millimeters", "mm"))).unwrap();
     assert_eq!(scene.units.unwrap().length, UnitSymbol::Mm);
     assert_eq!(scene.conflicts.len(), 1);
     assert!(scene.unrecognized.is_empty());
@@ -36,14 +37,14 @@ fn a_listed_name_selects_the_unit_and_a_contradicting_scale_is_noted() {
 
 #[test]
 fn an_unlisted_length_name_is_selected_by_its_si_scale() {
-    let scene = scene_units(&document(entry(0.001, "Millimetres", "mm")));
+    let scene = scene_units(&document(entry(0.001, "Millimetres", "mm"))).unwrap();
     assert_eq!(scene.units.unwrap().length, UnitSymbol::Mm);
     assert_eq!(scene.unrecognized.len(), 1);
 }
 
 #[test]
 fn an_unlisted_length_entry_never_takes_the_second_length_entry() {
-    let scene = scene_units(&document(entry(0.1, "Decimeters", "dm")));
+    let scene = scene_units(&document(entry(0.1, "Decimeters", "dm"))).unwrap();
     assert!(scene.units.is_none());
     assert_eq!(scene.unrecognized.len(), 1);
 }
@@ -75,7 +76,7 @@ fn legacy_document(version: u32, length: &[u8]) -> Vec<u8> {
 #[test]
 fn legacy_v14_ascii_units_are_decoded() {
     let doc = legacy_document(0x14, &legacy_entry(0.0254, "Inches", "in", "2,2,2,2"));
-    let scene = scene_units(&doc);
+    let scene = scene_units(&doc).unwrap();
     let units = scene.units.unwrap();
     assert_eq!(units.length, UnitSymbol::In);
     assert_eq!(units.angle, Some(UnitSymbol::Deg));
@@ -87,7 +88,7 @@ fn legacy_v14_ascii_units_are_decoded() {
 #[test]
 fn legacy_v11_cm_based_length_scale_matches_without_conflict() {
     let doc = legacy_document(0x11, &legacy_entry(0.1, "Millimeters", "mm", "2,5"));
-    let scene = scene_units(&doc);
+    let scene = scene_units(&doc).unwrap();
     let units = scene.units.unwrap();
     assert_eq!(units.length, UnitSymbol::Mm);
     assert_eq!(units.angle, Some(UnitSymbol::Deg));
@@ -112,12 +113,17 @@ fn legacy_v14_pounds_mass_scale_matches_within_tolerance_and_contradiction_confl
         out.extend_from_slice(&legacy_entry(mass_scale, "Pounds", "lb", ""));
         out
     };
-    let ok = scene_units(&make(0.453_592_432));
+    let ok = scene_units(&make(0.453_592_432)).unwrap();
     assert_eq!(ok.units.unwrap().mass, Some(UnitSymbol::Lb));
     assert!(ok.conflicts.is_empty());
     assert!(ok.unrecognized.is_empty());
 
-    let bad = scene_units(&make(1.0));
+    let bad = scene_units(&make(1.0)).unwrap();
     assert_eq!(bad.units.unwrap().mass, Some(UnitSymbol::Lb));
     assert_eq!(bad.conflicts.len(), 1);
+}
+
+#[test]
+fn a_stream_without_unit_entries_states_no_scene_units() {
+    assert!(scene_units(&name("scene.ics")).is_none());
 }
