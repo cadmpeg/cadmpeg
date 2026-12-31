@@ -29,11 +29,11 @@ pub(in crate::native) struct ParasolidDeltasSchema {
 impl Serialize for ParasolidDeltasSchema {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         SchemaWire {
-            id: &self.id,
+            id: self.id.as_str(),
             stream_ordinal: self.stream_ordinal,
             inflated_offset: self.inflated_offset,
             byte_len: self.byte_len,
-            definition: &self.definition,
+            definition: self.definition.as_ref(),
             custom_name: self.definition.custom_name.as_deref(),
             custom_description: self.definition.custom_description.as_deref(),
             sha256: &self.sha256,

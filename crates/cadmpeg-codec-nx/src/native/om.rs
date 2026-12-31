@@ -1357,7 +1357,8 @@ cadmpeg_core::named_optional_field!(
 
 #[derive(Serialize, Deserialize)]
 #[serde(bound(
-    deserialize = "S: serde::Deserialize<'de>, B: serde::Deserialize<'de>, P: serde::Deserialize<'de> + Default"
+    deserialize = "S: serde::Deserialize<'de>, B: serde::Deserialize<'de>, P: serde::Deserialize<'de> + Default",
+    serialize = "S: Serialize, B: Serialize, P: Serialize + AsRef<[String]>"
 ))]
 struct ObjectRecordWire<S = String, B = cadmpeg_ir::hash::digest::Sha256Digest, P = Vec<String>> {
     id: S,

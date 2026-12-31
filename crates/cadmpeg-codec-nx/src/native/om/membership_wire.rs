@@ -87,7 +87,7 @@ impl Serialize for RmFastLoadObjectId {
             ordinal: self.ordinal,
             value: self.value,
             stable_identity: self.stable_identity.as_deref(),
-            raw: NativeBytes::<&[u8]>::from(self.raw()),
+            raw: NativeBytes::from(self.raw()),
             source_offset: self.source_offset,
         }
         .serialize(serializer)

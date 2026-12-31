@@ -84,9 +84,11 @@ impl Serialize for FeatureEnlargeConstructionEnvelope {
             references: &self.field.references,
             middle_index: &self.field.middle,
             scalars: self.field.scalars.map(|s| s.value().get()),
-            raw_scalars: std::array::from_fn(|i| {
-                NativeBytes::<&[u8]>::from(self.field.scalars[i].raw())
-            }),
+            raw_scalars: self
+                .field
+                .scalars
+                .each_ref()
+                .map(|s| NativeBytes::<&[u8]>::from(s.raw())),
             byte_len: u64_from_index(self.field.byte_len()),
             source_offset: self.source_offset,
         }
