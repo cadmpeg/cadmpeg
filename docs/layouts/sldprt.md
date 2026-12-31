@@ -4745,6 +4745,58 @@ Parsed by:
 | 103 | 2 | `direction_marker` | `u16` | little | spec | the u16 `1` at +103 · value `1` |
 | 105 | 24 | `direction` | `f64[3]` | little | spec | the unit direction at +105 |
 
+## `extrusion_displayed_dimension_points`
+
+Spec §2 · layout: byte offsets · size: 188 B
+
+Offsets from the f64 value of the dimension. The points are in model coordinates, in metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/setbacks.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `value` | `f64` | little | spec | from the f64 value |
+| 8 | 1 | `zero_after_value` | `u8` | little | spec | a zero byte at +8 |
+| 9 | 2 | `handle` | `u16` | little | spec | an object handle at +9 |
+| 11 | 4 | `object_id` | `u32` | little | spec | the parameter object identifier at +11 |
+| 35 | 1 | `display_flag` | `u8` | little | spec | the byte `1` at +35 |
+| 36 | 16 | `display_scale` | `f64[2]` | little | spec | two f64 `1` at +36 |
+| 60 | 8 | `names` | `bytes[8]` | little | spec | two empty strings at +60 |
+| 73 | 1 | `repeated_flag` | `u8` | little | spec | the byte `1` at +73 |
+| 74 | 16 | `repeated_scale` | `f64[2]` | little | spec | two f64 `1` at +74 |
+| 104 | 12 | `more_names` | `bytes[12]` | little | spec | three empty strings at +104 |
+| 122 | 18 | `zero_before_points` | `bytes[18]` | little | spec | eighteen zero bytes at +122 |
+| 140 | 24 | `start_point` | `f64[3]` | little | spec | the start point at +140 |
+| 164 | 24 | `end_point` | `f64[3]` | little | spec | the end point at +164 |
+
+Unstated regions:
+
+- `15..35` (20 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+- `52..60` (8 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+- `68..73` (5 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+- `90..104` (14 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+- `116..122` (6 B): The bytes between the fields that identify the display and its points; their meaning is not established.
+
+## `extrusion_draft_dimension_points`
+
+Spec §2 · layout: byte offsets · size: 103 B
+
+Offsets from the f64 value of the draft dimension. The points are in model coordinates, in metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/setbacks.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `value` | `f64` | little | spec | Offsets count from the f64 angle |
+| 8 | 3 | `trailer_zero_prefix` | `bytes[3]` | little | spec | three zero bytes at +8 |
+| 11 | 4 | `object_id` | `u32` | little | spec | the parameter object identifier at +11 |
+| 15 | 16 | `zero_before_points` | `bytes[16]` | little | spec | sixteen zero bytes at +15 |
+| 31 | 24 | `travel_point` | `f64[3]` | little | spec | the point along the travel at +31 |
+| 55 | 24 | `wall_point` | `f64[3]` | little | spec | the point along the wall at +55 |
+| 79 | 24 | `profile_point` | `f64[3]` | little | spec | the point of the profile at +79 |
+
 ## `extrusion_vertex_point_tail`
 
 Spec §2 · layout: byte offsets · size: 8 B
