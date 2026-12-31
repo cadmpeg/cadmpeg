@@ -15,7 +15,6 @@ pub mod evaluate;
 pub mod fit;
 pub mod inverse_cache;
 pub mod lane_refusal;
-pub(crate) mod polar_fit;
 pub mod project;
 pub mod replay_solves;
 mod spine_samples;

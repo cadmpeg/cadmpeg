@@ -215,6 +215,30 @@ fn a_linear_azimuth_and_a_cosine_height_state_a_cylinder_section() {
 }
 
 #[test]
+fn a_cylinder_section_over_the_half_turn_goes_on_past_it() {
+    let radius = 2.0;
+    let surface = carrier(
+        SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(ORIGIN, Z, X, radius).expect("cylinder"),
+        ),
+        [1.0 / radius, 1.0],
+    );
+    let pcurve = function_pcurve(
+        [0.0, 2.0],
+        &linear(2.6 * radius, radius),
+        &cosine(3.0, 0.4, 1.0, 5.0),
+    );
+    let geometry = E5Arc::of(&pcurve, &surface)
+        .expect("section")
+        .geometry(&[0.0, 2.0], &mut LaneRefusals::new(), "fixture")
+        .expect("arc across the half turn");
+    for t in [0.0, 1.0, 2.0] {
+        let [u, v] = chart_values(&pcurve, t);
+        assert_near(uv_at(&geometry, t), [u / radius, v]);
+    }
+}
+
+#[test]
 fn a_linear_azimuth_and_an_arc_tangent_latitude_state_a_great_circle() {
     let radius = 4.0;
     let surface = carrier(

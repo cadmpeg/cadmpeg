@@ -106,6 +106,7 @@ pub mod nurbs_projection;
 mod offset_inversion;
 pub mod offset_nurbs;
 mod planar_sketch;
+pub mod polar_fit;
 pub mod pole_box;
 mod pole_hull_bounds;
 mod polyline;

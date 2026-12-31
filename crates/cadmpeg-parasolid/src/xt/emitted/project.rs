@@ -8,6 +8,7 @@
 //! accounting.
 
 use cadmpeg_ir::eval::decode;
+use cadmpeg_ir::eval::polar_fit::{fitted_polar_pcurve, polar_fit_departure};
 use std::borrow::Cow;
 use std::collections::HashMap;
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
@@ -38,7 +39,6 @@ use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::carrier::{chart_between, LINEAR_RESOLUTION_MM};
 use crate::xt::emitted::evaluate::{self, finite};
 use crate::xt::emitted::lane_refusal::LaneRefusals;
-use crate::xt::emitted::polar_fit::{fitted_polar_pcurve, polar_fit_departure};
 use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};

@@ -2,11 +2,11 @@
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::pcurve::{
+use crate::eval::admission::EvaluationAdmission;
+use crate::geometry::pcurve::{
     PcurveGeometry, PolarHarmonicPcurve, PolarNurbsPole, PolarNurbsPoles, PolarPcurveNurbs,
 };
-use cadmpeg_ir::math::Point2;
+use crate::math::Point2;
 
 use super::{fitted_polar_pcurve, polar_fit_departure, EPS_POLAR_FIT_RELATIVE};
 
@@ -15,7 +15,7 @@ const SAMPLES: u32 = 257;
 const DENSE_SAMPLE_FACTOR: f64 = 2.0;
 
 fn uv(geometry: &PcurveGeometry, parameter: f64) -> Point2 {
-    cadmpeg_ir::eval::decode::pcurve_uv(EvaluationAdmission::Standard, geometry, parameter)
+    crate::eval::decode::pcurve_uv(EvaluationAdmission::Standard, geometry, parameter)
         .expect("the curve has a value")
         .get()
 }

@@ -90,8 +90,8 @@ use crate::xt::carrier::pcurves::{
     ordered_parameter_range, pcurve_endpoint_check_with_index_and_budget, pcurve_parameter_range,
     PcurveEndpointCheck,
 };
-use crate::xt::emitted::polar_fit::fitted_polar_pcurve;
 use crate::xt::project::{canonical_trim_range, polyline_vertex_range, range_points, EdgeEnds};
+use cadmpeg_ir::eval::polar_fit::fitted_polar_pcurve;
 pub use edge_forms::exact_edge_pcurve_uses;
 use edge_forms::without_point_edges;
 use opaque::{curve_supports, without_opaque_carriers};

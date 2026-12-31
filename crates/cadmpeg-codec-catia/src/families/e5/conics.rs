@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::eval::polar_fit::fitted_polar_pcurve;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, PlaneSurface, PrincipalAxes};
 use cadmpeg_ir::geometry::pcurve::{
     PcurveGeometry, PcurveNurbs, PolarNurbsPole, PolarPcurveNurbs, SphericalGreatCirclePcurve,
@@ -504,12 +505,16 @@ impl E5Arc {
                         axial: sign * combine(axial, basis) / weight,
                     })
                     .collect::<Vec<_>>();
-                crate::nurbs::note_refusal(
+                let nurbs = crate::nurbs::note_refusal(
                     PolarPcurveNurbs::from_lanes(2, knots, rows, Some(weights), false),
                     refusal,
                     record,
-                )
-                .map(|nurbs| PcurveGeometry::PolarNurbs { nurbs })
+                )?;
+                if !nurbs.meets_half_turn() {
+                    return Some(PcurveGeometry::PolarNurbs { nurbs });
+                }
+                // The angle of the fit goes on past the half turn.
+                fitted_polar_pcurve(&PcurveGeometry::PolarNurbs { nurbs }, [first, last]).ok()?
             }
         }
     }

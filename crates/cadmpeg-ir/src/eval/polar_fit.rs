@@ -21,15 +21,15 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
+use crate::eval::admission::EvaluationAdmission;
+use crate::eval::finite_or_refusal;
+use crate::geometry::nurbs::KnotVector;
+use crate::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+use crate::math::period::nearest_turn;
+use crate::math::Point2;
+use crate::numeric::solve::solve_dense;
+use crate::scalar::FinitePoint2;
 use cadmpeg_core::decode::ResourceLimit;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::geometry::nurbs::KnotVector;
-use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
-use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::numeric::solve::solve_dense;
-use cadmpeg_ir::scalar::FinitePoint2;
 
 const FIT_DEGREE: usize = 7;
 
@@ -46,7 +46,7 @@ const HARMONIC_INITIAL_SPAN: f64 = FRAC_PI_2;
 
 /// How far a point that `fitted` places on a cylinder of `radius` can lie from
 /// the one that its polar source places.
-pub(crate) fn polar_fit_departure(fitted: &PcurveGeometry, radius: f64) -> f64 {
+pub fn polar_fit_departure(fitted: &PcurveGeometry, radius: f64) -> f64 {
     let PcurveGeometry::Nurbs { nurbs } = fitted else {
         return 0.0;
     };
@@ -60,7 +60,13 @@ pub(crate) fn polar_fit_departure(fitted: &PcurveGeometry, radius: f64) -> f64 {
     EPS_POLAR_FIT_RELATIVE * (reach[0] * radius).hypot(reach[1])
 }
 
-pub(crate) fn fitted_polar_pcurve(
+/// The fitted B-curve of `geometry` over `interval`, or `None` where the
+/// curve is not polar, has no value, or needs too many spans.
+///
+/// # Errors
+///
+/// Returns the resource refusal of an evaluation.
+pub fn fitted_polar_pcurve(
     geometry: &PcurveGeometry,
     interval: [f64; 2],
 ) -> Result<Option<PcurveGeometry>, ResourceLimit> {
@@ -86,7 +92,7 @@ pub(crate) fn fitted_polar_pcurve(
             let first = usize::from(!poles.is_empty());
             poles.extend_from_slice(&segment[first..]);
             previous_angle = Some(segment[FIT_DEGREE][0]);
-            spans += 1;
+            spans = spans.saturating_add(1);
             if pending.is_empty() {
                 knots.extend([span[1]; FIT_DEGREE + 1]);
             } else {
@@ -96,7 +102,8 @@ pub(crate) fn fitted_polar_pcurve(
         }
         let middle = 0.5 * (span[0] + span[1]);
         if fit == SpanFit::NoValue
-            || spans + pending.len() + 2 > usize::from(MAX_POLAR_FIT_SPANS)
+            || spans.saturating_add(pending.len()).saturating_add(2)
+                > usize::from(MAX_POLAR_FIT_SPANS)
             || !(span[0] < middle && middle < span[1])
         {
             return Ok(None);
@@ -182,7 +189,7 @@ fn fit_span(
         } else {
             start + width * fraction
         };
-        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+        let Some(uv) = finite_or_refusal(crate::eval::decode::pcurve_uv(
             EvaluationAdmission::Standard,
             geometry,
             parameter,
@@ -206,7 +213,7 @@ fn fit_span(
     };
     let mut derivatives = [[0.0; 2]; 2];
     for (slot, parameter) in derivatives.iter_mut().zip([start, end]) {
-        let Some(tangent) = finite_or_refusal(cadmpeg_ir::eval::pcurve_tangent(
+        let Some(tangent) = finite_or_refusal(crate::eval::pcurve_tangent(
             EvaluationAdmission::Standard,
             geometry,
             parameter,
