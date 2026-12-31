@@ -138,7 +138,10 @@ fn two_separate_profiles_report_the_body_that_is_not_made() {
     let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer");
     assert_eq!(count, 0);
     assert_eq!(losses.len(), 1);
-    assert!(losses[0].message.contains("bound no one region"));
+    assert_eq!(
+        losses[0].code,
+        crate::loss::CreoLossCode::BrepTransferIncomplete.kind()
+    );
 }
 
 #[test]
