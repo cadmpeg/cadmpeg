@@ -8,38 +8,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, IdentityKey};
-use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, IdentityKey};
 
 #[derive(Default)]
 pub(super) struct AppearancePlan {
-    pub(super) body_updates: Vec<BodyUpdate>,
+    pub(super) body_visibility: Vec<(BodyId, bool)>,
     pub(super) appearances: Vec<Appearance>,
     pub(super) bindings: Vec<AppearanceBinding>,
     pub(super) remove_appearances: HashSet<AppearanceId>,
-}
-
-pub(super) struct BodyUpdate {
-    id: cadmpeg_ir::ids::BodyId,
-    visible: Assignment<Option<bool>>,
-    color: Option<Color>,
-}
-
-pub(super) fn push_body_update(
-    plan: &mut AppearancePlan,
-    id: &cadmpeg_ir::ids::BodyId,
-    visible: Assignment<Option<bool>>,
-    color: Result<Option<Color>, CodecError>,
-) -> Result<(), CodecError> {
-    let id = id.clone();
-    let color = color?;
-    plan.body_updates.push(BodyUpdate { id, visible, color });
-    Ok(())
-}
-
-pub(super) enum Assignment<T> {
-    Keep,
-    Set(T),
 }
 
 impl AppearancePlan {
@@ -71,7 +47,7 @@ impl AppearancePlan {
     }
 
     pub(super) fn apply(self, ir: &mut CadIr) {
-        if !self.body_updates.is_empty() {
+        if !self.body_visibility.is_empty() {
             let mut bodies = ir
                 .geometry
                 .bodies
@@ -79,14 +55,10 @@ impl AppearancePlan {
                 .rev()
                 .map(|body| (body.id.clone(), body))
                 .collect::<HashMap<_, _>>();
-            for update in self.body_updates {
-                let Some(body) = bodies.get_mut(&update.id) else {
-                    continue;
-                };
-                if let Assignment::Set(visible) = update.visible {
-                    body.visible = visible;
+            for (id, visible) in self.body_visibility {
+                if let Some(body) = bodies.get_mut(&id) {
+                    body.visible = Some(visible);
                 }
-                body.color = update.color;
             }
         }
         ir.model

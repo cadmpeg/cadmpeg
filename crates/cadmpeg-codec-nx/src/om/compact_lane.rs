@@ -52,7 +52,7 @@ impl<T, O: CheckedOffset> CountedLane<T, O> {
         super::compact::positioned_compact_stream(
             self.members.as_slice(),
             self.members_offset,
-            |index| index.atom.byte_len(),
+            |index| usize::from(index.atom.byte_len()),
             |index, offset| index.positioned(offset),
         )
     }
@@ -177,13 +177,11 @@ macro_rules! checked_origins {
                 slots: [Option<CompactIndexTarget<T>>; 16],
                 offset: $offset,
             ) -> Option<Self> {
-                let mut cursor = offset.checked_add(1)?;
-                let mut slot_offsets = [offset; 16];
-                for (slot_offset, slot) in slot_offsets.iter_mut().zip(&slots) {
-                    *slot_offset = cursor;
-                    let width = slot.as_ref().map_or(1_u8, |index| index.atom.byte_len());
-                    cursor = cursor.checked_add(<$offset>::from(width))?;
-                }
+                let cursor = offset.checked_add(1)?;
+                let (slot_offsets, _) = super::compact::compact_offsets(&slots, cursor, |slot| {
+                    slot.as_ref()
+                        .map_or(1, |index| usize::from(index.atom.byte_len()))
+                })?;
                 let lane = Self {
                     offset,
                     slot_offsets,

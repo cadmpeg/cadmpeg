@@ -235,6 +235,8 @@ pub(crate) fn lanes(
                 }
             }
             exact.measured_lengths.insert(lane.id.clone(), lengths);
+            let drafts = super::setbacks::draft_points(source.payload());
+            exact.draft_points.insert(lane.id.clone(), drafts);
             scales_by_lane.push(scales);
             for cabinet in tails.cabinets {
                 let features = histories
@@ -886,13 +888,9 @@ pub(crate) fn supplemental_config_lanes(
             continue;
         };
         if is_configuration(section) && legacy_sketch_object_stream(source.payload())? {
-            lanes.push(feature_input_lane(
-                ctx,
-                source,
-                section,
-                CONFIG_OBJECTS,
-                annotations,
-            )?);
+            let mut lane = feature_input_lane(ctx, source, section, CONFIG_OBJECTS, annotations)?;
+            super::parameter_classes::recover_lane_real_cells(&mut lane);
+            lanes.push(lane);
         }
     }
     Ok(lanes)
@@ -920,9 +918,6 @@ fn feature_input_lane(
     let payload = source.payload();
     let classes = class_declarations(payload, &parent)?;
     let names = object_names(ctx, payload, &parent)?;
-    let scalars = named_scalars(payload, &parent, &names)?;
-    let relation_bindings = relation_bindings(&parent, &classes, &scalars, &[])?;
-    let references = reference_cells(&scalars, &classes)?;
     let sketch_entities = admit_sketch_input_entities(payload, &parent)?;
     for entity in &sketch_entities {
         let signature = usize::try_from(entity.offset())
@@ -965,22 +960,35 @@ fn feature_input_lane(
         u64_from_index(payload.len()),
         "retain SLDPRT feature input payload",
     )?;
-    Ok(FeatureInputLane {
+    let mut lane = FeatureInputLane {
         id: parent,
         configuration: configuration(section),
         native_payload: payload.to_vec().into(),
         classes,
         names,
-        scalars,
-        relation_bindings,
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
         relation_instances: Vec::new(),
         body_selections: Vec::new(),
         edge_selections: Vec::new(),
         surface_selections: Vec::new(),
         generated_surface_identities: Vec::new(),
-        references,
+        references: Vec::new(),
         sketch_entities,
-    })
+    };
+    derive_scalar_tables(&mut lane)?;
+    Ok(lane)
+}
+
+/// Reads the scalars of a lane from its payload, names and classes, and the
+/// relation bindings and reference cells that follow from them.
+pub(crate) fn derive_scalar_tables(
+    lane: &mut FeatureInputLane,
+) -> Result<(), cadmpeg_core::CodecError> {
+    lane.scalars = named_scalars(&lane.native_payload, &lane.id, &lane.names)?;
+    lane.relation_bindings = relation_bindings(&lane.id, &lane.classes, &lane.scalars, &[])?;
+    lane.references = reference_cells(&lane.scalars, &lane.classes)?;
+    Ok(())
 }
 
 pub(super) fn contains_ascii_case_insensitive(text: &str, needle: &str) -> bool {

@@ -14,11 +14,9 @@ pub(crate) struct ScalarTriple {
 
 impl ScalarTriple {
     pub(crate) fn new(origin: u64, atoms: [PayloadScalarAtom; 3]) -> Option<Self> {
-        let second =
-            origin.checked_add(cadmpeg_core::decode::u64_from_index(atoms[0].raw().len()))?;
-        let third =
-            second.checked_add(cadmpeg_core::decode::u64_from_index(atoms[1].raw().len()))?;
-        third.checked_add(cadmpeg_core::decode::u64_from_index(atoms[2].raw().len()))?;
+        let second = crate::om::checked_relocate(origin, atoms[0].raw().len())?;
+        let third = crate::om::checked_relocate(second, atoms[1].raw().len())?;
+        crate::om::checked_relocate(third, atoms[2].raw().len())?;
         Some(Self {
             source_offsets: [origin, second, third],
             atoms,

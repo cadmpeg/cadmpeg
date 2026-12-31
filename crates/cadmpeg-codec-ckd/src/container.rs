@@ -942,15 +942,15 @@ fn infer_units_from_acis(segments: &[AcisSegment], meta: &mut CkdMetadata) {
             meta.units = Some("mm".to_owned());
             return;
         }
-        if (scale - 25.4).abs() < 1e-3 {
+        if (scale - cadmpeg_ir::design::units::UnitSymbol::In.canonical().0).abs() < 1e-3 {
             meta.units = Some("in".to_owned());
             return;
         }
-        if (scale - 10.0).abs() < 1e-3 {
+        if (scale - cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0).abs() < 1e-3 {
             meta.units = Some("cm".to_owned());
             return;
         }
-        if (scale - 1000.0).abs() < 1e-2 {
+        if (scale - cadmpeg_ir::design::units::UnitSymbol::M.canonical().0).abs() < 1e-2 {
             meta.units = Some("m".to_owned());
             return;
         }

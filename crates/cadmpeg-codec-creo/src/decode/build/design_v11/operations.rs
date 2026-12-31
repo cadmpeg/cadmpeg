@@ -161,10 +161,13 @@ pub(super) fn operation(
         Operation::CurveEquation { frame, .. } => {
             curves::equation(frame.as_ref(), record.native_ref.as_deref(), options)
         }
-        Operation::Native { .. } => match &record.class {
-            Some(class) => native(&class.to_string(), options)?,
-            None => native(record.family.as_deref().unwrap_or("feature"), options)?,
-        },
+        Operation::Native { .. } => {
+            match (stated.owners.listed_sketch(&record.id), &record.class) {
+                (Some(sketch), _) => Projected::whole(FeatureOperation::Sketch(sketch.clone())),
+                (None, Some(class)) => native(&class.to_string(), options)?,
+                (None, None) => native(record.family.as_deref().unwrap_or("feature"), options)?,
+            }
+        }
     })
 }
 

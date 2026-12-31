@@ -80,8 +80,25 @@ impl PmiDimension {
     }
 }
 
+/// Writes the stated ones of two optional fields as a map.
+fn serialize_optional_fields<S: serde::Serializer, A: serde::Serialize, B: serde::Serialize>(
+    serializer: S,
+    first: Option<(&'static str, A)>,
+    second: Option<(&'static str, B)>,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = serializer.serialize_map(None)?;
+    if let Some((key, value)) = first {
+        map.serialize_entry(key, &value)?;
+    }
+    if let Some((key, value)) = second {
+        map.serialize_entry(key, &value)?;
+    }
+    map.end()
+}
+
 mod pmi_display_text_wire {
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -97,12 +114,13 @@ mod pmi_display_text_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let display: &Option<(String, u64)> = display.borrow();
-        let mut map = serializer.serialize_map(None)?;
-        if let Some((text, offset)) = display {
-            map.serialize_entry("display_text", text)?;
-            map.serialize_entry("display_text_offset", offset)?;
-        }
-        map.end()
+        super::serialize_optional_fields(
+            serializer,
+            display.as_ref().map(|(text, _)| ("display_text", text)),
+            display
+                .as_ref()
+                .map(|(_, offset)| ("display_text_offset", offset)),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -278,7 +296,7 @@ impl TreeParent {
 
 mod tree_parent_wire {
     use super::TreeParent;
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -294,16 +312,16 @@ mod tree_parent_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let parent: &Option<TreeParent> = parent.borrow();
-        let mut map = serializer.serialize_map(None)?;
-        if let Some(parent) = parent {
-            if let Some(record) = parent.record_id() {
-                map.serialize_entry("tree_parent", record)?;
-            }
-            if let Some(source) = parent.source_id() {
-                map.serialize_entry("parent_source_id", &source)?;
-            }
-        }
-        map.end()
+        let parent = parent.as_ref();
+        super::serialize_optional_fields(
+            serializer,
+            parent
+                .and_then(TreeParent::record_id)
+                .map(|record| ("tree_parent", record)),
+            parent
+                .and_then(TreeParent::source_id)
+                .map(|source| ("parent_source_id", source)),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -366,6 +384,14 @@ impl Feature {
 
     pub(crate) fn source_value(&self) -> Option<u32> {
         self.object_identity().and_then(FeatureSource::value)
+    }
+
+    /// The entries of the `DissectableChildren` list. `None` where the
+    /// feature states no list.
+    pub(crate) fn dissectable_children(&self) -> Option<impl Iterator<Item = &str>> {
+        self.properties
+            .get("DissectableChildren")
+            .map(|list| source_list(list))
     }
 
     pub(crate) fn states_any(&self, keys: &[&str]) -> bool {
@@ -1046,15 +1072,15 @@ pub(crate) struct FeatureInputName {
 }
 
 impl FeatureInputName {
-    /// Where the name ends in its stream: behind the class token, the string marker, the count byte
+    /// Where the name ends in its stream: behind the class token, the string marker, the count
     /// and the UTF-16 code units.
     pub(crate) fn end(&self) -> Option<usize> {
-        const HEAD: usize = 6;
-        let text = self.value.encode_utf16().count().checked_mul(2)?;
+        let units = self.value.encode_utf16().count();
         usize::try_from(self.offset)
             .ok()?
-            .checked_add(HEAD)?
-            .checked_add(text)
+            .checked_add(std::mem::size_of::<u16>())?
+            .checked_add(cadmpeg_core::mfc_string::head_len(units))?
+            .checked_add(units.checked_mul(2)?)
     }
 }
 
@@ -1537,7 +1563,7 @@ impl SketchInputLinks {
 
 mod sketch_input_links_wire {
     use super::{SketchInputLink, SketchInputLinks};
-    use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::borrow::Borrow;
 
     #[derive(Deserialize)]
@@ -1553,12 +1579,12 @@ mod sketch_input_links_wire {
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let links: &Option<SketchInputLinks> = links.borrow();
-        let mut map = serializer.serialize_map(Some(if links.is_some() { 2 } else { 0 }))?;
-        if let Some(links) = links {
-            map.serialize_entry("links", links.entries())?;
-            map.serialize_entry("link_selector", &links.selector())?;
-        }
-        map.end()
+        let links = links.as_ref();
+        super::serialize_optional_fields(
+            serializer,
+            links.map(|links| ("links", links.entries())),
+            links.map(|links| ("link_selector", links.selector())),
+        )
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
@@ -2016,6 +2042,12 @@ pub(crate) fn variable_fillet_dimension_index_for_feature(
     suffix.parse().ok()
 }
 
+/// The entries of a list of sources that a feature property states.
+pub(crate) fn source_list(list: &str) -> impl Iterator<Item = &str> {
+    list.split(|character: char| character == ',' || character == ';' || character.is_whitespace())
+        .filter(|entry| !entry.is_empty())
+}
+
 pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
     let evidence = [
         classify_input_class(feature.input_class.as_deref()),
@@ -2039,29 +2071,39 @@ pub(crate) fn principal_plane_with_siblings(
     feature: &Feature,
     siblings: &[Feature],
 ) -> Option<PrincipalPlane> {
+    const SHIFTED: [u32; 3] = {
+        let [front, top, right] = PrincipalPlane::ORDINALS;
+        [front + 1, top + 1, right + 1]
+    };
+    const FROM_ONE: [u32; 3] = {
+        let [front, top, right] = PrincipalPlane::ORDINALS;
+        [front - 1, top - 1, right - 1]
+    };
     let is_builtin_plane = |candidate: &Feature| {
         classify(candidate) == Some(FeatureClass::ReferencePlane)
             && candidate.parameters.is_empty()
             && candidate.properties.is_empty()
     };
-    let complete_triplet = |start: u32| {
-        start.checked_add(3).is_some_and(|end| {
-            (start..end).all(|source| {
-                siblings.iter().any(|candidate| {
-                    candidate.source_value() == Some(source) && is_builtin_plane(candidate)
-                })
+    let complete_triplet = |ordinals: [u32; 3]| {
+        ordinals.iter().all(|&source| {
+            siblings.iter().any(|candidate| {
+                candidate.source_value() == Some(source) && is_builtin_plane(candidate)
             })
         })
     };
-    if !complete_triplet(2) {
-        return (!complete_triplet(3))
-            .then(|| principal_plane(feature))
-            .flatten();
-    }
+    let source = if complete_triplet(PrincipalPlane::ORDINALS) {
+        feature.source_value()?
+    } else if complete_triplet(SHIFTED) {
+        return None;
+    } else if complete_triplet(FROM_ONE) {
+        feature.source_value()?.checked_add(1)?
+    } else {
+        return principal_plane(feature);
+    };
     if !is_builtin_plane(feature) {
         return None;
     }
-    PrincipalPlane::from_ordinal(feature.source_value()?)
+    PrincipalPlane::from_ordinal(source)
 }
 
 pub(crate) fn makes_curve(record: &Feature) -> bool {
@@ -2525,3 +2567,38 @@ cadmpeg_core::named_optional_field!(
     cadmpeg_ir::scalar::FiniteVector<2>,
     "coordinates_m"
 );
+
+#[cfg(test)]
+mod source_list_tests {
+    #[test]
+    fn a_child_list_splits_as_every_source_list_does() {
+        let feature: super::Feature = serde_json::from_str(
+            r#"{"id": "feature", "parent": "history", "xml_tag": "Feature", "ordinal": 0,
+                "name": "Feature", "kind": "Feature", "suppressed": false,
+                "parameters": {}, "properties": {"DissectableChildren": "1;2 3, 4,"}}"#,
+        )
+        .unwrap();
+        let entries = feature.dissectable_children().unwrap().collect::<Vec<_>>();
+        assert_eq!(entries, ["1", "2", "3", "4"]);
+    }
+}
+
+#[cfg(test)]
+mod name_end_tests {
+    use super::FeatureInputName;
+
+    #[test]
+    fn a_name_longer_than_a_count_byte_ends_behind_its_wide_count() {
+        let name = |units| FeatureInputName {
+            id: "name".into(),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: 10,
+            object_id: None,
+            value: "a".repeat(units),
+        };
+        // Class token 2, marker 3, count 1 or 3, two bytes for each unit.
+        assert_eq!(name(254).end(), Some(10 + 6 + 508));
+        assert_eq!(name(300).end(), Some(10 + 8 + 600));
+    }
+}

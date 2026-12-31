@@ -76,6 +76,21 @@ fn staged_unknown_cache_moves_source_facts_and_extends_only_new_slots() {
     ctx.finish_session().unwrap();
 }
 
+fn unknown_surface_draft(surface_id: &str, unknown_id: &str) -> crate::draft::ModelDraft {
+    let mut draft = crate::draft::ModelDraft::new();
+    draft
+        .insert(cadmpeg_ir::geometry::Surface::new(
+            surface_id.try_into().unwrap(),
+            cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown {
+                    record: Some(unknown_id.try_into().unwrap()),
+                },
+            ),
+        ))
+        .unwrap();
+    draft
+}
+
 #[test]
 fn staged_unknown_cache_resolves_draft_references_and_rejects_identity_collisions() {
     let target = "test:source:unknown#native";
@@ -94,20 +109,22 @@ fn staged_unknown_cache_resolves_draft_references_and_rejects_identity_collision
         .commit_model(super::point_draft(target))
         .unwrap()
         .is_err());
+    assert!(session
+        .commit_model(super::vertex_draft("test:model:vertex#wrong-kind", target))
+        .unwrap()
+        .is_err());
     session
-        .commit_model(super::vertex_draft("test:model:vertex#first", target))
+        .commit_model(unknown_surface_draft("test:model:surface#first", target))
         .unwrap()
         .unwrap();
     session
-        .commit_model(super::vertex_draft("test:model:vertex#second", target))
+        .commit_model(unknown_surface_draft("test:model:surface#second", target))
         .unwrap()
         .unwrap();
     let (ir, records) = session.into_parts();
-    assert_eq!(ir.geometry.vertices.len(), 2);
+    assert_eq!(ir.geometry.surfaces.len(), 2);
     assert!(ir.geometry.points.is_empty());
     assert_eq!(records.len(), 1);
-    assert_eq!(ir.geometry.vertices[0].point.as_str(), target);
-    assert_eq!(ir.geometry.vertices[1].point.as_str(), target);
     ctx.finish_session().unwrap();
 }
 
@@ -143,14 +160,14 @@ fn owned_source_session_replaces_native_unknown_identity_floor() {
     assert!(session.contains(other).unwrap());
     assert!(session.contains(staged).unwrap());
     assert!(session
-        .commit_model(super::vertex_draft("test:model:vertex#old", old))
+        .commit_model(unknown_surface_draft("test:model:surface#old", old))
         .unwrap()
         .is_err());
     session
-        .commit_model(super::vertex_draft("test:model:vertex#staged", staged))
+        .commit_model(unknown_surface_draft("test:model:surface#staged", staged))
         .unwrap()
         .unwrap();
-    assert_eq!(session.document().geometry.vertices.len(), 1);
+    assert_eq!(session.document().geometry.surfaces.len(), 1);
     assert_eq!(
         session
             .document()

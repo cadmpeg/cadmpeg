@@ -303,6 +303,11 @@ pub(crate) fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
     vector_components(|name| value.attributes.get(name).map(String::as_str))
 }
 
+/// The vector of a property whose value is one `PropertyVector` element.
+pub(crate) fn sole_vector(property: &PropertyRecord) -> Option<FiniteVector<3>> {
+    vector_value(property.sole_value("PropertyVector")?)
+}
+
 pub(crate) fn axis_text<'a>(
     value: &'a ValueRecord,
     axis: &str,
@@ -317,13 +322,15 @@ pub(crate) fn axis_text<'a>(
     value.attributes.get(attrs[index]).map(String::as_str)
 }
 
-pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
+/// The value element `tag`, where no second element has that tag.
+pub(crate) fn unrepeated<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a ValueRecord> {
     let mut matches = property.values().iter().filter(|value| value.tag == tag);
     let value = matches.next()?;
-    matches
-        .next()
-        .is_none()
-        .then_some(value)?
+    matches.next().is_none().then_some(value)
+}
+
+pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
+    unrepeated(property, tag)?
         .attributes
         .get("value")
         .map(String::as_str)
@@ -438,13 +445,10 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         | "App::PropertyPath"
         | "App::PropertyPersistentObject" => Some(NativeOption::text(attribute(property, root?)?)),
         "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyDirection" => {
-            let vector = vector_value(property.sole_value(root?)?)?;
-            let [x, y, z] = vector.get();
+            let [x, y, z] = sole_vector(property)?.get();
             FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }).map(NativeOption::Vector)
         }
-        "App::PropertyPosition" => {
-            point(vector_value(property.sole_value(root?)?)?).map(NativeOption::Point)
-        }
+        "App::PropertyPosition" => point(sole_vector(property)?).map(NativeOption::Point),
         "App::PropertyColor" => integer(property.sole_value(root?)?.attributes.get("value")?),
         "Materials::PropertyMaterial" => {
             let value = property.sole_value(root?)?;
@@ -480,8 +484,7 @@ pub(crate) fn optional_vector_property(
     properties: &[&PropertyRecord],
     name: &str,
 ) -> Option<FiniteVector<3>> {
-    let property = typed_property(properties, name, &["App::PropertyVector"])?;
-    vector_value(property.values().first()?)
+    sole_vector(typed_property(properties, name, &["App::PropertyVector"])?)
 }
 
 pub(crate) fn bool_property(properties: &[&PropertyRecord], name: &str) -> Option<bool> {

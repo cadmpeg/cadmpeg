@@ -442,6 +442,37 @@ fn applied(source: &Source<'_>, op: Option<BooleanOp>) -> Reading<Boolean> {
     })
 }
 
+pub(super) fn unread_targets(
+    source: &Source<'_>,
+    key: &'static str,
+    parameter: &serde_json::Value,
+) -> Targets {
+    source.usage.remark(key, picks::UNREADABLE);
+    let native = parameter
+        .get("queries")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    row.get("queryString")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|texts| !texts.is_empty())
+        .or_else(|| parameter.get("queries").map(|raw| vec![raw.to_string()]))
+        .and_then(|texts| texts.try_into().ok());
+    Targets::Selected(cadmpeg_ir::design::selection::Selection {
+        native,
+        ..cadmpeg_ir::design::selection::Selection::new(
+            Anchor::Input,
+            cadmpeg_ir::design::selection::Picks::Unread,
+        )
+    })
+}
+
 fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Reading<Targets> {
     if source.flag(default)? || features::parameter(source.record, default).is_err() {
         source.usage.account(&[key]);
@@ -452,8 +483,7 @@ fn targets(source: &Source<'_>, default: &'static str, key: &'static str) -> Rea
     };
     let ids = picks::references(source, key)?;
     if ids.is_empty() && crate::reader::query::has_unresolved_ids(parameter) {
-        source.usage.remark(key, picks::UNREADABLE);
-        return Ok(Targets::unread(Anchor::Input));
+        return Ok(unread_targets(source, key, parameter));
     }
     Ok(Targets::Selected(picks::native_ids(
         &ids,
@@ -1430,7 +1460,7 @@ fn loft(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperat
             } else {
                 None
             },
-            ..Section::new(SectionForm::Profile(selection))
+            ..Section::of(selection)
         });
     }
     if let Some(error) = first_error {

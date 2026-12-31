@@ -550,50 +550,65 @@ impl StepDesignRecipeRecord {
             .flat_map(|cycle| cycle.iter().map(String::as_str))
             .collect();
 
-        // Evaluate structured expressions iteratively until fixed point.
-        for _ in 0..=self.expressions.len() {
-            let mut progressed = false;
-            for expr in &self.expressions {
-                let target = expr.target_parameter.as_str();
-                if result.values.contains_key(target) || cyclic_nodes.contains(target) {
-                    continue;
-                }
-                let StepExpressionKind::Structured { ast } = &expr.kind else {
-                    continue;
-                };
-                if expr
+        // Evaluate each structured expression after the expressions that give
+        // its parameters. A parameter that already has a value, or that lies on
+        // a cycle, orders nothing.
+        let mut givers: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (index, expr) in self.expressions.iter().enumerate() {
+            let target = expr.target_parameter.as_str();
+            if !result.values.contains_key(target) && !cyclic_nodes.contains(target) {
+                givers.entry(target).or_default().push(index);
+            }
+        }
+        let order = cadmpeg_core::graph::dependency_order(
+            self.expressions.len(),
+            |node| {
+                self.expressions[node]
                     .referenced_parameters
                     .iter()
-                    .any(|dep| !result.values.contains_key(dep.as_str()))
-                {
-                    continue;
-                }
-                let target_unit = expr
-                    .unit
-                    .as_deref()
-                    .or_else(|| param_map.get(target).map(|p| p.unit.as_str()))
-                    .unwrap_or(&self.length_unit);
-                match eval_ast(ast, &result.values, target_unit) {
-                    Ok(val) => {
-                        result.values.insert(
-                            target.to_owned(),
-                            StepEvaluatedValue {
-                                value: val,
-                                unit: target_unit.to_owned(),
-                            },
-                        );
-                        progressed = true;
-                    }
-                    Err(err) => {
-                        let pair = (expr.key.clone(), err);
-                        if !result.evaluation_errors.contains(&pair) {
-                            result.evaluation_errors.push(pair);
-                        }
-                    }
-                }
+                    .filter_map(|dep| givers.get(dep.as_str()))
+                    .flatten()
+                    .copied()
+                    .collect::<Vec<_>>()
+            },
+            |node| node,
+        );
+        for expr in order.into_iter().map(|node| &self.expressions[node]) {
+            let target = expr.target_parameter.as_str();
+            if result.values.contains_key(target) || cyclic_nodes.contains(target) {
+                continue;
             }
-            if !progressed {
-                break;
+            let StepExpressionKind::Structured { ast } = &expr.kind else {
+                continue;
+            };
+            if expr
+                .referenced_parameters
+                .iter()
+                .any(|dep| !result.values.contains_key(dep.as_str()))
+            {
+                continue;
+            }
+            let target_unit = expr
+                .unit
+                .as_deref()
+                .or_else(|| param_map.get(target).map(|p| p.unit.as_str()))
+                .unwrap_or(&self.length_unit);
+            match eval_ast(ast, &result.values, target_unit) {
+                Ok(val) => {
+                    result.values.insert(
+                        target.to_owned(),
+                        StepEvaluatedValue {
+                            value: val,
+                            unit: target_unit.to_owned(),
+                        },
+                    );
+                }
+                Err(err) => {
+                    let pair = (expr.key.clone(), err);
+                    if !result.evaluation_errors.contains(&pair) {
+                        result.evaluation_errors.push(pair);
+                    }
+                }
             }
         }
 
@@ -1296,14 +1311,15 @@ enum UnitDimension {
 }
 
 fn unit_to_base(unit: &str) -> Option<(UnitDimension, f64)> {
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, Ft, In, Mm, Rad, M};
     match unit.to_ascii_lowercase().as_str() {
-        "mm" | "millimetre" | "millimeter" => Some((UnitDimension::Length, 1.0)),
-        "cm" | "centimetre" | "centimeter" => Some((UnitDimension::Length, 10.0)),
-        "m" | "metre" | "meter" => Some((UnitDimension::Length, 1000.0)),
-        "in" | "inch" => Some((UnitDimension::Length, 25.4)),
-        "ft" | "foot" => Some((UnitDimension::Length, 304.8)),
-        "rad" | "radian" => Some((UnitDimension::Angle, 1.0)),
-        "deg" | "degree" => Some((UnitDimension::Angle, std::f64::consts::PI / 180.0)),
+        "mm" | "millimetre" | "millimeter" => Some((UnitDimension::Length, Mm.canonical().0)),
+        "cm" | "centimetre" | "centimeter" => Some((UnitDimension::Length, Cm.canonical().0)),
+        "m" | "metre" | "meter" => Some((UnitDimension::Length, M.canonical().0)),
+        "in" | "inch" => Some((UnitDimension::Length, In.canonical().0)),
+        "ft" | "foot" => Some((UnitDimension::Length, Ft.canonical().0)),
+        "rad" | "radian" => Some((UnitDimension::Angle, Rad.canonical().0)),
+        "deg" | "degree" => Some((UnitDimension::Angle, Deg.canonical().0)),
         "" | "unitless" | "scalar" => Some((UnitDimension::Dimensionless, 1.0)),
         _ => None,
     }

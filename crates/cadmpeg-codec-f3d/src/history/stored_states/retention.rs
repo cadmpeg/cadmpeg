@@ -1455,10 +1455,10 @@ impl F3dRetentionState {
         // 3. Per-owner incremental subset localization (`O(Δ)`).
         self.subset_and_spring.localize_dirty_subsets()?;
 
-        // 4. Exact entity-count admission charge matching `finalize_state_topology`
-        //    (`attributes = 0` on Stage-1 Patch).
+        // 4. Exact entity-count admission charge matching `charge_topology`
+        //    (`attributes = 0` on Stage-1 Patch, including `subds`).
         let total = u64_from_index(self.retained_arenas.entity_count());
-        ctx.charge_entities(total, "admit ASM entities")?;
+        cadmpeg_asm::brep::transfer::charge_entity_count(ctx, total)?;
 
         // 5. Incremental `AdmitsTracker` validation + dirty construction attachment (`O(Δ)`).
         self.subset_and_spring.validate_and_attach_dirty()?;

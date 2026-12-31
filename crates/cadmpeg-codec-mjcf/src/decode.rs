@@ -14,6 +14,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -41,13 +42,15 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
+use crate::cameras_sites;
 use crate::dialect;
 use crate::ids;
+use crate::inertia::{self, InertiaOutcome};
 use crate::loss::MjcfLossCode;
 use crate::math::{self, Pose};
 use crate::parse::{
-    self, MjcfActuator, MjcfActuatorKind, MjcfBody, MjcfGeom, MjcfGeomShape, MjcfInertial,
-    MjcfJoint, MjcfJointKind, MjcfModel,
+    self, MjcfActuator, MjcfActuatorKind, MjcfBody, MjcfEquality, MjcfGeom, MjcfGeomShape,
+    MjcfInertial, MjcfJoint, MjcfJointKind, MjcfModel,
 };
 
 const MM_PER_M: f64 = 1_000.0;
@@ -98,7 +101,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     lower.run()?;
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,
@@ -121,6 +127,8 @@ struct Lowerer<'m, 'i, 'l> {
     joint_features: Vec<Feature>,
     body_defs: Vec<cadmpeg_ir::ids::ProductDefinitionId>,
     body_occs: Vec<cadmpeg_ir::ids::OccurrenceId>,
+    body_lookup: BTreeMap<String, usize>,
+    resolved_inertials: Vec<Option<MjcfInertial>>,
 }
 
 impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
@@ -146,6 +154,8 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
             joint_features: Vec::new(),
             body_defs: Vec::new(),
             body_occs: Vec::new(),
+            body_lookup: BTreeMap::new(),
+            resolved_inertials: Vec::new(),
         }
     }
 
@@ -191,9 +201,31 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
 
             self.body_defs.push(def_id);
             self.body_occs.push(occ_id.clone());
+            if let Some(name) = &body.name {
+                self.body_lookup.insert(name.clone(), idx);
+            }
 
-            if let Some(inertial) = body.inertial {
-                self.lower_inertial(idx, &label, &occ_id, inertial)?;
+            let inertial_outcome = inertia::resolve_body_inertial(
+                body,
+                self.model.compiler.inertiafromgeom,
+                self.model.compiler.inertiagrouprange,
+                &self.model.meshes,
+            );
+            match inertial_outcome {
+                InertiaOutcome::Explicit(inertial) | InertiaOutcome::Derived(inertial) => {
+                    self.lower_inertial(idx, &label, &occ_id, inertial)?;
+                    self.resolved_inertials.push(Some(inertial));
+                }
+                InertiaOutcome::Failed => {
+                    self.losses
+                        .push(MjcfLossCode::InertiaNotDerived.note(format!(
+                            "body \"{label}\" mass and inertia could not be derived from its geoms"
+                        )));
+                    self.resolved_inertials.push(None);
+                }
+                InertiaOutcome::None => {
+                    self.resolved_inertials.push(None);
+                }
             }
         }
 
@@ -258,14 +290,19 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
             }
         }
 
-        // Lower <equality><joint> couplings.
-        self.lower_equalities();
+        // Lower <equality> couplings and closed-loop constraints.
+        self.lower_equalities()?;
 
         if !self.joint_features.is_empty() {
             let features = std::mem::take(&mut self.joint_features);
             self.ir
                 .add_scope_group(&root_id, ids::container("joints"), features);
         }
+
+        // Lower <camera> saved views, <site> datum frames, and structured metadata.
+        cameras_sites::lower_cameras(self.model, &self.resolved_inertials, self.ir, self.losses);
+        cameras_sites::lower_sites(self.model, &root_id, self.ir);
+        cameras_sites::lower_structured_attributes(self.model, self.ir);
 
         Ok(())
     }
@@ -297,6 +334,7 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                 ("specular", mat.specular),
                 ("shininess", mat.shininess),
                 ("reflectance", mat.reflectance),
+                ("emission", mat.emission),
             ] {
                 if let (Some(key), Some(real)) = (
                     NonBlankString::new(prop_key.to_owned()),
@@ -638,9 +676,19 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
 
         if let Some(app_id) = app_id {
             if let Some(tess_id) = emitted_tess {
-                self.push_appearance_binding(AppearanceTarget::Tessellation(tess_id), app_id)?;
+                self.push_appearance_binding(
+                    AppearanceTarget::Tessellation(tess_id),
+                    app_id,
+                    None,
+                )?;
             } else if self.bound_definitions.insert(def_id.as_str().to_owned()) {
-                self.push_appearance_binding(AppearanceTarget::Definition(def_id.clone()), app_id)?;
+                let is_root = def_id == &ids::root_definition();
+                let precedence = is_root.then_some(AppearancePrecedence::Nearest);
+                self.push_appearance_binding(
+                    AppearanceTarget::Definition(def_id.clone()),
+                    app_id,
+                    precedence,
+                )?;
             }
         }
         Ok(())
@@ -691,20 +739,16 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
         &mut self,
         target: AppearanceTarget,
         appearance: cadmpeg_ir::ids::AppearanceId,
+        precedence: Option<AppearancePrecedence>,
     ) -> Result<(), CodecError> {
         let idx = self.binding_counter;
         self.binding_counter = self
             .binding_counter
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("MJCF binding count overflowed"))?;
-        self.ir
-            .model
-            .appearance_bindings
-            .push(AppearanceBinding::new(
-                ids::appearance_binding(idx),
-                target,
-                appearance,
-            ));
+        let mut binding = AppearanceBinding::new(ids::appearance_binding(idx), target, appearance);
+        binding.precedence = precedence;
+        self.ir.model.appearance_bindings.push(binding);
         Ok(())
     }
 
@@ -900,73 +944,249 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
         (motion, drive_axis, limits, drives)
     }
 
-    fn lower_equalities(&mut self) {
-        for (eq_idx, eq) in self.model.equalities.iter().enumerate() {
-            let Some(j1) = self.joint_lookup.get(&eq.joint1) else {
-                self.losses
-                    .push(MjcfLossCode::UnsupportedEquality.note(format!(
-                        "equality joint1 \"{}\" does not name a decoded hinge or slide joint",
-                        eq.joint1
-                    )));
-                continue;
-            };
-            let Some(j2) = self.joint_lookup.get(&eq.joint2) else {
-                self.losses
-                    .push(MjcfLossCode::UnsupportedEquality.note(format!(
-                        "equality joint2 \"{}\" does not name a decoded hinge or slide joint",
-                        eq.joint2
-                    )));
-                continue;
-            };
-            let unit1 = if j1.is_hinge { 1.0 } else { MM_PER_M };
-            let unit2 = if j2.is_hinge { 1.0 } else { MM_PER_M };
-            let c0 = eq.polycoef[0];
-            let c1 = eq.polycoef[1];
-            let Some(ratio) = FiniteReal::new(c1 * unit1 / unit2) else {
-                self.losses
-                    .push(MjcfLossCode::UnsupportedEquality.note(format!(
-                        "equality joint ({}, {}) has non-finite ratio",
-                        eq.joint1, eq.joint2
-                    )));
-                continue;
-            };
-            let Some(offset) = FiniteReal::new((j1.ref_val + c0 - c1 * j2.ref_val) * unit1) else {
-                self.losses
-                    .push(MjcfLossCode::UnsupportedEquality.note(format!(
-                        "equality joint ({}, {}) has non-finite offset",
-                        eq.joint1, eq.joint2
-                    )));
-                continue;
-            };
-            let picks = vec![
-                Picked::new(PickTarget::Feature(j2.feature_id.clone())),
-                Picked::new(PickTarget::Feature(j1.feature_id.clone())),
-            ];
-            let Ok(selection) = Selection::named(Anchor::Current, picks) else {
-                continue;
-            };
-            let joint = Joint::new(
-                [
-                    connector(None, Transform::identity()),
-                    connector(None, Transform::identity()),
-                ],
-                JointKind::Coupling {
-                    coupling: Coupling::Linear {
-                        axes: [j2.drive_axis, j1.drive_axis],
-                        ratio,
-                        offset,
-                    },
-                    joints: Some(selection),
-                },
-            );
-            let fid = ids::feature(&format!("eq_{eq_idx}_{}_{}", eq.joint1, eq.joint2));
-            let mut feature = Feature::new(
-                fid,
-                FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
-            );
-            feature.name = Some(format!("eq_{}_{}", eq.joint1, eq.joint2));
-            self.joint_features.push(feature);
+    fn resolve_body_endpoint(
+        &self,
+        name: &str,
+    ) -> Option<(Option<cadmpeg_ir::ids::OccurrenceId>, Pose)> {
+        if name == "world" {
+            return Some((None, Pose::default()));
         }
+        let &idx = self.body_lookup.get(name)?;
+        let occ = self.body_occs.get(idx)?.clone();
+        let world_pose = self.model.bodies.get(idx)?.world_pose;
+        Some((Some(occ), world_pose))
+    }
+
+    fn lower_equalities(&mut self) -> Result<(), CodecError> {
+        let codec = cadmpeg_ir::codec_id!("mjcf");
+        for (eq_idx, eq) in self.model.equalities.iter().enumerate() {
+            match eq {
+                MjcfEquality::Joint {
+                    joint1,
+                    joint2,
+                    polycoef,
+                } => {
+                    let Some(j1) = self.joint_lookup.get(joint1) else {
+                        self.losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "equality joint1 \"{joint1}\" does not name a decoded hinge or slide joint"
+                            )));
+                        continue;
+                    };
+                    let Some(j2) = self.joint_lookup.get(joint2) else {
+                        self.losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "equality joint2 \"{joint2}\" does not name a decoded hinge or slide joint"
+                            )));
+                        continue;
+                    };
+                    let unit1 = if j1.is_hinge { 1.0 } else { MM_PER_M };
+                    let unit2 = if j2.is_hinge { 1.0 } else { MM_PER_M };
+                    let c0 = polycoef[0];
+                    let c1 = polycoef[1];
+                    let Some(ratio) = FiniteReal::new(c1 * unit1 / unit2) else {
+                        self.losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "equality joint ({joint1}, {joint2}) has non-finite ratio"
+                            )));
+                        continue;
+                    };
+                    let Some(offset) = FiniteReal::new((j1.ref_val + c0 - c1 * j2.ref_val) * unit1)
+                    else {
+                        self.losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "equality joint ({joint1}, {joint2}) has non-finite offset"
+                            )));
+                        continue;
+                    };
+                    let picks = vec![
+                        Picked::new(PickTarget::Feature(j2.feature_id.clone())),
+                        Picked::new(PickTarget::Feature(j1.feature_id.clone())),
+                    ];
+                    let Ok(selection) = Selection::named(Anchor::Current, picks) else {
+                        continue;
+                    };
+                    let joint = Joint::new(
+                        [
+                            connector(None, Transform::identity()),
+                            connector(None, Transform::identity()),
+                        ],
+                        JointKind::Coupling {
+                            coupling: Coupling::Linear {
+                                axes: [j2.drive_axis, j1.drive_axis],
+                                ratio,
+                                offset,
+                            },
+                            joints: Some(selection),
+                        },
+                    );
+                    let fid = ids::feature(&format!("eq_{eq_idx}_{joint1}_{joint2}"));
+                    let mut feature = Feature::new(
+                        fid,
+                        FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
+                    );
+                    feature.name = Some(format!("eq_{joint1}_{joint2}"));
+                    self.joint_features.push(feature);
+                }
+                MjcfEquality::Weld {
+                    name,
+                    body1,
+                    body2,
+                    relpose,
+                    anchor,
+                    active,
+                } => {
+                    let Some((occ1, w1)) = self.resolve_body_endpoint(body1) else {
+                        self.losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "equality weld body1 \"{body1}\" does not name a decoded body"
+                            )));
+                        continue;
+                    };
+                    let Some((occ2, w2)) = self.resolve_body_endpoint(body2) else {
+                        self.losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "equality weld body2 \"{body2}\" does not name a decoded body"
+                            )));
+                        continue;
+                    };
+                    // Frame of body2 expressed in body1's local coordinates.
+                    let t12 = relpose.unwrap_or_else(|| w1.inverse().then(&w2));
+                    let (f1_pose, f2_pose) = if let Some(anc) = anchor {
+                        let a_world = w1.then(&Pose {
+                            pos: *anc,
+                            quat: [1.0, 0.0, 0.0, 0.0],
+                        });
+                        let a_in_2 = w2.inverse().then(&a_world);
+                        let rel_quat = t12.quat;
+                        (
+                            Pose {
+                                pos: *anc,
+                                quat: rel_quat,
+                            },
+                            Pose {
+                                pos: a_in_2.pos,
+                                quat: [1.0, 0.0, 0.0, 0.0],
+                            },
+                        )
+                    } else {
+                        (t12, Pose::default())
+                    };
+                    let mut joint = Joint::new(
+                        [
+                            connector(occ1, pose_to_transform_mm(&f1_pose)?),
+                            connector(occ2, pose_to_transform_mm(&f2_pose)?),
+                        ],
+                        JointKind::Motion {
+                            motion: JointMotion::Rigid,
+                            axes: None,
+                            offset: JointOffset::new(),
+                            limits: Vec::new(),
+                            drives: Vec::new(),
+                        },
+                    );
+                    if let (Some(k), Some(v)) = (
+                        CodecName::new(&codec, "equality"),
+                        NonBlankString::new("weld".to_owned()),
+                    ) {
+                        joint
+                            .native_options
+                            .insert(k, NativeOption::Text(Dimension::Literal(v)));
+                    }
+                    if !active {
+                        if let Some(k) = CodecName::new(&codec, "active") {
+                            joint
+                                .native_options
+                                .insert(k, NativeOption::Bool(Dimension::Literal(false)));
+                        }
+                    }
+                    let label = name
+                        .clone()
+                        .unwrap_or_else(|| format!("weld_{body1}_{body2}"));
+                    let fid = ids::feature(&format!("weld_{eq_idx}_{label}"));
+                    let mut feature = Feature::new(
+                        fid,
+                        FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
+                    );
+                    feature.name = Some(label);
+                    self.joint_features.push(feature);
+                }
+                MjcfEquality::Connect {
+                    name,
+                    body1,
+                    body2,
+                    anchor,
+                    active,
+                } => {
+                    let Some((occ1, w1)) = self.resolve_body_endpoint(body1) else {
+                        self.losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "equality connect body1 \"{body1}\" does not name a decoded body"
+                            )));
+                        continue;
+                    };
+                    let Some((occ2, w2)) = self.resolve_body_endpoint(body2) else {
+                        self.losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "equality connect body2 \"{body2}\" does not name a decoded body"
+                            )));
+                        continue;
+                    };
+                    let anchor_world = w1.then(&Pose {
+                        pos: *anchor,
+                        quat: [1.0, 0.0, 0.0, 0.0],
+                    });
+                    let anchor_in_2 = w2.inverse().then(&anchor_world).pos;
+                    let f1_pose = Pose {
+                        pos: *anchor,
+                        quat: [1.0, 0.0, 0.0, 0.0],
+                    };
+                    let f2_pose = Pose {
+                        pos: anchor_in_2,
+                        quat: [1.0, 0.0, 0.0, 0.0],
+                    };
+                    let mut joint = Joint::new(
+                        [
+                            connector(occ1, pose_to_transform_mm(&f1_pose)?),
+                            connector(occ2, pose_to_transform_mm(&f2_pose)?),
+                        ],
+                        JointKind::Motion {
+                            motion: JointMotion::Ball,
+                            axes: None,
+                            offset: JointOffset::new(),
+                            limits: Vec::new(),
+                            drives: Vec::new(),
+                        },
+                    );
+                    if let (Some(k), Some(v)) = (
+                        CodecName::new(&codec, "equality"),
+                        NonBlankString::new("connect".to_owned()),
+                    ) {
+                        joint
+                            .native_options
+                            .insert(k, NativeOption::Text(Dimension::Literal(v)));
+                    }
+                    if !active {
+                        if let Some(k) = CodecName::new(&codec, "active") {
+                            joint
+                                .native_options
+                                .insert(k, NativeOption::Bool(Dimension::Literal(false)));
+                        }
+                    }
+                    let label = name
+                        .clone()
+                        .unwrap_or_else(|| format!("connect_{body1}_{body2}"));
+                    let fid = ids::feature(&format!("connect_{eq_idx}_{label}"));
+                    let mut feature = Feature::new(
+                        fid,
+                        FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
+                    );
+                    feature.name = Some(label);
+                    self.joint_features.push(feature);
+                }
+            }
+        }
+        Ok(())
     }
 }
 

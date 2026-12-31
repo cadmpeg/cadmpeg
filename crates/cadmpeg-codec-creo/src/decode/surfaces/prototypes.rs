@@ -25,7 +25,7 @@ use crate::surface::revolution::complete_rows;
 use crate::surface::{SurfaceParameterRecord, SurfacePrototypeRecord};
 
 use super::super::sweep::nurbs::interpolation_spline_surface;
-use crate::vecmath::{cross, dot, local_system_lanes};
+use crate::vecmath::{cross, dot, local_system_columns, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
 
@@ -187,10 +187,8 @@ fn prototype_analytic_local_frame(
                 )));
                 return Ok(None);
             }
-            let slots = values.get();
-            let reference = [slots[0], slots[3], slots[6]];
-            let axis = [slots[2], slots[5], slots[8]];
-            return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+            let [reference, _, axis, origin] = local_system_columns(values.get());
+            return Ok(Some((origin, axis, reference)));
         }
         if matches!(
             record.family,
@@ -202,10 +200,8 @@ fn prototype_analytic_local_frame(
                 if (end == body.len() || body.get(end..) == Some(&[0xe1]))
                     && crate::scalar::rotation_plane_axes(values.as_raw()).is_some()
                 {
-                    let slots = values.get();
-                    let reference = [slots[0], slots[3], slots[6]];
-                    let axis = [slots[2], slots[5], slots[8]];
-                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                    let [reference, _, axis, origin] = local_system_columns(values.get());
+                    return Ok(Some((origin, axis, reference)));
                 }
             }
         }
@@ -220,8 +216,8 @@ fn prototype_analytic_local_frame(
             if end == body.len() || body.get(end..) == Some(&[0xe1]) {
                 if let Some((reference, axis)) = crate::scalar::rotation_plane_axes(values.as_raw())
                 {
-                    let slots = values.get();
-                    return Ok(Some(([slots[9], slots[10], slots[11]], axis, reference)));
+                    let [.., origin] = local_system_lanes(values.get());
+                    return Ok(Some((origin, axis, reference)));
                 }
             }
         }
@@ -942,7 +938,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
             ctx,
             ir,
             annotations,
-            id,
+            id.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
             CarrierRecord {
                 section: section.name(),
@@ -956,7 +952,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
         if inherited_extents {
             losses.push(crate::loss::CreoLossCode::SplineRowExtentsAssumed.note(format!(
                 "Spline surface {} assumes omitted array extents from the preceding complete spline row", row.id
-            )));
+            )).with_entity(id.as_str()));
         }
         add_transferred(&mut transferred, 1)?;
     }

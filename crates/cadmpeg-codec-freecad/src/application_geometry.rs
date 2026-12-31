@@ -30,8 +30,7 @@ pub(crate) fn transfer(
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
     admitted_entities: &mut u64,
-) -> Result<bool, CodecError> {
-    let mut transferred = false;
+) -> Result<(), CodecError> {
     let by_name = entries
         .iter()
         .rev()
@@ -78,7 +77,6 @@ pub(crate) fn transfer(
             ir.model
                 .tessellations
                 .push(parse_mesh(property, entry.data())?);
-            transferred = true;
         } else if geometry_kind == GeometryKind::Points {
             let points = parse_points(
                 ctx,
@@ -88,10 +86,9 @@ pub(crate) fn transfer(
                 admitted_entities,
             )?;
             ir.geometry.points.extend(points);
-            transferred = true;
         }
     }
-    Ok(transferred)
+    Ok(())
 }
 
 pub(crate) fn payload_entry(
@@ -421,10 +418,7 @@ impl<'a> Reader<'a> {
     }
 
     fn f32(&mut self, order: ByteOrder) -> Result<f32, CodecError> {
-        Ok(match order {
-            ByteOrder::Little => self.view.req_f32_le()?,
-            ByteOrder::Big => self.view.req_f32_be()?,
-        })
+        self.u32(order).map(f32::from_bits)
     }
 
     fn count(&mut self, order: ByteOrder, label: &str) -> Result<usize, CodecError> {

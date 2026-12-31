@@ -94,7 +94,10 @@ pub(crate) enum SolidEdgeLossCode {
     SketchFixedPointAssumed,
     SketchProjectionEndsDiffer,
     SketchDimensionDrivingAssumed,
+    SketchDimensionPointsAssumed,
     SketchDimensionFormulaUnread,
+    SketchProxyTagAssumed,
+    SketchProjectedOperandAssumed,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
     SketchArcFieldAssumed,
@@ -549,9 +552,20 @@ impl SolidEdgeLossCode {
                 "sketch.dimension-driving-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchDimensionPointsAssumed => (
+                "sketch.dimension-points-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchDimensionFormulaUnread => (
                 "sketch.dimension-formula-unread",
                 LossTaxonomy::RecordNotTyped,
+            ),
+            Self::SketchProxyTagAssumed => {
+                ("sketch.proxy-tag-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::SketchProjectedOperandAssumed => (
+                "sketch.projected-operand-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",

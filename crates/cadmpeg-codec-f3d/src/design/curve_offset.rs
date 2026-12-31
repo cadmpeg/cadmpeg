@@ -6,7 +6,6 @@
 use crate::design::sketches::{
     SketchEntity, SketchGeometry, SketchOffsetPair, SpatialSketchGeometry, SpatialSketchProfile,
 };
-use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
@@ -17,6 +16,7 @@ use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, Length, UnitVector2};
 use std::collections::HashSet;
 
 use super::dimensions::measure::separation;
+use cadmpeg_ir::scalar::scalar_close_at;
 
 /// Shortest offset distance.
 const EPS_OFFSET_DISTANCE: f64 = 1.0e-9;
@@ -44,8 +44,8 @@ pub(super) fn offset_of_pairs<'a>(
     pairs: impl IntoIterator<Item = [&'a SketchEntity; 2]>,
     measure: impl Fn(&SketchGeometry, &SketchGeometry) -> Option<f64>,
 ) -> Option<CurveOffset> {
-    let mut used: HashSet<&SketchEntityId> = HashSet::new();
     let mut offsets = Vec::new();
+    let mut used = HashSet::new();
     let mut shared: Option<f64> = None;
     for [source, result] in pairs {
         if !used.insert(source.id()) || !used.insert(result.id()) {
@@ -54,8 +54,7 @@ pub(super) fn offset_of_pairs<'a>(
         let distance = measure(&source.geometry, &result.geometry)?;
         let magnitude = distance.abs();
         let shared = *shared.get_or_insert(magnitude);
-        if magnitude <= EPS_OFFSET_DISTANCE
-            || (magnitude - shared).abs() > EPS_ONE_DISTANCE * (1.0 + magnitude.max(shared))
+        if magnitude <= EPS_OFFSET_DISTANCE || !scalar_close_at(magnitude, shared, EPS_ONE_DISTANCE)
         {
             return None;
         }
@@ -180,8 +179,7 @@ pub(super) fn parallel_line_offset(
         source.direction.cross(delta).z
     };
     let (start, end) = (offset(result.through), offset(result.end()?));
-    let scale = 1.0 + start.abs().max(end.abs());
-    ((start - end).abs() <= scale * EPS_PARALLEL_LINE).then_some(start)
+    scalar_close_at(start, end, EPS_PARALLEL_LINE).then_some(start)
 }
 
 /// The positive offset magnitude between two 3D sketch curves that lie in the

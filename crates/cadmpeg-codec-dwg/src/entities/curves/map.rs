@@ -89,6 +89,8 @@ pub(crate) struct CurveLossCounts {
     pub(crate) wipeout_mask_not_transferred: usize,
     pub(crate) mesh_subd_fallback: usize,
     pub(crate) mesh_subent_overrides: usize,
+    pub(crate) mesh_invalid_indices: usize,
+    pub(crate) mesh_off_outline: usize,
     pub(crate) hatch_fill_not_transferred: usize,
 }
 
@@ -159,6 +161,15 @@ impl CurveLossCounts {
                 "{} MESH entity record(s) carried per-subentity appearance overrides not transferred",
                 self.mesh_subent_overrides
             )));
+        }
+        if self.mesh_invalid_indices > 0 {
+            losses.push(DwgLossCode::CurveEntityInvalid.note(format!(
+                "{} polyface mesh face index record(s) named no vertex and were skipped",
+                self.mesh_invalid_indices
+            )));
+        }
+        if let Some(message) = cadmpeg_tessellate::outside_outline(self.mesh_off_outline) {
+            losses.push(DwgLossCode::MeshFaceCutApproximated.note(message));
         }
         if self.hatch_fill_not_transferred > 0 {
             losses.push(DwgLossCode::HatchFillNotTransferred.note(format!(

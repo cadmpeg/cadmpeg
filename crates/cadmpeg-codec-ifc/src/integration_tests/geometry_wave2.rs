@@ -652,3 +652,81 @@ fn decodes_extended_properties_unit_overrides_material_profiles_and_void_fill() 
         );
     }
 }
+
+#[test]
+fn a_self_crossing_polygonal_face_keeps_its_triangles_and_is_reported() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'BowProj',$,$,$,$,$,#2);\n\
+        #20=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(4.,4.,0.),(4.,0.,0.),(0.,2.,0.)));\n\
+        #21=IFCINDEXEDPOLYGONALFACE((1,2,3,4));\n\
+        #22=IFCPOLYGONALFACESET(#20,.F.,(#21),$);\n\
+        #23=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#22));\n\
+        #24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));\n\
+        #25=IFCWALL('w1',$,'Bow',$,$,$,#24,$);\n\
+    ";
+    let (ir, losses) = decode_checked(&synthetic_ifc("IFC4", "2;1", body));
+    assert_eq!(ir.model.tessellations.len(), 1);
+    assert!(losses
+        .iter()
+        .any(|loss| IfcLossCode::GeometryInvalid.matches(loss)));
+}
+
+/// A square of side 20 with two holes, clipped from below at `z = 1`. From
+/// the first hole, the nearest corner of the square lies behind the second.
+fn decode_hidden_corner_slab() -> cadmpeg_ir::CadIr {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'HoledProj',$,$,$,$,$,#2);\n\
+        #11=IFCDIRECTION((0.,0.,1.));\n\
+        #20=IFCCARTESIANPOINTLIST2D(((0.,0.),(20.,0.),(20.,20.),(0.,20.)));\n\
+        #21=IFCINDEXEDPOLYCURVE(#20,(IFCLINEINDEX((1,2,3,4,1))),$);\n\
+        #22=IFCCARTESIANPOINTLIST2D(((6.,6.),(8.,6.),(8.,8.),(6.,8.)));\n\
+        #23=IFCINDEXEDPOLYCURVE(#22,(IFCLINEINDEX((1,2,3,4,1))),$);\n\
+        #24=IFCCARTESIANPOINTLIST2D(((2.,1.),(5.,1.),(5.,4.),(2.,4.)));\n\
+        #25=IFCINDEXEDPOLYCURVE(#24,(IFCLINEINDEX((1,2,3,4,1))),$);\n\
+        #26=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,'Holed',#21,(#23,#25));\n\
+        #27=IFCEXTRUDEDAREASOLID(#26,$,#11,100.);\n\
+        #31=IFCEXTRUDEDAREASOLIDTAPERED(#26,$,#11,100.,#26);\n\
+        #28=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#31));\n\
+        #29=IFCPRODUCTDEFINITIONSHAPE($,$,(#28));\n\
+        #30=IFCSLAB('s1',$,'Swept',$,$,$,#29,$);\n\
+        #40=IFCCARTESIANPOINT((0.,0.,1.));\n\
+        #41=IFCAXIS2PLACEMENT3D(#40,#11,$);\n\
+        #42=IFCPLANE(#41);\n\
+        #43=IFCHALFSPACESOLID(#42,.T.);\n\
+        #44=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#27,#43);\n\
+        #45=IFCSHAPEREPRESENTATION(#9,'Body','Clipping',(#44));\n\
+        #46=IFCPRODUCTDEFINITIONSHAPE($,$,(#45));\n\
+        #47=IFCSLAB('s2',$,'Clipped',$,$,$,#46,$);\n\
+        #80=IFCRELAGGREGATES('ra',$,$,$,#10,(#30,#47));\n";
+    decode_checked(&synthetic_ifc("IFC4", "2;1", body)).0
+}
+
+/// The summed area of the triangles of `def_name` that lie in the plane
+/// `z = height`, each counted whole whichever way it turns.
+fn area_at_height(ir: &cadmpeg_ir::CadIr, def_name: &str, height: f64) -> f64 {
+    let (vertices, triangles) = mesh_for_def(ir, def_name);
+    triangles
+        .iter()
+        .map(|corners| corners.map(|at| vertices[usize::try_from(at).expect("vertex index")]))
+        .filter(|corners| corners.iter().all(|p| (p[2] - height).abs() < 1e-6))
+        .map(|[a, b, c]| {
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+        })
+        .sum()
+}
+
+#[test]
+fn a_swept_cap_with_a_corner_hidden_behind_a_hole_covers_only_the_material() {
+    let area = area_at_height(&decode_hidden_corner_slab(), "Swept", 0.0);
+    assert!((area - 387.0).abs() < 1e-6, "area={area}");
+}
+
+#[test]
+fn a_clipped_face_with_a_corner_hidden_behind_a_hole_covers_only_the_material() {
+    let area = area_at_height(&decode_hidden_corner_slab(), "Clipped", 1.0);
+    assert!((area - 387.0).abs() < 1e-6, "area={area}");
+}

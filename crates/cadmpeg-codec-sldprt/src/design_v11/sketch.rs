@@ -157,6 +157,8 @@ pub(super) struct Sketches {
     pub(super) derived: Vec<(SketchEntityId, Derivation)>,
     /// The entities that their sketch deleted.
     pub(super) deleted: HashSet<SketchEntityId>,
+    /// The ends of the curves that state none, as a spline without end knots.
+    pub(super) evaluated_ends: HashMap<SketchEntityId, [FinitePoint2; 2]>,
     /// The rows that the definition of a derived entity or a pattern states.
     pub(super) stated_rows: Vec<SketchConstraintId>,
     /// The rows with an operand outside their sketch that has no name in the design.
@@ -561,7 +563,7 @@ fn placed_block<'a>(
     }
     let mut points = Vec::new();
     for copy in copied {
-        let ([start, end], Some(_)) = (copy.endpoint_refs.as_slice(), ends(&copy.geometry)) else {
+        let [start, end] = copy.endpoint_refs.as_slice() else {
             continue;
         };
         for (native, side) in [(start, "start"), (end, "end")] {

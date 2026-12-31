@@ -170,6 +170,8 @@ fn decodes_articulated_robot_arm_cleanly() {
         .any(|b| b.appearance == steel.id));
     assert!(!ir.model.appearance_bindings.is_empty());
 
+    assert!(decoded.report().geometry_transferred());
+
     // Verify inline mesh wedge scale (z scaled by 2 -> 200 mm).
     let wedge = ir
         .model
@@ -421,10 +423,12 @@ fn reports_honest_losses_for_unsupported_constructs() {
       <equality>
         <connect body1="a" body2="b" anchor="0 0 0"/>
       </equality>
-      <tendon/>
+      <tendon>
+        <spatial name="unsupported_rope"/>
+      </tendon>
       <sensor/>
       <contact>
-        <pair geom1="a" geom2="b"/>
+        <unknown geom1="a" geom2="b"/>
       </contact>
     </mujoco>"#;
     let decoded = decode(xml.as_bytes()).expect("decode with losses");

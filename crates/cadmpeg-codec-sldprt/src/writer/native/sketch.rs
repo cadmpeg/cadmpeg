@@ -16,6 +16,7 @@ use super::archive::Archive;
 use super::block::{block, named, Schema, Tail, TAIL};
 use super::tree::{unit_component, ORIGIN_PLANE_REFERENCE};
 use super::TIME_STAMP;
+use crate::carchive::rules::feature::GROUP_ID_BASE;
 use crate::classification::PrincipalPlane;
 use crate::records::SketchRelationKind;
 
@@ -131,8 +132,6 @@ impl DimensionClass {
 
 /// The marker in a sketch's tail: u32 `3`.
 const PROFILE_MARKER: u32 = 3;
-
-const NO_CONTOUR_GROUPS: u32 = 100_000;
 
 const POINT_ORIGIN_TOLERANCE_M: f64 = 1.0e-9;
 
@@ -795,7 +794,7 @@ pub(super) fn sketch_end(archive: &mut Archive, plane: PrincipalPlane, of: Plane
     archive.u32(0);
     archive.u16(0);
     archive.u32(0);
-    archive.u32(NO_CONTOUR_GROUPS);
+    archive.u32(GROUP_ID_BASE);
     archive.u16(0);
     archive.null();
     reference_plane(archive, plane, of);

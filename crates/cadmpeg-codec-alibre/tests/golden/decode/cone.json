@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -408,8 +405,6 @@
           "name": "R1"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [
         [
           {
@@ -916,8 +911,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -2053,7 +2047,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2417,24 +2410,6 @@
           },
           "kind": "fields"
         },
-        "alibre:brep:entity#25": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#31": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#32": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
         "alibre:brep:entity#35": {
           "fields": {
             "geometry.value.axis": "derived",
@@ -2713,7 +2688,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "7ea94d4f011271b042c5b89f29e769aea3ac3cc24507cf0e38bb2d0eac685274",
+    "content_digest": "78db1a24e7e0a9e2b700e518ab384873baf806464e315c289ad4998656c39068",
     "decode_digest": "280a3641d93431b621ae25c16ef4e3354dcdcc805991e68874cd75f46497eadd",
     "file_digests": {},
     "retained_records": {},

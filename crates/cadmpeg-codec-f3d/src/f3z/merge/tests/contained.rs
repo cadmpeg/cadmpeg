@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! External occurrences placed by their contained occurrences' component paths.
 
-use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
+use crate::test_support::path_carrier::{
+    carrier_record, carrier_record_closed_by, element, single_closing_reference,
+};
 use crate::test_support::translation;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::{local_reference, typed_cross_document_reference};
+use crate::test_support::{
+    inline_typed_cross_document_reference, local_reference, typed_cross_document_reference,
+};
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
@@ -16,9 +20,13 @@ use cadmpeg_f3d_native::records::xref::{
     XrefContainedPose, XrefOwnedPose, XrefPlacementSource, XrefReference,
 };
 
+mod member_nested;
+mod nested_path;
 mod owner_chain;
+mod repeated_insertion;
 
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+const NESTED_ROLE: &str = "ccccdddd-eeee-ffff-0000-111122223333";
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
 
@@ -128,6 +136,7 @@ fn with_owned(
         operation_pose: None,
         contained_poses,
         owned_poses,
+        nested_contained_poses: Vec::new(),
         hidden_contained: Vec::new(),
         id: "f3d:xref:reference#0-occurrence-0".to_owned(),
         ordinal: 0,
@@ -571,6 +580,128 @@ fn inline_local(target: u64, type_guid: &str) -> Vec<u8> {
     bytes
 }
 
+/// The path elements of a nested-design carrier: the root component of the
+/// design that the referenced design places, this document's placement 8506,
+/// and the placement `contained` in the referenced design.
+fn nested_elements(contained: u64) -> [Vec<u8>; 3] {
+    [
+        element(
+            inline_typed_cross_document_reference(152, ROOT_COMPONENT, NESTED_ROLE),
+            48,
+        ),
+        element(inline_local(8506, PLACEMENT), 0),
+        element(
+            inline_typed_cross_document_reference(contained, PLACEMENT, ROLE),
+            2,
+        ),
+    ]
+}
+
+/// A nested-design carrier that stores its [`nested_elements`] in `order`.
+fn nested_carrier(
+    entity_id: u64,
+    order: [usize; 3],
+    contained: u64,
+    world: [[f64; 4]; 4],
+) -> Vec<u8> {
+    let elements = nested_elements(contained);
+    let mut chain = 2_u32.to_le_bytes().to_vec();
+    chain.extend(inline_local(8506, PLACEMENT));
+    chain.extend(inline_typed_cross_document_reference(
+        contained, PLACEMENT, ROLE,
+    ));
+    carrier_record_closed_by(
+        b"284",
+        entity_id,
+        &order.map(|index| elements[index].clone()),
+        Some(world),
+        &chain,
+        &[
+            inline_typed_cross_document_reference(152, ROOT_COMPONENT, NESTED_ROLE),
+            local_reference(3),
+        ],
+    )
+}
+
+fn nested_retained(entity_id: u64, contained: u64, world: [[f64; 4]; 4]) -> XrefContainedPose {
+    nested_pose(nested_carrier(entity_id, [0, 1, 2], contained, world))
+}
+
+fn nested_pose(bytes: Vec<u8>) -> XrefContainedPose {
+    let pose = crate::xref::contained_component_path_pose(&bytes, None).unwrap();
+    XrefContainedPose {
+        carrier_record_index: pose.carrier_record_index,
+        frame_bytes: bytes.into(),
+        contained_record_index: pose.contained_record_index,
+        owner_record_indices: pose.owner_record_indices,
+        transform: pose.transform.map(|rows| rows.try_into().unwrap()),
+    }
+}
+
+/// A nested-design carrier that lists a local owner states a saved state: it
+/// moves nothing, and it is reported also when the reference has no other pose.
+#[test]
+fn a_nested_design_carrier_with_a_local_owner_stays_native() {
+    let [component, placement, contained] = nested_elements(496);
+    let mut chain = 3_u32.to_le_bytes().to_vec();
+    chain.extend(local_reference(9222));
+    chain.extend(inline_local(8506, PLACEMENT));
+    chain.extend(inline_typed_cross_document_reference(496, PLACEMENT, ROLE));
+    let bytes = carrier_record_closed_by(
+        b"284",
+        12,
+        &[
+            component,
+            placement,
+            element(local_reference(9222), 1),
+            contained,
+        ],
+        Some(translation(9.0, 0.0, 0.0)),
+        &chain,
+        &[
+            inline_typed_cross_document_reference(152, ROOT_COMPONENT, NESTED_ROLE),
+            local_reference(3),
+        ],
+    );
+    let pose = nested_pose(bytes);
+    assert_eq!(pose.owner_record_indices, [9222]);
+    let (ir, losses, _) = placed_reference(reference(vec![pose]), 10.0);
+    for (position, expected) in [(3, 10.0), (5, 30.0), (6, -30.0)] {
+        let x = ir.model.occurrences[position].transform.unwrap().rows()[0][3];
+        assert!((x - expected).abs() < 1e-9, "{position}: {x}");
+    }
+    assert_eq!(losses, [F3dLossCode::XrefContainedPoseNative.kind()]);
+}
+
+#[test]
+fn a_nested_design_carrier_can_name_the_nested_occurrence_before_the_component() {
+    let world = translation(20.0, 0.3, 5.0);
+    for order in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
+        let bytes = nested_carrier(11, order, 166, world);
+        let pose = crate::xref::contained_component_path_pose(&bytes, None).unwrap();
+        assert_eq!(
+            (
+                pose.component_record_index,
+                pose.contained_record_index,
+                pose.placement_record_index,
+                pose.owner_record_indices.as_slice(),
+                pose.role.as_str(),
+                pose.transform,
+            ),
+            (152, 166, 8506, &[][..], ROLE, Some(world)),
+            "{order:?}"
+        );
+        assert!(
+            crate::xref::component_path_names_contained(&bytes, 8506, 166),
+            "{order:?}"
+        );
+    }
+    // The specification gives no form with the component before the nested
+    // occurrence and the document placement last.
+    let bytes = nested_carrier(11, [0, 2, 1], 166, world);
+    assert!(crate::xref::contained_component_path_pose(&bytes, None).is_none());
+}
+
 #[test]
 fn conflicting_contained_carriers_keep_the_child_and_place_the_insertion() {
     let (ir, losses, _) = placed_reference(
@@ -864,4 +995,154 @@ fn placements_of_one_shared_member_each_take_their_own_contained_pose() {
         let expected = 10.0 * (23.0 + f64::from(u32::try_from(placement).unwrap())) - 35.0;
         assert!((x - expected).abs() < 1e-9, "placement {placement}: {x}");
     }
+}
+
+/// A holder member placed twice holds one insertion of a nested member below
+/// its local occurrence. No other occurrence places the nested member, so its
+/// records sit in a nested scope. The holder's cross-document carriers store
+/// two parts of the nested member, moved as one: the insertion moves in each
+/// holder placement, and the parts keep their places inside it.
+#[test]
+fn a_member_boundary_moves_the_nested_insertion_in_each_placement_of_its_holder() {
+    const REFERENCE: &str = "f3d:holder-0@xref:reference#0-occurrence-0";
+    const OWNER: &str = "f3d:holder-0@Design/BulkStream.dat:design-component-occurrence#20";
+    const PARTS: [(&str, u32, f64); 2] = [
+        (
+            "f3d:holder-0/xref/part@Design/BulkStream.dat:design-component-occurrence#496",
+            496,
+            0.0,
+        ),
+        (
+            "f3d:holder-0/xref/part@Design/BulkStream.dat:design-component-occurrence#497",
+            497,
+            7.0,
+        ),
+    ];
+    let definition = |id: &str| {
+        ProductDefinition::new(
+            cadmpeg_ir::ids::ProductDefinitionId::mint(id).unwrap(),
+            Storage::Embedded,
+        )
+    };
+    let mut reference = reference(vec![
+        retained(12, 496, &[20], translation(3.0, 4.0, 5.0)),
+        retained(13, 497, &[20], translation(3.7, 4.0, 5.0)),
+    ]);
+    reference.id = REFERENCE.to_owned();
+    let mut root = definition("f3d:model:component#root");
+    let mut holder = definition("f3d:holder-0@model:component#root");
+    let mut carriage = definition("f3d:holder-0@model:component#carriage");
+    let mut nested = definition("f3d:holder-0/xref/part@model:component#root");
+    let mut scopes = crate::f3z::merge::InstanceScopes::new();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut tables = Vec::new();
+    let place = |ir: &mut cadmpeg_ir::CadIr,
+                 id: &str,
+                 native: &str,
+                 x: f64,
+                 prototype: &ProductDefinition| {
+        let mut placed = occurrence(id, Some(native), x);
+        placed.prototype = prototype.id.clone();
+        ir.model.occurrences.push(placed);
+        OccurrenceId::mint(id).unwrap()
+    };
+    for (instance, x) in [0.0, 100.0].into_iter().enumerate() {
+        let scope = format!("f3d:holder-{instance}");
+        let boundary = place(
+            &mut ir,
+            &format!("f3d:model:occurrence#xref-0-{instance}"),
+            &format!("f3d:xref:reference#0-occurrence-{instance}"),
+            x,
+            &holder,
+        );
+        scopes.insert(boundary.clone(), scope.clone());
+        root.occurrences.push(boundary.clone());
+        holder.occurrences.push(place(
+            &mut ir,
+            &format!("{scope}@model:occurrence#carriage"),
+            OWNER,
+            2.0,
+            &carriage,
+        ));
+        let insertion = place(
+            &mut ir,
+            &format!("{scope}@model:occurrence#insertion"),
+            REFERENCE,
+            0.0,
+            &nested,
+        );
+        scopes.insert(insertion.clone(), format!("{scope}/xref/part"));
+        carriage.occurrences.push(insertion);
+        for (native, record, x) in PARTS {
+            nested.occurrences.push(place(
+                &mut ir,
+                &format!("{scope}/xref/part@model:occurrence#{record}"),
+                native,
+                x,
+                &definition("f3d:holder-0/xref/part@model:component#leaf"),
+            ));
+        }
+        tables.push((
+            boundary,
+            crate::xref::XrefTable {
+                references: vec![reference.clone()],
+                ..Default::default()
+            },
+        ));
+    }
+    ir.model.product_definitions = vec![root, holder, carriage, nested];
+    crate::test_support::native_fixture::update_f3d_native(&mut ir, |native| {
+        native.design_component_occurrences = PARTS
+            .iter()
+            .map(|(native, record, _)| local_carrier(native, *record))
+            .chain([local_carrier(OWNER, 20)])
+            .collect();
+        native.xref_references = vec![reference];
+    });
+    let mut losses = Vec::new();
+    super::super::place_member_boundary_poses_cached(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &mut ir,
+        &tables,
+        &mut losses,
+        &mut std::collections::BTreeSet::new(),
+        super::super::PoseScope {
+            token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            pass: super::super::ContainedPass::Ordered,
+            boundary: None,
+            instance_scopes: &scopes,
+        },
+        &mut None,
+    )
+    .unwrap();
+    let at = |id: String| {
+        let transform = ir
+            .model
+            .occurrences
+            .iter()
+            .find(|occurrence| occurrence.id.as_str() == id)
+            .unwrap()
+            .transform
+            .unwrap();
+        [0, 1, 2].map(|row| transform.rows()[row][3])
+    };
+    for instance in 0..2 {
+        let insertion = at(format!("f3d:holder-{instance}@model:occurrence#insertion"));
+        for (value, expected) in insertion.into_iter().zip([28.0, 40.0, 50.0]) {
+            assert!(
+                (value - expected).abs() < 1e-9,
+                "holder {instance}: {insertion:?}"
+            );
+        }
+        for (_, record, x) in PARTS {
+            let part = at(format!(
+                "f3d:holder-{instance}/xref/part@model:occurrence#{record}"
+            ));
+            assert!((part[0] - x).abs() < 1e-9, "holder {instance}: {part:?}");
+        }
+    }
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&F3dLossCode::XrefContainedPose.kind(); 2]
+    );
 }

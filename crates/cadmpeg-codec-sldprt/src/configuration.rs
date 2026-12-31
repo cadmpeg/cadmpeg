@@ -40,6 +40,7 @@ use crate::design_read::configurations::ConfigurationSamples;
 use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
+use crate::history::literals::EPS_STORED_DISPLAY;
 use crate::history::project::neutral_configuration_id;
 use crate::records::FeatureHistory;
 use crate::resolved_features::assembly::configuration_lane_assignments;
@@ -48,7 +49,7 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::history::bind::bind_unique_sketch_feature;
 use crate::history::parameters::eval::exact_integer_f64;
@@ -58,8 +59,6 @@ use crate::resolved_features::curves::{
 };
 use crate::resolved_features::datums::{Datums, PlaneFrame};
 use crate::resolved_features::stream_votes::StreamVotes;
-
-const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryEnrichment<'a> {
@@ -555,14 +554,17 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             )?,
         );
         crate::resolved_features::profiles::project_sketch_block_profiles(
+            ctx,
             &mut nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
-            &held_handles.outside_profile,
-            histories,
-            scoped_lanes,
+            &crate::resolved_features::profiles::SketchBlockSources {
+                outside_profile: &held_handles.outside_profile,
+                histories,
+                lanes: scoped_lanes,
+            },
             &mut losses,
-        );
+        )?;
         bind_unique_sketch_feature(&mut nodes, &read.sketches, histories, |name| {
             exact.reused_profile(scoped_lanes, name)
         });
@@ -756,9 +758,6 @@ fn configuration_surface_carriers(
     surfaces
 }
 
-/// Relative tolerance of two stored numbers that state one value.
-const EPS_CONFIGURATION_DISPLAYED_NUMBER: f64 = 1.0e-9;
-
 /// Keep each configuration's value of a parameter whose bare Keywords number
 /// became a length in step with it (`docs/formats/sldprt.md`). A configuration
 /// states such a value as a real or integer in the unit the parameter was
@@ -768,11 +767,15 @@ pub(crate) fn convert_refined_configuration_values(
     read: &mut DesignRead,
     refined: &[crate::pmi::RefinedLength],
 ) {
+    let parameters = read
+        .parameters
+        .iter()
+        .rev()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<HashMap<_, _>>();
     for refined in refined {
-        let Some(ParameterValue::Length(length)) = read
-            .parameters
-            .iter()
-            .find(|parameter| parameter.id == refined.parameter)
+        let Some(ParameterValue::Length(length)) = parameters
+            .get(&refined.parameter)
             .and_then(|parameter| parameter.value.as_ref())
         else {
             continue;
@@ -791,13 +794,12 @@ pub(crate) fn convert_refined_configuration_values(
                 _ => continue,
             };
             let shown = refined.displayed.number;
-            let converted = if (number - shown).abs()
-                <= EPS_CONFIGURATION_DISPLAYED_NUMBER * number.abs().max(shown.abs())
-            {
-                Some(length)
-            } else {
-                Length::new(number * refined.displayed.mm_per_unit)
-            };
+            let converted =
+                if (number - shown).abs() <= EPS_STORED_DISPLAY * number.abs().max(shown.abs()) {
+                    Some(length)
+                } else {
+                    Length::new(number * refined.displayed.mm_per_unit)
+                };
             if let Some(converted) = converted {
                 *value = ParameterValue::Length(converted);
             }
@@ -805,7 +807,9 @@ pub(crate) fn convert_refined_configuration_values(
     }
 }
 
-pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
+/// Converts each configuration value to the value kind of its model parameter
+/// and gives the names of the values that have no form in that kind.
+pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) -> NamedCount {
     let mut parameter_kinds = HashMap::new();
     for parameter in &read.parameters {
         if let Some(value) = &parameter.value {
@@ -851,7 +855,7 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
                 exact_integer_f64(*expected)
                     .filter(|expected_value| {
                         (candidate - expected_value).abs()
-                            <= EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9
+                            <= EPS_STORED_DISPLAY
                                 * candidate.abs().max(expected_value.abs()).max(1.0)
                     })
                     .map(|_| ParameterValue::Integer(*expected))
@@ -862,14 +866,28 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) {
             *value = aligned;
         }
     }
-    for values in read.values.values_mut() {
+    let mut dropped = BTreeSet::new();
+    for (configuration, values) in &mut read.values {
         values.retain(|parameter, value| {
-            let Some(canonical) = parameter_kinds.get(parameter) else {
-                return true;
-            };
-            std::mem::discriminant(&**canonical) == std::mem::discriminant(value)
+            // A parameter that is still a bare number takes no unit from the
+            // configuration; the stored scalar that states one is kept.
+            let kept = parameter_kinds.get(parameter).is_none_or(|canonical| {
+                std::mem::discriminant(&**canonical) == std::mem::discriminant(value)
+                    || matches!(
+                        (&**canonical, &*value),
+                        (
+                            ParameterValue::Real(_) | ParameterValue::Integer(_),
+                            ParameterValue::Length(_) | ParameterValue::Angle(_)
+                        )
+                    )
+            });
+            if !kept {
+                dropped.insert(format!("{configuration}/{parameter}"));
+            }
+            kept
         });
     }
+    NamedCount::of(dropped)
 }
 
 pub(crate) fn unresolved_configuration_lanes(

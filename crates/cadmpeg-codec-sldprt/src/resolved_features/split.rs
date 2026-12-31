@@ -8,7 +8,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::scalars::FeatureObjects;
 use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::declaration::declaration_at;
-use crate::framed_string::text_range;
 use crate::layout::feature_object_block_tail as block_tail;
 use crate::layout::split_first_surface_identity_short as identity;
 use crate::layout::split_surface_prefix as prefix;
@@ -16,6 +15,7 @@ use crate::layout::split_surface_wide_prefix as wide;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::word::{class_tag_at, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use cadmpeg_core::mfc_string::text_range;
 
 #[derive(Debug, PartialEq, Eq)]
 struct SurfacePrefix<'a> {
@@ -318,16 +318,6 @@ pub(crate) fn enrich(
             }
             losses.push(SldprtLossCode::FeatureSplitSurfacePrefixAssumed.note("Split prefix is read as a counted surface-reference list; reference roles remain native"));
         }
-    }
-    for _feature in histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .filter(|feature| feature.input_class.as_deref() == Some("moSplit_c"))
-    {
-        losses.push(
-            SldprtLossCode::FeatureSplitOperandsUnread
-                .note("The surface identities before the tools of a Split and the faces that state its pieces remain native"),
-        );
     }
 }
 

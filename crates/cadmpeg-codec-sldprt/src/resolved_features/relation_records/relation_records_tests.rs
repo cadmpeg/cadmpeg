@@ -5,7 +5,6 @@ use super::{
     relation_signature, relation_uses_dynamic_operands, CircleHandleDrivers, UNKNOWN_FEATURE_SPAN,
 };
 use crate::classification::FeatureInputRelationFamily;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureInputOperand;
 use crate::records::FeatureInputOperandKind;
@@ -18,6 +17,7 @@ use crate::sole::sole;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::{history_feature, input_name};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 mod compound_dimensions;
 mod dynamic_relations;

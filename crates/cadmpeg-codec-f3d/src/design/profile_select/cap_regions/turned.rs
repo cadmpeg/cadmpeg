@@ -22,16 +22,17 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
-use cadmpeg_ir::topology::BodyKind;
 
 use super::new_body::states_whole_pieces;
 use super::{
-    atomic_sketch_regions, boundary_use_carrier, boundary_use_samples, chosen_regions, distance,
+    atomic_regions_with, boundary_use_carrier, boundary_use_samples, chosen_regions, distance,
     parallel_vectors, refined_samples, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
     CURVE_SAMPLES, PARALLEL_CAP,
 };
+use crate::design::geometry::elliptical_arcs::EllipticalArcs;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
@@ -128,7 +129,9 @@ impl<'a> NewBodies<'a> {
         }
         let before = step.before()?;
         let topology = &*step.after;
-        if inserted_bodies_kind(&before, topology) != Some(BodyKind::Solid) {
+        if inserted_bodies_kind(&before, topology)
+            != Some(cadmpeg_ir::design::options::BodyForm::Solid)
+        {
             return None;
         }
         let bodies = CompleteBodyIndex::new(topology);
@@ -619,50 +622,6 @@ fn readings(pieces: &[Piece<'_>], traces: &[Trace], tolerance: f64) -> Option<Ve
     whole.then_some(readings)
 }
 
-/// The regions in groups in which the known pieces decide each region by one
-/// other. The last member stands for the outside, which is not selected.
-struct Groups {
-    /// The member that decides this one, and whether the two differ.
-    links: Vec<(usize, bool)>,
-    outside: usize,
-}
-
-impl Groups {
-    fn new(regions: usize) -> Self {
-        Self {
-            links: (0..=regions).map(|member| (member, false)).collect(),
-            outside: regions,
-        }
-    }
-
-    fn outside(&self) -> usize {
-        self.outside
-    }
-
-    fn root(&self, mut member: usize) -> (usize, bool) {
-        let mut differs = false;
-        loop {
-            let (next, step) = self.links[member];
-            if next == member {
-                return (member, differs);
-            }
-            differs ^= step;
-            member = next;
-        }
-    }
-
-    /// `None` when the members are known to be the other way round.
-    fn join(&mut self, a: usize, b: usize, differ: bool) -> Option<()> {
-        let ((root_a, from_a), (root_b, from_b)) = (self.root(a), self.root(b));
-        let across = from_a ^ from_b ^ differ;
-        if root_a == root_b {
-            return (!across).then_some(());
-        }
-        self.links[root_a] = (root_b, across);
-        Some(())
-    }
-}
-
 /// A piece of the outline, and whether the material lies to its left.
 type Bound<'a, 'p> = (&'p Piece<'a>, bool);
 
@@ -803,32 +762,35 @@ fn selected(
     let Some(readings) = readings(pieces, traces, tolerance) else {
         return Ok(None);
     };
-    let mut groups = Groups::new(regions);
-    let outside = groups.outside();
+    // The item after the regions stands for the outside, which is not selected.
+    let outside = regions;
+    let mut pairs = Vec::new();
     for (piece, reading) in pieces.iter().zip(&readings) {
         let (differ, material) = match reading {
             Reading::In(material) => (true, *material),
             Reading::Out => (false, None),
             Reading::OnAxis | Reading::Open => continue,
         };
-        let joined = match *piece.regions.as_slice() {
-            [] => (!differ).then_some(()),
-            [(region, _)] => groups.join(region, outside, differ),
-            [(a, _), (b, _)] => groups.join(a, b, differ),
-            _ => None,
-        };
-        let sided = material.is_none_or(|material| {
-            piece
-                .regions
-                .iter()
-                .all(|(region, left)| groups.join(*region, outside, *left == material).is_some())
-        });
-        if joined.is_none() || !sided {
-            return Ok(None);
+        match *piece.regions.as_slice() {
+            [] if !differ => {}
+            [(region, _)] => pairs.push((region, outside, differ)),
+            [(a, _), (b, _)] => pairs.push((a, b, differ)),
+            _ => return Ok(None),
+        }
+        if let Some(material) = material {
+            let sided = piece.regions.iter();
+            pairs.extend(sided.map(|(region, left)| (*region, outside, *left == material)));
         }
     }
-    let roots = (0..=regions)
-        .map(|region| groups.root(region))
+    let unseeded = (0..=outside).map(|_| None).collect::<Vec<_>>();
+    let flips = disjoint_set::flips(&unseeded, pairs);
+    if !flips.conflicts.is_empty() {
+        return Ok(None);
+    }
+    let roots = flips
+        .groups
+        .into_iter()
+        .zip(flips.flipped)
         .collect::<Vec<_>>();
     let known = roots[outside];
     let mut open = roots
@@ -908,7 +870,8 @@ pub(in crate::design::profile_select) fn axis_of_new_bodies(
 }
 
 /// The regions of `sketch` that a full turn about `axis` sweeps into the new
-/// bodies of the step.
+/// bodies of the step. When the regions with the elliptical arcs of the Sketch
+/// as edges show nothing, the regions without them are read.
 pub(in crate::design::profile_select) fn turned_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
@@ -930,25 +893,44 @@ pub(in crate::design::profile_select) fn turned_regions(
     else {
         return Ok(None);
     };
+    let show = |arcs| shown_with(arcs, sketch, resolution, &flat, &traces);
+    let outside =
+        EllipticalArcs::Outside.within(sketch, resolution.entities, resolution.profile_work);
+    Ok(match show(EllipticalArcs::Edges)? {
+        Ok(None) if outside == EllipticalArcs::Outside => show(outside)?.unwrap_or(None),
+        shown => shown.unwrap_or(None),
+    })
+}
+
+/// The regions that sweep `traces`, of the arrangement that `arcs` states.
+fn shown_with(
+    arcs: EllipticalArcs,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    flat: &FlatAxis,
+    traces: &[Trace],
+) -> Result<Result<Option<PlanarProfileRef>, Undecided>, CodecError> {
+    let tolerance = resolution.linear_tolerance;
     let work = resolution.profile_work.with_isolated_flags();
     let isolated = ScopedExtrudeProfileResolution {
         profile_work: &work,
         ..resolution
     };
-    let regions = atomic_sketch_regions(
+    let regions = atomic_regions_with(
         sketch,
         resolution.entities,
+        arcs,
         tolerance,
         &work,
         resolution.ctx,
     )?;
     resolution.profile_work.note_skips_of(&work);
     let Some(regions) = regions else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
-    let sampled = refined_samples(sketch, isolated, &regions);
-    let Some(pieces) = pieces(&sampled, &flat, isolated)? else {
-        return Ok(None);
+    let sampled = refined_samples(sketch, isolated, (&regions[..], arcs));
+    let Some(pieces) = pieces(&sampled, flat, isolated)? else {
+        return Ok(Ok(None));
     };
     let mut shown = None;
     for mirrored in [false, true] {
@@ -956,12 +938,12 @@ pub(in crate::design::profile_select) fn turned_regions(
             .iter()
             .map(|piece| piece.seen(mirrored))
             .collect::<Vec<_>>();
-        let selected = selected(&seen, sampled.len(), &traces, tolerance, &work);
+        let selected = selected(&seen, sampled.len(), traces, tolerance, &work);
         resolution.profile_work.note_skips_of(&work);
         match selected {
             Ok(None) => {}
             Ok(Some(regions)) if shown.is_none() => shown = Some(regions),
-            Ok(Some(_)) | Err(Undecided) => return Ok(None),
+            Ok(Some(_)) | Err(Undecided) => return Ok(Err(Undecided)),
         }
     }
     let Some(shown) = shown.filter(|shown: &Vec<usize>| {
@@ -970,21 +952,25 @@ pub(in crate::design::profile_select) fn turned_regions(
                 .iter()
                 .any(|region| sampled[*region].region.encloses_island())
     }) else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     let Some(ResolvedProfileSelection::Regions(regions)) =
         chosen_regions(&sampled, &shown, tolerance, &work)
     else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     if !regions
         .iter()
         .all(|region: &SketchProfileRegion| states_whole_pieces(region, sketch, isolated))
     {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     resolution.profile_work.note(work.assumed());
-    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+    Ok(Ok(PlanarProfileRef::sketch_regions(
+        sketch.id.clone(),
+        regions,
+    )
+    .ok()))
 }
 
 #[cfg(test)]

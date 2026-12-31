@@ -600,29 +600,20 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             draft.previous_history_state_id_offset = Some(draft.feature_ordinal_offset + 30);
         })
         .unwrap();
-    let mut group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:Design/BulkStream.dat:group#2",
-        "scope_record_index": 1,
-        "scope_reference_ordinal": 0,
-        "record_index": 2,
-        "byte_offset": 0,
-        "class_tag": "338",
-        "role": 0,
-        "members": [3],
-        "member_offsets": [0],
-        "frame": {
-            "member_count_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "variant": false
-        },
-        "role_offset": 0,
-        "paired_class_tag": "261",
-        "paired_byte_offset": 0
-    }))
-    .unwrap();
+    let mut group: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            "f3d:Design/BulkStream.dat:group#2",
+            1,
+            &[3],
+            &cadmpeg_core::json!({
+                "record_index": 2,
+                "class_tag": "338",
+                "role": 0,
+                "paired_class_tag": "261",
+                "paired_byte_offset": 0,
+            }),
+        ))
+        .unwrap();
     group.operand_role =
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X10,

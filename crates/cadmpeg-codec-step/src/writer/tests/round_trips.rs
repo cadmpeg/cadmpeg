@@ -1003,28 +1003,15 @@ fn every_reference_resolves() {
     }
     assert!(!declared.is_empty());
     for line in s.lines() {
-        let Some(eq) = line.find('=') else { continue };
-        let body = &line[eq + 1..];
-        let bytes = body.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'#' {
-                let start = i + 1;
-                let mut j = start;
-                while j < bytes.len() && bytes[j].is_ascii_digit() {
-                    j += 1;
-                }
-                if j > start {
-                    let id: u64 = body[start..j].parse().unwrap();
-                    assert!(
-                        declared.contains(&id),
-                        "dangling reference #{id} in: {line}"
-                    );
-                }
-                i = j;
-            } else {
-                i += 1;
-            }
+        let Some((_, body)) = line.split_once('=') else {
+            continue;
+        };
+        for (_, index) in crate::writer::instance_tokens(body) {
+            let id = u64::try_from(index + 1).unwrap();
+            assert!(
+                declared.contains(&id),
+                "dangling reference #{id} in: {line}"
+            );
         }
     }
 }

@@ -1890,3 +1890,39 @@ fn textured_sub_segment_shell_without_uvs_still_charges_texture_reduced() {
     );
     assert_eq!(ir.model.tessellations[0].texture_assignments().len(), 1);
 }
+
+#[test]
+fn colour_by_index_missing_or_oob_palette_reports_face_colour_reduced() {
+    for (with_map, index) in [(false, 0_u8), (true, 5_u8)] {
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0").open("part");
+        s.open("/include library/shared/body0");
+        if with_map {
+            s.raw(&[0x0c, 0, 1, 0, 0, 0, 255, 0, 0]);
+        }
+        s.raw(&[8, 1, index]);
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.include("/include library/shared/body0");
+        s.close().close().close().close().close().close().close();
+        s.separator();
+        emit_box_shells(&mut s, 0, &[]);
+        s.separator().trailer_and_end();
+
+        let (_, losses) = decode_with_losses(&part_package(&s.into_bytes()));
+        assert!(
+            losses.iter().any(|l| {
+                l.code == crate::loss::EdrawingsLossCode::AppearanceFaceColourReduced.kind()
+            }),
+            "expected AppearanceFaceColourReduced for with_map={with_map} index={index}, got: {losses:?}"
+        );
+    }
+}

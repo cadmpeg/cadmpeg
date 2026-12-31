@@ -92,6 +92,19 @@ fn assert_refused(error: &cadmpeg_core::CodecError, operation: &str) {
     );
 }
 
+fn warns(context: &DecodeContext<'_>, text: &str) -> bool {
+    context
+        .report
+        .phase_warnings
+        .iter()
+        .any(|warning| match warning {
+            super::PhaseWarning::Loss { message, .. } => message.contains(text),
+            super::PhaseWarning::Grouped { family, detail } => {
+                family.contains(text) || detail.contains(text)
+            }
+        })
+}
+
 #[track_caller]
 fn entity_limit_boundary(
     scan: &crate::container::Scan<'_>,

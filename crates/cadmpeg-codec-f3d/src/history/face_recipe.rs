@@ -71,14 +71,21 @@ pub(super) fn bind_operation_operand<'a>(
         Ok(face) => face,
         Err(BudgetExhausted) => {
             operand.resolved_face_slots.clear();
-            return Some(crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                    "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({MAX_FACE_RECIPE_MATCH_WORK}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
-                    operand.id
-                )));
+            return Some(boundary_search_exhausted(&operand.id));
         }
     };
     operand.resolved_face_slots = face.into_iter().collect();
     None
+}
+
+/// The loss of `operand`, whose counted nodes give no face because the search
+/// for the boundary that they bind ran out of work.
+pub(super) fn boundary_search_exhausted(operand: &str) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded
+        .note(format!(
+            "Operand {operand} exhausted MAX_FACE_RECIPE_MATCH_WORK ({MAX_FACE_RECIPE_MATCH_WORK}) while assigning counted face nodes to boundary edges; its source recipe is retained."
+        ))
+        .about(operand)
 }
 
 #[derive(Clone, Copy)]

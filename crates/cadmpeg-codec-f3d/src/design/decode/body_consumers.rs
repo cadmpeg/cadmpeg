@@ -152,8 +152,7 @@ fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -
             Some(item) => format!("{scope} (at timeline item {item})"),
             None => scope.to_string(),
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<crate::loss::named_records::NamedRecords>();
     F3dLossCode::ConsumedBodyEndAssumed.note(format!(
         "Design body {entity} in {stream}: the consumed-body run of scope(s) {scopes} omits the body, and no other timeline item is known to consume it. The body is assumed to end at the first of these scopes in timeline order (DR-4445A)."
     ))
@@ -720,10 +719,7 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
 }
 
 pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u64> {
-    meta.types
-        .iter()
-        .filter(|kind| selected(kind.type_guid.as_str()))
-        .flat_map(|kind| kind.entities.values().copied())
+    meta.entities_matching(move |kind| selected(kind.type_guid.as_str()))
         .collect()
 }
 

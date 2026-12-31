@@ -183,6 +183,33 @@ pub(super) struct ResolvedSection {
 
 pub(super) type ResolvedSectionMap = BTreeMap<(usize, u32), ResolvedSection>;
 
+/// Whether a body exists before a sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PriorBody {
+    Absent,
+    /// Only stored-geometry records without a place in the history can have made one, and their
+    /// greater identifiers place them after the sweep by assumption.
+    AssumedAbsent,
+    Present,
+}
+
+fn cached_index_position<T, K: Ord>(
+    cache: &RefCell<Option<(usize, BTreeMap<K, usize>)>>,
+    items: &[T],
+    key_of: impl Fn(&T) -> K,
+    target: &K,
+) -> Option<usize> {
+    let mut cache = cache.borrow_mut();
+    if cache.as_ref().is_none_or(|(len, _)| *len != items.len()) {
+        let mut index = BTreeMap::new();
+        for (i, item) in items.iter().enumerate() {
+            index.entry(key_of(item)).or_insert(i);
+        }
+        *cache = Some((items.len(), index));
+    }
+    cache.as_ref()?.1.get(target).copied()
+}
+
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
     procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex,
@@ -195,11 +222,15 @@ pub(super) struct SourceUnitCarriers {
     topology_bound_cylinders: BTreeMap<SurfaceId, bool>,
     curves: BTreeMap<CurveId, CurveGeometry>,
     fallback_curve_indices: RefCell<Option<(usize, BTreeMap<CurveId, usize>)>>,
+    fallback_surface_indices: RefCell<Option<(usize, BTreeMap<SurfaceId, usize>)>>,
+    fallback_procedural_surface_indices:
+        RefCell<Option<(usize, BTreeMap<cadmpeg_ir::ids::ProceduralSurfaceId, usize>)>>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
     sections: Vec<Section>,
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
+    lowest_stored_geometry: Option<u32>,
     resolved_sections: std::cell::OnceCell<std::rc::Rc<ResolvedSectionMap>>,
     definition_counts: std::cell::OnceCell<BTreeMap<u32, usize>>,
     resolved_section_radii: BTreeMap<(usize, u32), BTreeMap<u32, f64>>,
@@ -276,11 +307,14 @@ impl SourceUnitCarriers {
             topology_bound_cylinders: BTreeMap::new(),
             curves: BTreeMap::new(),
             fallback_curve_indices: RefCell::new(None),
+            fallback_surface_indices: RefCell::new(None),
+            fallback_procedural_surface_indices: RefCell::new(None),
             edge_parameter_ranges: BTreeMap::new(),
             sections: Vec::new(),
             parameters: Vec::new(),
             features: Vec::new(),
             body_prefix: (0, false),
+            lowest_stored_geometry: None,
             resolved_sections: std::cell::OnceCell::new(),
             definition_counts: std::cell::OnceCell::new(),
             resolved_section_radii: BTreeMap::new(),
@@ -295,10 +329,23 @@ impl SourceUnitCarriers {
         self.pending_losses.borrow_mut().push(note);
     }
 
-    pub(super) fn push_round_radius_assumed(&self, feature_id: u32, message: String) {
+    pub(super) fn push_round_radius_assumed(
+        &self,
+        feature_id: u32,
+        message: String,
+    ) -> Result<(), CodecError> {
         if self.warned_round_features.borrow_mut().insert(feature_id) {
-            self.push_loss(crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.note(message));
+            let feature = crate::identity::compose_checked::<FeatureId>(
+                &crate::identity::MODEL_FEATURE,
+                feature_id,
+            )?;
+            self.push_loss(
+                crate::loss::CreoLossCode::FeatureRoundRadiusAssumed
+                    .note(message)
+                    .with_entity(feature.as_str()),
+            );
         }
+        Ok(())
     }
 
     pub(super) fn take_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -374,6 +421,14 @@ impl SourceUnitCarriers {
             );
         }
         feature.operation = operation;
+        if feature.operation == Operation::StoredGeometry {
+            let id = crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
+                .unwrap_or(0);
+            self.lowest_stored_geometry = Some(
+                self.lowest_stored_geometry
+                    .map_or(id, |lowest| lowest.min(id)),
+            );
+        }
         self.features.push(feature);
     }
 
@@ -386,7 +441,19 @@ impl SourceUnitCarriers {
         &mut self.features
     }
 
-    pub(super) fn prior_body(&self) -> bool {
+    /// Whether a body exists before the sweep `feature_id`, which follows every admitted feature.
+    pub(super) fn prior_body(&self, feature_id: u32) -> PriorBody {
+        if self.placed_body() {
+            return PriorBody::Present;
+        }
+        match self.lowest_stored_geometry {
+            None => PriorBody::Absent,
+            Some(lowest) if lowest > feature_id => PriorBody::AssumedAbsent,
+            Some(_) => PriorBody::Present,
+        }
+    }
+
+    fn placed_body(&self) -> bool {
         let (checked, found) = self.body_prefix;
         found
             || super::feature_history::draft::preceding_features_establish_body(
@@ -407,7 +474,7 @@ impl SourceUnitCarriers {
                 feature.outputs = outputs;
             }
         }
-        self.body_prefix = (self.features.len(), self.prior_body());
+        self.body_prefix = (self.features.len(), self.placed_body());
     }
 
     pub(super) fn feature_ids(&self) -> BTreeSet<FeatureId> {
@@ -914,22 +981,44 @@ impl SourceUnitCarriers {
         if let Some(geometry) = self.curves.get(curve_id) {
             return Some(geometry);
         }
-        let mut cache = self.fallback_curve_indices.borrow_mut();
-        if cache
-            .as_ref()
-            .is_none_or(|(len, _)| *len != ir.geometry.curves.len())
-        {
-            let mut index = BTreeMap::new();
-            for (i, curve) in ir.geometry.curves.iter().enumerate() {
-                index.entry(curve.id.clone()).or_insert(i);
-            }
-            *cache = Some((ir.geometry.curves.len(), index));
-        }
-        let position = cache.as_ref()?.1.get(curve_id).copied()?;
+        let position = cached_index_position(
+            &self.fallback_curve_indices,
+            &ir.geometry.curves,
+            |curve| curve.id.clone(),
+            curve_id,
+        )?;
         ir.geometry
             .curves
             .get(position)
             .map(|curve| &curve.geometry)
+    }
+
+    pub(super) fn surface_by_id<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        surface_id: &SurfaceId,
+    ) -> Option<&'a Surface> {
+        let position = cached_index_position(
+            &self.fallback_surface_indices,
+            &ir.geometry.surfaces,
+            |surface| surface.id.clone(),
+            surface_id,
+        )?;
+        ir.geometry.surfaces.get(position)
+    }
+
+    pub(super) fn procedural_surface_by_id<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        procedural_id: &cadmpeg_ir::ids::ProceduralSurfaceId,
+    ) -> Option<&'a cadmpeg_ir::geometry::ProceduralSurface> {
+        let position = cached_index_position(
+            &self.fallback_procedural_surface_indices,
+            &ir.geometry.procedural_surfaces,
+            |procedural| procedural.id.clone(),
+            procedural_id,
+        )?;
+        ir.geometry.procedural_surfaces.get(position)
     }
 
     pub(super) fn admit_edge(
@@ -1020,18 +1109,14 @@ impl SourceUnitCarriers {
         pcurve: Pcurve,
         surface_id: &SurfaceId,
     ) -> Result<bool, CodecError> {
-        self.admit_pcurve_indexed(
-            ctx,
-            ir,
-            pcurve,
+        let surface_pos = cached_index_position(
+            &self.fallback_surface_indices,
+            &ir.geometry.surfaces,
+            |surface| surface.id.clone(),
             surface_id,
-            &crate::uniqueness::ExactIdPositions::new(
-                ir.geometry
-                    .surfaces
-                    .iter()
-                    .map(|surface| surface.id.as_str()),
-            ),
         )
+        .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
+        self.admit_pcurve_at(ctx, ir, pcurve, surface_pos)
     }
 
     /// [`Self::admit_pcurve`] with the positions of the model surfaces.
@@ -1039,14 +1124,28 @@ impl SourceUnitCarriers {
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
-        mut pcurve: Pcurve,
+        pcurve: Pcurve,
         surface_id: &SurfaceId,
         surfaces: &crate::uniqueness::ExactIdPositions,
     ) -> Result<bool, CodecError> {
+        let surface_pos = surfaces
+            .first(surface_id.as_str())
+            .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
+        self.admit_pcurve_at(ctx, ir, pcurve, surface_pos)
+    }
+
+    fn admit_pcurve_at(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        mut pcurve: Pcurve,
+        surface_pos: usize,
+    ) -> Result<bool, CodecError> {
         let scales = {
-            let surface = surfaces
-                .first(surface_id.as_str())
-                .and_then(|position| ir.geometry.surfaces.get(position))
+            let surface = ir
+                .geometry
+                .surfaces
+                .get(surface_pos)
                 .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
             self.length_scale_mm
                 .map(|scale| {
@@ -1224,7 +1323,7 @@ mod tests {
                 travel: Travel::Vector(along_z()),
                 extent: Some(extent),
                 effect: Effect::NewBody,
-                solid: Some(true),
+                solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
             })
         };
         let hole = |placement, form| {
@@ -2172,5 +2271,38 @@ mod tests {
         let (ir, result) = admit_inch_plane_pcurve([f64::MAX, 0.0], [0.0, 1.0]);
         assert!(!result);
         assert!(ir.geometry.pcurves.is_empty());
+    }
+
+    #[test]
+    fn admit_pcurve_caches_fallback_surface_index() {
+        crate::decode::with_service_context(|ctx| {
+            let mut ir = CadIr::empty();
+            let surface_id = mint::<SurfaceId>("creo:visibgeom:surface#1");
+            ir.geometry.surfaces.push(Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .expect("plane"),
+                )),
+            ));
+            let source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
+            assert!(source_carriers.fallback_surface_indices.borrow().is_none());
+            let _ = source_carriers
+                .admit_pcurve(
+                    ctx,
+                    &mut ir,
+                    surface_one_line_pcurve([1.0, 2.0], [1.0, 0.0]),
+                    &surface_id,
+                )
+                .expect("admit pcurve");
+            assert!(
+                source_carriers.fallback_surface_indices.borrow().is_some(),
+                "expected admit_pcurve to populate cached fallback_surface_indices"
+            );
+        });
     }
 }

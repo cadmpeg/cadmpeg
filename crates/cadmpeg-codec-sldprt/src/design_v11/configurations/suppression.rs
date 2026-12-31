@@ -11,7 +11,8 @@
 //! differs from the base. A feature that the feature tree states suppressed
 //! keeps that suppression in every configuration, and a loss names each lane
 //! that states it built. A loss names each feature whose flag a configuration
-//! does not give.
+//! does not give. Where no configuration is active, every feature keeps the
+//! suppression that the feature tree states, and a loss names the features.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -41,6 +42,11 @@ pub(in crate::design_v11) struct Suppression {
     unread: NamedCount,
     laneless: Vec<ConfigurationId>,
     disagreeing: NamedCount,
+    /// Whether the document stores a configuration or a lane.
+    configured: bool,
+    /// The features that keep the feature tree's state, as no configuration
+    /// is active.
+    without_active: NamedCount,
 }
 
 impl Suppression {
@@ -50,6 +56,10 @@ impl Suppression {
         configurations: &[Configuration],
         walked: &HashMap<String, WalkedFields>,
     ) -> Self {
+        let configured = !lanes.is_empty()
+            || histories
+                .iter()
+                .any(|history| !history.configurations.is_empty());
         let lanes =
             configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes)
                 .into_iter()
@@ -79,6 +89,8 @@ impl Suppression {
             unread: NamedCount::default(),
             laneless: Vec::new(),
             disagreeing: NamedCount::default(),
+            configured,
+            without_active: NamedCount::default(),
         }
     }
 
@@ -88,6 +100,14 @@ impl Suppression {
         features: &mut [Feature],
     ) {
         let Some(active) = &configurations.active else {
+            if self.configured {
+                for feature in features
+                    .iter()
+                    .filter(|feature| feature.suppressed.is_some())
+                {
+                    self.without_active.push(feature.id.as_str());
+                }
+            }
             return;
         };
         for feature in features {
@@ -172,6 +192,11 @@ impl Suppression {
         let unread = SldprtLossCode::DesignConfigurationSuppressionUnread;
         let disagreement = SldprtLossCode::DesignSuppressionLaneDisagreement;
         [
+            (
+                unread,
+                "features keep the feature tree's suppression, as no active configuration is known",
+                self.without_active,
+            ),
             (
                 unread,
                 "configurations have no lane whose suppression flags are read; their features \

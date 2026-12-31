@@ -27,7 +27,8 @@ use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
-use crate::sole::{sole, unanimous};
+use crate::resolved_features::sweeps::paths::same_point;
+use crate::sole::{sole, unanimous, unanimous_by};
 use crate::stored::{millimetres, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
@@ -632,6 +633,13 @@ pub(crate) struct RevolutionInputs<'a> {
     pub(crate) inputs: HashMap<String, RevolutionInput>,
 }
 
+/// The components of a direction, to compare them as [`same_point`] compares
+/// coordinates.
+fn direction_point(direction: cadmpeg_ir::scalar::UnitVector3) -> Point3 {
+    let direction = Vector3::from(direction);
+    Point3::new(direction.x, direction.y, direction.z)
+}
+
 pub(crate) fn revolution_inputs<'a>(
     histories: &'a [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -776,7 +784,17 @@ pub(crate) fn revolution_inputs<'a>(
         let known = profile_source_owner
             .get(&id)
             .and_then(|owner| profile_sources.get(*owner));
-        let axis = unanimous(votes).flatten();
+        let axis = unanimous_by(votes, |left, right| match (left, right) {
+            (Some(left), Some(right)) => {
+                same_point(left.origin.get(), right.origin.get())
+                    && same_point(
+                        direction_point(left.direction),
+                        direction_point(right.direction),
+                    )
+            }
+            (left, right) => left == right,
+        })
+        .flatten();
         stated.insert(
             id.clone(),
             RevolutionInput {
@@ -786,7 +804,12 @@ pub(crate) fn revolution_inputs<'a>(
                     .filter(|profile| known.is_some_and(|known| known.contains(profile))),
                 sense: axis.as_ref().and_then(|_| unanimous(senses.remove(&id)?)?),
                 line: axis.as_ref().and_then(|_| unanimous(lines.remove(&id)?)?),
-                axis_end: axis.as_ref().and_then(|_| unanimous(ends.remove(&id)?)?),
+                axis_end: axis.as_ref().and_then(|_| {
+                    unanimous_by(ends.remove(&id)?, |left, right| match (left, right) {
+                        (Some(left), Some(right)) => same_point(left.get(), right.get()),
+                        (left, right) => left == right,
+                    })?
+                }),
                 tails: if axis.is_some() && tail_read.contains(&id) {
                     Tails::Taken
                 } else if tail_read.contains(&id) || tail_conflict.contains(&id) {

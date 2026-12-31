@@ -429,6 +429,19 @@ pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
     }
 }
 
+/// The conic of an ellipse record and what its stored parameters shift by to
+/// reach the chart of the conic.
+pub(super) fn ellipse_carrier(carrier: &Carrier) -> Option<(SolvedCurveGeometry, f64)> {
+    let vectors = carrier.vectors();
+    let [axis, major] = [*vectors.first()?, *vectors.get(1)?];
+    analytic::ellipse(
+        carrier.first_position()?,
+        axis,
+        major,
+        *carrier.doubles().first()?,
+    )
+}
+
 /// Decode an analytic curve carrier.
 pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
     decode_curve_carrier(rec, &collect_carrier(rec))
@@ -437,7 +450,6 @@ pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
 fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry> {
     let base = carrier.first_position()?;
     let vectors = carrier.vectors();
-    let doubles = carrier.doubles();
     match rec.head() {
         "straight" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::new(
@@ -445,10 +457,7 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
                 direction(*vectors.first()?)?,
             ),
         ))),
-        "ellipse" => {
-            let [axis, major] = [*vectors.first()?, *vectors.get(1)?];
-            analytic::ellipse(base, axis, major, *doubles.first()?).map(CurveGeometry::Solved)
-        }
+        "ellipse" => ellipse_carrier(carrier).map(|(conic, _)| CurveGeometry::Solved(conic)),
         "degenerate_curve" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(base)).ok()?,
         ))),
@@ -1188,6 +1197,7 @@ pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>
         regions: &out.regions,
         shells: &out.shells,
         faces: &out.faces,
+        surfaces: &out.surfaces,
         loops: &out.loops,
         coedges: &out.coedges,
     }

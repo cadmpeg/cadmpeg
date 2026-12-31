@@ -10,6 +10,7 @@ use cadmpeg_ir::design::evaluation::CurrentState;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::scope::at_most_one;
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry, Surface};
@@ -98,19 +99,14 @@ pub(super) fn resolve(
         let eval_index = if needs_state {
             // Usable-state lookup: only current evaluations for the scope's
             // active configuration may supply resolved face witnesses.
-            let mut evaluations = ir
-                .design
-                .evaluations
-                .iter()
-                .enumerate()
-                .filter(|(_, eval)| {
-                    eval.of == Evaluated::State(Position::After(Member::Feature(base.clone())))
-                        && evaluation_holds(&scope.definition, configuration, eval)
-                });
-            match (evaluations.next(), evaluations.next()) {
-                (Some((eval_idx, _)), None) => Some(eval_idx),
-                _ => None,
-            }
+            let evaluations = ir.design.evaluations.iter().enumerate();
+            at_most_one(evaluations.filter(|(_, eval)| {
+                eval.of == Evaluated::State(Position::After(Member::Feature(base.clone())))
+                    && evaluation_holds(&scope.definition, configuration, eval)
+            }))
+            .ok()
+            .flatten()
+            .map(|(eval_idx, _)| eval_idx)
         } else {
             None
         };

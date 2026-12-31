@@ -12,12 +12,12 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
+    state_option, BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets,
 };
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Selection};
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use serde_json::Value;
@@ -221,15 +221,17 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
 pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> Targets {
     let listed = record
         .get("targets")
-        .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
+        .filter(|names| !names.is_null() && names.as_array().is_none_or(|names| !names.is_empty()))
         .or_else(|| record.get("participants"));
-    let Some(names) = listed
-        .and_then(Value::as_array)
-        .filter(|names| !names.is_empty())
-    else {
+    let Some(listed) = listed.filter(|value| !value.is_null()) else {
         return Targets::unread(Anchor::Input);
     };
-    if names[..] == [json!("*")] {
+    let Some(names) = listed.as_array() else {
+        bodies.note_unread();
+        return unread(listed.to_string())
+            .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected);
+    };
+    if names.is_empty() || names[..] == [json!("*")] {
         return Targets::unread(Anchor::Input);
     }
     bodies
@@ -238,20 +240,7 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
 }
 
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
-    Some(match value {
-        Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
-        Value::Number(number) => {
-            if let Some(integer) = number.as_i64() {
-                NativeOption::Integer(Dimension::Literal(integer))
-            } else if let Some(unsigned) = number.as_u64() {
-                NativeOption::unsigned(unsigned)
-            } else {
-                NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?))
-            }
-        }
-        Value::String(value) => NativeOption::text(value.as_str()),
-        Value::Null | Value::Array(_) | Value::Object(_) => return None,
-    })
+    NativeOption::from_json_scalar(value)
 }
 
 const NATIVE_TEXT_LIMIT: usize = 1024;
@@ -277,7 +266,9 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
         };
         match codec_name(key).zip(option) {
             Some((name, option)) => {
-                stated.options.insert(name, option);
+                if !state_option(&mut stated.options, name, option) {
+                    stated.omitted.push(key.clone());
+                }
             }
             None => stated.omitted.push(key.clone()),
         }
@@ -287,9 +278,9 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::design::options::{BodyForm, NativeOption};
+    use cadmpeg_ir::design::options::{BodyForm, NativeOption, Targets};
 
-    use super::{json, option, output};
+    use super::{body_targets, json, option, output};
 
     #[test]
     fn an_unsigned_above_i64_keeps_its_decimal() {
@@ -324,5 +315,28 @@ mod tests {
             ambiguous[key] = value;
             assert_eq!(output(&ambiguous, &bodies).body, None, "{ambiguous}");
         }
+    }
+
+    #[test]
+    fn unread_body_targets_keep_the_stated_text() {
+        let bodies = super::super::bind::BodyNames::default();
+        assert_eq!(
+            body_targets(&json!({"targets": ["*"]}), &bodies),
+            Targets::unread(super::Anchor::Input)
+        );
+        assert_eq!(bodies.take_unread(), 0);
+        for empty in [json!({"participants": []}), json!({"targets": []})] {
+            assert_eq!(
+                body_targets(&empty, &bodies),
+                Targets::unread(super::Anchor::Input)
+            );
+            assert_eq!(bodies.take_unread(), 0);
+        }
+        let Targets::Selected(selection) = body_targets(&json!({"targets": 42}), &bodies) else {
+            panic!("expected unread selected targets for non-array targets");
+        };
+        let native = selection.native.expect("native target text should be kept");
+        assert_eq!(native.as_slice(), ["42"]);
+        assert_eq!(bodies.take_unread(), 1);
     }
 }

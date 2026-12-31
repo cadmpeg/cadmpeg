@@ -216,3 +216,223 @@ fn pcurve_nurbs_rejects_negative_weights() {
     };
     assert!(pcurve_nurbs(&negative, Some([0.0, 1.0])).is_none());
 }
+
+#[test]
+fn offset_pcurve_refuses_edge_range_outside_basis_domain() {
+    let offset = PcurveGeometry::Offset(
+        cadmpeg_ir::geometry::pcurve::OffsetPcurve::try_new(0.25, Box::new(spline()))
+            .expect("offset pcurve"),
+    );
+    let use_ = use_over(None);
+    let pcurve = Pcurve {
+        id: use_.pcurve.clone(),
+        geometry: offset,
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    assert_eq!(
+        use_range(&use_, &pcurve, Sense::Forward, Some([0.0, 4.0])),
+        UseRange::OutsideDomain
+    );
+}
+
+#[test]
+fn unranged_pcurve_whose_ends_miss_edge_vertices_is_rejected() {
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let face = &ir.geometry.faces[0];
+    let loop_id = face.loops.stated().next().expect("loop").clone();
+    let shifted_pcurve = Pcurve {
+        id: PcurveId::mint("test:model:pcurve#shifted").expect("id"),
+        geometry: PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 100.0, 100.0],
+                vec![Point2::new(50.0, 50.0), Point2::new(60.0, 50.0)],
+                None,
+                false,
+            )
+            .expect("spline"),
+        },
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    let pcurve_id = shifted_pcurve.id.clone();
+    ir.geometry.pcurves.push(shifted_pcurve);
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|c| c.owner_loop == loop_id)
+        .expect("coedge");
+    let edge_id = coedge.edge.clone();
+    coedge.pcurves = vec![PcurveUse::new(pcurve_id)];
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|e| e.id == edge_id)
+        .expect("edge");
+    edge.carrier = EdgeCarrier::unbounded(edge.curve().cloned());
+    let (_text, report) = crate::test_support::encode(&ir);
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportCurveRangeNotWritten.kind()),
+        "expected ExportCurveRangeNotWritten loss, got {:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn unranged_pcurve_on_reversed_coedge_is_accepted_in_either_direction() {
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let face = &ir.geometry.faces[0];
+    let surface_id = face.surface.clone();
+    let loop_id = face.loops.stated().next().expect("loop").clone();
+    let solved_surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|s| s.id == surface_id)
+        .expect("surface")
+        .geometry
+        .solved()
+        .expect("solved surface")
+        .clone();
+    let coedge_idx = ir
+        .geometry
+        .coedges
+        .iter()
+        .position(|c| c.owner_loop == loop_id)
+        .expect("coedge");
+    let edge_id = ir.geometry.coedges[coedge_idx].edge.clone();
+    let ends = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|e| e.id == edge_id)
+        .expect("edge")
+        .ends
+        .clone()
+        .expect("ends");
+    let point_of = |vid: &cadmpeg_ir::ids::VertexId| {
+        let v = ir.geometry.vertices.iter().find(|v| &v.id == vid).unwrap();
+        let p = ir.geometry.points.iter().find(|p| p.id == v.point).unwrap();
+        let uv = cadmpeg_ir::eval::analytic_surface_parameters_solved(
+            &solved_surface,
+            p.position().get(),
+        )
+        .expect("surface uv")
+        .get();
+        Point2::new(uv.u, uv.v)
+    };
+    let (uv_start, uv_end) = (point_of(&ends.start), point_of(&ends.end));
+    let reversed_pcurve = Pcurve {
+        id: PcurveId::mint("test:model:pcurve#reversed").expect("id"),
+        geometry: PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![uv_start, uv_end],
+                None,
+                false,
+            )
+            .expect("spline"),
+        },
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    let pcurve_id = reversed_pcurve.id.clone();
+    ir.geometry.pcurves.push(reversed_pcurve);
+    ir.geometry.coedges[coedge_idx].sense = Sense::Reversed;
+    ir.geometry.coedges[coedge_idx].pcurves = vec![PcurveUse::new(pcurve_id)];
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|e| e.id == edge_id)
+        .expect("edge");
+    edge.carrier = EdgeCarrier::unbounded(None);
+
+    let (text, report) = crate::test_support::encode(&ir);
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::UsdLossCode::ExportCurveRangeNotWritten.kind()),
+        "reversed unranged pcurve meeting both vertices must not be rejected: {:?}\n{text}",
+        report.losses
+    );
+}
+
+#[test]
+fn a_pcurve_past_the_evaluation_nesting_limit_ends_the_write() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, Encoder};
+    use cadmpeg_ir::geometry::{
+        PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry, MAX_GEOMETRY_NESTING,
+    };
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let face = &ir.geometry.faces[0];
+    let surface_id = face.surface.clone();
+    let loop_id = face.loops.stated().next().expect("loop").clone();
+    let pcurve_id = PcurveId::mint("test:model:pcurve#deep").expect("id");
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve_id.clone(),
+        geometry: spline(),
+        metadata: PcurveMetadata::general(None, None, None),
+    });
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.owner_loop == loop_id)
+        .expect("coedge");
+    let edge_id = coedge.edge.clone();
+    coedge.pcurves = vec![PcurveUse::new(pcurve_id)];
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == edge_id)
+        .expect("edge");
+    edge.carrier = EdgeCarrier::unbounded(edge.curve().cloned());
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == surface_id)
+        .expect("surface");
+    let mut placed: SolvedSurfaceGeometry = surface.geometry.solved().expect("solved").clone();
+    for _ in 0..MAX_GEOMETRY_NESTING {
+        placed = SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(
+                Box::new(placed),
+                cadmpeg_ir::transform::Transform::identity(),
+            )
+            .expect("an admitted depth"),
+        );
+    }
+    surface.geometry = SurfaceGeometry::Solved(placed);
+
+    // The writer's own threads have 8 MiB of stack; a test thread has less
+    // than a debug build needs for 256 placements.
+    let written = std::thread::Builder::new()
+        .stack_size(32 << 20)
+        .spawn(move || {
+            let input = EncodeInput::new(&ir, None);
+            crate::UsdCodec
+                .plan(input.with_target(TargetRequest::Explicit("usda-1.0")))
+                .map(|_| ())
+        })
+        .expect("a thread")
+        .join()
+        .expect("the write returns");
+    let Err(EncodeError::ResourceLimit(limit)) = written else {
+        panic!("the limit ends the write");
+    };
+    assert_eq!(limit.operation, "independent geometry evaluation nesting");
+}

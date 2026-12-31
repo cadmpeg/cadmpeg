@@ -5,6 +5,7 @@
 use crate::container::ContainerScan;
 use crate::decode::surfaces::brep::{BrepTransferDiagnostics, FaceAdmissionRejection};
 use crate::loss::CreoLossCode;
+use crate::surface::PrototypeFieldRefusalCause;
 
 use super::coverage::torus_parameter_coverage;
 use cadmpeg_ir::report::loss::LossNote;
@@ -711,14 +712,7 @@ pub(super) fn push_brep_transfer_note(
                 .loss()
             }),
     );
-    let held: BTreeSet<&str> = geometry
-        .surfaces
-        .iter()
-        .map(|record| record.id.as_str())
-        .chain(geometry.curves.iter().map(|record| record.id.as_str()))
-        .chain(geometry.bodies.iter().map(|record| record.id.as_str()))
-        .chain(geometry.topology_and_pcurve_ids())
-        .collect();
+    let held: BTreeSet<&str> = geometry.identities().collect();
     losses.extend(diagnostics.gated_faces.iter().map(|(face, dropped)| {
         GivenUpRecord::new(
             face.clone(),
@@ -1120,12 +1114,11 @@ pub(super) fn push_structural_layer_notes(
         .iter()
         .chain(&scan.surfaces.nonvisible_prototype_field_refusals)
     {
-        let code = if refusal.contains(crate::scalar::COMPACT_PLANE_ORIGIN_REFUSAL) {
-            CreoLossCode::PlaneCompactFrameUnresolved
-        } else {
-            CreoLossCode::SurfacePrototypeFieldRetained
+        let code = match refusal.cause {
+            PrototypeFieldRefusalCause::CompactPlane => CreoLossCode::PlaneCompactFrameUnresolved,
+            PrototypeFieldRefusalCause::ScalarBody => CreoLossCode::SurfacePrototypeFieldRetained,
         };
-        code.push(losses, refusal);
+        code.push(losses, &refusal.text);
     }
 
     let has_untransferred_carriers = coverage_count(
@@ -1242,7 +1235,7 @@ mod tests {
     use crate::decode::surfaces::brep::BrepTransferDiagnostics;
 
     #[test]
-    fn a_withheld_face_lists_no_record_that_the_finished_document_keeps() {
+    fn a_withheld_face_lists_no_point_or_curve_that_the_finished_document_keeps() {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::ids::{CurveId, FaceId, Identity};
         let face = crate::identity::compose_checked::<FaceId>(&crate::identity::VISIBGEOM_FACE, 1)
@@ -1251,6 +1244,7 @@ mod tests {
             crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, curve)
                 .expect("a curve id composes")
         });
+        let point = cadmpeg_ir::ids::PointId::mint("creo:visibgeom:point#10").expect("a point id");
         let mut diagnostics = BrepTransferDiagnostics {
             body_count_mismatch: true,
             ..BrepTransferDiagnostics::default()
@@ -1260,9 +1254,16 @@ mod tests {
             vec![
                 Identity::from(retained.clone()),
                 Identity::from(withheld.clone()),
+                Identity::from(point.clone()),
             ],
         );
         let mut geometry = cadmpeg_ir::brep::Topology::default();
+        geometry.points.push(cadmpeg_ir::topology::Point::new(
+            point,
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+                .expect("finite"),
+            None,
+        ));
         geometry.curves.push(Curve::new(
             retained,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),

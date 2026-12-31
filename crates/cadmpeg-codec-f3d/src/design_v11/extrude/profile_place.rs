@@ -180,7 +180,7 @@ pub(super) fn charge_unplaced_faces(source: &Source<'_>, losses: &mut Vec<LossNo
         losses.push(F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
             "Feature {} keeps its profile as a native pick: the occurrence of the component that holds its faces does not read.",
             source.feature
-        )).about(source.feature));
+        )).with_entity(source.feature.as_str()));
     }
 }
 

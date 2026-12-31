@@ -54,7 +54,6 @@ pub(crate) fn decode(
     );
 
     let mut ir = CadIr::empty();
-    let mut has_geometry = false;
     let retain_model = !ctx.container_only() && ctx.depth().scope().holds(ArenaClass::Model);
 
     match opened.kind {
@@ -129,7 +128,7 @@ pub(crate) fn decode(
                         units.to_owned(),
                     );
                 }
-                has_geometry = convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
+                convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
             }
         }
         OpenedKind::Vff { header, snapshot } => {
@@ -232,7 +231,7 @@ pub(crate) fn decode(
                             "`model.dat` top-level TLV section scan reached its local work cap",
                         ));
                     }
-                    has_geometry = convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
+                    convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
                 }
             }
         }
@@ -244,7 +243,10 @@ pub(crate) fn decode(
         dialect::layers(skp_dialect, declared),
         attributes,
     ));
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), has_geometry));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,
@@ -262,16 +264,16 @@ fn convert_model(
     model: &mut SkpModel,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let retain_model = !ctx.container_only() && ctx.depth().scope().holds(ArenaClass::Model);
     let retain_design = !ctx.container_only() && ctx.depth().scope().holds(ArenaClass::Design);
     if !retain_model && !retain_design {
-        return Ok(false);
+        return Ok(());
     }
 
     model::normalise::normalise_entity_ids(ctx, model, losses)?;
 
-    let geom = geometry::emit(ctx, model, ir, losses)?;
+    geometry::emit(ctx, model, ir, losses)?;
     if retain_model {
         structure::apply_structure(ctx, model, ir, losses)?;
         looks::apply(ctx, token, model, ir, losses)?;
@@ -282,7 +284,7 @@ fn convert_model(
     if retain_model {
         structure::emit_late_entity_attributes(ctx, model, ir, losses)?;
     }
-    Ok(geom.faces > 0 || geom.edges > 0 || !ir.geometry.bodies.is_empty())
+    Ok(())
 }
 
 fn ensure_design_root_definition(

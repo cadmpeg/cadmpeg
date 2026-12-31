@@ -54,15 +54,14 @@ pub(crate) fn charge(
             let markers = markers
                 .iter()
                 .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             notes.push(
                 F3dLossCode::FeatureSelectionReferenceLost
                     .note(format!(
                         "feature {}: the status record of its pick {record} names {markers}: the design lost the reference of this selection, and the pick stays native.",
                         feature.id
                     ))
-                    .about(&feature.id),
+                    .with_entity(feature.id.as_str()),
             );
         }
     }

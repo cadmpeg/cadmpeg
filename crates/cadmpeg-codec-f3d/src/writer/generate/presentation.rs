@@ -17,13 +17,14 @@ use cadmpeg_f3d_native::records::entity_header::{
     SegmentType, DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION,
 };
 use cadmpeg_f3d_native::records::presentation::{
-    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
+    BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
 };
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use super::attributes::{source_less_body_key, AttributeIndex};
 
 /// Base type of every sketch-curve class (`f3d.md` §3.1).
-const SKETCH_CURVE_BASE_TYPE_GUID: &str = "9FF71F46-205F-484B-A2B5-A245D0D8FE33";
+const SKETCH_CURVE_BASE_TYPE_GUID: &str = crate::metastream::SKETCH_CURVE_BASE_TYPE.0;
 const SKETCH_CURVE_BASE_PARENT_TYPE_GUID: &str = "8E9D588C-28EF-43C4-B9A6-AA5430A68D4B";
 const SKETCH_CURVE_BASE_TYPE_VERSION: u32 = 9;
 const DESIGN_MODULE_GEOMETRY: &str = "Geometry";
@@ -316,7 +317,7 @@ impl GeneratedDesignRegistry {
                     &mut types,
                     TypeRow {
                         guid: BROWSER_NODE_TYPE_GUID,
-                        base: Some(BROWSER_NODE_BASE_TYPE_GUID),
+                        base: Some(DATA_MODEL_BASE_TYPE_GUID),
                         version: BROWSER_NODE_TYPE_VERSION,
                         module: DESIGN_MODULE_FUSION,
                     },
@@ -385,11 +386,15 @@ impl GeneratedDesignRegistry {
     }
 
     pub(super) fn sketch_curve_base_version(&self) -> Option<u32> {
-        let mut rows = self.types.iter().filter(|row| {
-            row.module == DESIGN_MODULE_GEOMETRY && row.is_type(SKETCH_CURVE_BASE_TYPE_GUID)
-        });
-        let version = rows.next()?.version;
-        rows.next().is_none().then_some(version)
+        crate::metastream::sole_type_version(
+            self.types
+                .iter()
+                .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+            (
+                crate::metastream::SKETCH_CURVE_BASE_TYPE.0,
+                Some(crate::metastream::SKETCH_CURVE_BASE_TYPE.1),
+            ),
+        )
     }
 
     pub(super) fn allocate(&mut self) -> Result<u32, CodecError> {
@@ -591,7 +596,7 @@ mod tests {
     ) -> cadmpeg_f3d_native::records::entity_header::SegmentType {
         generated_type(
             cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-            cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+            cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID,
             cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
             cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
             entity_ids,

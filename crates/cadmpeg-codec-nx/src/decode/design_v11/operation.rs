@@ -44,8 +44,8 @@ use cadmpeg_ir::design::ops::swept::{
     Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput,
-    SymmetricMeasure, Targets, Thickness, WallSide,
+    Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, SymmetricMeasure,
+    Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{
@@ -59,9 +59,8 @@ use cadmpeg_ir::units::Tolerances;
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
     Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, Extrude as ExtrudeRecord,
-    ExtrudeForm, FaceOperand, Operation, PatternRecord, PickedEdge, PrimitiveMode,
-    Revolve as RevolveRecord, Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide,
-    WaveSource,
+    FaceOperand, Operation, PatternRecord, PickedEdge, PrimitiveMode, Revolve as RevolveRecord,
+    Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
 };
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
@@ -1074,10 +1073,7 @@ fn extrude(
                 ..Selection::new(Anchor::Input, picks)
             },
             SolidOutput {
-                body: value.form.map(|form| match form {
-                    ExtrudeForm::Solid => BodyForm::Solid,
-                    ExtrudeForm::Sheet => BodyForm::Sheet,
-                }),
+                body: value.form.clone(),
                 boolean,
                 ..SolidOutput::new()
             },

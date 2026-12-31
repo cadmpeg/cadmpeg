@@ -158,14 +158,7 @@ pub(in super::super) fn revolved_section_surface(
                 std::array::from_fn(|index| direction[index] - axial_rate * axis[index]);
             let radial_speed = dot(radial_rate, radial_rate).sqrt();
             if radius > min_radius {
-                let coplanar_residual = dot(
-                    <[f64; 3]>::from(
-                        cadmpeg_ir::math::Vector3::from(radial)
-                            .cross(cadmpeg_ir::math::Vector3::from(radial_rate)),
-                    ),
-                    axis,
-                )
-                .abs();
+                let coplanar_residual = dot(crate::vecmath::cross(radial, radial_rate), axis).abs();
                 (coplanar_residual <= EPS_COPLANAR_RESIDUAL * radius).then_some(())?;
             }
             let reference = normalize(radial).or_else(|| normalize(radial_rate))?;
@@ -1061,7 +1054,7 @@ fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
     points_agree(left.center().get().into(), right.center().get().into())
         && (left.radius().get() - right.radius().get()).abs()
             <= EPS_SAMPLE_POINT * left.radius().get().max(1.)
-        && (a.x * b.x + a.y * b.y + a.z * b.z - 1.).abs() <= EPS_SAMPLE_POINT
+        && (crate::vecmath::dot((*a).into(), (*b).into()) - 1.).abs() <= EPS_SAMPLE_POINT
 }
 
 fn owner_is_protrusion(
@@ -1281,9 +1274,7 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
     let radius = circle.radius().get();
     let vector = |v: &Vector3| [v.x, v.y, v.z];
     let length = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
-    let cross_len = |a: [f64; 3], b: [f64; 3]| {
-        length(<[f64; 3]>::from(Vector3::from(a).cross(Vector3::from(b))))
-    };
+    let cross_len = |a: [f64; 3], b: [f64; 3]| length(crate::vecmath::cross(a, b));
     let relative = |origin: Point3| {
         let origin: [f64; 3] = origin.into();
         let offset: [f64; 3] = std::array::from_fn(|i| center[i] - origin[i]);

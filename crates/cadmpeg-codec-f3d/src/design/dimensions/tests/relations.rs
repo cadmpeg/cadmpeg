@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::project_dimension_constraints;
 use super::sketch_entity;
+use super::EPS_DIMENSION_PROJECTION_LINEAR;
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::dimensions::exact_atomic_constraint;
 use crate::design::dimensions::exact_counted_dimension_relation;
@@ -232,7 +233,7 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
     );
     assert_eq!(
         crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::dimensions::exact_coincident_loci(&[&line, &point], decode_ctx)
+            crate::design::dimensions::exact_coincident_loci(&[&line, &point], 0.0, decode_ctx)
         })
         .unwrap(),
         Some(SketchConstraintDefinition::CoincidentLoci {
@@ -248,12 +249,12 @@ fn coincident_relation_projects_one_unique_shared_locus_per_member() {
         SketchGeometry::line(Point2::new(1.0, 2.0), Point2::new(1.0, 2.0)).unwrap(),
     );
     assert!(crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::dimensions::exact_coincident_loci(&[&degenerate, &point], decode_ctx)
+        crate::design::dimensions::exact_coincident_loci(&[&degenerate, &point], 0.0, decode_ctx)
     })
     .unwrap()
     .is_none());
     assert!(crate::test_support::with_decode_context(|decode_ctx| {
-        crate::design::dimensions::exact_coincident_loci(&[&line, &line], decode_ctx)
+        crate::design::dimensions::exact_coincident_loci(&[&line, &line], 0.0, decode_ctx)
     })
     .unwrap()
     .is_none());
@@ -280,7 +281,7 @@ fn a_point_at_an_ellipse_center_coincides_with_the_center() {
     );
     assert_eq!(
         crate::test_support::with_decode_context(|decode_ctx| {
-            crate::design::dimensions::exact_coincident_loci(&[&ellipse, &point], decode_ctx)
+            crate::design::dimensions::exact_coincident_loci(&[&ellipse, &point], 0.0, decode_ctx)
         })
         .unwrap(),
         Some(SketchConstraintDefinition::CoincidentLoci {
@@ -781,7 +782,8 @@ fn single_curve_annotation_projects_parameterized_offset() {
         Point2::new(0.0, -2.0),
         Point2::new(10.0, -2.0),
     );
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+    let parameter_of = |expression: &str, evaluated_value| {
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
         cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
             id: format!("{stream}:design-parameter#12"),
             byte_offset: 0,
@@ -798,7 +800,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
                 }),
             )
             .unwrap(),
-            expression: "2 mm".into(),
+            expression: expression.into(),
             expression_offset: 40,
             source_kind_offset: 60,
 
@@ -808,11 +810,13 @@ fn single_curve_annotation_projects_parameterized_offset() {
             }),
             name: "d1".into(),
             name_offset: 80,
-            evaluated_value: 0.2,
+            evaluated_value,
             evaluated_value_offset: 90,
         },
     )
-    .unwrap();
+    .unwrap()
+    };
+    let parameter = parameter_of("2 mm", 0.2);
     let frame = DesignDimensionAnnotationFrame::try_new(
         cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             id: format!("{stream}:design-dimension-annotation-frame#14"),
@@ -865,7 +869,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
 
     let definition = crate::design::dimensions::annotation_offset_dimension_definition(
         &frame,
-        (&parameter, &parameter_id),
+        super::driving(&parameter, &parameter_id),
         stream,
         &[source_curve.clone(), result_curve.clone()],
         &projected,
@@ -930,7 +934,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     .unwrap();
     let explicit_definition = crate::design::dimensions::annotation_offset_dimension_definition(
         &explicit_frame,
-        (&parameter, &parameter_id),
+        super::driving(&parameter, &parameter_id),
         stream,
         &[source_curve.clone(), result_curve.clone()],
         &projected,
@@ -976,7 +980,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     };
     let one_operand_definition = crate::design::dimensions::annotation_offset_dimension_definition(
         &one_operand_frame(10, 6),
-        (&parameter, &parameter_id),
+        super::driving(&parameter, &parameter_id),
         stream,
         &[source_curve.clone(), result_curve.clone()],
         &projected,
@@ -1003,7 +1007,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     assert!(
         crate::design::dimensions::annotation_offset_dimension_definition(
             &one_operand_frame(11, 6),
-            (&parameter, &parameter_id),
+            super::driving(&parameter, &parameter_id),
             stream,
             &[source_curve.clone(), result_curve.clone()],
             &projected,
@@ -1019,7 +1023,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
                    projected: &HashMap<(&str, u32), &SketchEntity>| {
         crate::design::dimensions::annotation_offset_dimension_definition(
             frame,
-            (&parameter, &parameter_id),
+            super::driving(&parameter, &parameter_id),
             stream,
             curves,
             projected,
@@ -1096,7 +1100,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
         assert!(
             crate::design::dimensions::annotation_offset_dimension_definition(
                 &frame,
-                (&parameter, &parameter_id),
+                super::driving(&parameter, &parameter_id),
                 stream,
                 &[
                     curve(format!("{stream}:sketch-curve#10"), 10, 20, 0),
@@ -1110,6 +1114,73 @@ fn single_curve_annotation_projects_parameterized_offset() {
             .is_none()
         );
     }
+
+    // A driven dimension measures the value of its frame, not the older literal
+    // of its parameter.
+    let stale = parameter_of("5 mm", 0.5);
+    let measured = super::linear::driven::measured(1, 0.2);
+    let added = cadmpeg_core::decode::u64_from_index(measured.len());
+    let mut draft = frame.into_draft();
+    draft.annotation_bytes = measured;
+    draft.governing_owner_reference_offset += added;
+    draft.return_members[0].offset += added;
+    draft.governing_companion_record_index = 14;
+    let driven_frame = DesignDimensionAnnotationFrame::try_new(draft).unwrap();
+    let placement = super::linear::offset_placement(stream);
+    let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
+            parameter_record_index: 12,
+            companion_record_index: 14,
+            ..crate::design::test_support::parameter_owner_wire(stream, 10, 13)
+        },
+    )
+    .unwrap();
+    let sketch = crate::record_ids::neutral_sketch_id(&placement);
+    let entities = [source, result].map(|mut entity| {
+        entity.sketch = sketch.clone();
+        entity
+    });
+    let (constraints, conflicts) = crate::design::dimensions::project_dimension_constraints(
+        &crate::design::dimensions::DimensionConstraintInputs {
+            placements: std::slice::from_ref(&placement),
+            parameters: std::slice::from_ref(&stale),
+            owners: std::slice::from_ref(&owner),
+            pairs: &[],
+            groups: &[],
+            annotation_frames: std::slice::from_ref(&driven_frame),
+            null_pairs: &[],
+            companions: &[],
+            recipe_records: &[],
+            points: &[],
+            curves: &[source_curve, result_curve],
+            entities: &entities,
+        },
+        &[],
+        &[],
+        EPS_DIMENSION_PROJECTION_LINEAR,
+    );
+    assert!(
+        constraints.iter().any(|constraint| matches!(
+            &constraint.definition,
+            SketchConstraintDefinition::Offset { distance, parameter: Some(_), .. }
+                if (distance.get() - 2.0).abs() <= 1.0e-9
+        )),
+        "{constraints:#?}"
+    );
+    // The frame names one curve, so the search by size finds the result.
+    let offset = constraints
+        .iter()
+        .find(|constraint| {
+            matches!(
+                constraint.definition,
+                SketchConstraintDefinition::Offset { .. }
+            )
+        })
+        .expect("the offset");
+    assert!(
+        conflicts.found_by_size.contains(offset.id.as_str()),
+        "{conflicts:#?}"
+    );
 }
 
 #[test]
@@ -1248,38 +1319,12 @@ fn counted_group(
         )
         .unwrap(),
     };
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: format!("{stream}:design-parameter#20"),
-            byte_offset: 0,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
-                .unwrap(),
-            record_index: 20,
-            source_ordinal: 4,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                source_kind.into(),
-                Some(21),
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
-                    offset: 22,
-                }),
-            )
-            .unwrap(),
-            expression: format!("{value} {unit}"),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: unit.into(),
-                offset: 70,
-            }),
-            name: "d4".into(),
-            name_offset: 80,
-            evaluated_value: value,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let parameter = crate::design::test_support::dimension_parameter(
+        (4, source_kind),
+        &format!("{value} {unit}"),
+        "d4",
+        (value, unit),
+    );
     let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
         cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),
@@ -1644,4 +1689,92 @@ fn atomic_midpoint_and_symmetry_respect_document_linear_tolerance() {
         ),
         Some(SketchConstraintDefinition::Symmetric { .. })
     ));
+}
+
+#[test]
+fn coincident_loci_meet_within_the_tolerance_of_the_document() {
+    let line = sketch_entity(
+        "generated:test:line#0",
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
+    );
+    let point = sketch_entity(
+        "generated:test:point#0",
+        SketchGeometry::point(Point2::new(10.0 + 1.0e-7, 0.0)).unwrap(),
+    );
+    let loci = crate::test_support::with_decode_context(|decode_ctx| {
+        crate::design::dimensions::exact_coincident_loci(&[&line, &point], 1.0e-5, decode_ctx)
+    })
+    .unwrap();
+    assert!(loci.is_some(), "{loci:?}");
+}
+
+#[test]
+fn a_presentation_frame_angle_holds_within_the_tolerance_of_the_document() {
+    let stream = "f3d:A";
+    let turned = std::f64::consts::FRAC_PI_2 + 5.0e-7;
+    let first = sketch_entity(
+        "generated:test:line#first",
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
+    );
+    let second = sketch_entity(
+        "generated:test:line#second",
+        SketchGeometry::line(
+            Point2::new(0.0, 0.0),
+            Point2::new(10.0 * turned.cos(), 10.0 * turned.sin()),
+        )
+        .unwrap(),
+    );
+    let parameter = parse_design_parameter_record(&parameter_record(
+        Some(46),
+        "90 deg",
+        "Angular Dimension-1",
+        Some("deg"),
+        "d1",
+        std::f64::consts::FRAC_PI_2,
+    ))
+    .expect("synthetic angular dimension");
+    let projected = HashMap::from([((stream, 1), &first), ((stream, 2), &second)]);
+    let definition = crate::design::dimensions::presentation_dimension_definition(
+        stream,
+        &super::presentation_frame(
+            format!("{stream}:design-dimension-presentation-frame#1"),
+            [1, 2],
+        ),
+        &projected,
+        super::driving(
+            &parameter,
+            &ParameterId::mint("synthetic:test:id#parameter:d1").expect("identity grammar"),
+        ),
+        1.0e-5,
+    );
+    assert!(
+        matches!(definition, Some(SketchConstraintDefinition::Angle { .. })),
+        "{definition:?}"
+    );
+}
+
+#[test]
+fn a_point_within_the_tolerance_of_a_curve_of_a_group_lies_on_it() {
+    // The state names a relation of one line, so the pair is read by its geometry.
+    const HORIZONTAL_STATE: u32 = 0x40;
+    let line = sketch_entity(
+        "generated:test:line#0",
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
+    );
+    let point = sketch_entity(
+        "generated:test:point#0",
+        SketchGeometry::point(Point2::new(5.0, 5.0e-6)).unwrap(),
+    );
+    let definition = crate::design::dimensions::state_zero_group_relation(
+        &[&point, &line],
+        HORIZONTAL_STATE,
+        1.0e-5,
+    );
+    assert!(
+        matches!(
+            definition,
+            Some(SketchConstraintDefinition::Coincident { .. })
+        ),
+        "{definition:?}"
+    );
 }

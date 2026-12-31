@@ -391,6 +391,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-mechanism",
+ "roxmltree",
 ]
 
 [[package]]
@@ -469,7 +470,9 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "memchr",
+ "cadmpeg-pdf",
+ "crc32fast",
+ "flate2",
 ]
 
 [[package]]
@@ -668,7 +671,7 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "memchr",
+ "cadmpeg-pdf",
 ]
 
 [[package]]
@@ -678,6 +681,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-mechanism",
+ "roxmltree",
 ]
 
 [[package]]
@@ -856,6 +860,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-pdf",
  "cadmpeg-protein",
  "crc32fast",
  "flate2",
@@ -931,6 +936,18 @@ dependencies = [
  "cadmpeg-lower",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-pdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

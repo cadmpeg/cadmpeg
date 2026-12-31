@@ -728,7 +728,7 @@ fn decode_with_limits(
     drop(framing_recoveries);
     drop(global_losses);
     ir.finalize();
-    let geometry_transferred = !projection.decoded.is_empty();
+    let geometry_transferred = ir.has_transferred_geometry();
     let untyped_geometry = directory.iter().any(|entry| {
         (matches!(
             entry.entity_type,

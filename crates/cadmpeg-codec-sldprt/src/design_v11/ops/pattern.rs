@@ -43,6 +43,7 @@ use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::records::classify;
+use crate::records::source_list;
 use crate::resolved_features::datums::PlaneFrame;
 use crate::resolved_features::hops;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
@@ -142,9 +143,7 @@ impl Reader<'_> {
             .filter(|(_, list)| !list.seeds.is_empty());
         let seeds = if let Some((lane, list)) = lane_seeds {
             if let Some(sources) = self.record.properties.get("Seeds") {
-                let stated = sources
-                    .split(',')
-                    .map(str::trim)
+                let stated = source_list(sources)
                     .map(str::parse::<u32>)
                     .collect::<Result<Vec<_>, _>>()
                     .ok();
@@ -171,7 +170,7 @@ impl Reader<'_> {
             });
             picks::named(seeds)
         } else if let Some(sources) = self.record.properties.get("Seeds") {
-            let seeds = sources.split(',').map(str::trim).map(|source| {
+            let seeds = source_list(sources).map(|source| {
                 let id = source.parse().ok();
                 if let Some(record) = id.and_then(|id| context.read.record_beside(self.record, id))
                 {
@@ -1015,9 +1014,8 @@ fn filled(mut reader: Reader<'_>, fill: &WalkedFill) -> FeatureOperation {
         reader.unread("the direction of a fill pattern");
     }
     keep("direction", direction);
-    let boundary = fill.boundary.iter();
-    let boundary = boundary.map(|bound| reader.entity(bound.as_ref()?));
-    let boundary = picks::named(boundary).filter(|_| !fill.boundary.is_empty());
+    let bounds = fill.boundary.iter().map(Option::as_ref);
+    let boundary = reader.joined(bounds).filter(|_| !fill.boundary.is_empty());
     if boundary.is_none() {
         reader.unread("the boundary of a fill pattern");
     }
