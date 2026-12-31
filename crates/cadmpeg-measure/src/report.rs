@@ -973,8 +973,9 @@ accessors!(ShellMeasures {
     shell: String;
     /// Outer or void.
     role: ShellRole;
-    /// Whether every edge is used twice with opposite senses and no face
-    /// reaches an uncovered natural domain edge.
+    /// Whether every edge has as many forward as reversed uses, with material
+    /// and empty space alternating around an edge used more than twice, and no
+    /// face reaches an uncovered natural domain edge.
     closed: bool;
     /// The first open edges.
     open_edges: Vec<String>;

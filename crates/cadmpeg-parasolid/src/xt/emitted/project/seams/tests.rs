@@ -3,7 +3,10 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{place_ring_seams, ring_seam_points, SeamRings};
+use super::{
+    apply_seam_rewrites, apply_seam_steps, place_ring_seams, ring_seam_points, SeamRings, SeamStep,
+};
+use crate::xt::emitted::project::{ContextEdgeAdmission, ProjectedBrep, ProjectedSink};
 
 const AXIS: Vector3 = Vector3 {
     x: 0.0,
@@ -224,4 +227,52 @@ fn zero_height_band_seam_emits_no_point_moves() {
         "skipped zero-height band seam must not move vertices: {:?}",
         seams.steps
     );
+}
+
+#[test]
+fn a_ring_vertex_moved_to_the_seam_states_a_derived_position() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::Exactness;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let [moved, kept] = ["xt:brep:point#1", "xt:brep:point#2"]
+        .map(|id| cadmpeg_ir::ids::PointId::try_from(id).unwrap());
+    let stored = FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap();
+    let seam = FinitePoint3::new(Point3::new(-2.0, 0.0, 0.0)).unwrap();
+    let mut brep = ProjectedBrep::default();
+    for id in [&moved, &kept] {
+        brep.points
+            .push(cadmpeg_ir::topology::Point::new(id.clone(), stored, None));
+    }
+    let mut annotations = AnnotationBuilder::new();
+    let rewrites = apply_seam_steps(
+        &mut ProjectedSink {
+            brep: &mut brep,
+            annotations: &mut annotations,
+            solves: None,
+        },
+        &StreamHandle::new(cadmpeg_ir::StreamName::try_from("xt:body".to_owned()).unwrap()),
+        &mut ContextEdgeAdmission(&ctx, "admit a seam record"),
+        vec![SeamStep::Point {
+            id: moved.clone(),
+            position: seam,
+        }],
+    )
+    .unwrap();
+    apply_seam_rewrites(&mut brep, rewrites).unwrap();
+
+    assert_eq!(brep.points[0].position(), seam);
+    assert_eq!(brep.points[1].position(), stored);
+    let annotations = annotations.build();
+    let fields: Vec<_> = annotations.exactness()[moved.as_str()]
+        .fields()
+        .iter()
+        .map(|(field, exactness)| (field.as_str(), *exactness))
+        .collect();
+    assert_eq!(fields, [("position", Exactness::Derived)]);
+    assert!(!annotations.exactness().contains_key(kept.as_str()));
 }

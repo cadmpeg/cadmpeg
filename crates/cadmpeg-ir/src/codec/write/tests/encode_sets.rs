@@ -12,6 +12,7 @@ use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
 use crate::ids::FormatId;
 use crate::report::strictness::code_name;
+use crate::test_support::codec::decode_result;
 use crate::test_support::design::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
@@ -1222,7 +1223,8 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
     assert_eq!(charged("without the records of other outputs they name"), 0);
 }
 
-fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
+fn edited_payloads(ir: CadIr, outputs: Outputs<'_>) -> Vec<String> {
+    let decoded = decode_result(ir);
     let mut written = Vec::new();
     cadir_backend::<true, _>(|ctx, input| {
         Ok(ExportBody::synthesized(
@@ -1232,7 +1234,7 @@ fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
             crate::codec::write::NativeDispositions::written(),
         ))
     })
-    .plan(EncodeInput::new(ir, None).with_outputs(outputs).unedited())
+    .plan(EncodeInput::of_decode(&decoded).with_outputs(outputs))
     .unwrap()
     .write_each(|_, bytes| {
         written.push(String::from_utf8_lossy(bytes).into_owned());
@@ -1245,13 +1247,13 @@ fn edited_payloads(ir: &CadIr, outputs: Outputs<'_>) -> Vec<String> {
 #[test]
 fn only_an_output_of_the_whole_document_keeps_it_unedited() {
     let (whole, _) = rooted("root");
-    assert_eq!(edited_payloads(&whole, Outputs::Root), ["false"]);
+    assert_eq!(edited_payloads(whole, Outputs::Root), ["false"]);
     let names = OutputNames::from([
         (definition_id("root"), output_name("assembly.out")),
         (definition_id("part"), output_name("part.out")),
     ]);
     assert_eq!(
-        edited_payloads(&two_file_document(), Outputs::Named(&names)),
+        edited_payloads(two_file_document(), Outputs::Named(&names)),
         ["true", "true"]
     );
 }

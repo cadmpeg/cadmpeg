@@ -314,8 +314,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 .keys()
                 .filter_map(|history| histories.get(*history))
                 .map(|history| history.id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             let loss = F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
                 "body-recipe operand {} of scope {}: the scope and the operand select no state pair of one history; the operand is assumed to select body slot {body_slot} of {sources}, which the operands with the same recipe select",
                 operand.id, operand.scope_record_index

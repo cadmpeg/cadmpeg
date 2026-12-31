@@ -97,6 +97,15 @@ impl<'a> Reader<'a> {
             .then_some((record, feature))
     }
 
+    /// The earlier sketch that the feature `source` repeats.
+    fn repeats(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
+        let read = self.context.read;
+        self.preceding(
+            read.repeated(read.record_of_source(source)?)?
+                .source_value()?,
+        )
+    }
+
     pub(super) fn entity(&self, entity: &WalkedEntity) -> Option<Picked> {
         let (name, native_lists) = match entity {
             WalkedEntity::Datum(source) => {
@@ -130,7 +139,8 @@ impl<'a> Reader<'a> {
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Curve(source) => {
-                let (record, feature) = self.preceding(*source)?;
+                let (record, feature) =
+                    self.preceding(*source).or_else(|| self.repeats(*source))?;
                 if let Some(sketch) = self.sketch_of(&record.id) {
                     return Some(Picked::new(PickTarget::Sketch(sketch)));
                 }
@@ -148,7 +158,7 @@ impl<'a> Reader<'a> {
                     }))
                 });
             }
-            WalkedEntity::Group(_) => return None,
+            WalkedEntity::Contour(_) | WalkedEntity::Group(_) => return None,
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
             WalkedEntity::SketchCurve { .. } => return None,
@@ -332,15 +342,36 @@ impl<'a> Reader<'a> {
         Some(picks.collect::<Option<Vec<_>>>()?.concat())
     }
 
-    /// The picks of `entity`: one, or one of each member of a group.
+    /// The picks of `entity`: one, or one of each member of a group and of
+    /// each curve of a contour.
     pub(super) fn members(&self, entity: &WalkedEntity) -> Option<Vec<Picked>> {
         match entity {
             WalkedEntity::Group(members) => {
-                let picks = members.iter().map(|member| self.entity(member));
-                picks.collect()
+                let picks = members.iter().map(|member| match member {
+                    WalkedEntity::Group(_) => None,
+                    member => self.members(member),
+                });
+                Some(picks.collect::<Option<Vec<_>>>()?.concat())
+            }
+            WalkedEntity::Contour(contour) => {
+                let source = contour.sketch;
+                self.preceding(source).or_else(|| self.repeats(source))?;
+                let read = self.context.read;
+                let (sketch, curves) = read.contour(self.record, contour)?;
+                self.chain_picks(sketch, curves)
             }
             entity => Some(vec![self.entity(entity)?]),
         }
+    }
+
+    /// The picks of all `entities`, with each member of a group and each curve of a contour.
+    pub(super) fn joined<'e, O: MemberOrder>(
+        &self,
+        entities: impl IntoIterator<Item = Option<&'e WalkedEntity>>,
+    ) -> Option<Picks<O>> {
+        let picks = entities.into_iter().map(|entity| self.members(entity?));
+        let picks = picks.collect::<Option<Vec<_>>>()?.concat();
+        named(picks.into_iter().map(Some))
     }
 
     /// The selection that the one list of references in the object of the

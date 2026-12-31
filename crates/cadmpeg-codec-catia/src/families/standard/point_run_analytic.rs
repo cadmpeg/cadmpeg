@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::disjoint_set::flips;
+use cadmpeg_ir::disjoint_set::{flips, opposed_pair};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{
@@ -681,10 +681,7 @@ fn orient_shell(faces: &mut [FaceCycles], ends: &[(usize, usize)]) -> Option<()>
     }
     let pairs = uses
         .iter()
-        .map(|uses| match uses[..] {
-            [(first, along), (second, other)] => Some((first, second, along == other)),
-            _ => None,
-        })
+        .map(|uses| opposed_pair(uses.iter().copied()))
         .collect::<Option<Vec<_>>>()?;
     let unfixed = faces.iter().map(|_| None).collect::<Vec<_>>();
     let found = flips(&unfixed, pairs);

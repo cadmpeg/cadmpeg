@@ -6,10 +6,12 @@
 
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeSet, HashMap};
+use std::hash::Hash;
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::ids::{EdgeId, FaceId, VertexId};
 use cadmpeg_ir::pmi::PmiTarget;
 
@@ -61,7 +63,7 @@ impl<'g> Meeting<'g> {
     /// The one group of adjacent `faces` that meets a face of each of `limits`.
     fn piece<'m>(&'m self, faces: &'m [FaceId], limits: &[&[FaceId]]) -> Option<Vec<FaceId>> {
         let groups = connected(faces, |face| {
-            self.beside(face).map(|(_, other)| other).collect()
+            self.edges.get(face).into_iter().flatten().copied()
         });
         let mut held = groups.into_iter().filter(|group| {
             limits.iter().all(|limit| {
@@ -82,40 +84,33 @@ impl<'g> Meeting<'g> {
             .map(|(edge, _)| edge.clone())
             .collect::<BTreeSet<_>>();
         let between = between.into_iter().collect::<Vec<_>>();
-        let mut at = HashMap::<_, Vec<_>>::new();
-        for edge in &between {
-            for end in self.ends.get(edge).into_iter().flatten() {
-                at.entry(*end).or_default().push(edge);
-            }
-        }
         let groups = connected(&between, |edge| {
-            let ends = self.ends.get(edge).into_iter().flatten();
-            ends.flat_map(|end| at[*end].iter().copied()).collect()
+            self.ends.get(edge).into_iter().flatten().copied()
         });
         (groups.len() == 1).then_some(between)
     }
 }
 
-/// The groups of `members` that `beside` connects.
-fn connected<'m, T: Ord>(
+/// The groups of `members` that a chain of shared keys connects.
+fn connected<'m, T: Ord, K: Eq + Hash, I: IntoIterator<Item = K>>(
     members: &'m [T],
-    beside: impl Fn(&'m T) -> Vec<&'m T>,
+    keys: impl Fn(&'m T) -> I,
 ) -> Vec<Vec<&'m T>> {
-    let mut left = members.iter().collect::<BTreeSet<_>>();
-    let mut groups = Vec::new();
-    while let Some(first) = left.pop_first() {
-        let mut group = vec![first];
-        let mut at = 0_usize;
-        while let Some(member) = group.get(at).copied() {
-            group.extend(beside(member).into_iter().filter_map(|it| left.take(&it)));
-            let Some(next) = at.checked_add(1) else {
-                break;
-            };
-            at = next;
-        }
-        groups.push(group);
-    }
-    groups
+    let members = members.iter().collect::<BTreeSet<_>>();
+    let members = members.into_iter().collect::<Vec<_>>();
+    let uses = members
+        .iter()
+        .enumerate()
+        .flat_map(|(position, &member)| keys(member).into_iter().map(move |key| (position, key)));
+    disjoint_set::groups(&disjoint_set::labels(members.len(), uses))
+        .into_iter()
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|position| members[position])
+                .collect()
+        })
+        .collect()
 }
 
 impl<'a> Names<'_, 'a> {

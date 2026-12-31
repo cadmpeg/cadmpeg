@@ -91,7 +91,7 @@ pub(super) fn bind_sketch_profiles(
             members: &[],
             sketches,
             curve_resolution: &SketchCurveSelectionResolution {
-                groups: &[],
+                groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                 paths: EntitySelectionPathResolution {
                     operands: Operands::held(&[]),
                     profile_curves: &[],

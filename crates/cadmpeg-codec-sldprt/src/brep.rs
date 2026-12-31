@@ -16,6 +16,7 @@ mod xt_loss;
 
 pub(crate) mod feature_source;
 pub(crate) mod site;
+pub(crate) mod stored_face;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PersistentFaceIdentity {
