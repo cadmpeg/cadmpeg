@@ -3,8 +3,8 @@
 
 use super::super::expr::{parts_copies, pitch_total, turn_degrees};
 use super::{
-    indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld, welded, Construct,
-    EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
+    indexed_point, point_id, push_named, refuse, scalar, weld, welded, Construct, EntityIndices,
+    SketchEntityMap, POINT_AGREEMENT_MM,
 };
 use crate::history::{pattern_keys, rounded_turn, COUNT_EXTENT, RUN_FIELDS};
 use cadmpeg_core::{json, CodecError};
@@ -454,4 +454,14 @@ pub(super) fn lower(
     }
     record["instances"] = Value::Array(instances);
     Ok(record)
+}
+
+fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
+    let du = to[0] - from[0];
+    let dv = to[1] - from[1];
+    let len = du.hypot(dv);
+    if !len.is_finite() || len == 0.0 {
+        return None;
+    }
+    Some([du / len, dv / len])
 }
