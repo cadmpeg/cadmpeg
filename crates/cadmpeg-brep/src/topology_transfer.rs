@@ -41,7 +41,7 @@ use cadmpeg_ir::scalar::NonzeroPoint2;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::edge_balance::EdgeBalance;
+use cadmpeg_ir::topology::edge_balance::{kind_of_closed_parts, EdgeBalance};
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
@@ -1995,18 +1995,21 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             let shape = self.shape(index)?;
             let kind = match shape.kind() {
                 TextShapeKind::Solid => {
-                    let mut kind = (!shape.children.is_empty()).then_some(BodyKind::Solid);
+                    let mut closed = 0;
+                    let mut shells_only = !shape.children.is_empty();
                     for child in &shape.children {
                         if self.shape(child.shape)?.kind() != TextShapeKind::Shell {
-                            kind = None;
+                            shells_only = false;
                             break;
                         }
                         let shell = self.compose(local, self.location(child.location)?)?;
-                        if !self.shell_closed(child.shape, shell)? {
-                            kind = Some(BodyKind::Sheet);
-                        }
+                        closed += usize::from(self.shell_closed(child.shape, shell)?);
                     }
-                    kind.unwrap_or(BodyKind::General)
+                    if shells_only {
+                        kind_of_closed_parts(closed, shape.children.len())
+                    } else {
+                        BodyKind::General
+                    }
                 }
                 TextShapeKind::Wire | TextShapeKind::Edge | TextShapeKind::Vertex => BodyKind::Wire,
                 TextShapeKind::Shell | TextShapeKind::Face => BodyKind::Sheet,

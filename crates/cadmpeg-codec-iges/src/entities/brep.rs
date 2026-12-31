@@ -630,7 +630,7 @@ fn resolve_pcurve_uses<'a>(
                 }
             }
         };
-        checked = checked.worse(pcurve.support);
+        checked = checked.max(pcurve.support);
         resolved.push(pcurve.use_);
         mapped.push(pcurve.ends);
     }
@@ -2020,16 +2020,8 @@ pub(super) fn project(
                 continue;
             }
         };
-        let Some(first) = pointer(record, 4) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("face loop pointer is invalid"),
-            );
-            continue;
-        };
-        let mut pointers = vec![Some(first)];
+        let first = pointer(record, 4);
+        let mut pointers = vec![first];
         pointers.extend((1..count).map(|index| {
             4_usize
                 .checked_add(index)
@@ -2067,7 +2059,7 @@ pub(super) fn project(
             .collect::<Vec<_>>();
         let partial = read.len() < pointers.len();
         // A face without its outer loop has no boundary to keep.
-        if read.is_empty() || (has_outer_loop && read[0] != first) {
+        if read.is_empty() || (has_outer_loop && first != Some(read[0])) {
             continue;
         }
         let first = read.remove(0);

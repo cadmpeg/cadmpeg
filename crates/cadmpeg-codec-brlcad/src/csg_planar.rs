@@ -11,6 +11,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId};
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::{Color, Loop, LoopBoundary, LoopRing, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -97,7 +98,7 @@ fn emit_planar_convex_solid(
 
     // Validate 2-manifold closedness: every undirected edge must appear once
     // forward (u < v) and once reversed (u > v).
-    let mut edge_dir_counts: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
+    let mut edge_uses: BTreeMap<(usize, usize), SenseUses> = BTreeMap::new();
     for f in &faces {
         if f.ring.len() < 3 {
             return Ok(None);
@@ -110,20 +111,15 @@ fn emit_planar_convex_solid(
             if u == v || u >= verts.len() || v >= verts.len() {
                 return Ok(None);
             }
-            let (key, is_fwd) = if u < v {
-                ((u, v), true)
+            let (key, sense) = if u < v {
+                ((u, v), Sense::Forward)
             } else {
-                ((v, u), false)
+                ((v, u), Sense::Reversed)
             };
-            let entry = edge_dir_counts.entry(key).or_insert((0, 0));
-            if is_fwd {
-                entry.0 = entry.0.checked_add(1).unwrap_or(entry.0);
-            } else {
-                entry.1 = entry.1.checked_add(1).unwrap_or(entry.1);
-            }
+            edge_uses.entry(key).or_default().add(sense);
         }
     }
-    if edge_dir_counts.is_empty() || edge_dir_counts.values().any(|&c| c != (1, 1)) {
+    if edge_uses.is_empty() || !edge_uses.values().all(|uses| uses.once_each_way()) {
         return Ok(None);
     }
 
@@ -161,7 +157,7 @@ fn emit_planar_convex_solid(
     }
 
     let mut edge_ids: BTreeMap<(usize, usize), EdgeId> = BTreeMap::new();
-    for &(u, v) in edge_dir_counts.keys() {
+    for &(u, v) in edge_uses.keys() {
         let (Some(&pu), Some(&pv)) = (verts.get(u), verts.get(v)) else {
             return Ok(None);
         };

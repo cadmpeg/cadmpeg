@@ -45,7 +45,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::queries::body_reach::composite_cycles;
+use cadmpeg_ir::queries::body_reach::{composite_cycles, composite_segments};
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
@@ -56,6 +56,7 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::schema::EntitySchema;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
@@ -2418,13 +2419,14 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             }
-            if matches!(used[..], [first, second] if first.sense == second.sense) {
+            let senses: SenseUses = used.iter().map(|coedge| coedge.sense).collect();
+            if SenseUses::twice(used.len()) && !senses.once_each_way() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES edge {edge_id} has two coedges with the same sense"
                 ))
                 .into());
             }
-            if edge_bodies[edge_id].1 == BodyKind::Solid && used.len() != 2 {
+            if edge_bodies[edge_id].1 == BodyKind::Solid && !SenseUses::twice(used.len()) {
                 return Err(CodecError::malformed(format_args!(
                     "IGES solid edge {edge_id} is not used by exactly two coedges"
                 ))
@@ -7726,7 +7728,7 @@ fn mark_curve_descendants(
                 "IGES curve reference points to missing curve {curve_id}"
             ))
         })?;
-        if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+        if let Some(segments) = composite_segments(&curve.geometry) {
             pending.extend(segments.iter().rev().map(|segment| &segment.curve));
         }
     }

@@ -2,7 +2,8 @@
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    CompositeCurveSegment, CompositeCurveTransition, CurveGeometry, SolvedCurveGeometry,
+    CompositeCurveSegment, CompositeCurveTransition, CurveGeometry, PlacedCurve,
+    SolvedCurveGeometry,
 };
 
 fn model(rows: &[(&str, &[&str])]) -> CadIr {
@@ -85,4 +86,26 @@ fn composite_cycle_validation_admits_repeated_acyclic_edges_and_missing_children
     let mut findings = Vec::new();
     super::check(&ir, &mut findings);
     assert!(findings.is_empty(), "{findings:?}");
+}
+
+#[test]
+fn a_cycle_through_a_placed_composite_is_reported() {
+    let mut ir = model(&[
+        ("test:model:curve#a", &["test:model:curve#b"]),
+        ("test:model:curve#b", &["test:model:curve#a"]),
+    ]);
+    let CurveGeometry::Solved(composite) = ir.geometry.curves[1].geometry.clone() else {
+        panic!("the model states composites")
+    };
+    let placed = PlacedCurve::try_new(
+        Box::new(composite),
+        cadmpeg_ir::transform::Transform::identity(),
+    )
+    .unwrap();
+    ir.geometry.curves[1].geometry =
+        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed));
+
+    let mut findings = Vec::new();
+    super::check(&ir, &mut findings);
+    assert_eq!(findings.len(), 1, "{findings:?}");
 }

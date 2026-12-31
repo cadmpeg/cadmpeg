@@ -9,7 +9,7 @@ use std::hash::Hash;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::topology::edge_balance::kind_of_closed_parts;
+use cadmpeg_ir::topology::edge_balance::{kind_of_closed_parts, SenseUses};
 use cadmpeg_ir::topology::BodyKind;
 
 pub(crate) struct FaceGroups {
@@ -45,7 +45,7 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     let mut branched = false;
     for &(group, uses) in edges.values() {
         groups[group].0 = true;
-        groups[group].1 &= uses == 2;
+        groups[group].1 &= SenseUses::twice(uses);
         branched |= uses > 2;
     }
     for (face, &group) in labels.iter().enumerate() {

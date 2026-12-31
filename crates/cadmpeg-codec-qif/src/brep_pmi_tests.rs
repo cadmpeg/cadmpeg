@@ -204,6 +204,17 @@ fn exact_box_qif(linear_unit: &str, factor: &str) -> String {
 }
 
 #[test]
+fn a_shell_without_a_closed_flag_is_solid_only_where_each_edge_runs_once_each_way() {
+    let unflagged = exact_box_qif("inch", "0.0254").replace(r#" closed="true""#, "");
+    let kind = |xml: &str| decode_bytes(xml.as_bytes()).ir().geometry.bodies[0].kind;
+    assert_eq!(kind(&unflagged), BodyKind::Solid);
+
+    let same_way = unflagged.replacen(r#"turned="true"><Id>53"#, r#"turned="false"><Id>53"#, 1);
+    assert_ne!(same_way, unflagged);
+    assert_eq!(kind(&same_way), BodyKind::Sheet);
+}
+
+#[test]
 fn lowers_exact_planar_closed_box_with_unit_scaling_and_zero_check_findings() {
     let xml = exact_box_qif("inch", "0.0254");
     let output = decode_bytes(xml.as_bytes());

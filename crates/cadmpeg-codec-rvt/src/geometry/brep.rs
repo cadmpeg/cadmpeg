@@ -14,6 +14,7 @@ use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, SurfaceId, Verte
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval, PositiveLength};
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -542,7 +543,10 @@ pub(crate) fn emit_geometry_solid(
             laminar_edge_count += 1;
         }
     }
-    let mut body_kind = if laminar_edge_count == 0 && !edges.is_empty() && !dropped_boundary {
+    let paired = edges
+        .iter()
+        .all(|edge| SenseUses::twice(edge.coedges.len()));
+    let mut body_kind = if paired && !edges.is_empty() && !dropped_boundary {
         BodyKind::Solid
     } else {
         BodyKind::Sheet

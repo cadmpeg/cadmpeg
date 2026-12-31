@@ -1664,7 +1664,6 @@ impl<'a> Builder<'a> {
             bodies,
             shells,
             children,
-            used: cadmpeg_ir::queries::body_reach::BodyIndex::new(&ir.geometry),
             faces,
             loops,
             vertices,

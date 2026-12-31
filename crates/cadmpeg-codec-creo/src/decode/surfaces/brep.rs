@@ -20,6 +20,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::decode::CoverageKey;
+use cadmpeg_ir::topology::edge_balance::body_kind;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
@@ -5137,13 +5138,7 @@ pub(in super::super) fn transfer_native_brep(
             ir,
             Body::new(
                 crate::identity::copy_checked_id(body_id.as_str())?,
-                if !wire_curves.is_empty() {
-                    BodyKind::General
-                } else if closed {
-                    BodyKind::Solid
-                } else {
-                    BodyKind::Sheet
-                },
+                body_kind(!faces.is_empty(), !wire_curves.is_empty(), closed),
             ),
         )?;
         ctx.charge_entities(1, "admit Creo model regions")?;

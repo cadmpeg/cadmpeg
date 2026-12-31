@@ -359,6 +359,7 @@ fn ruled_surface_presence_and_closed_face_loops_admit_a_solid() {
 #[test]
 fn a_component_of_edges_without_a_face_makes_a_wire_body() {
     let (mut scan, mut ir) = closed_body();
+    scan.framing.declared_body_count = Some(2);
     let faces = [7, 8];
     scan.curves
         .topology_rows

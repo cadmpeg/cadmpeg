@@ -58,6 +58,13 @@ impl SenseUses {
         }
     }
 
+    /// Whether `uses` uses of an edge close it in a boundary that states no
+    /// directions: there are two.
+    #[must_use]
+    pub const fn twice(uses: usize) -> bool {
+        uses == 2
+    }
+
     /// Whether the edge has one use in each direction and no other.
     #[must_use]
     pub fn once_each_way(self) -> bool {

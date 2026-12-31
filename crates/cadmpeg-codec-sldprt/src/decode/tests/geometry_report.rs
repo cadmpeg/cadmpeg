@@ -437,6 +437,14 @@ fn an_edge_on_a_point_does_not_leave_a_closed_shell_open() {
     };
     assert!(!unpaired(&brep));
 
+    let mut same_way = brep.clone();
+    let sense = &mut same_way.coedges[0].sense;
+    *sense = match sense {
+        cadmpeg_ir::topology::Sense::Forward => cadmpeg_ir::topology::Sense::Reversed,
+        cadmpeg_ir::topology::Sense::Reversed => cadmpeg_ir::topology::Sense::Forward,
+    };
+    assert!(unpaired(&same_way));
+
     let curve = "test:model:curve#pole";
     brep.curves.push(Curve::new(
         curve.try_into().unwrap(),

@@ -206,6 +206,21 @@ fn bodies_without_faces_push_out_no_body_with_faces() {
 }
 
 #[test]
+fn a_coedge_that_names_a_missing_radial_partner_leaves_out_only_its_body() {
+    let mut ir = two_sheets(10.0);
+    let missing = mint::<CoedgeId>("other:model:coedge#missing");
+    ir.geometry.coedges[0].radial_next = missing.clone();
+    let losses = plan_losses(&ir);
+    let bodies = loss(&losses, "writer.bodies-omitted").unwrap();
+    assert!(
+        bodies.message.starts_with("1 body or bodies") && bodies.message.contains(missing.as_str()),
+        "{}",
+        bodies.message
+    );
+    assert_eq!(encode_decode(&ir).geometry.bodies.len(), 1);
+}
+
+#[test]
 fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
     let mut ir = two_sheets(10.0);
     let curve = state_use_curve(&mut ir, Some(parabola()));

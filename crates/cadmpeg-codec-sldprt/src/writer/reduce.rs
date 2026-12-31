@@ -6,7 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -21,6 +21,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::index::dangling::Links;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
@@ -680,30 +681,45 @@ pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<I
 /// The faces that reach a missing record through their loops, coedges, edges or
 /// vertices, each with the record that is missing.
 fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, String)> {
-    let records = TopologyRecords::new(geometry);
+    let index = BodyIndex::new(geometry);
+    let records = index.records();
     let mut dangling = Vec::new();
     for face in &geometry.faces {
         let id = face.id.as_str();
         let mut found = |role: &str, target: &str| {
             dangling.push((id, format!("missing {role} {target}")));
         };
-        face.missing_links(&records, &mut found);
-        for loop_ in (face.loops.stated()).filter_map(|loop_| records.loops(loop_.as_str())) {
-            loop_.missing_links(&records, &mut found);
-            for coedge in loop_.coedges() {
-                let Some(coedge) = records.coedges(coedge.as_str()) else {
-                    continue;
-                };
-                coedge.missing_links(&records, &mut found);
-                let Some(edge) = records.edges(coedge.edge.as_str()) else {
-                    continue;
-                };
-                edge.missing_links(&records, &mut found);
-                for vertex in edge.vertices().filter_map(|v| records.vertices(v.as_str())) {
-                    vertex.missing_links(&records, &mut found);
+        face.missing_links(records, &mut found);
+        let mut met = HashSet::new();
+        index.walk(UsedRecord::Face(&face.id), |record| {
+            let new = met.insert(record.as_str());
+            if new {
+                match record {
+                    UsedRecord::Loop(id) => {
+                        if let Some(record) = records.loops(id.as_str()) {
+                            record.missing_links(records, &mut found);
+                        }
+                    }
+                    UsedRecord::Coedge(id) => {
+                        if let Some(record) = records.coedges(id.as_str()) {
+                            record.missing_links(records, &mut found);
+                        }
+                    }
+                    UsedRecord::Edge(id) => {
+                        if let Some(record) = records.edges(id.as_str()) {
+                            record.missing_links(records, &mut found);
+                        }
+                    }
+                    UsedRecord::Vertex(id) => {
+                        if let Some(record) = records.vertices(id.as_str()) {
+                            record.missing_links(records, &mut found);
+                        }
+                    }
+                    _ => {}
                 }
             }
-        }
+            new
+        });
     }
     dangling
 }

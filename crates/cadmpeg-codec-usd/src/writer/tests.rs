@@ -591,6 +591,26 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
 }
 
 #[test]
+fn free_composite_curves_that_list_each_other_are_a_loss() {
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, CompositeCurveTransition};
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    for (name, other) in [("first", "second"), ("second", "first")] {
+        let segment = CompositeCurveSegment {
+            curve: format!("test:model:curve#{other}").try_into().unwrap(),
+            same_sense: true,
+            transition: CompositeCurveTransition::Continuous,
+        };
+        let composite = cadmpeg_ir::geometry::SolvedCurveGeometry::Composite {
+            segments: vec![segment].try_into().unwrap(),
+            self_intersect: None,
+        };
+        push_curve(&mut ir, name, composite);
+    }
+    let (_, report) = encode(&ir);
+    assert!(has_loss(&report, UsdLossCode::ExportCarrierNotWritten));
+}
+
+#[test]
 fn a_curve_that_only_supports_another_carrier_is_a_loss_and_no_free_curve() {
     let mut ir = cadmpeg_ir::examples::directed_subd_sum().unwrap();
     let count = |ir: &cadmpeg_ir::CadIr| {

@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::ShellId;
-use cadmpeg_ir::queries::body_reach::{composite_segments, UsedRecord};
+use cadmpeg_ir::queries::body_reach::composite_segments;
 use cadmpeg_ir::topology::{BodyKind, Face, Region};
 
 use super::closed_surfaces::ClosedBound;
@@ -634,6 +634,62 @@ fn push_indexed<'a, T>(
     }
 }
 
+fn push_vertex_touch<'a>(
+    tables: &ModelTables<'a>,
+    vid: &'a str,
+    touches: &mut RegionTouches<'a>,
+    seen_vertices: &mut super::FastSet<&'a str>,
+) {
+    if !seen_vertices.insert(vid) {
+        return;
+    }
+    if let Some((idx, v)) = tables.vertices.get_indexed(vid) {
+        if let Ok(idx) = u32::try_from(idx) {
+            touches.vertices.push(idx);
+        } else {
+            touches.dangling.push((ARENA_VERTEX, vid));
+        }
+        push_indexed(
+            &tables.points,
+            v.point.as_str(),
+            ARENA_POINT,
+            &mut touches.points,
+            &mut touches.dangling,
+        );
+    } else {
+        touches.dangling.push((ARENA_VERTEX, vid));
+    }
+}
+
+fn push_edge_touch<'a>(
+    tables: &ModelTables<'a>,
+    eid: &'a str,
+    touches: &mut RegionTouches<'a>,
+    seen_edges: &mut super::FastSet<&'a str>,
+    seen_vertices: &mut super::FastSet<&'a str>,
+    curve_stack: &mut Vec<&'a str>,
+) {
+    if !seen_edges.insert(eid) {
+        return;
+    }
+    if let Some((idx, edge)) = tables.edges.get_indexed(eid) {
+        if let Ok(idx) = u32::try_from(idx) {
+            touches.edges.push(idx);
+        } else {
+            touches.dangling.push((ARENA_EDGE, eid));
+        }
+        if let Some(ends) = &edge.ends {
+            push_vertex_touch(tables, ends.start.as_str(), touches, seen_vertices);
+            push_vertex_touch(tables, ends.end.as_str(), touches, seen_vertices);
+        }
+        if let Some(cid) = edge.curve() {
+            curve_stack.push(cid.as_str());
+        }
+    } else {
+        touches.dangling.push((ARENA_EDGE, eid));
+    }
+}
+
 fn classify_single_region<'a>(
     tables: &ModelTables<'a>,
     item: RegionItem<'a>,
@@ -642,75 +698,124 @@ fn classify_single_region<'a>(
     let mut touches = RegionTouches::default();
     let mut surface_stack: Vec<&'a str> = Vec::new();
     let mut curve_stack: Vec<&'a str> = Vec::new();
-    let mut seen: super::FastSet<&'a str> = super::FastSet::default();
+    let mut seen_vertices: super::FastSet<&'a str> = super::FastSet::default();
+    let mut seen_edges: super::FastSet<&'a str> = super::FastSet::default();
     let mut seen_surfaces: super::FastSet<&'a str> = super::FastSet::default();
     let mut seen_curves: super::FastSet<&'a str> = super::FastSet::default();
 
-    // The records from the shells down to the carriers, which the loops below
-    // follow with the constructions that this writer states.
-    let mut starts: Vec<UsedRecord<'a>> = (plan.shells().iter())
-        .filter_map(|id| tables.shells.get(id.as_str()))
-        .map(|shell| UsedRecord::Shell(&shell.id))
-        .collect();
-    while let Some(start) = starts.pop() {
-        tables.used.walk(start, |record| {
-            let id = record.as_str();
-            let (index, tag, list) = match record {
-                UsedRecord::Shell(_) => {
-                    (tables.shells.index_of(id), ARENA_SHELL, &mut touches.shells)
-                }
-                UsedRecord::Face(_) => {
-                    if let Some(OuterBound::Closed(bound)) = tables.implicit_outer_bounds.get(id) {
-                        if let ClosedBound::Spindle(spindle) = bound.as_ref() {
-                            starts.extend(
-                                (spindle.vertices().iter())
-                                    .filter_map(|vid| tables.vertices.get(vid))
-                                    .map(|vertex| UsedRecord::Vertex(&vertex.id)),
+    for shell_id in plan.shells() {
+        let Some((shell_idx, shell)) = tables.shells.get_indexed(shell_id.as_str()) else {
+            continue;
+        };
+        if let Ok(idx) = u32::try_from(shell_idx) {
+            touches.shells.push(idx);
+        } else {
+            touches.dangling.push((ARENA_SHELL, shell.id.as_str()));
+        }
+        for vid in shell.free_vertices() {
+            push_vertex_touch(tables, vid.as_str(), &mut touches, &mut seen_vertices);
+        }
+        for eid in shell.wire_edges() {
+            push_edge_touch(
+                tables,
+                eid.as_str(),
+                &mut touches,
+                &mut seen_edges,
+                &mut seen_vertices,
+                &mut curve_stack,
+            );
+        }
+        for &face in tables.children.stated_shell_faces(&shell.id) {
+            push_indexed(
+                &tables.faces,
+                face.id.as_str(),
+                ARENA_FACE,
+                &mut touches.faces,
+                &mut touches.dangling,
+            );
+            surface_stack.push(face.surface.as_str());
+            if let Some(OuterBound::Closed(bound)) =
+                tables.implicit_outer_bounds.get(face.id.as_str())
+            {
+                if let ClosedBound::Spindle(spindle) = bound.as_ref() {
+                    for vid in spindle.vertices() {
+                        if let Some(v) = tables.vertices.get(vid.as_str()).copied() {
+                            push_vertex_touch(
+                                tables,
+                                v.id.as_str(),
+                                &mut touches,
+                                &mut seen_vertices,
                             );
                         }
                     }
-                    (tables.faces.index_of(id), ARENA_FACE, &mut touches.faces)
                 }
-                UsedRecord::Loop(_) => (tables.loops.index_of(id), ARENA_LOOP, &mut touches.loops),
-                UsedRecord::Coedge(_) => (
-                    tables.coedges.index_of(id),
-                    ARENA_COEDGE,
-                    &mut touches.coedges,
-                ),
-                UsedRecord::Edge(_) => (tables.edges.index_of(id), ARENA_EDGE, &mut touches.edges),
-                UsedRecord::Vertex(_) => (
-                    tables.vertices.index_of(id),
-                    ARENA_VERTEX,
-                    &mut touches.vertices,
-                ),
-                UsedRecord::Point(_) => {
-                    (tables.points.index_of(id), ARENA_POINT, &mut touches.points)
-                }
-                UsedRecord::Pcurve(_) => (
-                    tables.pcurves.index_of(id),
-                    ARENA_PCURVE,
-                    &mut touches.pcurves,
-                ),
-                UsedRecord::Surface(_) => {
-                    surface_stack.push(id);
-                    return false;
-                }
-                UsedRecord::Curve(_) => {
-                    curve_stack.push(id);
-                    return false;
-                }
-                UsedRecord::Subd(_) | UsedRecord::Region(_) | UsedRecord::Body(_) => return false,
-            };
-            if !seen.insert(id) {
-                return false;
             }
-            match index.and_then(|index| u32::try_from(index).ok()) {
-                Some(index) => list.push(index),
-                None => touches.dangling.push((tag, id)),
+            for loop_id in face.loops.stated() {
+                let Some((loop_idx, lp)) = tables.loops.get_indexed(loop_id.as_str()) else {
+                    touches.dangling.push((ARENA_LOOP, loop_id.as_str()));
+                    continue;
+                };
+                if let Ok(idx) = u32::try_from(loop_idx) {
+                    touches.loops.push(idx);
+                } else {
+                    touches.dangling.push((ARENA_LOOP, loop_id.as_str()));
+                }
+                match &lp.boundary {
+                    cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, pcurves } => {
+                        push_vertex_touch(
+                            tables,
+                            vertex.as_str(),
+                            &mut touches,
+                            &mut seen_vertices,
+                        );
+                        for p in pcurves {
+                            push_indexed(
+                                &tables.pcurves,
+                                p.pcurve.as_str(),
+                                ARENA_PCURVE,
+                                &mut touches.pcurves,
+                                &mut touches.dangling,
+                            );
+                        }
+                    }
+                    cadmpeg_ir::topology::LoopBoundary::Ring(_) => {
+                        for coedge_id in lp.coedges() {
+                            let Some((coedge_idx, coedge)) =
+                                tables.coedges.get_indexed(coedge_id.as_str())
+                            else {
+                                touches.dangling.push((ARENA_COEDGE, coedge_id.as_str()));
+                                continue;
+                            };
+                            if let Ok(idx) = u32::try_from(coedge_idx) {
+                                touches.coedges.push(idx);
+                            } else {
+                                touches.dangling.push((ARENA_COEDGE, coedge_id.as_str()));
+                            }
+                            for p in &coedge.pcurves {
+                                push_indexed(
+                                    &tables.pcurves,
+                                    p.pcurve.as_str(),
+                                    ARENA_PCURVE,
+                                    &mut touches.pcurves,
+                                    &mut touches.dangling,
+                                );
+                            }
+                            if let Some(use_curve) = &coedge.use_curve {
+                                curve_stack.push(use_curve.curve.as_str());
+                            }
+                            push_edge_touch(
+                                tables,
+                                coedge.edge.as_str(),
+                                &mut touches,
+                                &mut seen_edges,
+                                &mut seen_vertices,
+                                &mut curve_stack,
+                            );
+                        }
+                    }
+                }
             }
-            // The support that a parameter curve states is not written for it.
-            !matches!(record, UsedRecord::Point(_) | UsedRecord::Pcurve(_))
-        });
+        }
     }
 
     while !surface_stack.is_empty() || !curve_stack.is_empty() {

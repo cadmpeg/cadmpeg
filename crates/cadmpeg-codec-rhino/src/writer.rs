@@ -37,6 +37,7 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::tessellation::MeshProperty;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
@@ -2456,7 +2457,10 @@ fn brep_payload(
             .all(|edge| matches!(edge.curve, WritableEdgeCurve::Line(_)));
     let solid = if model.body.kind == BodyKind::Solid
         && polyhedral
-        && model.edges.iter().all(|edge| edge.uses.len() == 2)
+        && model
+            .edges
+            .iter()
+            .all(|edge| SenseUses::twice(edge.uses.len()))
     {
         planar_solid_orientation(model)
     } else {

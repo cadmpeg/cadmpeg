@@ -47,6 +47,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, UnknownId};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::SourceMeta;
 
@@ -4803,16 +4804,14 @@ pub(crate) fn brep_losses(decoded: &mut Brep) -> Vec<cadmpeg_ir::report::loss::L
             continue;
         }
         if let Some(shell) = loop_shells.get(&coedge.owner_loop) {
-            let entry = uses.entry((*shell, &coedge.edge)).or_insert(0usize);
-            if let Some(next) = entry.checked_add(1) {
-                *entry = next;
-            }
+            let entry: &mut SenseUses = uses.entry((*shell, &coedge.edge)).or_default();
+            entry.add(coedge.sense);
         }
     }
-    let unpaired = uses.values().filter(|count| **count != 2).count();
+    let unpaired = uses.values().filter(|uses| !uses.once_each_way()).count();
     if unpaired != 0 {
         losses.push(SldprtLossCode::TopologyShellEdgeUnpaired.note(format!(
-            "{unpaired} shell edge(s) have other than two coedge uses; shell closure is not established."
+            "{unpaired} shell edge(s) are not used once in each direction; shell closure is not established."
         )));
     }
 

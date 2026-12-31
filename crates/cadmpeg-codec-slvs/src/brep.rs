@@ -28,6 +28,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     DirectedParameterRange, FinitePoint2, FinitePoint3, IncreasingParameterInterval,
 };
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
@@ -758,22 +759,20 @@ pub(crate) fn lower_cached_brep(
                 }
             }
 
-            let mut edge_uses: BTreeMap<EdgeId, Vec<Sense>> = BTreeMap::new();
+            let mut edge_uses: BTreeMap<EdgeId, SenseUses> = BTreeMap::new();
             for &f_idx in &member_indices {
                 for lp_id in &face_metas[f_idx].loop_ids {
                     if let Some(lp) = ir.geometry.loops.iter().find(|l| &l.id == lp_id) {
                         for cid in lp.coedges() {
                             if let Some(co) = ir.geometry.coedges.iter().find(|c| &c.id == cid) {
-                                edge_uses.entry(co.edge.clone()).or_default().push(co.sense);
+                                edge_uses.entry(co.edge.clone()).or_default().add(co.sense);
                             }
                         }
                     }
                 }
             }
-            let closed_manifold = !edge_uses.is_empty()
-                && edge_uses
-                    .values()
-                    .all(|senses| senses.len() == 2 && senses[0] != senses[1]);
+            let closed_manifold =
+                !edge_uses.is_empty() && edge_uses.values().all(|uses| uses.once_each_way());
 
             if closed_manifold {
                 if let Some(vol) = compute_shell_signed_volume(

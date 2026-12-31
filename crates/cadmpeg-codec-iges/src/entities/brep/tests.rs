@@ -1349,6 +1349,20 @@ fn a_face_keeps_its_outer_loop_when_an_inner_loop_is_not_read() {
 }
 
 #[test]
+fn a_face_without_a_stated_outer_loop_keeps_the_loops_after_an_invalid_first_pointer() {
+    let result = decode(two_loop_file([
+        OwnedTestEntity::new(510, 1, "F1", "00010000", "510,15,2,0,2,21;"),
+        OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,23,1;"),
+    ]));
+    let losses = &result.report().losses;
+    let faces = &result.ir().geometry.faces;
+    assert_eq!(faces.len(), 1, "{losses:#?}");
+    assert!(faces[0].loops.is_partial());
+    assert_eq!(faces[0].loops.stated().count(), 1);
+    assert!(!losses.is_empty());
+}
+
+#[test]
 fn type508_pcurve_uses_source_control_interval_bounds() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.00001,2000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
     let build = |mid_v: &str| {

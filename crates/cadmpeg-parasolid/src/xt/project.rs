@@ -37,7 +37,7 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval};
-use cadmpeg_ir::topology::edge_balance::Boundaries;
+use cadmpeg_ir::topology::edge_balance::{Boundaries, SenseUses};
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
@@ -5210,7 +5210,7 @@ pub(crate) fn closed_surface(geometry: &SurfaceGeometry) -> bool {
                     *sides.entry((start.min(end), start.max(end))).or_default() += 1;
                 }
             }
-            !sides.is_empty() && sides.values().all(|count| *count == 2)
+            !sides.is_empty() && sides.values().all(|&count| SenseUses::twice(count))
         }
         _ => false,
     }

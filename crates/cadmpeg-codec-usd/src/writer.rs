@@ -57,7 +57,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::products::{
     InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
-use cadmpeg_ir::queries::body_reach::composite_segments;
+use cadmpeg_ir::queries::body_reach::{composite_cycles, composite_segments};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::queries::DisplayQueries;
@@ -3680,9 +3680,17 @@ fn count_supports(
         .filter_map(|curve| composite_segments(&curve.geometry))
         .flat_map(|segments| segments.iter().map(|segment| &segment.curve))
         .collect();
+    // Composites that lead back to themselves are pieces of no curve that is
+    // written, so they are counted.
+    let looped: std::collections::HashSet<_> = (composite_cycles(&geometry.curves).into_iter())
+        .flatten()
+        .collect();
     CarrierRef::all(geometry)
         .filter(|(carrier, _)| !used.contains(*carrier) && !loose.contains(*carrier))
-        .filter(|(carrier, _)| !matches!(carrier, CarrierRef::Curve(id) if pieces.contains(id)))
+        .filter(|(carrier, _)| {
+            !matches!(carrier, CarrierRef::Curve(id)
+                if pieces.contains(id) && !looped.contains(id.as_str()))
+        })
         .count()
 }
 

@@ -962,7 +962,22 @@ Co 1001000 +2 1 +2 3 *
     );
 }
 
-fn body_kind_of_shell(shell_faces: &str) -> cadmpeg_ir::topology::BodyKind {
+/// The kind of the body of one solid whose shells use the faces `shells`
+/// name: `A` and `B` are the two faces on the one ring, each facing its own way.
+fn body_kind_of_solid(shells: &[&str]) -> cadmpeg_ir::topology::BodyKind {
+    let count = 9 + shells.len();
+    let [a, b] = [count - 5, count - 6].map(|number| number.to_string());
+    let shell_records: String = shells
+        .iter()
+        .map(|faces| {
+            let faces = faces.replace('A', &a).replace('B', &b);
+            format!("Sh 1001000 {faces} *\n")
+        })
+        .collect();
+    let solid: String = (0..shells.len())
+        .rev()
+        .map(|at| format!("+{} 0 ", 3 + at))
+        .collect();
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
@@ -984,18 +999,22 @@ PolygonOnTriangulations 0
 Surfaces 1
 1 0 0 0 0 0 1 1 0 0 0 1 0
 Triangulations 0
-TShapes 10
+TShapes {count}
 Ve 0.001 0 0 0 0 0 1001000 *
 Ve 0.001 1 0 0 0 0 1001000 *
-Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +10 0 -9 0 *
-Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +9 0 -10 0 *
-Wi 1001000 +8 0 +7 0 *
-Fa 0 0.001 1 0 1001000 +6 0 *
-Fa 0 0.001 1 0 1001000 -6 0 *
-Sh 1001000 {shell_faces} *
-So 1001000 +3 0 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +{v0} 0 -{v1} 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +{v1} 0 -{v0} 0 *
+Wi 1001000 +{e0} 0 +{e1} 0 *
+Fa 0 0.001 1 0 1001000 +{wire} 0 *
+Fa 0 0.001 1 0 1001000 -{wire} 0 *
+{shell_records}So 1001000 {solid}*
 Co 1001000 +2 1 +2 3 *
-+1 0 *"
++1 0 *",
+        v0 = count,
+        v1 = count - 1,
+        e0 = count - 2,
+        e1 = count - 3,
+        wire = count - 4,
     );
     let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
@@ -1145,11 +1164,29 @@ Fa 0 0.001 1 0 1001000 +2 0 *
 #[test]
 fn a_shell_whose_edges_are_each_used_as_often_forward_as_reversed_is_closed() {
     use cadmpeg_ir::topology::BodyKind;
-    assert_eq!(body_kind_of_shell("+5 2 +4 2"), BodyKind::Solid);
-    assert_eq!(body_kind_of_shell("+5 2 +4 2 +5 2 +4 2"), BodyKind::Solid);
-    assert_eq!(body_kind_of_shell("+5 2 +4 2 +5 2"), BodyKind::Sheet);
-    assert_eq!(body_kind_of_shell("+5 2"), BodyKind::Sheet);
-    assert_eq!(body_kind_of_shell("+5 2 +5 2"), BodyKind::Sheet);
-    assert_eq!(body_kind_of_shell("+5 2 +5 2 +5 2 +4 2"), BodyKind::Sheet);
-    assert_eq!(body_kind_of_shell("+5 2 +5 2 +5 2 +5 2"), BodyKind::Sheet);
+    assert_eq!(body_kind_of_solid(&["+A 2 +B 2"]), BodyKind::Solid);
+    assert_eq!(
+        body_kind_of_solid(&["+A 2 +B 2 +A 2 +B 2"]),
+        BodyKind::Solid
+    );
+    assert_eq!(body_kind_of_solid(&["+A 2 +B 2 +A 2"]), BodyKind::Sheet);
+    assert_eq!(body_kind_of_solid(&["+A 2"]), BodyKind::Sheet);
+    assert_eq!(body_kind_of_solid(&["+A 2 +A 2"]), BodyKind::Sheet);
+    assert_eq!(
+        body_kind_of_solid(&["+A 2 +A 2 +A 2 +B 2"]),
+        BodyKind::Sheet
+    );
+    assert_eq!(
+        body_kind_of_solid(&["+A 2 +A 2 +A 2 +A 2"]),
+        BodyKind::Sheet
+    );
+}
+
+#[test]
+fn a_solid_with_a_closed_shell_and_an_open_one_is_a_general_body() {
+    use cadmpeg_ir::topology::BodyKind;
+    let closed = "+A 2 +B 2";
+    assert_eq!(body_kind_of_solid(&[closed, closed]), BodyKind::Solid);
+    assert_eq!(body_kind_of_solid(&[closed, "+A 2"]), BodyKind::General);
+    assert_eq!(body_kind_of_solid(&["+A 2", "+A 2"]), BodyKind::Sheet);
 }

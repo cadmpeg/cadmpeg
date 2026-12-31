@@ -23,6 +23,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, PositiveLength};
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -304,7 +305,7 @@ pub(crate) fn lower_exact_brep(
         }
 
         let mut region_shell_ids: Vec<ShellId> = Vec::new();
-        let mut body_edge_counts: BTreeMap<u64, usize> = BTreeMap::new();
+        let mut body_edge_uses: BTreeMap<u64, SenseUses> = BTreeMap::new();
         let mut all_shells_explicitly_closed = !shell_entries.is_empty();
         let mut any_shell_explicitly_open = false;
 
@@ -470,8 +471,7 @@ pub(crate) fn lower_exact_brep(
                             used_points.insert(pe);
                         }
                     }
-                    let count = body_edge_counts.entry(eid).or_insert(0);
-                    *count = count.checked_add(1).unwrap_or(*count);
+                    body_edge_uses.entry(eid).or_default().add(ce.sense);
                     let pos = emitted_coedges.len();
                     emitted_coedges.push(ce);
                     coedges_by_edge.entry(eid).or_default().push(pos);
@@ -493,7 +493,7 @@ pub(crate) fn lower_exact_brep(
         }
 
         let inferred_closed =
-            !body_edge_counts.is_empty() && body_edge_counts.values().all(|&count| count >= 2);
+            !body_edge_uses.is_empty() && body_edge_uses.values().all(|uses| uses.once_each_way());
         let kind = if any_shell_explicitly_open {
             BodyKind::Sheet
         } else if all_shells_explicitly_closed || inferred_closed {

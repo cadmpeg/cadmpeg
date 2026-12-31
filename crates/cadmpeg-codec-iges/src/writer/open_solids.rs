@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::{BodyId, EdgeId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{BodyKind, Edge};
 use cadmpeg_ir::CadIr;
@@ -46,7 +47,7 @@ pub(super) fn as_sheets(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<LossNote>) {
     }
     let mut open = BTreeMap::<BodyId, BTreeSet<&EdgeId>>::new();
     for ((body, edge), count) in uses {
-        if count != 2 {
+        if !SenseUses::twice(count) {
             open.entry(body.clone()).or_default().insert(edge);
         }
     }

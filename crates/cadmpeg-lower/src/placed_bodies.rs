@@ -30,7 +30,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::queries::body_placement::{stretch_tolerances, BodyCopies};
-use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{composite_cycles, BodyIndex, UsedRecord};
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, reach_bodies, Carrier};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -220,6 +220,8 @@ struct Records<'a> {
     ir: &'a CadIr,
     index: BodyIndex<'a>,
     curves: BTreeMap<&'a str, &'a CurveGeometry>,
+    /// The composite curves whose segments lead back to them.
+    looped: BTreeSet<&'a str>,
     surfaces: BTreeMap<&'a str, &'a SurfaceGeometry>,
     procedural_surfaces: BTreeMap<&'a str, &'a ProceduralSurface>,
     /// Each parameter-space curve, `None` where the solved form of its surface
@@ -235,6 +237,9 @@ impl<'a> Records<'a> {
             index: BodyIndex::new(geometry),
             curves: (geometry.curves.iter())
                 .map(|curve| (curve.id.as_str(), &curve.geometry))
+                .collect(),
+            looped: (composite_cycles(&geometry.curves).into_iter())
+                .flatten()
                 .collect(),
             surfaces: (geometry.surfaces.iter())
                 .map(|surface| (surface.id.as_str(), &surface.geometry))
@@ -266,6 +271,10 @@ impl<'a> Records<'a> {
             .curves
             .get(id)
             .ok_or_else(|| format!("curve '{id}' is not in the document"))?;
+        // The walk of the segments below would not end.
+        if self.looped.contains(id) {
+            return Err(format!("composite curve '{id}' leads back to itself"));
+        }
         if let Some(segments) = composite_segments(geometry) {
             let mut scale = None;
             for segment in segments {
@@ -1017,3 +1026,6 @@ impl Image {
         Ok((untoleranced, self.released))
     }
 }
+
+#[cfg(test)]
+mod tests;

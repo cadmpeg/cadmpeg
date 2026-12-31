@@ -29,6 +29,7 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::edge_balance::kind_of_closed_parts;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, ShellMember, Vertex,
@@ -616,8 +617,7 @@ pub(super) fn emit(
 
     let body = ids.body();
     let mut region_shells: BTreeMap<usize, Vec<ShellId>> = BTreeMap::new();
-    let mut solid = false;
-    let mut open = false;
+    let mut closed = 0;
     for (shell, record) in brep.shells.iter().enumerate() {
         let members = match record {
             NativeShell::Faces { wires, .. } => wires
@@ -640,11 +640,7 @@ pub(super) fn emit(
                 id: ids.vertex(index(*vertex, positions.len(), "vertex")?),
             }],
         };
-        if owner[shell] == 0 {
-            open = true;
-        } else {
-            solid = true;
-        }
+        closed += usize::from(owner[shell] != 0);
         sink.geometry.shells.push(Shell {
             id: ids.shell(shell),
             region: ids.region(owner[shell]),
@@ -679,11 +675,10 @@ pub(super) fn emit(
         name,
         ..Body::new(
             body.clone(),
-            match (solid, open) {
-                (true, false) => BodyKind::Solid,
-                (false, true) if only_wires => BodyKind::Wire,
-                (false, true) => BodyKind::Sheet,
-                _ => BodyKind::General,
+            match brep.shells.len() {
+                0 => BodyKind::General,
+                _ if closed == 0 && only_wires => BodyKind::Wire,
+                parts => kind_of_closed_parts(closed, parts),
             },
         )
     });

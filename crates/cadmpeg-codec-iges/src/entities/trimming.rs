@@ -45,6 +45,7 @@ use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::queries::body_reach::composite_segments;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -1452,25 +1453,17 @@ fn pcurve_within_declared_bounds(
     pcurve_declared_interval_bounds(geometry, range, bounds, periodic) == PcurveBounds::Within
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Ordered so that the greater of two curves of one boundary is the reading of
+/// both: one outside outweighs one unchecked, which outweighs one within.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PcurveBounds {
     Within,
-    Outside,
     /// Restricting its Bézier spans would exceed [`MAX_BEZIER_BLENDS`].
     Unchecked,
+    Outside,
 }
 
 impl PcurveBounds {
-    /// The reading of two curves of one boundary: one outside outweighs one
-    /// unchecked, which outweighs one within.
-    pub(super) fn worse(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Outside, _) | (_, Self::Outside) => Self::Outside,
-            (Self::Unchecked, _) | (_, Self::Unchecked) => Self::Unchecked,
-            (Self::Within, Self::Within) => Self::Within,
-        }
-    }
-
     /// Notes `use_kind` as the first use outside or unchecked.
     pub(super) fn note(
         self,
@@ -3268,16 +3261,17 @@ fn boundary_extent(
         if !seen.insert(curve_id) {
             continue;
         }
-        let Some(geometry) = carrier_index
-            .curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex)
-            .and_then(|curve| curve.geometry.solved())
+        let Some(curve) = carrier_index.curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex)
         else {
             continue;
         };
-        if let SolvedCurveGeometry::Composite { segments, .. } = geometry {
+        if let Some(segments) = composite_segments(&curve.geometry) {
             pending.extend(segments.iter().map(|segment| &segment.curve));
             continue;
         }
+        let Some(geometry) = curve.geometry.solved() else {
+            continue;
+        };
         let ranges = edges_by_curve
             .get(curve_id)
             .into_iter()

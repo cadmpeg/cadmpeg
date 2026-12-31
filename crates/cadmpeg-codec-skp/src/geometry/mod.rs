@@ -28,6 +28,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use cadmpeg_ir::topology::radial_rings;
 use cadmpeg_ir::topology::shell_volume::ShellVolume;
 use cadmpeg_ir::topology::{
@@ -493,8 +494,15 @@ fn emit_definition(
             for lp in &pf.loops {
                 for &(e_idx, _) in &lp.coedges {
                     if comp_seen_edges.insert(e_idx.index()) {
-                        let uses = csr.uses(e_idx.index());
-                        if uses.len() != 2 || uses[0].1 == uses[1].1 {
+                        let uses = csr.uses(e_idx.index()).iter();
+                        let senses = uses.map(|&(_, reversed)| {
+                            if reversed {
+                                Sense::Reversed
+                            } else {
+                                Sense::Forward
+                            }
+                        });
+                        if !senses.collect::<SenseUses>().once_each_way() {
                             is_closed_manifold = false;
                         }
                     }
