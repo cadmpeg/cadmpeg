@@ -343,9 +343,11 @@ fn unwritten_records<T: ArenaRecord + PartialEq + Serialize>(
     records: [&[T]; 3],
     found: &mut Vec<DesignEdit>,
 ) -> Result<(), CodecError> {
+    // The first record of a repeated identity wins, as in the diff.
     let [edited, stored, replayed] = records.map(|records| {
         records
             .iter()
+            .rev()
             .map(|record| (record.record_identity(), record))
             .collect::<BTreeMap<_, _>>()
     });

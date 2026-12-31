@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Two curves compared at fixed fractions of their ranges.
 
+use std::cmp::Ordering;
+
 use crate::math::Point3;
 
 /// The fractions of a range at which two curves are compared.
@@ -22,7 +24,11 @@ pub fn agree_at_fractions<E>(
         let (Some(first), Some(second)) = (first(fraction)?, second(fraction)?) else {
             return Ok(None);
         };
-        if first.distance(second) > tolerance {
+        // A distance that is not a number is past every tolerance.
+        if !matches!(
+            first.distance(second).partial_cmp(&tolerance),
+            Some(Ordering::Less | Ordering::Equal)
+        ) {
             return Ok(Some(false));
         }
     }

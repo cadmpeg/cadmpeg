@@ -3,11 +3,14 @@
 //! vertices fix on its curve (`rhino_3dm.md` §15.2).
 
 use cadmpeg_ir::geometry::analytic::LineCurve;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::EdgeCarrier;
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::PcurveId;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 use cadmpeg_ir::CadIr;
 
+use super::seam_periods::assert_loops_meet;
 use super::{polygon_sheet, written};
 
 const EPS_PARAMETER: f64 = 1e-9;
@@ -376,4 +379,71 @@ fn range_losses_does_not_parse_dot_on_prefix_from_edge_id() {
             .all(|loss| !loss.message.contains(dropped_edge.as_str())),
         "unwritten edge must not be matched by '.on-' prefix split: {losses:?}"
     );
+}
+
+/// A cube whose first edge has no curve, only a line on the plane of each of
+/// its faces, with no stated range.
+fn edge_stated_by_plane_lines(against_edge: bool) -> CadIr {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("cube");
+    let edge = ir.geometry.edges[0].clone();
+    ir.geometry.edges[0].carrier = EdgeCarrier::Free;
+    ir.geometry
+        .curves
+        .retain(|curve| Some(&curve.id) != edge.curve());
+    let ends = edge.ends.as_ref().expect("cube edge ends");
+    let mut ends = [&ends.start, &ends.end].map(|id| {
+        let vertex = ir.geometry.vertices.iter().find(|vertex| &vertex.id == id);
+        let point = &vertex.expect("end vertex").point;
+        let point = ir.geometry.points.iter().find(|stored| &stored.id == point);
+        point.expect("end point").position().get()
+    });
+    if against_edge {
+        ends.reverse();
+    }
+    for index in 0..ir.geometry.coedges.len() {
+        let coedge = &ir.geometry.coedges[index];
+        if coedge.edge != edge.id {
+            continue;
+        }
+        let owner = ir.geometry.loops.iter().find(|l| l.id == coedge.owner_loop);
+        let owner = owner.expect("loop");
+        let face = ir.geometry.faces.iter().find(|f| f.id == owner.face);
+        let surface = &face.expect("face").surface;
+        let surface = ir.geometry.surfaces.iter().find(|s| &s.id == surface);
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.expect("surface").geometry.solved()
+        else {
+            panic!("cube plane")
+        };
+        let origin = plane.origin().get();
+        let u = *plane.frame().reference().as_raw();
+        let v = plane.frame().axis().as_raw().cross(u);
+        let [start, end] = ends.map(|point| {
+            let d = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
+            Point2::new(d.dot(u), d.dot(v))
+        });
+        let id = PcurveId::mint(format!("test:rhino:pcurve#{index}")).expect("identity");
+        let direction = Point2::new(end.u - start.u, end.v - start.v);
+        ir.geometry.pcurves.push(Pcurve {
+            id: id.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(start, direction).expect("pcurve line"),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        ir.geometry.coedges[index].pcurves.push(PcurveUse::new(id));
+    }
+    ir
+}
+
+#[test]
+fn a_recovered_planar_line_edge_is_trimmed_along_its_coedges() {
+    for against_edge in [false, true] {
+        let (decoded, losses) = written(&edge_stated_by_plane_lines(against_edge));
+        assert!(
+            losses.iter().all(|loss| !loss.contains("record.invalid")),
+            "{against_edge}: {losses:?}"
+        );
+        assert_eq!(decoded.geometry.faces.len(), 6, "{losses:?}");
+        assert_loops_meet(&format!("cube, against edge {against_edge}"), &decoded);
+    }
 }

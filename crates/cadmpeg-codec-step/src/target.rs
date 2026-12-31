@@ -621,6 +621,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
     use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::topology::EdgeCarrier;
+    use cadmpeg_lower::edge_recovery::needs_curve;
     use std::collections::HashSet;
 
     let prep = TolerantEdges::of(ir);
@@ -633,14 +634,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
         .edges
         .iter()
         .enumerate()
-        .filter(|&(ordinal, edge)| {
-            replaced_flags[ordinal]
-                || (edge.curve().is_none()
-                    && edge
-                        .ends
-                        .as_ref()
-                        .is_some_and(|ends| ends.start != ends.end))
-        })
+        .filter(|&(ordinal, edge)| replaced_flags[ordinal] || needs_curve(edge))
         .map(|(ordinal, _)| ordinal)
         .collect();
     if candidate_ordinals.is_empty() {

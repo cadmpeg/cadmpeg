@@ -42,9 +42,11 @@ where
     if before.iter().map(&key).eq(after.iter().map(&key)) {
         return edited(before.iter().zip(after), key, restore);
     }
+    // The first record of a repeated key wins, as in the diff.
     let [before, after] = [before, after].map(|records| {
         records
             .iter()
+            .rev()
             .map(|record| (key(record), record))
             .collect::<BTreeMap<_, _>>()
     });
@@ -131,6 +133,24 @@ mod tests {
         assert_eq!(
             colours(&before, &[record(1, "red", 1.0), record(3, "red", 2.0)]),
             Err(UnwritableEdit::Records)
+        );
+    }
+
+    #[test]
+    fn the_first_record_of_a_repeated_key_holds_the_edit() {
+        let before = [
+            record(1, "red", 1.0),
+            record(1, "blue", 1.0),
+            record(2, "red", 2.0),
+        ];
+        let after = [
+            record(2, "red", 2.0),
+            record(1, "green", 1.0),
+            record(1, "blue", 1.0),
+        ];
+        assert_eq!(
+            colours(&before, &after),
+            Ok(vec![(1, &before[0], &after[1])])
         );
     }
 }

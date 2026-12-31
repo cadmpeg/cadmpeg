@@ -1523,12 +1523,15 @@ pub(super) fn resolve_symmetric_measures(
             continue;
         };
         let feature_scope = feature_scope_map.get(feature.id.as_str()).copied();
-        let in_projected_root = match (projected_scope, feature_scope) {
-            (Some(root), Some(scope)) => &scope.definition == root,
-            _ => false,
-        };
+        // Each document gives the policy to its own root component. That of
+        // an archive member is its member definition.
+        let in_document_root = feature_scope.is_some_and(|scope| {
+            projected_scope == Some(&scope.definition)
+                || cadmpeg_f3d_native::ids::member_definition_key(scope.definition.as_str())
+                    .is_some()
+        });
         let scope_cfg = feature_scope.and_then(|scope| scope.active_configuration.as_ref());
-        let start_policy = if in_projected_root && empty_start_features.contains(&feature.id) {
+        let start_policy = if in_document_root && empty_start_features.contains(&feature.id) {
             SymmetricStartPolicy::VerifiedEmptyStart
         } else {
             SymmetricStartPolicy::RequireStoredState

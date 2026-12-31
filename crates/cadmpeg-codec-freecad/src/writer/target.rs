@@ -360,11 +360,15 @@ fn patch_edits(
             &stored,
             &edited,
         );
-        if named.is_empty() {
+        // A native record edited beside the named ones is named by the
+        // document alone, as is an edit that names no record.
+        let mut native_only = edits.stored().clone();
+        native_only.native = input.ir().native.clone();
+        native_only.source.clone_from(&input.ir().source);
+        if named.is_empty() || Some(&uncarried_digest(ctx, &native_only)?) != expected {
             losses.extend(document_edit_dropped(resolution));
-        } else {
-            losses.extend(named);
         }
+        losses.extend(named);
     }
     losses.extend(dropped_edits("FCStd", &edits.unwritten(&outcome.kept)?));
     let holds_every_edit = losses.is_empty() && outcome.kept.is_empty();

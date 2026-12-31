@@ -535,6 +535,13 @@ impl<'a> DecodeContext<'a> {
         Ok(bytes.to_vec())
     }
 
+    /// The session's own source image, where `bytes` is that memory.
+    #[must_use]
+    pub fn shared_image(&self, bytes: &[u8]) -> Option<&Arc<[u8]>> {
+        self.source_image()
+            .filter(|image| std::ptr::eq(bytes, image.as_ref()))
+    }
+
     /// The bytes to keep as a retained source image: the session's own image
     /// where `bytes` is that memory, or else a copy charged as retained.
     ///
@@ -546,10 +553,7 @@ impl<'a> DecodeContext<'a> {
         bytes: &[u8],
         operation: &'static str,
     ) -> Result<Arc<[u8]>, CodecError> {
-        match self
-            .source_image()
-            .filter(|image| std::ptr::eq(bytes, image.as_ref()))
-        {
+        match self.shared_image(bytes) {
             Some(image) => Ok(Arc::clone(image)),
             None => Ok(self.retained_copy(bytes, operation)?.into()),
         }

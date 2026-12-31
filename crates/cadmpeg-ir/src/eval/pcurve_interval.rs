@@ -5,15 +5,19 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
 
+use crate::eval::admission::EvaluationAdmission;
 use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::pcurve::{Pcurve, PcurveGeometry};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
-use crate::scalar::{interpolate, FiniteReal, FiniteVector, IncreasingParameterInterval};
+use crate::scalar::{
+    interpolate, DirectedParameterRange, FiniteReal, FiniteVector, IncreasingParameterInterval,
+};
+use crate::topology::PcurveUse;
 
 /// Equal divisions of a pcurve's domain whose division points seed a search.
 const GRID_DIVISIONS: u32 = 64;
@@ -253,6 +257,112 @@ pub fn stated_intervals(
         intervals.extend([[start, end], [-start, -end]]);
     }
     Ok(intervals)
+}
+
+/// The curve that the trims of `pcurve` cut. A trim keeps its parameter.
+#[must_use]
+pub fn untrimmed(mut pcurve: &PcurveGeometry) -> &PcurveGeometry {
+    while let PcurveGeometry::Trimmed(trimmed) = pcurve {
+        pcurve = trimmed.basis();
+    }
+    pcurve
+}
+
+/// The parameter domain of [`untrimmed`] `pcurve`. A stale trim does not
+/// bound it.
+///
+/// # Errors
+///
+/// Returns [`ResourceLimit`] when the pcurve nests past the session's depth.
+pub fn untrimmed_domain(
+    ctx: &DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+) -> Result<Option<[f64; 2]>, ResourceLimit> {
+    Ok(untrimmed(pcurve)
+        .parameter_domain(ctx)?
+        .map(IncreasingParameterInterval::endpoints))
+}
+
+/// Run `run` with a session that counts nesting: that of `admission`, else one
+/// made here for a caller that holds none.
+pub fn with_nesting<T>(
+    admission: EvaluationAdmission<'_, '_>,
+    run: impl FnOnce(&DecodeContext<'_>) -> T,
+) -> T {
+    match admission.nesting_context() {
+        Some(ctx) => run(ctx),
+        None => {
+            let arena = DecodeArena::new();
+            run(&DecodeContext::new(
+                &arena,
+                &DecodePolicy::default(),
+                DecodeDepth::Design,
+            ))
+        }
+    }
+}
+
+/// The intervals over which a search for the ends of a use of `pcurve` tries
+/// it, in the order to try them: [`stated_intervals`], then
+/// [`untrimmed_domain`]. A writer that holds no session counts the nesting of
+/// the pcurve in one of its own.
+///
+/// # Errors
+///
+/// Returns [`ResourceLimit`] when the pcurve nests past the depth.
+pub fn candidate_intervals(
+    admission: EvaluationAdmission<'_, '_>,
+    pcurve: &Pcurve,
+    use_range: Option<[f64; 2]>,
+    edge_range: Option<[f64; 2]>,
+) -> Result<Vec<[f64; 2]>, ResourceLimit> {
+    with_nesting(admission, |ctx| {
+        let mut intervals = stated_intervals(ctx, pcurve, use_range, edge_range)?;
+        intervals.extend(untrimmed_domain(ctx, &pcurve.geometry)?);
+        Ok(intervals)
+    })
+}
+
+/// The interval of one use in a chain of several pcurve uses: the stated one,
+/// else the trim of the pcurve.
+///
+/// # Errors
+///
+/// Returns [`ResourceLimit`] when the pcurve nests past the session's depth.
+pub fn chain_interval(
+    ctx: &DecodeContext<'_>,
+    pcurve: &Pcurve,
+    use_: &PcurveUse,
+) -> Result<Option<[f64; 2]>, ResourceLimit> {
+    let stated = use_
+        .parameter_range
+        .map(DirectedParameterRange::endpoints)
+        .or_else(|| pcurve.parameter_range().map(FiniteVector::get));
+    match stated {
+        Some(range) => Ok(Some(range)),
+        None => pcurve.geometry.trim_range(ctx),
+    }
+}
+
+/// The two pieces that lead from `from` to `to` through the closing point of a
+/// closed curve whose domain is `[low, high]`.
+#[must_use]
+pub fn across_closing_point([low, high]: [f64; 2], [from, to]: [f64; 2]) -> [[f64; 2]; 2] {
+    let [near, far] = if from < to { [low, high] } else { [high, low] };
+    [[from, near], [far, to]]
+}
+
+/// The parameter halfway along [`across_closing_point`]'s two pieces.
+#[must_use]
+pub fn middle_across_closing_point(domain: [f64; 2], [from, to]: [f64; 2]) -> f64 {
+    let [[_, near], [far, _]] = across_closing_point(domain, [from, to]);
+    let before = (near - from).abs();
+    let half = 0.5 * (before + (to - far).abs());
+    if half <= before {
+        from + half.copysign(near - from)
+    } else {
+        far + (half - before).copysign(to - far)
+    }
 }
 
 /// The parameter domain of a curve that states a bounded one.

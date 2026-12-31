@@ -2,8 +2,15 @@
 
 use super::*;
 
-#[test]
-fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated() {
+fn resolved(
+    scope_def: cadmpeg_ir::ids::ProductDefinitionId,
+    stored_start: bool,
+    records: &crate::design_v11::Records,
+) -> (
+    cadmpeg_ir::CadIr,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+    Vec<crate::design_v11::exactness::Mark>,
+) {
     use std::collections::BTreeMap;
 
     use cadmpeg_ir::brep::Topology;
@@ -30,7 +37,6 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     let feat_id = doc_builder.id();
-    let scope_def = crate::tree::file_root_id();
     let container_id = cadmpeg_ir::design::ids::ContainerId::mint("f3d:design:timeline#1").unwrap();
     let sk_id = SketchId::mint("f3d:model:sketch#1").unwrap();
     ir.design.features.push(Feature::new(
@@ -81,7 +87,7 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
     let literal_ten = Dimension::Literal(cadmpeg_ir::scalar::Length::new(10.0).unwrap());
     if let FeatureOperation::Extrude(ext) = &mut ir.design.features[0].definition.operation {
         ext.span = Some(Span::Symmetric {
-            amount: Some(literal_ten.clone()),
+            amount: Some(literal_ten),
             measure: None,
             limit: None,
         });
@@ -156,34 +162,66 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
         },
     ];
 
-    let records = crate::design_v11::Records::default();
+    if !stored_start {
+        ir.design.evaluations.remove(0);
+    }
     let mut marks = Vec::new();
     let mut losses = stated_doc.losses.clone();
     super::resolve_symmetric_measures(
         &mut ir,
-        &records,
-        Some(&scope_def),
+        records,
+        Some(&crate::tree::file_root_id()),
         &cadmpeg_core::decode::ResourceLimits::default(),
         &mut marks,
         &mut losses,
     );
+    (ir, losses, marks)
+}
 
-    let FeatureOperation::Extrude(resolved_ext) = &ir.design.features[0].definition.operation
+fn span_of(ir: &cadmpeg_ir::CadIr) -> Option<Span<cadmpeg_ir::scalar::Length>> {
+    let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
+        &ir.design.features[0].definition.operation
     else {
         panic!("extrude");
     };
-    assert_eq!(
-        resolved_ext.span,
-        Some(Span::Symmetric {
-            amount: Some(literal_ten),
-            measure: Some(SymmetricMeasure::PerSide),
-            limit: None,
-        })
-    );
+    extrude.span.clone()
+}
+
+fn measured(measure: Option<SymmetricMeasure>) -> Option<Span<cadmpeg_ir::scalar::Length>> {
+    Some(Span::Symmetric {
+        amount: Some(Dimension::Literal(
+            cadmpeg_ir::scalar::Length::new(10.0).unwrap(),
+        )),
+        measure,
+        limit: None,
+    })
+}
+
+#[test]
+fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated() {
+    let records = crate::design_v11::Records::default();
+    let (ir, losses, marks) = resolved(crate::tree::file_root_id(), true, &records);
+    assert_eq!(span_of(&ir), measured(Some(SymmetricMeasure::PerSide)));
+    let code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
     assert!(losses.iter().all(|loss| loss.code != code));
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0].field, "value.span.measure");
     assert_eq!(marks[0].exactness, Exactness::Derived);
+}
+
+/// The root component of an archive member is not the one of the archive.
+#[test]
+fn a_member_document_gives_its_root_component_the_empty_start() {
+    let mut records = document(to(DesignExtrudeExtent::SymmetricDistance)).records;
+    records.design_parameter_scopes[0].input_states =
+        vec![crate::design_v11::body::tests::state(4, Vec::new())];
+    let member = cadmpeg_f3d_native::ids::member_definition_id(None, "1").unwrap();
+    let (ir, ..) = resolved(member, false, &records);
+    assert_eq!(span_of(&ir), measured(Some(SymmetricMeasure::PerSide)));
+    let component =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:product-definition#2").unwrap();
+    let (ir, ..) = resolved(component, false, &records);
+    assert_eq!(span_of(&ir), measured(None));
 }
 
 #[test]

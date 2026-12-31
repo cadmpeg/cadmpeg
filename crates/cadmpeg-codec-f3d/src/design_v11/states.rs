@@ -124,11 +124,6 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, PlacedCurve, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    SurfaceGeometry,
-};
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
@@ -6955,7 +6950,7 @@ impl Reader<'_, '_> {
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.clone()))
                 .collect();
-            rewrite_unknown_references(&mut delta.records, &lookup)?;
+            rewrite_unknown_references(&mut delta.records, &lookup);
         }
         Ok(Ok(()))
     }
@@ -7029,7 +7024,7 @@ impl Reader<'_, '_> {
             for change in changes {
                 if let Some(delta) = change.delta_ref(arena) {
                     let mut cloned = delta.records.to_topology(global_geometry);
-                    rewrite_unknown_references(&mut cloned, &lookup)?;
+                    rewrite_unknown_references(&mut cloned, &lookup);
                     for id in stated(&cloned, current, &noted) {
                         stated_ids.insert(id.to_owned());
                     }
@@ -7394,138 +7389,41 @@ impl DigestCache {
     }
 }
 
-fn rewrite_solved_surface_unknown(
-    geom: &mut SolvedSurfaceGeometry,
-    rewrites: &FastMap<&str, UnknownId>,
-) -> Result<(), CodecError> {
-    match geom {
-        SolvedSurfaceGeometry::Unknown {
-            record: Some(record),
-        } => {
-            if let Some(target) = rewrites.get(record.as_str()) {
-                *record = target.clone();
-            }
-        }
-        SolvedSurfaceGeometry::Transformed(placed)
-            if solved_surface_has_unknown_rewrite(placed.basis(), rewrites) =>
-        {
-            let mut basis = placed.basis().clone();
-            rewrite_solved_surface_unknown(&mut basis, rewrites)?;
-            *placed = PlacedSurface::try_new(Box::new(basis), *placed.transform())
-                .map_err(CodecError::malformed)?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn solved_surface_has_unknown_rewrite(
-    geom: &SolvedSurfaceGeometry,
-    rewrites: &FastMap<&str, UnknownId>,
-) -> bool {
-    match geom {
-        SolvedSurfaceGeometry::Unknown {
-            record: Some(record),
-        } => rewrites.contains_key(record.as_str()),
-        SolvedSurfaceGeometry::Transformed(placed) => {
-            solved_surface_has_unknown_rewrite(placed.basis(), rewrites)
-        }
-        _ => false,
-    }
-}
-
-fn rewrite_solved_curve_unknown(
-    geom: &mut SolvedCurveGeometry,
-    rewrites: &FastMap<&str, UnknownId>,
-) -> Result<(), CodecError> {
-    match geom {
-        SolvedCurveGeometry::Unknown {
-            record: Some(record),
-        } => {
-            if let Some(target) = rewrites.get(record.as_str()) {
-                *record = target.clone();
-            }
-        }
-        SolvedCurveGeometry::Transformed(placed)
-            if solved_curve_has_unknown_rewrite(placed.basis(), rewrites) =>
-        {
-            let mut basis = placed.basis().clone();
-            rewrite_solved_curve_unknown(&mut basis, rewrites)?;
-            *placed = PlacedCurve::try_new(Box::new(basis), *placed.transform())
-                .map_err(CodecError::malformed)?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn solved_curve_has_unknown_rewrite(
-    geom: &SolvedCurveGeometry,
-    rewrites: &FastMap<&str, UnknownId>,
-) -> bool {
-    match geom {
-        SolvedCurveGeometry::Unknown {
-            record: Some(record),
-        } => rewrites.contains_key(record.as_str()),
-        SolvedCurveGeometry::Transformed(placed) => {
-            solved_curve_has_unknown_rewrite(placed.basis(), rewrites)
-        }
-        _ => false,
-    }
-}
-
-fn rewrite_unknown_references(
-    records: &mut Topology,
-    rewrites: &FastMap<&str, UnknownId>,
-) -> Result<(), CodecError> {
+fn rewrite_unknown_references(records: &mut Topology, rewrites: &FastMap<&str, UnknownId>) {
     if rewrites.is_empty() {
-        return Ok(());
+        return;
     }
+    let rewrite = |record: &mut Option<UnknownId>| {
+        if let Some(record) = record {
+            if let Some(target) = rewrites.get(record.as_str()) {
+                *record = target.clone();
+            }
+        }
+    };
     for surface in &mut records.surfaces {
-        match &mut surface.geometry {
-            SurfaceGeometry::Solved(geom)
-            | SurfaceGeometry::Procedural {
-                cache: Some(geom), ..
-            } => rewrite_solved_surface_unknown(geom, rewrites)?,
-            SurfaceGeometry::Procedural { cache: None, .. } => {}
+        if let Some(record) = surface.geometry.record_link_mut() {
+            rewrite(record);
         }
     }
     for curve in &mut records.curves {
-        match &mut curve.geometry {
-            CurveGeometry::Solved(geom)
-            | CurveGeometry::Procedural {
-                cache: Some(geom), ..
-            } => rewrite_solved_curve_unknown(geom, rewrites)?,
-            CurveGeometry::Procedural { cache: None, .. } => {}
+        if let Some(record) = curve.geometry.record_link_mut() {
+            rewrite(record);
         }
     }
     for surface in &mut records.procedural_surfaces {
-        surface.edit_definition(|def| {
-            if let ProceduralSurfaceDefinition::Unknown {
-                record: Some(record),
-                ..
-            } = def
-            {
-                if let Some(target) = rewrites.get(record.as_str()) {
-                    *record = target.clone();
-                }
+        surface.edit_definition(|definition| {
+            if let Some(record) = definition.record_link_mut() {
+                rewrite(record);
             }
         });
     }
     for curve in &mut records.procedural_curves {
-        curve.edit_definition(|def| {
-            if let ProceduralCurveDefinition::Unknown {
-                record: Some(record),
-                ..
-            } = def
-            {
-                if let Some(target) = rewrites.get(record.as_str()) {
-                    *record = target.clone();
-                }
+        curve.edit_definition(|definition| {
+            if let Some(record) = definition.record_link_mut() {
+                rewrite(record);
             }
         });
     }
-    Ok(())
 }
 
 trait CarrierRecordView {

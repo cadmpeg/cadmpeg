@@ -1991,7 +1991,7 @@ fn scope_definition(
         .map(|definition| definition.id.clone())
 }
 
-fn root_definition(definitions: &[ProductDefinition]) -> ProductDefinitionId {
+pub(crate) fn root_definition(definitions: &[ProductDefinition]) -> ProductDefinitionId {
     definitions
         .iter()
         .find(|definition| definition.is_root())

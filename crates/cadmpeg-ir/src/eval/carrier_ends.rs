@@ -15,7 +15,9 @@ use crate::eval::foot::pcurve_foot;
 use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::pcurve_interval::{search_seeds, stated_intervals};
+use crate::eval::pcurve_interval::{
+    chain_interval, search_seeds, stated_intervals, untrimmed_domain,
+};
 use crate::eval::EvaluationFailure;
 use crate::geometry::{pcurve::PcurveGeometry, SurfaceGeometry};
 use crate::math::Point3;
@@ -932,15 +934,10 @@ fn compare_images<'ir>(
                 edge.param_range().map(crate::scalar::FiniteVector::get),
             )?
         } else {
-            let first_range = match first.stated_range_of(first_use) {
-                Some(range) => Some(range),
-                None => pcurve_parameter_extremes(ctx, first)?,
-            };
-            let last_range = match last.stated_range_of(last_use) {
-                Some(range) => Some(range),
-                None => pcurve_parameter_extremes(ctx, last)?,
-            };
-            match (first_range, last_range) {
+            match (
+                chain_interval(ctx, first, first_use)?,
+                chain_interval(ctx, last, last_use)?,
+            ) {
                 (Some([t0, _]), Some([_, t1])) => Some(vec![[t0, t1]]),
                 _ => None,
             }
@@ -1070,9 +1067,7 @@ fn pcurve_parameter_ranges(
 ) -> Result<Option<Vec<[f64; 2]>>, ResourceLimit> {
     let mut ranges = stated_intervals(ctx, pcurve, pcurve_range, edge_range)?;
     if !ranges.is_empty() {
-        if let Some(domain) = pcurve.geometry.parameter_domain(ctx)? {
-            ranges.push(domain.endpoints());
-        }
+        ranges.extend(untrimmed_domain(ctx, &pcurve.geometry)?);
     }
     Ok((!ranges.is_empty()).then_some(ranges))
 }
@@ -1155,20 +1150,27 @@ fn pcurve_seeds(
     context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
     pcurve: &crate::geometry::pcurve::Pcurve,
 ) -> Result<Vec<FiniteReal>, ResourceLimit> {
-    let seeds = search_seeds(
+    let search = search_seeds(
         ctx,
         context.model.index,
         context.surface_id,
         context.geometry,
         &pcurve.geometry,
     )?;
-    Ok(pcurve
+    let mut seeds: Vec<FiniteReal> = pcurve
         .parameter_range()
         .into_iter()
         .flat_map(crate::scalar::FiniteVector::get)
-        .chain(seeds)
         .filter_map(FiniteReal::new)
-        .collect())
+        .collect();
+    let stored = seeds.clone();
+    seeds.extend(
+        search
+            .into_iter()
+            .filter_map(FiniteReal::new)
+            .filter(|seed| !stored.contains(seed)),
+    );
+    Ok(seeds)
 }
 
 fn parameter_pairs(starts: &[FiniteReal], ends: &[FiniteReal]) -> Vec<[f64; 2]> {
@@ -1220,19 +1222,6 @@ fn mapped_pcurve_parameter_near_point(
     Ok(foot
         .filter(|foot| foot.distance <= tolerance)
         .map(|foot| foot.parameters[0]))
-}
-
-fn pcurve_parameter_extremes(
-    ctx: &DecodeContext<'_>,
-    pcurve: &crate::geometry::pcurve::Pcurve,
-) -> Result<Option<[f64; 2]>, ResourceLimit> {
-    match pcurve
-        .parameter_range()
-        .map(crate::scalar::FiniteVector::get)
-    {
-        Some(range) => Ok(Some(range)),
-        None => pcurve.geometry.trim_range(ctx),
-    }
 }
 
 #[cfg(test)]

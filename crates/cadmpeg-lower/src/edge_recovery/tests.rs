@@ -251,6 +251,39 @@ fn lifts_a_planar_pcurve_in_both_parameter_directions() {
 }
 
 #[test]
+fn a_recovered_planar_line_range_runs_in_the_direction_of_its_coedge() {
+    use cadmpeg_ir::topology::Sense;
+
+    for (reverse, sense, expected) in [
+        (false, Sense::Forward, [0.0, 1.0]),
+        (true, Sense::Forward, [1.0, 0.0]),
+        (false, Sense::Reversed, [1.0, 0.0]),
+        (true, Sense::Reversed, [0.0, 1.0]),
+    ] {
+        let mut ir = unit_cube().unwrap();
+        let old_curve = ir.geometry.edges[0].curve().unwrap().clone();
+        ir.geometry.edges[0].carrier = EdgeCarrier::Free;
+        ir.geometry.curves.retain(|curve| curve.id != old_curve);
+        let coedge = coedges_for_first_edge(&ir)[0];
+        ir.geometry.coedges[coedge].sense = sense;
+        attach_pcurve(&mut ir, coedge, reverse, 0.0);
+        ir.geometry.coedges[coedge].pcurves[0].parameter_range = None;
+        let recovered = recover(&ir);
+        let range = recovered.document.geometry.coedges[coedge].pcurves[0]
+            .parameter_range
+            .expect("a recovered range")
+            .endpoints();
+        assert!(
+            range
+                .iter()
+                .zip(expected)
+                .all(|(found, expected)| (found - expected).abs() < 1.0e-9),
+            "{reverse} {sense:?} {range:?}"
+        );
+    }
+}
+
+#[test]
 fn conflicting_coedge_pcurves_do_not_define_a_shared_curve() {
     let mut ir = unit_cube().unwrap();
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;

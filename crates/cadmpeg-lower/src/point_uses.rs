@@ -8,8 +8,8 @@
 
 use cadmpeg_core::decode::ResourceLimit;
 
-use super::use_intervals::finite_domain;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::pcurve_interval::with_nesting;
 use cadmpeg_ir::eval::{finite_or_refusal, model_surface_point};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -47,9 +47,12 @@ pub fn departure_from_point(
     tolerance: f64,
     image: impl Fn(Point2) -> Result<Option<Point3>, ResourceLimit>,
 ) -> Result<Option<Departure>, ResourceLimit> {
-    let [first, second] = interval
-        .or_else(|| finite_domain(pcurve))
-        .unwrap_or([0.0, 1.0]);
+    let interval = match interval {
+        Some(interval) => Some(interval),
+        None => with_nesting(admission, |ctx| pcurve.parameter_domain(ctx))?
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
+    };
+    let [first, second] = interval.unwrap_or([0.0, 1.0]);
     let ascending = [first.min(second), first.max(second)];
     for parameter in span_samples(ascending, pcurve.breaks()) {
         let uv = cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, parameter);

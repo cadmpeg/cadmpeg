@@ -5,13 +5,16 @@ use crate::validate::validate_neutral;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::{CurveId, UnknownId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::unknown::NativeUnknownRecord;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::test_support::depth::{nurbs_pcurve_leaf, placed_pcurve};
 use cadmpeg_ir::test_support::make_first_face_surface_unknown;
+use cadmpeg_ir::transform::Transform;
 
 #[test]
 fn parameter_domain_accepts_serialization_rounding_at_a_boundary() {
@@ -63,6 +66,30 @@ fn unknown_surface_dangling_record_is_flagged() {
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ReferentialIntegrity
             && finding.rule.as_str() == "topology.references-missing"
+            && finding.message.contains("test:model:entity#missing")
+    }));
+}
+
+#[test]
+fn a_dangling_record_of_a_placed_surface_is_flagged() {
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let surface = make_first_face_surface_unknown(
+        &mut ir,
+        Some(UnknownId::mint("test:model:entity#missing").expect("valid identity")),
+    );
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter_mut()
+        .find(|stored| stored.id.as_str() == surface)
+        .expect("the face's surface");
+    let basis = surface.geometry.solved().expect("solved").clone();
+    surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(Box::new(basis), Transform::identity()).expect("placement"),
+    ));
+    let report = validate_neutral(&ir).expect("validate the neutral model");
+    assert!(report.findings.iter().any(|finding| {
+        finding.check == Check::ReferentialIntegrity
             && finding.message.contains("test:model:entity#missing")
     }));
 }

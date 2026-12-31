@@ -275,6 +275,25 @@ pub enum SolvedSurfaceGeometry {
 }
 
 impl SolvedSurfaceGeometry {
+    /// The link to a kept source record that an unknown surface holds, also
+    /// under placements.
+    #[must_use]
+    pub fn record_link(&self) -> Option<&Option<UnknownId>> {
+        match self.unplaced() {
+            Self::Unknown { record } => Some(record),
+            _ => None,
+        }
+    }
+
+    /// [`Self::record_link`], to change it.
+    pub fn record_link_mut(&mut self) -> Option<&mut Option<UnknownId>> {
+        match self {
+            Self::Unknown { record } => Some(record),
+            Self::Transformed(placed) => placed.basis.record_link_mut(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_stated(&self) -> bool {
         !matches!(self.unplaced(), Self::Unknown { record: None })
     }
@@ -440,6 +459,32 @@ pub enum SurfaceGeometry {
 }
 
 impl SurfaceGeometry {
+    /// [`SolvedSurfaceGeometry::record_link`] of the solved surface, or of the
+    /// cache of a procedural one.
+    #[must_use]
+    pub fn record_link(&self) -> Option<&Option<UnknownId>> {
+        match self {
+            Self::Solved(solved)
+            | Self::Procedural {
+                cache: Some(solved),
+                ..
+            } => solved.record_link(),
+            Self::Procedural { cache: None, .. } => None,
+        }
+    }
+
+    /// [`Self::record_link`], to change it.
+    pub fn record_link_mut(&mut self) -> Option<&mut Option<UnknownId>> {
+        match self {
+            Self::Solved(solved)
+            | Self::Procedural {
+                cache: Some(solved),
+                ..
+            } => solved.record_link_mut(),
+            Self::Procedural { cache: None, .. } => None,
+        }
+    }
+
     /// Construction that owns this carrier, when it is procedural.
     #[must_use]
     pub const fn procedural_construction(&self) -> Option<&ProceduralSurfaceId> {
@@ -569,6 +614,25 @@ pub enum SolvedCurveGeometry {
 }
 
 impl SolvedCurveGeometry {
+    /// The link to a kept source record that an unknown curve holds, also
+    /// under placements.
+    #[must_use]
+    pub fn record_link(&self) -> Option<&Option<UnknownId>> {
+        match self.unplaced() {
+            Self::Unknown { record } => Some(record),
+            _ => None,
+        }
+    }
+
+    /// [`Self::record_link`], to change it.
+    pub fn record_link_mut(&mut self) -> Option<&mut Option<UnknownId>> {
+        match self {
+            Self::Unknown { record } => Some(record),
+            Self::Transformed(placed) => placed.basis.record_link_mut(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_stated(&self) -> bool {
         !matches!(self.unplaced(), Self::Unknown { record: None })
     }
@@ -895,6 +959,32 @@ pub enum CurveGeometry {
 }
 
 impl CurveGeometry {
+    /// [`SolvedCurveGeometry::record_link`] of the solved curve, or of the
+    /// cache of a procedural one.
+    #[must_use]
+    pub fn record_link(&self) -> Option<&Option<UnknownId>> {
+        match self {
+            Self::Solved(solved)
+            | Self::Procedural {
+                cache: Some(solved),
+                ..
+            } => solved.record_link(),
+            Self::Procedural { cache: None, .. } => None,
+        }
+    }
+
+    /// [`Self::record_link`], to change it.
+    pub fn record_link_mut(&mut self) -> Option<&mut Option<UnknownId>> {
+        match self {
+            Self::Solved(solved)
+            | Self::Procedural {
+                cache: Some(solved),
+                ..
+            } => solved.record_link_mut(),
+            Self::Procedural { cache: None, .. } => None,
+        }
+    }
+
     /// Construction that owns this carrier, when it is procedural.
     #[must_use]
     pub const fn procedural_construction(&self) -> Option<&ProceduralCurveId> {

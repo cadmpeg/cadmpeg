@@ -592,7 +592,7 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
     let mut rewrites = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     rewrites.insert(old_a.as_str(), new_a.clone());
     rewrites.insert(old_b.as_str(), new_b.clone());
-    super::super::rewrite_unknown_references(&mut actual, &rewrites).unwrap();
+    super::super::rewrite_unknown_references(&mut actual, &rewrites);
     assert_eq!(actual, expected);
 }
 

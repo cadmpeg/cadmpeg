@@ -6,11 +6,13 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::convert::Infallible;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode::{nurbs_curve_point_at, nurbs_surface_point};
+use cadmpeg_ir::eval::fraction_agreement::agree_at_fractions;
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
 use cadmpeg_ir::geometry::{
@@ -44,7 +46,6 @@ const EPS_MIN_AREA: f64 = 1.0e-12;
 const TARGET_COMPOSE_TOL_SCALE: f64 = 0.05;
 const TARGET_COMPOSE_TOL_MIN: f64 = 1.0e-6;
 const TARGET_COMPOSE_TOL_MAX: f64 = 1.0e-4;
-const EPS_PARTNER_SAMPLES: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 pub(crate) struct ConsEntry<'a> {
     pub(crate) surf_name: &'a str,
@@ -378,15 +379,23 @@ fn try_partner_3d_curve(
     }
 
     // Verify partner 3D curve matches S(u(t), v(t)) across sample points.
-    for frac in EPS_PARTNER_SAMPLES {
-        let t = t_start + (t_end - t_start) * frac;
-        let s = s_start + (s_end - s_start) * frac;
-        let (uv, _) = polynomial::eval_cons_and_deriv(cons.knots, cons.segments, t).ok()?;
-        let (ps, _, _) = polynomial::eval_surf_and_partials(surf, uv[0], uv[1]).ok()?;
-        let pc = polynomial::eval_curve_point(curve.knots, curve.segments, s, surf.scale).ok()?;
-        if ps.distance(pc) > tolerance {
-            return None;
-        }
+    let agree = agree_at_fractions(
+        |fraction| {
+            let t = t_start + (t_end - t_start) * fraction;
+            let on_surface = polynomial::eval_cons_and_deriv(cons.knots, cons.segments, t)
+                .ok()
+                .and_then(|(uv, _)| polynomial::eval_surf_and_partials(surf, uv[0], uv[1]).ok())
+                .map(|(point, _, _)| point);
+            Ok::<_, Infallible>(on_surface)
+        },
+        |fraction| {
+            let s = s_start + (s_end - s_start) * fraction;
+            Ok(polynomial::eval_curve_point(curve.knots, curve.segments, s, surf.scale).ok())
+        },
+        tolerance,
+    );
+    if agree != Ok(Some(true)) {
+        return None;
     }
 
     let reverse = s_end < s_start;

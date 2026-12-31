@@ -177,3 +177,17 @@ fn what_a_replay_does_not_hold_is_named_with_its_field() {
     assert_eq!(losses.len(), 1, "{losses:#?}");
     assert_eq!(losses[0].code.to_string(), "export/edit.dropped");
 }
+
+#[test]
+fn the_first_record_of_a_repeated_identity_holds_the_edit() {
+    let mut stored = two_lengths();
+    stored
+        .design
+        .parameters
+        .push(stored.design.parameters[0].clone());
+    let mut edited = stored.clone();
+    edited.design.parameters[0].value = Some(ParameterValue::Number(FiniteReal::new(2.0).unwrap()));
+    let found =
+        unwritten_edits(&edited.design, &stored.design, &stored.design, Vec::new()).unwrap();
+    assert!(!found.is_empty());
+}

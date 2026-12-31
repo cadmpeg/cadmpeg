@@ -3204,6 +3204,13 @@ pub(crate) fn finish_standalone(
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
+    // The kept source image counts against the retained limit, ahead of the
+    // stored states, which give way to it.
+    let image = (ctx.wants_native("f3d")
+        || ctx.wants(Product::ModelingHistory)
+        || ctx.wants(Product::StoredStates))
+    .then(|| preserve_source_image_with_ctx(ctx, source_image, None))
+    .transpose()?;
     let mut decoded = crate::archive_pool::with_active_pool(&history_pool, "", || {
         project_document(
             ctx,
@@ -3217,11 +3224,7 @@ pub(crate) fn finish_standalone(
     drop(histories);
     drop(history_pool);
     decoded.clear_projection_inputs();
-    let retain_image = (ctx.wants_native("f3d")
-        || ctx.wants(Product::ModelingHistory)
-        || ctx.wants(Product::StoredStates))
-    .then_some((source_image, None));
-    decoded.finalize_and_retain_image(ctx, retain_image)?;
+    decoded.finalize_and_retain_image(image)?;
     if !full_native {
         compact_source_backed_native_with_streams(
             token,
@@ -3250,6 +3253,8 @@ pub(crate) fn decode_scanned_single(
         body_tails.as_deref().unwrap_or(&[]),
         Some(&decoded.scope_histories),
     );
+    let image =
+        preserve_source_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
     let mut decoded =
         crate::archive_pool::with_active_pool(scan.history_pool(), scan.pool_scope(), || {
             project_document(
@@ -3261,10 +3266,7 @@ pub(crate) fn decode_scanned_single(
                 None,
             )
         })?;
-    decoded.finalize_and_retain_image(
-        ctx,
-        Some((scan.source_image, scan.source_image_arc.as_ref())),
-    )?;
+    decoded.finalize_and_retain_image(Some(image))?;
     Ok(decoded.into_decoded())
 }
 
@@ -3514,7 +3516,11 @@ pub(crate) fn decode_archive_member<'a>(
         Some(&decoded.scope_histories),
     );
     decoded.tail_nodes = tail_nodes;
-    decoded.retain_image_with_ctx(ctx, scan.source_image, scan.source_image_arc.as_ref())?;
+    decoded.retain_source_image(preserve_source_image_with_ctx(
+        ctx,
+        scan.source_image,
+        scan.source_image_arc.as_ref(),
+    )?)?;
     decoded.operation_poses = crate::xref_compose::operation_pose::collect(
         ctx,
         token,
@@ -4663,8 +4669,6 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) joints: Vec<ScopeJoint>,
 }
 
-type SourceImage<'a> = (&'a [u8], Option<&'a std::sync::Arc<[u8]>>);
-
 impl AuthoredDecoded {
     fn clear_projection_inputs(&mut self) {
         self.scope_histories = ScopeHistories::default();
@@ -4678,26 +4682,17 @@ impl AuthoredDecoded {
 
     fn finalize_and_retain_image(
         &mut self,
-        ctx: &DecodeContext<'_>,
-        image: Option<SourceImage<'_>>,
+        image: Option<UnknownRecord>,
     ) -> Result<(), CodecError> {
-        let Some((bytes, member_arc)) = image else {
+        let Some(image) = image else {
             self.ir.finalize();
             return Ok(());
         };
         if cadmpeg_core::parallelism() <= 1 {
-            self.retain_image_with_ctx(ctx, bytes, member_arc)?;
+            self.retain_source_image(image)?;
             self.ir.finalize();
             return Ok(());
         }
-        let pre_shared = member_arc
-            .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
-            .or_else(|| {
-                ctx.source_image().filter(|arc| {
-                    std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
-                })
-            })
-            .map(std::sync::Arc::clone);
         let ir = &mut self.ir;
         let source_fidelity = &mut self.source_fidelity;
         let untyped = &mut self.untyped;
@@ -4705,15 +4700,8 @@ impl AuthoredDecoded {
             true,
             || ir.finalize(),
             || {
-                let shared = pre_shared.unwrap_or_else(|| std::sync::Arc::from(bytes));
-                let record = UnknownRecord::retained_arc(
-                    cadmpeg_f3d_native::ids::file_source_image_id(),
-                    0,
-                    shared,
-                    Vec::new(),
-                );
                 source_fidelity
-                    .retain_unknown_records("f3d", [record])
+                    .retain_unknown_records("f3d", [image])
                     .and_then(|()| {
                         source_fidelity.mark_untyped(
                             cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
@@ -4725,16 +4713,9 @@ impl AuthoredDecoded {
         retain_res.map_err(Into::into)
     }
 
-    fn retain_image_with_ctx(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        bytes: &[u8],
-        member_arc: Option<&std::sync::Arc<[u8]>>,
-    ) -> Result<(), CodecError> {
-        self.source_fidelity.retain_unknown_records(
-            "f3d",
-            [preserve_source_image_with_ctx(ctx, bytes, member_arc)],
-        )?;
+    fn retain_source_image(&mut self, image: UnknownRecord) -> Result<(), CodecError> {
+        self.source_fidelity
+            .retain_unknown_records("f3d", [image])?;
         self.source_fidelity.mark_untyped(
             cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
             std::mem::take(&mut self.untyped),
@@ -4948,25 +4929,24 @@ fn file_definition(
     }
 }
 
+/// The retained record of the file whose bytes are `bytes`: over `member_arc`
+/// where an archive holds them there, else over the image that the session
+/// keeps.
 pub(crate) fn preserve_source_image_with_ctx(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     member_arc: Option<&std::sync::Arc<[u8]>>,
-) -> UnknownRecord {
-    let shared = member_arc
-        .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
-        .or_else(|| {
-            ctx.source_image().filter(|arc| {
-                std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
-            })
-        })
-        .map_or_else(|| std::sync::Arc::from(bytes), std::sync::Arc::clone);
-    UnknownRecord::retained_arc(
+) -> Result<UnknownRecord, CodecError> {
+    let shared = match member_arc.filter(|arc| std::ptr::eq(bytes, arc.as_ref())) {
+        Some(arc) => std::sync::Arc::clone(arc),
+        None => ctx.retain_image(bytes, "retain F3D source image")?,
+    };
+    Ok(UnknownRecord::retained_arc(
         cadmpeg_f3d_native::ids::file_source_image_id(),
         0,
         shared,
         Vec::new(),
-    )
+    ))
 }
 
 fn stream_name(entry_name: &str) -> cadmpeg_ir::StreamName {
@@ -7295,14 +7275,18 @@ pub(crate) fn resolve_face_appearance_bindings(
 pub(crate) fn unread_face_appearance_loss(
     ir: &CadIr,
     unread: &std::collections::BTreeSet<String>,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 
     if unread.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut faces = std::collections::BTreeSet::new();
+    let mut off_face = unread
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
     for attribute in &ir.model.attributes {
         let AttributeTarget::Face(face) = &attribute.target.entity else {
             continue;
@@ -7313,10 +7297,13 @@ pub(crate) fn unread_face_appearance_loss(
                 _ => None,
             })
         };
-        if strings().any(|value| value == "NEUTRON_Material_attrib_def")
-            && strings().any(|value| unread.contains(value))
-        {
-            faces.insert(face);
+        if strings().any(|value| value == "NEUTRON_Material_attrib_def") {
+            for value in strings() {
+                off_face.remove(value.as_str());
+                if unread.contains(value) {
+                    faces.insert(face);
+                }
+            }
         }
     }
     let bound = ir
@@ -7327,13 +7314,21 @@ pub(crate) fn unread_face_appearance_loss(
             matches!(&binding.target.entity, AppearanceTarget::Face(face) if faces.contains(face))
         })
         .count();
-    (!faces.is_empty()).then(|| {
-        F3dLossCode::FaceAppearanceUnread.note(format!(
+    let mut losses = Vec::new();
+    if !faces.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceUnread.note(format!(
             "{} face(s) have an appearance entry that is not read: the version of its record, its library, its selector, or another member has no known form, or its colour differs from that of its appearance (DR-4320). {bound} of them take the appearance of another entry. The entries remain in the source image. Records: {}.",
             faces.len(),
             faces.iter().map(|face| face.as_str()).collect::<NamedRecords>()
-        ))
-    })
+        )));
+    }
+    if !off_face.is_empty() {
+        losses.push(F3dLossCode::FaceAppearanceUnread.note_records(
+            &off_face.into_iter().collect::<NamedRecords>(),
+            "face GUID(s) of appearance entries that are not read are on no decoded face; the entries remain in the source image.",
+        ));
+    }
+    losses
 }
 
 fn apply_body_opacities(

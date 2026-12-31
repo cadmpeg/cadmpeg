@@ -121,6 +121,14 @@ impl CompoundCurveConstruction {
 }
 
 impl ProceduralCurveDefinition {
+    /// The link to a kept source record that an unknown construction holds.
+    pub fn record_link_mut(&mut self) -> Option<&mut Option<crate::ids::UnknownId>> {
+        match self {
+            Self::Unknown { record, .. } => Some(record),
+            _ => None,
+        }
+    }
+
     /// The offset to the side of a normal by a constant distance that this
     /// construction states, if it states one.
     #[must_use]

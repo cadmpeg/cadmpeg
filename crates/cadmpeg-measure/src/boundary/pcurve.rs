@@ -19,7 +19,10 @@
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::end_order::{chain_follows, EndMisses, EndOrder};
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
-use cadmpeg_ir::eval::pcurve_interval::{search_seeds, stated_intervals};
+use cadmpeg_ir::eval::pcurve_interval::{
+    across_closing_point, candidate_intervals, chain_interval, middle_across_closing_point,
+    search_seeds, untrimmed,
+};
 use cadmpeg_ir::eval::{pcurve_point_and_tangent, EvaluationFailure};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::Surface;
@@ -213,8 +216,8 @@ impl<'ir> UseFrame<'_, 'ir> {
         let use_range = use_
             .parameter_range
             .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints);
-        let mut candidates: Vec<Candidate> =
-            stated_intervals(eval.ctx, pcurve, use_range, self.edge_range)?
+        let candidates: Vec<Candidate> =
+            candidate_intervals(eval.ctx.into(), pcurve, use_range, self.edge_range)?
                 .into_iter()
                 .enumerate()
                 .map(|(order, range)| Candidate {
@@ -222,12 +225,6 @@ impl<'ir> UseFrame<'_, 'ir> {
                     declared: order == 0 && use_range.is_some(),
                 })
                 .collect();
-        if let Some(domain) = pcurve.geometry.parameter_domain(eval.ctx)? {
-            candidates.push(Candidate {
-                range: domain.endpoints(),
-                declared: false,
-            });
-        }
         let mut qualified: Vec<(Candidate, Option<Sense>)> = Vec::new();
         for candidate in &candidates {
             if let Some(order) = self.qualify(eval, &span(candidate.range))? {
@@ -402,9 +399,9 @@ impl<'ir> UseFrame<'_, 'ir> {
         span: &impl Fn([f64; 2]) -> Span<'ir>,
         [from, to]: [f64; 2],
     ) -> Measure<Option<Vec<Span<'ir>>>> {
-        if self.curve.is_none() {
+        let Some((curve, [c0, c1])) = self.curve else {
             return Ok(None);
-        }
+        };
         let Some(domain) = span([from, to]).geometry.parameter_domain(eval.ctx)? else {
             return Ok(None);
         };
@@ -414,13 +411,23 @@ impl<'ir> UseFrame<'_, 'ir> {
         else {
             return Ok(None);
         };
-        if self.map(eval, first)?.distance(self.map(eval, last)?) > self.alpha.max(ends.fit)
+        if self.map(eval, first)?.distance(self.map(eval, last)?) > self.alpha.max(ends.fit) {
+            return Ok(None);
+        }
+        // The direct interval decides where its middle is the nearer one to
+        // the middle of the edge's curve. The witness reads the whole interval.
+        let target = curve.point(eval, c0.midpoint(c1))?;
+        let distance = |parameter: f64| -> Measure<f64> {
+            let uv = span([from, to]).uv(eval, parameter)?;
+            Ok(self.map(eval, uv)?.distance(target))
+        };
+        let across = middle_across_closing_point([low, high], [from, to]);
+        if distance(from.midpoint(to))? < distance(across)?
             || soft(self.witness(eval, &[span([from, to])]))?.is_some()
         {
             return Ok(None);
         }
-        let [near, far] = if from < to { [low, high] } else { [high, low] };
-        let pieces: Vec<Span<'ir>> = [[from, near], [far, to]]
+        let pieces: Vec<Span<'ir>> = across_closing_point([low, high], [from, to])
             .into_iter()
             .filter(|[start, end]| start != end)
             .map(span)
@@ -467,8 +474,7 @@ impl<'ir> UseFrame<'_, 'ir> {
         target: Point3,
         seeds: &[f64],
     ) -> Measure<Option<f64>> {
-        let axis = template
-            .geometry
+        let axis = untrimmed(template.geometry)
             .parameter_domain(eval.ctx)?
             .map_or(FootAxis::Free, |domain| FootAxis::Within(domain.into()));
         let search = FootSearch {
@@ -499,11 +505,7 @@ impl<'ir> UseFrame<'_, 'ir> {
         let mut spans = Vec::with_capacity(uses.len());
         for use_ in uses {
             let pcurve = self.pcurve(use_)?;
-            let range = match pcurve.stated_range_of(use_) {
-                Some(range) => Some(range),
-                None => pcurve.geometry.trim_range(eval.ctx)?,
-            };
-            let range = match range {
+            let range = match chain_interval(eval.ctx, pcurve, use_)? {
                 Some(range) => range,
                 None => match pcurve.geometry.parameter_domain(eval.ctx)? {
                     Some(domain) => domain.endpoints(),

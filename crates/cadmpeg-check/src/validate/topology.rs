@@ -10,9 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 mod composite;
@@ -567,29 +565,36 @@ pub(super) fn check_references_with<'ir>(
         }
     }
     for s in &ir.geometry.surfaces {
-        match &s.geometry {
-            SurfaceGeometry::Procedural { construction, .. } => {
-                if ids
-                    .procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
-                    .is_none()
-                {
-                    ref_error(
-                        findings,
-                        s.id.as_str(),
-                        "procedural surface construction",
-                        construction.as_str(),
-                    );
-                }
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: Some(u) })
-                if !ids.contains(u.as_str(), cadmpeg_ir::index::StandardIndex) =>
+        if let Some(construction) = s.geometry.procedural_construction() {
+            if ids
+                .procedural_surfaces(construction.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_none()
             {
+                ref_error(
+                    findings,
+                    s.id.as_str(),
+                    "procedural surface construction",
+                    construction.as_str(),
+                );
+            }
+        }
+        if let Some(Some(u)) = s.geometry.record_link() {
+            if !ids.contains(u.as_str(), cadmpeg_ir::index::StandardIndex) {
                 ref_error(findings, s.id.as_str(), "unknown record", u.as_str());
             }
-            SurfaceGeometry::Solved(_) => {}
         }
     }
     for curve in &ir.geometry.curves {
+        if let Some(Some(unknown)) = curve.geometry.record_link() {
+            if !ids.contains(unknown.as_str(), cadmpeg_ir::index::StandardIndex) {
+                ref_error(
+                    findings,
+                    curve.id.as_str(),
+                    "unknown record",
+                    unknown.as_str(),
+                );
+            }
+        }
         match &curve.geometry {
             CurveGeometry::Procedural { construction, .. } => {
                 if ids
@@ -601,18 +606,6 @@ pub(super) fn check_references_with<'ir>(
                         curve.id.as_str(),
                         "procedural curve construction",
                         construction.as_str(),
-                    );
-                }
-            }
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                record: Some(unknown),
-            }) => {
-                if !ids.contains(unknown.as_str(), cadmpeg_ir::index::StandardIndex) {
-                    ref_error(
-                        findings,
-                        curve.id.as_str(),
-                        "unknown record",
-                        unknown.as_str(),
                     );
                 }
             }

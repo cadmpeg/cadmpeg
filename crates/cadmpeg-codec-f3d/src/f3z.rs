@@ -247,7 +247,7 @@ fn compose_with_workers(
             ctx,
             scan.source_image,
             scan.source_image_arc.as_ref(),
-        )],
+        )?],
     )?;
     let archive_untyped = if ctx.container_only() {
         [ArenaClass::Model, ArenaClass::Design].into()
@@ -1173,6 +1173,7 @@ fn finalize_result(
                 .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
             cleared.extend(resolved);
         }
+        let root_definition = crate::design_v11::root_definition(&ir.model.product_definitions);
         crate::design_v11::finish_restating(
             &records,
             &mut ir,
@@ -1185,7 +1186,7 @@ fn finalize_result(
             },
             None,
             true,
-            (None, &ctx.policy().limits),
+            (Some(&root_definition), &ctx.policy().limits),
             &mut body.losses,
         );
         crate::design_v11::lost_references::charge(
@@ -1235,6 +1236,7 @@ fn finalize_result(
                 cleared.extend(picks.settle(&mut projected.marks, &mut body.losses));
             }
         }
+        let root_definition = crate::design_v11::root_definition(&ir.model.product_definitions);
         crate::design_v11::finish_restating(
             &records,
             &mut ir,
@@ -1247,7 +1249,7 @@ fn finalize_result(
             },
             None,
             true,
-            (None, &ctx.policy().limits),
+            (Some(&root_definition), &ctx.policy().limits),
             &mut body.losses,
         );
     }

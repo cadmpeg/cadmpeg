@@ -1001,3 +1001,27 @@ fn a_declined_construction_keeps_the_bodies_and_features_and_names_the_dropped_b
         );
     }
 }
+
+#[test]
+fn a_native_edit_beside_a_neutral_one_is_named_by_the_document() {
+    let decoded = &*CORE_DESIGN;
+    let mut edited = decoded.ir().clone();
+    edited.geometry.bodies[0].name = Some("renamed after decode".to_owned());
+    let (neutral, _) = patched(&edited, Some(decoded.source_fidelity()));
+    edited
+        .native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("fcstd"))
+        .set_arena::<DocumentFacts>(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            "document",
+            &[],
+        )
+        .expect("drop the document record");
+    let (both, _) = patched(&edited, Some(decoded.source_fidelity()));
+    assert_eq!(
+        export_losses(&both).len(),
+        export_losses(&neutral).len() + 1
+    );
+    let body = edited.geometry.bodies[0].id.as_str();
+    assert!(both.losses.iter().any(|loss| loss.message.contains(body)));
+}

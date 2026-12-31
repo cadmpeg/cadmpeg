@@ -6,15 +6,21 @@
 //! the face surface to the edge vertices, within the edge, vertex and pcurve
 //! fit tolerances and at least within the resolution of the target.
 //!
-//! The use takes the edge interval when the pcurve shares the edge curve's
-//! parameter, then the domain of a spline, and otherwise the pcurve parameters
-//! of the vertices' surface parameters. Of the arcs of a harmonic pcurve
-//! between those parameters, the use takes the arc whose middle lies nearest
-//! the middle of the edge curve. Where the vertices' surface parameters reach
-//! no interval, a pcurve with a domain, or a line on a B-spline surface inside
-//! the knot rectangle, takes the parameters whose surface points lie nearest
-//! the vertices: a sampled search reads no surface inverse, which can take
-//! another preimage of a point or stop at a singular Jacobian.
+//! The use takes the first of [`candidate_intervals`] that reaches, among them
+//! the edge interval for a pcurve that shares the edge curve's parameter, and
+//! otherwise the pcurve parameters of the vertices' surface parameters on the
+//! untrimmed curve. Of the arcs of a harmonic pcurve between those parameters,
+//! the use takes the arc whose middle lies nearest the middle of the edge
+//! curve. Where the vertices' surface parameters reach no interval, a pcurve
+//! with a domain, or a line on a B-spline surface inside the knot rectangle,
+//! takes the parameters whose surface points lie nearest the vertices: a
+//! sampled search reads no surface inverse, which can take another preimage of
+//! a point or stop at a singular Jacobian.
+//!
+//! A part of a closed spline between the vertices has the same ends as the part
+//! through the closing point. An interval that the pcurve does not state is
+//! taken only when its middle lies nearer the middle of the edge curve than the
+//! middle of the other part.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -27,6 +33,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::pcurve_interval::{
+    candidate_intervals, middle_across_closing_point, untrimmed, untrimmed_domain, with_nesting,
+};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId, VertexId};
@@ -359,6 +368,7 @@ pub(crate) fn interval_reaching(
     middle: Option<Point3>,
 ) -> Result<Option<[f64; 2]>, ResourceLimit> {
     let geometry = &pcurve.geometry;
+    let basis = untrimmed(geometry);
     let allowance = allowance.max(fit_tolerance(pcurve));
     let reaches = |interval: [f64; 2]| -> Result<bool, ResourceLimit> {
         let (Some(first), Some(second)) = (
@@ -371,22 +381,64 @@ pub(crate) fn interval_reaching(
             .within(allowance)
             .is_some())
     };
-    let domain = finite_domain(geometry);
-    let of_edge = match (of_edge, domain) {
-        (Some([first, last]), Some([low, high])) => Some([first.max(low), last.min(high)]),
-        (of_edge, _) => of_edge,
+    let domain = with_nesting(admission, |ctx| untrimmed_domain(ctx, geometry))?;
+    let closed = match domain {
+        Some([low, high]) => match (
+            surface_point(admission, surface, geometry, low)?,
+            surface_point(admission, surface, geometry, high)?,
+        ) {
+            (Some(first), Some(last)) => first.distance(last) <= allowance,
+            _ => false,
+        },
+        None => false,
     };
-    for interval in [of_edge, domain].into_iter().flatten() {
-        if interval[0] < interval[1] && reaches(interval)? {
-            return Ok(Some(interval));
+    // Whether the edge runs over `interval` and not over the rest of a closed
+    // curve.
+    let follows = |[from, to]: [f64; 2]| -> Result<bool, ResourceLimit> {
+        let Some([low, high]) = domain.filter(|&[low, high]| closed && [from, to] != [low, high])
+        else {
+            return Ok(true);
+        };
+        let across = middle_across_closing_point([low, high], [from, to]);
+        let (Some(middle), Some(direct), Some(other)) = (
+            middle,
+            surface_point(admission, surface, geometry, 0.5 * (from + to))?,
+            surface_point(admission, surface, geometry, across)?,
+        ) else {
+            return Ok(false);
+        };
+        Ok(middle.distance(direct) < middle.distance(other))
+    };
+    let stated = [
+        pcurve
+            .parameter_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
+        match geometry {
+            PcurveGeometry::Trimmed(trimmed) => Some(trimmed.parameter_range().endpoints()),
+            _ => None,
+        },
+    ];
+    for interval in candidate_intervals(admission, pcurve, None, of_edge)? {
+        let Some([first, last]) = ascending(interval) else {
+            continue;
+        };
+        let clipped = match domain {
+            Some([low, high]) => [first.max(low), last.min(high)],
+            None => [first, last],
+        };
+        if clipped[0] < clipped[1]
+            && reaches(clipped)?
+            && (stated.contains(&Some(interval)) || follows(clipped)?)
+        {
+            return Ok(Some(clipped));
         }
     }
     let mut candidates = Vec::new();
     if let (Some(first), Some(second)) = (
-        vertex_parameter(admission, &surface.geometry, geometry, start)?,
-        vertex_parameter(admission, &surface.geometry, geometry, end)?,
+        vertex_parameter(admission, &surface.geometry, basis, start)?,
+        vertex_parameter(admission, &surface.geometry, basis, end)?,
     ) {
-        if matches!(geometry, PcurveGeometry::Line(_)) {
+        if matches!(basis, PcurveGeometry::Line(_)) {
             candidates.extend(ascending([first, second]));
         } else {
             let low = first.min(second);
@@ -400,12 +452,12 @@ pub(crate) fn interval_reaching(
     }
     let mut reached = Vec::with_capacity(candidates.len());
     for interval in candidates {
-        if reaches(interval)? {
+        if reaches(interval)? && follows(interval)? {
             reached.push(interval);
         }
     }
     if reached.is_empty() {
-        if let Some(span) = domain.or_else(|| line_span_on_nurbs(surface, geometry)) {
+        if let Some(span) = domain.or_else(|| line_span_on_nurbs(surface, basis)) {
             let nearest = |point: Point3| -> Result<Option<f64>, ResourceLimit> {
                 let distance = |parameter: f64| -> Result<f64, ResourceLimit> {
                     Ok(surface_point(admission, surface, geometry, parameter)?
@@ -422,7 +474,7 @@ pub(crate) fn interval_reaching(
             };
             if let (Some(first), Some(second)) = (nearest(start)?, nearest(end)?) {
                 if let Some(interval) = ascending([first, second]) {
-                    if reaches(interval)? {
+                    if reaches(interval)? && follows(interval)? {
                         reached.push(interval);
                     }
                 }
@@ -634,30 +686,6 @@ fn angular_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
 const EPS_LINE_PARAMETER_ACROSS: f64 = 1.0e-9;
 
 const PERIOD_LIFTS: [f64; 3] = [0.0, -TAU, TAU];
-
-pub(super) fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
-    let domain = match geometry {
-        PcurveGeometry::Nurbs { nurbs } => {
-            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
-                nurbs.degree(),
-                nurbs.knots(),
-                nurbs.pole_rows().count(),
-            )?
-        }
-        PcurveGeometry::PolarNurbs { nurbs } => {
-            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
-                nurbs.degree(),
-                nurbs.knots(),
-                nurbs.pole_rows().count(),
-            )?
-        }
-        PcurveGeometry::Trimmed(trimmed) => {
-            return ascending(trimmed.parameter_range().endpoints())
-        }
-        _ => return None,
-    };
-    Some(domain.endpoints())
-}
 
 pub(crate) fn ascending([first, second]: [f64; 2]) -> Option<[f64; 2]> {
     (first.is_finite() && second.is_finite() && first != second)

@@ -1546,13 +1546,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     let history_pool =
         pooled.unwrap_or_else(|| Arc::new(crate::archive_pool::HistoryArchivePool::new()));
     let pool_scope = stream.map_or("", StreamName::as_str);
-    let source_image_arc = ctx
-        .source_image()
-        .filter(|arc| {
-            std::ptr::eq(source_image.window().as_ptr(), arc.as_ptr())
-                && source_image.window().len() == arc.len()
-        })
-        .map(Arc::clone);
+    let source_image_arc = ctx.shared_image(source_image.window()).map(Arc::clone);
     let archive = Arc::new(ArchiveSnapshot::new(ctx, root)?);
     let defer_members = scope != ScanScope::Write
         && archive.entry("Manifest.dat").is_none()

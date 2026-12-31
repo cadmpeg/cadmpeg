@@ -528,3 +528,54 @@ fn an_archive_member_states_the_symmetric_measures_that_it_states_alone() {
     ));
     assert_eq!(measures(&placed), alone);
 }
+
+#[test]
+fn probe_archive_symmetric_measures() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/f3d");
+    let measures = |result: &DecodeResult| {
+        result
+            .ir()
+            .design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) => {
+                    match &extrude.span {
+                        Some(cadmpeg_ir::design::ops::shared::Span::Symmetric {
+                            measure, ..
+                        }) => Some(*measure),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let root = f3d_that_places(&["part.f3d"]);
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let document = std::fs::read(&path).unwrap();
+        let Ok(alone) = crate::F3dCodec.decode(
+            &mut Cursor::new(document.clone()),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        ) else {
+            continue;
+        };
+        let alone = measures(&alone);
+        if alone.is_empty() {
+            continue;
+        }
+        let placed = decode(&f3z_archive(
+            "root.f3d",
+            &[("root.f3d", &root), ("part.f3d", &document)],
+        ));
+        let single = decode(&f3z_archive("root.f3d", &[("root.f3d", &document)]));
+        eprintln!(
+            "PROBE {} alone {:?} placed {:?} single {:?}",
+            path.file_name().unwrap().to_string_lossy(),
+            alone,
+            measures(&placed),
+            measures(&single)
+        );
+    }
+}

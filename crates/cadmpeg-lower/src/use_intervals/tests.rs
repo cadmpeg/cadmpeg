@@ -548,3 +548,84 @@ fn an_unranged_spline_pcurve_reaches_vertices_inside_its_domain() {
         .expect("the vertices bound the spline");
     assert!(close(interval, [1.0, 2.0]), "{interval:?}");
 }
+
+fn trimmed(basis: Pcurve, range: [f64; 2]) -> Pcurve {
+    let trim =
+        cadmpeg_ir::geometry::pcurve::TrimmedPcurve::try_new(range, true, Box::new(basis.geometry))
+            .expect("a trimmed pcurve");
+    pcurve(PcurveGeometry::Trimmed(trim))
+}
+
+#[test]
+fn a_stale_trim_does_not_hide_the_interval_of_a_line_or_a_spline() {
+    let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
+    let [start, end] = first_coedge_ends(&ir);
+    let line = pcurve(PcurveGeometry::Line(
+        LinePcurve::try_new(start, Point2::new(end.u - start.u, end.v - start.v))
+            .expect("a line pcurve"),
+    ));
+    for basis in [line, spline([start, end], [0.0, 1.0])] {
+        let interval = uses(&ir)
+            .use_interval(&ir.geometry.coedges[0], &trimmed(basis, [0.0, 0.5]))
+            .expect("the evaluation completes")
+            .expect("the vertices bound the basis");
+        assert!(close(interval, [0.0, 1.0]), "{interval:?}");
+    }
+}
+
+#[test]
+fn an_edge_across_the_closing_point_of_a_spline_takes_no_single_interval() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
+    let [start, end] = first_coedge_ends(&ir);
+    let step = Point2::new(end.u - start.u, end.v - start.v);
+    let corner = |along: f64, across: f64| {
+        Point2::new(
+            start.u + along * step.u - across * step.v,
+            start.v + along * step.v + across * step.u,
+        )
+    };
+    let square = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
+        vec![
+            corner(0.0, 0.0),
+            corner(1.0, 0.0),
+            corner(1.0, 1.0),
+            corner(0.0, 1.0),
+            corner(0.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .expect("a closed spline");
+    let square = pcurve(PcurveGeometry::Nurbs { nurbs: square });
+    let surface = uses(&ir)
+        .face_surface(&ir.geometry.coedges[0])
+        .expect("the face surface")
+        .clone();
+    for (end, parameter) in [(0, 0.5), (1, 3.5)] {
+        let at = surface_point(
+            EvaluationAdmission::Standard,
+            &surface,
+            &square.geometry,
+            parameter,
+        )
+        .expect("the evaluation completes")
+        .expect("a point");
+        move_vertex(&mut ir, end, at);
+    }
+    let edge_id = ir.geometry.coedges[0].edge.clone();
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == edge_id)
+        .expect("the coedge edge");
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::Free;
+    assert_eq!(
+        uses(&ir)
+            .use_interval(&ir.geometry.coedges[0], &square)
+            .expect("the evaluation completes"),
+        None
+    );
+}

@@ -997,7 +997,7 @@ impl DeferredScopeProjection {
                                 .iter()
                                 .map(|(k, v)| (k.as_str(), v.clone()))
                                 .collect();
-                            rewrite_unknown_references(&mut delta.records, &lookup)?;
+                            rewrite_unknown_references(&mut delta.records, &lookup);
                         }
                         sort(&mut delta.records);
                         let first_eval = Evaluation {

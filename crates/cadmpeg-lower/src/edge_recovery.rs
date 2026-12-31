@@ -39,7 +39,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 
-use crate::use_intervals::{ascending, interval_reaching};
+use crate::use_intervals::{interval_reaching, UseIntervals};
 use replaced::TolerantEdges;
 
 pub mod replaced;
@@ -205,12 +205,7 @@ fn recover_with_workers<'a>(
     workers: usize,
 ) -> Result<EdgeRecovery<'a>, ResourceLimit> {
     let residual_limit = Approximator::new(ir, context).residual_limit();
-    if !ir
-        .geometry
-        .edges
-        .iter()
-        .any(|edge| edge.curve().is_none() && has_distinct_ends(edge))
-    {
+    if !ir.geometry.edges.iter().any(needs_curve) {
         return Ok(EdgeRecovery {
             document: Cow::Borrowed(ir),
             recovered_edges: HashSet::new(),
@@ -233,7 +228,7 @@ fn recover_with_workers<'a>(
         .edges
         .iter()
         .enumerate()
-        .filter(|(_, edge)| edge.curve().is_none() && has_distinct_ends(edge))
+        .filter(|(_, edge)| needs_curve(edge))
         .collect();
     let recover = |edge: &Edge, work: &RecoveryEvaluation<'_>| {
         let coedges = uses.get(edge.id.as_str())?;
@@ -465,8 +460,19 @@ fn recover_with_workers<'a>(
             (original.curve().is_none() && edge.curve().is_some()).then_some(edge.id.clone())
         })
         .collect::<HashSet<_>>();
-    for coedge in &mut document.geometry.coedges {
-        if !recovered_edges.contains(&coedge.edge) {
+    // A range of a use runs in the direction of its coedge. One of several
+    // pcurves reaches a part of the edge and states no direction here.
+    let uses = UseIntervals::new(
+        &document,
+        EvaluationAdmission::Write(work.context),
+        ir.tolerances.linear.get(),
+    );
+    let mut ranges = Vec::new();
+    for (ordinal, coedge) in document.geometry.coedges.iter().enumerate() {
+        let [use_] = coedge.pcurves.as_slice() else {
+            continue;
+        };
+        if use_.parameter_range.is_some() || !recovered_edges.contains(&coedge.edge) {
             continue;
         }
         let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
@@ -481,23 +487,33 @@ fn recover_with_workers<'a>(
         else {
             continue;
         };
-        for use_ in &mut coedge.pcurves {
-            if use_.parameter_range.is_some() {
-                continue;
+        let Some(pcurve) = index.pcurves(use_.pcurve.as_str(), StandardIndex) else {
+            continue;
+        };
+        let range = pcurve_range(
+            use_,
+            pcurve,
+            &face.surface,
+            [start, end],
+            tolerance,
+            &index,
+            &work,
+        );
+        if let Some(range) = range {
+            if let Some(directed) = uses.directed(coedge, pcurve, range)? {
+                ranges.push((ordinal, directed));
             }
-            let Some(pcurve) = index.pcurves(use_.pcurve.as_str(), StandardIndex) else {
-                continue;
-            };
-            use_.parameter_range = pcurve_range(
-                use_,
-                pcurve,
-                &face.surface,
-                [start, end],
-                tolerance,
-                &index,
-                &work,
-            )
-            .and_then(|range| DirectedParameterRange::new(range).ok());
+        }
+    }
+    drop(uses);
+    for (ordinal, range) in ranges {
+        if let Some([use_]) = document
+            .geometry
+            .coedges
+            .get_mut(ordinal)
+            .map(|coedge| coedge.pcurves.as_mut_slice())
+        {
+            use_.parameter_range = Some(range);
         }
     }
     if let Some(limit) = work.refusal.get() {
@@ -529,10 +545,15 @@ fn unique_id(
     }
 }
 
-fn has_distinct_ends(edge: &Edge) -> bool {
-    edge.ends
-        .as_ref()
-        .is_some_and(|ends| ends.start != ends.end)
+/// Whether [`recover_edge_curves`] looks for a curve for `edge`: it has none,
+/// and it ends at two vertices.
+#[must_use]
+pub fn needs_curve(edge: &Edge) -> bool {
+    edge.curve().is_none()
+        && edge
+            .ends
+            .as_ref()
+            .is_some_and(|ends| ends.start != ends.end)
 }
 
 fn endpoints(edge: &Edge, index: &ModelIndex<'_>, ir: &CadIr) -> Option<(Point3, Point3, f64)> {
@@ -744,20 +765,9 @@ fn pcurve_range(
         return stated;
     };
     let admission = EvaluationAdmission::Write(work.context);
-    let ascending_stated = stated.and_then(ascending);
-    match interval_reaching(
-        admission,
-        surface,
-        pcurve,
-        ends,
-        tolerance,
-        ascending_stated,
-        None,
-    ) {
-        // A stored range that misses the vertices is stale.
-        Ok(found) => found
-            .filter(|&found| Some(found) != ascending_stated)
-            .or(stated),
+    match interval_reaching(admission, surface, pcurve, ends, tolerance, None, None) {
+        // The stated range stays where no interval reaches the vertices.
+        Ok(found) => found.or(stated),
         Err(limit) => {
             work.refusal.set(Some(limit));
             None

@@ -16,9 +16,6 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
@@ -36,35 +33,19 @@ pub(crate) fn visit_opaque_records(
     mut f: impl FnMut(&str, &mut Option<UnknownId>),
 ) {
     for surface in surfaces {
-        let carrier = surface.id.as_str();
-        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record })
-        | SurfaceGeometry::Procedural {
-            cache: Some(SolvedSurfaceGeometry::Unknown { record }),
-            ..
-        } = &mut surface.geometry
-        {
-            f(carrier, record);
+        if let Some(record) = surface.geometry.record_link_mut() {
+            f(surface.id.as_str(), record);
         }
     }
     for curve in curves {
-        let carrier = curve.id.as_str();
-        if let CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record })
-        | CurveGeometry::Procedural {
-            cache: Some(SolvedCurveGeometry::Unknown { record }),
-            ..
-        } = &mut curve.geometry
-        {
-            f(carrier, record);
+        if let Some(record) = curve.geometry.record_link_mut() {
+            f(curve.id.as_str(), record);
         }
     }
     for procedural in procedural_curves {
         let carrier = procedural.id.clone();
         procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Unknown {
-                record,
-                ..
-            } = definition
-            {
+            if let Some(record) = definition.record_link_mut() {
                 f(carrier.as_str(), record);
             }
         });
@@ -72,11 +53,7 @@ pub(crate) fn visit_opaque_records(
     for procedural in procedural_surfaces {
         let carrier = procedural.id.clone();
         procedural.edit_definition(|definition| {
-            if let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Unknown {
-                record,
-                ..
-            } = definition
-            {
+            if let Some(record) = definition.record_link_mut() {
                 f(carrier.as_str(), record);
             }
         });

@@ -571,3 +571,18 @@ fn an_assignment_that_no_face_carries_is_reported() {
         crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
     );
 }
+
+#[test]
+fn an_unread_appearance_entry_for_a_face_that_is_not_decoded_is_reported() {
+    let unread =
+        std::collections::BTreeSet::from(["0a1b2c3d-0000-0000-0000-000000000000".to_owned()]);
+    let losses = super::super::unread_face_appearance_loss(&cadmpeg_ir::CadIr::empty(), &unread)
+        .into_iter()
+        .collect::<Vec<_>>();
+    assert!(
+        losses.iter().any(|loss| loss
+            .message
+            .contains("0a1b2c3d-0000-0000-0000-000000000000")),
+        "{losses:#?}"
+    );
+}

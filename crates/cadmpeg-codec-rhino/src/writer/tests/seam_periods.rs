@@ -125,7 +125,7 @@ fn trim_ends(ir: &CadIr, coedge: &cadmpeg_ir::topology::Coedge) -> [Point2; 2] {
     })
 }
 
-fn assert_loops_meet(label: &str, ir: &CadIr) {
+pub(super) fn assert_loops_meet(label: &str, ir: &CadIr) {
     for loop_ in &ir.geometry.loops {
         let ends = loop_
             .coedges()

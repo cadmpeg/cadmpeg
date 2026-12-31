@@ -236,6 +236,14 @@ macro_rules! dispatch_revision_cache {
 }
 
 impl ProceduralSurfaceDefinition {
+    /// The link to a kept source record that an unknown construction holds.
+    pub fn record_link_mut(&mut self) -> Option<&mut Option<crate::ids::UnknownId>> {
+        match self {
+            Self::Unknown { record, .. } => Some(record),
+            _ => None,
+        }
+    }
+
     pub(super) fn revision_cache(
         &self,
     ) -> Option<&RevisionCacheForm<RevisionSurfaceParameterization<FiniteReal>>> {
