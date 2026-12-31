@@ -371,11 +371,7 @@ fn exact_legacy_as_built_face_selection(
                     .checked_add(1)?,
             )
             .and_then(|record_index| {
-                records
-                    .offsets(*record_index)
-                    .iter()
-                    .copied()
-                    .find(|offset| *offset > scope_start)
+                records.first_at_or_after(scope_start.checked_add(1)?, *record_index)
             })
             .and_then(|offset| u64::try_from(offset).ok())
     })();

@@ -125,12 +125,10 @@ impl<'a> ParameterRoles<'a> {
                 assumed.push(&parameter.id);
             }
         }
-        (!assumed.is_empty()).then(|| {
-            F3dLossCode::ParameterRoleAssumed.note_records(
+        F3dLossCode::ParameterRoleAssumed.note_records_if_any(
                 &assumed,
                 "parameter(s) have no owner that a scope names; the decoder reads each as a sketch dimension or as a construction input from its source_kind (f3d-open-items.md DR-5171).",
             )
-        })
     }
 }
 
