@@ -60,37 +60,25 @@ impl<B> DeleteReferences<B> {
 impl DeleteReferences<()> {
     pub(crate) fn read(record: OperationPayload<'_>) -> Option<Self> {
         let bytes = record.payload();
-        if record.name() != "DELETE" || bytes.get(1..6) != Some(&[0, 0, 1, 0, 1]) {
+        if record.name() != "DELETE" || bytes.get(1..5) != Some(&[0, 0, 1, 0]) {
             return None;
         }
-        let count = bytes.get(6)?.checked_sub(1)?;
-        if count == 0 {
-            return None;
-        }
-        let mut slots = Vec::new();
-        let mut at = 7_usize;
-        for _ in 0..count {
-            let slot = if bytes.get(at) == Some(&0xff) {
-                at = at.checked_add(1_usize)?;
-                None
-            } else {
-                let token = PayloadIndexToken::read(bytes.get(at..)?)?;
-                at = at.checked_add(token.raw().len())?;
-                Some((token, ()))
-            };
-            slots.push(slot);
-        }
+        let (slots, at) = BranchItems::read_with(bytes, 5, |bytes| {
+            if bytes.first() == Some(&0xff) {
+                return Some((None, 1));
+            }
+            let token = PayloadIndexToken::read(bytes)?;
+            Some((Some((token, ())), token.raw().len()))
+        })?;
         if bytes.get(at) != Some(&0) {
             return None;
         }
-        BranchItems::new(slots).ok().and_then(|slots| {
-            Self::new(
-                cadmpeg_core::decode::u64_from_index(record.payload_offset()),
-                bytes[0],
-                slots,
-            )
-            .ok()
-        })
+        Self::new(
+            cadmpeg_core::decode::u64_from_index(record.payload_offset()),
+            bytes[0],
+            slots,
+        )
+        .ok()
     }
 
     pub(crate) fn resolve<B>(

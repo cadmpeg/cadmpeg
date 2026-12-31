@@ -2,14 +2,12 @@
 //! Prefix-anchored FSET compact-index lanes, without a target namespace.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::compact::{CountedIndexMembers, LocatedCompactIndex};
-use super::core_reader::Reader;
+use super::compact::{CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex};
 use super::operation_record::OperationPayload;
 use crate::layout::fset_parameter_prefix as prefix;
 use cadmpeg_core::CodecError;
 use std::num::NonZeroU8;
 
-const COUNT_OFFSET: usize = prefix::LEN + 1;
 const INDEX_START: usize = prefix::LEN + 2;
 const EMPTY_LANE_LEN: usize = prefix::LEN + 4;
 const SUFFIX: [u8; 3] = [0, 3, 0];
@@ -101,37 +99,25 @@ impl FsetIndexLane {
         if bytes.get(prefix::LEN..EMPTY_LANE_LEN) == Some(&[0, 0, 3, 0]) {
             return Ok(Self::new(class, source_offset, FsetIndexValues::Empty).ok());
         }
-        if bytes.get(prefix::LEN) != Some(&1) {
-            return Ok(None);
-        }
-        let Some(member_count) = bytes
-            .get(COUNT_OFFSET)
-            .copied()
-            .and_then(|count| count.checked_sub(1))
-            .filter(|member_count| *member_count >= 1)
+        let Some((members, end)) =
+            CountedIndexMembers::read_prefixed(bytes, prefix::LEN, CompactIndexAtom::read_sized)
         else {
             return Ok(None);
         };
-        let mut r = Reader {
-            bytes,
-            at: INDEX_START,
-        };
-        let mut members = Vec::with_capacity(usize::from(member_count));
-        for _ in 0..member_count {
-            let at = r.at;
-            let Some(atom) = r.compact() else {
-                return Ok(None);
-            };
-            let Some(offset) = super::checked_relocate(source_offset, at) else {
-                return Ok(None);
-            };
-            members.push(LocatedCompactIndex { atom, offset });
-        }
-        if r.fixed(&SUFFIX).is_none() {
+        if bytes
+            .get(end..)
+            .is_none_or(|rest| !rest.starts_with(&SUFFIX))
+        {
             return Ok(None);
         }
-        let members = CountedIndexMembers::new(members)
-            .map_err(|_| CodecError::malformed("NX validated FSET count changed"))?;
+        let mut at = INDEX_START;
+        let Some(members) = members.try_map(|atom| {
+            let offset = super::checked_relocate(source_offset, at)?;
+            at = at.checked_add(atom.raw().len())?;
+            Some(LocatedCompactIndex { atom, offset })
+        }) else {
+            return Ok(None);
+        };
         Ok(Self::new(class, source_offset, FsetIndexValues::Counted(members)).ok())
     }
 }
