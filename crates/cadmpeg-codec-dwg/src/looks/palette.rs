@@ -861,7 +861,6 @@ mod tests {
             ..DwgColor::default()
         };
         let layer_book = LayerEntry {
-            handle: 0x20,
             name: "Walls".to_owned(),
             color: DwgColor {
                 flag: 0x40,
@@ -890,7 +889,6 @@ mod tests {
         assert!(resolved_named.color_book_unresolved);
 
         let layer_zero_book = LayerEntry {
-            handle: 0x21,
             name: "0".to_owned(),
             color: DwgColor {
                 flag: 0x40,

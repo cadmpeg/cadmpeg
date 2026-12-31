@@ -10,7 +10,7 @@ use crate::om::compact::{CompactIndexAtom, PositionedIndex};
 use cadmpeg_core::CodecError;
 
 mod borrowed_wires;
-pub(super) mod wire;
+pub(in crate::native) mod wire;
 
 /// Self-framed column row in contiguous offset-store column storage.
 #[derive(Debug, Clone, PartialEq, Eq)]

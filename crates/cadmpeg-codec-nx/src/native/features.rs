@@ -5335,7 +5335,7 @@ fn column_slots_by_block<'a>(
         }
     }
     for row in linked_rows {
-        let items = om::column_row::wire::target_and_index_blocks(
+        let items = super::om::column_row::wire::target_and_index_blocks(
             &row.frame.target_index(),
             &row.frame.indices(),
             |block| block,
@@ -5360,7 +5360,7 @@ fn column_slots_by_block<'a>(
         }
     }
     for row in target_rows {
-        let items = om::column_row::wire::target_and_index_blocks(
+        let items = super::om::column_row::wire::target_and_index_blocks(
             &row.frame.target_index(),
             &row.frame.indices(),
             |block| block,
