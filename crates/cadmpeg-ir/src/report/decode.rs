@@ -375,6 +375,17 @@ impl Coverage {
         Ok(())
     }
 
+    /// Adds each count of `other` to the count of the same measure.
+    pub(crate) fn add(&mut self, other: Self) -> Result<(), cadmpeg_core::CodecError> {
+        for (name, count) in other.entries {
+            let total = self.entries.entry(name).or_default();
+            *total = total.checked_add(count).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("decode coverage count overflow")
+            })?;
+        }
+        Ok(())
+    }
+
     #[must_use]
     fn as_map(&self) -> &BTreeMap<String, usize> {
         &self.entries

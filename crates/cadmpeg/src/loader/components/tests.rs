@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{documents, find, find_creo, qualified, DocumentLink, CATIA_IDENTITY, NOT_FOUND};
+use super::{documents, find, find_creo, qualified, CatiaDocument, DocumentLink, NOT_FOUND};
 
 #[test]
 fn a_component_is_found_by_the_last_parts_of_its_stored_path() {
@@ -49,36 +49,48 @@ fn a_nested_component_keeps_its_own_key_below_that_of_its_assembly() {
 
 #[test]
 fn a_catia_component_is_found_by_its_identity_and_the_time_of_its_link() {
-    let directory = tempfile::tempdir().expect("directory");
-    let write = |name: &str, identity: [u8; 16], saved: u32| {
-        let mut bytes = b"V5_CFV2".to_vec();
-        bytes.extend(CATIA_IDENTITY);
-        bytes.extend(identity);
-        bytes.extend([0; 4]);
-        bytes.extend(saved.to_be_bytes());
-        std::fs::write(directory.path().join(name), bytes).expect("file");
+    let file = |name: &str, identities: &[[u8; 16]], saved: Option<u32>| CatiaDocument {
+        file: name.into(),
+        identities: identities.to_vec(),
+        saved,
     };
-    write("First.CATPart", [7; 16], 0x68df_244c);
-    write("Copy.CATPart", [7; 16], 0x68df_264b);
-    write("Other.CATPart", [9; 16], 0x68df_264b);
-    let files = documents(directory.path());
+    let files = [
+        file("First.CATPart", &[[7; 16]], Some(100)),
+        file("Copy.CATPart", &[[5; 16], [7; 16]], Some(200)),
+        file("Undated.CATPart", &[[7; 16]], None),
+        file("Other.CATPart", &[[9; 16]], None),
+        file("One.CATPart", &[[3; 16]], Some(100)),
+        file("Two.CATPart", &[[3; 16]], Some(100)),
+    ];
     let found = |time: u32, identity: [u8; 16]| {
         DocumentLink {
             document: identity,
             time,
         }
         .file(&files)
-        .map(|file| file.file_name().unwrap().to_string_lossy().into_owned())
+        .map(|file| file.to_string_lossy().into_owned())
     };
-    assert_eq!(found(0x68df_2467, [7; 16]).as_deref(), Ok("First.CATPart"));
-    assert_eq!(found(0x68df_26e4, [7; 16]).as_deref(), Ok("Copy.CATPart"));
+    assert_eq!(found(100, [7; 16]).as_deref(), Ok("First.CATPart"));
+    assert_eq!(found(199, [7; 16]).as_deref(), Ok("First.CATPart"));
+    assert_eq!(found(200, [7; 16]).as_deref(), Ok("Copy.CATPart"));
     assert_eq!(found(1, [9; 16]).as_deref(), Ok("Other.CATPart"));
-    assert!(found(1, [7; 16]).is_err());
-    assert_eq!(found(1, [8; 16]), Err(NOT_FOUND));
+    assert!(found(99, [7; 16]).is_err());
+    assert!(found(100, [3; 16]).is_err());
+    assert_eq!(found(100, [8; 16]), Err(NOT_FOUND));
 
     let link = DocumentLink::read("07070707070707070707070707070707-68df2467").expect("a link");
     assert_eq!((link.document, link.time), ([7; 16], 0x68df_2467));
     assert!(DocumentLink::read("7-68df2467").is_none());
+}
+
+#[test]
+fn bytes_outside_a_container_declaration_state_no_catia_identity() {
+    let directory = tempfile::tempdir().expect("directory");
+    let mut bytes = b"V5_CFV2\0".to_vec();
+    bytes.extend([0x03, 0x00, 0xf7, 0x00, 0x03, 0x00, 0x00, 0x00]);
+    bytes.extend([7; 16]);
+    std::fs::write(directory.path().join("Part.CATPart"), bytes).expect("file");
+    assert!(documents(directory.path()).is_empty());
 }
 
 #[test]

@@ -1520,6 +1520,36 @@ fn outer_stream_view_reads_named_and_declared_streams() {
 }
 
 #[test]
+fn outer_stream_view_reads_the_document_identities_and_the_save_time() {
+    // A declaration of another base class names no document, also when it is
+    // the first one of the file.
+    let data = framed_declaration_payload(&[
+        ("CATPrtCont", "CATProdCont", [1, 0, 0, 1]),
+        ("CATProdCont", "CATFeatCont", [0x0102_0304, 0, 0, 2]),
+        ("CGMGeom", "CATFeatCont", [3, 0, 0, 3]),
+    ]);
+    let props = summary_property_sets(true);
+    let file = synthetic_outer_v5(&[("Data", &data), ("CATPropertySets", &props)]);
+    let view = crate::V5OuterStreamView::parse(&file).expect("valid V5_CFV2 view");
+    let identity = |first: [u8; 4], last: u8| {
+        let mut identity = [0; 16];
+        identity[..4].copy_from_slice(&first);
+        identity[15] = last;
+        identity
+    };
+    assert_eq!(
+        view.document_identities(),
+        [identity([1, 2, 3, 4], 2), identity([0, 0, 0, 3], 3)]
+    );
+    assert_eq!(view.saved_unix_seconds(), Some(1_500_000_000));
+
+    let file = synthetic_outer_v5(&[("Data", b"CATFeatCont\0")]);
+    let view = crate::V5OuterStreamView::parse(&file).expect("valid V5_CFV2 view");
+    assert!(view.document_identities().is_empty());
+    assert_eq!(view.saved_unix_seconds(), None);
+}
+
+#[test]
 fn declared_product_container_wins_over_cgmgeom_and_transfers_instances() {
     let mut product_data = framed_declaration_payload(&[
         ("CGMGeom", "CATFeatCont", [1, 0, 0, 1]),

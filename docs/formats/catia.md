@@ -338,7 +338,7 @@ The classes of the product structure itself are types of one catalog document. T
 
 A document link is a stored identity (§7.3.4) that has a time and an entity name. The entity is the root definition of the other document. The token after the `E5` prefix of a document link is equal for all links to one document. In an object graph, a slot that names an entity that is not a definition, or that stores another identity, is an unread link.
 
-A document stores its own identity: the 16 bytes follow `CATFeatCont 00 03 00 F7 00 03 00 00 00`. A copy of a document keeps the identity and stores another time, so the identity and the time together name one document.
+A document stores its own identity: it is the identifier of a container declaration (§3.1) whose base class is `CATFeatCont`. A copy of a document keeps the identity and stores another time, so the identity and the time together name one document.
 
 Instances with equal document links place one component. An instance whose head names no component states only the class and the recorded part number, and instances with equal classes and part numbers place one component.
 

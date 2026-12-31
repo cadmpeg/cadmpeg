@@ -2,7 +2,7 @@
 //! An assembly is converted with the component files beside it.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 
@@ -11,11 +11,11 @@ use crate::binary_support::cadmpeg;
 const PLACED: &str = "1 0 0 0 0 1 0 0 0 0 1 0";
 
 /// A `SolidWorks` assembly that places `Pin` twice and `Plate` once, each in
-/// its own file below `C:\work`.
-fn assembly() -> Vec<u8> {
-    let reference = |id: u32, name: &str, number: u32, model: u32, x: &str| {
+/// its own file below `C:\work`. `plate_suppressed` is `YES` or `NO`.
+fn assembly(plate_suppressed: &str) -> Vec<u8> {
+    let reference = |id: u32, name: &str, number: u32, model: u32, suppressed: &str, x: &str| {
         format!(
-            r#"<swReference id="{id}" swName="{name}" swReferenceNumber="{number}" swModelRef="{model}" swSuppressed="NO" swHidden="NO" swIsVirtualComponent="NO" swTransform="{PLACED} {x} 0 0 1"/>"#
+            r#"<swReference id="{id}" swName="{name}" swReferenceNumber="{number}" swModelRef="{model}" swSuppressed="{suppressed}" swHidden="NO" swIsVirtualComponent="NO" swTransform="{PLACED} {x} 0 0 1"/>"#
         )
     };
     let tree = format!(
@@ -35,9 +35,9 @@ fn assembly() -> Vec<u8> {
   <swConfiguration id="1" swName="Default" swMostRecentConfiguration="YES" swModelRef="2"/>
  </swConfigurationList>
 </swSolidWorks>"#,
-        reference(4, "Pin", 1, 8, "0.1"),
-        reference(5, "Pin", 2, 8, "0.2"),
-        reference(6, "Plate", 1, 12, "0.3"),
+        reference(4, "Pin", 1, 8, "NO", "0.1"),
+        reference(5, "Pin", 2, 8, "NO", "0.2"),
+        reference(6, "Plate", 1, 12, plate_suppressed, "0.3"),
     );
     let size = u16::try_from(tree.len()).expect("the tree fits one stored block");
     let mut packed = vec![1];
@@ -58,20 +58,17 @@ fn assembly() -> Vec<u8> {
     file
 }
 
+fn part() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/sldprt/Pair1/plane_front_blind.SLDPRT")
+}
+
 /// The faces of the part that stands for each component.
 const FACES: usize = 6;
 
-fn converted(dir: &Path, target: &str) -> (String, String) {
+fn converted(dir: &Path, source: &str, target: &str) -> (String, String) {
     let output = cadmpeg()
         .current_dir(dir)
-        .args([
-            "convert",
-            "Top.SLDASM",
-            "--force",
-            "--verbose",
-            "-o",
-            target,
-        ])
+        .args(["convert", source, "--force", "--verbose", "-o", target])
         .output()
         .expect("cadmpeg runs");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -84,26 +81,27 @@ fn converted(dir: &Path, target: &str) -> (String, String) {
 #[test]
 fn an_assembly_takes_the_part_files_beside_it() {
     let dir = tempdir().expect("temporary directory");
-    fs::write(dir.path().join("Top.SLDASM"), assembly()).expect("assembly");
-    let (step, stderr) = converted(dir.path(), "top.step");
+    fs::write(dir.path().join("Top.SLDASM"), assembly("NO")).expect("assembly");
+    let (step, stderr) = converted(dir.path(), "Top.SLDASM", "top.step");
     assert!(!step.contains("ADVANCED_FACE"), "{stderr}");
+    assert!(stderr.contains("geometry_transferred=false"), "{stderr}");
     assert!(stderr.contains("decode/component.unread"), "{stderr}");
     assert!(stderr.contains("Pin.SLDPRT (not found"), "{stderr}");
 
     // The folder and the letter case differ from the stored path.
-    let part = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/sldprt/Pair1/plane_front_blind.SLDPRT");
+    let part = part();
     fs::create_dir(dir.path().join("Parts")).expect("folder");
     fs::copy(&part, dir.path().join("Parts/PIN.sldprt")).expect("pin");
-    let (step, stderr) = converted(dir.path(), "top.step");
+    let (step, stderr) = converted(dir.path(), "Top.SLDASM", "top.step");
     assert!(stderr.contains("1 component file(s) were read"), "{stderr}");
+    assert!(stderr.contains("geometry_transferred=true"), "{stderr}");
     assert!(stderr.contains("Plate.SLDPRT (not found"), "{stderr}");
     assert_eq!(step.matches("= ADVANCED_FACE(").count(), FACES, "{step}");
     let placed = step.matches("NEXT_ASSEMBLY_USAGE_OCCURRENCE(").count();
     assert_eq!(placed, 3, "{step}");
 
     fs::copy(&part, dir.path().join("Plate.SLDPRT")).expect("plate");
-    let (step, stderr) = converted(dir.path(), "top.step");
+    let (step, stderr) = converted(dir.path(), "Top.SLDASM", "top.step");
     assert!(!stderr.contains("component.unread"), "{stderr}");
     assert!(!stderr.contains("components-external"), "{stderr}");
     assert_eq!(
@@ -111,4 +109,27 @@ fn an_assembly_takes_the_part_files_beside_it() {
         2 * FACES,
         "{step}"
     );
+}
+
+#[test]
+fn a_suppressed_component_stays_in_the_report() {
+    let dir = tempdir().expect("temporary directory");
+    fs::write(dir.path().join("Top.SLDASM"), assembly("YES")).expect("assembly");
+    fs::copy(part(), dir.path().join("Pin.SLDPRT")).expect("pin");
+    let (step, stderr) = converted(dir.path(), "Top.SLDASM", "top.step");
+    assert_eq!(step.matches("= ADVANCED_FACE(").count(), FACES, "{step}");
+    assert!(stderr.contains("1 component file(s) were read"), "{stderr}");
+    assert!(stderr.contains("Plate.SLDPRT (suppressed"), "{stderr}");
+    assert!(stderr.contains("components-external"), "{stderr}");
+}
+
+#[test]
+fn a_cadir_document_keeps_its_external_components() {
+    let dir = tempdir().expect("temporary directory");
+    fs::write(dir.path().join("Top.SLDASM"), assembly("NO")).expect("assembly");
+    converted(dir.path(), "Top.SLDASM", "top.cadir");
+    fs::copy(part(), dir.path().join("Pin.SLDPRT")).expect("pin");
+    let (step, stderr) = converted(dir.path(), "top.cadir", "top.step");
+    assert!(!step.contains("ADVANCED_FACE"), "{stderr}");
+    assert!(!stderr.contains("component file(s) were read"), "{stderr}");
 }
