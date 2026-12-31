@@ -107,7 +107,7 @@ fn rectangle_extrusion() -> CadIr {
             parameter("test:model:parameter#height", "test:model:feature#sketch", "", 10.0, true),
         ],
         "spreadsheets": [], "sheet_metal_rules": [], "programs": [], "configurations": [],
-        "arrangements": [], "publications": [], "evaluations": [], "welds": [], "cable_routes": [], "motion_studies": [], "motion_traces": [], "contact_sets": [],
+        "arrangements": [], "publications": [], "evaluations": [], "welds": [], "cable_routes": [], "motion_studies": [], "motion_traces": [], "contact_sets": [], "configuration_rules": [],
         "names": []
     });
     let mut ir = CadIr::empty();
