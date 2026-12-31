@@ -339,16 +339,11 @@ fn install_terminal_fallback(
     if current_positions.contains(&terminal) {
         return Ok(None);
     }
+    let of = Evaluated::State(terminal.clone());
     let matching = ir
         .design
-        .evaluations
-        .iter()
-        .find(|evaluation| {
-            evaluation.scope == *scope
-                && evaluation.configuration.as_ref() == Some(config)
-                && evaluation.of == Evaluated::State(terminal.clone())
-                && evaluation.content.is_some()
-        })
+        .evaluation_of(Some(scope), Some(config), &of)
+        .filter(|evaluation| evaluation.content.is_some())
         .map(|evaluation| (evaluation.id.clone(), evaluation.status));
     let Some((id, status)) = matching else {
         return Ok(None);

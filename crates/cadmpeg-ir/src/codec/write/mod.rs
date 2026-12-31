@@ -699,14 +699,7 @@ fn visit_occurrence_representations<'a>(
     ),
 ) {
     for occurrence in &ir.model.occurrences {
-        if let Some(shown) = &occurrence.representation {
-            visit(occurrence.id.as_str(), None, shown);
-        }
-        for nested in &occurrence.overrides {
-            if let Some(shown) = &nested.representation {
-                visit(occurrence.id.as_str(), Some(&nested.path), shown);
-            }
-        }
+        occurrence.visit_representations(|path, shown| visit(occurrence.id.as_str(), path, shown));
     }
     for overrides in ir
         .design
