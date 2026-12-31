@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use crate::Options;
 
@@ -128,9 +128,19 @@ fn grow_carrier(
         }
         SolvedSurfaceGeometry::Transformed(placed) => {
             let transform = placed.transform();
-            // The vertices are in model space, so the basis takes no extent
-            // along its axis from them; they grow the bounds themselves.
-            grow_carrier(placed.basis(), &[], &mut |point| {
+            // The basis takes its extent along its axis from the vertices, so
+            // it takes them in its own space.
+            let local: Vec<Point3> = transform.try_inverse_affine().map_or_else(
+                |_| Vec::new(),
+                |inverse| {
+                    vertices
+                        .iter()
+                        .filter_map(|&vertex| inverse.apply_point(vertex))
+                        .map(FinitePoint3::get)
+                        .collect()
+                },
+            );
+            grow_carrier(placed.basis(), &local, &mut |point| {
                 if let Some(mapped) = transform.apply_point(point) {
                     grow(mapped.get());
                 }
