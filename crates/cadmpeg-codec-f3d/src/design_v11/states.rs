@@ -3773,7 +3773,7 @@ fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>
 
 /// Every id of `items`. A feature with a held, inferred or omitted state is
 /// named by the loss of its scope alone, so the loss names each of them.
-fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
+pub(super) fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
     items.into_iter().collect::<Vec<_>>().join(", ")
 }
 

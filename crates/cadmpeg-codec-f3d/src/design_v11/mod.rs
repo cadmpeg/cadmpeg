@@ -1329,10 +1329,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the stored states do not establish production of bodies {}.",
                 scope.definition,
-                missing
-                    .iter()
-                    .map(BodyId::as_str)
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                states::join(missing.iter().map(BodyId::as_str))
             )));
         }
     }
@@ -1576,7 +1573,7 @@ fn unread_scope(
     if !later.is_empty() {
         losses.push(F3dLossCode::HistoryStateUnread.note(format!(
             "scope {definition}: the states after features {} are not stated: they lie in a timeline after the first of the scope.",
-            later.into_iter().collect::<crate::loss::named_records::NamedRecords>()
+            states::join(later)
         )));
     }
 }
