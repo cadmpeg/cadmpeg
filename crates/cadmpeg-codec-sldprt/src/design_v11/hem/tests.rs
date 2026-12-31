@@ -310,3 +310,28 @@ fn one_edge_without_a_name_leaves_every_edge_of_the_hem_unread() {
         assert_eq!(notes[0].code, SldprtLossCode::DesignSheetHemUnread.kind());
     }
 }
+
+#[test]
+fn a_hem_with_an_edge_whose_side_is_not_known_states_its_edges_and_no_side() {
+    let beside_no_kept_face = walked_edge([40, FLANGE, STAMP, 0, 5, 0]);
+    let chain = vec![Some(walked_edge(BESIDE)), Some(beside_no_kept_face)];
+    let picks = vec![pick(1), pick(2)];
+    let (operation, _, notes, _) =
+        typed_hem(0.0005, PI, 0.5, Edges::Walked(chain), Some(picks.clone()));
+    let hem = hem_of(&operation);
+    let Picks::Named(named) = &hem.edges.picks else {
+        panic!("two named edges")
+    };
+    assert_eq!(named.as_slice(), picks);
+    assert_eq!(hem.side, None);
+    assert_eq!(notes[0].code, SldprtLossCode::DesignSheetHemUnread.kind());
+}
+
+#[test]
+fn a_chain_that_names_one_edge_twice_leaves_the_edges_unread() {
+    let chain = vec![Some(walked_edge(BESIDE)), Some(walked_edge(BESIDE))];
+    let picks = vec![pick(1), pick(1)];
+    let (operation, _, notes, _) = typed_hem(0.0005, PI, 0.5, Edges::Walked(chain), Some(picks));
+    assert_eq!(hem_of(&operation).edges.picks, Picks::Unread);
+    assert_eq!(notes[0].code, SldprtLossCode::DesignSheetHemUnread.kind());
+}
