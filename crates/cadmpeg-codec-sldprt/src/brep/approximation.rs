@@ -705,6 +705,7 @@ fn support_deviation(
 ) -> Result<SupportDeviation, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission, EvaluationFailure};
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::Point3;
     let Some(SolvedCurveGeometry::Nurbs(curve)) = curve.solved() else {
         return Ok(SupportDeviation::default());
     };
@@ -713,11 +714,13 @@ fn support_deviation(
     };
     let [low, high] = domain.endpoints();
     let budget = cadmpeg_core::decode::WorkBudget::new(SUPPORT_PROJECTION_WORK);
-    let mut measured = SupportDeviation::default();
+    let mut measured = SupportDeviation {
+        complete: true,
+        ..SupportDeviation::default()
+    };
     let mut seed: Option<cadmpeg_ir::math::Point2> = None;
     let result = EvaluationAdmission::Standard.within_work_slice(&budget, |admission| {
-        for sample in 0..33 {
-            let parameter = low + (high - low) * f64::from(sample) / 32.0;
+        let mut distance_at = |parameter: f64| -> Result<f64, EvaluationFailure<Point3>> {
             let point = eval::decode::nurbs_curve_point_at(admission, curve, parameter)?;
             let image = match surface.solved() {
                 Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
@@ -757,14 +760,24 @@ fn support_deviation(
                 }
             };
             let distance = point.get().distance(image.get());
-            if !distance.is_finite() {
-                return Err(EvaluationFailure::NoValue);
+            distance
+                .is_finite()
+                .then_some(distance)
+                .ok_or(EvaluationFailure::NoValue)
+        };
+        for sample in 0..33 {
+            let parameter = low + (high - low) * f64::from(sample) / 32.0;
+            match distance_at(parameter) {
+                Ok(distance) => measured.maximum = measured.maximum.max(distance),
+                Err(EvaluationFailure::ResourceLimit(limit)) => {
+                    return Err(EvaluationFailure::ResourceLimit(limit));
+                }
+                Err(_) => measured.complete = false,
             }
-            measured.maximum = measured.maximum.max(distance);
         }
         Ok(())
     });
-    measured.complete = eval::finite_or_refusal(result)?.is_some();
+    eval::finite_or_refusal(result).map(|_| ())?;
     Ok(measured)
 }
 

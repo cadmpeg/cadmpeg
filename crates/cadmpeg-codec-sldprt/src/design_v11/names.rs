@@ -79,7 +79,7 @@ type FaceLists<'a> = HashMap<&'a str, Vec<&'a [u32]>>;
 impl<'a> Persistent<'a> {
     fn maps(self) -> (FaceLists<'a>, IdValues<'a>) {
         let mut faces = FaceLists::new();
-        for identity in self.faces {
+        for identity in self.faces.iter().chain(self.wrapped) {
             faces
                 .entry(identity.target.as_str())
                 .or_default()
