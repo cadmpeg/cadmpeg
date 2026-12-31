@@ -12,7 +12,7 @@ use cadmpeg_core::decode::View;
 
 use super::is_class_token;
 use super::parameter_classes::{has_assignment, only_assignments, DECLARATION_PREFIX};
-use super::selections::component_vector_markers;
+use super::selections::{component_vector_at, component_vector_markers};
 use crate::layout::{identity_hop_body as body, identity_reference_header as header};
 use crate::records::FeatureInputLane;
 
@@ -398,11 +398,10 @@ impl<'a> Vectors<'a> {
     }
 
     fn count(&self, marker: usize) -> Option<u32> {
-        let start = marker.checked_sub(header::MARKER)?;
-        (self.u16_at(start.checked_add(header::ZERO_TAIL)?)? == header::ZERO_TAIL_VALUE)
-            .then_some(())?;
-        self.u32_at(start.checked_add(header::HOP_COUNT)?)
-            .filter(|count| (1..=MAX_VECTOR_HOPS).contains(count))
+        let (count, _) = component_vector_at(&self.lane.native_payload, marker)?;
+        u32::try_from(count)
+            .ok()
+            .filter(|count| *count <= MAX_VECTOR_HOPS)
     }
 
     fn hops(&self) -> BTreeMap<usize, Hop<'a>> {

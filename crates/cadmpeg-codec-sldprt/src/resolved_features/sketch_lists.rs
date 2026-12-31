@@ -19,6 +19,7 @@ use super::curve_cells::{is_identity, locus_at, marker_locus, shorter_head_locus
 use super::lane_cache::LaneScanCache;
 use super::profiles::DEGENERATE_LINE_PLACEHOLDER;
 use super::SKETCH_ANGLE_TOLERANCE;
+use crate::declaration::declaration_at;
 use crate::design_read::sketches::{
     EllipseRadii, Helper, SketchGeometry, SketchGeometryDefinition,
 };
@@ -1250,9 +1251,7 @@ fn text_record(payload: &[u8], offset: usize, classes: Option<&HashMap<u16, Stri
     let text = || -> Option<bool> {
         let at = curve_fields(payload, offset)?.checked_add(SENSE)?;
         if payload.get(at..at.checked_add(2)?)? == CLASS_DECLARATION {
-            let length = usize::from(View::u16_le_at(payload, at.checked_add(4)?)?);
-            let name = at.checked_add(6)?;
-            return Some(payload.get(name..name.checked_add(length)?)? == TEXT_CLASS);
+            return Some(declaration_at(payload, at)?.name.as_bytes() == TEXT_CLASS);
         }
         let tag = View::u16_le_at(payload, at)?;
         Some(
@@ -1350,9 +1349,7 @@ fn type_one_list(
         }
         let list = fields.checked_add(SPLINE_POINT_LIST)?;
         if payload.get(list..list.checked_add(2)?)? == CLASS_DECLARATION {
-            let length = usize::from(View::u16_le_at(payload, list.checked_add(4)?)?);
-            let name = list.checked_add(6)?;
-            let name = payload.get(name..name.checked_add(length)?)?;
+            let name = declaration_at(payload, list)?.name.as_bytes();
             return Some(if SPLINE_LIST_CLASSES.contains(&name) {
                 TypeOneList::Spline
             } else {
@@ -1415,8 +1412,9 @@ fn spline_points(payload: &[u8], fields: usize) -> Result<(Vec<u16>, usize), &'s
     let bytes = |at: usize, len: usize| payload.get(at..add(at, len)?).ok_or(TRUNCATED);
     let mut at = add(fields, SPLINE_POINT_LIST)?;
     if bytes(at, 2)? == CLASS_DECLARATION {
-        let name = usize::from(u16_at(add(at, 4)?)?);
-        at = add(add(at, 6)?, name)?;
+        at = declaration_at(payload, at)
+            .and_then(|found| found.body())
+            .ok_or("malformed fit-point list class declaration")?;
     } else {
         let tag = class_tag_at(payload, at);
         let (_, end) = tag.ok_or("no fit-point list object follows the curve type")?;

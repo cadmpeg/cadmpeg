@@ -7,6 +7,7 @@
 //! decoded assembly makes for a component further down.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::declaration::declaration_at;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -26,8 +27,6 @@ const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 const FOUR_SET: [u8; 4] = [0xff; 4];
 /// The bit of an object tag that marks a reference to a declared class.
 const CLASS_REFERENCE_BIT: u16 = 0x8000;
-/// The shortest and the longest class name.
-const CLASS_NAME: std::ops::RangeInclusive<usize> = 4..=61;
 /// The most components on one path.
 // resource-cap: MAX_PATH = 2
 const MAX_PATH: u32 = 64;
@@ -94,19 +93,8 @@ fn starts_with(bytes: &[u8], at: usize, mark: &[u8]) -> bool {
 
 /// The class that a declaration at `at` names, and the offset after it.
 fn declaration(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-    if !starts_with(bytes, at, &NEW_CLASS) {
-        return None;
-    }
-    let length = usize::from(word(bytes, at.checked_add(4)?)?);
-    let start = at.checked_add(6)?;
-    let end = start.checked_add(length)?;
-    let name = bytes.get(start..end)?;
-    let valid = CLASS_NAME.contains(&length)
-        && !name.first()?.is_ascii_digit()
-        && name
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-    valid.then_some((name, end))
+    let found = declaration_at(bytes, at)?;
+    Some((found.name.as_bytes(), found.body()?))
 }
 
 /// The framed string at `at` and the offset after it, or `None` where there is

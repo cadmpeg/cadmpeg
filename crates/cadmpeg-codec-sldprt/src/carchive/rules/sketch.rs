@@ -6389,14 +6389,10 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
     if !nok {
         reader.u32()?;
     }
-    let count = reader.u16()?;
-    for _ in 0..count {
-        reader.ptr(None)?;
-    }
-    let mask = reader.u16()?;
-    for _ in 0..mask {
-        reader.ptr(None)?;
-    }
+    let count =
+        super::feature::skip_counted_ptrs(reader, u16::MAX, "plane trailer first ref count")?;
+    let mask =
+        super::feature::skip_counted_ptrs(reader, u16::MAX, "plane trailer second ref count")?;
     if !nok && count == 0 && mask == 0 {
         for zeros_ in [0_usize, 2, 6, 8] {
             if zeros0(reader, reader.p, zeros_)
@@ -6494,10 +6490,7 @@ pub(crate) fn chain(r: &mut Reader<'_>) -> Res<V> {
         r.u32()?;
     }
     r.cstring()?;
-    let h = r.u16()?;
-    for _ in 0..h {
-        r.ptr(None)?;
-    }
+    super::feature::skip_counted_ptrs(r, u16::MAX, "profile handle count")?;
     let contour = r.u32()?;
     let pairs = r.u32()?;
     if pairs > CHAIN_PAIRS {
@@ -6555,10 +6548,7 @@ const OFFSET_PROFILE_ZEROS: usize = 64;
 const OFFSET_LOOPS: u32 = 1000;
 
 pub(crate) fn pgmprofile(reader: &mut Reader<'_>) -> Res<V> {
-    let nl = reader.u16()?;
-    for _ in 0..nl {
-        reader.ptr(None)?;
-    }
+    let nl = super::feature::skip_counted_ptrs(reader, u16::MAX, "offset profile loop count")?;
     reader.u16()?;
     let distance = reader.f64()?;
     let run = reader.zero_run(reader.p, OFFSET_PROFILE_ZEROS);
@@ -6644,10 +6634,7 @@ pub(crate) fn pgmprofile(reader: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn pgmloop(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     r.u32()?;
-    let n = r.u16()?;
-    for _ in 0..n {
-        r.ptr(None)?;
-    }
+    let n = super::feature::skip_counted_ptrs(r, u16::MAX, "offset loop edge count")?;
     Ok(V::map([("edges", V::from(n))]))
 }
 

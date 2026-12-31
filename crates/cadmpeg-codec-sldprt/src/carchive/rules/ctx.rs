@@ -20,9 +20,7 @@ pub(crate) fn xform(r: &mut Reader<'_>) -> Res<V> {
     if (a, b) != (1, 0) {
         return Err(bad("context transform head"));
     }
-    let m = frame(r, "context transform")?;
-    r.expect_bytes(&[0], "context transform u8 0")?;
-    Ok(V::List(m))
+    placement(r)
 }
 
 /// A context component of a file below `swVersion` 11000 can hold a word other than 4 and 5 after
