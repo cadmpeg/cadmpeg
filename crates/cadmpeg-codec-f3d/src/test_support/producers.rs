@@ -139,7 +139,7 @@ pub(crate) fn bind_feature_outputs(
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
     let stored = StoredResults {
         producers: producers(features, scopes),
-        released: Vec::new(),
+        named: std::collections::HashMap::new(),
     };
     let bound = crate::history::feature_outputs::bind_source_outputs(
         &stored,

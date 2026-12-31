@@ -394,6 +394,8 @@ pub(super) fn project(
         assumed_fixed_points: 0,
         assumed_states: 0,
         assumed_points: 0,
+        assumed_kinds: 0,
+        assumed_references: 0,
         projections_with_other_ends: BTreeSet::new(),
         assumed_proxy_tags: 0,
         assumed_projected_operands: 0,
@@ -468,6 +470,11 @@ pub(super) struct ProjectedRelations {
     pub(super) assumed_fixed_points: usize,
     pub(super) assumed_states: usize,
     pub(super) assumed_points: usize,
+    /// The dimensions of a kind whose meaning is an assumption (§5.5).
+    pub(super) assumed_kinds: usize,
+    /// The dimensions between two sketch curves that use an assumed reference
+    /// line (§5.5).
+    pub(super) assumed_references: usize,
     /// Sketch curves without a derivation that lie on a projected curve with
     /// other ends.
     pub(super) projections_with_other_ends: BTreeSet<SketchEntityId>,

@@ -22,13 +22,16 @@ use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveReal, SlopeAngle};
+use cadmpeg_ir::scalar::{
+    is_full_turn, Angle, FiniteReal, InteriorAngle, Length, PositiveReal, SlopeAngle,
+};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
-use super::dimensions::{parameter_id, scalar_kind, Found};
+use super::dimensions::{scalar_kind, Found};
 use super::names::Names;
 use super::placements::{principal_plane, Placements};
 use crate::classes;
+use crate::ids::neutral_parameter_id;
 use crate::loss::CatiaLossCode;
 use crate::math::degrees_to_radians;
 use crate::native::display::stated_text;
@@ -158,7 +161,6 @@ const ELEMENT_LIMITS: [i32; 2] = [4, 5];
 /// The properties of a draft that select a form other than one angle on one
 /// side of its neutral element.
 const DRAFT_VARIANTS: [&str; 4] = ["BothSidesType", "Mode", "Mode2", "Variation"];
-const FULL_TURN_DEGREES: f64 = 360.0;
 const FULL_TURN_EPS: f64 = 1.0e-9;
 
 const LISTED_READS_FLOOR: usize = 1 << 12;
@@ -1301,7 +1303,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let degrees = |end: &Option<TurnEnd>| end.as_ref()?.degrees;
         let (before, after) = (degrees(&start), degrees(&end));
         let full = before.zip(after).is_some_and(|(before, after)| {
-            ((after + before).abs() - FULL_TURN_DEGREES).abs() <= FULL_TURN_EPS
+            is_full_turn((after + before).to_radians(), FULL_TURN_EPS.to_radians())
         });
         if (before.is_some() || after.is_some()) && !full {
             self.open.senses.push(record.object.id.clone());
@@ -2043,7 +2045,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         let count = self.value(record, "AngularNumber", ScalarKind::Integer)?;
         let step = self.value(record, "AngularStep", ScalarKind::Angle)?;
         Ok(count.zip(step).is_some_and(|(count, step)| {
-            ((count.stored * step.stored).abs() - FULL_TURN_DEGREES).abs() <= FULL_TURN_EPS
+            is_full_turn(
+                (count.stored * step.stored).to_radians(),
+                FULL_TURN_EPS.to_radians(),
+            )
         }))
     }
 
@@ -2129,7 +2134,7 @@ pub(super) fn value(record: &NamedRecord<'_>) -> Result<Option<Value>, CodecErro
         return Ok(None);
     };
     Ok(Some(Value {
-        id: parameter_id(&record.entity.id)?,
+        id: neutral_parameter_id(&record.entity.id)?,
         kind,
         stored,
     }))

@@ -10,6 +10,7 @@ use std::ops::Range;
 use cadmpeg_core::decode::{utf16le_units, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeReal, PositiveAngle, PositiveLength, PositiveReal,
@@ -385,9 +386,8 @@ pub(crate) enum UnitSystem {
 
 impl UnitSystem {
     pub(crate) fn custom(meters_per_unit: f64, name: String) -> Option<Self> {
-        let millimeters_per_unit = MillimeterScale::new(
-            meters_per_unit * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
-        )?;
+        let millimeters_per_unit =
+            MillimeterScale::new(meters_per_unit * Magnification::MILLIMETERS_PER_METER.get())?;
         Some(Self::Custom(CustomUnit {
             meters_per_unit: PositiveReal::new(meters_per_unit)?,
             millimeters_per_unit,

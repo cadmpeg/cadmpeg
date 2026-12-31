@@ -39,6 +39,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
+const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
+
 type Mapping<T> = Result<T, String>;
 
 /// Onshape states lengths in metres.

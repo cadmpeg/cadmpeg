@@ -7,6 +7,7 @@
 //! defines.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_agreeing;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -667,17 +668,12 @@ pub(super) fn attribute_identifiers(
             })
         })();
         if let Some(identifier) = candidate {
-            match index.entry(u32::from(identifier.xmt)) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(identifier));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    let held = entry.get().as_ref();
-                    if held.is_some_and(|held| held.name != identifier.name) {
-                        *entry.get_mut() = None;
-                    }
-                }
-            }
+            insert_agreeing(
+                &mut index,
+                u32::from(identifier.xmt),
+                identifier,
+                |held, next| held.name == next.name,
+            );
         }
     }
     index

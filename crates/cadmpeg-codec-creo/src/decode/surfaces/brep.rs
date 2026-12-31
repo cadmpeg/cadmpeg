@@ -5,6 +5,7 @@
 
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::points_agree_within;
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::disjoint_set;
@@ -845,7 +846,7 @@ fn inferred_owner_loss(
     Some(crate::loss::CreoLossCode::TopologyRowOwnersInferred.note(format!(
         "assumption: surface row {} at byte {} has owner {:?} in the single-solid layout rooted at {root}; the row states no owner",
         row.surface_id, row.offset, row.owner
-    )))
+    )).with_entity(crate::identity::text(&crate::identity::VISIBGEOM_SURFACE, row.surface_id)))
 }
 
 fn explicit_unowned_faces(scan: &ContainerScan, face_ids: &BTreeSet<u32>) -> BTreeSet<u32> {
@@ -1095,14 +1096,7 @@ fn surface_owned_body_components(
         cadmpeg_core::decode::unique_btree_index(scan.surfaces.rows.iter().map(|row| (row.id, ())));
     let mut owners = BTreeMap::<u32, Option<SurfaceOwner>>::new();
     for row in &scan.surfaces.row_owners {
-        owners
-            .entry(row.surface_id)
-            .and_modify(|owner| {
-                if *owner != Some(row.owner) {
-                    *owner = None;
-                }
-            })
-            .or_insert(Some(row.owner));
+        insert_consistent(&mut owners, row.surface_id, row.owner);
     }
     let inferred_wires = scan.framing.solid_geometry_root.is_some();
     let namespaces = NativeSurfaceNamespaces::new(scan);
@@ -3631,13 +3625,15 @@ fn state_face_loops(
     let (loops, unstated) = cadmpeg_ir::topology::FaceLoops::unspecified_on(Vec::new(), surface);
     if let Some(kind) = unstated {
         losses.push(
-            crate::loss::CreoLossCode::TopologyFaceBoundaryUnstated.note(format!(
+            crate::loss::CreoLossCode::TopologyFaceBoundaryUnstated
+                .note(format!(
                 "{} face {} states no loop on a {kind}, which no face covers whole: face {} is \
                  stated partial",
                 source_face.0,
                 source_face.1,
                 face.as_str()
-            )),
+            ))
+                .with_entity(face.as_str()),
         );
     }
     loops
@@ -4963,7 +4959,11 @@ pub(in super::super) fn transfer_native_brep(
                 {
                     range = Some(stated);
                     assumed_arc = loss.is_some();
-                    losses.extend(loss);
+                    losses.extend(
+                        loss.map(|loss| {
+                            loss.with_entity(crate::identity::text(vis.edge, curve_id))
+                        }),
+                    );
                 }
             }
             if range.is_none() {
@@ -4977,7 +4977,7 @@ pub(in super::super) fn transfer_native_brep(
                 {
                     losses.push(crate::loss::CreoLossCode::ConicIntervalUnresolved.note(format!(
                         "Edge {curve_section_name}:{curve_id} has no stored evidence that selects its circular or elliptic arc"
-                    )));
+                    )).with_entity(crate::identity::text(vis.edge, curve_id)));
                 }
             }
             if range.is_some_and(|range| {

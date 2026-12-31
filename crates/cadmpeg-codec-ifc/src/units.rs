@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::part21::strings::DirectText;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Magnification;
 
 use crate::loss::IfcLossCode;
 use crate::parse::{EntityGraph, IfcValue};
@@ -265,7 +266,7 @@ fn resolve_si_unit(rec: &crate::parse::EntityRecord) -> Option<(String, f64, Opt
     let scale = si_prefix_scale(prefix)?;
     match (unit_type, name) {
         ("LENGTHUNIT", "METRE") => {
-            let to_mm = scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
+            let to_mm = scale * Magnification::MILLIMETERS_PER_METER.get();
             if !to_mm.is_finite() || to_mm <= 0.0 {
                 return None;
             }
@@ -281,12 +282,12 @@ fn resolve_si_unit(rec: &crate::parse::EntityRecord) -> Option<(String, f64, Opt
             Some(("LENGTHUNIT".to_owned(), to_mm, sym))
         }
         ("AREAUNIT", "SQUARE_METRE") => {
-            let to_mm2 = (scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get())
-                * (scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get());
+            let to_mm2 = (scale * Magnification::MILLIMETERS_PER_METER.get())
+                * (scale * Magnification::MILLIMETERS_PER_METER.get());
             (to_mm2.is_finite() && to_mm2 > 0.0).then(|| ("AREAUNIT".to_owned(), to_mm2, None))
         }
         ("VOLUMEUNIT", "CUBIC_METRE") => {
-            let edge_mm = scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
+            let edge_mm = scale * Magnification::MILLIMETERS_PER_METER.get();
             let to_mm3 = edge_mm * edge_mm * edge_mm;
             (to_mm3.is_finite() && to_mm3 > 0.0).then(|| ("VOLUMEUNIT".to_owned(), to_mm3, None))
         }

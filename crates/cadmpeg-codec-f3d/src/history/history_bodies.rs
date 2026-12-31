@@ -55,10 +55,12 @@ struct Want {
     slot: i64,
 }
 
+/// States the snapshot of each source-pair scope of `scopes` whose result body
+/// only a history holds.
 pub(crate) fn derived_base_snapshots(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
-    scopes: &mut [DesignParameterScope],
+    scopes: &mut [&mut DesignParameterScope],
     histories: &[AsmHistory],
     archive_keys: &FastMap<String, ArchiveKey>,
     bindings: &[cadmpeg_f3d_native::records::bodies::DesignBodyBinding],

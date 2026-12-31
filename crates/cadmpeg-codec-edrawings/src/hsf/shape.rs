@@ -97,15 +97,6 @@ pub(super) fn determinant(matrix: &[f32; 12]) -> f64 {
     r0 * (r4 * r8 - r5 * r7) - r1 * (r3 * r8 - r5 * r6) + r2 * (r3 * r7 - r4 * r6)
 }
 
-/// The triangles of one strip, counter-clockwise.
-pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
-    for (i, window) in strip.windows(3).enumerate() {
-        if let [a, b, c] = *window {
-            out.push(if i % 2 == 0 { [a, b, c] } else { [b, a, c] });
-        }
-    }
-}
-
 struct ResolvedShell<'a> {
     shell: Shell<'a>,
     attributes: &'a [u8],

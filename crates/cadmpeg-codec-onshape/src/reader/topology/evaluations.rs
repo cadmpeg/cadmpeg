@@ -2,6 +2,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::reader::MM_PER_METRE;
+use cadmpeg_core::decode::insert_unique_with;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{decode::DecodeContext, json, CodecError};
@@ -211,10 +212,9 @@ impl NameIndex {
                 EntityRef::Edge(_) => EntityKind::Edge,
                 _ => continue,
             };
-            entries
-                .entry((kind, native.clone()))
-                .and_modify(|slot| *slot = None)
-                .or_insert_with(|| Some(entity.clone()));
+            insert_unique_with(&mut entries, (kind, native.clone()), || {
+                Some(entity.clone())
+            });
         }
         Self { entries }
     }

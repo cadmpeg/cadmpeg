@@ -52,6 +52,16 @@ pub(crate) fn section_namespace(name: &str) -> Option<IdentityNamespace> {
     }
 }
 
+/// The text of the identity of the record `key` in `namespace`.
+pub(crate) fn text(namespace: &IdentityNamespace, key: impl Display) -> String {
+    format!(
+        "{}:{}:{}#{key}",
+        namespace.format(),
+        namespace.scope(),
+        namespace.kind()
+    )
+}
+
 pub(crate) fn compose_checked<I>(
     namespace: &IdentityNamespace,
     key: impl Display,
@@ -59,13 +69,8 @@ pub(crate) fn compose_checked<I>(
 where
     I: TryFrom<String, Error = IdentityError>,
 {
-    let text = format!(
-        "{}:{}:{}#{key}",
-        namespace.format(),
-        namespace.scope(),
-        namespace.kind()
-    );
-    I::try_from(text).map_err(|_| CodecError::malformed("generated Creo identity is invalid"))
+    I::try_from(text(namespace, key))
+        .map_err(|_| CodecError::malformed("generated Creo identity is invalid"))
 }
 
 pub(crate) fn copy_checked_id<I>(source: &str) -> Result<I, CodecError>

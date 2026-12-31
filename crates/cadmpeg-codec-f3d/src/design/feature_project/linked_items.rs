@@ -92,7 +92,8 @@ pub(crate) fn release_parts<'a, 'h>(
         }
         for (_, key, _) in &*members {
             if order.leaders.remove(key).is_some() {
-                order.released.extend(order.positions.remove_entry(key));
+                // discarded-value: a member of the run holds a position.
+                let _ = order.positions.remove(key);
             }
         }
     }

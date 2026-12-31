@@ -7,6 +7,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::SourceProvenance;
 
@@ -466,11 +467,9 @@ fn describe_length_unit_inner(
             ),
         };
         if si_name.as_deref() == Some("METRE") {
-            if let Some(factor) = prefix_scale.and_then(|p| {
-                PositiveReal::new(
-                    p * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
-                )
-            }) {
+            if let Some(factor) = prefix_scale
+                .and_then(|p| PositiveReal::new(p * Magnification::MILLIMETERS_PER_METER.get()))
+            {
                 return Ok((
                     StepLengthUnitDecl::Si {
                         source_entity: source_entity.to_owned(),
