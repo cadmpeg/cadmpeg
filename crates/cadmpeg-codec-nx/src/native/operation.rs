@@ -3,6 +3,7 @@
 //!
 //! An operation states each operand in the field of its role.
 
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -24,7 +25,7 @@ use crate::om::feature_constructions::{
 };
 use crate::om::operation_state::OperationState;
 use crate::om::sketch_constraints::{
-    DistanceDirection, ResolvedConstraintKind, ResolvedConstraintOperand, SketchVertexRole,
+    DistanceDirection, ResolvedConstraintKind, ResolvedConstraintOperand,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -770,7 +771,7 @@ impl SketchRecord {
 pub(crate) struct SketchEntityRecord {
     pub(crate) id: SketchEntityId,
     pub(crate) content: SketchEntityContent,
-    pub(crate) roles: Vec<(SketchEntityId, SketchVertexRole)>,
+    pub(crate) roles: Vec<(SketchEntityId, CurvePoint)>,
     pub(crate) native_ref: Option<String>,
     pub(crate) source_offset: u64,
 }

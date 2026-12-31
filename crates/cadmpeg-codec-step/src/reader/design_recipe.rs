@@ -3,6 +3,7 @@
 //! constraints, ordered procedural sequences, evaluated-shape pairings, and
 //! PMI target attachments (`#5801`).
 
+use cadmpeg_ir::design::units::UnitSymbol;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -577,19 +578,12 @@ pub(super) fn decode(
 ) -> DesignRecipeDecodeOutput {
     let mut claims = Claims::default();
     let mut losses = Vec::new();
-    let default_length_unit = if (length_factor_to_mm
-        - cadmpeg_ir::design::units::UnitSymbol::M.canonical().0)
-        .abs()
-        < UNIT_FACTOR_TOL
-    {
-        "m"
-    } else if (length_factor_to_mm - cadmpeg_ir::design::units::UnitSymbol::In.canonical().0).abs()
-        < UNIT_FACTOR_TOL
-    {
-        "in"
-    } else {
-        "mm"
-    };
+    let default_length_unit = UnitSymbol::from_canonical_scale(
+        &[UnitSymbol::M, UnitSymbol::In],
+        length_factor_to_mm,
+        UNIT_FACTOR_TOL,
+    )
+    .map_or("mm", UnitSymbol::name);
 
     let mut proc_reps: Vec<(u64, &RawRecord)> =
         exchange.entities_any(PROCEDURAL_REP_TYPES).collect();

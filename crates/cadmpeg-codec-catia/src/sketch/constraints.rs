@@ -21,6 +21,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure;
+use cadmpeg_ir::design::stated_relation::curve_length;
 use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -816,13 +817,7 @@ fn line_length<'n>(
     Ok(start
         .zip(end)
         .zip(Length::new(value))
-        .map(|((a, b), value)| SketchRelation::Distance {
-            a,
-            b,
-            along: Some(along),
-            doubled: None,
-            value: Dimension::Literal(value),
-        }))
+        .map(|((a, b), value)| curve_length(line, Some([a, b]), along, Dimension::Literal(value))))
 }
 
 /// The relation of one constraint type other than a line length, a

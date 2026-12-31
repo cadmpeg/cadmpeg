@@ -168,6 +168,24 @@ impl<'a> Timelines<'a> {
     }
 }
 
+/// The innermost container that two chains share. A chain lists the containers
+/// around a member from the one that holds it to the root, each with the index
+/// of its member that is or holds it. The result is the depth of the container
+/// in `first`, then the index there of each chain.
+#[must_use]
+pub fn innermost_common<C: PartialEq>(
+    first: &[(C, usize)],
+    second: &[(C, usize)],
+) -> Option<(usize, usize, usize)> {
+    first
+        .iter()
+        .enumerate()
+        .find_map(|(depth, (container, index))| {
+            let (_, other) = second.iter().find(|(other, _)| other == container)?;
+            Some((depth, *index, *other))
+        })
+}
+
 impl<'a> ScopeTimeline<'a> {
     /// The containers around `feature`, from the one that lists it to the
     /// root, each with the index of its member that is or holds the feature.

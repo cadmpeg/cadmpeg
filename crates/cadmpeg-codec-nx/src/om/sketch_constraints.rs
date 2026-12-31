@@ -3,6 +3,7 @@
 //! records linked from a `model`-section `UGS::SKETCH_new_sketch` object.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -62,14 +63,6 @@ pub(crate) enum GeomEntityKind {
     OtherCurve,
 }
 
-/// Role of a CS2 vertex object on its owning solved curve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SketchVertexRole {
-    Start,
-    End,
-    Center,
-}
-
 /// One CS2 vertex object resolved to a unique `Start`, `End`, or `Center` role
 /// on a solved sketch entity and referenced by at least one decoded constraint.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,7 +70,7 @@ pub(crate) struct ResolvedSketchVertex {
     pub(crate) object_id: u32,
     pub(crate) source_offset: u64,
     pub(crate) owner_object_id: u32,
-    pub(crate) role: SketchVertexRole,
+    pub(crate) role: CurvePoint,
     pub(crate) point: FinitePoint2,
 }
 
@@ -686,7 +679,7 @@ fn resolve_vertices(
         let role_and_pt = if b.is_center {
             match ent.curve {
                 PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. } => {
-                    Some((SketchVertexRole::Center, *center))
+                    Some((CurvePoint::Center, *center))
                 }
                 _ => None,
             }
@@ -700,8 +693,8 @@ fn resolve_vertices(
                     let m1 = point_dist_2d(world_pt, start.get()) <= tol;
                     let m2 = point_dist_2d(world_pt, end.get()) <= tol;
                     match (m1, m2) {
-                        (true, false) => Some((SketchVertexRole::Start, *start)),
-                        (false, true) => Some((SketchVertexRole::End, *end)),
+                        (true, false) => Some((CurvePoint::Start, *start)),
+                        (false, true) => Some((CurvePoint::End, *end)),
                         _ => None,
                     }
                 }
@@ -718,10 +711,8 @@ fn resolve_vertices(
                     let m1 = point_dist_2d(world_pt, p1) <= tol;
                     let m2 = point_dist_2d(world_pt, p2) <= tol;
                     match (m1, m2) {
-                        (true, false) => {
-                            FinitePoint2::new(p1).map(|p| (SketchVertexRole::Start, p))
-                        }
-                        (false, true) => FinitePoint2::new(p2).map(|p| (SketchVertexRole::End, p)),
+                        (true, false) => FinitePoint2::new(p1).map(|p| (CurvePoint::Start, p)),
+                        (false, true) => FinitePoint2::new(p2).map(|p| (CurvePoint::End, p)),
                         _ => None,
                     }
                 }

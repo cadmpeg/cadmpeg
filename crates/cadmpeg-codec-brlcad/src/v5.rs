@@ -1079,14 +1079,8 @@ fn match_local2base_unit(mm_per_unit: f64) -> Option<(UnitSymbol, &'static str)>
         UnitSymbol::Yd,
         UnitSymbol::Mi,
     ];
-    for &symbol in TABLE {
-        let expected = symbol.canonical().0;
-        let rel_err = (mm_per_unit - expected).abs() / expected;
-        if rel_err <= UNIT_FACTOR_REL_TOL {
-            return Some((symbol, symbol.name()));
-        }
-    }
-    None
+    UnitSymbol::from_canonical_scale(TABLE, mm_per_unit, UNIT_FACTOR_REL_TOL)
+        .map(|symbol| (symbol, symbol.name()))
 }
 
 fn count_colortable_entries(text: &str) -> usize {

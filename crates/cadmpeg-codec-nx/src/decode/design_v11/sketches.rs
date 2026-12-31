@@ -30,7 +30,7 @@ use crate::native::operation::{
     SketchConstraintKind, SketchConstraintOperand, SketchEntityContent, SketchPatternLayoutRecord,
     SketchRecord,
 };
-use crate::om::sketch_constraints::{DistanceDirection, SketchVertexRole};
+use crate::om::sketch_constraints::DistanceDirection;
 
 /// The plane of the sketch, from the coordinate system that places it.
 fn plane(record: &SketchRecord) -> Construction<kinds::Frame> {
@@ -88,11 +88,7 @@ pub(super) fn state(owner: &FeatureId, record: &SketchRecord) -> Result<StatedSk
                 .iter()
                 .map(|(owner_id, role)| EntityRole {
                     of: owner_id.clone(),
-                    role: match role {
-                        SketchVertexRole::Start => DefiningRole::Start,
-                        SketchVertexRole::End => DefiningRole::End,
-                        SketchVertexRole::Center => DefiningRole::Center,
-                    },
+                    role: role.role(),
                 })
                 .collect();
             Ok(SketchEntity::<Planar> {

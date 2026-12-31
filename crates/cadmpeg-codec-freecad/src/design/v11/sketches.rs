@@ -38,6 +38,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, DatumPart, Members, NativeOwner, OrderedSelection, PickTarget, Picked, Picks,
     PrincipalEntity, Selection,
 };
+use cadmpeg_ir::design::stated_relation::curve_length;
 use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::native::native_record_id;
@@ -1129,22 +1130,14 @@ fn typed(
         (6, [0]) => {
             let id = entity(0)?;
             let length = bind(parameter)?;
-            if view.is_line(&id) {
-                SketchRelation::Distance {
-                    a: view.end(&id, false)?,
-                    b: view.end(&id, true)?,
-                    along: Some(DistanceAxis::Aligned),
-                    doubled: None,
-                    value: length,
-                }
+            let ends = if view.is_line(&id) {
+                Some([view.end(&id, false)?, view.end(&id, true)?])
             } else if view.is_arc(&id) {
-                SketchRelation::Length {
-                    of: vec![id],
-                    value: length,
-                }
+                None
             } else {
                 return None;
-            }
+            };
+            curve_length(&id, ends, DistanceAxis::Aligned, length)
         }
         (6, [_, _]) => SketchRelation::Distance {
             a: at(0)?,

@@ -10,11 +10,22 @@ use cadmpeg_container::compound::{
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::acis::{self, AcisSegment};
 use crate::loss::CkdLossCode;
 use crate::metadata::{self, CkdMetadata, DOC_SUMMARY_INFO_STREAM, SUMMARY_INFO_STREAM};
+
+/// The units that the scale of a header can name, and how far the rounded
+/// scale can be from the factor of its unit, as a share of the factor.
+const HEADER_UNITS: [UnitSymbol; 4] = [
+    UnitSymbol::Mm,
+    UnitSymbol::In,
+    UnitSymbol::Cm,
+    UnitSymbol::M,
+];
+const EPS_HEADER_SCALE: f64 = 1.0e-4;
 
 const CFB_MAGIC: &[u8; 8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
@@ -938,20 +949,9 @@ fn infer_units_from_acis(segments: &[AcisSegment], meta: &mut CkdMetadata) {
         let Ok(scale) = raw.parse::<f64>() else {
             continue;
         };
-        if (scale - 1.0).abs() < 1e-4 {
-            meta.units = Some("mm".to_owned());
-            return;
-        }
-        if (scale - cadmpeg_ir::design::units::UnitSymbol::In.canonical().0).abs() < 1e-3 {
-            meta.units = Some("in".to_owned());
-            return;
-        }
-        if (scale - cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0).abs() < 1e-3 {
-            meta.units = Some("cm".to_owned());
-            return;
-        }
-        if (scale - cadmpeg_ir::design::units::UnitSymbol::M.canonical().0).abs() < 1e-2 {
-            meta.units = Some("m".to_owned());
+        if let Some(unit) = UnitSymbol::from_canonical_scale(&HEADER_UNITS, scale, EPS_HEADER_SCALE)
+        {
+            meta.units = Some(unit.name().to_owned());
             return;
         }
     }

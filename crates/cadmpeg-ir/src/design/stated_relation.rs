@@ -585,19 +585,8 @@ where
                 let value = length(value)?;
                 let line = places.class(of).is_some_and(EntityClass::suits_line);
                 let ends = [CurvePoint::Start, CurvePoint::End].map(|end| (*of, Some(end)));
-                match line.then(|| operands(ends, places)).flatten() {
-                    Some([a, b]) => SketchRelation::Distance {
-                        a,
-                        b,
-                        along: Some(DistanceAxis::Aligned),
-                        doubled: None,
-                        value,
-                    },
-                    None => SketchRelation::Length {
-                        of: vec![S::Entity::clone(of)],
-                        value,
-                    },
-                }
+                let ends = line.then(|| operands(ends, places)).flatten();
+                curve_length(of, ends, DistanceAxis::Aligned, value)
             }
             Self::Concentric(pair) => {
                 let [a, b] = classed(*pair, places, EntityClass::suits_concentric)?;
@@ -748,6 +737,33 @@ where
             operands,
             values,
         }
+    }
+}
+
+/// The relation that states the length `value` of the curve `of`. The neutral
+/// form of the length of a line is the distance of its `ends` along `along`; a
+/// curve without ends keeps the length.
+pub fn curve_length<S: SketchSpace>(
+    of: &S::Entity,
+    ends: Option<[Operand<S>; 2]>,
+    along: DistanceAxis<S>,
+    value: Dimension<Length>,
+) -> SketchRelation<S>
+where
+    S::Entity: Clone,
+{
+    match ends {
+        Some([a, b]) => SketchRelation::Distance {
+            a,
+            b,
+            along: Some(along),
+            doubled: None,
+            value,
+        },
+        None => SketchRelation::Length {
+            of: vec![of.clone()],
+            value,
+        },
     }
 }
 

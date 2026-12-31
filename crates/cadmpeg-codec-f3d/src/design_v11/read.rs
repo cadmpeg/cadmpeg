@@ -34,6 +34,7 @@ use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::queries::timeline::innermost_common;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -289,49 +290,48 @@ impl FeatureOrder {
     }
 
     pub(super) fn before(&self, target: &FeatureId, holder: &FeatureId) -> Option<bool> {
-        let &(mut h_container, mut h_index) = self.features.get(holder)?;
-        let mut holder_chain = Vec::new();
-        for _ in 0..=self.kinds.len() {
-            if matches!(self.kinds[h_container], ContainerOrder::Unstated) {
-                return None;
-            }
-            holder_chain.push((h_container, h_index));
-            let Some(&(parent, parent_index)) = self.containers.get(&h_container) else {
-                break;
-            };
-            h_container = parent;
-            h_index = parent_index;
+        let holder = self.chain(*self.features.get(holder)?);
+        let unstated = |&(container, _): &(usize, usize)| {
+            matches!(self.kinds[container], ContainerOrder::Unstated)
+        };
+        if holder.iter().any(unstated) {
+            return None;
         }
-        let Some(&(mut t_container, mut t_index)) = self.features.get(target) else {
+        let Some(&place) = self.features.get(target) else {
             return Some(false);
         };
-        for _ in 0..=self.kinds.len() {
-            if let Some(&(_, holder_index)) = holder_chain
-                .iter()
-                .find(|&&(container, _)| container == t_container)
-            {
-                return match self.kinds[t_container] {
-                    ContainerOrder::Ordered { .. } => Some(t_index < holder_index),
-                    ContainerOrder::Unordered => Some(false),
-                    ContainerOrder::Unstated => None,
-                };
-            }
-            match self.kinds[t_container] {
+        let target = self.chain(place);
+        let common = innermost_common(&target, &holder);
+        let below = common.map_or(target.len(), |(depth, ..)| depth);
+        for &(container, index) in &target[..below] {
+            match self.kinds[container] {
                 ContainerOrder::Ordered { before_rollback } => {
-                    if before_rollback.is_some_and(|bar| t_index >= bar) {
+                    if before_rollback.is_some_and(|bar| index >= bar) {
                         return Some(false);
                     }
                 }
                 ContainerOrder::Unordered => {}
                 ContainerOrder::Unstated => return None,
             }
-            let Some(&(parent, parent_index)) = self.containers.get(&t_container) else {
-                return Some(false);
-            };
-            t_container = parent;
-            t_index = parent_index;
         }
-        Some(false)
+        let Some((depth, index, holder_index)) = common else {
+            return Some(false);
+        };
+        match self.kinds[target[depth].0] {
+            ContainerOrder::Ordered { .. } => Some(index < holder_index),
+            ContainerOrder::Unordered => Some(false),
+            ContainerOrder::Unstated => None,
+        }
+    }
+
+    /// The containers around the member at `place`, from the inside out.
+    fn chain(&self, place: (usize, usize)) -> Vec<(usize, usize)> {
+        std::iter::successors(Some(place), |(container, _)| {
+            self.containers.get(container).copied()
+        })
+        .zip(0..=self.kinds.len())
+        .map(|(place, _)| place)
+        .collect()
     }
 
     pub(super) fn precedes(&self, target: &FeatureId, holder: &FeatureId) -> bool {

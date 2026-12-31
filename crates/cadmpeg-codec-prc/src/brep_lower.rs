@@ -1670,12 +1670,6 @@ fn unit_system_for_mm(mm_per_unit: f64) -> Option<UnitSystem> {
         UnitSymbol::Ft,
         UnitSymbol::Yd,
     ];
-    LENGTH_UNITS
-        .iter()
-        .copied()
-        .find(|symbol| {
-            let factor = symbol.canonical().0;
-            ((mm_per_unit - factor) / factor).abs() <= UNIT_SCALE_REL_TOL
-        })
+    UnitSymbol::from_canonical_scale(&LENGTH_UNITS, mm_per_unit, UNIT_SCALE_REL_TOL)
         .map(UnitSystem::new)
 }

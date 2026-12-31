@@ -65,13 +65,7 @@ pub(crate) fn infer_linear_symbol_from_meters(meters_per_unit: f64) -> Option<Un
         UnitSymbol::Ft,
         UnitSymbol::Um,
     ];
-    for symbol in CANDIDATES {
-        let reference = symbol.canonical().0 / 1_000.0;
-        if (meters_per_unit - reference).abs() <= reference * UNIT_FACTOR_REL_TOL {
-            return Some(symbol);
-        }
-    }
-    None
+    UnitSymbol::from_canonical_scale(&CANDIDATES, meters_per_unit * 1_000.0, UNIT_FACTOR_REL_TOL)
 }
 
 pub(crate) fn resolve_linear_mm_per_unit(

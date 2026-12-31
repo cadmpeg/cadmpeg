@@ -552,7 +552,8 @@ fn coincident_concentric_distance_and_vertex_roles_lower_cleanly() {
     use crate::native::operation::{
         SketchConstraintKind, SketchConstraintOperand, SketchConstraintRecord,
     };
-    use crate::om::sketch_constraints::{DistanceDirection, SketchVertexRole};
+    use crate::om::sketch_constraints::DistanceDirection;
+    use cadmpeg_ir::design::stated_relation::CurvePoint;
 
     let plane = FrameValue {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
@@ -587,7 +588,7 @@ fn coincident_concentric_distance_and_vertex_roles_lower_cleanly() {
             content: SketchEntityContent::Solved(PlanarCurve::Point(
                 FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
             )),
-            roles: vec![(l1.clone(), SketchVertexRole::Start)],
+            roles: vec![(l1.clone(), CurvePoint::Start)],
             native_ref: None,
             source_offset: 101,
         },
@@ -596,7 +597,7 @@ fn coincident_concentric_distance_and_vertex_roles_lower_cleanly() {
             content: SketchEntityContent::Solved(PlanarCurve::Point(
                 FinitePoint2::new(Point2 { u: 10.0, v: 0.0 }).unwrap(),
             )),
-            roles: vec![(l1.clone(), SketchVertexRole::End)],
+            roles: vec![(l1.clone(), CurvePoint::End)],
             native_ref: None,
             source_offset: 102,
         },
@@ -625,7 +626,7 @@ fn coincident_concentric_distance_and_vertex_roles_lower_cleanly() {
             content: SketchEntityContent::Solved(PlanarCurve::Point(
                 FinitePoint2::new(Point2 { u: 0.0, v: 0.0 }).unwrap(),
             )),
-            roles: vec![(c1.clone(), SketchVertexRole::Center)],
+            roles: vec![(c1.clone(), CurvePoint::Center)],
             native_ref: None,
             source_offset: 105,
         },

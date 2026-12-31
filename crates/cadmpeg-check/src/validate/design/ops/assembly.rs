@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::queries::timeline::innermost_common;
 use cadmpeg_ir::report::check::Ruled;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1334,15 +1335,10 @@ fn order_between(index: &DesignRecords<'_>, first: &str, second: &str) -> Common
     let Some((first, second)) = chains else {
         return CommonOrder::Unknown;
     };
-    let common = first.iter().find_map(|(container, at)| {
-        second
-            .iter()
-            .find(|(other, _)| other == container)
-            .map(|(_, other_at)| (*container, at.cmp(other_at)))
-    });
-    let Some((container, order)) = common else {
+    let Some((depth, at, other_at)) = innermost_common(&first, &second) else {
         return CommonOrder::Unordered;
     };
+    let ((container, _), order) = (first[depth], at.cmp(&other_at));
     match index.containers.get(container) {
         Some(Container::Ordered { .. }) => CommonOrder::Ordered(order),
         Some(Container::Unordered { .. }) => CommonOrder::Unordered,

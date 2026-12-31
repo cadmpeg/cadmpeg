@@ -2959,10 +2959,10 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .find(|section| section.name.contains("UnitSystemDef_L03"))
         .and_then(|section| crate::double_xar::unit_length_name(&section.data));
-    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(|name| {
-        let (millimetres, quantity) = curve::neutral_unit(name)?.canonical();
-        (quantity == Quantity::LENGTH).then_some(millimetres)
-    });
+    let unit_heap_symbol = unit_heap_name
+        .as_deref()
+        .and_then(curve::neutral_unit)
+        .filter(|symbol| symbol.canonical().1 == Quantity::LENGTH);
     let unit_heap_scale_metres = primitives
         .double_xar_tables
         .iter()
@@ -2974,19 +2974,18 @@ pub(crate) fn scan_bytes<'a>(
         .map(|metres| metres * 1000.0)
         .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0);
     let mut heap_conflict = None;
-    let unit_heap_scale = match (unit_heap_name_mm, unit_heap_scale_mm) {
-        (Some(name_mm), Some(scale_mm)) => {
-            let largest = name_mm.abs().max(scale_mm.abs()).max(1.0);
-            if (name_mm - scale_mm).abs() > EPS_UNIT_HEAP_NAME_SCALE * largest {
+    let unit_heap_scale = match (unit_heap_symbol, unit_heap_scale_mm) {
+        (Some(symbol), Some(scale_mm)) => {
+            if !symbol.matches_canonical_scale(scale_mm, EPS_UNIT_HEAP_NAME_SCALE, 1.0) {
                 heap_conflict = Some(UnitHeapConflict {
                     name: unit_heap_name.unwrap_or_default(),
-                    name_mm,
+                    name_mm: symbol.canonical().0,
                     scale_metres: unit_heap_scale_metres.unwrap_or(scale_mm / 1000.0),
                 });
             }
             Some(scale_mm)
         }
-        (Some(name_mm), None) => Some(name_mm),
+        (Some(symbol), None) => Some(symbol.canonical().0),
         (None, Some(scale_mm)) => Some(scale_mm),
         (None, None) => None,
     }
