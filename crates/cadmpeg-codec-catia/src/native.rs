@@ -5545,7 +5545,6 @@ fn zero_entity_support_runs(
 ) -> Result<Vec<CatiaZeroEntitySupportRun>, CodecError> {
     let built = runs
         .into_iter()
-        .into_iter()
         .map(|run| {
             let face = if let Some(face) = run.face {
                 let mut loop_terminals = Vec::new();
@@ -5643,7 +5642,6 @@ fn zero_entity_edge_strides(
         crate::families::zero_entity::records::zero_entity_edge_strides_from_records(bytes, framed);
     let built = records
         .into_iter()
-        .into_iter()
         .map(|record| CatiaZeroEntityEdgeStride {
             id: offset_id("zero-entity:edge-stride", u64_from_index(record.pos)),
             byte_offset: u64_from_index(record.pos),
@@ -5665,7 +5663,6 @@ fn zero_entity_oriented_use_pairs(
         bytes, framed,
     );
     let built = pairs
-        .into_iter()
         .into_iter()
         .map(|pair| CatiaZeroEntityOrientedUsePair {
             id: offset_id(
@@ -5698,7 +5695,7 @@ fn zero_entity_ownership_roots(
     let roots = crate::families::zero_entity::records::zero_entity_ownership_roots_from_records(
         bytes, framed,
     );
-    let built = roots.into_iter().into_iter().map(|root| {
+    let built = roots.into_iter().map(|root| {
         let shell_record_ordinal = root.shell_record_ordinal()?;
         let body_record_ordinal = root.body_record_ordinal()?;
 
@@ -5730,7 +5727,6 @@ fn zero_entity_vertex_incidences(
             bytes, framed,
         );
     let built = incidences
-        .into_iter()
         .into_iter()
         .map(|record| {
             let vertex_record = zero_entity_vertex_owner(records, record.record_ordinal)
