@@ -142,3 +142,49 @@ fn a_damaged_weldment_entry_keeps_the_streams_beside_it() {
         [first, third]
     );
 }
+
+fn scan_losses(payload: &[u8]) -> (usize, Vec<String>) {
+    let mut source = outer_header();
+    source.extend(make_block(0x43, "ThirdPty/WELDMENT_STORAGE", payload));
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
+    let scan = container::scan(&ctx, root).unwrap();
+    (
+        scan.blocks[0].ps_streams.len(),
+        scan.given_up
+            .iter()
+            .map(|part| part.loss().message)
+            .collect(),
+    )
+}
+
+#[test]
+fn a_damaged_weldment_extent_is_reported_as_an_extent() {
+    let mut payload = entry(&stream());
+    let mut damaged = entry(&stream());
+    damaged[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    payload.extend(damaged);
+    let (streams, losses) = scan_losses(&payload);
+    assert_eq!(streams, 1);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert!(loss.contains("weldment XT extent"), "{loss}");
+    assert!(!loss.contains("ZLB"), "{loss}");
+}
+
+#[test]
+fn a_damaged_weldment_extent_does_not_hide_a_wrapped_member() {
+    let xt = parasolid_with_body(
+        "auxiliary XT",
+        "SCH_2900195_28101_13006",
+        &crate::test_support::parasolid::triangle_body(),
+    );
+    let mut payload = entry(&stream());
+    payload[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    payload.extend(crate::test_support::parasolid::legacy_probe_payload(&xt, 0));
+    let (streams, losses) = scan_losses(&payload);
+    assert_eq!(streams, 1, "{losses:?}");
+    assert_eq!(losses.len(), 1, "{losses:?}");
+}

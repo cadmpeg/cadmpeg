@@ -514,3 +514,50 @@ fn summary_pid_10_duration_tag_only_for_filetime() {
         Some("summary_property:i4")
     );
 }
+
+#[test]
+fn a_user_property_and_a_document_property_of_one_number_have_two_identities() {
+    let payload = stream(
+        0,
+        &[
+            (
+                DOCUMENT_SUMMARY_INFORMATION,
+                property_set(UTF8, &[(2, text_value("Built in", UTF8))], &[]),
+            ),
+            (
+                USER_DEFINED_PROPERTIES,
+                property_set(
+                    UTF8,
+                    &[(2, text_value("Stated by the user", UTF8))],
+                    &[(2, "category")],
+                ),
+            ),
+        ],
+    );
+    let (rows, _, losses) = summary_decode("\u{5}DocumentSummaryInformation", &payload);
+    assert!(losses.is_empty(), "expected no losses, got: {losses:?}");
+    let named = rows
+        .iter()
+        .filter(|row| row.name == "category")
+        .collect::<Vec<_>>();
+    assert_eq!(named.len(), 2, "{rows:?}");
+    assert_ne!(named[0].id, named[1].id);
+}
+
+#[test]
+fn a_second_section_of_one_format_is_refused_and_reported() {
+    let section = |title: &str| {
+        (
+            SUMMARY_INFORMATION,
+            property_set(UTF8, &[(2, text_value(title, UTF8))], &[]),
+        )
+    };
+    let payload = stream(0, &[section("First"), section("Second")]);
+    let (rows, _, losses) = summary_decode("\u{5}SummaryInformation", &payload);
+    assert_eq!(
+        rows.iter().filter(|row| row.name == "title").count(),
+        1,
+        "{rows:?}"
+    );
+    assert_eq!(losses.len(), 1, "{losses:?}");
+}

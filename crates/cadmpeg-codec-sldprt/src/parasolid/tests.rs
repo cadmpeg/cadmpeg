@@ -695,3 +695,22 @@ fn chained_wrapped_stream_past_payload_end_reports_unread() {
     assert!(extracted.streams.is_empty());
     assert_eq!(extracted.unread, std::slice::from_ref(&(0..payload.len())));
 }
+
+#[test]
+fn a_zlib_member_is_found_under_any_standard_header() {
+    let stream = parasolid_with_body("partition body", "SCH_SW_33103_11000", &vec![0x31; 5000]);
+    let mut member = zlib_member(&stream);
+    // The header of the second compression level.
+    member[..2].copy_from_slice(&[0x78, 0x5e]);
+    let mut payload = b"abcdefgh".to_vec();
+    payload.extend_from_slice(&WRAPPED_MAGIC);
+    payload.extend_from_slice(&member);
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let streams = crate::parasolid::extract_streams_with_offsets(&payload, &ctx)
+        .unwrap()
+        .streams;
+    assert_eq!(streams.len(), 1);
+    assert_eq!(streams[0].payload, stream);
+}

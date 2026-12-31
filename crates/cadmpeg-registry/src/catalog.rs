@@ -963,6 +963,22 @@ synthetic",
         assert_detected_as(&catalog, &package, "pvz");
     }
 
+    #[cfg(feature = "solidedge")]
+    #[test]
+    fn a_compound_file_that_does_not_read_states_why() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::compound_fixture;
+
+        let mut source = compound_fixture();
+        // The header lists the one FAT sector a second time.
+        put_u32(&mut source, 44, 2);
+        put_u32(&mut source, 80, 9);
+        let error = resolve(&InputCatalog::with_builtins(), &source, None)
+            .err()
+            .expect("the reader's error");
+        assert!(error.to_string().contains("FAT"), "{error}");
+    }
+
     #[cfg(all(feature = "creo", feature = "solidedge"))]
     #[test]
     fn creo_and_solidedge_disambiguate_shared_asm_extension_by_content() {

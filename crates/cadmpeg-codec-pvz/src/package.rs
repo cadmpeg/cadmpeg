@@ -136,3 +136,14 @@ impl<'a> Package<'a> {
             .map(|note| PvzLossCode::ContainerDirectoryRecovered.note(note))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::MemberRole;
+
+    #[test]
+    fn a_member_whose_file_is_only_a_dot_and_an_extension_has_no_role() {
+        assert_eq!(MemberRole::of("folder/.pvs"), MemberRole::Other);
+        assert_eq!(MemberRole::of("folder/part.PVS"), MemberRole::Structure);
+    }
+}
