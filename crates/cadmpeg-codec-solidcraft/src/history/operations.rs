@@ -63,6 +63,9 @@ use super::names;
 use super::sketch::{self, Frame, V3};
 use super::{pattern_keys, RunFields, SketchUse, COUNT_EXTENT, RUN_FIELDS};
 
+/// How near a half turn a stored tip angle is to state a flat hole bottom.
+const FLAT_TIP_TOLERANCE_RAD: f64 = 1.0e-9;
+
 const DRAFT_PULL_PARALLEL: f64 = 1.0e-9;
 
 pub(super) struct Inputs<'i> {
@@ -292,6 +295,16 @@ impl Inputs<'_> {
         };
         let bottom = match tip {
             None => None,
+            Some(angle)
+                if self
+                    .scope
+                    .eval_json(angle, Kind::Angle)
+                    .is_some_and(|angle| {
+                        HoleBottom::is_flat_tip_angle(angle, FLAT_TIP_TOLERANCE_RAD)
+                    }) =>
+            {
+                Some(HoleBottom::Flat)
+            }
             Some(angle) => Some(HoleBottom::DrillPoint {
                 angle: Some(self.interior_angle(angle)?),
                 depth_to: None,

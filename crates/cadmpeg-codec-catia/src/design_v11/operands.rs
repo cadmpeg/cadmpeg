@@ -89,6 +89,9 @@ impl Domain {
 
 const SKETCH_CURVE: &str = "FeatureWIREREDGE";
 
+/// How near a half turn a stored tip angle is to state a flat hole bottom.
+const FLAT_TIP_TOLERANCE_RAD: f64 = 1.0e-9;
+
 const CONSTANT_RIBBON: &str = "CstEdgeRibbon";
 const VARIABLE_RIBBON: &str = "VarEdgeRibbon";
 
@@ -1518,12 +1521,25 @@ impl<'r, 'a> Reader<'r, 'a> {
             );
             hole_bottom = match record.properties().integer("BottomType") {
                 Some(0) if !bounded => Some(HoleBottom::Flat),
-                Some(1) => Some(HoleBottom::DrillPoint {
-                    angle: self
-                        .parameter(limit, "BottomAngle", Domain::InteriorAngle)?
-                        .map(Dimension::Parameter),
-                    depth_to: Some(DepthTo::Shoulder),
-                }),
+                Some(1) => {
+                    let angle = self.value(limit, "BottomAngle", Domain::InteriorAngle.kind())?;
+                    Some(match angle {
+                        Some(angle)
+                            if HoleBottom::is_flat_tip_angle(
+                                degrees_to_radians(angle.stored),
+                                FLAT_TIP_TOLERANCE_RAD,
+                            ) =>
+                        {
+                            HoleBottom::Flat
+                        }
+                        angle => HoleBottom::DrillPoint {
+                            angle: angle
+                                .filter(|angle| Domain::InteriorAngle.holds(angle.stored))
+                                .map(|angle| Dimension::Parameter(angle.id)),
+                            depth_to: Some(DepthTo::Shoulder),
+                        },
+                    })
+                }
                 Some(2) if bounded => Some(HoleBottom::Trimmed),
                 _ => None,
             };

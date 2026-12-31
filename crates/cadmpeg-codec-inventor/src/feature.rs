@@ -4746,6 +4746,18 @@ fn project_hole(
     noted_result(ctx, source, index, result, operation).ok_or(NO_RESULT)
 }
 
+/// How near a half turn a stored tip angle is to state a flat hole bottom.
+const FLAT_TIP_TOLERANCE_RAD: f64 = 1.0e-9;
+
+/// A drill point angle of zero or of a half turn is a flat bottom.
+fn flat_point(radians: f64) -> bool {
+    radians == 0.0
+        || cadmpeg_ir::design::ops::dressup::HoleBottom::is_flat_tip_angle(
+            radians,
+            FLAT_TIP_TOLERANCE_RAD,
+        )
+}
+
 fn hole_operation(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -4774,7 +4786,7 @@ fn hole_operation(
     let head = match hole_form {
         0 => {
             let point = point_angle()?;
-            if point.get() == 0.0 {
+            if flat_point(point.get()) {
                 HoleHead::Simple
             } else {
                 HoleHead::SimpleDrilled {
@@ -4790,7 +4802,7 @@ fn hole_operation(
             let diameter = head_diameter()?;
             let depth = head_depth()?;
             let point = point_angle()?;
-            if point.get() == 0.0 {
+            if flat_point(point.get()) {
                 HoleHead::Counterbore { diameter, depth }
             } else {
                 HoleHead::CounterboreDrilled {

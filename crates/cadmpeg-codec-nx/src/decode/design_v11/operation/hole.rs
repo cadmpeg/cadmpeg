@@ -14,6 +14,9 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::scalar::{NonzeroVector3, UnitVector3};
 
+/// How near a half turn a stored tip angle is to state a flat hole bottom.
+const FLAT_TIP_TOLERANCE_RAD: f64 = 1.0e-9;
+
 use super::{coincident, mark_dim_bound, resolved_construction, unread, ParameterIndex, Stated};
 use crate::native::operation::{
     Hole as HoleRecord, HoleChamfer, HoleExtent, HoleHead as HeadRecord, HolePosition, Operation,
@@ -110,7 +113,9 @@ pub(super) fn state(
                     depth_to: None,
                 });
             } else if let Some(param) = parameters.unique(tip_name, Quantity::ANGLE) {
-                if ParameterIndex::cached_number(param) == Some(0.0) {
+                if ParameterIndex::cached_number(param).is_some_and(|angle| {
+                    angle == 0.0 || HoleBottom::is_flat_tip_angle(angle, FLAT_TIP_TOLERANCE_RAD)
+                }) {
                     *bottom = Some(HoleBottom::Flat);
                 }
             }

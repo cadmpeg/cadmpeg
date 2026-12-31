@@ -377,7 +377,7 @@ fn bore(head: &HoleHead, diameter: PositiveLength) -> new::Bore {
         depth_to: None,
     };
     let (head, bottom) = match *head {
-        HoleHead::Simple => (new::HoleHead::Plain, None),
+        HoleHead::Simple => (new::HoleHead::Plain, Some(new::HoleBottom::Flat)),
         HoleHead::SimpleDrilled { tip: angle } => (new::HoleHead::Plain, Some(tip(angle))),
         HoleHead::Countersink { diameter, angle } => (
             new::HoleHead::Countersink(new::Cone {
@@ -392,7 +392,7 @@ fn bore(head: &HoleHead, diameter: PositiveLength) -> new::Bore {
                 diameter: Some(Dimension::Literal(diameter)),
                 depth: Some(Dimension::Literal(depth)),
             },
-            None,
+            Some(new::HoleBottom::Flat),
         ),
         HoleHead::CounterboreDrilled {
             diameter,
