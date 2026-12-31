@@ -357,6 +357,35 @@ fn map_polyline_mesh(
     )
 }
 
+fn polyface_face_ring(
+    indices: [i16; 4],
+    vert_count: usize,
+    invalid_indices: &mut usize,
+) -> Vec<(u32, bool)> {
+    let mut ring: Vec<(u32, bool)> = Vec::with_capacity(4);
+    for raw in indices {
+        if raw == 0 {
+            continue;
+        }
+        let invisible = raw < 0;
+        let one_based = usize::from(raw.unsigned_abs());
+        if one_based == 0 || one_based > vert_count {
+            bump_count(invalid_indices);
+            continue;
+        }
+        let Some(zero_based) = one_based.checked_sub(1) else {
+            bump_count(invalid_indices);
+            continue;
+        };
+        let Ok(idx0) = u32::try_from(zero_based) else {
+            bump_count(invalid_indices);
+            continue;
+        };
+        ring.push((idx0, invisible));
+    }
+    ring
+}
+
 fn map_polyline_pface(
     ctx: &mut MapContext<'_>,
     def_idx: usize,
@@ -381,25 +410,10 @@ fn map_polyline_pface(
     }
     let mut tris = Vec::new();
     let mut visible_edges = Vec::new();
+    let mut pts: Vec<cadmpeg_ir::math::Point3> = Vec::new();
+    let mut local: Vec<[usize; 3]> = Vec::new();
     for f in face_recs {
-        let mut ring: Vec<(u32, bool)> = Vec::with_capacity(4);
-        for raw in f.indices {
-            if raw == 0 {
-                continue;
-            }
-            let invisible = raw < 0;
-            let one_based = usize::from(raw.unsigned_abs());
-            if one_based == 0 || one_based > verts.len() {
-                continue;
-            }
-            let Some(zero_based) = one_based.checked_sub(1) else {
-                continue;
-            };
-            let Ok(idx0) = u32::try_from(zero_based) else {
-                continue;
-            };
-            ring.push((idx0, invisible));
-        }
+        let ring = polyface_face_ring(f.indices, verts.len(), &mut ctx.counts.mesh_invalid_indices);
         if ring.len() < 3 {
             continue;
         }
@@ -412,8 +426,17 @@ fn map_polyline_pface(
                 visible_edges.push([a, b]);
             }
         }
-        for pair in ring[1..].windows(2) {
-            let (t0, t1, t2) = (ring[0].0, pair[0].0, pair[1].0);
+        pts.clear();
+        pts.extend(ring.iter().filter_map(|&(idx, _)| {
+            let p = verts.get(usize::try_from(idx).ok()?)?;
+            Some(cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]))
+        }));
+        local.clear();
+        if !cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
+            bump_count(&mut ctx.counts.mesh_off_outline);
+        }
+        for [a, b, c] in local.iter().copied() {
+            let (t0, t1, t2) = (ring[a].0, ring[b].0, ring[c].0);
             if t0 != t1 && t1 != t2 && t2 != t0 {
                 tris.push([t0, t1, t2]);
             }
@@ -487,14 +510,23 @@ fn map_subd_mesh(
         return true;
     }
 
-    // Fall back to fan-triangulated Tessellation with explicit loss.
+    // Fall back to triangulated Tessellation with explicit loss.
     bump_count(&mut ctx.counts.mesh_subd_fallback);
     let mut tris = Vec::new();
+    let mut pts: Vec<cadmpeg_ir::math::Point3> = Vec::new();
+    let mut local: Vec<[usize; 3]> = Vec::new();
     for ring in &face_rings {
-        if let Some((&first, rest)) = ring.split_first() {
-            for pair in rest.windows(2) {
-                tris.push([first, pair[0], pair[1]]);
-            }
+        pts.clear();
+        pts.extend(ring.iter().filter_map(|&idx| {
+            let p = verts_mm.get(cadmpeg_core::decode::index_from_u32(idx))?;
+            Some(cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]))
+        }));
+        local.clear();
+        if !cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
+            bump_count(&mut ctx.counts.mesh_off_outline);
+        }
+        for [a, b, c] in local.iter().copied() {
+            tris.push([ring[a], ring[b], ring[c]]);
         }
     }
     push_tessellation(ctx, def_idx, key, verts_mm, tris, Vec::new(), Some("mesh"))
@@ -609,5 +641,13 @@ mod tests {
             build_subd_surface(ObjectKey::Handle(1), &verts, &[vec![0, 1, 2, 1]], &entity)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn polyface_face_record_with_out_of_range_index_counts_loss() {
+        let mut invalid = 0_usize;
+        let ring = polyface_face_ring([1, 2, 9, 3], 4, &mut invalid);
+        assert_eq!(invalid, 1);
+        assert_eq!(ring, vec![(0, false), (1, false), (2, false)]);
     }
 }

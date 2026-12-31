@@ -140,7 +140,6 @@ fn identity_fields(arena: &str) -> Option<&'static [FieldRule]> {
             Under("selected", "sketch"),
             Under("selected", "entity"),
             Under("form_evidence", "direct_references"),
-            Under("form_evidence", "reference_runs"),
             Under("form_evidence", "source"),
             Under("form_evidence", "reference"),
             Under("form_evidence", "value"),

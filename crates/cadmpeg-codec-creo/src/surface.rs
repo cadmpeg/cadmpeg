@@ -3957,12 +3957,9 @@ fn named_scalar_sequence(
                 cursor.checked_add(1_usize)?,
             ))
         } else if name == "half_angle" {
-            scalar::decode_positive_dict(body, cursor)
-                .or_else(|| {
-                    let head = *body.get(cursor)?;
-                    scalar::dict_head(head).and_then(|dict| scalar::ieee7_dict(body, cursor, dict))
-                })
-                .filter(|(value, _)| ApexConeHalfAngle::new(value.abs()).is_some())
+            // A lattice value outside the cone interval still ends its field.
+            decode_cone_half_angle_scalar(body, cursor)
+                .or_else(|| scalar::grouped_lattice_literal(body, cursor))
         } else if radius_field {
             scalar::decode_named_surface_radius(body, cursor, cache)
         } else if parameter_bound_field {

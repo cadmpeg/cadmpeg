@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::graph::{dependency_order, keyed_cycles};
 use cadmpeg_ir::design::container::Remapped;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -95,6 +96,17 @@ fn order<'a>(
             picked_edges.insert((source, consumer));
         }
     }
+    // A sketch whose stored entities refer to the feature made from it still stands before that
+    // feature.
+    let of_user = |&(source, consumer): &(usize, usize)| {
+        is_sketch(&timeline.features[consumer])
+            && !is_sketch(&timeline.features[source])
+            && picked_edges.contains(&(consumer, source))
+    };
+    let of_user = picked_edges.iter().copied().filter(of_user);
+    for edge in of_user.collect::<Vec<_>>() {
+        picked_edges.remove(&edge);
+    }
     let order = sorted(marked_edges.union(&picked_edges), &serialized).or_else(|| {
         let preferred = sorted(&marked_edges, &serialized)?;
         let mut priority = vec![0; preferred.len()];
@@ -105,6 +117,17 @@ fn order<'a>(
     })?;
     let moved = order.iter().enumerate().any(|(at, &index)| at != index);
     moved.then_some(order)
+}
+
+fn is_sketch(feature: &Feature) -> bool {
+    match &feature.definition.operation {
+        FeatureOperation::Sketch(_) => true,
+        FeatureOperation::Unresolved { family, .. } => matches!(
+            family,
+            OperationFamily::Sketch | OperationFamily::SpatialSketch
+        ),
+        _ => false,
+    }
 }
 
 /// `edges` without those that close a cycle: an edge between two members of

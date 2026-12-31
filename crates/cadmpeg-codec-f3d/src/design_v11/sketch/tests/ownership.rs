@@ -398,3 +398,51 @@ fn entities_and_relations_of_absent_sketches_are_charged_once() {
         );
     }
 }
+
+#[test]
+fn an_unlisted_owner_joins_the_timeline_that_holds_its_place() {
+    const EARLIER: &str = "f3d:model:feature#extrude:9";
+    let other = |projected: &mut timeline::Projected| {
+        let id = FeatureId::mint(EARLIER).unwrap();
+        projected.containers.insert(
+            0,
+            Container::Ordered {
+                name: None,
+                id: ContainerId::mint("f3d:design:container#other").unwrap(),
+                kind: OrderedKind::Timeline,
+                members: vec![Member::Feature(id.clone())],
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            },
+        );
+        projected.items.insert(id, (STREAM.to_owned(), 9));
+        projected.features.push(unresolved_sketch(EARLIER));
+    };
+    let (mut projected, mut tails) = two_items(Some(tail(15, Some(HISTORY))));
+    other(&mut projected);
+    tails.insert((STREAM, 9), tail(30, Some("history-b")));
+    let mut losses = Vec::new();
+    crate::test_support::with_decode_context(|ctx| {
+        hold(
+            ctx,
+            "",
+            vec![unresolved_sketch(OWNER)],
+            &[sketch_feature()],
+            (&tails, &Listed::new()),
+            &mut projected,
+            &mut losses,
+        )
+    })
+    .unwrap();
+    let sizes = projected
+        .containers
+        .iter()
+        .map(|container| match container {
+            Container::Ordered { members, .. } => members.len(),
+            _ => panic!("expected timeline"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(sizes, [1, 3]);
+    assert!(losses.is_empty(), "{losses:#?}");
+}

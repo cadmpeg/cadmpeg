@@ -6,12 +6,12 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::overwrite;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
 
 use super::super::frames::{Bind, DesignRecords};
-use super::fixed::DATA_MODEL_OBJECT;
 use super::segment::{OwnedSegment, SegmentKind, TypeTable};
 use super::{count, AGGREGATE, NAMING_SPACE, RECORD_23, ROOT_INSTANCE};
 use crate::layout;
@@ -361,7 +361,7 @@ const ROWS: [(TypeRow, &[u32]); 41] = [
     (
         row(
             "155685E8-D562-4A1A-9302-A80F34CEC3C3",
-            Some(DATA_MODEL_OBJECT),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             1,
             ADD_IN,
         ),
@@ -369,7 +369,7 @@ const ROWS: [(TypeRow, &[u32]); 41] = [
     ),
     (
         row(
-            DATA_MODEL_OBJECT,
+            DATA_MODEL_BASE_TYPE_GUID,
             Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
             1,
             "DataModel",
@@ -689,7 +689,7 @@ pub(super) fn build() -> Result<OwnedSegment, CodecError> {
     for entry in relationships {
         out.lp_ascii(entry.kind)?.reference(entry.record);
     }
-    out.header(&table.class(DATA_MODEL_OBJECT)?, ROOT)
+    out.header(&table.class(DATA_MODEL_BASE_TYPE_GUID)?, ROOT)
         .zeros(4)
         .lp_ascii(ROOT_KEY)?
         .byte(0);

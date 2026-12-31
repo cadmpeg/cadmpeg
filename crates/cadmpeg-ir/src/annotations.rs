@@ -241,7 +241,7 @@ impl Display for FieldName {
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum Inexactness {
-    /// Computed deterministically from byte-exact inputs.
+    /// Computed deterministically from other values.
     Derived,
     /// Filled in from context or convention rather than an explicit source field.
     Inferred,

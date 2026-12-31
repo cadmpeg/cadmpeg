@@ -22,7 +22,7 @@ use cadmpeg_ir::design::ops::dressup::{
     TransitionKind,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane, SpatialCurve};
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchPlane, SpatialCurve};
 use cadmpeg_ir::design::selection::{
     DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
 };
@@ -740,14 +740,7 @@ fn resolve_pick_points(
     match &pick.target {
         PickTarget::SketchEntity(entity_id) => {
             let entity = index.sketch_entities.get(entity_id.as_str())?;
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => curve,
-                EntityDefinition::Defined {
-                    solved: Some(curve),
-                    ..
-                } => curve,
-                EntityDefinition::Defined { solved: None, .. } => return None,
-            };
+            let curve = entity.definition.solved_curve()?;
             let sketch = index.sketches.get(entity.sketch.as_str())?;
             let owner_frame = frames::values_frame(index, sketch.owner.as_str(), None)?;
             match curve {
@@ -767,14 +760,7 @@ fn resolve_pick_points(
         }
         PickTarget::SpatialSketchEntity(entity_id) => {
             let entity = index.spatial_sketch_entities.get(entity_id.as_str())?;
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => curve,
-                EntityDefinition::Defined {
-                    solved: Some(curve),
-                    ..
-                } => curve,
-                EntityDefinition::Defined { solved: None, .. } => return None,
-            };
+            let curve = entity.definition.solved_curve()?;
             let SpatialCurve::Point(pt3) = curve else {
                 return None;
             };
@@ -798,14 +784,7 @@ fn resolve_pick_points(
                 if entity.construction == Some(true) {
                     continue;
                 }
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => curve,
-                    EntityDefinition::Defined {
-                        solved: Some(curve),
-                        ..
-                    } => curve,
-                    EntityDefinition::Defined { solved: None, .. } => return None,
-                };
+                let curve = entity.definition.solved_curve()?;
                 match curve {
                     PlanarCurve::Point(pt) if want_points => {
                         out.push(frames::point(owner_frame, frame.model_point(pt.get()))?);

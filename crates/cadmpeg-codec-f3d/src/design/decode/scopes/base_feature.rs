@@ -1045,8 +1045,7 @@ pub(super) fn timeline_owned_base_feature(
             owners
                 .iter()
                 .map(|owner| owner.record.to_string())
-                .collect::<Vec<_>>()
-                .join(", "),
+                .collect::<crate::loss::named_records::NamedRecords>(),
             owner.record
         )));
         if let DesignBaseFeatureConstruction::TimelineOwnedBodies {

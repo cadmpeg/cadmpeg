@@ -464,7 +464,12 @@ fn decode_sketch_visibilities_with_frames(
         if names.is_empty() {
             "no sketch lists it".to_owned()
         } else {
-            format!("sketches {} list it", names.join(", "))
+            format!(
+                "sketches {} list it",
+                names
+                    .iter()
+                    .collect::<crate::loss::named_records::NamedRecords>()
+            )
         }
     };
     let refuse = |refused: Vec<(u64, CodecError)>,

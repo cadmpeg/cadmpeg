@@ -516,7 +516,7 @@ fn form_meta(rows: &[(&str, u32, &[u32])]) -> crate::metastream::MetaStream {
                     type_guid_offset: 0,
                     base_type_guid: if type_guid == "FA1F0081-C9A1-4E14-8F25-D12DD868ED90" {
                         cadmpeg_f3d_native::records::entity_header::BaseTypeGuid::Guid {
-                            value: "CB844AB6-240D-4FC9-9C9F-3679DC896D6F"
+                            value: cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID
                                 .to_owned()
                                 .try_into()
                                 .unwrap(),

@@ -2584,6 +2584,15 @@ impl<'a> F3dDecodeSession<'a> {
                 &local.occurrences,
                 &mut self.report.losses,
             );
+            crate::xref_compose::superseded::mark_nested_paths(
+                scan,
+                &mut table.references,
+                prereqs
+                    .design_feature_timelines
+                    .as_deref()
+                    .unwrap_or_default(),
+                &prereqs.design_parameter_scopes,
+            )?;
         }
         if let (Some(table), Some(external)) = (prereqs.xref_table(), &external) {
             self.insertion_frames = InsertionFrames::collect(table, &external.at_current_pose);
@@ -3138,6 +3147,13 @@ pub(crate) struct StandalonePrepared<'a> {
     histories: Result<crate::design_v11::states::HistoryBreps<'a>, CodecError>,
     annotation_streams: std::collections::HashMap<String, StreamHandle>,
     history_pool: std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
+    held_assets: Option<std::collections::BTreeSet<String>>,
+}
+
+/// The Design asset of the one document in `scan`, in lowercase.
+fn own_asset(scan: &ContainerScan<'_>) -> Option<std::collections::BTreeSet<String>> {
+    let asset = scan.design_asset_guid()?;
+    Some(std::iter::once(asset.to_ascii_lowercase()).collect())
 }
 
 pub(crate) fn start_standalone<'h>(
@@ -3186,6 +3202,7 @@ pub(crate) fn start_standalone<'h>(
         histories,
         annotation_streams,
         history_pool: std::sync::Arc::clone(scan.history_pool()),
+        held_assets: own_asset(scan),
     })
 }
 
@@ -3202,6 +3219,7 @@ pub(crate) fn finish_standalone(
         histories,
         annotation_streams,
         history_pool,
+        held_assets,
     } = prepared;
     let pre_compact: Option<PreCompactHook> =
         (!full_native).then_some(compact_root_source_backed_for_states);
@@ -3212,6 +3230,7 @@ pub(crate) fn finish_standalone(
             decoded,
             body_tails,
             crate::design_v11::states::HistorySource::Standalone(&histories),
+            held_assets.as_ref(),
             pre_compact,
         )
     })?;
@@ -3259,6 +3278,7 @@ pub(crate) fn decode_scanned_single(
                 decoded,
                 body_tails,
                 crate::design_v11::states::HistorySource::Member(scan),
+                own_asset(scan).as_ref(),
                 None,
             )
         })?;
@@ -3396,6 +3416,7 @@ fn project_document(
     mut decoded: AuthoredDecoded,
     body_tails: ProjectionTails,
     histories: crate::design_v11::states::HistorySource<'_>,
+    held_assets: Option<&std::collections::BTreeSet<String>>,
     pre_compact: Option<PreCompactHook>,
 ) -> Result<AuthoredDecoded, CodecError> {
     let depth = decoded.body.transfer.depth();
@@ -3430,6 +3451,7 @@ fn project_document(
                     walk: Some(&walk),
                     retain_member_scopes: false,
                     member_scope_histories: None,
+                    held_assets,
                     pre_compact,
                     pre_compact_annotations: pre_compact.is_some().then_some(&mut annotations),
                     ..Default::default()
@@ -4323,6 +4345,17 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             ),
         );
     }
+    let unbound_nested_poses = table
+        .unbound_nested_poses
+        .iter()
+        .map(|(stream, carrier)| crate::xref_compose::own_path::carrier_name(stream, *carrier))
+        .collect::<Vec<_>>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::XrefContainedPoseNative,
+        &unbound_nested_poses.iter().map(String::as_str).collect(),
+        "component-path carrier(s) state the pose of an occurrence several placements inside an external occurrence that no placement of this document names; those poses stay native.",
+    );
     for source in table
         .references
         .iter()

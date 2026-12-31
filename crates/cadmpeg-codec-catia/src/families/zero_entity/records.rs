@@ -1522,15 +1522,7 @@ pub(super) fn zero_entity_neutral_pcurve(
             }
         }
     }
-    let weights = match nurbs.pole_rows() {
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Polynomial { .. } => None,
-        cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-            let mut weights = Vec::new();
-
-            weights.extend(points.iter().map(|pole| pole.weight));
-            Some(weights)
-        }
-    };
+    let weights = nurbs.weights();
     let knots = nurbs.knots().clone();
     crate::nurbs::note_refusal(
         PcurveNurbs::from_checked_lanes(

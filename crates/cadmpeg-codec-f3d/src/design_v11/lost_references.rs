@@ -55,8 +55,7 @@ pub(crate) fn charge(
             let markers = markers
                 .iter()
                 .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
+                .collect::<crate::loss::named_records::NamedRecords>();
             notes.push(
                 F3dLossCode::FeatureSelectionReferenceLost
                     .note(format!(

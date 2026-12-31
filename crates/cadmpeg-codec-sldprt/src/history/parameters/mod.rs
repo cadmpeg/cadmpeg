@@ -4,7 +4,6 @@
 use crate::classification::{FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::equation::{self, Mark, Name, Naming, ParameterNames};
-use crate::history::literals::EPS_STORED_DISPLAY;
 use crate::records::classify;
 use crate::records::{Feature, FeatureHistory};
 use crate::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
@@ -714,17 +713,16 @@ fn parameter_value_states(
 }
 
 pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &ParameterValue) -> bool {
-    let close = |left: f64, right: f64| {
-        (left - right).abs() <= EPS_STORED_DISPLAY * (1.0 + left.abs().max(right.abs()))
-    };
     match (left, right) {
         (ParameterValue::Length(left), ParameterValue::Length(right)) => {
-            close(left.get(), right.get())
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
         }
         (ParameterValue::Angle(left), ParameterValue::Angle(right)) => {
-            close(left.get(), right.get())
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
         }
-        (ParameterValue::Real(left), ParameterValue::Real(right)) => close(left.get(), right.get()),
+        (ParameterValue::Real(left), ParameterValue::Real(right)) => {
+            cadmpeg_ir::scalar::scalar_close(left.get(), right.get())
+        }
         (ParameterValue::Integer(left), ParameterValue::Integer(right)) => left == right,
         (ParameterValue::Boolean(left), ParameterValue::Boolean(right)) => left == right,
         (ParameterValue::Integer(integer), ParameterValue::Real(real))

@@ -9,16 +9,38 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::DesignEntityId;
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
+use std::collections::HashMap;
+
+/// The first placement of each sketch, by stream and entity.
+pub(crate) type SketchPlacements<'a> =
+    HashMap<(Option<&'a str>, &'a str), &'a DesignSketchPlacement>;
+
+/// The sketch that `entity` names in the stream of `scope`, or the scope itself
+/// as a native profile where no placement holds it.
+fn placed_sketch(
+    scope: &DesignParameterScope,
+    entity: &DesignEntityId,
+    placements: &SketchPlacements<'_>,
+) -> crate::design::profiles::ProfileRef {
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    match placements.get(&(native_stream(&scope.id), entity.as_str())) {
+        Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
+            crate::record_ids::neutral_sketch_id(placement),
+        )),
+        None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
+    }
+}
 
 pub(crate) fn extrude_profile(
     ctx: &DecodeContext<'_>,
     scope: &DesignParameterScope,
     construction_groups: &ScopeGroups<'_>,
     face_operands: &Operands<'_, DesignFaceOperand>,
-    placements: &[DesignSketchPlacement],
+    placements: &SketchPlacements<'_>,
 ) -> Result<Option<crate::design::profiles::ProfileRef>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
@@ -39,15 +61,7 @@ pub(crate) fn extrude_profile(
         if native_profiles.is_some() && shared_profile.is_none() {
             ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone()))
         } else if let Some(profile) = shared_profile {
-            match placements.iter().find(|placement| {
-                native_stream(&placement.id) == native_stream(&scope.id)
-                    && placement.entity_id == profile.entity_id
-            }) {
-                Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
-                    crate::record_ids::neutral_sketch_id(placement),
-                )),
-                None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
-            }
+            placed_sketch(scope, &profile.entity_id, placements)
         } else if !prologue.solid_operation()
             && scope.extrude_profile().is_none()
             && profile_groups.is_empty()
@@ -65,17 +79,7 @@ pub(crate) fn extrude_profile(
             ProfileRef::Planar(PlanarProfileRef::Native(group.id.clone()))
         } else {
             match scope.extrude_profile() {
-                Some(profile) => {
-                    match placements.iter().find(|placement| {
-                        native_stream(&placement.id) == native_stream(&scope.id)
-                            && placement.entity_id == profile.entity_id
-                    }) {
-                        Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
-                            crate::record_ids::neutral_sketch_id(placement),
-                        )),
-                        None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
-                    }
-                }
+                Some(profile) => placed_sketch(scope, &profile.entity_id, placements),
                 None => {
                     let [first, rest @ ..] = profile_groups.as_slice() else {
                         return Ok(None);
