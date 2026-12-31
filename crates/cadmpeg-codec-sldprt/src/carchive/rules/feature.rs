@@ -1451,7 +1451,7 @@ mod tests;
 
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    ThreadValues, TurnReference, WalkedFill, WalkedSweepSection, WalkedThread, V,
+    ThreadValues, TurnReference, WalkedFill, WalkedSweepSection, V,
 };
 use super::endspec::{
     face_section, up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
