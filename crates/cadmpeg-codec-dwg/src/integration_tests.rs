@@ -996,7 +996,7 @@ fn block_and_layout_tessellations_media_and_pmi_get_owners_at_birth() {
     )
     .unwrap();
     crate::entities::notes::emit_notes(&db, &display_only, &mut ir, &mut losses);
-    crate::looks::bind_all_appearances(&db, &display_only, &mut ir);
+    crate::looks::bind_all_appearances(&db, &display_only, &mut ir, &mut losses);
     ir.model
         .pmi
         .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
@@ -1115,4 +1115,27 @@ fn detects_inspects_and_decodes_all_supported_pre_r13_releases_and_refuses_unreg
         matches!(err_decode, DecodeFailure::Codec(CodecError::NotImplemented(ref msg)) if msg.contains("AC1002")),
         "unexpected decode error: {err_decode:?}"
     );
+}
+
+#[test]
+fn preview_over_retained_budget_reports_loss_instead_of_dropping_silently() {
+    let bytes = build_r13_dwg(*b"AC1015", true, false);
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_retained_bytes = 16;
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let work = cadmpeg_core::decode::WorkBudget::new(100_000);
+    let opened = crate::container::open(&ctx, root, false, &work).unwrap();
+    let mut losses = Vec::new();
+    let preview = crate::metadata::extract_preview(&ctx, root, &opened, &work, &mut losses)
+        .unwrap()
+        .expect("preview section");
+    assert!(preview.image.is_none());
+    assert!(
+        losses.iter().any(|loss| {
+            DwgLossCode::MetadataUnreadable.matches(loss) && loss.message.contains("budget")
+        }),
+        "losses: {losses:?}"
+    );
+    ctx.finish_session().unwrap();
 }

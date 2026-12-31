@@ -1122,22 +1122,21 @@ fn placed_brep(
 }
 
 fn reverse_loops(geometry: &mut cadmpeg_ir::brep::Topology) {
-    let edge_ranges = geometry
-        .edges
-        .iter()
-        .filter_map(|edge| Some((edge.id.as_str(), edge.param_range()?.get())))
-        .collect::<HashMap<_, _>>();
-    let pcurves = geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.as_str(), pcurve))
-        .collect::<HashMap<_, _>>();
+    let pcurve_holder = cadmpeg_ir::brep::Topology {
+        edges: std::mem::take(&mut geometry.edges),
+        pcurves: std::mem::take(&mut geometry.pcurves),
+        ..Default::default()
+    };
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&pcurve_holder);
     let interval = |use_: &PcurveUse, edge_range: Option<[f64; 2]>| {
-        let pcurve = pcurves.get(use_.pcurve.as_str())?;
+        let pcurve = records.pcurves(use_.pcurve.as_str())?;
         DirectedParameterRange::new(convert::use_interval(use_, pcurve, edge_range).ok()?).ok()
     };
     for coedge in &mut geometry.coedges {
-        let edge_range = edge_ranges.get(coedge.edge.as_str()).copied();
+        let edge_range = records
+            .edges(coedge.edge.as_str())
+            .and_then(cadmpeg_ir::topology::Edge::param_range)
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         coedge.sense = coedge.sense.reversed();
         coedge
             .pcurves
@@ -1151,6 +1150,9 @@ fn reverse_loops(geometry: &mut cadmpeg_ir::brep::Topology) {
             .boundary
             .reverse(|use_| Ok::<_, Infallible>(interval(use_, None)));
     }
+    drop(records);
+    geometry.edges = pcurve_holder.edges;
+    geometry.pcurves = pcurve_holder.pcurves;
     let used = geometry
         .coedges
         .iter()

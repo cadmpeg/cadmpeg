@@ -307,3 +307,23 @@ fn the_wire_form_of_a_note_leaves_out_its_tally() {
     assert_eq!(note.tally(), Some(3));
     assert_eq!(json::to_value(&note).unwrap(), written);
 }
+
+#[test]
+fn the_entity_of_a_note_is_one_of_its_subjects() {
+    let feature = "test:design:feature#1";
+    let code = LossTaxonomy::GeometryNotTransferred;
+    let mut note = LossNote::new(code, "a value is assumed")
+        .with_entity(feature)
+        .about(7);
+    assert!(note.subjects().eq([feature, "7"]));
+
+    note.map_subjects(|subject| format!("{subject}/moved"));
+    assert_eq!(note.entity.as_deref(), Some("test:design:feature#1/moved"));
+    assert!(note.is_about("7/moved") && !note.is_about(feature));
+
+    let mut losses = vec![note];
+    withdraw(&mut losses, &code.into(), feature);
+    assert_eq!(losses.len(), 1);
+    withdraw(&mut losses, &code.into(), "test:design:feature#1/moved");
+    assert!(losses.is_empty());
+}

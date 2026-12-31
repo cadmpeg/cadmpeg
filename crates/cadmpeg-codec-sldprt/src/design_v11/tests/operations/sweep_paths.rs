@@ -130,8 +130,26 @@ fn sweep_does_not_prove_orientation_from_a_different_walked_path() {
 /// contour. A guide that the walk does not give stays unread.
 #[test]
 fn a_loft_guide_takes_the_curves_of_its_contour() {
+    loft_guides(false);
+}
+
+/// The lane of the loft can hold no curve of the sketch where the lane of the
+/// configuration objects holds them.
+#[test]
+fn a_loft_guide_takes_the_curves_that_the_other_lane_of_its_configuration_holds() {
+    loft_guides(true);
+}
+
+fn loft_guides(apart: bool) {
     use crate::carchive::reader::{GuideContour, WalkedGuides};
-    let (ir, read, native, curves) = with_chained_sketch("moBlend_c");
+    let (ir, read, mut native, curves) = with_chained_sketch("moBlend_c");
+    if apart {
+        let mut other = native.feature_input_lanes[0].clone();
+        other.id = "sldprt:feature-input:config-objects#1".to_owned();
+        other.names.clear();
+        native.feature_input_lanes.push(other);
+        native.feature_input_lanes[0].sketch_entities.clear();
+    }
     let lane = &native.feature_input_lanes[0];
     let (sketch, loft) = (record_id(&native, "Sketch1"), record_id(&native, "Last"));
     let contour = |curves| Some(GuideContour { sketch: 8, curves });
@@ -165,6 +183,44 @@ fn a_loft_guide_takes_the_curves_of_its_contour() {
     assert!(picks.eq(curves));
     assert_eq!(others.len(), 2);
     assert!(others.iter().all(|guide| guide.path.picks == Picks::Unread));
+}
+
+/// A fill surface that meets one contour of a sketch takes the curves of that contour, not the
+/// whole sketch.
+#[test]
+fn a_fill_surface_meets_the_curves_of_a_contour() {
+    use crate::carchive::reader::{GuideContour, WalkedCurveContact, WalkedEntity};
+    use cadmpeg_ir::design::ops::surface::PatchBounds;
+
+    let (ir, read, native, curves) = with_chained_sketch("moFillRefSurface_c");
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Last");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let contour = GuideContour {
+        sketch: 8,
+        curves: vec![4, 27],
+    };
+    walk_of(&mut exact, &lane.id).curve_contacts = vec![WalkedCurveContact {
+        end: at + 1,
+        curve: Some(WalkedEntity::Contour(contour)),
+        condition: Some(0x10),
+    }];
+    let mut objects = super::super::objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    let (timeline, _, _) =
+        super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let Operation::Patch(patch) = &timeline_feature(&timeline, "Last").definition.operation else {
+        panic!("patch")
+    };
+    let PatchBounds::Loops { outer, .. } = &patch.bounds else {
+        panic!("loops")
+    };
+    let Picks::Named(picks) = &outer[0].curve.picks else {
+        panic!("the contour is read")
+    };
+    let picks = picks.as_slice().iter().map(|pick| pick.target.clone());
+    assert!(picks.eq(curves));
 }
 
 /// The object of a sweep that names a spatial sketch and no curves of it takes

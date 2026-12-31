@@ -6,166 +6,166 @@
 
 crate::ids::id_type!(
     /// Identifies a design container: an ordered history or an unordered set.
-    ContainerId
+    ContainerId => DesignContainer
 );
 
 crate::ids::id_type!(
     /// Identifies an evaluation: the state of a scope at one position.
-    EvaluationId
+    EvaluationId => DesignEvaluation
 );
 
 crate::ids::id_type!(
     /// Identifies a publication: a named entity that a definition publishes.
-    PublicationId
+    PublicationId => DesignPublication
 );
 
 crate::ids::id_type!(
     /// Identifies an arrangement of a scope's occurrences.
-    ArrangementId
+    ArrangementId => DesignArrangement
 );
 
 crate::ids::id_type!(
     /// Identifies a parameter program: an ordered list of statements that
     /// sets parameters.
-    ParameterProgramId
+    ParameterProgramId => DesignProgram
 );
 
 crate::ids::id_type!(
     /// Identifies a sheet-metal rule.
-    SheetMetalRuleId
+    SheetMetalRuleId => DesignSheetMetalRule
 );
 
 crate::ids::id_type!(
     /// Identifies a weld.
-    WeldId, compose
+    WeldId => DesignWeld, compose
 );
 
 crate::ids::id_type!(
     /// Identifies a cable route.
-    CableRouteId, compose
+    CableRouteId => DesignCableRoute, compose
 );
 
 crate::ids::id_type!(
     /// Identifies a motion study.
-    MotionStudyId, compose
+    MotionStudyId => DesignMotionStudy, compose
 );
 
 crate::ids::id_type!(
     /// Identifies a motion trace.
-    MotionTraceId, compose
+    MotionTraceId => DesignMotionTrace, compose
 );
 
 crate::ids::id_type!(
     /// Identifies a contact set.
-    ContactSetId, compose
+    ContactSetId => DesignContactSet, compose
 );
 
 crate::ids::id_type!(
     /// Identifies the configuration rules of a scope.
-    ConfigurationRulesId, compose
+    ConfigurationRulesId => DesignConfigurationRules, compose
 );
 
 crate::ids::id_type!(
     /// Identifies a constraint of a spatial sketch.
-    SpatialSketchConstraintId
+    SpatialSketchConstraintId => DesignSpatialSketchConstraint
 );
 
 crate::ids::id_type!(
     /// Identifies a manufacturing setup.
-    SetupId
+    SetupId => ProcessSetup
 );
 
 crate::ids::id_type!(
     /// Identifies a manufacturing operation.
-    OperationId
+    OperationId => ProcessOperation
 );
 
 crate::ids::id_type!(
     /// Identifies a machining feature.
-    MachiningFeatureId
+    MachiningFeatureId => ProcessFeature
 );
 
 crate::ids::id_type!(
     /// Identifies a cutting tool.
-    ToolId
+    ToolId => ProcessTool
 );
 
 crate::ids::id_type!(
     /// Identifies a tool preset.
-    PresetId
+    PresetId => ProcessPreset
 );
 
 crate::ids::id_type!(
     /// Identifies a machine.
-    MachineId
+    MachineId => ProcessMachine
 );
 
 crate::ids::id_type!(
     /// Identifies an NC program.
-    ProgramId
+    ProgramId => ProcessProgram
 );
 
 crate::ids::id_type!(
     /// Identifies a group of manufacturing operations.
-    ProcessGroupId
+    ProcessGroupId => ProcessGroup
 );
 
 crate::ids::id_type!(
     /// Identifies a process parameter.
-    ProcessParameterId
+    ProcessParameterId => ProcessParameter
 );
 
 crate::ids::id_type!(
     /// Identifies a toolpath.
-    ToolpathId
+    ToolpathId => ProcessToolpath
 );
 
 crate::ids::id_type!(
     /// Identifies a process state: the stock of a setup at one position.
-    ProcessStateId
+    ProcessStateId => ProcessState
 );
 
 crate::ids::id_type!(
     /// Identifies a design feature.
-    FeatureId, compose, key
+    FeatureId => DesignFeature, compose, key
 );
 
 crate::ids::id_type!(
     /// Identifies a neutral design configuration.
-    ConfigurationId, compose
+    ConfigurationId => DesignConfiguration, compose
 );
 
 crate::ids::id_type!(
     /// Identifies a neutral design parameter.
-    ParameterId, compose, key
+    ParameterId => DesignParameter, compose, key
 );
 
 crate::ids::id_type!(
     /// Identifies a neutral planar sketch.
-    SketchId, compose
+    SketchId => DesignSketch, compose
 );
 
 crate::ids::id_type!(
     /// Identifies solved geometry in a sketch.
-    SketchEntityId, compose
+    SketchEntityId => DesignSketchEntity, compose
 );
 
 crate::ids::id_type!(
     /// Identifies a neutral spatial sketch.
-    SpatialSketchId, compose
+    SpatialSketchId => DesignSpatialSketch, compose
 );
 
 crate::ids::id_type!(
     /// Identifies solved geometry in a spatial sketch.
-    SpatialSketchEntityId, compose
+    SpatialSketchEntityId => DesignSpatialSketchEntity, compose
 );
 
 crate::ids::id_type!(
     /// Identifies a geometric sketch constraint.
-    SketchConstraintId, compose
+    SketchConstraintId => DesignSketchConstraint, compose
 );
 
 crate::ids::id_type!(
     /// Stable spreadsheet identity.
-    SpreadsheetId, compose
+    SpreadsheetId => DesignSpreadsheet, compose
 );

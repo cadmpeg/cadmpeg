@@ -21,6 +21,10 @@ const ROOT: Root = Root {
         "http://schemas.openxmlformats.org/officeDocument/2006/SolidworksInformation-properties",
 };
 
+/// The carrier's name as a block and as a compound stream.
+pub(crate) const BLOCK_NAME: &str = "docProps/ISolidWorksInformation.xml";
+pub(crate) const STREAM_NAME: &str = "ISolidWorksInformation";
+
 pub(crate) fn is_attribute(attribute: &SourceAttribute) -> bool {
     attribute.id.as_str().starts_with(ATTRIBUTE_PREFIX)
 }
@@ -28,10 +32,7 @@ pub(crate) fn is_attribute(attribute: &SourceAttribute) -> bool {
 pub(crate) fn is_owner(section: Section<'_>) -> bool {
     matches!(
         (section, section.name()),
-        (
-            Section::Block(_),
-            Some("docProps/ISolidWorksInformation.xml")
-        ) | (Section::Compound(_), Some("ISolidWorksInformation"))
+        (Section::Block(_), Some(BLOCK_NAME)) | (Section::Compound(_), Some(STREAM_NAME))
     )
 }
 

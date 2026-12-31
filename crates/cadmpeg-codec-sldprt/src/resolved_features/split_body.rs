@@ -13,11 +13,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjects;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::split_body_single_input_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputClass, FeatureInputLane};
 use crate::word::CLASS_TAG_BIT;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 #[cfg(test)]
 mod tests;
@@ -302,29 +302,47 @@ fn read_lanes(
 
 fn feature_notes(id: &str, reading: &Reading, losses: &mut Vec<LossNote>) {
     if reading.unbounded {
-        losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
-            "feature {id}: a lane proves no object start after the feature's name, so the bytes after it are unread."
-        )));
+        losses.push(
+            SldprtLossCode::SplitBodyOperandsUnread
+                .note(format!(
+            "feature {id}: a lane proves no object start after the feature's name, so the bytes \
+             after it are unread."
+        ))
+                .with_entity(id),
+        );
     }
     if reading.unread != 0 {
-        losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
-            "feature {id}: {} referenced document paths are unread.",
-            reading.unread
-        )));
+        losses.push(
+            SldprtLossCode::SplitBodyOperandsUnread
+                .note(format!(
+                    "feature {id}: {} referenced document paths are unread.",
+                    reading.unread
+                ))
+                .with_entity(id),
+        );
     }
     if !reading.paths.is_empty() {
-        losses.push(SldprtLossCode::SplitBodyDocumentsInferred.note(format!(
+        losses.push(
+            SldprtLossCode::SplitBodyDocumentsInferred
+                .note(format!(
             "feature {id}: {} document paths in its feature span are read as its references.",
             reading.paths.len()
-        )));
+        ))
+                .with_entity(id),
+        );
     }
     losses.push(match reading.head {
-        Some(_) => SldprtLossCode::SplitBodyHeadInferred.note(format!(
-            "feature {id}: the first readable single-input head pattern in lane and byte order is read as the split-body head."
-        )),
-        None => SldprtLossCode::SplitBodyHeadUnread.note(format!(
-            "feature {id}: the single-input split-body head is unread."
-        )),
+        Some(_) => SldprtLossCode::SplitBodyHeadInferred
+            .note(format!(
+            "feature {id}: the first readable single-input head pattern in lane and byte order is \
+             read as the split-body head."
+        ))
+            .with_entity(id),
+        None => SldprtLossCode::SplitBodyHeadUnread
+            .note(format!(
+                "feature {id}: the single-input split-body head is unread."
+            ))
+            .with_entity(id),
     });
 }
 
@@ -384,7 +402,8 @@ pub(crate) fn enrich(
                 std::collections::btree_map::Entry::Occupied(entry) if entry.get() != &value => {
                     if kept.insert((feature.id.clone(), entry.key().clone())) {
                         losses.push(SldprtLossCode::SplitBodySourceValueKept.note(format!(
-                            "feature {}: the source property {} is kept; the decoded value {value} differs.",
+                            "feature {}: the source property {} is kept; the decoded value {value} \
+                             differs.",
                             feature.id,
                             entry.key()
                         )));

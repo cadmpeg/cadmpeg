@@ -4,7 +4,6 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
-use std::f64::consts::PI;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -917,7 +916,7 @@ fn build_segment_curve(
         return None;
     }
 
-    let theta = angle_deg * (PI / 180.0);
+    let theta = angle_deg * cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
     let half = 0.5 * theta;
     let (sin_half, cos_half) = half.portable_sin_cos();
     if sin_half.abs() <= MIN_GEOMETRY_EXTENT_MM {
@@ -990,7 +989,7 @@ fn placement_transform(
         BoardSide::Top | BoardSide::Both => board_thickness_mm + placement.z_offset * scale,
         BoardSide::Bottom => -(placement.z_offset * scale),
     };
-    let rad = placement.rotation_deg * (PI / 180.0);
+    let rad = placement.rotation_deg * cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
     let (sin_r, cos_r) = rad.portable_sin_cos();
 
     let rows = match placement.side {

@@ -92,40 +92,50 @@ pub(super) fn apply_plane_starts(
         let id = &feature.id;
         if from_state {
             notes.push(if carriers == 1 {
-                SldprtLossCode::DesignHoleStartStateFace.note(format!(
+                SldprtLossCode::DesignHoleStartStateFace
+                    .note(format!(
                     "{id}: the current body holds the start list of the input state on one face of \
                      the placement sketch's plane; that face supplies the start"
                 ))
+                    .with_entity(id.as_str())
             } else {
-                SldprtLossCode::DesignHoleStartLeastFace.note(format!(
+                SldprtLossCode::DesignHoleStartLeastFace
+                    .note(format!(
                     "{id}: the current body holds the start list of the input state on {carriers} \
                      faces of the placement sketch's plane; the face of least identity among them \
                      supplies the start"
                 ))
+                    .with_entity(id.as_str())
             });
             continue;
         }
         notes.push(
-            SldprtLossCode::DesignHoleStartCurrentFace.note(if carriers == 1 {
-                format!(
+            SldprtLossCode::DesignHoleStartCurrentFace
+                .note(if carriers == 1 {
+                    format!(
                     "{id}: the decoder resolved no face of the input state that carries the start \
                  list on the placement sketch's plane; the current body carries it on one face \
                  of that plane in one body, which no feature after the hole made, and that face \
                  supplies the start"
                 )
-            } else {
-                format!(
+                } else {
+                    format!(
                     "{id}: the decoder resolved no face of the input state that carries the start \
                  list on the placement sketch's plane; the current body carries it on {carriers} \
                  faces of that plane in one body, none of them made by a feature after the hole"
                 )
-            }),
+                })
+                .with_entity(id.as_str()),
         );
         if carriers > 1 {
-            notes.push(SldprtLossCode::DesignHoleStartLeastFace.note(format!(
+            notes.push(
+                SldprtLossCode::DesignHoleStartLeastFace
+                    .note(format!(
                 "{id}: several faces of the current body carry the start list on the placement \
                  sketch's plane; the face of least identity supplies the start"
-            )));
+            ))
+                    .with_entity(id.as_str()),
+            );
         }
     }
     notes

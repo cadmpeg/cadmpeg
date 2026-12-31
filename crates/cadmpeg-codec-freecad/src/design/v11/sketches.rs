@@ -1385,9 +1385,9 @@ fn sources<'e>(
                 native
             }
         };
-        let shared = members.len() > 1;
+        let count = members.len();
         for (index, member) in members.into_iter().enumerate() {
-            let piece = shared.then(|| u32::try_from(index).ok()).flatten();
+            let piece = Derivation::piece_of(index, count);
             out.insert(member, (selection.clone(), piece));
         }
     }
@@ -1802,7 +1802,7 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
 }
 
 fn support_property<'a>(source: &Source<'a>, object: &str) -> Option<&'a PropertyRecord> {
-    crate::attachment::support_property(|name| source.property(object, name))
+    crate::native::support_property(|name| source.property(object, name))
         .map(|chosen| chosen.property)
 }
 

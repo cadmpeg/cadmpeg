@@ -165,5 +165,12 @@ pub(crate) fn binary_sphere_stream(kind: BinaryFixtureKind) -> Vec<u8> {
     }
     bytes.extend_from_slice(&[0x0b; 5]);
     bytes.push(0x11);
+    let end_record = match kind {
+        BinaryFixtureKind::Asm => "End-of-ASM-data",
+        BinaryFixtureKind::Acis
+        | BinaryFixtureKind::AcisUnverifiedBand
+        | BinaryFixtureKind::AcisExtendedBase => "End-of-ACIS-data",
+    };
+    ident(&mut bytes, 0x0d, end_record);
     bytes
 }

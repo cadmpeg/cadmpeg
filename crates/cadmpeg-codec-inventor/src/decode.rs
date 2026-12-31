@@ -18,7 +18,10 @@ use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKi
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
-use cadmpeg_container::property_set::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
+use cadmpeg_container::property_set::{
+    DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CATEGORY, PID_REVISION_NUMBER,
+    PID_THUMBNAIL, PID_TITLE, SUMMARY_INFORMATION,
+};
 use cadmpeg_core::decode::{index_from_u32, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
@@ -336,13 +339,17 @@ fn decode_container<'a>(
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
     let protein_definitions = protein.definitions;
-    let (mut material_catalog, physical_materials, conflicting_physical_materials) =
-        crate::materials::project_catalog(
-            ctx,
-            &protein_instances,
-            &protein_definitions,
-            &mut admitted_entities,
-        )?;
+    let crate::materials::ProjectedCatalog {
+        catalog: mut material_catalog,
+        physical: physical_materials,
+        conflicts: conflicting_physical_materials,
+        density_issues: material_density_issues,
+    } = crate::materials::project_catalog(
+        ctx,
+        &protein_instances,
+        &protein_definitions,
+        &mut admitted_entities,
+    )?;
     let ProteinNativeRecords {
         assets: protein_assets,
         rejections: protein_rejections,
@@ -1369,12 +1376,11 @@ fn decode_container<'a>(
         DocumentKind::Drawing | DocumentKind::Presentation
     ) {
         referenced_companion_models = collect_companion_referenced_models(
-            ctx,
-            container,
+            &container.reference_models,
             external_references,
             &database_references,
             &drawing_inventory.records,
-        )?;
+        );
         let drawing_segments = container
             .rse
             .segments
@@ -2037,6 +2043,12 @@ fn decode_container<'a>(
                         conflicting_physical_materials.len(),
                         conflicting_physical_materials.join(", ")
                     )));
+                }
+                for issue in material_density_issues {
+                    losses.push(InventorLossCode::MaterialDensityUnitUnrecognized.note(issue));
+                }
+                for conflict in &protein_definitions.conflicts {
+                    losses.push(InventorLossCode::MaterialCatalogConflict.note(conflict.clone()));
                 }
                 losses.extend(
                     material_catalog
@@ -4102,21 +4114,23 @@ impl MetadataProjection {
             return Ok(());
         }
         let (slot, conflict) = match (fmtid, property.id) {
-            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 2) => {
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_TITLE) => {
                 (&mut self.title, CONFLICT_TITLE)
             }
-            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 4) => {
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_AUTHOR) => {
                 (&mut self.author, CONFLICT_AUTHOR)
             }
-            (&FMTID_DOCUMENT_SUMMARY | &DOCUMENT_SUMMARY_INFORMATION, 2) => {
+            (&FMTID_DOCUMENT_SUMMARY | &DOCUMENT_SUMMARY_INFORMATION, PID_CATEGORY) => {
                 (&mut self.category, CONFLICT_CATEGORY)
             }
             (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, CONFLICT_PART_NUMBER),
             (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, CONFLICT_DESCRIPTION),
             _ => {
                 let extra_slot = match (fmtid, property.id) {
-                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 9) => Some(&mut self.revision),
-                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 18) => {
+                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_REVISION_NUMBER) => {
+                        Some(&mut self.revision)
+                    }
+                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_APP_NAME) => {
                         Some(&mut self.creating_application)
                     }
                     (&FMTID_DESIGN_TRACKING, 7) => Some(&mut self.project),
@@ -4188,12 +4202,11 @@ impl MetadataProjection {
 }
 
 fn collect_companion_referenced_models(
-    ctx: &DecodeContext<'_>,
-    container: &InventorContainer<'_>,
+    reference_models: &[String],
     external_references: &[ExternalReferenceRecord],
     database_references: &[DatabaseReferenceRecord],
     drawing_records: &[crate::drawing::Record],
-) -> Result<Vec<String>, CodecError> {
+) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
     let mut models = Vec::new();
     let mut push = |candidate: &str| {
@@ -4221,10 +4234,10 @@ fn collect_companion_referenced_models(
             push(path);
         }
     }
-    for path in container.referenced_stream_models(ctx)? {
-        push(&path);
+    for path in reference_models {
+        push(path);
     }
-    Ok(models)
+    models
 }
 
 fn path_basename(path: &str) -> &str {
@@ -4422,7 +4435,7 @@ fn property_value_kind(value: &PropertyValue<'_>) -> PropertyValueKind {
 }
 
 fn is_preview(fmtid: &[u8; 16], property_id: u32, name: Option<&str>) -> bool {
-    if fmtid == &SUMMARY_INFORMATION && property_id == 17 {
+    if fmtid == &SUMMARY_INFORMATION && property_id == PID_THUMBNAIL {
         return true;
     }
     name.is_some_and(|name| {

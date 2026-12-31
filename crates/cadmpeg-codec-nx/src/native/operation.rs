@@ -217,7 +217,7 @@ pub(crate) struct Extrude {
     pub(crate) limits: Option<ResolvedExtrudeLimits>,
     pub(crate) boolean: Option<FeatureBooleanMode>,
     pub(crate) new_body: bool,
-    pub(crate) form: Option<ExtrudeForm>,
+    pub(crate) form: Option<cadmpeg_ir::design::options::BodyForm>,
     /// The curves of the profile in loop order, where they are a part of the
     /// curves of `sketch` or lie in several sketches.
     pub(crate) curves: Vec<SketchEntityId>,
@@ -311,12 +311,6 @@ pub(crate) struct Cylinder {
     pub(crate) axis: Option<UnitVector3>,
     pub(crate) diameter_expression: Option<String>,
     pub(crate) height_expression: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExtrudeForm {
-    Solid,
-    Sheet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -522,8 +516,29 @@ pub(crate) struct SketchRecord {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum SketchConstraintOperand {
     Entity(SketchEntityId),
+    FrameOrigin,
     FrameXAxis,
     FrameYAxis,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SketchPatternLayoutRecord {
+    Linear {
+        angle: cadmpeg_ir::scalar::Angle,
+        pitch: PositiveLength,
+        count: u32,
+    },
+    Circular {
+        center: SketchConstraintOperand,
+        pitch: cadmpeg_ir::scalar::Angle,
+        count: u32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SketchPatternInstanceRecord {
+    pub(crate) index: i32,
+    pub(crate) entities: Vec<SketchEntityId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -563,6 +578,15 @@ pub(crate) enum SketchConstraintKind {
         b: SketchConstraintOperand,
         value: cadmpeg_ir::scalar::Angle,
     },
+    Offset {
+        pairs: Vec<[SketchEntityId; 2]>,
+        distance: cadmpeg_ir::scalar::Length,
+    },
+    Pattern {
+        seeds: Vec<SketchEntityId>,
+        layout: SketchPatternLayoutRecord,
+        instances: Vec<SketchPatternInstanceRecord>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -583,6 +607,7 @@ impl SketchConstraintOperand {
             ResolvedConstraintOperand::Vertex(oid) => {
                 by_vertex_oid.get(&oid).cloned().map(Self::Entity)
             }
+            ResolvedConstraintOperand::FrameOrigin => Some(Self::FrameOrigin),
             ResolvedConstraintOperand::FrameXAxis => Some(Self::FrameXAxis),
             ResolvedConstraintOperand::FrameYAxis => Some(Self::FrameYAxis),
         }
@@ -661,6 +686,70 @@ impl SketchConstraintKind {
                 b: SketchConstraintOperand::resolve(*b, by_oid, by_vertex_oid)?,
                 value: *value,
             },
+            ResolvedConstraintKind::Offset { pairs, distance } => {
+                let mut resolved = Vec::with_capacity(pairs.len());
+                for [src, dst] in pairs {
+                    resolved.push([by_oid.get(src)?.clone(), by_oid.get(dst)?.clone()]);
+                }
+                Self::Offset {
+                    pairs: resolved,
+                    distance: *distance,
+                }
+            }
+            ResolvedConstraintKind::Pattern {
+                seeds,
+                layout,
+                instances,
+            } => {
+                let resolve_entity = |op: &ResolvedConstraintOperand| -> Option<SketchEntityId> {
+                    match SketchConstraintOperand::resolve(*op, by_oid, by_vertex_oid)? {
+                        SketchConstraintOperand::Entity(id) => Some(id),
+                        _ => None,
+                    }
+                };
+                let seeds = seeds
+                    .iter()
+                    .map(resolve_entity)
+                    .collect::<Option<Vec<_>>>()?;
+                let layout = match layout {
+                    crate::om::sketch_constraints::ResolvedPatternLayout::Linear {
+                        angle,
+                        pitch,
+                        count,
+                    } => SketchPatternLayoutRecord::Linear {
+                        angle: *angle,
+                        pitch: *pitch,
+                        count: *count,
+                    },
+                    crate::om::sketch_constraints::ResolvedPatternLayout::Circular {
+                        center,
+                        pitch,
+                        count,
+                    } => SketchPatternLayoutRecord::Circular {
+                        center: SketchConstraintOperand::resolve(*center, by_oid, by_vertex_oid)?,
+                        pitch: *pitch,
+                        count: *count,
+                    },
+                };
+                let instances = instances
+                    .iter()
+                    .map(|inst| {
+                        Some(SketchPatternInstanceRecord {
+                            index: inst.index,
+                            entities: inst
+                                .entities
+                                .iter()
+                                .map(resolve_entity)
+                                .collect::<Option<Vec<_>>>()?,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Self::Pattern {
+                    seeds,
+                    layout,
+                    instances,
+                }
+            }
         })
     }
 }

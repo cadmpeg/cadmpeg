@@ -789,3 +789,43 @@ fn transmit_state_enforces_deltas_maximum_and_zero_user_fields() {
     )
     .is_err());
 }
+
+#[test]
+fn a_complete_stream_without_a_body_states_no_body() {
+    let empty = test_pmarks::complete(test_pmarks::prefix(1));
+    assert!(DeltasRecords::states_no_body(&empty).unwrap());
+
+    let mut other_node = test_pmarks::prefix(1);
+    other_node.extend(owned_deltas::region(7, 3, b'S'));
+    let other_node = test_pmarks::complete(other_node);
+    assert!(DeltasRecords::states_no_body(&other_node).unwrap());
+}
+
+#[test]
+fn a_stream_that_ends_early_or_names_a_body_does_not_state_no_body() {
+    let empty = test_pmarks::complete(test_pmarks::prefix(1));
+    for end in 0..empty.len() {
+        assert!(
+            !DeltasRecords::states_no_body(&empty[..end]).unwrap(),
+            "end {end}"
+        );
+    }
+
+    let with_node = test_pmarks::complete(owned_deltas::body_stream(36));
+    assert_eq!(
+        DeltasRecords::read(&with_node).unwrap().end(),
+        &DeltasEnd::Complete
+    );
+    assert!(!DeltasRecords::states_no_body(&with_node).unwrap());
+
+    let mut with_entry = map_start();
+    with_entry.extend([0, 7, 0, 12]);
+    with_entry.extend(test_pmarks::EMPTY_MAP);
+    with_entry.extend(test_pmarks::TERMINATOR);
+    with_entry.extend(test_pmarks::TERMINATOR);
+    assert_eq!(
+        DeltasRecords::read(&with_entry).unwrap().end(),
+        &DeltasEnd::Complete
+    );
+    assert!(!DeltasRecords::states_no_body(&with_entry).unwrap());
+}

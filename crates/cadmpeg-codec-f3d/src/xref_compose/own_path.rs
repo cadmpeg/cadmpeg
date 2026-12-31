@@ -85,24 +85,18 @@ impl OwnPoseRecords {
             disagreeing,
             unbound,
         } = self;
-        if !placed.is_empty() {
-            losses.push(F3dLossCode::XrefOwnedPose.note_records(
+        losses.extend(F3dLossCode::XrefOwnedPose.note_records_if_any(
                 &placed,
                 "external occurrence instance(s) below local owners take the pose their own component-path carriers store; their occurrence-placement matrices stay in the native frames.",
             ));
-        }
-        if !disagreeing.is_empty() {
-            losses.push(F3dLossCode::XrefOwnedPoseDisagrees.note_records(
+        losses.extend(F3dLossCode::XrefOwnedPoseDisagrees.note_records_if_any(
                 &disagreeing,
                 "external occurrence instance(s) below local owners keep their placement: the instance's own component-path carriers give different poses.",
             ));
-        }
-        if !unbound.is_empty() {
-            losses.push(F3dLossCode::XrefOwnedPoseNative.note_records(
+        losses.extend(F3dLossCode::XrefOwnedPoseNative.note_records_if_any(
                 &unbound,
                 "own component-path carrier(s) of external occurrences place no instance below local owners: no instance has their owner chain, or a contained-occurrence carrier places the instance.",
             ));
-        }
     }
 }
 

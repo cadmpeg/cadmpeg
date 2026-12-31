@@ -380,7 +380,7 @@ fn decodes_272a_mirror_forms_a_and_b_with_sub_indices_and_rejects_bad_variants()
             axis_hdr: &MIRROR_AXIS_FORM_A,
             axis: 2,
         }),
-        // 14: rejected — non-zero flag byte
+        // 14: rejected — member flag byte outside {0, 1}
         mirror_record(&MirrorSpec {
             prefix: &MIRROR_PREFIX_80D8,
             s1: &[0x00],
@@ -388,7 +388,7 @@ fn decodes_272a_mirror_forms_a_and_b_with_sub_indices_and_rejects_bad_variants()
             first: &[0, 4],
             meta: 7,
             second: &[1, 5],
-            flags: &[0, 1],
+            flags: &[0, 2],
             axis_hdr: &MIRROR_AXIS_FORM_A,
             axis: 2,
         }),

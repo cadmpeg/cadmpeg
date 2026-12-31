@@ -14,6 +14,7 @@ use cadmpeg_core::CodecError;
 use crate::brep::Topology;
 use crate::design::names::{NameEntry, NameKind};
 use crate::design::refs::{EntityRef, RecordRef};
+use crate::design::scope::at_most_one;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::BodyId;
 use crate::index::identities::IdentitySet;
@@ -219,7 +220,7 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
         let geom = &ir.geometry;
         let geom_first = graph.first_slot(geom).unwrap_or(0);
         let geom_len = if graph.first_slot(geom).is_some() {
-            geom.record_count()
+            geom.entity_count()
         } else {
             0
         };
@@ -312,10 +313,10 @@ impl<'a: 'g, 'g> Resolver<'a, 'g, '_> {
             return Ok(Some(State::empty(self.graph)));
         };
         let Some(current) = self.index.scopes.get(scope).and_then(|scope| {
-            scope
-                .current
-                .iter()
-                .find(|current| PositionKey::of(&current.at) == position)
+            let states = scope.current.iter();
+            at_most_one(states.filter(|current| PositionKey::of(&current.at) == position))
+                .ok()
+                .flatten()
         }) else {
             return Ok(None);
         };

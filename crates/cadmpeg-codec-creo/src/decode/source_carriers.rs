@@ -295,10 +295,23 @@ impl SourceUnitCarriers {
         self.pending_losses.borrow_mut().push(note);
     }
 
-    pub(super) fn push_round_radius_assumed(&self, feature_id: u32, message: String) {
+    pub(super) fn push_round_radius_assumed(
+        &self,
+        feature_id: u32,
+        message: String,
+    ) -> Result<(), CodecError> {
         if self.warned_round_features.borrow_mut().insert(feature_id) {
-            self.push_loss(crate::loss::CreoLossCode::FeatureRoundRadiusAssumed.note(message));
+            let feature = crate::identity::compose_checked::<FeatureId>(
+                &crate::identity::MODEL_FEATURE,
+                feature_id,
+            )?;
+            self.push_loss(
+                crate::loss::CreoLossCode::FeatureRoundRadiusAssumed
+                    .note(message)
+                    .with_entity(feature.as_str()),
+            );
         }
+        Ok(())
     }
 
     pub(super) fn take_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -1224,7 +1237,7 @@ mod tests {
                 travel: Travel::Vector(along_z()),
                 extent: Some(extent),
                 effect: Effect::NewBody,
-                solid: Some(true),
+                solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
             })
         };
         let hole = |placement, form| {

@@ -15,10 +15,10 @@ use super::feature::{
 use super::refs::{handle_only, handle_only_at, handle_run, handle_run_end, refblock};
 use super::sketch;
 use crate::carchive::start_blocks::{START_SURFACE, START_VERTEX};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
 use crate::sole::sole;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 /// An up-to-body end's handle block after its body selector: eight zero
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32

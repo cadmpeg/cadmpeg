@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ops::fabrication::{
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::{NativeOption, SymmetricMeasure, Targets};
-use cadmpeg_ir::design::selection::{Anchor, Picks};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, Length, NonNegativeLength, PositiveLength};
 use serde_json::Value;
@@ -186,16 +186,9 @@ fn cells(
             angle,
             alternate_mirrored,
         } => {
-            let (_, _, sketch) =
+            let (source, _, sketch) =
                 super::extrude::picked_sketch(ir, lineage, profile).map_err(refuse)?;
-            let whole = matches!(
-                &profile.picks,
-                Picks::Named(picks) if picks.as_slice().iter().all(|pick| matches!(
-                    pick.target,
-                    cadmpeg_ir::design::selection::PickTarget::Sketch(_)
-                ))
-            );
-            if !whole {
+            if !super::extrude::takes_whole_sketch(ir, source, profile) {
                 return Err(refuse("repeats a part of a sketch"));
             }
             fields.record["cell_sketch"] = json!(sketch);
@@ -400,11 +393,8 @@ fn plate_picks<'o>(
     names: &[String],
 ) -> Value {
     let source = options.into_iter().find_map(|(name, option)| {
-        let NativeOption::Text(Dimension::Literal(text)) = option else {
-            return None;
-        };
-        (own_name(name) == Some(key))
-            .then(|| serde_json::from_str::<Vec<Value>>(text.as_str()).ok())?
+        let text = option.literal_text()?;
+        (own_name(name) == Some(key)).then(|| serde_json::from_str::<Vec<Value>>(text).ok())?
     });
     let kept = source.filter(|source| source.len() == names.len());
     names

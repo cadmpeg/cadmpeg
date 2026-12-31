@@ -2,13 +2,20 @@
 //! Body volume, centroid, closure and orientation readings, with
 //! expectations from geometry.
 
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
+use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::model::translate;
 
 use crate::reason::{Category, UnavailableReason};
 use crate::report::BodyMeasures;
 use crate::select::Selection;
 use crate::test_support::builders::{
-    assert_measured, measure, plate_with_hole, Builder, TEST_ABSOLUTE_FLOOR,
+    assert_measured, cuboid_stated_twice_with_split_edges, cuboids_in_one_shell,
+    cuboids_sharing_an_edge, cylinders_crossing_at_an_ellipse, disk_and_ring_sharing_a_circle,
+    measure, plate_with_hole, prisms_in_one_shell, Builder, TEST_ABSOLUTE_FLOOR,
 };
 use crate::value::{Quantity, Reading};
 
@@ -122,6 +129,236 @@ fn an_open_sheet_has_no_volume_and_an_area_centroid() {
         [20.0, 20.0, 0.0],
         40.0,
     );
+}
+
+#[test]
+fn a_solid_that_touches_itself_along_an_edge_is_closed() {
+    let mut boxes = cuboids_sharing_an_edge();
+    let report = measure(&boxes, &Selection::default());
+    let body = only_body(&report);
+    assert!(*body.shells()[0].closed());
+    assert_measured(body.volume().as_ref().expect("volume"), 2.0, 2.0);
+    assert_point(
+        body.centroid().as_ref().expect("centroid"),
+        [1.0, 1.0, 0.5],
+        2.0,
+    );
+    // One of its four uses the wrong way round leaves the shell open.
+    let mut uses = std::collections::BTreeMap::<String, usize>::new();
+    for coedge in &boxes.geometry.coedges {
+        *uses.entry(coedge.edge.as_str().to_owned()).or_default() += 1;
+    }
+    let turned = boxes
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| uses.get(coedge.edge.as_str()) == Some(&4))
+        .expect("the shared edge");
+    turned.sense = match turned.sense {
+        Sense::Forward => Sense::Reversed,
+        Sense::Reversed => Sense::Forward,
+    };
+    let report = measure(&boxes, &Selection::default());
+    let body = only_body(&report);
+    assert!(!*body.shells()[0].closed());
+    let Quantity::Unavailable(volume) = body.volume().as_ref().expect("volume") else {
+        panic!("the volume is unavailable");
+    };
+    assert_eq!(volume.reason(), UnavailableReason::VolumeShellOpen);
+}
+
+#[test]
+fn a_box_stated_twice_in_one_shell_stays_open() {
+    let twice = cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]); 2]);
+    // The second six faces on the surfaces of the first six, not on equal ones.
+    let mut one_surface = twice.clone();
+    let surfaces: Vec<_> = twice
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.surface.clone())
+        .collect();
+    for (face, surface) in one_surface.geometry.faces[6..].iter_mut().zip(surfaces) {
+        face.surface = surface;
+    }
+    for boxes in [twice, one_surface] {
+        assert_open(&boxes, 12);
+    }
+}
+
+#[test]
+fn a_box_stated_twice_in_another_way_stays_open() {
+    // The nine edges both statements use; the split ones have two uses each.
+    assert_open(&cuboid_stated_twice_with_split_edges(), 9);
+    // The second six planes with another origin and another axis.
+    let mut turned = cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]); 2]);
+    for surface in &mut turned.geometry.surfaces[6..] {
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+            panic!("a box has planes");
+        };
+        let normal = *plane.frame().axis().as_raw();
+        let axis = Vector3::new(normal.y, normal.z, normal.x);
+        let origin = plane.origin().get().translated(axis, 0.25);
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(origin, normal, axis).expect("plane"),
+        ));
+    }
+    assert_open(&turned, 12);
+}
+
+#[test]
+fn boxes_that_overlap_from_a_shared_edge_on_stay_open() {
+    let boxes = cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]), ([0.0; 3], [0.5, 1.0, 1.0])]);
+    assert_open(&boxes, 4);
+}
+
+fn assert_closed(ir: &CadIr, volume: f64) {
+    let report = measure(ir, &Selection::default());
+    let body = only_body(&report);
+    assert!(*body.shells()[0].closed());
+    assert_measured(body.volume().as_ref().expect("volume"), volume, volume);
+}
+
+/// A right-angled corner at the origin, and a narrow wedge inside it that
+/// shares no direction with it.
+const CORNER: [[f64; 2]; 3] = [[0.0, 0.0], [4.0, 0.0], [0.0, 4.0]];
+const WEDGE_INSIDE: [[f64; 2]; 3] = [[0.0, 0.0], [1.0, 0.5], [0.5, 1.0]];
+const WEDGE_OPPOSITE: [[f64; 2]; 3] = [[0.0, 0.0], [-1.0, -0.5], [-0.5, -1.0]];
+
+#[test]
+fn a_wedge_inside_another_at_a_shared_edge_stays_open() {
+    // The four faces leave the edge in four directions. The senses of their
+    // coedges do not alternate.
+    for sense in [Sense::Forward, Sense::Reversed] {
+        assert_open(&prisms_in_one_shell(&[&CORNER, &WEDGE_INSIDE], sense), 1);
+    }
+}
+
+#[test]
+fn prisms_joined_along_a_whole_face_stay_open() {
+    // At both ends of the side y = 0, each prism has a face that leaves the
+    // edge along that side. The coedges of the two have opposite senses, so
+    // only the equal directions tell that no space lies between them.
+    let below: [[f64; 2]; 3] = [[0.0, 0.0], [0.0, -4.0], [4.0, 0.0]];
+    for sense in [Sense::Forward, Sense::Reversed] {
+        assert_open(&prisms_in_one_shell(&[&CORNER, &below], sense), 2);
+        assert_open(&prisms_in_one_shell(&[&below, &CORNER], sense), 2);
+    }
+}
+
+#[test]
+fn wedges_beside_each_other_at_a_shared_edge_are_closed() {
+    for sense in [Sense::Forward, Sense::Reversed] {
+        // The corner has the area 8, the wedge 0.375.
+        assert_closed(
+            &prisms_in_one_shell(&[&CORNER, &WEDGE_OPPOSITE], sense),
+            8.375,
+        );
+        // Three triangles of the area 0.5 that point away from one edge.
+        let three: [&[[f64; 2]]; 3] = [
+            &[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+            &[[0.0, 0.0], [-1.0, 1.0], [-1.0, 0.0]],
+            &[[0.0, 0.0], [-1.0, -1.0], [0.0, -1.0]],
+        ];
+        assert_closed(&prisms_in_one_shell(&three, sense), 1.5);
+    }
+}
+
+#[test]
+fn solids_that_touch_along_a_circle_are_closed() {
+    // The disk has the volume pi, the ring 3 pi.
+    assert_closed(
+        &disk_and_ring_sharing_a_circle(),
+        4.0 * std::f64::consts::PI,
+    );
+}
+
+#[test]
+fn faces_that_change_their_order_along_an_edge_leave_it_open() {
+    let open_edges = |range| {
+        let report = measure(
+            &cylinders_crossing_at_an_ellipse(range),
+            &Selection::default(),
+        );
+        *only_body(&report).shells()[0].open_edge_count()
+    };
+    let tangent = std::f64::consts::FRAC_PI_2;
+    assert_eq!(open_edges([tangent - 1.4, tangent - 0.2]), 0);
+    assert_eq!(open_edges([tangent + 0.2, tangent + 1.4]), 0);
+    // The senses alternate on both sides of the tangent point.
+    assert_eq!(open_edges([tangent - 1.4, tangent + 0.6]), 1);
+}
+
+#[test]
+fn a_placed_surface_orders_the_faces_at_a_shared_edge() {
+    let mut boxes = cuboids_sharing_an_edge();
+    for surface in &mut boxes.geometry.surfaces {
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+            panic!("a box has planes");
+        };
+        // Moved along itself, the plane stays where it is.
+        let normal = *plane.frame().axis().as_raw();
+        let placed = PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Plane(*plane)),
+            translate(normal.y.abs(), normal.z.abs(), normal.x.abs()),
+        )
+        .expect("placed plane");
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed));
+    }
+    assert_closed(&boxes, 2.0);
+}
+
+#[test]
+fn an_edge_that_its_surfaces_do_not_order_stays_open() {
+    let touching = prisms_in_one_shell(&[&CORNER, &WEDGE_OPPOSITE], Sense::Forward);
+    // The third face is the side y = 0 of the corner, at the shared edge.
+    let side = touching.geometry.faces[2].surface.clone();
+    let mut builder = Builder::new();
+    builder.nurbs(
+        (1, vec![0.0, 0.0, 1.0, 1.0]),
+        (1, vec![0.0, 0.0, 1.0, 1.0]),
+        &[
+            vec![([0.0, 0.0, 0.0], 1.0), ([0.0, 0.0, 1.0], 1.0)],
+            vec![([4.0, 0.0, 0.0], 1.0), ([4.0, 0.0, 1.0], 1.0)],
+        ],
+    );
+    let patch = builder.finish(BodyKind::Sheet).geometry.surfaces[0]
+        .geometry
+        .clone();
+    // The same plane away from the edge, which then does not lie on it.
+    let away = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            cadmpeg_ir::math::Point3::new(0.0, -0.5, 0.0),
+            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    ));
+    for geometry in [patch, away] {
+        let mut ir = touching.clone();
+        let surface = ir
+            .geometry
+            .surfaces
+            .iter_mut()
+            .find(|surface| surface.id == side)
+            .expect("the side's surface");
+        surface.geometry = geometry;
+        let report = measure(&ir, &Selection::default());
+        let shell = &only_body(&report).shells()[0];
+        assert!(!*shell.closed());
+        assert_eq!(*shell.open_edge_count(), 1);
+    }
+}
+
+fn assert_open(ir: &CadIr, open_edges: usize) {
+    let report = measure(ir, &Selection::default());
+    let body = only_body(&report);
+    assert!(!*body.shells()[0].closed());
+    assert_eq!(*body.shells()[0].open_edge_count(), open_edges);
+    let Quantity::Unavailable(volume) = body.volume().as_ref().expect("volume") else {
+        panic!("the volume is unavailable");
+    };
+    assert_eq!(volume.reason(), UnavailableReason::VolumeShellOpen);
 }
 
 #[test]
