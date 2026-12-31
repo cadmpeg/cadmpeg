@@ -634,7 +634,7 @@ fn walk_feature_in_scope(
         losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
             "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
             feature.id, walker.unstored
-        )));
+        )).about(&feature.id));
     }
     if walker.assumed_tail.get() {
         losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
@@ -2587,12 +2587,10 @@ impl ScopeMeta {
             .iter()
             .find(|scope| &scope.definition == scope_def)?;
 
-        let containers_by_id: FastMap<&ContainerId, &Container> = ir
-            .design
-            .containers
-            .iter()
-            .map(|container| (container.id(), container))
-            .collect();
+        let mut containers_by_id: FastMap<&ContainerId, &Container> = FastMap::default();
+        for container in &ir.design.containers {
+            containers_by_id.entry(container.id()).or_insert(container);
+        }
         let mut owned_features = FastSet::default();
         let mut entering = FastMap::default();
         let mut rollbacks = FastMap::default();

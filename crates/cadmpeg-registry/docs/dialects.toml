@@ -3545,4 +3545,29 @@ id = "mjcf:unknown"
 unknown_kind = "detect-unreachable"
 title = "Input without a <mujoco> root"
 discriminants = { root = "unmatched" }
-witness = "code:crates/cadmpeg-codec-mjcf/src/decode.rs"
+witness = "code:crates/cadmpeg-mechanism/src/model_file.rs"
+
+
+# --------------------------------------------------------------------------
+# URDF `.urdf`
+# --------------------------------------------------------------------------
+# The XML model format of ROS. A model states no version, so that one
+# dialect holds every file.
+[format.urdf]
+complete = false
+aliases = []
+
+[[dialect]]
+id = "urdf:xml"
+title = "URDF `.urdf`"
+discriminants = { root = "<robot>" }
+witness = "spec:docs/formats/urdf.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection finds no input without a `<robot>` root,
+# and a forced decode of one is refused with `WrongFormat`.
+id = "urdf:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input without a <robot> root"
+discriminants = { root = "unmatched" }
+witness = "code:crates/cadmpeg-mechanism/src/model_file.rs"

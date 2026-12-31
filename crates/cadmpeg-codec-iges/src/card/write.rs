@@ -128,9 +128,8 @@ impl CardWriter {
     pub(crate) fn parameter(&mut self, data: &[u8], owner: u32) -> Result<(), CodecError> {
         let mut columns = [b' '; CARD_DATA_WIDTH];
         let (text, pointer) = columns.split_at_mut(PARAMETER_DATA_WIDTH);
-        text.get_mut(..data.len())
-            .ok_or_else(|| (self.fault)("Parameter Data payload exceeds 64 columns"))?
-            .copy_from_slice(data);
+        cadmpeg_core::bytes::overwrite(text, 0, data)
+            .map_err(|_| (self.fault)("Parameter Data payload exceeds 64 columns"))?;
         if !write_right_aligned_u32(pointer, owner) {
             return Err((self.fault)("Directory pointer exceeds eight columns"));
         }
@@ -176,10 +175,8 @@ fn push_card(
     fault: fn(&'static str) -> CodecError,
 ) -> Result<(), CodecError> {
     let mut card = [b' '; CARD_LINE_WIDTH];
-    card[..CARD_DATA_WIDTH]
-        .get_mut(..data.len())
-        .ok_or_else(|| fault("card payload exceeds 72 columns"))?
-        .copy_from_slice(data);
+    cadmpeg_core::bytes::overwrite(&mut card[..CARD_DATA_WIDTH], 0, data)
+        .map_err(|_| fault("card payload exceeds 72 columns"))?;
     card[CARD_DATA_WIDTH] = section;
     card[CARD_WIDTH] = b'\n';
     *count = count
@@ -345,12 +342,12 @@ impl<E: FnMut(&[u8]) -> Result<(), CodecError>> OpenCard<E> {
                 .checked_sub(self.filled)
                 .ok_or_else(|| malformed("IGES card remaining width underflows"))?;
             let (taken, left) = rest.split_at(rest.len().min(room));
-            let end = self
+            cadmpeg_core::bytes::overwrite(&mut self.columns, self.filled, taken)
+                .map_err(|_| malformed("IGES card column offset overflows"))?;
+            self.filled = self
                 .filled
                 .checked_add(taken.len())
                 .ok_or_else(|| malformed("IGES card column offset overflows"))?;
-            self.columns[self.filled..end].copy_from_slice(taken);
-            self.filled = end;
             rest = left;
         }
         Ok(())

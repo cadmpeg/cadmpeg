@@ -111,6 +111,8 @@ use cadmpeg_codec_step::StepCodec;
 use cadmpeg_codec_topsolid::TopSolidCodec;
 #[cfg(feature = "u3d")]
 use cadmpeg_codec_u3d::U3dCodec;
+#[cfg(feature = "urdf")]
+use cadmpeg_codec_urdf::UrdfCodec;
 
 #[cfg(feature = "svg")]
 use cadmpeg_codec_svg::SvgCodec;
@@ -226,6 +228,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(VdaCodec),
         #[cfg(feature = "mjcf")]
         Box::new(MjcfCodec),
+        #[cfg(feature = "urdf")]
+        Box::new(UrdfCodec),
         #[cfg(feature = "nwd")]
         Box::new(NwdCodec),
         #[cfg(feature = "ckd")]

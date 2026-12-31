@@ -109,6 +109,11 @@ pub(super) fn restate(
             .iter()
             .filter_map(|entity| Some((entity.id(), class(&entity.geometry)?)))
             .collect(),
+        bounded: stored
+            .entities
+            .iter()
+            .filter_map(|entity| Some((entity.id(), geometry_bounded(&entity.geometry)?)))
+            .collect(),
         records: unique_index(
             stored
                 .entities
@@ -309,6 +314,15 @@ const fn class(geometry: &Geometry) -> Option<EntityClass> {
     }
 }
 
+const fn geometry_bounded(geometry: &Geometry) -> Option<bool> {
+    match geometry {
+        Geometry::Point { .. } | Geometry::Circle { .. } => Some(false),
+        Geometry::Line { .. } | Geometry::Arc { .. } | Geometry::Nurbs { .. } => Some(true),
+        Geometry::Ellipse { range, .. } => Some(range.is_some()),
+        Geometry::NurbsSurface { .. } | Geometry::Native { .. } => None,
+    }
+}
+
 fn line_ends<'a>(
     stored: &Stored<'a>,
     scope: &Scope<'_>,
@@ -351,6 +365,7 @@ fn line_ends<'a>(
 
 struct Places<'a> {
     classes: HashMap<&'a SpatialSketchEntityId, EntityClass>,
+    bounded: HashMap<&'a SpatialSketchEntityId, bool>,
     line_ends: HashMap<(&'a SpatialSketchEntityId, CurvePoint), &'a SpatialSketchEntityId>,
     records: HashMap<&'a str, Option<&'a SpatialSketchEntityId>>,
 }
@@ -388,6 +403,10 @@ impl SketchPlaces<Spatial> for Places<'_> {
 
     fn class(&self, entity: &SpatialSketchEntityId) -> Option<EntityClass> {
         self.classes.get(entity).copied()
+    }
+
+    fn bounded(&self, entity: &SpatialSketchEntityId) -> Option<bool> {
+        self.bounded.get(entity).copied()
     }
 }
 

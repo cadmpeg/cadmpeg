@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure;
-use cadmpeg_ir::design::stated_relation::CurvePoint;
+use cadmpeg_ir::design::stated_relation::{CurvePoint, EntityClass};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::Tolerances;
@@ -210,6 +210,18 @@ enum Shape {
     Ellipse(bool),
     /// A projected element whose curve has no reading.
     Unread,
+}
+
+impl Shape {
+    const fn entity_class(self) -> Option<EntityClass> {
+        match self {
+            Self::Point => Some(EntityClass::Point),
+            Self::Line(_) => Some(EntityClass::Line),
+            Self::Circle => Some(EntityClass::Circle),
+            Self::Ellipse(_) => Some(EntityClass::Ellipse),
+            Self::Unread => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -458,7 +470,15 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         if let (ConstraintKind::Standard(COINCIDENT), [first, second]) =
             (stored.kind, operands.as_slice())
         {
-            if first.shape() == Shape::Circle && second.shape() == Shape::Circle {
+            if first
+                .shape()
+                .entity_class()
+                .is_some_and(EntityClass::suits_circle)
+                && second
+                    .shape()
+                    .entity_class()
+                    .is_some_and(EntityClass::suits_circle)
+            {
                 let (a, b) = (first.operand(), second.operand());
                 let equal_id = format!("{}/equal", entity.id);
                 let first_rec = constraint_record(
@@ -860,12 +880,19 @@ fn relation(
     Some(match (kind, shapes.as_slice()) {
         (COINCIDENT, [Point, _] | [_, Point]) => SketchRelation::Coincident { a, b },
         (COINCIDENT, [Line(_), Line(_)]) => SketchRelation::Collinear { a, b },
-        (CONCENTRIC, [Circle | Ellipse(_), Circle | Ellipse(_)]) => {
+        (CONCENTRIC, [left, right])
+            if left
+                .entity_class()
+                .is_some_and(EntityClass::suits_concentric)
+                && right
+                    .entity_class()
+                    .is_some_and(EntityClass::suits_concentric) =>
+        {
             SketchRelation::Concentric { a, b }
         }
         (TANGENT, [left, right])
-            if !matches!(left, Point | Shape::Unread)
-                && !matches!(right, Point | Shape::Unread) =>
+            if left.entity_class().is_some_and(EntityClass::suits_curve)
+                && right.entity_class().is_some_and(EntityClass::suits_curve) =>
         {
             SketchRelation::Tangent {
                 a,
@@ -875,6 +902,8 @@ fn relation(
         }
         (PARALLEL, [Line(_), Line(_)]) => SketchRelation::Parallel { a, b },
         (PERPENDICULAR, [Line(_), Line(_)]) => SketchRelation::Perpendicular { a, b },
+        // CATIA emits HORIZONTAL/VERTICAL on a pair of lines (beside X/Y axis)
+        // and MIDPOINT on a point and a line (narrower than `suits_midpoint`).
         (HORIZONTAL, [Line(_), Line(_)]) => SketchRelation::Horizontal {
             a: beside(operands, PrincipalEntity::XAxis)?,
             b: None,

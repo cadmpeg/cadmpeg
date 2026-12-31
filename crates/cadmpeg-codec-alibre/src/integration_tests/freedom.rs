@@ -38,23 +38,17 @@ struct Element {
     direction: [f64; 3],
 }
 
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 fn apart(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
 }
 
 fn across(z: [f64; 3]) -> [[f64; 3]; 2] {
-    let reference = if z[0].abs() < 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        [0.0, 1.0, 0.0]
-    };
-    let x = cross(z, reference);
-    let length = dot(x, x).sqrt();
-    let x = x.map(|value| value / length);
+    let unit = cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(z))
+        .expect("nonzero axis");
+    let x = *cadmpeg_ir::scalar::reference::ReferenceRule::ONSHAPE_EVALUATION
+        .direction(unit)
+        .as_raw();
+    let x = [x.x, x.y, x.z];
     [x, cross(z, x)]
 }
 

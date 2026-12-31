@@ -35,7 +35,7 @@ use cadmpeg_ir::design::selection::NativeOwner;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::report::loss::{withdraw_all, LossNote};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Length};
 
@@ -786,7 +786,8 @@ fn extent(
             } else if measure.is_none() {
                 losses.push(
                     F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated
-                        .note(unstated_measure_message(source.feature)),
+                        .note(unstated_measure_message(source.feature))
+                        .about(source.feature),
                 );
             }
             let span = Span::symmetric_partial(amount, measure);
@@ -1447,7 +1448,7 @@ pub(super) fn resolve_symmetric_measures(
     marks: &mut Vec<super::exactness::Mark>,
     losses: &mut Vec<LossNote>,
 ) {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
 
     use cadmpeg_ir::design::container::Container;
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -1537,11 +1538,11 @@ pub(super) fn resolve_symmetric_measures(
     }
 
     let unstated_code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
-    let cleared: HashSet<String, FastBuildHasher> = updates
+    let cleared = updates
         .iter()
-        .map(|(_, fid, _)| unstated_measure_message(fid))
+        .map(|(_, feature, _)| feature.as_str().to_owned())
         .collect();
-    losses.retain(|loss| !(loss.code == unstated_code && cleared.contains(&loss.message)));
+    withdraw_all(losses, &unstated_code, &cleared);
 
     for (feature_idx, fid, measured) in updates {
         if let Some(feature) = ir.design.features.get_mut(feature_idx) {

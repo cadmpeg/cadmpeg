@@ -79,6 +79,32 @@ struct PlannedBody<'a> {
     edges: usize,
 }
 
+pub(super) fn push_face_tag(
+    native: &mut F3dNative,
+    id: String,
+    face: &FaceId,
+    token: u64,
+    design_reference: i64,
+) -> Result<(), CodecError> {
+    let text = token.to_string();
+    let selector =
+        i64::try_from(text.len()).map_err(|_| CodecError::NotImplemented("face token".into()))?;
+    native
+        .persistent_subentity_tags
+        .push(PersistentSubentityTag {
+            id,
+            target: AttributeTarget::Face(face.clone()),
+            selector,
+            token: cadmpeg_core::text::NonBlankString::new(text)
+                .ok_or_else(|| CodecError::Malformed("face token".into()))?,
+            token_integer: 0,
+            discriminator: 0,
+            design_references: vec![design_reference],
+            ordinal: 0,
+        });
+    Ok(())
+}
+
 pub(super) fn persistent_id(preceding: usize) -> Result<u64, CodecError> {
     u64::try_from(preceding)
         .ok()
@@ -218,22 +244,13 @@ impl BaseFeaturePlan<'_> {
                 ordinal: 0,
             });
             for (token, face) in (first..).zip(&body.faces) {
-                let text = token.to_string();
-                let selector = i64::try_from(text.len())
-                    .map_err(|_| CodecError::NotImplemented("face token".into()))?;
-                native
-                    .persistent_subentity_tags
-                    .push(PersistentSubentityTag {
-                        id: format!("f3d:generated:base-feature-face#{token}"),
-                        target: AttributeTarget::Face((*face).clone()),
-                        selector,
-                        token: cadmpeg_core::text::NonBlankString::new(text)
-                            .ok_or_else(|| CodecError::Malformed("face token".into()))?,
-                        token_integer: 0,
-                        discriminator: 0,
-                        design_references: vec![negated_reference],
-                        ordinal: 0,
-                    });
+                push_face_tag(
+                    native,
+                    format!("f3d:generated:base-feature-face#{token}"),
+                    face,
+                    token,
+                    negated_reference,
+                )?;
             }
             // The next body's first token follows the faces and edges of
             // this body and one more (DR-887, the one multi-body import).
@@ -471,9 +488,9 @@ impl Indices {
             dependencies: 201,
             persistent_ids: 203,
             origin: roster::ORIGIN,
-            origin_point: 25,
-            origin_axes: 26,
-            origin_planes: 29,
+            origin_point: roster::sketches::ORIGIN_POINT,
+            origin_axes: roster::sketches::ORIGIN_AXES,
+            origin_planes: roster::sketches::ORIGIN_PLANES,
             collection: roster::PARAMETER_COLLECTION,
             collection_companion: 18,
             aggregate: roster::AGGREGATE,
@@ -508,47 +525,98 @@ impl Indices {
 }
 
 impl Classes {
-    fn of(ctx: &Context<'_>) -> Result<Self, CodecError> {
-        let class = |row: TypeRow| ctx.class(row.guid);
+    fn build(
+        has_item: bool,
+        has_body_reference: bool,
+        mut resolve: impl FnMut(TypeRow, &[u32]) -> Result<DesignClassTag, CodecError>,
+        indices: Option<(&Indices, &[BodyRecords])>,
+    ) -> Result<Self, CodecError> {
+        let item = indices.and_then(|(indices, _)| indices.item.as_ref());
+        let item_ids =
+            |select: fn(&ItemIndices) -> u32| item.map(select).into_iter().collect::<Vec<_>>();
+        let mut timestamps = item_ids(|item| item.result_companion);
+        timestamps.extend(item_ids(|item| item.scope_timestamps));
+        if let Some((indices, _)) = indices {
+            timestamps.push(indices.component_timestamps);
+        }
+        let (body_references, tracking, origin_axes, origin_planes) = match indices {
+            Some((indices, bodies)) => (
+                bodies
+                    .iter()
+                    .flat_map(|body| [body.design_reference, body.parameter_reference])
+                    .collect::<Vec<_>>(),
+                bodies.iter().map(|body| body.tracking).collect::<Vec<_>>(),
+                run_of_three(indices.origin_axes)?.to_vec(),
+                run_of_three(indices.origin_planes)?.to_vec(),
+            ),
+            None => (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
+        };
+        let one = |select: fn(&Indices) -> u32| {
+            indices
+                .map(|(indices, _)| select(indices))
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
         Ok(Self {
-            timeline: class(types::TIMELINE)?,
-            context: class(types::TIMELINE_CONTEXT)?,
-            item: if ctx.roster.base_feature {
+            timeline: resolve(types::TIMELINE, &one(|i| i.timeline))?,
+            context: resolve(types::TIMELINE_CONTEXT, &one(|i| i.context))?,
+            item: if has_item {
                 Some(ItemClasses {
-                    scope: class(types::BASE_FEATURE)?,
-                    result_owner: class(types::RESULT_OWNER)?,
-                    tracking: class(types::BODY_TRACKING)?,
-                    tracked_results: class(types::TRACKED_RESULTS)?,
-                    item_companion: class(types::ITEM_TAIL_COMPANION)?,
+                    scope: resolve(types::BASE_FEATURE, &item_ids(|item| item.scope))?,
+                    result_owner: resolve(
+                        types::RESULT_OWNER,
+                        &item_ids(|item| item.result_owner),
+                    )?,
+                    tracking: resolve(types::BODY_TRACKING, &tracking)?,
+                    tracked_results: resolve(
+                        types::TRACKED_RESULTS,
+                        &item_ids(|item| item.tracked_results),
+                    )?,
+                    item_companion: resolve(
+                        types::ITEM_TAIL_COMPANION,
+                        &item_ids(|item| item.item_companion),
+                    )?,
                 })
             } else {
                 None
             },
-            timestamps: class(types::RECORD_TIMESTAMPS)?,
-            owner_collection: class(types::OWNER_COLLECTION)?,
-            component: class(types::COMPONENT_RECORD)?,
-            component_link: class(types::CONTEXT_COMPONENT_LINK)?,
-            context_12d00ac0: class(types::CONTEXT_12D00AC0)?,
-            context_016d8c93: class(types::CONTEXT_016D8C93)?,
-            context_members: class(types::CONTEXT_MEMBERS)?,
-            dependencies: class(types::DEPENDENCIES)?,
-            persistent_ids: class(types::PERSISTENT_IDS)?,
-            origin: class(types::ORIGIN)?,
-            origin_point: class(types::ORIGIN_POINT)?,
-            origin_axis: class(types::ORIGIN_AXIS)?,
-            origin_plane: class(types::ORIGIN_PLANE)?,
-            collection: class(types::PARAMETER_COLLECTION)?,
-            collection_companion: class(types::COLLECTION_COMPANION)?,
-            aggregate: class(types::COMPONENT_AGGREGATE)?,
-            body_reference: if ctx.roster.bodies.is_empty() {
-                None
+            timestamps: resolve(types::RECORD_TIMESTAMPS, &timestamps)?,
+            owner_collection: resolve(types::OWNER_COLLECTION, &one(|i| i.owner_collection))?,
+            component: resolve(types::COMPONENT_RECORD, &one(|i| i.component))?,
+            component_link: resolve(types::CONTEXT_COMPONENT_LINK, &one(|i| i.component_link))?,
+            context_12d00ac0: resolve(types::CONTEXT_12D00AC0, &one(|i| i.context_12d00ac0))?,
+            context_016d8c93: resolve(types::CONTEXT_016D8C93, &one(|i| i.context_016d8c93))?,
+            context_members: resolve(types::CONTEXT_MEMBERS, &one(|i| i.context_members))?,
+            dependencies: resolve(types::DEPENDENCIES, &one(|i| i.dependencies))?,
+            persistent_ids: resolve(types::PERSISTENT_IDS, &one(|i| i.persistent_ids))?,
+            origin: resolve(types::ORIGIN, &one(|i| i.origin))?,
+            origin_point: resolve(types::ORIGIN_POINT, &one(|i| i.origin_point))?,
+            origin_axis: resolve(types::ORIGIN_AXIS, &origin_axes)?,
+            origin_plane: resolve(types::ORIGIN_PLANE, &origin_planes)?,
+            collection: resolve(types::PARAMETER_COLLECTION, &one(|i| i.collection))?,
+            collection_companion: resolve(
+                types::COLLECTION_COMPANION,
+                &one(|i| i.collection_companion),
+            )?,
+            aggregate: resolve(types::COMPONENT_AGGREGATE, &one(|i| i.aggregate))?,
+            body_reference: if has_body_reference {
+                Some(resolve(types::BODY_REFERENCE, &body_references)?)
             } else {
-                Some(class(types::BODY_REFERENCE)?)
+                None
             },
-            object: class(types::DATA_MODEL_OBJECT)?,
-            tracking_entry: class(types::TRACKING_ENTRY)?,
-            collection_base: class(types::COLLECTION)?,
+            object: resolve(types::DATA_MODEL_OBJECT, &[])?,
+            tracking_entry: resolve(types::TRACKING_ENTRY, &[])?,
+            collection_base: resolve(types::COLLECTION, &[])?,
         })
+    }
+
+    fn of(ctx: &Context<'_>) -> Result<Self, CodecError> {
+        Self::build(
+            ctx.roster.base_feature,
+            !ctx.roster.bodies.is_empty(),
+            |row, _| ctx.class(row.guid),
+            None,
+        )
     }
 
     fn register(
@@ -556,64 +624,16 @@ impl Classes {
         indices: &Indices,
         bodies: &[BodyRecords],
     ) -> Result<Self, CodecError> {
-        let item = indices.item.as_ref();
-        let item_ids =
-            |select: fn(&ItemIndices) -> u32| item.map(select).into_iter().collect::<Vec<_>>();
-        let mut register = |row: TypeRow, ids: &[u32]| registry.register(row, ids);
-        let mut timestamps = item_ids(|item| item.result_companion);
-        timestamps.extend(item_ids(|item| item.scope_timestamps));
-        timestamps.push(indices.component_timestamps);
-        let body_references = bodies
-            .iter()
-            .flat_map(|body| [body.design_reference, body.parameter_reference])
-            .collect::<Vec<_>>();
-        let tracking = bodies.iter().map(|body| body.tracking).collect::<Vec<_>>();
-        let origin_axes = run_of_three(indices.origin_axes)?;
-        let origin_planes = run_of_three(indices.origin_planes)?;
         for ancestor in types::ANCESTORS {
-            register(ancestor, &[])?;
+            registry.register(ancestor, &[])?;
         }
-        let classes = Self {
-            object: register(types::DATA_MODEL_OBJECT, &[])?,
-            tracking_entry: register(types::TRACKING_ENTRY, &[])?,
-            collection_base: register(types::COLLECTION, &[])?,
-            timeline: register(types::TIMELINE, &[indices.timeline])?,
-            context: register(types::TIMELINE_CONTEXT, &[indices.context])?,
-            item: Some(ItemClasses {
-                scope: register(types::BASE_FEATURE, &item_ids(|item| item.scope))?,
-                result_owner: register(types::RESULT_OWNER, &item_ids(|item| item.result_owner))?,
-                tracking: register(types::BODY_TRACKING, &tracking)?,
-                tracked_results: register(
-                    types::TRACKED_RESULTS,
-                    &item_ids(|item| item.tracked_results),
-                )?,
-                item_companion: register(
-                    types::ITEM_TAIL_COMPANION,
-                    &item_ids(|item| item.item_companion),
-                )?,
-            }),
-            timestamps: register(types::RECORD_TIMESTAMPS, &timestamps)?,
-            owner_collection: register(types::OWNER_COLLECTION, &[indices.owner_collection])?,
-            component: register(types::COMPONENT_RECORD, &[indices.component])?,
-            component_link: register(types::CONTEXT_COMPONENT_LINK, &[indices.component_link])?,
-            context_12d00ac0: register(types::CONTEXT_12D00AC0, &[indices.context_12d00ac0])?,
-            context_016d8c93: register(types::CONTEXT_016D8C93, &[indices.context_016d8c93])?,
-            context_members: register(types::CONTEXT_MEMBERS, &[indices.context_members])?,
-            dependencies: register(types::DEPENDENCIES, &[indices.dependencies])?,
-            persistent_ids: register(types::PERSISTENT_IDS, &[indices.persistent_ids])?,
-            origin: register(types::ORIGIN, &[indices.origin])?,
-            origin_point: register(types::ORIGIN_POINT, &[indices.origin_point])?,
-            origin_axis: register(types::ORIGIN_AXIS, &origin_axes)?,
-            origin_plane: register(types::ORIGIN_PLANE, &origin_planes)?,
-            collection: register(types::PARAMETER_COLLECTION, &[indices.collection])?,
-            collection_companion: register(
-                types::COLLECTION_COMPANION,
-                &[indices.collection_companion],
-            )?,
-            aggregate: register(types::COMPONENT_AGGREGATE, &[indices.aggregate])?,
-            body_reference: Some(register(types::BODY_REFERENCE, &body_references)?),
-        };
-        register(types::AGGREGATE, &[])?;
+        let classes = Self::build(
+            true,
+            true,
+            |row, ids| registry.register(row, ids),
+            Some((indices, bodies)),
+        )?;
+        registry.register(types::AGGREGATE, &[])?;
         Ok(classes)
     }
 }
@@ -650,6 +670,12 @@ enum TimelineItem<'a> {
     Sketch(&'a SketchRecords),
     Plane(&'a PlaneRecords),
     Geometry(&'a GeometryItem<'a>),
+}
+
+#[derive(Clone, Copy)]
+enum MemberList {
+    Owners,
+    Context,
 }
 
 impl Writer<'_> {
@@ -699,48 +725,30 @@ impl Writer<'_> {
         Ok(())
     }
 
-    /// The members of the owner collection: the component record, each
-    /// `Sketch` item's scope, placement path and placement, each `WorkPlane`
-    /// item's records in the order of f3d.md §3.1, then the `Base Feature`
-    /// scope and its result owner.
-    fn owner_members(&self) -> Vec<u32> {
+    /// The members of the owner collection (`Owners`) or `B65B5682` (`Context`).
+    fn members(&self, list: MemberList) -> Vec<u32> {
         let mut members = vec![self.indices.component];
         for item in self.items() {
-            match item {
-                TimelineItem::Sketch(sketch) => {
+            match (list, item) {
+                (MemberList::Owners, TimelineItem::Sketch(sketch)) => {
                     members.extend([sketch.scope, sketch.path, sketch.placement]);
                     members.extend(sketch.owners());
                 }
-                TimelineItem::Plane(plane) => {
-                    members.extend([
-                        plane.along[1],
-                        plane.path,
-                        plane.placement,
-                        plane.scope,
-                        plane.extra[1],
-                    ]);
-                }
-                TimelineItem::Geometry(item) => members.extend(item.records.owners()),
-            }
-        }
-        if let Some(item) = &self.indices.item {
-            members.extend([item.scope, item.result_owner]);
-        }
-        members
-    }
-
-    /// The members of the `B65B5682` record: the owner collection's, with
-    /// each `Sketch` item's placement path and placement before its scope.
-    fn context_members(&self) -> Vec<u32> {
-        let mut members = vec![self.indices.component];
-        for item in self.items() {
-            match item {
-                TimelineItem::Sketch(sketch) => {
+                (MemberList::Context, TimelineItem::Sketch(sketch)) => {
                     members.extend([sketch.path, sketch.placement]);
                     members.extend(sketch.owners());
                     members.push(sketch.scope);
                 }
-                TimelineItem::Plane(plane) => {
+                (MemberList::Owners, TimelineItem::Plane(plane)) => {
+                    members.extend([
+                        plane.along[1],
+                        plane.path,
+                        plane.placement,
+                        plane.scope,
+                        plane.extra[1],
+                    ]);
+                }
+                (MemberList::Context, TimelineItem::Plane(plane)) => {
                     members.extend([
                         plane.along[1],
                         plane.path,
@@ -749,7 +757,10 @@ impl Writer<'_> {
                         plane.scope,
                     ]);
                 }
-                TimelineItem::Geometry(item) => {
+                (MemberList::Owners, TimelineItem::Geometry(item)) => {
+                    members.extend(item.records.owners());
+                }
+                (MemberList::Context, TimelineItem::Geometry(item)) => {
                     members.extend(item.records.context_members());
                 }
             }
@@ -952,7 +963,7 @@ impl Writer<'_> {
 
     fn components(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (indices, classes) = (self.indices, self.classes);
-        let members = self.owner_members();
+        let members = self.members(MemberList::Owners);
         out.record(&classes.owner_collection, indices.owner_collection)
             .zeros(10)
             .header(&classes.collection_base, indices.owner_collection)
@@ -1000,7 +1011,7 @@ impl Writer<'_> {
         out.record(&classes.context_016d8c93, indices.context_016d8c93)
             .zeros(14)
             .reference(indices.context);
-        let context_members = self.context_members();
+        let context_members = self.members(MemberList::Context);
         out.record(&classes.context_members, indices.context_members)
             .zeros(10)
             .reference(indices.context)
@@ -1077,8 +1088,6 @@ impl Writer<'_> {
     fn dependencies(&self) -> (Vec<Dependency>, Vec<Dependency>) {
         let component = self.indices.component;
         let mut inputs = Vec::new();
-        let mut dependents = Vec::new();
-        let mut scopes = Vec::new();
         for item in self.items() {
             match item {
                 TimelineItem::Sketch(sketch) => {
@@ -1086,18 +1095,9 @@ impl Writer<'_> {
                     edges.extend(sketch.owners().map(|owner| (owner, EDGE)));
                     inputs.push((sketch.scope, edges));
                     inputs.push((sketch.placement, vec![(sketch.path, EDGE)]));
-                    dependents.push((sketch.path, vec![(sketch.placement, EDGE)]));
-                    dependents.push((sketch.placement, vec![(sketch.scope, EDGE)]));
-                    dependents.extend(
-                        sketch
-                            .owners()
-                            .map(|owner| (owner, vec![(sketch.scope, EDGE)])),
-                    );
                     if let Some(plane) = sketch.plane_scope {
                         inputs.push((sketch.path, vec![(plane, SKETCH_EDGE)]));
-                        dependents.push((plane, vec![(sketch.path, SKETCH_EDGE)]));
                     }
-                    scopes.push(sketch.scope);
                 }
                 TimelineItem::Plane(plane) => {
                     let [along, extra] = [plane.along[1], plane.extra[1]];
@@ -1109,36 +1109,21 @@ impl Writer<'_> {
                         plane.placement,
                         vec![(along, EDGE), (plane.path, EDGE), (extra, EDGE)],
                     ));
-                    dependents.push((along, vec![(plane.placement, EDGE)]));
-                    dependents.push((plane.path, vec![(plane.placement, EDGE)]));
-                    dependents.push((extra, vec![(plane.placement, EDGE)]));
-                    dependents.push((plane.placement, vec![(plane.scope, EDGE)]));
-                    scopes.push(plane.scope);
                 }
                 TimelineItem::Geometry(item) => {
-                    let (item_inputs, item_dependents) =
-                        item.records.dependencies(component, item.profile);
-                    inputs.extend(item_inputs);
-                    dependents.extend(item_dependents);
-                    scopes.push(item.records.scope());
+                    inputs.extend(item.records.dependencies(component, item.profile));
                 }
             }
         }
         if let Some(item) = &self.indices.item {
             inputs.push((item.scope, vec![(component, COMPONENT_EDGE)]));
             inputs.push((item.result_owner, vec![(item.scope, EDGE)]));
-            dependents.push((item.scope, vec![(item.result_owner, EDGE)]));
-            scopes.push(item.scope);
         }
-        if !scopes.is_empty() {
-            scopes.sort_unstable();
-            dependents.push((
-                component,
-                scopes
-                    .into_iter()
-                    .map(|scope| (scope, COMPONENT_EDGE))
-                    .collect(),
-            ));
+        let mut dependents = Vec::<Dependency>::new();
+        for (source, edges) in &inputs {
+            for &(target, kind) in edges {
+                dependents.push((target, vec![(*source, kind)]));
+            }
         }
         if self.geometry.is_empty() {
             inputs.sort_by_key(|&(record, _)| record);
@@ -1150,6 +1135,9 @@ impl Writer<'_> {
                 Some((last, earlier)) if *last == record => earlier.extend(edges),
                 _ => merged.push((record, edges)),
             }
+        }
+        if let Some((_, edges)) = merged.iter_mut().find(|(record, _)| *record == component) {
+            edges.sort_by_key(|&(source, _)| source);
         }
         (inputs, merged)
     }
