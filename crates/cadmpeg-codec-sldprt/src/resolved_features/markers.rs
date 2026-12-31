@@ -1644,23 +1644,26 @@ pub(crate) fn marker_local_id_offset(payload: &[u8], offset: usize) -> Option<us
         || marker_local_links(payload, offset).is_some()
     {
         88
+    } else if additional_linked_profile_point_coordinates(payload, offset).is_some() {
+        146
     } else if marker_coordinates(payload, offset).is_some()
         || marker_locus(payload, offset) == Some(Locus::Geometry)
     {
-        if legacy_extended_linked_profile_point_coordinates(payload, offset).is_some()
-            || additional_linked_profile_point_coordinates(payload, offset).is_some()
-            || (inline_arc_coordinates(payload, offset).is_some()
-                && slice_at(payload, offset, 136, 142) == Some(&[0; 6]))
-        {
-            return None;
-        }
         let search_start = offset.checked_add(SKETCH_MARKER.len())?;
         let search_end = payload
             .len()
             .checked_sub(const { SKETCH_MARKER.len() - 1 })?;
         let next = sketch_marker_offsets(payload, search_start..search_end).next()?;
         match next.checked_sub(offset)? {
-            142 | 146 => 138,
+            142 => 138,
+            146 => {
+                // Zero padding at +138 is not an identifier on 146-byte
+                // legacy extended profile points or inline arcs.
+                if u32_at(payload, offset, 138) == Some(0) {
+                    return None;
+                }
+                138
+            }
             152 | 156 => 148,
             154 => 150,
             158 => 144,
