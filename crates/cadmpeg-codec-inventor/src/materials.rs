@@ -16,12 +16,19 @@ use cadmpeg_protein::physics::{
 
 use crate::protein::ProteinInstanceRecords;
 
+pub(crate) struct ProjectedCatalog {
+    pub(crate) catalog: AppearanceCatalog,
+    pub(crate) physical: Vec<PhysicalMaterial>,
+    pub(crate) conflicts: Vec<String>,
+    pub(crate) density_issues: Vec<String>,
+}
+
 pub(crate) fn project_catalog(
     ctx: &DecodeContext<'_>,
     instances: &[ProteinInstanceRecords],
     definitions: &DefinitionCatalog,
     admitted_entities: &mut u64,
-) -> Result<(AppearanceCatalog, Vec<PhysicalMaterial>, Vec<String>), CodecError> {
+) -> Result<ProjectedCatalog, CodecError> {
     let records = instances
         .iter()
         .enumerate()
@@ -35,8 +42,11 @@ pub(crate) fn project_catalog(
     definitions.apply_to_appearances(&mut catalog.appearances);
     let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
     let mut conflicts = Vec::new();
+    let mut density_issues = Vec::new();
     for instance in instances {
-        for material in physical_materials(&instance.records, definitions) {
+        let extracted = physical_materials(&instance.records, definitions);
+        density_issues.extend(extracted.density_issues);
+        for material in extracted.materials {
             let guid = material.guid.clone();
             if insert_physical_material_def(&mut phys_defs, material).is_err() {
                 conflicts.push(guid);
@@ -53,7 +63,12 @@ pub(crate) fn project_catalog(
             ..PhysicalMaterial::new(id)
         });
     }
-    Ok((catalog, physical, conflicts))
+    Ok(ProjectedCatalog {
+        catalog,
+        physical,
+        conflicts,
+        density_issues,
+    })
 }
 
 fn admit_entity(
@@ -102,7 +117,7 @@ mod tests {
             &super::DefinitionCatalog::default(),
             &mut admitted_entities,
         )
-        .map(|(catalog, _, _)| catalog)
+        .map(|projected| projected.catalog)
     }
 
     fn one_float_appearance() -> [ProteinInstanceRecords; 1] {
@@ -304,5 +319,66 @@ mod tests {
         let catalog = project_fixture(&instances).expect("catalog projects the valid appearance");
         assert_eq!(catalog.untyped_distances, 1);
         assert!(catalog.appearances[0].textures.is_empty());
+    }
+
+    #[test]
+    fn unrecognized_density_unit_is_returned_in_density_issues() {
+        let aspect = DecodedRecord {
+            ordinal: 0,
+            logical_offset: 0,
+            schema: "StructuralMetalSchema".into(),
+            guid: "aspect-1".into(),
+            base: "SteelAspect".into(),
+            asset_lib_id: String::new(),
+            properties: BTreeMap::from([(
+                "structural_Density".into(),
+                DecodedProperty {
+                    value_offset: 0,
+                    content: cadmpeg_protein::property::PropertyContent::Value {
+                        value: PropertyValue::UnitFloat {
+                            unit: 0x11002,
+                            value: cadmpeg_ir::scalar::FiniteReal::new(7850.0).expect("finite"),
+                        },
+                        connections: Vec::new(),
+                    },
+                },
+            )]),
+        };
+        let phys = DecodedRecord {
+            ordinal: 1,
+            logical_offset: 0,
+            schema: "PhysMatSchema".into(),
+            guid: "phys-1".into(),
+            base: "Steel".into(),
+            asset_lib_id: String::new(),
+            properties: BTreeMap::from([(
+                "physmat_aspects".into(),
+                DecodedProperty {
+                    value_offset: 0,
+                    content: cadmpeg_protein::property::PropertyContent::Reference(vec![
+                        "aspect-1".into(),
+                    ]),
+                },
+            )]),
+        };
+        let instances = [ProteinInstanceRecords {
+            entry_name: "AssetData/InstanceProperties.bin".into(),
+            records: vec![aspect, phys],
+            rejected: Vec::new(),
+        }];
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("decode context");
+        let projected = project_catalog(
+            &ctx,
+            &instances,
+            &super::DefinitionCatalog::default(),
+            &mut 0,
+        )
+        .expect("projected catalog");
+        assert_eq!(projected.physical.len(), 1);
+        assert!(projected.physical[0].density.is_none());
+        assert_eq!(projected.density_issues.len(), 1);
+        assert!(projected.density_issues[0].contains("0x11002"));
     }
 }

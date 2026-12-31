@@ -11,6 +11,7 @@
 //! - [`compound`] reads Microsoft Compound File Binary (CFB v3/v4) containers.
 //! - [`compression`] inflates zlib, raw-DEFLATE, GZIP, and related streams,
 //!   and explodes PKWARE DCL implode members, under decode caps.
+//! - [`msgpack`] decodes bounded `MessagePack` values.
 //! - [`property_set`] reads OLE property-set streams.
 //! - [`scan`] provides bounded container scanning helpers.
 
@@ -18,6 +19,7 @@ mod archive;
 pub mod compound;
 pub mod compression;
 mod layout;
+pub mod msgpack;
 pub mod property_set;
 pub mod scan;
 

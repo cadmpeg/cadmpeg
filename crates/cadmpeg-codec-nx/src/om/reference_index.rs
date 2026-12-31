@@ -248,7 +248,7 @@ impl TryFrom<ReferenceIndexWire> for PayloadIndexToken {
     }
 }
 
-pub(super) fn checked_token_frame_end<'a>(
+pub(crate) fn checked_token_frame_end<'a>(
     offset: u64,
     fixed_bytes: u64,
     tokens: impl IntoIterator<Item = Option<&'a PayloadIndexToken>>,
@@ -273,23 +273,17 @@ pub(super) fn token_offsets<T>(
     start: u64,
     width: fn(&T) -> usize,
 ) -> impl Iterator<Item = u64> + Clone + '_ {
-    let mut at = start;
-    items.iter().map(move |item| {
-        let offset = at;
-        // wrapping-exception: callers validate frame end via checked_token_frame_end/new before iterating token offsets
-        at = at.wrapping_add(cadmpeg_core::decode::u64_from_index(width(item)));
-        offset
-    })
+    super::compact::positioned_compact_stream(items, start, width, |_, offset| offset)
 }
 
-pub(super) fn relocate_token_field(
+pub(super) fn relocate_token_field<'a>(
     origin: u64,
     base: u64,
     fixed_bytes: u64,
-    tokens: &[PayloadIndexToken],
+    tokens: impl IntoIterator<Item = Option<&'a PayloadIndexToken>>,
 ) -> Option<u64> {
     let origin = base.checked_add(origin)?;
-    checked_token_frame_end(origin, fixed_bytes, tokens.iter().map(Some), "").ok()?;
+    checked_token_frame_end(origin, fixed_bytes, tokens, "").ok()?;
     Some(origin)
 }
 

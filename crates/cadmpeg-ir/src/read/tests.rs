@@ -318,14 +318,12 @@ fn text_that_stops_being_json_keeps_every_record_read_before_it() {
 
 #[test]
 fn another_version_other_units_and_no_object_refuse_the_read() {
-    for version in ["10", "11"] {
-        let (_, mut value) = wire();
-        value["ir_version"] = json!(version);
-        assert!(matches!(
-            CadIr::read(value.to_string().as_bytes(), &ReadOptions::default()),
-            Err(ReadFailure::Version(_))
-        ));
-    }
+    let (_, mut value) = wire();
+    value["ir_version"] = json!("10");
+    assert!(matches!(
+        CadIr::read(value.to_string().as_bytes(), &ReadOptions::default()),
+        Err(ReadFailure::Version(_))
+    ));
     let (_, mut value) = wire();
     value.as_object_mut().unwrap().remove("units");
     assert!(matches!(

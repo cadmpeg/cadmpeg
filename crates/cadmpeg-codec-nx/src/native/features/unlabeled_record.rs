@@ -61,7 +61,7 @@ impl FeatureUnlabeledOperationRecord {
         entry_offset: u64,
         record: UnlabeledOperationRecord<'_>,
     ) -> Option<Self> {
-        let header_offset = entry_offset.checked_add(u64_from_index(record.header().offset()))?;
+        let header_offset = crate::om::checked_relocate(entry_offset, record.header().offset())?;
         let header = OperationHeader::<u64>::new(header_offset, record.header().objects())?;
         let payload_byte_len = u64_from_index(record.payload().len());
         header.end_offset().checked_add(payload_byte_len)?;
