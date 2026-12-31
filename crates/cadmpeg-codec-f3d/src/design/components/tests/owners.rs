@@ -936,6 +936,7 @@ fn owner_placement_keeps_the_stored_placement_of_a_nested_carrier_with_a_current
         frame_bytes: Vec::new().into(),
         transform: Some(rows.try_into().unwrap()),
         superseded: false,
+        last_operation_record_index: None,
     });
     assert_eq!(place(&carriers).rows(), stored.rows());
 }
