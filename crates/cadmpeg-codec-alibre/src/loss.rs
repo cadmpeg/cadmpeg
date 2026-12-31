@@ -28,6 +28,8 @@ pub(crate) enum AlibreLossCode {
     GeometryIntersectionWayAssumed,
     GeometrySupportChartUnresolved,
     HeaderMetadataUnresolved,
+    /// Records of one document property disagree; the first stated value stays.
+    MetadataRecordsDisagree,
     HeaderScaleUnverified,
     HeaderToleranceUnresolved,
     VertexToleranceUnresolved,
@@ -161,6 +163,10 @@ impl AlibreLossCode {
             Self::HeaderMetadataUnresolved => warning(
                 "header.metadata-unresolved",
                 LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::MetadataRecordsDisagree => warning(
+                "metadata.records-disagree",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::HeaderScaleUnverified => (
                 "header.scale-unverified",

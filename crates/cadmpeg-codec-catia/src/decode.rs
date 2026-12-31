@@ -1595,17 +1595,22 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
+    if let Some(summary) = &scan.summary {
+        if !summary.disagreeing.is_empty() {
+            let properties: Vec<&str> = summary.disagreeing.iter().map(String::as_str).collect();
+            body.losses
+                .push(CatiaLossCode::SourceSummaryAmbiguous.note(format!(
+                    "CATPropertySets records disagree on {}; the first stated value was kept",
+                    properties.join(", ")
+                )));
+        }
+    }
     for &note in &scan.scan_notes {
         match note {
             crate::container::ScanNote::PreviewUnreadable => {
                 body.losses
                     .push(CatiaLossCode::MetadataPreviewUnreadable.note(
                     "the outer CATPreview stream holds non-zero bytes whose JPEG could not be read",
-                ));
-            }
-            crate::container::ScanNote::SummaryAmbiguous => {
-                body.losses.push(CatiaLossCode::SourceSummaryAmbiguous.note(
-                    "outer CATPropertySets streams store conflicting document summaries; none was kept",
                 ));
             }
             crate::container::ScanNote::DocumentNameAmbiguous => {

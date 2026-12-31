@@ -867,7 +867,7 @@ fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() 
 }
 
 #[test]
-fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_conflict() {
+fn outer_catpropertysets_keeps_the_first_stated_summary_values() {
     let summary_bytes = summary_property_sets(true);
     let large_payload = vec![0xaa; summary_bytes.len() + 64];
     let mut list = Vec::new();
@@ -912,19 +912,23 @@ fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_c
         ("CATPropertySets", &summary_bytes),
         ("CATPropertySets", &other_bytes),
     ]);
-    assert!(crate::test_support::scan_service(conflicting.clone())
-        .summary
-        .is_none());
-    let decoded_conflict = crate::test_support::decode_catpart(conflicting);
-    assert!(
-        decoded_conflict.report().losses.iter().any(|loss| loss
-            .code
-            .local_code()
-            .contains("ambiguous")
-            || loss.code.local_code().contains("summary")),
-        "expected a summary ambiguity loss, got {:?}",
-        decoded_conflict.report().losses
+    let scan = crate::test_support::scan_service(conflicting.clone());
+    let summary = scan.summary.expect("the first stated values stay");
+    assert_eq!(
+        summary
+            .last_save_version
+            .as_ref()
+            .map(super::property_sets::SaveVersion::summary)
+            .as_deref(),
+        Some("V5R27 SP2 HF0")
     );
+    assert!(summary.disagreeing.contains("last_save_version"));
+    let decoded_conflict = crate::test_support::decode_catpart(conflicting);
+    assert!(decoded_conflict
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceSummaryAmbiguous.kind()));
 }
 
 #[test]

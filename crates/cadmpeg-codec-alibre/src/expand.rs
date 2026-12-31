@@ -207,6 +207,9 @@ pub(crate) fn decode_assembly<'a>(
         .as_ref()
         .is_some_and(|record| record.is_carried_version(2));
     let step_props = crate::properties::step_document_properties(&part);
+    losses.extend(crate::properties::disagreement_loss(
+        &step_props.disagreeing,
+    ));
     let mut attributes = BTreeMap::new();
     if let Some(version) = &model.product_version {
         attributes.insert("product_version".to_owned(), version.clone());

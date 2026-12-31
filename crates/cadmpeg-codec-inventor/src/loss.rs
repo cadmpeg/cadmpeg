@@ -285,6 +285,8 @@ pub(crate) enum InventorLossCode {
     PropertySetStreamMalformed,
     PropertySetCodePageAssumed,
     MetadataPropertyUnmapped,
+    /// Records of one document property disagree; the first stated value stays.
+    MetadataPropertyConflict,
     HeaderControlsOmitted,
     ProteinAppearanceAbsent,
     AppearanceDefaultUnresolved,
@@ -747,6 +749,7 @@ impl InventorLossCode {
             Self::PropertySetCodePageAssumed => "property-set.code-page-assumed",
             Self::PropertySetStreamMalformed => "property-set.stream-malformed",
             Self::MetadataPropertyUnmapped => "metadata.property-unmapped",
+            Self::MetadataPropertyConflict => "metadata.property-conflict",
             Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::ProteinAppearanceAbsent => "protein.appearance-absent",
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
@@ -1131,6 +1134,7 @@ impl InventorLossCode {
             | Self::ParameterDisplayUnitConflict
             | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
+            | Self::MetadataPropertyConflict
             | Self::HeaderControlsOmitted
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,

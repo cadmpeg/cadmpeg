@@ -38,7 +38,7 @@ use crate::container::{
 use crate::dialect::classify_drawing;
 use crate::loss::AlibreLossCode;
 use crate::part21::{Instance, Part21, Value};
-use crate::properties::{self, unique_profile_pair};
+use crate::properties::{self, first_profile_text, unique_profile_pair};
 use crate::references::{self, Record as ReferenceRecord, Reference};
 use crate::units::{display_units, DisplayUnits, CM_TO_MM};
 
@@ -124,6 +124,7 @@ struct StepDrawingMeta {
     description: Option<String>,
     part_number: Option<String>,
     revision: Option<String>,
+    disagreeing: BTreeSet<&'static str>,
     display_units: DisplayUnits,
     templates: Vec<TemplateMeta>,
     sheets: Vec<SheetMeta>,
@@ -195,25 +196,14 @@ fn extract_step_meta(part: &Part21) -> Result<StepDrawingMeta, CodecError> {
         })
         .map(str::to_owned);
 
+    let mut disagreeing = BTreeSet::new();
     let source_name = product_name.or_else(|| {
-        unique_profile_pair(part, "STRINGVALUEPAIR", "name")
-            .or_else(|| unique_profile_pair(part, "STRINGVALUEPAIR", "title"))
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
+        first_profile_text(part, "name", "source_name", &mut disagreeing)
+            .or_else(|| first_profile_text(part, "title", "source_name", &mut disagreeing))
     });
-    let description = unique_profile_pair(part, "STRINGVALUEPAIR", "description")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned);
-    let part_number = unique_profile_pair(part, "STRINGVALUEPAIR", "number")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned);
-    let revision = unique_profile_pair(part, "STRINGVALUEPAIR", "revision")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned);
+    let description = first_profile_text(part, "description", "description", &mut disagreeing);
+    let part_number = first_profile_text(part, "number", "part_number", &mut disagreeing);
+    let revision = first_profile_text(part, "revision", "revision", &mut disagreeing);
 
     let mut templates = Vec::new();
     let mut template_step_ids = BTreeSet::new();
@@ -297,6 +287,7 @@ fn extract_step_meta(part: &Part21) -> Result<StepDrawingMeta, CodecError> {
         description,
         part_number,
         revision,
+        disagreeing,
         display_units: display_units(part),
         templates,
         sheets,
@@ -471,7 +462,9 @@ pub(crate) fn decode_drawing<'a>(
                 if let Some(message) = part.rounded_message() {
                     losses.push(AlibreLossCode::HistoryIntegerRounded.note(message));
                 }
-                Some(extract_step_meta(&part)?)
+                let meta = extract_step_meta(&part)?;
+                losses.extend(properties::disagreement_loss(&meta.disagreeing));
+                Some(meta)
             }
             Err(CodecError::Malformed(reason)) => {
                 losses.push(AlibreLossCode::DrawingStreamUnread.note(format!(

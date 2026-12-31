@@ -11,7 +11,7 @@ use crate::native::arena;
 use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
@@ -2004,6 +2004,13 @@ fn decode_container<'a>(
                 format!("Retained {count} property value(s) without neutral metadata mapping.")
             }),
         );
+        if !metadata.conflicts.is_empty() {
+            let properties: Vec<&str> = metadata.conflicts.iter().copied().collect();
+            losses.push(InventorLossCode::MetadataPropertyConflict.note(format!(
+                "The records disagree on {}; kept the first stated value.",
+                properties.join(", ")
+            )));
+        }
         match &container.protein {
             ProteinState::Package(_) => {
                 for rejection in &protein_rejections {
@@ -4048,11 +4055,6 @@ const FMTID_DOCUMENT_SUMMARY: [u8; 16] = [
     0x00, 0x80, 0xf5, 0x8c, 0x66, 0xda, 0xe6, 0x4a, 0x8f, 0xf0, 0x7b, 0x58, 0x40, 0x6f, 0xb0, 0x49,
 ];
 
-const CONFLICT_TITLE: u8 = 1;
-const CONFLICT_AUTHOR: u8 = 2;
-const CONFLICT_DESCRIPTION: u8 = 4;
-const CONFLICT_PART_NUMBER: u8 = 8;
-const CONFLICT_CATEGORY: u8 = 16;
 const SECTION_CODE_PAGE: u32 = 1;
 const SECTION_SET_NAME: u32 = 255;
 const SECTION_LOCALE: u32 = 0x8000_0000;
@@ -4069,7 +4071,8 @@ struct MetadataProjection {
     creating_application: Option<String>,
     last_updated_with: Option<String>,
     build_version: Option<String>,
-    conflicts: u8,
+    /// Properties whose records disagree. Each keeps its first stated value.
+    conflicts: BTreeSet<&'static str>,
     named: Vec<NamedProperty>,
     stated: HashSet<(String, std::mem::Discriminant<AttributeValue>, String)>,
     unmapped: usize,
@@ -4107,41 +4110,40 @@ impl MetadataProjection {
         if is_section_parameter(property.id) || is_control_identifier(fmtid, property.id) {
             return Ok(());
         }
-        let (slot, conflict) = match (fmtid, property.id) {
+        // A property without a slot of its own stays a named attribute too.
+        let (slot, key_name, named) = match (fmtid, property.id) {
             (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 2) => {
-                (&mut self.title, CONFLICT_TITLE)
+                (&mut self.title, "title", false)
             }
             (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 4) => {
-                (&mut self.author, CONFLICT_AUTHOR)
+                (&mut self.author, "author", false)
             }
             (&FMTID_DOCUMENT_SUMMARY | &DOCUMENT_SUMMARY_INFORMATION, 2) => {
-                (&mut self.category, CONFLICT_CATEGORY)
+                (&mut self.category, "category", false)
             }
-            (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, CONFLICT_PART_NUMBER),
-            (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, CONFLICT_DESCRIPTION),
-            _ => {
-                let extra_slot = match (fmtid, property.id) {
-                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 9) => Some(&mut self.revision),
-                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 18) => {
-                        Some(&mut self.creating_application)
-                    }
-                    (&FMTID_DESIGN_TRACKING, 7) => Some(&mut self.project),
-                    (&FMTID_DESIGN_TRACKING, 67) => Some(&mut self.last_updated_with),
-                    (&FMTID_DESIGN_TRACKING_CONTROL, 22) => Some(&mut self.build_version),
-                    _ => None,
-                };
-                if let Some(target @ None) = extra_slot {
-                    *target = Some(text.to_owned());
-                }
-                return self.observe_named(key, name, text, property);
+            (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, "part_number", false),
+            (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, "description", false),
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 9) => {
+                (&mut self.revision, "revision", true)
             }
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 18) => {
+                (&mut self.creating_application, "creating_application", true)
+            }
+            (&FMTID_DESIGN_TRACKING, 7) => (&mut self.project, "project", true),
+            (&FMTID_DESIGN_TRACKING, 67) => {
+                (&mut self.last_updated_with, "last_updated_with", true)
+            }
+            (&FMTID_DESIGN_TRACKING_CONTROL, 22) => {
+                (&mut self.build_version, "build_version", true)
+            }
+            _ => return self.observe_named(key, name, text, property),
         };
-        let already_conflicted = (self.conflicts & conflict) != 0;
+        let already_conflicted = self.conflicts.contains(key_name);
         if observe_first(slot, already_conflicted, text, str::to_owned) {
-            self.conflicts |= conflict;
-            self.unmapped = self.unmapped.checked_add(1).ok_or_else(|| {
-                CodecError::malformed("Inventor unmapped property count overflows")
-            })?;
+            self.conflicts.insert(key_name);
+        }
+        if named {
+            return self.observe_named(key, name, text, property);
         }
         Ok(())
     }

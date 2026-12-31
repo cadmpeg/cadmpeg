@@ -124,6 +124,10 @@ fn validate_neutral_and_native(decoded: cadmpeg_ir::codec::DecodeResult) {
 }
 
 fn synthetic_idw_bytes(schema: u32) -> Vec<u8> {
+    synthetic_idw_with(schema, Vec::new())
+}
+
+fn synthetic_idw_with(schema: u32, extra: Vec<(String, Vec<u8>)>) -> Vec<u8> {
     let dummy_rec = ([0x71; 16], vec![0_u8; 8]);
     let rse = companion_rse_streams(
         schema,
@@ -180,6 +184,7 @@ fn synthetic_idw_bytes(schema: u32) -> Vec<u8> {
     ));
     owned.push(("\u{5}Design Tracking Control".to_owned(), control));
     owned.push(("RSeStorage/RefdFiles/Ref0".to_owned(), refs));
+    owned.extend(extra);
     let refs_slice: Vec<(&str, &[u8])> = owned
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_slice()))
@@ -244,6 +249,18 @@ fn synthetic_ipn_bytes(schema: u32) -> Vec<u8> {
         .map(|(k, v)| (k.as_str(), v.as_slice()))
         .collect();
     build_cfb(INVENTOR_PRESENTATION_CLASS, &refs_slice)
+}
+
+#[test]
+fn property_sets_that_disagree_on_the_category_are_reported() {
+    let second = property_set_stream(DOCUMENT_SUMMARY_INFORMATION, &[(2, "Electrical")]);
+    let bytes = synthetic_idw_with(31, vec![("\u{5}SecondSummary".to_owned(), second)]);
+    let decoded = InventorCodec
+        .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
+        .expect("idw decode");
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::InventorLossCode::MetadataPropertyConflict.kind()
+    }));
 }
 
 #[test]

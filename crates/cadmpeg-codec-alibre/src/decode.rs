@@ -169,6 +169,9 @@ pub(crate) fn decode_part<'a>(
         .as_ref()
         .map(crate::properties::step_document_properties)
         .unwrap_or_default();
+    losses.extend(crate::properties::disagreement_loss(
+        &step_props.disagreeing,
+    ));
     let doc_meta = PartDocumentMeta {
         attributes: prop_meta
             .as_ref()
