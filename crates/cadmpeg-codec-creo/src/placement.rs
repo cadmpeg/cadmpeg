@@ -189,17 +189,21 @@ pub(super) fn vectors_close_placement(left: [f64; 3], right: [f64; 3]) -> bool {
         .all(|(left, right)| close_placement(left, right))
 }
 
+/// Whether two solutions state one frame.
+fn same_transform(left: &FeatureSectionTransform, right: &FeatureSectionTransform) -> bool {
+    vectors_close_placement(left.origin(), right.origin())
+        && vectors_close_placement(left.u_axis(), right.u_axis())
+        && vectors_close_placement(left.v_axis(), right.v_axis())
+        && vectors_close_placement(left.normal(), right.normal())
+}
+
 fn sole_transform(
     solutions: impl IntoIterator<Item = FeatureSectionTransform>,
 ) -> Option<FeatureSectionTransform> {
     let mut sole: Option<FeatureSectionTransform> = None;
     for candidate in solutions {
         if let Some(previous) = &sole {
-            if !vectors_close_placement(previous.origin(), candidate.origin())
-                || !vectors_close_placement(previous.u_axis(), candidate.u_axis())
-                || !vectors_close_placement(previous.v_axis(), candidate.v_axis())
-                || !vectors_close_placement(previous.normal(), candidate.normal())
-            {
+            if !same_transform(previous, &candidate) {
                 return None;
             }
         } else {

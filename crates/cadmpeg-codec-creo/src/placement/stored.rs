@@ -2,8 +2,8 @@
 //! Reconcile section-location records with stored plane frames.
 
 use super::{
-    complete_section_frame, vectors_close_placement, FeatureSectionTransform, PlacementSources,
-    EPS_PLACEMENT_GEOMETRY,
+    complete_section_frame, same_transform, vectors_close_placement, FeatureSectionTransform,
+    PlacementSources, EPS_PLACEMENT_GEOMETRY,
 };
 use crate::feature::definitions::{
     FeatureDefinition, FeatureParameterFrame, FeatureParameterFrameKind,
@@ -14,13 +14,6 @@ use crate::surface::PlaneLocalSystem;
 use crate::vecmath::{add, cross, dot, local_system_lanes, scale, sub};
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::report::loss::LossNote;
-
-fn agrees(left: &FeatureSectionTransform, right: &FeatureSectionTransform) -> bool {
-    vectors_close_placement(left.origin(), right.origin())
-        && vectors_close_placement(left.u_axis(), right.u_axis())
-        && vectors_close_placement(left.v_axis(), right.v_axis())
-        && vectors_close_placement(left.normal(), right.normal())
-}
 
 fn datum_frame(
     definition: &FeatureDefinition,
@@ -232,7 +225,10 @@ fn candidate(
     if let Some(id) = section.sketch_plane_entity_id {
         let datum = datum_frame(definition, definitions, sources, id)?;
         if let Some(datum) = datum {
-            if stated.as_ref().is_some_and(|frame| !agrees(frame, &datum)) {
+            if stated
+                .as_ref()
+                .is_some_and(|frame| !same_transform(frame, &datum))
+            {
                 return Err("section location and datum frame disagree");
             }
             stated = Some(datum);
@@ -305,7 +301,7 @@ pub(crate) fn reconcile(
                         && claim.section_3d.is_some()
                 })
                 .any(|(_, (_, other))| match (outcome, other) {
-                    (Ok(Some(frame)), Ok(Some(other))) => !agrees(frame, other),
+                    (Ok(Some(frame)), Ok(Some(other))) => !same_transform(frame, other),
                     _ => true,
                 });
         let outcome = if contradicted {
