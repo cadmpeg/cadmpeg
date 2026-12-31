@@ -330,9 +330,9 @@ impl Out {
         ));
         notes.extend(SldprtLossCode::DesignHelixFrameAssumed.notes_about(
             &self.helix_frames,
-            "the helix has no curve in the solid. Its turn words and its circle give the axis, the \
-             radius and the hand. Assumed: the start angle turns from the x axis of the sketch \
-             about its normal",
+            "the decoder read no curve that fits the helix. Its turn words and its circle give the \
+             axis, the radius and the hand. Assumed: the start angle turns from the x axis of the \
+             sketch about its normal",
         ));
         notes.extend(SldprtLossCode::DesignThickenWordsAssumed.notes_about(
             &self.thicken_words,
