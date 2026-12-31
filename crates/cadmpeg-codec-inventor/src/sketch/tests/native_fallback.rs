@@ -70,6 +70,7 @@ fn a_map_blocked_distance_keeps_its_resolved_parameter_binding() {
         &distance,
         &entities,
         &parameters,
+        &std::collections::BTreeMap::new(),
         &std::collections::HashSet::new(),
     )
     .expect("distance operands resolve")
@@ -112,6 +113,7 @@ fn a_map_blocked_relation_with_an_unresolved_operand_stays_refused() {
         &relation,
         &entities,
         &std::collections::HashMap::new(),
+        &std::collections::BTreeMap::new(),
         &std::collections::HashSet::new(),
     )
     .is_none());

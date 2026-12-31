@@ -59,6 +59,8 @@ fn definition_over(
         "inventor:pmdc:parameter#segment-4".to_owned(),
         mint::<cadmpeg_ir::design::ids::ParameterId>("inventor:test:parameter#1"),
     )]);
+    let id = parameters.values().next().unwrap().clone();
+    let kinds = std::collections::BTreeMap::from([(id, held)]);
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
@@ -67,12 +69,11 @@ fn definition_over(
         &dimension,
         &entities,
         &parameters,
+        &kinds,
         &std::collections::HashSet::new(),
     )
     .expect("dimension operands resolve")
     .expect("dimension projection");
-    let id = parameters.values().next().unwrap().clone();
-    let kinds = std::collections::BTreeMap::from([(id, held)]);
     let relation = crate::sketch::read::design_constraint(
         &projected.relation,
         &[seventh, third],

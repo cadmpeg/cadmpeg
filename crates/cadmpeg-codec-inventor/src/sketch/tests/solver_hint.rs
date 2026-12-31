@@ -124,6 +124,7 @@ fn a_coincident_spline_hint_projects_only_when_the_parameter_evaluates_to_the_po
             constraint,
             &entities,
             &std::collections::HashMap::new(),
+            &std::collections::BTreeMap::new(),
             &std::collections::HashSet::new(),
         )
         .expect("operands resolve")
@@ -172,6 +173,7 @@ fn a_coincident_spline_hint_projects_only_when_the_parameter_evaluates_to_the_po
         &with_hint(0.0, 1),
         &non_spline_entities,
         &std::collections::HashMap::new(),
+        &std::collections::BTreeMap::new(),
         &std::collections::HashSet::new(),
     )
     .expect("operands resolve")

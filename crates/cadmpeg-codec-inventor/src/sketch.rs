@@ -9,7 +9,7 @@ use crate::pmdc::class_offsets::{
     POLYGON_RELATION_TYPE, POLYGON_TYPE, RADIUS_TYPE, SYMMETRIC_TYPE, VERTICAL_DISTANCE_TYPE,
 };
 use cadmpeg_core::decode::unique_index;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
@@ -19,10 +19,12 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure, SketchRelation,
 };
+use cadmpeg_ir::design::parameter::{dimension_binding, DimensionBinding, ValueKind};
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
@@ -2104,9 +2106,15 @@ pub(crate) fn project(
         if (names_link || !native_constraint_keys.contains(&key))
             && raw_constraints.get(&key).and_then(Option::as_ref).is_some()
         {
-            if let Some(projected) =
-                project_constraint(ctx, constraint, &read_by_key, &parameter_index, &axis_lines)
-                    .transpose()?
+            if let Some(projected) = project_constraint(
+                ctx,
+                constraint,
+                &read_by_key,
+                &parameter_index,
+                &parameter_kinds,
+                &axis_lines,
+            )
+            .transpose()?
             {
                 if projected.fallback.is_some()
                     && block_sketch_ids.contains(&projected.relation.sketch)
@@ -3078,6 +3086,7 @@ fn project_constraint(
     constraint: &PmDcSketchConstraint,
     entities: &HashMap<(&str, u32), &read::ReadEntity>,
     parameters: &HashMap<String, ParameterId>,
+    kinds: &BTreeMap<ParameterId, Quantity>,
     axis_lines: &HashSet<String>,
 ) -> Option<Result<BuiltConstraint, CodecError>> {
     use PmDcSketchConstraintKind as Kind;
@@ -3108,13 +3117,19 @@ fn project_constraint(
     };
     let parameter = dimension_parameter(constraint)
         .and_then(|reference| resolve_parameter(constraint, reference, parameters));
+    // A dimension binds a parameter only of its own quantity.
+    let binds = |parameter: &ParameterId, quantity: Quantity| {
+        let held = kinds.get(parameter).copied().map(ValueKind::Quantity);
+        dimension_binding(held.as_ref(), quantity, false) == DimensionBinding::Parameter
+    };
     let mut places = Members(members);
     let decision = match (&constraint.kind, &parameter, places.0.as_slice()) {
         _ if fallback.is_some() => None,
         (Kind::Angle { flags, .. }, Some(parameter), &[first, second])
             if [first, second]
                 .iter()
-                .all(|member| member.class() == Some(EntityClass::Line)) =>
+                .all(|member| member.class() == Some(EntityClass::Line))
+                && binds(parameter, Quantity::ANGLE) =>
         {
             Some(read::RelationDecision::Angle {
                 first: first.id.clone(),
@@ -3131,6 +3146,7 @@ fn project_constraint(
             let value = parameter
                 .clone()
                 .zip(stated.quantity())
+                .filter(|(parameter, quantity)| binds(parameter, *quantity))
                 .and_then(|(parameter, quantity)| ScalarDimension::bound(parameter, quantity));
             match stated.typed(&mut places, value.as_ref(), false) {
                 Some(Statement::Relations(relation, further)) if further.is_empty() => {
@@ -4390,7 +4406,7 @@ pub(crate) mod tests {
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("projection context");
         assert!(matches!(
-            super::project_constraint(&ctx, &constraint, &entities, &parameters, &std::collections::HashSet::new()),
+            super::project_constraint(&ctx, &constraint, &entities, &parameters, &std::collections::BTreeMap::new(), &std::collections::HashSet::new()),
             Some(Err(CodecError::ResourceLimit(limit)))
                 if limit.dimension == ResourceDimension::Entities
                     && limit.operation == "project Inventor sketch constraint"
@@ -4403,6 +4419,7 @@ pub(crate) mod tests {
                 &constraint,
                 &entities,
                 &parameters,
+                &std::collections::BTreeMap::new(),
                 &std::collections::HashSet::new()
             ),
             Some(Ok(_))
@@ -5170,6 +5187,7 @@ pub(crate) mod tests {
             constraint,
             &entities,
             &std::collections::HashMap::new(),
+            &std::collections::BTreeMap::new(),
             &std::collections::HashSet::new(),
         ) {
             Some(Ok(built)) => matches!(
