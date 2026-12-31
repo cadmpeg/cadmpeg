@@ -8,7 +8,6 @@ use super::{
 use crate::native::{body_membership_property, property};
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 use crate::type_names::is_primitive;
-use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 
 pub(super) fn is_solid_feature(kind: &str) -> bool {
@@ -43,7 +42,7 @@ fn base_is_empty(properties: &[&PropertyRecord], empty: impl Fn(&LinkTarget) -> 
 pub(super) fn starting_members<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
-) -> Result<HashMap<&'a str, bool>, CodecError> {
+) -> HashMap<&'a str, bool> {
     let kinds = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -76,5 +75,5 @@ pub(super) fn starting_members<'a>(
             before = Some(member);
         }
     }
-    Ok(starts_body)
+    starts_body
 }

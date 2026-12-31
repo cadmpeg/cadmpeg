@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
@@ -52,34 +51,34 @@ pub(super) fn read(
     owned: &[&PropertyRecord],
     links: &Links<'_>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Result<ReadClone, CodecError> {
-    Ok(ReadClone {
+) -> ReadClone {
+    ReadClone {
         parameters: super::native_parameters(owned),
-        copy: read_copy(owned, links, properties_by_owner)?,
-    })
+        copy: read_copy(owned, links, properties_by_owner),
+    }
 }
 
 fn read_copy(
     owned: &[&PropertyRecord],
     links: &Links<'_>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Result<Result<ReadCopy, &'static str>, CodecError> {
+) -> Result<ReadCopy, &'static str> {
     let selection = property(owned, "Objects").map(|property| links.selection(property));
     let Some([Some(link)]) = selection.as_ref().map(|read| read.links.as_slice()) else {
-        return Ok(Err(NO_SOURCE));
+        return Err(NO_SOURCE);
     };
     let Some(target) = link.target.as_ref().filter(|_| link.subelements.is_empty()) else {
-        return Ok(Err(NO_SOURCE));
+        return Err(NO_SOURCE);
     };
     if property(owned, "Scale").is_some() {
         let scale = vector_property(owned, "Scale");
         if scale.map(|scale| *scale.as_raw()) != Some(Vector3::new(1.0, 1.0, 1.0)) {
-            return Ok(Err(SCALED));
+            return Err(SCALED);
         }
     }
     for name in ["Fuse", "ForceCompound"] {
         if bool_selector(owned, name, false) != Some(false) {
-            return Ok(Err(FUSED));
+            return Err(FUSED);
         }
     }
     let source = properties_by_owner
@@ -89,12 +88,12 @@ fn read_copy(
         let from = placement(source)?.try_inverse_affine().ok()?;
         to.compose(from).ok()
     });
-    Ok(moved.map_or(Err(NO_PLACEMENT), |moved| {
+    moved.map_or(Err(NO_PLACEMENT), |moved| {
         Ok(ReadCopy {
             source: target.feature().clone(),
             moved,
         })
-    }))
+    })
 }
 
 fn placement(owned: &[&PropertyRecord]) -> Option<Transform> {
