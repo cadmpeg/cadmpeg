@@ -16,7 +16,6 @@ use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
 };
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
-use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,

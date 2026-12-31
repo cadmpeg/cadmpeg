@@ -12,7 +12,6 @@ use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::collections::HashMap;
 
 fn body_write(group: u8, image: u8) -> Vec<u8> {

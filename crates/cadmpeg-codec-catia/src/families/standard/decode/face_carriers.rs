@@ -6,7 +6,7 @@
 
 use cadmpeg_core::collections::insert_consistent;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;

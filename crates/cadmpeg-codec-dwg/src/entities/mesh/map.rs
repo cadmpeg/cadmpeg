@@ -13,7 +13,6 @@ use cadmpeg_ir::subd::{
     SubdCage, SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdScheme, SubdSurface, SubdVertex,
     SubdVertexTag,
 };
-use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 
 use crate::entities::curves::map::{
