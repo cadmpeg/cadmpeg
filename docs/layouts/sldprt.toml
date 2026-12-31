@@ -211,6 +211,31 @@ anchor = "u32 `0xffffffff`"
 value = 4294967295
 
 [[record]]
+name = "hole_wizard_record_end_sentinel"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "seventeen zero bytes and u32 `0xffffffff` after its f64"
+size = 21
+endianness = "little"
+note = "The end of a Hole Wizard record after its f64, in place of u32 `1` and eight zero bytes. Zero bytes up to the next object or the end of the stream follow it."
+
+[[record.field]]
+name = "zeros"
+offset = 0
+type = "bytes[17]"
+source = "spec"
+anchor = "seventeen zero bytes"
+
+[[record.field]]
+name = "sentinel"
+offset = 17
+type = "u32"
+source = "spec"
+anchor = "u32 `0xffffffff` after its f64"
+value = 4294967295
+
+[[record]]
 name = "feature_input_shifted_scalar_trailer"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/relation_records.rs"
 kind = "byte"
@@ -22359,7 +22384,7 @@ name = "flag"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "a little-endian u32 (`0` or `1`), a `moSingleFaceRef_w` object and its in-context support"
+anchor = "a little-endian u32 (from `0` to `9`), a `moSingleFaceRef_w` object and its in-context support"
 
 [[record]]
 name = "fillet_entry_tail_before_10000"

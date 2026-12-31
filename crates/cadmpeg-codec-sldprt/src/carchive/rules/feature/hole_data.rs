@@ -6,7 +6,8 @@ use crate::carchive::reader::{bad, Reader, Res, V};
 use crate::layout::{
     hole_instance_tail as instance_tail, hole_wizard_catalog_tail as tail,
     hole_wizard_catalog_tail_short as short_tail, hole_wizard_data_header as header,
-    hole_wizard_face_form_lead as face_lead, hole_wizard_second_data_form as second,
+    hole_wizard_face_form_lead as face_lead, hole_wizard_record_end_sentinel as sentinel_end,
+    hole_wizard_second_data_form as second,
 };
 use cadmpeg_core::decode::View;
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
@@ -24,8 +25,11 @@ const SHORT_PREFIX_BELOW: u32 = 10000;
 pub(super) const CLOSE_ABSENT_ASSUMED: &str =
     "hole catalogue: assume the record ends after its two strings where an object opens after them";
 
+/// The largest end condition code that a u32 before a face reference holds.
+const FACE_FORM_WORD_MAX: u32 = 9;
+
 /// Reads the face form of a data record in place of the data header, when a little-endian u32
-/// `0` or `1` and a `moSingleFaceRef_w` object stand at the reader: the u32, the face reference and
+/// from `0` to `9` and a `moSingleFaceRef_w` object stand at the reader: the u32, the face reference and
 /// its in-context support, which is the first 36 bytes of the second data form (the face form of
 /// the handle block, four f64 and u32 `0`), then the second form's two identifiers, f64 `0` and
 /// u32 `1` (EV-150). Returns whether the form stood there.
@@ -34,7 +38,7 @@ pub(super) fn read_face_form(reader: &mut Reader<'_>) -> Res<bool> {
     let Some(ref_at) = reader.p.checked_add(face_lead::LEN) else {
         return Ok(false);
     };
-    if !matches!(reader.pu32(reader.p), Ok(0 | 1))
+    if !matches!(reader.pu32(reader.p), Ok(0..=FACE_FORM_WORD_MAX))
         || !super::isclass(reader, ref_at, &["moSingleFaceRef_w"])?
     {
         return Ok(false);
@@ -305,9 +309,23 @@ fn record_end_lead(reader: &Reader<'_>, at: usize) -> bool {
     })
 }
 
+/// Whether the end that holds a sentinel stands at the reader: seventeen zero bytes and u32
+/// `0xffffffff`.
+fn sentinel_end_at(reader: &Reader<'_>) -> bool {
+    reader
+        .p
+        .checked_add(sentinel_end::SENTINEL)
+        .is_some_and(|at| reader.pu32(at) == Ok(sentinel_end::SENTINEL_VALUE))
+        && reader.zeros(reader.p, sentinel_end::SENTINEL)
+}
+
 /// Reads the end of a record after its f64: [`RECORD_END`], or, where the record writes no u32 `1`,
-/// bytes of `0` and `1`, then its zero-byte suffix.
+/// the end that holds a sentinel or bytes of `0` and `1`, then its zero-byte suffix.
 pub(super) fn read_record_end(reader: &mut Reader<'_>) -> Res<()> {
+    if sentinel_end_at(reader) {
+        reader.skip(sentinel_end::LEN);
+        return read_zero_suffix(reader, "hole suffix");
+    }
     if reader.eq(reader.p, &RECORD_END) {
         reader.skip(RECORD_END.len());
     } else if reader.pu32(reader.p).is_ok_and(|word| word == 1) {
@@ -353,15 +371,16 @@ pub(super) fn read_close(reader: &mut Reader<'_>) -> Res<()> {
     read_record_end(reader)
 }
 
-const LIST_WORDS: [u32; 2] = [0, LIST_FLAGGED];
+const LIST_WORDS: [u32; 3] = [0, LIST_FLAGGED, LIST_UNSET];
 const LIST_FLAGGED: u32 = 2;
+const LIST_UNSET: u32 = u32::MAX;
 const LIST_MAX: u32 = 4096;
 const PITCH_LEAD: usize = 20;
 const PITCH_MAX_M: f64 = 1.0;
 const PITCH_MIN_M: f64 = 1.0e-5;
 
-/// A Hole Wizard's instance list: a u32 word (`0`, or `2` for the flagged
-/// list), a u32 count, that many u32 keys each with an f64, and the
+/// A Hole Wizard's instance list: a u32 word (`0`, `2` for the flagged
+/// list, or `0xffffffff`), a u32 count, that many u32 keys each with an f64, and the
 /// bytes of [`instance_tail`] after them. The first flag word of those bytes
 /// can hold u32 `1` after either word.
 pub(super) fn read_instances(reader: &mut Reader<'_>) -> Res<Vec<V>> {
@@ -443,3 +462,6 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
         ("words", V::List(words)),
     ]))
 }
+
+#[cfg(test)]
+mod tests;
