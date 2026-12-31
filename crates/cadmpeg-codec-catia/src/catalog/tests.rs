@@ -100,7 +100,7 @@ fn catalog_owns_catalog_shaped_bytes_inside_an_entry() {
 #[test]
 fn catalog_accepts_the_shorter_opening() {
     let entries = ["catalogManager", "catalogLinks", "", "Pad"];
-    let catalogs = parse(&catalog_stream(&entries)).catalogs;
+    let catalogs = parse(&catalog_stream(&entries), &[]).catalogs;
     assert_eq!(catalogs.len(), 1);
     assert_eq!(catalogs[0].entries[0].value, "catalogManager");
     assert_eq!(catalogs[0].entries[3].ordinal, 3);
@@ -110,7 +110,7 @@ fn catalog_accepts_the_shorter_opening() {
 #[test]
 fn catalog_rejects_an_opening_that_is_neither_prefix() {
     let entries = ["catalogManager", "other", "", "Pad"];
-    assert!(parse(&catalog_stream(&entries)).catalogs.is_empty());
+    assert!(parse(&catalog_stream(&entries), &[]).catalogs.is_empty());
 }
 
 fn failing_candidate_tower(levels: usize) -> Vec<u8> {

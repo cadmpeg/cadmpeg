@@ -6056,8 +6056,13 @@ impl CatiaNative {
                 .map(u64_from_index)
                 .ok_or_else(|| CodecError::malformed("value block extent overflows"))?;
             let Some(catalog) = catalogs_by_offset.get(&catalog_pos).copied() else {
+                // `81` and `FE` state no value, so a block of those loses nothing.
+                let states_a_value = block
+                    .payload
+                    .iter()
+                    .any(|byte| !matches!(byte, 0x81 | 0xfe));
                 blocks_without_catalog = blocks_without_catalog
-                    .checked_add(1)
+                    .checked_add(usize::from(states_a_value))
                     .ok_or_else(|| CodecError::malformed("value block count overflows"))?;
                 continue;
             };

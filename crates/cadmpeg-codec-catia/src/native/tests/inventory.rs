@@ -59,9 +59,16 @@ fn decode_stores_preview_bytes_once_in_model_assets_and_metadata_in_native() {
     assert_eq!(attributes["preview_0_components"], "1");
 }
 
-#[test]
-fn a_value_block_with_a_refused_catalog_is_reported() {
-    let mut stream = value_block_stream(&[0x81]);
+fn reports_an_unread_catalog(stream: Vec<u8>) -> bool {
+    crate::test_support::decode_catpart(standard_catpart_with_outer_body(stream))
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "source.value-block-catalog-unread")
+}
+
+fn refused_catalog_after(payload: &[u8]) -> Vec<u8> {
+    let mut stream = value_block_stream(payload);
     let count_at = stream.len() + 6;
     stream.extend(catalog_stream(&[
         "CATCatalogManager",
@@ -70,13 +77,35 @@ fn a_value_block_with_a_refused_catalog_is_reported() {
         "",
     ]));
     stream[count_at] += 1;
-    let decoded = crate::test_support::decode_catpart(standard_catpart_with_outer_body(stream));
+    stream
+}
 
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "source.value-block-catalog-unread"));
+#[test]
+fn a_value_block_with_a_refused_catalog_is_reported() {
+    assert!(reports_an_unread_catalog(refused_catalog_after(&[0x83])));
+    assert!(!reports_an_unread_catalog(refused_catalog_after(&[
+        0x81, 0x81
+    ])));
+}
+
+#[test]
+fn a_catalog_without_entries_after_a_value_block_is_read() {
+    let mut stream = value_block_stream(&[]);
+    stream.extend(catalog_stream(&[]));
+    let native = crate::native::CatiaNative::decode(&stream);
+    assert_eq!(native.value_blocks.len(), 1);
+    assert!(native.catalogs[0].entries.is_empty());
+    assert!(!reports_an_unread_catalog(stream));
+}
+
+#[test]
+fn a_catalog_without_a_manager_prefix_after_a_value_block_is_read() {
+    let mut stream = value_block_stream(&[0x83]);
+    stream.extend(catalog_stream(&["DrwStandard", "Colour"]));
+    let native = crate::native::CatiaNative::decode(&stream);
+    assert_eq!(native.value_blocks.len(), 1);
+    assert_eq!(native.catalogs[0].entries.len(), 2);
+    assert!(!reports_an_unread_catalog(stream));
 }
 
 #[test]
