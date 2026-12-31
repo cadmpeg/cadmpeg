@@ -339,13 +339,17 @@ fn decode_container<'a>(
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
     let protein_definitions = protein.definitions;
-    let (mut material_catalog, physical_materials, conflicting_physical_materials) =
-        crate::materials::project_catalog(
-            ctx,
-            &protein_instances,
-            &protein_definitions,
-            &mut admitted_entities,
-        )?;
+    let crate::materials::ProjectedCatalog {
+        catalog: mut material_catalog,
+        physical: physical_materials,
+        conflicts: conflicting_physical_materials,
+        density_issues: material_density_issues,
+    } = crate::materials::project_catalog(
+        ctx,
+        &protein_instances,
+        &protein_definitions,
+        &mut admitted_entities,
+    )?;
     let ProteinNativeRecords {
         assets: protein_assets,
         rejections: protein_rejections,
@@ -2047,6 +2051,12 @@ fn decode_container<'a>(
                         conflicting_physical_materials.len(),
                         conflicting_physical_materials.join(", ")
                     )));
+                }
+                for issue in material_density_issues {
+                    losses.push(InventorLossCode::MaterialDensityUnitUnrecognized.note(issue));
+                }
+                for conflict in &protein_definitions.conflicts {
+                    losses.push(InventorLossCode::MaterialCatalogConflict.note(conflict.clone()));
                 }
                 losses.extend(
                     material_catalog
