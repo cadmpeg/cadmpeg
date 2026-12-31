@@ -5765,7 +5765,7 @@ fn scaled_tolerance(tolerance: NonNegativeLength, scale: f64) -> Option<NonNegat
     NonNegativeLength::new((tolerance.get() * scale).min(f64::MAX))
 }
 
-fn inverse_affine_point(transform: Transform, point: Point3) -> Option<(Point3, f64)> {
+pub(crate) fn inverse_affine_point(transform: Transform, point: Point3) -> Option<(Point3, f64)> {
     let inverse = transform.try_inverse_affine().ok()?;
     let coordinates = inverse.apply_point(point)?;
     let tolerance_scale = inverse

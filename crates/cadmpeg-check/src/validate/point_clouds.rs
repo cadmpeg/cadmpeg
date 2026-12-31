@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Point cloud references and per-point value counts.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -15,15 +16,12 @@ pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
     if model.point_clouds.is_empty() {
         return;
     }
-    let definitions: BTreeMap<&str, &Storage> = model
-        .product_definitions
-        .iter()
-        .map(|definition| (definition.id.as_str(), &definition.storage))
-        .collect();
+    let index = ModelIndex::new_model_only(ir);
     for cloud in &model.point_clouds {
         let id = Some(cloud.id.as_str());
         let definition = &cloud.definition;
-        if let Some(Storage::External(_)) = definitions.get(definition.as_str()) {
+        let held = index.product_definitions(definition.as_str(), StandardIndex);
+        if let Some(Storage::External(_)) = held.map(|held| &held.storage) {
             record_finding(
                 findings,
                 Check::ReferentialIntegrity,
