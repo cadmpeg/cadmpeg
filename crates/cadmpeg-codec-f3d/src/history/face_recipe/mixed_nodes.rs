@@ -135,47 +135,34 @@ fn parse_side_edge_prefix(prefix: &[i32]) -> Option<Vec<i32>> {
     remaining.is_empty().then_some(edges)
 }
 
-pub(super) fn side_candidates<'w>(
+pub(super) fn side_candidate<'w>(
     budget: &WorkBudget,
     words: &'w [i32],
     min_faces: u32,
-) -> Vec<(ParsedSide, &'w [i32])> {
+) -> Option<(ParsedSide, &'w [i32])> {
     use crate::design::decode::operands::recipe_structure::{
         read_counted_side_header, read_counted_side_payload,
     };
-    let Some((header_value, scalars, remaining)) = read_counted_side_header(words, min_faces)
-    else {
-        return Vec::new();
-    };
+    let (header_value, scalars, remaining) = read_counted_side_header(words, min_faces)?;
     let (entry_count_at, edge_ordinals) = match remaining.first().copied() {
         Some(0) => (1usize, Vec::new()),
         Some(count_word) => {
-            let Some(len) = usize::try_from(count_word)
+            let len = usize::try_from(count_word)
                 .ok()
                 .and_then(|count| count.checked_mul(5))
-                .and_then(|n| n.checked_add(1))
-            else {
-                return Vec::new();
-            };
-            let Some(edge_ordinals) = remaining.get(..len).and_then(parse_side_edge_prefix) else {
-                return Vec::new();
-            };
+                .and_then(|n| n.checked_add(1))?;
+            let edge_ordinals = remaining.get(..len).and_then(parse_side_edge_prefix)?;
             (len, edge_ordinals)
         }
-        None => return Vec::new(),
+        None => return None,
     };
     if !budget.charge_by(entry_count_at) {
-        return Vec::new();
+        return None;
     }
-    let Some((side, tail)) =
-        read_counted_side_payload(remaining, entry_count_at, header_value, scalars, true)
-    else {
-        return Vec::new();
-    };
-    let Some(tail) = recipe_delimiter(tail) else {
-        return Vec::new();
-    };
-    vec![((side, edge_ordinals), tail)]
+    let (side, tail) =
+        read_counted_side_payload(remaining, entry_count_at, header_value, scalars, true)?;
+    let tail = recipe_delimiter(tail)?;
+    Some(((side, edge_ordinals), tail))
 }
 
 impl MixedSide {
@@ -189,32 +176,30 @@ impl MixedSide {
     }
 }
 
-fn side_sequences<'w>(
+/// The `count` sides that start `words`, and the words after them.
+fn side_sequence<'w>(
     budget: &WorkBudget,
     words: &'w [i32],
     count: usize,
     min_faces: u32,
-) -> Result<Vec<ParsedSideSeq<'w>>, BudgetExhausted> {
-    if !budget.charge() {
-        return Err(BudgetExhausted);
-    }
-    let Some(next_count) = count.checked_sub(1) else {
-        return Ok(vec![(Vec::new(), words)]);
-    };
-    let mut out = Vec::new();
-    for (side, remaining) in side_candidates(budget, words, min_faces) {
-        if budget.exhausted() {
+) -> Result<Option<(Vec<ParsedSide>, &'w [i32])>, BudgetExhausted> {
+    let mut sides = Vec::new();
+    let mut rest = words;
+    for _ in 0..count {
+        if !budget.charge() {
             return Err(BudgetExhausted);
         }
-        for (mut rest, tail) in side_sequences(budget, remaining, next_count, min_faces)? {
-            if !budget.charge() {
-                return Err(BudgetExhausted);
-            }
-            rest.insert(0, side.clone());
-            out.push((rest, tail));
-        }
+        let Some((side, tail)) = side_candidate(budget, rest, min_faces) else {
+            return if budget.exhausted() {
+                Err(BudgetExhausted)
+            } else {
+                Ok(None)
+            };
+        };
+        sides.push(side);
+        rest = tail;
     }
-    Ok(out)
+    Ok(Some((sides, rest)))
 }
 
 fn parse_mixed_nodes(
@@ -259,7 +244,7 @@ fn parse_mixed_nodes(
                     2 => 2,
                     _ => continue,
                 };
-                for (pairs, tail) in side_sequences(budget, tail, side_count, 2)? {
+                if let Some((pairs, tail)) = side_sequence(budget, tail, side_count, 2)? {
                     let (sides, side_edges): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
                     let structure = DesignFaceRecipeStructure {
                         root: *f0,
@@ -291,7 +276,7 @@ fn parse_mixed_nodes(
                     2 => 2,
                     _ => continue,
                 };
-                for (pairs, tail) in side_sequences(budget, tail, side_count, 1)? {
+                if let Some((pairs, tail)) = side_sequence(budget, tail, side_count, 1)? {
                     let sides = pairs.into_iter().map(MixedSide::new).collect();
                     let mut next = nodes.clone();
                     next.push(if *edge_ord >= 0 {
@@ -314,7 +299,7 @@ fn parse_mixed_nodes(
                     .into_iter()
                     .all(|tag| is_recipe_ordinal_tag(*tag)) =>
             {
-                for (pairs, tail) in side_sequences(budget, tail, 2, 4)? {
+                if let Some((pairs, tail)) = side_sequence(budget, tail, 2, 4)? {
                     let mut next = nodes.clone();
                     next.push(MixedNode::FourFaces {
                         face_ordinals: [*f0, *f1, *f2, *f3],

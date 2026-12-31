@@ -8835,14 +8835,19 @@ pub(crate) fn bind_scope_sketch_profiles(
             continue;
         };
         let mut seen = FastSet::default();
-        let group_profiles = groups
+        let owned = groups
             .iter()
             .filter(|group| {
                 native_stream(&group.id) == Some(stream)
                     && group.scope_record_index == scope.record_index
-                    && group.role() == DesignOperandRole::PROFILE
             })
-            .filter_map(|group| group.sketch_profile.as_ref());
+            .collect::<Vec<_>>();
+        // A sheet-metal scope stores no carrier, so each of its PROFILE groups
+        // holds a section.
+        let carrier = scope.sweep_profile().map(|profile| profile.record_index);
+        let group_profiles =
+            crate::design::feature_project::sweep_loft::sweep_section_groups(&owned, carrier)
+                .filter_map(|group| group.sketch_profile.as_ref());
         let operand = match features {
             ScopeProfile::SheetMetal => scope.base_flange_profile(),
             ScopeProfile::Sweep => scope.sweep_profile(),

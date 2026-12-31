@@ -7,6 +7,7 @@ use super::{
     selection_owner, unresolved_group_reason, ArrangementReading, BoundSketchSelections,
     EntitySelectionPathResolution, ScopedExtrudeProfileResolution, SketchProfileResolution,
 };
+use crate::design::feature_project::sweep_loft::sweep_section_groups;
 use crate::design::profiles::ProfileRef;
 use crate::design::sketch_curves::SketchCurveIndex;
 use crate::loss::F3dLossCode;
@@ -15,7 +16,6 @@ use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::cell::RefCell;
 
 /// Add the regions of each Sweep whose one profile group holds only curve
@@ -36,11 +36,15 @@ pub(super) fn bind(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let Some(group) = sole(groups.iter().filter(|group| {
-            native_stream(&group.id) == Some(stream)
-                && group.scope_record_index == scope.record_index
-                && group.role() == DesignOperandRole::PROFILE
-        })) else {
+        let owned = groups
+            .iter()
+            .filter(|group| {
+                native_stream(&group.id) == Some(stream)
+                    && group.scope_record_index == scope.record_index
+            })
+            .collect::<Vec<_>>();
+        let carrier = scope.sweep_profile().map(|profile| profile.record_index);
+        let Some(group) = sole(sweep_section_groups(&owned, carrier)) else {
             continue;
         };
         let held = scope.sweep_profile().or(group.sketch_profile.as_ref());

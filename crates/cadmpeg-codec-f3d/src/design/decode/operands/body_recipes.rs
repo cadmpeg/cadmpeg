@@ -2,7 +2,7 @@
 //! Body recipe operands and frames.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::{for_each_member_header, indexed_operand_headers};
 use crate::container::ContainerScan;
 use crate::design::decode::body_recipe_table;
 use crate::design::decode::dimension_frames::RecipeTags;
@@ -77,31 +77,27 @@ pub(crate) fn decode_body_recipe_operands(
         .map(|scope| ((native_stream(&scope.id), scope.record_index), scope))
         .collect();
     let mut out = Vec::new();
-    for group in groups {
-        let Some(stream) = native_stream(&group.id) else {
-            continue;
-        };
-        if hole_scopes.contains(&(Some(stream), group.scope_record_index)) {
-            continue;
-        }
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let records = scan.design_record_offsets(&entry.name)?;
-        for (ordinal, record_index) in group
-            .members()
+    for_each_member_header(
+        scan,
+        &headers_by_identity,
+        groups
             .iter()
-            .map(|member| member.value)
-            .enumerate()
-        {
-            let Ok(ordinal) = u32::try_from(ordinal) else {
-                continue;
+            .filter(|group| {
+                !hole_scopes.contains(&(native_stream(&group.id), group.scope_record_index))
+            })
+            .map(|group| {
+                (
+                    group.id.as_str(),
+                    group,
+                    group.members().iter().map(|member| member.value),
+                )
+            }),
+        |entry_name, bytes, &group, ordinal, header| {
+            let Some(stream) = native_stream(&group.id) else {
+                return Ok(());
             };
-            let Some(header) = headers_by_identity.get(&(stream, record_index)) else {
-                continue;
-            };
+            let records = scan.design_record_offsets(entry_name)?;
+            let record_index = header.record_index;
             let mut frame = BodyRecipeFrame::Standard;
             if group.extrude_role() == Some(DesignExtrudeOperandRole::Bodies)
                 && group.scope_reference_ordinal == 0
@@ -112,12 +108,12 @@ pub(crate) fn decode_body_recipe_operands(
                     let Some(closing_index) =
                         scope.legacy_class_330_body_recipe_close(group.record_index, record_index)
                     else {
-                        continue;
+                        return Ok(());
                     };
                     let Some(legacy) =
                         BodyRecipeFrame::legacy_cut(bytes, &records, header, closing_index)
                     else {
-                        continue;
+                        return Ok(());
                     };
                     frame = legacy;
                 }
@@ -131,15 +127,16 @@ pub(crate) fn decode_body_recipe_operands(
                     .get(stream)
                     .map_or(&[], Vec::as_slice),
             ) else {
-                continue;
+                return Ok(());
             };
             if let Some(operand) = parse_body_recipe_operand_with_index(
                 bytes, &records, group, ordinal, header, recipe, frame,
             ) {
-                push_body_recipe_operand(&mut out, operand, &entry.name, header.byte_offset);
+                push_body_recipe_operand(&mut out, operand, entry_name, header.byte_offset);
             }
-        }
-    }
+            Ok(())
+        },
+    )?;
     for scope in scopes.iter().filter(|scope| {
         scope.combine_operation().is_some()
             || scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Hole

@@ -38,6 +38,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::ids::{self, native_stream};
+use cadmpeg_f3d_native::records::parameters::ParameterFrameOrder;
 use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     entity_header::DesignEntityHeader,
@@ -1932,12 +1933,7 @@ fn parse_parameter_owner_with(
         }
     };
     let evaluated_value = FiniteReal::new(evaluated_value)?;
-    if !(consecutive(record_index, parameter_record_index, companion_record_index)
-        || consecutive(parameter_record_index, record_index, companion_record_index)
-        || consecutive(record_index, companion_record_index, parameter_record_index))
-    {
-        return None;
-    }
+    ParameterFrameOrder::of(record_index, parameter_record_index, companion_record_index)?;
 
     Some(ParsedParameterOwner {
         frame_length: u64::try_from(frame.len()).ok()?,
@@ -1954,10 +1950,6 @@ fn parse_parameter_owner_with(
         text_value,
         trailer_flag: with_flagged_trailer.is_some(),
     })
-}
-
-fn consecutive(first: u32, second: u32, third: u32) -> bool {
-    first.checked_add(1) == Some(second) && second.checked_add(1) == Some(third)
 }
 
 /// Whether the scalar lane of a legacy 68-byte owner is zero or stores the
@@ -2011,7 +2003,10 @@ fn parse_admitted_legacy_parameter_owner(
             LegacyOwnerForm::Bytes68 => legacy_owner_68_fields(frame, evaluated.value)?,
             LegacyOwnerForm::Bytes88 => legacy_owner_88_fields(frame)?,
         };
-    if !consecutive(record_index, parameter_record_index, companion_record_index) {
+    if !matches!(
+        ParameterFrameOrder::of(record_index, parameter_record_index, companion_record_index),
+        Some((_, ParameterFrameOrder::OwnerParameterCompanion))
+    ) {
         return None;
     }
     Some(ParsedParameterOwner {

@@ -6,18 +6,20 @@
 use crate::design::decode::operands::face_operands::recover_face_operand;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
-use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypesIndex;
-use crate::design::decode::operands::entity_selections::selection_plane_frame;
+use crate::design::decode::operands::entity_selections::{
+    nested_identity, parse_selection_guid_prefix, persistent_selection_asset_start,
+    selection_plane_frame, NestedIdentity,
+};
 use crate::design::decode::operands::face_operand_frames::{
     parse_face_operand_with_index, RecipeIndex,
 };
 use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::scopes::shared_frames::{located_flag, marked_record_reference};
-use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::IndexedRecordOffsets;
 
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -38,6 +40,7 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::scalar::PositiveReal;
 use std::collections::HashMap;
@@ -402,57 +405,29 @@ fn mirror_combine(
 
 fn compact_feature_reference(bytes: &[u8], header: &DesignRecordHeader) -> Option<(u32, u64)> {
     let start = usize::try_from(header.byte_offset).ok()?;
-    let at = |delta: usize| start.checked_add(delta);
-    if bytes.get(at(11)?..at(21)?) != Some(&[0; 10][..])
-        || bytes.get(at(21)?) != Some(&1)
-        || View::u32_le_at(bytes, at(22)?) != header.record_index.checked_add(3)
-        || bytes.get(at(26)?..at(32)?) != Some(&[0; 6][..])
-        || View::u32_le_at(bytes, at(32)?) != Some(1)
+    let prefix = parse_selection_guid_prefix(
+        bytes,
+        persistent_selection_asset_start(bytes, start, header.record_index.checked_add(3)?)?,
+    )?;
+    let NestedIdentity {
+        identity_at,
+        next_at,
+        next_record_index,
+    } = nested_identity::<3>(bytes, prefix.after_context_id, header.record_index)?;
+    let id_at = |delta: usize| identity_at.checked_add(delta);
+    if prefix.serialization_form != SelectionSerializationForm::Zero
+        || next_record_index != header.record_index.checked_add(4)?
+        || identity_at.checked_add(29)? != next_at
+        || bytes.get(id_at(11)?..id_at(21)?)? != [0; 10]
+        || bytes.get(id_at(25)?..id_at(29)?)? != [0; 4]
     {
         return None;
     }
-    let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, at(36)?, 1..=256)?;
-    let (context_id, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
-    if !cadmpeg_f3d_native::bytes::is_guid_relaxed(&asset_id)
-        || !cadmpeg_f3d_native::bytes::is_guid_relaxed(&context_id)
-        || View::u32_le_at(bytes, after_context_id) != Some(2)
-        || bytes.get(after_context_id.checked_add(4)?..after_context_id.checked_add(8)?)
-            != Some(&[0; 4][..])
-    {
-        return None;
-    }
-    (|| {
-        let paired_at = next_indexed_record_offset(bytes, after_context_id.checked_add(8)?)?;
-        let nested_one_at = next_indexed_record_offset(bytes, paired_at.checked_add(11)?)?;
-        let nested_two_at = next_indexed_record_offset(bytes, nested_one_at.checked_add(11)?)?;
-        let identity_at = next_indexed_record_offset(bytes, nested_two_at.checked_add(11)?)?;
-        let next_at = next_indexed_record_offset(bytes, identity_at.checked_add(11)?)?;
-        for (offset, expected) in [
-            (paired_at, header.record_index),
-            (nested_one_at, header.record_index.checked_add(1)?),
-            (nested_two_at, header.record_index.checked_add(2)?),
-            (identity_at, header.record_index.checked_add(3)?),
-            (next_at, header.record_index.checked_add(4)?),
-        ] {
-            let (_, after_tag) =
-                lp_ascii_filtered_view(bytes, offset, 0..=2000, u8::is_ascii_graphic)?;
-            if View::u32_le_at(bytes, after_tag)? != expected {
-                return None;
-            }
-        }
-        let id_at = |delta: usize| identity_at.checked_add(delta);
-        if identity_at.checked_add(29)? != next_at
-            || bytes.get(id_at(11)?..id_at(21)?)? != [0; 10]
-            || bytes.get(id_at(25)?..id_at(29)?)? != [0; 4]
-        {
-            return None;
-        }
-        let value_at = id_at(21)?;
-        Some((
-            View::u32_le_at(bytes, value_at)?,
-            u64::try_from(value_at).ok()?,
-        ))
-    })()
+    let value_at = id_at(21)?;
+    Some((
+        View::u32_le_at(bytes, value_at)?,
+        u64::try_from(value_at).ok()?,
+    ))
 }
 
 #[cfg(test)]

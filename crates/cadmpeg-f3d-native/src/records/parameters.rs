@@ -611,11 +611,31 @@ pub struct DesignParameterOwner {
     order: ParameterFrameOrder,
 }
 
+/// The order of the three consecutive records of a parameter owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ParameterFrameOrder {
+pub enum ParameterFrameOrder {
     OwnerParameterCompanion,
     ParameterOwnerCompanion,
     OwnerCompanionParameter,
+}
+
+impl ParameterFrameOrder {
+    /// The first record index and the order that the three record indexes
+    /// follow.
+    pub fn of(owner: u32, parameter: u32, companion: u32) -> Option<(u32, Self)> {
+        let consecutive = |first: u32, second: u32, third: u32| {
+            first.checked_add(1) == Some(second) && first.checked_add(2) == Some(third)
+        };
+        if consecutive(owner, parameter, companion) {
+            Some((owner, Self::OwnerParameterCompanion))
+        } else if consecutive(parameter, owner, companion) {
+            Some((parameter, Self::ParameterOwnerCompanion))
+        } else if consecutive(owner, companion, parameter) {
+            Some((owner, Self::OwnerCompanionParameter))
+        } else {
+            None
+        }
+    }
 }
 
 impl DesignParameterOwner {
@@ -736,29 +756,11 @@ impl TryFrom<DesignParameterOwnerWire> for DesignParameterOwner {
     type Error = String;
     fn try_from(wire: DesignParameterOwnerWire) -> Result<Self, Self::Error> {
         let evaluated_value = wire.evaluated_value;
-        let (base_index, order) = if wire.record_index.checked_add(1)
-            == Some(wire.parameter_record_index)
-            && wire.record_index.checked_add(2) == Some(wire.companion_record_index)
-        {
-            (
-                wire.record_index,
-                ParameterFrameOrder::OwnerParameterCompanion,
-            )
-        } else if wire.parameter_record_index.checked_add(1) == Some(wire.record_index)
-            && wire.parameter_record_index.checked_add(2) == Some(wire.companion_record_index)
-        {
-            (
-                wire.parameter_record_index,
-                ParameterFrameOrder::ParameterOwnerCompanion,
-            )
-        } else if wire.record_index.checked_add(1) == Some(wire.companion_record_index)
-            && wire.record_index.checked_add(2) == Some(wire.parameter_record_index)
-        {
-            (
-                wire.record_index,
-                ParameterFrameOrder::OwnerCompanionParameter,
-            )
-        } else {
+        let Some((base_index, order)) = ParameterFrameOrder::of(
+            wire.record_index,
+            wire.parameter_record_index,
+            wire.companion_record_index,
+        ) else {
             return Err("record_index, parameter_record_index, and companion_record_index must follow a parameter frame order".into());
         };
         let modern = matches!(

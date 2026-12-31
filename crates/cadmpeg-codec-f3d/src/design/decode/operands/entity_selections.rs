@@ -215,21 +215,10 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
     // Persistent selections use a ten-byte prelude and a u32 presence value.
     // Face-recipe selections add two prelude bytes, encode presence as one
     // byte, and add three zero bytes before the first UTF-16 length.
-    let asset_start = if bytes.get(
-        start.checked_add(11_usize)?
-            ..start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?,
-    )? == [0; 10]
-        && bytes.get(start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?) == Some(&1)
-        && View::u32_le_at(
-            bytes,
-            start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?,
-        )? == record_index.checked_add(3)?
-        && bytes.get(
-            start.checked_add(26_usize)?..start.checked_add(coil_persist_sel::ASSET_PRESENCE)?,
-        )? == [0; 6]
-        && View::u32_le_at(bytes, start.checked_add(coil_persist_sel::ASSET_PRESENCE)?)? == 1
+    let asset_start = if let Some(asset_start) =
+        persistent_selection_asset_start(bytes, start, record_index.checked_add(3)?)
     {
-        start.checked_add(coil_persist_sel::ASSET_UUID_LENGTH)?
+        asset_start
     } else if let Some(asset_start) = typed_nested_selection_asset_start(bytes, start, record_index)
     {
         asset_start
@@ -284,7 +273,10 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
 
 /// The asset GUID, context GUID and serialization form that start at
 /// `asset_start`.
-fn parse_selection_guid_prefix(bytes: &[u8], asset_start: usize) -> Option<EntitySelectionPrefix> {
+pub(in crate::design::decode) fn parse_selection_guid_prefix(
+    bytes: &[u8],
+    asset_start: usize,
+) -> Option<EntitySelectionPrefix> {
     let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_start, 1..=256)?;
     let (context_text, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
     let (context_id, context_units_at) =
@@ -361,23 +353,45 @@ pub(in crate::design::decode) fn selection_plane_frame(
 /// inline type GUIDs writes the reference to record `N+3` as a typed
 /// reference: the persistent-prefix reference with its LP-ASCII target type
 /// GUID after the u64 target entity ID.
+/// Matches the ten zero bytes and the marked reference to
+/// `nested_record_index` that start a persistent selection.
+fn nested_selection_marker(bytes: &[u8], start: usize, nested_record_index: u32) -> Option<()> {
+    (bytes.get(
+        start.checked_add(11_usize)?
+            ..start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?,
+    )? == [0; 10]
+        && bytes.get(start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?) == Some(&1)
+        && View::u32_le_at(
+            bytes,
+            start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?,
+        )? == nested_record_index)
+        .then_some(())
+}
+
+/// The offset of the asset identifier in a persistent selection that names
+/// `nested_record_index` and states one asset.
+pub(in crate::design::decode) fn persistent_selection_asset_start(
+    bytes: &[u8],
+    start: usize,
+    nested_record_index: u32,
+) -> Option<usize> {
+    nested_selection_marker(bytes, start, nested_record_index)?;
+    if bytes
+        .get(start.checked_add(26_usize)?..start.checked_add(coil_persist_sel::ASSET_PRESENCE)?)?
+        != [0; 6]
+        || View::u32_le_at(bytes, start.checked_add(coil_persist_sel::ASSET_PRESENCE)?)? != 1
+    {
+        return None;
+    }
+    start.checked_add(coil_persist_sel::ASSET_UUID_LENGTH)
+}
+
 fn typed_nested_selection_asset_start(
     bytes: &[u8],
     start: usize,
     record_index: u32,
 ) -> Option<usize> {
-    if bytes.get(
-        start.checked_add(11_usize)?
-            ..start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?,
-    )? != [0; 10]
-        || bytes.get(start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?) != Some(&1)
-        || View::u32_le_at(
-            bytes,
-            start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?,
-        )? != record_index.checked_add(3)?
-    {
-        return None;
-    }
+    nested_selection_marker(bytes, start, record_index.checked_add(3)?)?;
     let nested_record_at = start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?;
     let type_guid_at = nested_record_at.checked_add(8_usize)?;
     if bytes.get(nested_record_at.checked_add(4_usize)?..type_guid_at)? != [0; 4] {
@@ -394,13 +408,13 @@ fn typed_nested_selection_asset_start(
     after_type_guid.checked_add(6)
 }
 
-struct NestedIdentity {
-    identity_at: usize,
-    next_at: usize,
-    next_record_index: u32,
+pub(in crate::design::decode) struct NestedIdentity {
+    pub(in crate::design::decode) identity_at: usize,
+    pub(in crate::design::decode) next_at: usize,
+    pub(in crate::design::decode) next_record_index: u32,
 }
 
-fn nested_identity<const NESTED: u32>(
+pub(in crate::design::decode) fn nested_identity<const NESTED: u32>(
     bytes: &[u8],
     after_context_id: usize,
     record_index: u32,
@@ -683,25 +697,9 @@ pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_fra
     let start = usize::try_from(byte_offset).ok()?;
     let identity_record_index = record_index.checked_add(2)?;
     let next_expected = record_index.checked_add(3)?;
-    if bytes.get(
-        start.checked_add(11_usize)?
-            ..start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?,
-    )? != [0; 10]
-        || bytes.get(start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?) != Some(&1)
-        || View::u32_le_at(
-            bytes,
-            start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?,
-        )? != identity_record_index
-        || bytes.get(
-            start.checked_add(26_usize)?..start.checked_add(coil_persist_sel::ASSET_PRESENCE)?,
-        )? != [0; 6]
-        || View::u32_le_at(bytes, start.checked_add(coil_persist_sel::ASSET_PRESENCE)?)? != 1
-    {
-        return None;
-    }
     let prefix = parse_selection_guid_prefix(
         bytes,
-        start.checked_add(coil_persist_sel::ASSET_UUID_LENGTH)?,
+        persistent_selection_asset_start(bytes, start, identity_record_index)?,
     )?;
     let NestedIdentity {
         identity_at,

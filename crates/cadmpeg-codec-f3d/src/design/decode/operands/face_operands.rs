@@ -219,6 +219,29 @@ struct FaceOperandTask<'a> {
     is_surface_trim_tool: bool,
 }
 
+/// The reading of each task in its order, in parallel for two or more. A fatal
+/// error of a parallel reading stops the others.
+fn parse_face_operand_tasks(
+    ctx: &DecodeContext<'_>,
+    tasks: &[FaceOperandTask<'_>],
+    recipe_index: &RecipeIndex<'_>,
+) -> Result<Vec<Option<Result<DesignFaceOperand, CodecError>>>, CodecError> {
+    let parse = |ctx: &DecodeContext<'_>, task: &FaceOperandTask<'_>| {
+        parse_face_operand_with_index(ctx, task.bytes, &task.records, task.frame, recipe_index)
+    };
+    if tasks.len() < 2 {
+        return Ok(tasks.iter().map(|task| parse(ctx, task)).collect());
+    }
+    ctx.try_map_ordered_with(
+        cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism()),
+        tasks,
+        |ctx, task| match parse(ctx, task) {
+            Some(Err(e)) if e.is_fatal() => Err(e),
+            other => Ok(other),
+        },
+    )
+}
+
 pub(crate) fn recover_face_operand(
     operand: Result<DesignFaceOperand, CodecError>,
     losses: &mut Vec<LossNote>,
@@ -510,35 +533,7 @@ pub(crate) fn decode_face_operands(
             });
         }
     }
-    let group_results = if tasks.len() >= 2 {
-        ctx.try_map_ordered_with(
-            cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism()),
-            &tasks,
-            |ctx, task| match parse_face_operand_with_index(
-                ctx,
-                task.bytes,
-                &task.records,
-                task.frame,
-                &recipe_index,
-            ) {
-                Some(Err(e)) if e.is_fatal() => Err(e),
-                other => Ok(other),
-            },
-        )?
-    } else {
-        tasks
-            .iter()
-            .map(|task| {
-                parse_face_operand_with_index(
-                    ctx,
-                    task.bytes,
-                    &task.records,
-                    task.frame,
-                    &recipe_index,
-                )
-            })
-            .collect()
-    };
+    let group_results = parse_face_operand_tasks(ctx, &tasks, &recipe_index)?;
     for (task, result) in tasks.iter().zip(group_results) {
         if let Some(operand) = result {
             let Some(operand) =
@@ -668,35 +663,7 @@ pub(crate) fn decode_face_operands(
             });
         }
     }
-    let scope_results = if tasks.len() >= 2 {
-        ctx.try_map_ordered_with(
-            cadmpeg_core::parallelism::Schedule::at_once(cadmpeg_core::parallelism()),
-            &tasks,
-            |ctx, task| match parse_face_operand_with_index(
-                ctx,
-                task.bytes,
-                &task.records,
-                task.frame,
-                &recipe_index,
-            ) {
-                Some(Err(e)) if e.is_fatal() => Err(e),
-                other => Ok(other),
-            },
-        )?
-    } else {
-        tasks
-            .iter()
-            .map(|task| {
-                parse_face_operand_with_index(
-                    ctx,
-                    task.bytes,
-                    &task.records,
-                    task.frame,
-                    &recipe_index,
-                )
-            })
-            .collect()
-    };
+    let scope_results = parse_face_operand_tasks(ctx, &tasks, &recipe_index)?;
     for (task, result) in tasks.iter().zip(scope_results) {
         if let Some(operand) = result {
             if let Some(operand) =

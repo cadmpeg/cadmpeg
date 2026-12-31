@@ -577,13 +577,12 @@ fn a_recipe_with_three_closing_table_entries_binds_its_face() {
     );
 }
 #[test]
-fn mixed_nodes_side_candidates_is_linear_in_prefix_not_remaining_len() {
+fn mixed_nodes_side_candidate_is_linear_in_prefix_not_remaining_len() {
     let mut words = vec![2, 0, -1, 1, -1, 0, 0, -1];
     words.extend(std::iter::repeat_n(0, 5000));
     let budget = cadmpeg_core::decode::WorkBudget::new(32);
-    let candidates = super::mixed_nodes::side_candidates(&budget, &words, 2);
-    assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].0 .1, Vec::<i32>::new());
+    let ((_, edge_ordinals), _) = super::mixed_nodes::side_candidate(&budget, &words, 2).unwrap();
+    assert_eq!(edge_ordinals, Vec::<i32>::new());
     assert!(!budget.exhausted());
 }
 

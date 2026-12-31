@@ -5,6 +5,7 @@ use super::{
     find_by_sketch_id, forms_one_chain, loft_spatial_section, section_owner, BoundSketchSelections,
     SketchProfileResolution,
 };
+use crate::design::feature_project::sweep_loft::sweep_section_groups;
 use crate::design::profiles::ProfileRef;
 use crate::design::sketch_curves::SketchCurveIndex;
 use cadmpeg_core::decode::DecodeContext;
@@ -13,7 +14,6 @@ use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 /// Add the section of each Sweep profile group whose one member is a
 /// sketch-profile operand in a spatial Sketch to the sections of `bound`. A
@@ -41,18 +41,8 @@ pub(super) fn bind(
                     && group.scope_record_index == scope.record_index
             })
             .collect::<Vec<_>>();
-        // The profile of a guide-surface Sweep is the group beside the one that
-        // holds the sketch-profile record.
-        if owned
-            .iter()
-            .any(|group| group.role() == DesignOperandRole::FACES)
-        {
-            continue;
-        }
-        for group in owned
-            .into_iter()
-            .filter(|group| group.role() == DesignOperandRole::PROFILE)
-        {
+        let carrier = scope.sweep_profile().map(|profile| profile.record_index);
+        for group in sweep_section_groups(&owned, carrier) {
             let Some(operand) = scope
                 .sweep_profile()
                 .into_iter()
