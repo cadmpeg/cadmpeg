@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::Picks;
 
