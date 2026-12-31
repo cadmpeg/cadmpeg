@@ -280,6 +280,54 @@ fn jt_tessellations_report_a_bounded_shape_node_once() {
 }
 
 #[test]
+fn jt_v2_material_emits_display_color_unresolved_loss() {
+    let material = crate::native::display_jt::DisplayJtMaterialAttribute {
+        id: "mat-v2".into(),
+        element: "scene-element".into(),
+        object_id: 99,
+        state_flags: 0,
+        field_inhibit_flags: 0,
+        version: cadmpeg_jt::elements::JtMaterialVersion::try_from((2, Some(0.5))).unwrap(),
+        data_flags: 0,
+        ambient: crate::native::display_jt::jt_rgba_from_wire([0.1, 0.2, 0.3, 1.0]).unwrap(),
+        diffuse: crate::native::display_jt::jt_rgba_from_wire([0.4, 0.5, 0.6, 1.0]).unwrap(),
+        specular: crate::native::display_jt::jt_rgba_from_wire([0.7, 0.8, 0.9, 1.0]).unwrap(),
+        emission: crate::native::display_jt::jt_rgba_from_wire([0.0, 0.0, 0.0, 1.0]).unwrap(),
+        shininess: cadmpeg_jt::elements::JtShininess::new(16.0).unwrap(),
+        source_offset: 0,
+    };
+    let inputs = crate::native::display_jt::DisplayJtTessellationInputs {
+        meshes: &[],
+        coordinates: &[],
+        normals: &[],
+        colors: &[],
+        texture_coordinates: &[],
+        vertex_flags: &[],
+        vertex_headers: &[],
+        coordinate_headers: &[],
+        shape_elements: &[],
+        bindings: &[],
+        shape_nodes: &[],
+        base_nodes: &[],
+        group_nodes: &[],
+        instance_nodes: &[],
+        transforms: &[],
+        materials: std::slice::from_ref(&material),
+        compressed_elements: &[],
+    };
+    let mut losses = Vec::new();
+    let tessellations = crate::test_support::with_decode_context(|ctx| {
+        crate::native::display_jt::display_jt_tessellations(ctx, &inputs, &mut losses)
+    })
+    .unwrap();
+    assert!(tessellations.is_empty());
+    assert!(losses.iter().any(|loss| {
+        loss.code == crate::loss::NxLossCode::DisplayColorUnresolved.kind()
+            && loss.message.contains("JT version-2")
+    }));
+}
+
+#[test]
 fn jt_tessellations_report_an_unresolved_mesh_as_dropped() {
     let (tessellations, losses) = tessellate_scene(2, false, None);
     assert_eq!(tessellations, 0);

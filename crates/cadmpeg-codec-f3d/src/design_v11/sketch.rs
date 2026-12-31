@@ -1130,14 +1130,21 @@ fn relation(
 ) -> (Statement<Planar>, bool) {
     let kind = &constraint.definition;
     let bind = |parameter: &ParameterId, of: ValueKind, value: f64| {
-        scope
-            .parameters
-            .iter()
-            .any(|candidate| &candidate.id == parameter && candidate.kind == Some(of.clone()))
-            .then_some(())?;
         let ValueKind::Quantity(quantity) = of else {
             return Some(false);
         };
+        scope
+            .parameters
+            .iter()
+            .any(|candidate| {
+                &candidate.id == parameter
+                    && cadmpeg_ir::design::parameter::dimension_binding(
+                        candidate.kind.as_ref(),
+                        quantity,
+                        false,
+                    ) == cadmpeg_ir::design::parameter::DimensionBinding::Parameter
+            })
+            .then_some(())?;
         let stored = scope.records.stored_value(parameter, quantity)?.get();
         if scalar_close(stored, value) {
             Some(false)
@@ -1181,10 +1188,25 @@ fn dimension(
     scope: &Scope<'_>,
     out: &mut Sketches,
 ) -> (bool, Option<ScalarDimension>) {
-    let bound = scope.parameters.iter().any(|candidate| {
-        &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
-    }) || out.parameters.iter().any(|minted| &minted.id == parameter)
-        || (reference && mint(parameter, quantity, owner, scope, out));
+    let held = scope
+        .parameters
+        .iter()
+        .find(|candidate| &candidate.id == parameter)
+        .map(|candidate| candidate.kind.as_ref())
+        .or_else(|| {
+            out.parameters
+                .iter()
+                .find(|minted| &minted.id == parameter)
+                .map(|minted| minted.kind.as_ref())
+        })
+        .flatten();
+    let bound = match cadmpeg_ir::design::parameter::dimension_binding(held, quantity, reference) {
+        cadmpeg_ir::design::parameter::DimensionBinding::Parameter => true,
+        cadmpeg_ir::design::parameter::DimensionBinding::Mint => {
+            mint(parameter, quantity, owner, scope, out)
+        }
+        cadmpeg_ir::design::parameter::DimensionBinding::Unbound => false,
+    };
     let value = if bound {
         ScalarDimension::bound(parameter.clone(), quantity)
     } else if reference {
