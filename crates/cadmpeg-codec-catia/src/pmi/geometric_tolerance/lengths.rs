@@ -40,7 +40,7 @@ impl Lengths {
     }
 }
 
-impl Graph<'_, '_> {
+impl Graph<'_, '_, '_> {
     pub(super) fn lengths(&self, named: &NamedRecords<'_>, entity: &CatiaEntityRecord) -> Lengths {
         let projected = self.selected(
             entity.entity_id,

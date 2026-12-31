@@ -83,9 +83,10 @@ fn sample_chart() -> [f64; 9] {
 fn translated_rotated_chart_preserves_all_nine_source_values() {
     let values = sample_chart();
     for wide in [false, true] {
-        let (origin, horizontal, vertical) =
+        let (origin, chart_frame, vertical) =
             chart(&entity(frame(&values, wide)), &catalog(), DATA_BLOC_INDEX)
                 .expect("complete chart");
+        let horizontal = *chart_frame.reference().as_raw();
         let actual = [
             horizontal.x,
             horizontal.y,
