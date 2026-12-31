@@ -105,7 +105,7 @@ struct GeometryMap<'a> {
 
 impl<'a> GeometryMap<'a> {
     fn build(topology: &'a Topology, workers: usize) -> Self {
-        let total = topology.record_count();
+        let total = topology.entity_count();
         let build_shard = |shard: usize| {
             let mut map = FastMap::with_capacity_and_hasher(
                 ceil_div(total, GEOM_SHARDS),
@@ -191,7 +191,7 @@ fn insert_topology_shard<'a>(
 
 fn entities(topology: &Topology) -> FastMap<&str, (Arena, Option<usize>)> {
     let mut map =
-        FastMap::with_capacity_and_hasher(topology.record_count(), FastBuildHasher::default());
+        FastMap::with_capacity_and_hasher(topology.entity_count(), FastBuildHasher::default());
     insert_topology_shard(topology, None, &mut map);
     map
 }
@@ -379,7 +379,7 @@ impl<'a> States<'a> {
                 .product_definitions
                 .iter()
                 .any(|definition| !definition.instance_bodies.is_empty());
-        let total_geom = ir.geometry.record_count();
+        let total_geom = ir.geometry.entity_count();
         let (layers, geometry, index_res) = if worker_count >= 2
             && total_geom >= PARALLEL_GEOM_RECORDS
         {
