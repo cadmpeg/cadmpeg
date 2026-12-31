@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     CornerRelief, CornerSeamForm, SheetMetal, SheetMetalKind,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Anchor, Members, Picks, Selection, SetSelection};
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection, SetSelection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};

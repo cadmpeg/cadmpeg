@@ -12,7 +12,7 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ops::sheet_metal::{
     CornerRelief as Relief, CornerReliefCentre, SheetMetalKind,
 };
-use cadmpeg_ir::design::selection::{Anchor, Members, NativeOwner, Picks, SetSelection};
+use cadmpeg_ir::design::selection::{Anchor, NativeOwner, Picks, SetSelection};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 
