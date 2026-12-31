@@ -658,6 +658,12 @@ mod tests {
     }
 
     #[test]
+    fn blocks_nested_past_the_limit_are_refused() {
+        let tokens = [TOK_BLOCK_START; MAX_DEPTH + 2];
+        assert_eq!(evaluations_until_refused(&tokens, 1), 0);
+    }
+
+    #[test]
     fn a_loop_that_reads_no_bit_spends_one_budget_for_all_evaluations() {
         let tokens = [TOK_FOR, TOK_VALUE_CONSTANT, 999_000, TOK_VALUE_DECLARE, 1];
         let ran = evaluations_until_refused(&tokens, 1000);

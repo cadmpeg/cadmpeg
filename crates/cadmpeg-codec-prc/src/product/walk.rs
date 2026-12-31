@@ -36,7 +36,7 @@ use crate::product::{node_path, place, Lowered, NodeTarget, ProductTree};
 
 /// Deepest assembly that is followed.
 // resource-cap: MAX_PRODUCT_DEPTH = 2
-const MAX_PRODUCT_DEPTH: usize = 256;
+const MAX_PRODUCT_DEPTH: usize = 64;
 
 /// Longest prototype chain that is followed.
 // resource-cap: MAX_PROTOTYPE_CHAIN = 2

@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::super::reader::Reader;
-use crate::framed_string::MARKER as STRING_MARKER;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 /// The bytes before that GUID: u16 `0`, the u32 word and ten zero bytes.
 pub(super) const WORD_GUID_LEAD: usize = 16;

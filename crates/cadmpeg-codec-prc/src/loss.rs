@@ -51,6 +51,7 @@ pub(crate) enum PrcLossCode {
     AppearanceLimitExceeded,
     MarkupTessIncomplete,
     MarkupLinkUnresolved,
+    MarkupFollowStateOmitted,
     MarkupValueUnitUnstated,
     ViewMetadataOmitted,
     PdfXrefRebuilt,
@@ -217,6 +218,10 @@ impl PrcLossCode {
             Self::MarkupLinkUnresolved => (
                 "pmi.markup-link-unresolved",
                 LossTaxonomy::ReferenceGraphNotClosed,
+            ),
+            Self::MarkupFollowStateOmitted => (
+                "pmi.follow-state-omitted",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::MarkupValueUnitUnstated => ("pmi.value-unit-unstated", LossTaxonomy::PmiOmitted),
             Self::ViewMetadataOmitted => (
@@ -485,6 +490,11 @@ mod tests {
                 PrcLossCode::MarkupLinkUnresolved,
                 "pmi.markup-link-unresolved",
                 LossTaxonomy::ReferenceGraphNotClosed,
+            ),
+            (
+                PrcLossCode::MarkupFollowStateOmitted,
+                "pmi.follow-state-omitted",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             (
                 PrcLossCode::MarkupValueUnitUnstated,

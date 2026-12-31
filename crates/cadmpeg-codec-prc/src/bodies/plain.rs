@@ -185,7 +185,7 @@ pub(crate) fn plain_body_to_input(
 }
 
 // resource-cap: MAX_REF_DEPTH = 1
-const MAX_REF_DEPTH: usize = 64;
+const MAX_REF_DEPTH: usize = 32;
 
 struct PlainBuilder<'a> {
     decode: &'a DecodeContext<'a>,

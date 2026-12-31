@@ -309,7 +309,7 @@ fn read_markup(reader: &mut BitReader<'_>, ctx: &mut ReadCtx<'_, '_>) -> Result<
     })
 }
 
-fn read_annotation_entity(
+pub(super) fn read_annotation_entity(
     reader: &mut BitReader<'_>,
     ctx: &mut ReadCtx<'_, '_>,
     depth: usize,

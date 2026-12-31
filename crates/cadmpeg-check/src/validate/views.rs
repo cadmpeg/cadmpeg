@@ -11,7 +11,7 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::views::ViewCamera;
 
-use super::{record_finding, record_missing};
+use super::record_finding;
 
 /// The greatest cosine between a camera's up direction and its line of sight.
 const NORMAL_COSINE: f64 = 1e-6;
@@ -21,23 +21,6 @@ pub(super) fn check_saved_views(ir: &CadIr, findings: &mut Vec<Finding>) {
     for view in &ir.model.saved_views {
         let id = view.id.as_str();
         let definition = view.definition.as_ref().map(ProductDefinitionId::as_str);
-        let definitions = &ir.model.product_definitions;
-        if let Some(missing) = definition.filter(|named| {
-            !definitions
-                .iter()
-                .any(|record| record.id.as_str() == *named)
-        }) {
-            record_missing(
-                findings,
-                Check::ReferentialIntegrity,
-                id,
-                missing,
-                cadmpeg_ir::rule!(
-                    "saved_views.references-missing-product-definition",
-                    "references missing product definition `{missing}`"
-                ),
-            );
-        }
         if view.home && !homes.insert(definition) {
             record_finding(
                 findings,
@@ -134,9 +117,18 @@ mod tests {
         );
         let mut placed = first;
         placed.definition = Some("test:model:product-definition#9".try_into().unwrap());
-        assert_eq!(
-            rules(vec![placed]),
-            ["saved_views.references-missing-product-definition"]
-        );
+        assert!(rules(vec![placed.clone()]).is_empty());
+        let mut ir = CadIr::empty();
+        ir.model.saved_views = vec![placed];
+        let missing: Vec<_> = crate::validate::validate_neutral(&ir)
+            .expect("validate")
+            .findings
+            .into_iter()
+            .filter(|finding| {
+                finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                    && finding.missing.as_deref() == Some("test:model:product-definition#9")
+            })
+            .collect();
+        assert_eq!(missing.len(), 1, "{missing:#?}");
     }
 }

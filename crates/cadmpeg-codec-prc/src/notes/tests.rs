@@ -15,14 +15,17 @@ use cadmpeg_ir::ids::{ShellId, SurfaceId};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+use cadmpeg_ir::views::SavedView;
 
 use super::*;
 use crate::model::common::{
     prc_type, AdditionalTargetData, ContentPrcBase, ContentPrcRefBase, GraphicsContent,
     MarkupLinkedItem, PrcBaseWithGraphics, ReferenceData, ReferenceOnPrcBase, ReferenceOnTopology,
+    SurfacePlane,
 };
 use crate::model::tess::{ContentBaseTessData, FileStructureTessellation, TessMarkup};
-use crate::model::tree::{FileStructureTree, Leader, Markup, MarkupData, PartDefinition};
+use crate::model::tree::AnnotationEntity;
+use crate::model::tree::{FileStructureTree, Leader, Markup, MarkupData, PartDefinition, View};
 use crate::model::PrcFileStructure;
 use crate::product::ProductTree;
 
@@ -105,14 +108,20 @@ fn lower(data: MarkupData, drawings: Vec<TessMarkup>) -> (CadIr, Vec<LossNote>) 
     lower_into(CadIr::empty(), data, drawings)
 }
 
-fn lower_into(
+fn lower_into(ir: CadIr, data: MarkupData, drawings: Vec<TessMarkup>) -> (CadIr, Vec<LossNote>) {
+    lower_views_into(ir, data, Vec::new(), drawings)
+}
+
+fn lower_views_into(
     mut ir: CadIr,
     data: MarkupData,
+    views: Vec<View>,
     drawings: Vec<TessMarkup>,
 ) -> (CadIr, Vec<LossNote>) {
     let tree = FileStructureTree {
         parts: vec![PartDefinition {
             markups: data,
+            views,
             ..PartDefinition::default()
         }],
         ..FileStructureTree::default()
@@ -179,8 +188,8 @@ fn a_face_link_counts_context_and_body_from_one_and_the_face_from_zero() {
             }),
         })),
         extended_reference: None,
-        show_markup: true,
-        delete_markup: false,
+        markup_follows_target: false,
+        leader_follows_target: false,
         user_data_bits: 0,
     };
     let mut note = markup(1, 1, 0, 1);
@@ -217,8 +226,8 @@ fn a_frame_links_its_datum_and_keeps_the_drawing() {
             biased_index_local_coordinate_system: 0,
             reference: Some(ReferenceData::PrcBase(reference(prc_type::RI_PLANE, 99))),
             extended_reference: None,
-            show_markup: true,
-            delete_markup: false,
+            markup_follows_target: true,
+            leader_follows_target: false,
             user_data_bits: 0,
         }],
         leaders: vec![Leader {
@@ -278,6 +287,7 @@ fn a_frame_links_its_datum_and_keeps_the_drawing() {
     assert_eq!((zones.len(), modifiers.len()), (1, 1));
     for code in [
         PrcLossCode::MarkupLinkUnresolved,
+        PrcLossCode::MarkupFollowStateOmitted,
         PrcLossCode::MarkupValueUnitUnstated,
     ] {
         assert!(losses.iter().any(|note| code.matches(note)));
@@ -294,6 +304,57 @@ fn a_frame_links_its_datum_and_keeps_the_drawing() {
         "{:?}",
         report.findings
     );
+}
+
+#[test]
+fn a_view_shows_a_markup_as_the_graphics_of_its_linked_item_state() {
+    for (bits, shown) in [(0x0001, true), (0x0000, false)] {
+        let mut link = MarkupLinkedItem {
+            base: base("", 10),
+            biased_index_local_coordinate_system: 0,
+            reference: Some(ReferenceData::PrcBase(reference(prc_type::MKP_MARKUP, 1))),
+            extended_reference: None,
+            markup_follows_target: false,
+            leader_follows_target: false,
+            user_data_bits: 0,
+        };
+        link.base.graphics.behavior_bit_field = bits;
+        let view = View {
+            base: base("V", 30),
+            annotations: Vec::new(),
+            annotation_plane: SurfacePlane::default(),
+            scene_display_parameters: None,
+            for_annotations: None,
+            is_default: None,
+            is_direction: None,
+            linked_items: vec![reference(prc_type::MISC_MARKUP_LINKED_ITEM, 10)],
+            filters: Vec::new(),
+            user_data_bits: 0,
+        };
+        let data = MarkupData {
+            linked_items: vec![link],
+            markups: vec![markup(1, 2, 11, 1)],
+            ..MarkupData::default()
+        };
+        let id = crate::ids::saved_view_id(0, 0, "part", 0, 0).expect("view id");
+        let mut ir = CadIr::empty();
+        ir.model.saved_views.push(SavedView {
+            id: id.clone(),
+            definition: None,
+            name: None,
+            home: false,
+            camera: None,
+            section: None,
+            native_ref: None,
+        });
+
+        let (ir, _) = lower_views_into(ir, data, vec![view], vec![drawing(&["N"])]);
+
+        let settings = &presentation(&ir, "N").source_settings;
+        let listed = |setting: &str| settings.keys().any(|key| key.as_str() == setting);
+        assert_eq!(listed("prc:shown_in_views"), shown);
+        assert_eq!(listed("prc:hidden_in_views"), !shown);
+    }
 }
 
 #[test]
@@ -348,4 +409,26 @@ fn a_drawing_in_a_screen_block_or_one_that_is_missing_is_reported() {
     ] {
         assert!(losses.iter().any(|note| code.matches(note)), "{code:?}");
     }
+}
+
+#[test]
+fn annotation_sets_nested_past_the_limit_are_followed_to_it() {
+    let mut entity = AnnotationEntity::Reference {
+        base: base("leaf", 1),
+        linked_items: Vec::new(),
+        user_data_bits: 0,
+    };
+    for _ in 0..200 {
+        entity = AnnotationEntity::Set {
+            base: base("set", 2),
+            entities: vec![entity],
+            user_data_bits: 0,
+        };
+    }
+    let data = MarkupData {
+        annotation_entities: vec![entity],
+        ..MarkupData::default()
+    };
+    let (_, losses) = lower(data, Vec::new());
+    assert!(losses.is_empty(), "{losses:?}");
 }

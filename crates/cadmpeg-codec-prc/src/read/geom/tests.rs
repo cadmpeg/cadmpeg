@@ -443,3 +443,52 @@ fn stops_cleanly_on_compressed_body_and_rejects_invalid_backref() {
         BitError::Invalid { .. }
     ));
 }
+
+/// Reads `bytes` with `read` and returns why they are refused.
+fn refusal<T: std::fmt::Debug>(
+    bytes: &[u8],
+    read: impl FnOnce(&mut BitReader<'_>, &mut super::GeomCtx<'_, '_, '_>) -> Result<T, BitError>,
+) -> String {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let mut schema = SchemaTable::empty();
+    let mut rctx = ReadCtx::new(8137, &mut schema, &decode);
+    let mut gctx = super::GeomCtx::new(&mut rctx);
+    read(&mut BitReader::new(bytes), &mut gctx)
+        .expect_err("too deep")
+        .to_string()
+}
+
+#[test]
+fn surfaces_and_curves_nested_past_the_limit_are_refused() {
+    let mut surface = BitWriter::new();
+    let mut curve = BitWriter::new();
+    let mut function = BitWriter::new();
+    let mut body = BitWriter::new();
+    for _ in 0..super::MAX_GEOM_DEPTH + 2 {
+        surface.write_bool(false);
+        surface.write_u32(prc_type::SURF_OFFSET);
+        write_content_surface(&mut surface);
+        surface.write_bool(false);
+        write_uv_param(&mut surface, false);
+        curve.write_bool(false);
+        curve.write_u32(prc_type::CRV_TRANSFORM);
+        write_content_curve(&mut curve, true);
+        curve.write_bool(false);
+        write_param(&mut curve, 0.0, 1.0, 1.0, 0.0);
+        function.write_u32(prc_type::MATH_FCT_1D_FRACTION);
+        body.write_u32(prc_type::TOPO_BODY);
+    }
+    let refused = [
+        refusal(&surface.finish(), super::surfaces::read_ptr_surface),
+        refusal(&curve.finish(), super::curves::read_ptr_curve),
+        refusal(&function.finish(), super::curves::read_math_1d),
+        refusal(&body.finish(), |reader, gctx| {
+            super::read_topo_body(reader, gctx, prc_type::TOPO_BODY, 0)
+        }),
+    ];
+    for reason in refused {
+        assert!(reason.contains("nesting depth"), "{reason}");
+    }
+}

@@ -43,7 +43,7 @@ use super::math::{
 };
 
 // resource-cap: MAX_SURFACE_DEPTH = 1
-const MAX_SURFACE_DEPTH: usize = 64;
+const MAX_SURFACE_DEPTH: usize = 32;
 
 /// Largest entry difference at which a placement is the identity.
 const IDENTITY_TOLERANCE: f64 = 1.0e-12;

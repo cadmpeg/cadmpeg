@@ -687,3 +687,32 @@ fn decodes_and_lowers_closed_compressed_box_with_shared_edges() {
             .all(|l| matches!(l.boundary, LoopBoundary::Ring(_))));
     });
 }
+
+#[test]
+fn composite_curves_nested_past_the_limit_are_refused() {
+    let mut w = BitWriter::new();
+    for level in 0..70 {
+        write_entity_curve(&mut w, HCG_COMPOSITE);
+        // Only the outer composite ends at vertices; a member ends at points.
+        for end in [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] {
+            if level == 0 {
+                write_new_vertex(&mut w, end, 10, 0.01);
+            } else {
+                write_point_quant(&mut w, end, 10, 0.01);
+            }
+        }
+        w.write_u32(3);
+        w.write_bool(false);
+        w.write_u32(1);
+        w.write_bool(true);
+    }
+    let bytes = w.finish();
+    with_ctx(|ctx| {
+        let mut reader = BitReader::new(&bytes);
+        let mut state = CompressedRefState::new(1.0, 4, 0, 0, false).unwrap();
+        let mut read_base = |rd: &mut BitReader<'_>| StubHost.read_base_topo(rd);
+        let refused =
+            read_inline_curve(&mut reader, ctx, &mut state, &mut read_base).expect_err("too deep");
+        assert!(refused.to_string().contains("nesting"), "{refused}");
+    });
+}

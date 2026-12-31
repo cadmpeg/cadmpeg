@@ -4,7 +4,7 @@
 
 /// Maximum nesting of tree, representation-item, and annotation records.
 // resource-cap: MAX_ENTITY_DEPTH = 1
-pub(crate) const MAX_ENTITY_DEPTH: usize = 256;
+pub(crate) const MAX_ENTITY_DEPTH: usize = 64;
 
 /// 128-bit PRC identifier stored as four 32-bit words.
 pub(crate) type Uuid128 = [u32; 4];
@@ -431,8 +431,10 @@ pub(crate) struct MarkupLinkedItem {
     pub(crate) biased_index_local_coordinate_system: u32,
     pub(crate) reference: Option<ReferenceData>,
     pub(crate) extended_reference: Option<ReferenceData>,
-    pub(crate) show_markup: bool,
-    pub(crate) delete_markup: bool,
+    /// A markup that lists the item is hidden or deleted with its target.
+    pub(crate) markup_follows_target: bool,
+    /// A leader that lists the item is hidden or deleted with its target.
+    pub(crate) leader_follows_target: bool,
     pub(crate) user_data_bits: u32,
 }
 

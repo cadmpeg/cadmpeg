@@ -24,6 +24,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::loss::PrcLossCode;
 use crate::model::common::{Domain, Interval, Parameterization, Transform3d, UvParameterization};
+use crate::model::geom::MathFn3d;
 use crate::model::geom::{
     BaseTopology, Blend03Station, Curve, IntersectionCrossing, PlainGeomTables, Surface, TopoBody,
     TopoContext, TopoItem,
@@ -1282,4 +1283,45 @@ fn a_parameter_curve_on_a_stated_radius_blend_exchanges_its_parameters() {
         .map(|p| [p.u, p.v])
         .collect();
     assert_eq!(ends, [[0.0, 0.25], [1.0, 0.75]]);
+}
+
+#[test]
+fn surfaces_and_curves_referred_past_the_limit_are_left_out() {
+    // Surface n is the offset of surface n - 1, and curve n likewise.
+    let mut offsets = PlainGeomTables::default();
+    offsets.surfaces = (0u32..70)
+        .map(|below| Surface::Offset {
+            content: Default::default(),
+            transform: None,
+            uv: UvParameterization::default(),
+            base_surface: (below > 0).then_some(below),
+            offset_distance: 1.0,
+        })
+        .collect();
+    let (_, losses) = lower_one_face(offsets);
+    assert!(losses
+        .iter()
+        .any(|n| PrcLossCode::GeometrySurfaceUnsupported.matches(n)));
+
+    let mut swept = PlainGeomTables::default();
+    swept.curves = (0u32..70)
+        .map(|below| Curve::Transform {
+            content: Default::default(),
+            transform: None,
+            param: Default::default(),
+            base_curve: (below > 0).then_some(below),
+            math_fn: MathFn3d::Root,
+        })
+        .collect();
+    swept.surfaces = vec![Surface::Extrusion {
+        content: Default::default(),
+        transform: None,
+        uv: UvParameterization::default(),
+        sweep_vector: [0.0, 0.0, 1.0],
+        base_curve: Some(70),
+    }];
+    let (_, losses) = lower_one_face(swept);
+    assert!(losses
+        .iter()
+        .any(|n| PrcLossCode::GeometryCurveUnsupported.matches(n)));
 }

@@ -2,6 +2,10 @@
 //! Tests for the typed ISO 14739-1 section readers through the public
 //! [`crate::PrcCodec`] entry point.
 
+use crate::bits::schema::SchemaTable;
+use crate::bits::BitReader;
+use crate::read::common::ReadCtx;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::model::common::prc_type;
@@ -336,4 +340,68 @@ fn a_cut_off_stream_never_reads_as_complete() {
             "no unreadable section reported for a stream of {length} bytes"
         );
     }
+}
+
+#[test]
+fn decodes_ri_sets_nested_to_the_limit() {
+    let mut w = BitWriter::new();
+    let mut cur = String::new();
+    write_empty_tree_header(&mut w, &mut cur, 1);
+    w.write_u32(prc_type::ASM_PART_DEFINITION);
+    w.write_base_with_graphics("DeepPart", 1, 0, 0, 1, &mut cur);
+    w.write_vec3([0.0, 0.0, 0.0]);
+    w.write_vec3([1.0, 1.0, 1.0]);
+    w.write_u32(1);
+    let depth = crate::model::common::MAX_ENTITY_DEPTH;
+    for _ in 0..depth {
+        write_ri_set_open(&mut w, &mut cur, "S", 1);
+    }
+    w.write_u32(prc_type::RI_POINT_SET);
+    w.write_base_with_graphics("Leaf", 2, 0, 0, 1, &mut cur);
+    w.write_u32(0);
+    w.write_u32(0);
+    w.write_u32(0);
+    w.write_user_data(&[]);
+    for _ in 0..depth {
+        w.write_user_data(&[]);
+    }
+    for _ in 0..5 {
+        w.write_u32(0);
+    }
+    w.write_user_data(&[]);
+    w.write_u32(0);
+    write_empty_tree_trailer(&mut w, &mut cur, 0, 0);
+
+    let mut fx = PrcFixtureBuilder::new(8137, 8137, "Deep");
+    fx.tree = w.finish_zlib();
+    let bytes = fx.build();
+    let mut cursor = std::io::Cursor::new(bytes.as_slice());
+    let decoded = PrcCodec
+        .decode(&mut cursor, &DecodeOptions::default())
+        .expect("decode succeeds");
+    let attrs = &decoded.ir().source.as_ref().expect("source").attributes;
+    assert_eq!(
+        attrs.get("prc.section_unread_count").map(String::as_str),
+        Some("0")
+    );
+}
+
+#[test]
+fn rejects_excessive_annotation_set_nesting_without_stack_overflow() {
+    let mut w = BitWriter::new();
+    let mut cur = String::new();
+    for _ in 0..crate::model::common::MAX_ENTITY_DEPTH + 2 {
+        w.write_u32(prc_type::MKP_ANNOTATION_SET);
+        w.write_base_with_graphics("Set", 1, 0, 0, 1, &mut cur);
+        w.write_u32(1);
+    }
+    let bytes = w.finish();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let decode = DecodeContext::new(&arena, &policy, DecodeDemand::default());
+    let mut schema = SchemaTable::empty();
+    let mut ctx = ReadCtx::new(8137, &mut schema, &decode);
+    let refused = super::tree::read_annotation_entity(&mut BitReader::new(&bytes), &mut ctx, 0)
+        .expect_err("too deep");
+    assert!(refused.to_string().contains("nesting depth"), "{refused}");
 }

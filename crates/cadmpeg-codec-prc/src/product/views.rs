@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::PrcLossCode;
@@ -47,6 +48,13 @@ pub(crate) fn apply_view_nodes<'a>(
         .enumerate()
         .map(|(at, cloud)| (cloud.id.clone(), at))
         .collect();
+    let meshes: BTreeMap<_, _> = ir
+        .model
+        .tessellations
+        .iter()
+        .enumerate()
+        .map(|(at, mesh)| (mesh.id.clone(), at))
+        .collect();
     for occurrence in &ir.model.occurrences {
         uses.entry(occurrence.prototype.clone())
             .and_modify(|count| *count = count.checked_add(1).unwrap_or(*count))
@@ -73,6 +81,17 @@ pub(crate) fn apply_view_nodes<'a>(
                         .and_then(|&at| ir.geometry.bodies.get_mut(at))
                     {
                         body.visible = Some(node.visible);
+                    }
+                }
+                // A mesh without a body holds its own copy of the state.
+                if let Some(mesh) = item
+                    .mesh
+                    .as_ref()
+                    .and_then(|(_, id)| meshes.get(id))
+                    .and_then(|&at| ir.model.tessellations.get_mut(at))
+                {
+                    if let Meshed::Definition { visible, .. } = &mut mesh.of {
+                        *visible = Some(node.visible);
                     }
                 }
             }

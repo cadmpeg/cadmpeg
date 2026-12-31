@@ -24,7 +24,7 @@ use super::common::{
 
 /// Maximum nesting depth permitted inside recursive geometry/topology records.
 // resource-cap: MAX_GEOM_DEPTH = 1
-pub(super) const MAX_GEOM_DEPTH: usize = 64;
+pub(super) const MAX_GEOM_DEPTH: usize = 32;
 
 /// Mutable context-scoped state for one `PRC_TYPE_TOPO_Context` (`141`).
 pub(super) struct GeomCtx<'a, 's, 'c> {

@@ -565,10 +565,10 @@ pub(crate) fn read_markup_linked_item(
     } else {
         None
     };
-    let show_markup = reader.read_bool()?;
-    let delete_markup = reader.read_bool()?;
-    let _show_leader = reader.read_bool()?;
-    let _delete_leader = reader.read_bool()?;
+    let markup_shows_with_target = reader.read_bool()?;
+    let markup_deletes_with_target = reader.read_bool()?;
+    let leader_shows_with_target = reader.read_bool()?;
+    let leader_deletes_with_target = reader.read_bool()?;
     ctx.eval_schema(reader, prc_type::MISC_MARKUP_LINKED_ITEM)?;
     let user_data_bits = reader.read_user_data()?;
     Ok(MarkupLinkedItem {
@@ -576,8 +576,8 @@ pub(crate) fn read_markup_linked_item(
         biased_index_local_coordinate_system,
         reference,
         extended_reference,
-        show_markup,
-        delete_markup,
+        markup_follows_target: markup_shows_with_target || markup_deletes_with_target,
+        leader_follows_target: leader_shows_with_target || leader_deletes_with_target,
         user_data_bits,
     })
 }

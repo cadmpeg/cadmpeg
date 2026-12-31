@@ -94,7 +94,7 @@
 
 **Question.** How do the coordinates of a `FaceViewMode`, `FrameDrawMode`, or `FixedSizeMode` block map to model space for a given view, and how do `PRC_TYPE_ASM_Filter` entries of a view select the parts that it shows?
 
-**Known.** Each block states an origin. A view lists annotations, linked items with visibility flags, and filters.
+**Known.** Each block states an origin. A view lists annotations, linked items whose graphics behaviour states their visibility, and filters.
 
 **Need.** One model with a known screen block and a view that hides one known part.
 

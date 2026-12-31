@@ -18,7 +18,8 @@ use cadmpeg_ir::CadIr;
 use crate::loss::PrcLossCode;
 use crate::model::common::prc_type;
 use crate::product::{
-    add_layers, attach_meshes, complete_root, node_path, Channels, ItemBinding, ProductTree,
+    add_layers, apply_view_nodes, attach_meshes, complete_root, node_path, Channels, ItemBinding,
+    NodeTarget, ProductTree, ViewNode,
 };
 use crate::test_writer::{BitWriter, PrcFixtureBuilder};
 use crate::PrcCodec;
@@ -726,6 +727,59 @@ fn the_default_pdf_view_hides_the_nodes_it_names() {
 }
 
 #[test]
+fn the_default_pdf_view_sets_the_state_of_an_item_that_is_only_a_mesh() {
+    let definition = ProductDefinitionId::mint("test:model:product-definition#p").expect("id");
+    let id = TessellationId::mint("test:mesh:tessellation#m").expect("id");
+    let node = node_path::item_node_name("M", "0a", "0b");
+    let identifier = node_path::identifier_of(&node)
+        .expect("identifier")
+        .to_owned();
+    let points = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+    ];
+    let triangles =
+        TessellationMesh::from_list_lanes(points, vec![[0, 1, 2]], None).expect("triangle");
+    let mesh = Tessellation::new(id.clone(), triangles, Vec::new()).expect("mesh");
+
+    for stored in [true, false] {
+        let mut tree = ProductTree {
+            items: vec![ItemBinding {
+                definition: definition.clone(),
+                name: None,
+                visible: stored,
+                body: None,
+                mesh: Some((id.clone(), id.clone())),
+                channels: Channels::default(),
+                entry: None,
+                exact: None,
+            }],
+            nodes: [(identifier.clone(), (node.clone(), NodeTarget::Item(0)))].into(),
+            ..ProductTree::default()
+        };
+        let mut ir = CadIr::empty();
+        let arena = DecodeArena::new();
+        let ctx =
+            DecodeContext::for_loaded_input(&arena, &DecodePolicy::default(), 0).expect("context");
+        attach_meshes(&ctx, &mut ir, &tree, [(id.clone(), mesh.clone())].into()).expect("attach");
+        let mut losses = Vec::new();
+
+        let view = ViewNode {
+            name: &node,
+            visible: !stored,
+        };
+        apply_view_nodes(&mut ir, &mut tree, [view], &mut losses);
+
+        assert!(matches!(
+            ir.model.tessellations[0].of,
+            Meshed::Definition { visible: Some(state), .. } if state != stored
+        ));
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
 fn a_layer_holds_the_items_of_its_number() {
     let item = |name: &str| PresentationItem::Occurrence {
         occurrence: OccurrenceId::mint(format!("test:model:occurrence#{name}")).expect("id"),
@@ -964,4 +1018,18 @@ fn what_a_reference_a_filter_or_a_value_cannot_apply_is_named() {
     ] {
         assert!(has_loss(&result, code), "{code:?}");
     }
+}
+
+#[test]
+fn sons_nested_past_the_limit_end_with_a_loss() {
+    let products: Vec<_> = (0u32..70)
+        .map(|index| Product {
+            name: "Link",
+            uid: index + 1,
+            children: index.checked_sub(1).into_iter().collect(),
+            ..Product::default()
+        })
+        .collect();
+    let result = decode(&stream(&[], &products, &[]));
+    assert!(has_loss(&result, PrcLossCode::TreeReferenceCycle));
 }

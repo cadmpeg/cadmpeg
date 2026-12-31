@@ -44,7 +44,7 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::ids;
 use crate::loss::PrcLossCode;
-use crate::model::common::ReferenceData;
+use crate::model::common::{ReferenceData, ReferenceOnPrcBase};
 use crate::model::tess::TessItem;
 use crate::model::PrcStreamModel;
 use crate::product::ProductTree;
@@ -69,6 +69,8 @@ struct Tally {
     text_only: usize,
     lengths_omitted: usize,
     view_items: usize,
+    /// Linked items whose markup or leader follows its target.
+    following: BTreeSet<Key>,
 }
 
 /// One drawing emitted into the document.
@@ -223,7 +225,7 @@ impl Lowering<'_, '_> {
                                     == crate::model::common::prc_type::MKP_MARKUP =>
                             {
                                 let markup = self.index.key(key.file_structure, base);
-                                if item.show_markup && !item.delete_markup {
+                                if visible(item.base.graphics.behavior_bit_field, None) {
                                     shown.insert(markup);
                                 } else {
                                     hidden.insert(markup);
@@ -488,6 +490,14 @@ impl Lowering<'_, '_> {
 
         let mut links = Links::default();
         for reference in &markup.linked_items {
+            let linked = self.index.key(fs, reference);
+            if self
+                .index
+                .linked_item(linked)
+                .is_some_and(|item| item.markup_follows_target)
+            {
+                self.tally.following.insert(linked);
+            }
             self.index
                 .resolve((self.stream, fs), self.tree, reference, &mut links);
         }
@@ -512,6 +522,7 @@ impl Lowering<'_, '_> {
                 .into_iter()
                 .flatten()
             {
+                self.note_leader_link(leader_fs, end);
                 self.index
                     .resolve((self.stream, leader_fs), self.tree, end, &mut links);
             }
@@ -861,6 +872,7 @@ impl Lowering<'_, '_> {
             .into_iter()
             .flatten()
         {
+            self.note_leader_link(key.file_structure, end);
             self.index
                 .resolve((self.stream, fs), self.tree, end, &mut links);
         }
@@ -942,6 +954,17 @@ impl Lowering<'_, '_> {
         )
     }
 
+    fn note_leader_link(&mut self, fs: usize, reference: &ReferenceOnPrcBase) {
+        let linked = self.index.key(fs, reference);
+        if self
+            .index
+            .linked_item(linked)
+            .is_some_and(|item| item.leader_follows_target)
+        {
+            self.tally.following.insert(linked);
+        }
+    }
+
     fn report(&self, losses: &mut Vec<LossNote>) {
         let tally = &self.tally;
         let mut note = |count: usize, code: PrcLossCode, text: &str| {
@@ -983,6 +1006,11 @@ impl Lowering<'_, '_> {
             tally.view_items,
             PrcLossCode::ViewMetadataOmitted,
             "view item(s) show or hide model parts, which saved views cannot state",
+        );
+        note(
+            tally.following.len(),
+            PrcLossCode::MarkupFollowStateOmitted,
+            "markup or leader link(s) hide or delete with their target, which is not transferred",
         );
     }
 }

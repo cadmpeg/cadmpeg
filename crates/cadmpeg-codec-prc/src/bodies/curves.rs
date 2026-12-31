@@ -43,7 +43,7 @@ use super::math::{
 };
 
 // resource-cap: MAX_CARRIER_DEPTH = 1
-const MAX_CARRIER_DEPTH: usize = 64;
+const MAX_CARRIER_DEPTH: usize = 32;
 /// The range of `curve` on its CADIR carrier that PRC trims to `trim`, with
 /// the smaller parameter first. CADIR lines run in millimetres, a CADIR
 /// ellipse starts on its major axis, and a circle or an ellipse starts within
