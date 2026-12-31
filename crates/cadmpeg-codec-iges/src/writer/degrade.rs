@@ -318,7 +318,6 @@ fn free_records(ir: &CadIr) -> BTreeSet<&str> {
     let used = |id: &str| uses.bodies.contains_key(id);
     geometry
         .identities()
-        .into_iter()
         .filter(|id| {
             // A body walk reaches a construction only through its carrier.
             let carrier = surface_owners
