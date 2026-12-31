@@ -415,7 +415,7 @@ fn apply_manifest_scene(
 
     let mut appearance_by_material: BTreeMap<usize, AppearanceId> = BTreeMap::new();
     let mut color_space_used = false;
-    let mut refused_colors = 0_usize;
+    let mut refused_colors = BTreeSet::new();
     for (mat_idx, mat) in manifest.materials.iter().enumerate() {
         let app_id = AppearanceId::from(Identity::compose(
             &cadmpeg_ir::identity_namespace!("plasticity", "manifest", "appearance"),
@@ -427,7 +427,7 @@ fn apply_manifest_scene(
             if let Some(rgba) = pbr.base_color {
                 let judged = Color::with_alpha_or_opaque(rgba[0], rgba[1], rgba[2], rgba[3]);
                 if judged.is_none_or(|(_, alpha_refused)| alpha_refused) {
-                    refused_colors += 1;
+                    refused_colors.insert(mat_idx);
                 }
                 if let Some((color, _)) = judged {
                     appearance.base_color = Some(color);
@@ -438,9 +438,10 @@ fn apply_manifest_scene(
         ir.model.appearances.push(appearance);
         appearance_by_material.insert(mat_idx, app_id);
     }
-    if refused_colors != 0 {
+    if !refused_colors.is_empty() {
         losses.push(PlasticityLossCode::MaterialColorRefused.note(format!(
-            "{refused_colors} material base color(s) state a channel outside 0 to 1; a wrong alpha leaves the color opaque, a wrong red, green or blue leaves no color"
+            "{} material base color(s) state a channel outside 0 to 1; a wrong alpha leaves the color opaque, a wrong red, green or blue leaves no color",
+            refused_colors.len()
         )));
     }
     if color_space_used {
