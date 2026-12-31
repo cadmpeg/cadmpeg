@@ -1043,9 +1043,9 @@ fn area_beside(
     }
 }
 
-// resource-cap: MAX_CUT_CHOICES = 4
 /// The largest number of places for the lost curves of one region. A region with
 /// more keeps its native profile.
+// resource-cap: MAX_CUT_CHOICES = 4
 const MAX_CUT_CHOICES: usize = 256;
 
 /// The one area that the rings of `region` enclose when each lost curve ran
