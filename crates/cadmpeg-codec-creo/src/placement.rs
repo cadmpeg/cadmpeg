@@ -826,10 +826,7 @@ fn boxed_envelopes<'a>(
     id: u32,
     sources: &PlacementSources<'a>,
 ) -> impl Iterator<Item = &'a PlaneEnvelopeRecord> {
-    let oblique = sources
-        .model_planes
-        .iter()
-        .any(|plane| plane.surface_id == id && crate::surface::uses_matrix_column_frame(plane));
+    let oblique = crate::surface::matrix_column_faces(sources.model_planes).contains(&id);
     sources
         .plane_envelopes
         .iter()

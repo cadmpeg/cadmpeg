@@ -1858,7 +1858,7 @@ fn unwritten_records(
 /// one root that is ordered, where every other root is a group, whose
 /// members have no place in a timeline (cadir-v11.md §5.2).
 fn written_timeline<'a>(target: &'a CadIr, root: &DesignScope) -> Option<&'a Container> {
-    let mut timeline = None;
+    let mut timeline: Option<&'a Container> = None;
     for id in &root.roots {
         let Some(container) = target.design.containers.iter().find(|root| root.id() == id) else {
             continue;

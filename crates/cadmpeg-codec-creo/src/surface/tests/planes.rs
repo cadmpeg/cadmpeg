@@ -354,6 +354,32 @@ fn a_face_with_a_matrix_column_frame_holds_no_positional_plane() {
         1,
         0,
     )];
-    let planes = crate::surface::positional_frame_planes(&[record], &rows);
-    assert!(planes.is_empty());
+    assert_eq!(
+        crate::surface::positional_frame_planes(std::slice::from_ref(&record), &rows, &[]).len(),
+        1
+    );
+    let (sine, cosine) = (0.6, 0.8);
+    let mut frame = crate::surface::PlaneLocalSystem {
+        surface_id: 18,
+        body: Vec::new(),
+        slots: [
+            cosine, 0.0, sine, 0.0, 1.0, 0.0, -sine, 0.0, cosine, 3.0, 4.0, 8.0,
+        ]
+        .map(Some),
+        layout: Some(crate::scalar::PlaneSupportFrameLayout::RotationColumns),
+        classification: crate::surface::LocalSystemClassification::Unclassified,
+        row_offset: 0,
+        offset: 0,
+    };
+    assert!(crate::surface::positional_frame_planes(
+        std::slice::from_ref(&record),
+        &rows,
+        std::slice::from_ref(&frame)
+    )
+    .is_empty());
+    frame.surface_id = 19;
+    assert_eq!(
+        crate::surface::positional_frame_planes(&[record], &rows, &[frame]).len(),
+        1
+    );
 }

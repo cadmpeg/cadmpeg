@@ -3066,8 +3066,13 @@ pub(crate) fn scan_bytes<'a>(
         let Some(rows) = frame.overfull_rows else {
             continue;
         };
+        let held = if usize::try_from(frame.declared_count).is_ok_and(|declared| rows > declared) {
+            format!("holds {rows} rows, more than")
+        } else {
+            "holds more rows than".to_owned()
+        };
         local_work_cap_losses.push(crate::loss::CreoLossCode::LoopArrayOverfull.note(format!(
-            "lo_array frame at byte {} holds {rows} rows, more than its declared count {}; its rows are withheld",
+            "lo_array frame at byte {} {held} its declared count {}; its rows are withheld",
             frame.offset, frame.declared_count
         )));
     }
@@ -3335,7 +3340,7 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     let outline_planes = surface::placed_outline_planes(&plane_envelopes, &plane_local_systems);
     let positional_frame_planes =
-        surface::positional_frame_planes(&surface_parameters, &surface_rows);
+        surface::positional_frame_planes(&surface_parameters, &surface_rows, &plane_local_systems);
     let placement_outline_planes =
         placement_outline_planes(&outline_planes, &positional_frame_planes);
     let cross_section_outline_planes = surface::placed_outline_planes(

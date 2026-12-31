@@ -10,7 +10,7 @@ use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::feature::entity::{FeatureEntityTable, FeatureEntityTableEntry};
 use crate::plane::PlaneEquation;
 use crate::surface::{
-    PlaneEnvelope, PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceKind,
+    PlaneEnvelope, PlaneEnvelopeRecord, PlaneLocalSystem, PositionalCylinderFrame, SurfaceKind,
     SurfaceParameterRecord, SurfaceRow,
 };
 use crate::vecmath::{cross, dot, normalize, unit_length};
@@ -328,13 +328,15 @@ impl PlaneBox {
         surface_id: u32,
         rows: impl IntoIterator<Item = &'a SurfaceRow>,
         envelopes: impl IntoIterator<Item = &'a PlaneEnvelopeRecord>,
+        frames: &[PlaneLocalSystem],
     ) -> Option<Self> {
         let row = exactly_one(rows.into_iter().filter(|row| row.id == surface_id))?;
         (row.feature_id == feature_id && row.kind == SurfaceKind::Plane).then_some(())?;
         let ([low, high], equal) = standard_envelope(surface_id, envelopes)?;
+        let oblique = crate::surface::matrix_column_faces(frames).contains(&surface_id);
         Some(Self {
             corners: [[low[0]?, low[1]?, low[2]?], [high[0]?, high[1]?, high[2]?]],
-            equal,
+            equal: if oblique { [None; 3] } else { equal },
         })
     }
 
@@ -350,6 +352,7 @@ impl PlaneBox {
                 .envelopes
                 .iter()
                 .chain(&scan.planes.nonvisible_envelopes),
+            &scan.planes.local_systems,
         )
     }
 
@@ -572,6 +575,7 @@ fn cap_pair_travel(
             side.entity_id,
             &scan.surfaces.nonvisible_rows,
             &scan.planes.nonvisible_envelopes,
+            &scan.planes.local_systems,
         )
         .is_some_and(|plane| {
             let [low, high] = plane.corners.map(|corner| corner[axis]);
@@ -658,6 +662,7 @@ fn cap_pair_travel(
                     side.entity_id,
                     &scan.surfaces.rows,
                     &scan.planes.envelopes,
+                    &scan.planes.local_systems,
                 )
                 .is_some_and(|plane| plane.runs_along(axis) && inside_both(&plane))
             });

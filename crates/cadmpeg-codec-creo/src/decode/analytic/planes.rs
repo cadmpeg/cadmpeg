@@ -1545,21 +1545,13 @@ fn select_round_edge_origin_branches(
 fn plane_candidates_and_contradictions(
     scan: &ContainerScan,
 ) -> Result<crate::plane::PlaneCandidateSet, cadmpeg_core::CodecError> {
-    let mut matrix_frame_ids = BTreeSet::new();
-    for id in scan
-        .planes
-        .local_systems
-        .iter()
-        .filter(|frame| crate::surface::uses_matrix_column_frame(frame))
-        .map(|frame| frame.surface_id)
-    {
-        matrix_frame_ids.insert(id);
-    }
+    let matrix_frame_ids = crate::surface::matrix_column_faces(&scan.planes.local_systems);
     let mut held_plane_groups = BTreeMap::<u32, Vec<PlaneEquation>>::new();
     for (surface_id, plane) in scan
         .planes
         .envelopes
         .iter()
+        .filter(|envelope| !matrix_frame_ids.contains(&envelope.surface_id))
         .filter_map(|envelope| Some((envelope.surface_id, held_coordinate_plane(envelope)?)))
     {
         let planes = match held_plane_groups.entry(surface_id) {
@@ -1697,6 +1689,7 @@ fn plane_candidates_and_contradictions(
     }
     for envelope in &scan.planes.nonvisible_envelopes {
         if complete_hidden_planes.contains(&envelope.surface_id)
+            || matrix_frame_ids.contains(&envelope.surface_id)
             || scan
                 .surfaces
                 .rows

@@ -2642,13 +2642,16 @@ fn outline_planes(envelopes: &[PlaneEnvelopeRecord]) -> Vec<OutlinePlane> {
 pub(crate) fn positional_frame_planes(
     parameters: &[SurfaceParameterRecord],
     rows: &[SurfaceRow],
+    frames: &[PlaneLocalSystem],
 ) -> Vec<OutlinePlane> {
+    let matrix_frame_ids = matrix_column_faces(frames);
     let unique_parameters =
         crate::uniqueness::UniqueById::new(parameters, |record| record.surface_id);
     let unique_rows = crate::uniqueness::UniqueById::new(rows, |row| row.id);
     let mut result = Vec::new();
     for record in parameters {
         if record.boundary != SurfaceBodyBoundary::CompoundClose
+            || matrix_frame_ids.contains(&record.surface_id)
             || unique_parameters.get(record.surface_id) != Some(record)
             || unique_rows
                 .get(record.surface_id)
@@ -3005,6 +3008,16 @@ pub(crate) fn reconcile_plane_envelope_literals(
     }
 }
 
+/// The faces whose box states no plane: each has a matrix-column frame, which
+/// states the plane, and equal corner coordinates of its box state nothing.
+pub(crate) fn matrix_column_faces(frames: &[PlaneLocalSystem]) -> BTreeSet<u32> {
+    frames
+        .iter()
+        .filter(|frame| uses_matrix_column_frame(frame))
+        .map(|frame| frame.surface_id)
+        .collect()
+}
+
 pub(crate) fn placed_outline_planes(
     envelopes: &[PlaneEnvelopeRecord],
     frames: &[PlaneLocalSystem],
@@ -3024,13 +3037,7 @@ pub(crate) fn placed_outline_planes(
     for plane in &frame_bound {
         frame_bound_ids.insert(plane.surface_id);
     }
-    let mut matrix_frame_ids = BTreeSet::new();
-    for frame in frames
-        .iter()
-        .filter(|frame| uses_matrix_column_frame(frame))
-    {
-        matrix_frame_ids.insert(frame.surface_id);
-    }
+    let matrix_frame_ids = matrix_column_faces(frames);
     let mut result = outline_planes(envelopes);
     result.retain(|plane| {
         !frame_bound_ids.contains(&plane.surface_id)
