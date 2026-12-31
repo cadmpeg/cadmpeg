@@ -5,7 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{OmAuditTrailRow, OmOperationStateCounter};
 use crate::om::roll_forward::OperationStateGroupRow;
-use crate::om::state_index::{NumberToken, StateIndexToken};
+use crate::om::state_index::{NumberToken, ShortToken, StateIndexToken};
 use crate::om::state_slots::StateSlots;
 use serde::{Deserialize, Serialize};
 
@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize};
 pub(super) struct OmAuditTrailRowWire<S = String, B = NativeBytes<Vec<u8>>> {
     id: S,
     section_link: S,
-    ordinal: u32,
+    ordinal: u16,
     raw_ordinal: B,
     last_object_id: u32,
     raw_last_object_id: B,
+    closing_number: u16,
+    raw_closing_number: B,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -43,6 +45,8 @@ impl Serialize for OmAuditTrailRow {
             raw_ordinal: NativeBytes::<&[u8]>::from(record.save.raw()),
             last_object_id: record.last_object_id.number(),
             raw_last_object_id: NativeBytes::<&[u8]>::from(record.last_object_id.raw()),
+            closing_number: record.closing_number.number(),
+            raw_closing_number: NativeBytes::<&[u8]>::from(record.closing_number.raw()),
             frame_selector: record.frame_selector,
             timestamp: record.timestamp,
             value: record.value,
@@ -67,6 +71,8 @@ impl From<OmAuditTrailRow> for OmAuditTrailRowWire {
             raw_ordinal: (record.save.raw().to_vec()).into(),
             last_object_id: record.last_object_id.number(),
             raw_last_object_id: (record.last_object_id.raw().to_vec()).into(),
+            closing_number: record.closing_number.number(),
+            raw_closing_number: (record.closing_number.raw().to_vec()).into(),
             frame_selector: record.frame_selector,
             timestamp: record.timestamp,
             value: record.value,
@@ -89,8 +95,10 @@ impl TryFrom<OmAuditTrailRowWire> for OmAuditTrailRow {
                 .map_err(|error| {
                 format!("last_object_id/raw_last_object_id: {error}")
             })?,
-            save: NumberToken::from_wire(wire.ordinal, &wire.raw_ordinal)
+            save: ShortToken::from_wire(wire.ordinal, &wire.raw_ordinal)
                 .map_err(|error| format!("ordinal/raw_ordinal: {error}"))?,
+            closing_number: ShortToken::from_wire(wire.closing_number, &wire.raw_closing_number)
+                .map_err(|error| format!("closing_number/raw_closing_number: {error}"))?,
         };
         if wire.raw != record.raw() {
             return Err("raw: disagrees with the audit fields".to_string());
@@ -376,7 +384,7 @@ mod tests {
 
     #[test]
     fn audit_wire_rejects_raw_and_extent_disagreement() {
-        let json = r#"{"id":"audit","section_link":"section","ordinal":1,"raw_ordinal":"02","last_object_id":3,"raw_last_object_id":"04","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"e000000000a00000040213","source_entry":"om","source_offset":0,"end_offset":11}"#;
+        let json = r#"{"id":"audit","section_link":"section","ordinal":1,"raw_ordinal":"02","last_object_id":3,"raw_last_object_id":"04","closing_number":18,"raw_closing_number":"13","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"e000000000a00000040213","source_entry":"om","source_offset":0,"end_offset":11}"#;
         let wire: serde_json::Value = serde_json::from_str(json).unwrap();
         for (field, replacement) in [
             ("raw", cadmpeg_core::json!("")),

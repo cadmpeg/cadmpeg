@@ -450,7 +450,7 @@ pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> 
         };
         for row in rows {
             let record = row.record();
-            let ordinal = record.save.number();
+            let ordinal = u32::from(record.save.number());
             let Some(source_offset) = crate::om::checked_relocate(entry_offset, row.offset())
             else {
                 continue;

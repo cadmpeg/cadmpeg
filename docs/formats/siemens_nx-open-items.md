@@ -828,6 +828,19 @@ is 1 in the two sections of segment type 1 only, and the third one is 0.
 
 **Need.** Save a part and an assembly in two releases, and compare these fields.
 
+### OM-6547B. Closing number of a save entry
+
+**Question.** What does the last number of the entry of a save state?
+
+**Known.** `siemens_nx.md` §3.4 "**Saves.** The first record states each save of the section"
+gives the entry. In each section of `nist_ctc_03_asme1_nx1980_rc.prt` that states saves, the
+number is 15 for the saves 1 to 20 and 18 for the saves 21 to 134. In
+`NIST mtc crada assembly.prt` it is 18 for all saves. The reader keeps the number in the
+journal rows and the audit rows.
+
+**Need.** Save one part again in each of several releases, and compare the number of each
+new entry with the release and with the message of its chain.
+
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream

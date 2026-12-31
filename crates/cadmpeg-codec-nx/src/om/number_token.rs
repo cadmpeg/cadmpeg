@@ -50,5 +50,10 @@ fn read_low(bytes: &[u8], at: &mut usize, high: i64, low: usize) -> Option<i64> 
     )
 }
 
+/// Reads a number that counts or selects something.
+pub(crate) fn read_index(bytes: &[u8], at: &mut usize) -> Option<usize> {
+    usize::try_from(read_number(bytes, at)?).ok()
+}
+
 #[cfg(test)]
 mod tests;

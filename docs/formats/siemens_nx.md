@@ -951,14 +951,29 @@ the save 127. The first one is the save that made the object, and the second one
 save that changed it. They are the first two numbers of the record of the object.
 
 **Saves.** The first record states each save of the section as
-`time, tag, last object id, save number, 13`. The four fields are numbers, the time in seconds
-from 1970-01-01 UTC. The save number rises by one from entry to entry, but an entry with the
-time 0 repeats the one before it. After the last entry stand the next free object id, the last
-save number, and `00 00`. The state journal and the audit trail of §7.1 are these entries.
+`time, tag, last object id, save number, closing number`. The first three fields are numbers
+and the last two are shorts (**Fields of a record** gives both forms), and the time is in
+seconds from 1970-01-01 UTC. The meaning of the closing number is not known: it is `10` (15) in
+the first 20 saves of `nist_ctc_03_asme1_nx1980_rc.prt` and `13` (18) in the later ones and in
+`NIST mtc crada assembly.prt`. The save number rises by one from entry to entry, but an entry
+with the time 0 repeats the one before it. After the last entry stand the next free object id,
+the last save number, and `00 00`. The state journal and the audit trail of §7.1 are these
+entries.
 
-Items stand in front of the first entry and can stand between two entries: `04 00` or
-`04 05 n`, each any number of times, and `00` after the last one. An item has no assigned
-meaning.
+A repeated entry has the tag 0 and the last object id and the save number of the entry before
+it. In the known files it stands in the section of segment type 1 and in
+`/Root/FastLoad/RMFastLoad`, which have no journal and no audit trail of §7.1. Its time is the
+one byte `01`.
+
+An entry is a `UGS::OM::SaveAuditTrailEntry`, and `04` is the class ordinal of that class in
+each known section. The entry holds the entry before it in front of its own numbers.
+Therefore the class ordinals and the user names of a chain of entries stand first, for each
+entry `04` and the user name, then `00` for the end of the chain, and then the numbers of the
+entries, the oldest entry first. The user name is a string of the types below: `00` for none,
+`05 n` for a place in the shared list, or an own string, which is `03 02 00` without letters.
+§7.1 calls the ordinal and the user name an item. In front of the first chain stand the
+messages of the `UGS::OM::SaveAuditTrail` objects in the same form, with `03` for `04`: one
+message for each chain, then `00`.
 
 **Fields of a record.** A record holds the fields of its class and of all its bases, those
 of the first base first, without a gap. A field has one of these types:
@@ -1387,17 +1402,18 @@ beside it. The decoded value is the 32-bit word of the two's complement. Every t
 retains its marker, decoded value, exact bytes, and source offset.
 
 The state journal consists of one or more groups opened by `04, selector[2], 00` with an
-optional additional `00`. Each row is
-`e0, timestamp:u32 BE, tagged_value, schema_id, ordinal, 13`, the entry of one save
-(§3.4). `schema_id` is the last object id and uses the object-index token. The ordinal is
-the save number, and so are the two numbers of a state-counter row. The save numbers of a
-journal rise. The duplicated local ordinal at the end of an operation record is a save
-number too. It belongs to the next object of the section and not to the operation
-(**Externalized record boundaries**), and an equal pair says that this object did not
-change after the save that made it. An operation joins the journal row of the last save
-that changed it by the two save numbers at the start of its own object, the object of the
-section that holds its header and no other. Where that object is not known, the operation
-joins no row.
+optional additional `00`: the last user name of a chain of entries (§3.4), where the
+selector is `05 n`, or `03 02` with the additional `00`. Each row is
+`e0, timestamp:u32 BE, tagged_value, schema_id, ordinal, closing_number`, the entry of one
+save. The ordinal and the closing number are shorts. `schema_id` is the last object id and
+uses the object-index token. The ordinal is the save number, and so are the two numbers of
+a state-counter row. The save numbers of a journal rise. The duplicated local ordinal at
+the end of an operation record is a save number too. It belongs to the next object of the
+section and not to the operation (**Externalized record boundaries**), and an equal pair
+says that this object did not change after the save that made it. An operation joins the
+journal row of the last save that changed it by the two save numbers at the start of its
+own object, the object of the section that holds its header and no other. Where that
+object is not known, the operation joins no row.
 
 The status lane consists of rows
 `status_code, object_index, payload`. A plain payload is `3f`. A linked
@@ -1454,14 +1470,15 @@ group endpoint or an empty collection does not state it.
 An audit-trail record area in an `audit_trail` or `assembly` OM section follows the
 record-area product header and its `41 00` marker. An audit row is the entry of one save
 (§3.4), like a row of the state journal:
-`[04 05 selector:u8 00], e0, timestamp:u32 BE, tagged_value, last_object_id, ordinal, 13`.
-The last object id and the ordinal, the save number, are numbers in the form of an object
-id. The optional selector envelope opens a group of rows and is admitted only in the shown
-four-byte form. The timestamp marker is `e0`; the tagged value uses the state-value forms
-above. After the first row, only items without a row (§3.4) stand between two rows, and
-the first other bytes end the trail. Audit rows are retained in source order with strictly
-increasing ordinals, exact row bytes, and the offset of each row. This grammar does not
-assign event or feature-suppression meaning to a row.
+`[04 05 selector:u8 00], e0, timestamp:u32 BE, tagged_value, last_object_id, ordinal, closing_number`.
+The last object id has the form of an object id. The ordinal, which is the save number,
+and the closing number are shorts (§3.4). The optional selector envelope opens a group of
+rows and is admitted only in the shown four-byte form. A user name in another form is no
+part of the row. The timestamp marker is `e0`; the tagged value uses the state-value forms
+above. After the first row, only items (§3.4) stand between two rows, and the first other
+bytes end the trail. Audit rows are retained in source order with strictly increasing
+ordinals, exact row bytes, and the offset of each row. This grammar does not assign event
+or feature-suppression meaning to a row.
 
 A `SKETCH` operation carries one ordered counted-reference field beginning `01 00, nonempty:u8`. When `nonempty` is one, `declared_count:u8` follows and is nonzero, followed by `declared_count - 1` contiguous indices. When `nonempty` is zero, the declared count is zero and no leading indices follow. The field then contains `00 00`, one terminal index, and `01 00 00 00`. Each index uses a canonical width marker: `f0, value:u8` represents `0..255`, while `f1, value:u16 BE` represents `256..65535`. Each reference retains the exact two- or three-byte index token and its width-marker offset. The indices address offset-only OM data blocks; resolution is retained only when one indexed store contains the addressed block.
 

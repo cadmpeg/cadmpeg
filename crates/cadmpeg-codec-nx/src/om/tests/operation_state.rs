@@ -53,6 +53,116 @@ fn a_journal_goes_on_past_the_last_save_of_one_byte() {
     assert_eq!(saves, [125, 126, 127, 128]);
 }
 
+/// The numbers of an entry that is not the first one of its chain.
+fn entry(save: &[u8], closing: &[u8]) -> Vec<u8> {
+    let start: &[u8] = &[0xe0, 0x60, 0, 0, 0, 0xe0, 0x10, 0, 0, 0, 0x0c];
+    [start, save, closing].concat()
+}
+
+/// The save number and the closing number of each audit row, and the user that
+/// it keeps.
+fn audit_rows(bytes: &[u8]) -> Option<Vec<(u16, u16, Option<u8>)>> {
+    Some(
+        audit_trail_rows(bytes, 0, bytes.len(), 0)?
+            .iter()
+            .map(|row| row.record())
+            .map(|row| {
+                (
+                    row.save.number(),
+                    row.closing_number.number(),
+                    row.frame_selector,
+                )
+            })
+            .collect(),
+    )
+}
+
+fn journal_rows(bytes: &[u8]) -> Option<Vec<u32>> {
+    let start = crate::om::operation_state_journal_start(bytes, 0)?;
+    let groups =
+        crate::om::operation_state_journal_groups_before_boundary(bytes, start, bytes.len(), 0)?;
+    Some(
+        groups
+            .iter()
+            .flat_map(|group| group.rows().iter().map(|row| row.save()))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_trail_goes_on_past_each_form_of_a_user_and_each_closing_number() {
+    let bytes = [
+        // A message of its own, whose letter starts with the marker of a time.
+        &[0x41, 0x00, 0x03, 0x03, 0x05, 0xe0, 0xa0, 0x80, 0x00, 0x00][..],
+        // A chain of two entries, whose last user is in the shared list.
+        &[0x04, 0x00, 0x04, 0x05, 0x02, 0x00],
+        &entry(&[0x02], &[0x10]),
+        &entry(&[0x03], &[0x10]),
+        // An own user without letters.
+        &[0x04, 0x03, 0x02, 0x00, 0x00],
+        &entry(&[0x04], &[0x13]),
+        // A chain that has an own user with letters in front.
+        &[0x04, 0x03, 0x04, b'b', b'c', 0x00, 0x04, 0x05, 0x03, 0x00],
+        &entry(&[0x05], &[0x80, 0x90]),
+        &entry(&[0x06], &[0x13]),
+        &[0x0d, 0x06, 0x00, 0x00],
+    ]
+    .concat();
+    assert_eq!(
+        audit_rows(&bytes).unwrap(),
+        [
+            (1, 15, Some(2)),
+            (2, 15, None),
+            (3, 18, None),
+            (4, 0x90, Some(3)),
+            (5, 18, None)
+        ]
+    );
+    assert_eq!(journal_rows(&bytes).unwrap(), [1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn the_shorts_of_an_entry_from_4096_on_have_two_bytes_behind_the_first() {
+    let bytes = [
+        &[0x41, 0x00, 0x03, 0x05, 0x01, 0x00, 0x04, 0x05, 0x02, 0x00][..],
+        &entry(&[0x8f, 0xff], &[0x13]),
+        &entry(&[0xc0, 0x10, 0x00], &[0xc0, 0x20, 0x03]),
+        // Not a form of 16 bits.
+        &entry(&[0xc0, 0x10, 0x01], &[0xa0, 0x00, 0x13]),
+    ]
+    .concat();
+    assert_eq!(
+        audit_rows(&bytes).unwrap(),
+        [(0xfff, 18, Some(2)), (0x1000, 0x2003, None)]
+    );
+    assert_eq!(journal_rows(&bytes).unwrap(), [0xfff, 0x1000]);
+}
+
+#[test]
+fn a_repeated_entry_ends_a_trail_and_a_falling_save_number_refuses_it() {
+    const HEAD: [u8; 10] = [0x41, 0x00, 0x03, 0x05, 0x01, 0x00, 0x04, 0x05, 0x02, 0x00];
+    // The time 0 is `01`. The entry has the object id and the save number of
+    // the one before it.
+    let repeated = [0x01, 0x01, 0x0c, 0x03, 0x13];
+    let trail = |middle: &[u8]| {
+        [
+            &HEAD[..],
+            &entry(&[0x02], &[0x13]),
+            &entry(&[0x03], &[0x13]),
+            middle,
+            &entry(&[0x04], &[0x13]),
+        ]
+        .concat()
+    };
+    let bytes = trail(&repeated);
+    assert_eq!(audit_rows(&bytes).unwrap().len(), 2);
+    assert_eq!(journal_rows(&bytes).unwrap(), [1, 2]);
+
+    let bytes = trail(&entry(&[0x02], &[0x13]));
+    assert_eq!(audit_rows(&bytes), None);
+    assert_eq!(journal_rows(&bytes), None);
+}
+
 const CORPUS: [&[u8]; 2] = [
     include_bytes!("../../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt"),
     include_bytes!("../../../../../corpus/nist-pmi/nx/NIST mtc crada assembly.prt"),
@@ -86,7 +196,7 @@ fn with_saves(file: &[u8], class: &[u8], check: impl FnOnce(&[u8], &[(u32, u32, 
             (
                 row.timestamp,
                 row.last_object_id.number(),
-                row.save.number(),
+                row.save.number().into(),
             )
         })
         .collect();
@@ -96,12 +206,7 @@ fn with_saves(file: &[u8], class: &[u8], check: impl FnOnce(&[u8], &[(u32, u32, 
 #[test]
 fn a_corpus_trail_has_one_row_for_each_save() {
     for (file, count, first, last) in [
-        (
-            CORPUS[0],
-            114,
-            (0x4f66_21e5, 3, 21),
-            (0x6193_cf3e, 917, 134),
-        ),
+        (CORPUS[0], 134, (0x47ec_cf3f, 3, 1), (0x6193_cf3e, 917, 134)),
         (CORPUS[1], 43, (0x59a7_29c9, 3, 1), (0x60d5_dab4, 5358, 43)),
     ] {
         with_saves(file, OCCURRENCE_CLASS, |_, saves| {

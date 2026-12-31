@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{read_number, read_short};
+use super::{read_index, read_number, read_short};
 
 #[test]
 fn the_first_byte_states_the_width_and_the_sign() {
@@ -30,6 +30,8 @@ fn the_first_byte_states_the_width_and_the_sign() {
     for first in [0x90, 0xe1, 0xf0, 0xfe] {
         assert_eq!(read_number(&[first, 1, 1, 1, 1], &mut 0), None);
     }
+    assert_eq!(read_index(&[0x80, 0x90], &mut 0), Some(144));
+    assert_eq!(read_index(&[0xdf, 0xff, 0xff, 0xff], &mut 0), None);
 }
 
 #[test]
