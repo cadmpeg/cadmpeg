@@ -206,7 +206,7 @@
     "IrVersion": {
       "description": "The current IR wire version.",
       "type": "string",
-      "const": "12"
+      "const": "11"
     },
     "NonEmptyMap": {
       "description": "Field exactness overrides, at least one.",

@@ -409,6 +409,7 @@ struct StructureBuilder<'a, 'ctx> {
     unverified_sym_scale: u64,
     unverified_plain_transparency: u64,
     unverified_legacy_non_ascii: u64,
+    unresolved_palette_colors: u64,
 }
 
 impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
@@ -475,6 +476,7 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             unverified_sym_scale: 0,
             unverified_plain_transparency: 0,
             unverified_legacy_non_ascii: 0,
+            unresolved_palette_colors: 0,
         }
     }
 
@@ -1093,27 +1095,54 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 "vwx.class.line_weight_mils",
                 vec![Some(AttributeValue::Integer(i64::from(class.line_weight)))],
             )?;
-            if let Some(rgb) = self.tables.palette.color(class.fill_palette_idx) {
-                if let Some(vec) = AttributeValue::vector(rgb.map(f64::from)) {
-                    self.push_attr(&key, target.clone(), "vwx.class.fill_rgb", vec![Some(vec)])?;
+            match self.tables.palette.color(class.fill_palette_idx) {
+                Some(rgb) => {
+                    if let Some(vec) = AttributeValue::vector(rgb.map(f64::from)) {
+                        self.push_attr(
+                            &key,
+                            target.clone(),
+                            "vwx.class.fill_rgb",
+                            vec![Some(vec)],
+                        )?;
+                    }
+                    let alpha =
+                        read_class_opacities(rec).map_or(1.0, |o| f64::from(o[0].min(100)) / 100.0);
+                    if let Some(color) = Color::new(
+                        f64::from(rgb[0]) / 255.0,
+                        f64::from(rgb[1]) / 255.0,
+                        f64::from(rgb[2]) / 255.0,
+                        alpha,
+                    ) {
+                        let app_id = self.ensure_color_appearance(color);
+                        self.pending_class_appearances
+                            .push((id.clone(), app_id, visible));
+                    }
                 }
-                let alpha =
-                    read_class_opacities(rec).map_or(1.0, |o| f64::from(o[0].min(100)) / 100.0);
-                if let Some(color) = Color::new(
-                    f64::from(rgb[0]) / 255.0,
-                    f64::from(rgb[1]) / 255.0,
-                    f64::from(rgb[2]) / 255.0,
-                    alpha,
-                ) {
-                    let app_id = self.ensure_color_appearance(color);
-                    self.pending_class_appearances
-                        .push((id.clone(), app_id, visible));
+                None if class.fill != 0 => {
+                    self.unresolved_palette_colors = self
+                        .unresolved_palette_colors
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            CodecError::malformed("VWX unresolved palette color count overflows")
+                        })?;
                 }
+                None => {}
             }
-            if let Some(rgb) = self.tables.palette.color(class.pen_palette_idx) {
-                if let Some(vec) = AttributeValue::vector(rgb.map(f64::from)) {
-                    self.push_attr(&key, target.clone(), "vwx.class.pen_rgb", vec![Some(vec)])?;
+            match self.tables.palette.color(class.pen_palette_idx) {
+                Some(rgb) => {
+                    if let Some(vec) = AttributeValue::vector(rgb.map(f64::from)) {
+                        self.push_attr(&key, target.clone(), "vwx.class.pen_rgb", vec![Some(vec)])?;
+                    }
                 }
+                None if class.pen != 0 => {
+                    self.unresolved_palette_colors = self
+                        .unresolved_palette_colors
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            CodecError::malformed("VWX unresolved palette color count overflows")
+                        })?;
+                }
+                None => {}
             }
             let class_tex_refs = read_class_texture_refs(rec);
             if let Some(tex_refs) = class_tex_refs {
@@ -2058,7 +2087,12 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         } else {
             return None;
         };
-        let rgb = self.tables.palette.color(pal_idx)?;
+        let Some(rgb) = self.tables.palette.color(pal_idx) else {
+            if let Some(next) = self.unresolved_palette_colors.checked_add(1) {
+                self.unresolved_palette_colors = next;
+            }
+            return None;
+        };
         let alpha = f64::from(opacity_pct.min(100)) / 100.0;
         let color = Color::new(
             f64::from(rgb[0]) / 255.0,
@@ -2338,6 +2372,13 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 .push(VwxLossCode::LayoutUnsupported.note(format!(
                     "{} symbol instance(s) on elevated design layer(s) kept without layer elevation shift; height is unverified",
                     self.elevated_symbol_instances
+                )));
+        }
+        if self.unresolved_palette_colors > 0 {
+            self.losses
+                .push(VwxLossCode::PaletteColorUnresolved.note(format!(
+                    "{} class or object fill/pen palette color index lookup(s) had no entry in the document palette",
+                    self.unresolved_palette_colors
                 )));
         }
     }
@@ -4514,6 +4555,132 @@ mod tests {
         assert_eq!(
             builder.would_create_cycle(&sym_c, &sym_a),
             CycleCheck::Cycle
+        );
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn class_unresolved_palette_color_reports_loss_only_when_active() {
+        let layout = RecordHeaderLayout::V200;
+        let mut body = Vec::new();
+        body.extend_from_slice(&build_doc_header(
+            0x9e0,
+            0,
+            25.4,
+            "Millimeters",
+            "mm",
+            0,
+            [0.0, 0.0],
+        ));
+        // Inactive class: fill == 0, pen == 0 with OOB palette indices -> no loss.
+        let mut inactive = build_class_record(layout, 2, ROOT_ADDR, 0x80, 0);
+        let p = 0x50;
+        inactive[p + 0x08..p + 0x0a].copy_from_slice(&999_u16.to_le_bytes());
+        inactive[p + 0x0a..p + 0x0c].copy_from_slice(&999_u16.to_le_bytes());
+        body.extend_from_slice(&inactive);
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(20_000);
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        let mut tables = DocumentTables::default();
+        tables.classes.push(crate::tables::ClassEntry {
+            record_index: 1,
+            ref_num: 2,
+            name: Some("Inactive".to_owned()),
+            flags_50: 0,
+            use_class_attrs: false,
+            fill_palette_idx: 999,
+            pen_palette_idx: 999,
+            pen: 0,
+            line_weight: 0,
+            fill: 0,
+            visibility: crate::tables::Visibility::Visible,
+        });
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        decode_structure(
+            &StructureInputs {
+                ctx: &ctx,
+                tree: &tree,
+                doc_header: None,
+                tables: &tables,
+                format_version: 210,
+                solid_hints: &[],
+                work: &work,
+            },
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
+        assert!(losses.iter().all(|l| {
+            !(l.code.namespace() == "vwx"
+                && l.code.local_code() == "appearance.palette-color-unresolved")
+        }));
+
+        // Active class: fill == 1 with OOB palette index -> charges loss.
+        tables.classes[0].fill = 1;
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        decode_structure(
+            &StructureInputs {
+                ctx: &ctx,
+                tree: &tree,
+                doc_header: None,
+                tables: &tables,
+                format_version: 210,
+                solid_hints: &[],
+                work: &work,
+            },
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
+        let code = VwxLossCode::PaletteColorUnresolved.note("").code;
+        assert!(
+            losses.iter().any(|l| l.code == code),
+            "expected appearance.palette-color-unresolved, got: {losses:?}"
+        );
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn object_unresolved_palette_color_reports_loss() {
+        let layout = RecordHeaderLayout::V200;
+        let mut payload = vec![0_u8; 0x20];
+        payload[0x08..0x0a].copy_from_slice(&999_u16.to_le_bytes()); // fill_palette_idx (OOB)
+        payload[0x14..0x18].copy_from_slice(&1_i32.to_le_bytes()); // fill_style != 0
+        let body = build_record(layout, kind::LINE, 0, 0, ROOT_ADDR, [1; 16], &payload);
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(20_000);
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        let tables = DocumentTables::default();
+        let inputs = StructureInputs {
+            ctx: &ctx,
+            tree: &tree,
+            doc_header: None,
+            tables: &tables,
+            format_version: 210,
+            solid_hints: &[],
+            work: &work,
+        };
+        let offsets = VersionOffsets::for_format_version(210).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        let mut builder = StructureBuilder::new(&inputs, offsets, &mut ir, &mut losses);
+        assert!(builder
+            .resolve_object_appearance(tree.get(0).unwrap())
+            .is_none());
+        assert_eq!(builder.unresolved_palette_colors, 1);
+        builder.report_deferred_summaries();
+        assert!(
+            losses.iter().any(|l| {
+                l.code.namespace() == "vwx"
+                    && l.code.local_code() == "appearance.palette-color-unresolved"
+            }),
+            "expected appearance.palette-color-unresolved from object path, got: {losses:?}"
         );
         ctx.finish_session().unwrap();
     }

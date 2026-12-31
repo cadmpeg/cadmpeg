@@ -37,6 +37,8 @@ pub(crate) enum EdrawingsLossCode {
     GeometryDegenerateTriangles,
     StructurePlacementInvalid,
     AppearanceFaceColourReduced,
+    AnnotationColourUnresolved,
+    DrawingsColourUnresolved,
     AppearanceOverrideDropped,
     AppearanceTextureReduced,
     AppearanceMaterialsUnreadable,
@@ -91,6 +93,8 @@ impl EdrawingsLossCode {
             Self::GeometryDegenerateTriangles => "geometry.degenerate-triangles",
             Self::StructurePlacementInvalid => "structure.placement-invalid",
             Self::AppearanceFaceColourReduced => "appearance.face-colour-reduced",
+            Self::AnnotationColourUnresolved => "annotation.colour-unresolved",
+            Self::DrawingsColourUnresolved => "drawings.colour-unresolved",
             Self::AppearanceOverrideDropped => "appearance.override-dropped",
             Self::AppearanceTextureReduced => "appearance.texture-reduced",
             Self::AppearanceMaterialsUnreadable => "appearance.materials-unreadable",
@@ -141,6 +145,8 @@ impl EdrawingsLossCode {
             | Self::GeometryDegenerateTriangles
             | Self::StructurePlacementInvalid
             | Self::AppearanceFaceColourReduced
+            | Self::AnnotationColourUnresolved
+            | Self::DrawingsColourUnresolved
             | Self::AppearanceOverrideDropped
             | Self::AppearanceTextureReduced
             | Self::AppearanceMaterialsUnreadable
@@ -218,6 +224,8 @@ impl EdrawingsLossCode {
             }
             Self::MassPropertiesConfigDropped => LossTaxonomy::PhysicsNotTransferred,
             Self::AppearanceFaceColourReduced
+            | Self::AnnotationColourUnresolved
+            | Self::DrawingsColourUnresolved
             | Self::AppearanceTextureReduced
             | Self::DrawingsStyleDropped => LossTaxonomy::AppearanceReduced,
             Self::AppearanceOverrideDropped | Self::AppearanceMaterialsUnreadable => {
@@ -272,6 +280,8 @@ mod tests {
                 "geometry.degenerate-triangles",
                 "structure.placement-invalid",
                 "appearance.face-colour-reduced",
+                "annotation.colour-unresolved",
+                "drawings.colour-unresolved",
                 "appearance.override-dropped",
                 "appearance.texture-reduced",
                 "appearance.materials-unreadable",

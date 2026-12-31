@@ -51,12 +51,12 @@ const EPS_MEASURED: f64 = 1.0e-6;
 
 fn name_before(payload: &[u8], end: usize) -> Option<String> {
     (1..=NAME_MAX).find_map(|units| {
-        let offset = crate::framed_string::MARKER
+        let offset = cadmpeg_core::mfc_string::MARKER
             .len()
             .checked_add(1)?
             .checked_add(units.checked_mul(2)?)?;
         let start = end.checked_sub(offset)?;
-        let range = crate::framed_string::text_range(payload, start)?;
+        let range = cadmpeg_core::mfc_string::text_range(payload, start)?;
         if range.end != end || !(1..=NAME_MAX).contains(&(range.len() / 2)) {
             return None;
         }
