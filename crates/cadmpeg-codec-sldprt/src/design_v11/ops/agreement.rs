@@ -13,6 +13,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsPoles;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, OrthonormalFrame3, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 use std::f64::consts::{PI, TAU};
@@ -640,21 +641,21 @@ fn extrema(value: impl Fn(f64) -> Option<f64>, [low, high]: [f64; 2]) -> Option<
 }
 
 /// The parameter of the maximum of `value` in a cell where `peak`, or else of its minimum.
-fn narrow(
-    value: impl Fn(f64) -> Option<f64>,
-    [mut from, mut to]: [f64; 2],
-    peak: bool,
-) -> Option<f64> {
-    for _ in 0..STEPS {
-        let third = (to - from) / 3.0;
-        let (near, far) = (value(from + third)?, value(to - third)?);
-        if (near > far) == peak {
-            to -= third;
-        } else {
-            from += third;
-        }
-    }
-    Some(f64::midpoint(from, to))
+fn narrow(value: impl Fn(f64) -> Option<f64>, cell: [f64; 2], peak: bool) -> Option<f64> {
+    let signed = |parameter| {
+        let value = value(parameter)?;
+        Some(if peak { -value } else { value })
+    };
+    let middle = f64::midpoint(cell[0], cell[1]);
+    let start = Minimum {
+        parameter: middle,
+        value: signed(middle)?,
+    };
+    narrowed(cell, start, STEPS, f64::NEG_INFINITY, |parameter| {
+        signed(parameter).ok_or(())
+    })
+    .ok()
+    .map(|extremum| extremum.parameter)
 }
 
 #[cfg(test)]
