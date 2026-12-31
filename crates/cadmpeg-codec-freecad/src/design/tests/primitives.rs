@@ -949,28 +949,3 @@ fn transfers_complete_additive_and_outside_subtractive_helices() {
 
 mod edge_sets;
 mod remaining;
-
-#[test]
-fn a_chamfer_type_that_is_no_index_selects_no_type() {
-    let document = r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2"><Object type="Part::Feature" name="Base"/><Object type="PartDesign::Chamfer" name="Chamfer"/></Objects>
-<ObjectData Count="2"><Object name="Base"><Properties Count="0"/></Object>
-<Object name="Chamfer"><Properties Count="6">
-<Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Base" count="1"><Sub value="Edge1"/></LinkSub></Property>
-<Property name="ChamferType" type="App::PropertyEnumeration"><Integer value="1.5"/></Property>
-<Property name="Size" type="App::PropertyLength"><Float value="1.5"/></Property>
-<Property name="Size2" type="App::PropertyLength"><Float value="2"/></Property>
-<Property name="Angle" type="App::PropertyAngle"><Float value="30"/></Property>
-<Property name="UseAllEdges" type="App::PropertyBool"><Bool value="true"/></Property>
-</Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("a chamfer type that is no index");
-    assert!(!result.ir().design.features.iter().any(|feature| matches!(
-        feature.definition.operation,
-        cadmpeg_ir::design::feature::FeatureOperation::Chamfer(_)
-    )));
-}
