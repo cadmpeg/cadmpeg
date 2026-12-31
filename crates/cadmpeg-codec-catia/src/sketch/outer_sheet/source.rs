@@ -5,6 +5,7 @@
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::{segments_intersect, strictly_inside_polygon};
 
@@ -495,11 +496,11 @@ impl<'a, 's> Graph<'a, 's> {
     }
 }
 
-fn ports(line: &SheetLine) -> (u32, u32) {
+fn ports(line: &SheetLine) -> [u32; 2] {
     if line.forward {
-        (line.start_id, line.end_id)
+        [line.start_id, line.end_id]
     } else {
-        (line.end_id, line.start_id)
+        [line.end_id, line.start_id]
     }
 }
 
@@ -518,68 +519,26 @@ fn components(
     if lines.len() > MAX_PLANAR_BOUNDARY_POINTS {
         return Ok(Vec::new());
     }
-    let mut outgoing = std::collections::BTreeMap::new();
-    let mut incoming = std::collections::BTreeMap::new();
-    for (index, line) in lines.iter().enumerate() {
-        if let Some(line) = line {
-            let (start, end) = ports(line);
-            cadmpeg_core::decode::insert_unique(&mut outgoing, start, index);
-            cadmpeg_core::decode::insert_unique(&mut incoming, end, ());
-        }
-    }
-    let mut seen = allocate(ctx, lines.len(), false)?;
-    let mut path = allocate(ctx, lines.len(), 0usize)?;
-    let mut result = allocate(ctx, lines.len() / 3, Vec::<SheetLine>::new())?;
-    let mut component_count = 0_usize;
-    for seed in 0..lines.len() {
-        if seen[seed] {
+    let present = lines.iter().flatten().collect::<Vec<_>>();
+    let ends = present.iter().copied().map(ports).collect::<Vec<_>>();
+    let mut result = Vec::new();
+    for chain in chains(&ends) {
+        // The loop runs each line the way that the line states.
+        let Chain::Closed(links) = chain else {
+            continue;
+        };
+        let Some(first) = links.first().map(|link| *present[link.curve]) else {
+            continue;
+        };
+        if links.len() < 3 || links.iter().any(|link| link.reversed) {
             continue;
         }
-        let Some(first) = lines[seed] else { continue };
-        let initial = ports(&first).0;
-        let mut current = seed;
-        let mut count = 0_usize;
-        let closed = loop {
-            if seen[current] {
-                break false;
-            }
-            seen[current] = true;
-            path[count] = current;
-            add_to(&mut count, 1, "outer sheet path length overflow")?;
-            let Some(line) = lines[current] else {
-                break false;
-            };
-            let (start, end) = ports(&line);
-            if outgoing.get(&start) != Some(&Some(current))
-                || incoming.get(&start) != Some(&Some(()))
-            {
-                break false;
-            }
-            if end == initial {
-                break count >= 3;
-            }
-            let Some(&Some(index)) = outgoing.get(&end) else {
-                break false;
-            };
-            current = index;
-        };
-        if closed {
-            let mut component = allocate(ctx, count, first)?;
-            for (slot, index) in component.iter_mut().zip(&path[..count]) {
-                let Some(line) = lines[*index] else {
-                    return Ok(Vec::new());
-                };
-                *slot = line;
-            }
-            result[component_count] = component;
-            add_to(
-                &mut component_count,
-                1,
-                "outer sheet component count overflow",
-            )?;
+        let mut component = allocate(ctx, links.len(), first)?;
+        for (slot, link) in component.iter_mut().zip(&links) {
+            *slot = *present[link.curve];
         }
+        result.push(component);
     }
-    result.truncate(component_count);
     if !valid_components(ctx, &result)? {
         result.clear();
     }
