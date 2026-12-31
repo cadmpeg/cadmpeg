@@ -153,6 +153,25 @@ impl UnitSymbol {
         Self::Lb,
     ];
 
+    /// Whether `scale`, a factor to the canonical unit, is the factor of the
+    /// symbol. The two differ by `tolerance` times the factor at most, or
+    /// times `floor` where the factor is smaller than `floor`.
+    #[must_use]
+    pub fn matches_canonical_scale(self, scale: f64, tolerance: f64, floor: f64) -> bool {
+        let factor = self.canonical().0;
+        (scale - factor).abs() <= tolerance * factor.max(floor)
+    }
+
+    /// The first of `candidates` whose factor `scale` is, within `tolerance`
+    /// of the factor.
+    #[must_use]
+    pub fn from_canonical_scale(candidates: &[Self], scale: f64, tolerance: f64) -> Option<Self> {
+        candidates
+            .iter()
+            .copied()
+            .find(|symbol| symbol.matches_canonical_scale(scale, tolerance, 0.0))
+    }
+
     /// The factor from the symbol to the canonical unit of its quantity, and
     /// that quantity.
     #[must_use]

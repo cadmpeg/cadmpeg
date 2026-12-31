@@ -638,10 +638,12 @@ pub(super) fn length_unit_symbol(decl: &StepLengthUnitDecl) -> Option<UnitSymbol
             } else {
                 None
             };
-            candidate.and_then(|symbol| {
-                let expected = symbol.canonical().0;
-                let tol = super::EPS_GEOMETRY_READ_EXACT_GEOMETRY * expected.max(1.0);
-                ((*factor_to_mm - expected).abs() <= tol).then_some(symbol)
+            candidate.filter(|symbol| {
+                symbol.matches_canonical_scale(
+                    *factor_to_mm,
+                    super::EPS_GEOMETRY_READ_EXACT_GEOMETRY,
+                    1.0,
+                )
             })
         }
         _ => None,

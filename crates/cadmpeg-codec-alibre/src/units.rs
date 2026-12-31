@@ -57,10 +57,7 @@ fn format_unit(part: &Part21, role: &str, suffixes: &[(&str, UnitSymbol)]) -> Op
         .iter()
         .find(|(text, _)| *text == suffix)
         .map(|(_, symbol)| *symbol)
-        .filter(|symbol| {
-            let factor = symbol.canonical().0;
-            (scale - factor).abs() <= SCALE_TOLERANCE * factor
-        })
+        .filter(|symbol| symbol.matches_canonical_scale(scale, SCALE_TOLERANCE, 0.0))
 }
 
 pub(crate) fn display_units(part: &Part21) -> DisplayUnits {

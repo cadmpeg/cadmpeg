@@ -116,14 +116,8 @@ impl UnitSystemInfo {
         if !self.units_per_inch.is_finite() || self.units_per_inch <= 0.0 {
             return None;
         }
-        let inch_mm = UnitSymbol::In.canonical().0;
-        for &sym in CANDIDATES {
-            let upi = inch_mm / sym.canonical().0;
-            if (self.units_per_inch - upi).abs() <= upi * UNIT_MATCH_REL_TOL {
-                return Some(sym);
-            }
-        }
-        None
+        let millimetres = UnitSymbol::In.canonical().0 / self.units_per_inch;
+        UnitSymbol::from_canonical_scale(CANDIDATES, millimetres, UNIT_MATCH_REL_TOL)
     }
 }
 

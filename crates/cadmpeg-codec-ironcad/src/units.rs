@@ -140,13 +140,15 @@ fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
         if *of != quantity {
             return None;
         }
-        let (canonical, _) = symbol.canonical();
-        let si = if quantity == Quantity::Length {
-            canonical / 1_000.0
+        // A stored length scale is in metres.
+        let scale = if quantity == Quantity::Length {
+            scale * 1_000.0
         } else {
-            canonical
+            scale
         };
-        ((scale - si).abs() <= EPS_SCALE_RELATIVE * si.abs()).then_some(*symbol)
+        symbol
+            .matches_canonical_scale(scale, EPS_SCALE_RELATIVE, 0.0)
+            .then_some(*symbol)
     })
 }
 

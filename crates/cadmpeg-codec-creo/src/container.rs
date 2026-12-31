@@ -1344,16 +1344,14 @@ enum BinaryUnitSelection {
 fn unit_system_from_length_scale_mm(
     scale: cadmpeg_ir::scalar::PositiveReal,
 ) -> legacy::PrincipalUnitSystem {
-    let millimetres = scale.get();
-    if (millimetres - 1.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    let is =
+        |unit: UnitSymbol| unit.matches_canonical_scale(scale.get(), EPS_UNIT_SCALE_AGREEMENT, 0.0);
+    if is(UnitSymbol::Mm) {
         legacy::PrincipalUnitSystem::MillimeterNewtonSecond
-    } else if (millimetres - cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0).abs()
-        <= EPS_UNIT_SCALE_AGREEMENT
-    {
+    } else if is(UnitSymbol::Cm) {
         legacy::PrincipalUnitSystem::CentimeterGramSecond
-    } else if (millimetres - cadmpeg_ir::design::units::UnitSymbol::In.canonical().0).abs()
-        <= EPS_UNIT_SCALE_AGREEMENT
-    {
+    } else if is(UnitSymbol::In) {
         legacy::PrincipalUnitSystem::InchPoundMassSecond
     } else {
         legacy::PrincipalUnitSystem::LegacyLengthScale(scale)

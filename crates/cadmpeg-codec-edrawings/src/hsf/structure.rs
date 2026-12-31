@@ -373,20 +373,14 @@ const fn hides_all(mask: u32, value: u32) -> bool {
 
 const UNIT_SCALE_REL_TOL: f64 = 1e-6;
 
-fn unit_symbol_from_scale(scale: f64) -> Option<UnitSymbol> {
-    [
-        UnitSymbol::Mm,
-        UnitSymbol::Cm,
-        UnitSymbol::In,
-        UnitSymbol::Ft,
-        UnitSymbol::M,
-    ]
-    .into_iter()
-    .find(|symbol| {
-        let factor = symbol.canonical().0;
-        (scale - factor).abs() <= factor * UNIT_SCALE_REL_TOL
-    })
-}
+/// The units that a length scale can name.
+const SCALE_UNITS: [UnitSymbol; 5] = [
+    UnitSymbol::Mm,
+    UnitSymbol::Cm,
+    UnitSymbol::In,
+    UnitSymbol::Ft,
+    UnitSymbol::M,
+];
 
 pub(super) fn unit_to_mm(symbol: UnitSymbol) -> Option<f64> {
     let (factor, quantity) = symbol.canonical();
@@ -505,7 +499,8 @@ impl Structure {
         extractor.structure.display_angle_degrees = extractor.angle_is_degrees;
         if let Some(scale) = model_units {
             extractor.structure.unit_scale = scale;
-            extractor.structure.unit_symbol = unit_symbol_from_scale(scale);
+            extractor.structure.unit_symbol =
+                UnitSymbol::from_canonical_scale(&SCALE_UNITS, scale, UNIT_SCALE_REL_TOL);
         } else {
             extractor.structure.unit_scale = MILLIMETRES_PER_METRE;
             extractor.structure.unit_symbol = extractor.length_unit;
