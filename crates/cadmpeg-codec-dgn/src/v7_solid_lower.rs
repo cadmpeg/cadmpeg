@@ -964,7 +964,7 @@ fn sample_profile(
             let ry = (env.length_mm)(*secondary_uor);
             let ax = (env.vec_to_local)(col(*frame, 0));
             let ay = (env.vec_to_local)(col(*frame, 1));
-            let full = cadmpeg_ir::scalar::is_full_turn(sweep_rad, 1e-4);
+            let full = cadmpeg_ir::scalar::is_full_turn(*sweep_rad, 1e-4);
             let sample_count = rounded_segment_count(
                 (sweep_rad.abs() / TAU) * usize_to_f64(arc_segs),
                 4,
