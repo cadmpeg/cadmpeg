@@ -17,17 +17,17 @@ pub mod comparison;
 pub mod component;
 
 use cadmpeg_core::text::push_lower_hex;
-use serde::Deserialize;
 
 fn deserialize_local_id<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
-    let value = String::deserialize(deserializer)?;
-    if value.is_empty() || value.chars().any(char::is_whitespace) {
-        Err(serde::de::Error::custom(IdentityError::InvalidId { value }))
-    } else {
-        Ok(value)
-    }
+    cadmpeg_core::absent_key::deserialize_admitted(deserializer, |value: String| {
+        if value.is_empty() || value.chars().any(char::is_whitespace) {
+            Err(IdentityError::InvalidId { value })
+        } else {
+            Ok(value)
+        }
+    })
 }
 use std::convert::Infallible;
 use std::fmt::{self, Display};

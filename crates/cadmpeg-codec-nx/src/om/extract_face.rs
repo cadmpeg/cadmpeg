@@ -5,6 +5,7 @@
 
 use super::operation_record::OperationPayload;
 use super::reference_index::FeatureReferenceToken;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::View;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU8;
@@ -137,11 +138,9 @@ impl ExtractFaceEnvelope {
             *word = value;
             at = at.checked_add(5_usize)?;
         }
-        let zeros_end = at.checked_add(6_usize)?;
-        if bytes.get(at..zeros_end) != Some(&[0; 6]) {
+        if take_at(bytes, &mut at, 6)? != [0; 6] {
             return None;
         }
-        at = zeros_end;
         let first = ExtractFaceLane::read(bytes, &mut at)?;
         let second = ExtractFaceLane::read(bytes, &mut at)?;
         if bytes.get(at) != Some(&255) {
@@ -150,13 +149,11 @@ impl ExtractFaceEnvelope {
         at = at.checked_add(1_usize)?;
         let terminal = bytes.get(at..).and_then(FeatureReferenceToken::read)?;
         at = at.checked_add(terminal.raw().len())?;
-        let tail_zeros_end = at.checked_add(5_usize)?;
-        if bytes.get(at..tail_zeros_end) != Some(&[0; 5]) {
+        if take_at(bytes, &mut at, 5)? != [0; 5] {
             return None;
         }
-        at = tail_zeros_end;
-        let header_end = at.checked_add(2_usize)?;
-        let Some(&[3, len @ 2..=255]) = bytes.get(at..header_end) else {
+        let mut header_end = at;
+        let &[3, len @ 2..=255] = take_at(bytes, &mut header_end, 2)? else {
             return None;
         };
         let end = at.checked_add(usize::from(len))?;

@@ -4198,14 +4198,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
     } else if !face.is_null() {
         return Err(bad("thread face form"));
     }
-    let mut one_one = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    one_one.extend_from_slice(&[0; 26]);
-    if !at_eq(r, r.p, 40, &one_one) && at_obj(r, r.p, 74) {
-        r.skip(74);
-    } else {
-        r.skip(40);
-        r.expect_bytes(&one_one, "thread 1 1 26 zero")?;
-    }
+    let method = thread::method_block(r, &end)?;
     let mut cylinder = None;
     while objat(r, r.p) {
         let at = r.p;
@@ -4229,6 +4222,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             axis,
             start,
             end,
+            method,
             face: cylinder,
         });
     }
