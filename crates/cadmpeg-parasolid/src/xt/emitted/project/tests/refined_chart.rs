@@ -2,7 +2,7 @@
 //! Unit tests of the edges on a refined intersection chart.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
@@ -13,7 +13,9 @@ use cadmpeg_ir::geometry::pcurve::{
 };
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+use cadmpeg_ir::geometry::surface_payloads::{
+    BlendSurfacePayload, LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
+};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -693,6 +695,113 @@ fn a_chart_between_a_blend_and_the_blend_it_rolls_on_follows_the_contact() {
             .get();
             let miss = (point.x.hypot(point.y) - ring).hypot(point.z - height);
             assert!(miss <= REFINED_END_GAP, "{outer_first} {step}: {miss}");
+        }
+    }
+}
+
+/// States the cylinder about z that is the second surface of `brep` as a
+/// surface with no solved cache: the linear sweep of its circle, or, for an
+/// `offset`, the offset by that distance of the sweep of a smaller circle.
+fn state_cylinder_as_sweep(brep: &mut ProjectedBrep, radius: f64, offset: Option<f64>) {
+    let directrix = CurveId::mint(key("directrix")).unwrap();
+    brep.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius - offset.unwrap_or(0.0),
+            )
+            .unwrap(),
+        )),
+    ));
+    let mut state = |name: &str, definition: ProceduralSurfaceDefinition| {
+        let construction = ProceduralSurfaceId::mint(key(name)).unwrap();
+        brep.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            definition,
+            None,
+        ));
+        SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        }
+    };
+    let sweep = state(
+        "sweep",
+        ProceduralSurfaceDefinition::LinearSweep(
+            LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(0.0, 0.0, 1.0))
+                .unwrap(),
+        ),
+    );
+    let Some(distance) = offset else {
+        brep.surfaces[1].geometry = sweep;
+        return;
+    };
+    let base = SurfaceId::mint(key("base")).unwrap();
+    let offset = state(
+        "offset",
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+            base.clone(),
+            cadmpeg_ir::scalar::FiniteReal::new(distance).unwrap(),
+        )),
+    );
+    brep.surfaces[1].geometry = offset;
+    brep.surfaces.push(Surface::new(base, sweep));
+}
+
+#[test]
+fn a_chart_on_a_linear_sweep_without_a_cache_follows_the_sweep() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for offset in [None, Some(2.0), Some(-2.0)] {
+        let mut brep = charted_quarter_circle();
+        state_cylinder_as_sweep(&mut brep, RADIUS, offset);
+        let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+        assert_eq!(refined.len(), 1, "{offset:?}");
+        for step in 0..=60 {
+            let angle = std::f64::consts::FRAC_PI_2 * f64::from(step) / 60.0;
+            let point =
+                crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+                    &ctx,
+                    &brep.curves[0].geometry,
+                    angle * RADIUS,
+                ))
+                .unwrap()
+                .unwrap()
+                .get();
+            let miss = (point.x.hypot(point.y) - RADIUS).hypot(point.z);
+            assert!(
+                miss <= 2.0 * REFINED_CHORD_TOLERANCE_MM,
+                "{offset:?} {step}: {miss}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_chart_between_blends_that_roll_on_a_linear_sweep_follows_the_contact() {
+    const WALL: f64 = 4.0;
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for offset in [None, Some(1.0)] {
+        let (mut brep, ring, height) = chart_on_two_tangent_blends(true);
+        state_cylinder_as_sweep(&mut brep, WALL, offset);
+        let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+        assert_eq!(refined.len(), 1, "{offset:?}");
+        for step in 0..=60 {
+            let parameter = ring * (0.3 + 0.99 * f64::from(step) / 60.0);
+            let point = crate::xt::emitted::evaluate::finite(
+                cadmpeg_ir::eval::decode::curve_point(&ctx, &brep.curves[2].geometry, parameter),
+            )
+            .unwrap()
+            .unwrap()
+            .get();
+            let miss = (point.x.hypot(point.y) - ring).hypot(point.z - height);
+            assert!(miss <= REFINED_END_GAP, "{offset:?} {step}: {miss}");
         }
     }
 }
