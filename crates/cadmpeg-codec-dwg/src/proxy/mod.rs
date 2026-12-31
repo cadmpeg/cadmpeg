@@ -324,7 +324,9 @@ pub(crate) fn apply_proxies(
             .collect();
     let mut records = Vec::new();
     let mut unsupported_totals: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut unresolved_color_books = 0_usize;
     let mut malformed_graphics = 0_usize;
+    let mut off_outline = 0_usize;
 
     for rec in &db.objects {
         if let Some(owner) = rec.common.owner() {
@@ -388,6 +390,11 @@ pub(crate) fn apply_proxies(
                     None,
                     &dbcolors,
                 );
+                if resolved.color_book_unresolved {
+                    if let Some(next) = unresolved_color_books.checked_add(1) {
+                        unresolved_color_books = next;
+                    }
+                }
                 let owner_def = def_index.owner_def_for_record(rec);
                 let pg_budget = ent
                     .preview
@@ -414,6 +421,9 @@ pub(crate) fn apply_proxies(
                         CodecError::Malformed("malformed proxy count overflow".to_owned())
                     })?;
                 }
+                off_outline = off_outline
+                    .checked_add(sum.off_outline)
+                    .ok_or_else(|| CodecError::Malformed("proxy face count overflow".to_owned()))?;
                 for (op, cnt) in &sum.unsupported_opcodes {
                     let entry = unsupported_totals.entry(*op).or_insert(0);
                     *entry = entry.checked_add(*cnt).ok_or_else(|| {
@@ -545,6 +555,9 @@ pub(crate) fn apply_proxies(
             "{malformed_graphics} proxy graphics stream(s) were malformed or truncated"
         )));
     }
+    if let Some(message) = cadmpeg_tessellate::outside_outline(off_outline) {
+        losses.push(DwgLossCode::MeshFaceCutApproximated.note(message));
+    }
     if !unsupported_totals.is_empty() {
         let summary = unsupported_totals
             .iter()
@@ -553,6 +566,11 @@ pub(crate) fn apply_proxies(
             .join(",");
         losses.push(DwgLossCode::ProxyGraphicsUnsupported.note(format!(
             "unsupported proxy graphics chunk opcode(s) skipped ({summary})"
+        )));
+    }
+    if unresolved_color_books > 0 {
+        losses.push(DwgLossCode::ColorBookUnresolved.note(format!(
+            "{unresolved_color_books} proxy entity color-book handle lookup(s) matched no DBCOLOR object"
         )));
     }
     Ok(())

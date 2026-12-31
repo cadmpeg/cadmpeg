@@ -283,6 +283,7 @@ fn converted(ir: &CadIr) -> Result<crate::brep::Brep, String> {
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(ir, cadmpeg_tessellate::Options::default());
     let exported = export(&index, &ir.geometry.bodies[0], &mut tessellator.batch())
+        .expect("no resource limit")
         .expect("the sheet has a face");
     assert_eq!((exported.unwritten.faces, exported.unwritten.edges), (0, 0));
     nurbs_only(&exported.brep).map(|converted| {

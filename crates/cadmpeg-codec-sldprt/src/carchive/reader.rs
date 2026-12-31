@@ -26,9 +26,9 @@ use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::declaration_at;
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Stop {
@@ -561,7 +561,6 @@ fn only_in<'a, T>(kept: &'a [(usize, T)], span: &std::ops::Range<usize>) -> Opti
     sole(kept[first..].iter().take_while(|(at, _)| *at < span.end)).map(|(_, entry)| entry)
 }
 
-const FACE_IDENTITY_SUFFIX: &str = "SurfIdRep_c";
 const EDGE_IDENTITY_SUFFIX: &str = "EdgeIdRep_c";
 const PROJECTED_LINE_IDENTITY: &str = "moPLineProjIdRep_c";
 const EXTENSION_NEIGHBOR_IDENTITY: &str = "moSurfExtNeighborIdRep_c";
@@ -790,6 +789,8 @@ pub(crate) enum WalkedEntity {
     },
     /// The sketch or the curve whose feature has this number.
     Curve(u32),
+    /// One contour of a sketch.
+    Contour(GuideContour),
     /// The members of an entity group.
     Group(Vec<WalkedEntity>),
 }
@@ -1067,6 +1068,29 @@ pub(crate) struct GuideContour {
     pub(crate) curves: Vec<u32>,
 }
 
+/// The fixed face of an object of a flat pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixedFace {
+    pub(crate) list: Vec<u32>,
+    /// Whether the second component of the object names another face.
+    pub(crate) differs: bool,
+}
+
+impl FixedFace {
+    /// The face that the two components of the object name: that of the first one.
+    pub(crate) fn of(first: Option<WalkedEntity>, second: Option<&WalkedEntity>) -> Option<Self> {
+        let Some(WalkedEntity::Face(list)) = first else {
+            return None;
+        };
+        let differs = match second {
+            None => false,
+            Some(WalkedEntity::Face(other)) => *other != list,
+            Some(_) => return None,
+        };
+        Some(Self { list, differs })
+    }
+}
+
 impl WalkedEntity {
     /// Whether the entity is a body of this part.
     pub(crate) fn is_body(&self) -> bool {
@@ -1196,7 +1220,7 @@ const CURVE_CLASSES: &[&str] = &[
     "moCompReferenceCurve_c",
 ];
 /// The class of a component that names a group of entities.
-const GROUP_CLASS: &str = "moCompEntGroup_c";
+pub(super) const GROUP_CLASS: &str = "moCompEntGroup_c";
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
 /// The tables of the mesh of a macro feature: the offset of the first record of each and the
@@ -1469,7 +1493,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) end_direction: Option<[f64; 3]>,
     pub(crate) threads: Vec<WalkedThread>,
     /// The fixed face of each flat pattern object read, with its name, in stream order.
-    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    pub(crate) flat_faces: Vec<(String, Option<FixedFace>)>,
     /// The edge of each edge record of an edge flange, with the name of the flange, in stream order.
     pub(crate) flange_edges: Vec<(String, Option<WalkedEntity>)>,
     pub(crate) lines: Vec<WalkedLine>,
@@ -2491,7 +2515,7 @@ impl<'b> Reader<'b> {
                 next < FIELD_WORD_CEILING
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
                     || (counted
-                        && super::rules::refs::is_id_rep_class(class)
+                        && crate::word::is_id_rep_class(class)
                         && at
                             .checked_add(TWO_TAGS)
                             .and_then(|pos| self.tagged_class_at(pos))
@@ -2884,6 +2908,7 @@ impl<'b> Reader<'b> {
             || &*class == SPLIT_PROJECTION_CLASS
             || ENTITY_CLASSES.contains(&&*class)
             || CURVE_CLASSES.contains(&&*class)
+            || &*class == GROUP_CLASS
             || class.ends_with(WRAPPER_SUFFIX)
         {
             self.ends.insert(at, self.p);
@@ -2962,7 +2987,10 @@ impl<'b> Reader<'b> {
     /// The sketch or the curve feature that the component `value`, read from `at` on, names.
     fn curve_feature(&self, at: usize, value: &V) -> Option<WalkedEntity> {
         let feature = u32::try_from(value.get("fid").as_int()?).ok()?;
-        (!self.in_context(at)).then_some(WalkedEntity::Curve(feature))
+        if self.in_context(at) {
+            return None;
+        }
+        self.curve(at, feature)
     }
 
     fn entity(&self, class: &str, at: usize, value: &V) -> Option<WalkedEntity> {
@@ -2998,7 +3026,7 @@ impl<'b> Reader<'b> {
         if class == "moCompFace_c" {
             let hop = hops.next()?;
             let identity = || {
-                let own = hop.class.ends_with(FACE_IDENTITY_SUFFIX) && hop.unlisted();
+                let own = crate::word::is_surf_id_rep_class(&hop.class) && hop.unlisted();
                 own.then(|| WalkedEntity::Identity(Box::new(hop.clone())))
             };
             return hop.list().map(WalkedEntity::Face).or_else(identity);
@@ -3060,6 +3088,23 @@ impl<'b> Reader<'b> {
     pub(crate) fn referred(&self, at: usize) -> Option<WalkedEntity> {
         let mut read = self.trace.iter().rev();
         self.component(read.find(|object| object.at == at)?.body)
+    }
+
+    /// What the component of the sketch or the curve `feature`, whose tag stands at `at`, names:
+    /// one contour where it holds a contour chooser.
+    fn curve(&self, at: usize, feature: u32) -> Option<WalkedEntity> {
+        let mut contours = self.contours.iter().rev();
+        let Some((_, contour)) = contours.next().filter(|(end, _)| *end > at) else {
+            return Some(WalkedEntity::Curve(feature));
+        };
+        let chains = self.sketch_chains.iter().filter(|chain| chain.end > at);
+        let chain = crate::sole::sole(chains.filter(|chain| chain.contour == *contour))?;
+        (!chain.curves.is_empty()).then(|| {
+            WalkedEntity::Contour(GuideContour {
+                sketch: feature,
+                curves: chain.curves.clone(),
+            })
+        })
     }
 
     /// The members of the entity group whose tag stands at `at`: what each component in it names
@@ -4051,11 +4096,7 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn zeros(&self, at: usize, n: usize) -> bool {
-        n == 0
-            || at
-                .checked_add(n)
-                .and_then(|end| self.b.get(at..end))
-                .is_some_and(|window| window.iter().all(|&byte| byte == 0))
+        n == 0 || crate::word::zeros_at(self.b, at, n)
     }
 
     /// The length of the run of zero bytes at `at`, at most `most`. The end of the stream ends the
@@ -4310,5 +4351,24 @@ mod glyph_outline_tests {
         assert!(r.sketch_curves.is_empty());
         assert_eq!(r.last_tag, None);
         assert_eq!(r.end_direction, None);
+    }
+
+    #[test]
+    fn unlisted_surf_id_rep2_is_read_as_an_identity() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let bytes = [0u8; 4];
+        let mut r = super::Reader::new(&ctx, &bytes, 0, std::collections::HashMap::new(), 2, None);
+        let hop = super::WalkedFaceHop {
+            class: "moIndirectSurfIdRep2_c".into(),
+            fid: 11,
+            ts: 0,
+            own: Vec::new(),
+            wraps: None,
+        };
+        r.hop_reads.push((2, std::sync::Arc::new(hop.clone())));
+        assert_eq!(
+            r.entity("moCompFace_c", 0, &super::V::None),
+            Some(super::WalkedEntity::Identity(Box::new(hop)))
+        );
     }
 }

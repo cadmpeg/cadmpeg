@@ -755,3 +755,78 @@ fn lowers_dimension_with_display_block_leader_ray_and_xline() {
         _ => false,
     }));
 }
+
+#[test]
+fn missing_sab_and_sat_terminators_report_partial_framing_loss() {
+    let sab = binary_sphere_sab(false, 1.0, 7.5);
+    let mut sab_dxf = Vec::from(*BINARY_SENTINEL);
+    push_bin_str(&mut sab_dxf, 0, "SECTION");
+    push_bin_str(&mut sab_dxf, 2, "HEADER");
+    push_bin_str(&mut sab_dxf, 9, "$ACADVER");
+    push_bin_str(&mut sab_dxf, 1, "AC1027");
+    push_bin_str(&mut sab_dxf, 9, "$INSUNITS");
+    push_bin_i16(&mut sab_dxf, 70, 4);
+    push_bin_str(&mut sab_dxf, 0, "ENDSEC");
+    push_bin_str(&mut sab_dxf, 0, "SECTION");
+    push_bin_str(&mut sab_dxf, 2, "ENTITIES");
+    push_bin_str(&mut sab_dxf, 0, "3DSOLID");
+    push_bin_str(&mut sab_dxf, 5, "10");
+    push_bin_str(&mut sab_dxf, 8, "0");
+    push_bin_str(&mut sab_dxf, 350, "ABCD");
+    push_bin_str(&mut sab_dxf, 0, "ENDSEC");
+    push_bin_str(&mut sab_dxf, 0, "SECTION");
+    push_bin_str(&mut sab_dxf, 2, "ACDSDATA");
+    push_bin_str(&mut sab_dxf, 0, "ACDSSCHEMA");
+    push_bin_str(&mut sab_dxf, 1, "AcDb3DSolid_ASM_Data");
+    push_bin_str(&mut sab_dxf, 0, "ACDSRECORD");
+    push_bin_str(&mut sab_dxf, 2, "AcDbDs::ID");
+    push_bin_str(&mut sab_dxf, 320, "ABCD");
+    push_bin_str(&mut sab_dxf, 2, "ASM_Data");
+    push_bin_bytes(&mut sab_dxf, 310, &sab);
+    push_bin_str(&mut sab_dxf, 0, "ENDSEC");
+    push_bin_str(&mut sab_dxf, 0, "EOF");
+    let decoded_sab = decode_dxf(&sab_dxf);
+    assert!(
+        decoded_sab
+            .report()
+            .losses
+            .iter()
+            .any(|l| DxfLossCode::AcisDecodePartial.matches(l)),
+        "sab losses: {:?}",
+        decoded_sab.report().losses
+    );
+
+    let sat = sphere_solid_sat(
+        "400 0 1 0\n5 test 5 test 16 Thu Jan  1 00:00\n10 1e-6 1e-10\n",
+        5.0,
+    );
+    let sat_no_end = sat.trim_end_matches("End-of-ACIS-data\n");
+    let mut sat_dxf = Vec::from(*BINARY_SENTINEL);
+    push_bin_str(&mut sat_dxf, 0, "SECTION");
+    push_bin_str(&mut sat_dxf, 2, "HEADER");
+    push_bin_str(&mut sat_dxf, 9, "$ACADVER");
+    push_bin_str(&mut sat_dxf, 1, "AC1024");
+    push_bin_str(&mut sat_dxf, 9, "$INSUNITS");
+    push_bin_i16(&mut sat_dxf, 70, 4);
+    push_bin_str(&mut sat_dxf, 0, "ENDSEC");
+    push_bin_str(&mut sat_dxf, 0, "SECTION");
+    push_bin_str(&mut sat_dxf, 2, "ENTITIES");
+    push_bin_str(&mut sat_dxf, 0, "3DSOLID");
+    push_bin_str(&mut sat_dxf, 5, "3F");
+    push_bin_str(&mut sat_dxf, 8, "0");
+    for line in sat_no_end.lines() {
+        push_bin_str(&mut sat_dxf, 1, &encode_obfuscated_sat_line(line));
+    }
+    push_bin_str(&mut sat_dxf, 0, "ENDSEC");
+    push_bin_str(&mut sat_dxf, 0, "EOF");
+    let decoded_sat = decode_dxf(&sat_dxf);
+    assert!(
+        decoded_sat
+            .report()
+            .losses
+            .iter()
+            .any(|l| DxfLossCode::AcisDecodePartial.matches(l)),
+        "sat losses: {:?}",
+        decoded_sat.report().losses
+    );
+}

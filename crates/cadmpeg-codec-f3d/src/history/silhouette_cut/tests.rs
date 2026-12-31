@@ -3,11 +3,9 @@
 
 use super::{is_planar_cut, outline, Outline};
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalFaceSample,
-    AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalRelation,
-    AsmHistoricalTopology, HistoricalFaceSurface,
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalFaceSample, AsmHistoricalPlane,
+    AsmHistoricalRelation, AsmHistoricalTopology, HistoricalFaceSurface,
 };
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -33,16 +31,11 @@ fn state(bodies: i64, faces: &[(i64, &str, i64, Option<f64>)]) -> AsmHistoricalT
         }
         topology
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref: face,
-                selector: 1,
-                token: token.into(),
-                token_integer: 0,
-                design_references: vec![reference].into(),
-                discriminator: 0,
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::face_name_tag(
+                face,
+                token,
+                &[reference],
+            ));
     }
     topology
 }

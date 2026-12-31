@@ -16,8 +16,8 @@ use super::endpoints::{
 };
 use super::grid::{native_cell, QUANTUM};
 use super::markers::{
-    compact_legacy_marker_body, finite_coordinate_pair, has_prefix, marker_head,
-    marker_native_code, sketch_marker_follows, sketch_marker_prefix_at,
+    compact_legacy_marker_body, has_prefix, marker_head, marker_native_code, sketch_marker_follows,
+    sketch_marker_prefix_at,
 };
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_loci::same_dimension_length;
@@ -30,13 +30,13 @@ use crate::design_read::sketches::{
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole::{same_ends, sole};
-use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain, Link};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::circle;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length};
 use std::borrow::Borrow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -561,7 +561,7 @@ pub(super) fn resolve_slot_marker_arcs(
             curves.push(*marker);
         }
     }
-    curves.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut curves);
     if curves.len() != 4 {
         return;
     }
@@ -589,7 +589,7 @@ pub(super) fn resolve_slot_marker_arcs(
             points.push(*marker);
         }
     }
-    points.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut points);
     let [Some(first_center), Some(second_center)] =
         center_indices.map(|index| points.get(index).map(|point| point.id()))
     else {
@@ -1156,20 +1156,48 @@ pub(super) fn resolve_connected_marker_arcs(
     assumed_three_point
 }
 
+/// The computed ends of the splines of `entities` whose knots state none, by
+/// entity. A periodic spline has no ends.
+pub(super) fn spline_ends<'e>(
+    ctx: &DecodeContext<'_>,
+    entities: impl IntoIterator<Item = &'e SketchEntity>,
+) -> Result<HashMap<SketchEntityId, [Point2; 2]>, ResourceLimit> {
+    let mut found = HashMap::new();
+    for entity in entities {
+        if !matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Nurbs { .. }
+        ) || entity.geometry.ends().is_some()
+        {
+            continue;
+        }
+        let Some(curve) = entity.geometry.planar_curve() else {
+            continue;
+        };
+        if let Some(ends) = curve.evaluated_ends(ctx)? {
+            found.insert(entity.id().clone(), ends.map(FinitePoint2::get));
+        }
+    }
+    Ok(found)
+}
+
 pub(super) fn closed_marker_profiles<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) -> Vec<Vec<SketchEntityUse>> {
-    closed_marker_profiles_with_policy(entities, true)
+    closed_marker_profiles_with_policy(entities, spline_ends, true)
 }
 
 pub(super) fn closed_marker_profiles_allowing_shared_endpoints<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) -> Vec<Vec<SketchEntityUse>> {
-    closed_marker_profiles_with_policy(entities, false)
+    closed_marker_profiles_with_policy(entities, spline_ends, false)
 }
 
 fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
     reject_branching_components: bool,
 ) -> Vec<Vec<SketchEntityUse>> {
     let drawn = entities
@@ -1246,7 +1274,7 @@ fn closed_marker_profiles_with_policy<E: Borrow<SketchEntity>>(
                 reversed: link.reversed,
             })
             .collect::<Vec<_>>();
-        orient_profile_curves_by_geometry(&mut profile, entities);
+        orient_profile_curves_by_geometry(&mut profile, entities, spline_ends);
         profiles.push(profile);
     }
     profiles
@@ -1292,6 +1320,7 @@ const EPS_CURVES_PROFILE_JUNCTION_MM: f64 = 1.0e-6;
 fn orient_profile_curves_by_geometry<E: Borrow<SketchEntity>>(
     profile: &mut [SketchEntityUse],
     entities: &[E],
+    spline_ends: &HashMap<SketchEntityId, [Point2; 2]>,
 ) {
     let by_id = entities
         .iter()
@@ -1299,7 +1328,8 @@ fn orient_profile_curves_by_geometry<E: Borrow<SketchEntity>>(
         .collect::<HashMap<_, _>>();
     let oriented = |use_: &SketchEntityUse, reversed: bool| -> Option<(Point2, Point2)> {
         let entity = by_id.get(&use_.entity)?;
-        let [start, end] = entity.geometry.ends()?;
+        let [start, end] =
+            (entity.geometry.ends()).or_else(|| spline_ends.get(&use_.entity).copied())?;
         Some(if reversed { (end, start) } else { (start, end) })
     };
     let gap = |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v);
@@ -1619,7 +1649,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
 
     let mut roster = Vec::new();
     roster.extend_from_slice(markers);
-    roster.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut roster);
     let mut records = Vec::new();
     for marker in markers {
         let record = (|| {
@@ -1971,10 +2001,10 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     if marker.kind() != SketchInputKind::LineOrCircle
         || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice(56, 58) != Some(&[0x1e, 0x00])
     {
         return None;
     }
+    let point = super::markers::tagged_point_body(payload, offset, false)?;
     let (first, second, tail_valid) = if slice(74, 78) == Some(&[0x00, 0x00, 0x03, 0x00]) {
         let identity_end = slice(100, 136) == Some(&[0; 36])
             && slice(136, 140) == Some(&1u32.to_le_bytes())
@@ -2007,7 +2037,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     {
         return None;
     }
-    finite_coordinate_pair(payload, offset.checked_add(58)?)
+    Some(point)
 }
 
 pub(super) fn unique_dimensioned_rectangle_markers<'a>(

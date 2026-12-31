@@ -34,6 +34,7 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::legacy::PrincipalUnitSystem;
 
 pub(super) mod blends;
+mod datums;
 pub(in crate::decode) mod names;
 mod operations;
 mod options;
@@ -89,6 +90,7 @@ pub(super) fn project(
     )?;
     parameters::omit_measured_display(ir);
     project_scope(ctx, ir, definition, &timeline, &owners, &names, occurrences)?;
+    datums::project(scan, carriers, &names, ir, losses);
     ir.separate_unproduced_bodies();
     for record in &timeline {
         if let Operation::ClassStep(step) = &record.operation {
@@ -110,7 +112,10 @@ pub(super) fn project(
                         "The external cylinder and plane are assumed to be the threaded face and start plane",
                     _ => "Class-only feature operands remain unread",
                 };
-                losses.push(code.note(format!("{detail}: {}", record.id)));
+                losses.push(
+                    code.note(format!("{detail}: {}", record.id))
+                        .with_entity(record.id.as_str()),
+                );
             }
         }
     }
@@ -126,7 +131,7 @@ pub(super) fn project(
         })
         .collect::<Vec<_>>();
     losses.extend(
-        crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.notes_naming(
+        crate::loss::CreoLossCode::ExtrudeDirectionUnresolved.notes_about(
             "Extrusion travel directions are unread; source feature records remain native",
             &unread_directions,
         ),
@@ -143,7 +148,7 @@ pub(super) fn project(
         })
         .collect::<Vec<_>>();
     losses.extend(
-        crate::loss::CreoLossCode::ExtrudeStartUnresolved.notes_naming(
+        crate::loss::CreoLossCode::ExtrudeStartUnresolved.notes_about(
             "Extrusion start relative to the profile is unread; source feature records remain native",
             &unread_starts,
         ),
@@ -160,7 +165,7 @@ pub(super) fn project(
         })
         .collect::<Vec<_>>();
     losses.extend(
-        crate::loss::CreoLossCode::ExtrudeExtentUnresolved.notes_naming(
+        crate::loss::CreoLossCode::ExtrudeExtentUnresolved.notes_about(
             "Extrusion termination is unread; source choices and dimensions remain native",
             &unread_extents,
         ),
@@ -176,7 +181,7 @@ pub(super) fn project(
                 crate::decode::operation::HoleForm::Counterbore { .. }
             ) && hole.diameter.is_none())
             {
-                losses.push(crate::loss::CreoLossCode::FeatureHoleSectionUnresolved.note(format!("No single section states all sizes of this counterbore; the missing sizes stay unread: {}", record.id)));
+                losses.push(crate::loss::CreoLossCode::FeatureHoleSectionUnresolved.note(format!("No single section states all sizes of this counterbore; the missing sizes stay unread: {}", record.id)).with_entity(record.id.as_str()));
             }
             if let Some(code) = hole.depth_loss() {
                 let source = if code == crate::loss::CreoLossCode::FeatureHoleLengthInferred {
@@ -184,7 +189,10 @@ pub(super) fn project(
                 } else {
                     "The hole depth is measured on its generated surfaces; no stored depth is read"
                 };
-                losses.push(code.note(format!("{source}: {}", record.id)));
+                losses.push(
+                    code.note(format!("{source}: {}", record.id))
+                        .with_entity(record.id.as_str()),
+                );
             }
         }
     }
@@ -195,7 +203,7 @@ pub(super) fn project(
                 .filter(|record| holds(&record.operation))
                 .map(|record| record.id.to_string())
                 .collect::<Vec<_>>();
-            losses.extend(code.notes_naming(text, &named));
+            losses.extend(code.notes_about(text, &named));
         };
     name_records(
         crate::loss::CreoLossCode::FeatureFlangeOperandsUnresolved,

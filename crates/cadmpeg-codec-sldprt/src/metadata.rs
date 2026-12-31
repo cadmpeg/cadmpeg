@@ -7,7 +7,7 @@ pub(crate) mod configuration_properties;
 pub(crate) mod default_properties;
 pub(crate) mod mass_properties;
 pub(crate) mod part;
-mod saved_properties;
+pub(crate) mod saved_properties;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,27 +41,30 @@ pub(crate) fn attributes(
 ) -> Result<Vec<SourceAttribute>, CodecError> {
     let mut out = Vec::new();
     for section in scan.sections() {
+        let undeclared = undeclared_vectors(section);
         scan_vectors(
             section,
             &VectorScan {
-                token: b"moBBoxCenterData_c",
+                token: BOUNDING_ENVELOPE_CLASS.as_bytes(),
                 name: &cadmpeg_ir::identity_component!("bounding_envelope"),
                 count: 4,
                 skip: 4,
                 all_lengths: true,
             },
+            &undeclared,
             &mut out,
             annotations,
         )?;
         scan_vectors(
             section,
             &VectorScan {
-                token: b"moDefaultRefPlnData_c",
+                token: DEFAULT_REFERENCE_PLANE_CLASS.as_bytes(),
                 name: &cadmpeg_ir::identity_component!("default_reference_plane"),
                 count: 9,
                 skip: 0,
                 all_lengths: false,
             },
+            &undeclared,
             &mut out,
             annotations,
         )?;
@@ -241,9 +244,17 @@ fn scan_transformed_reference_plane(
     Ok(())
 }
 
+/// Whether the class name at `token` stands in its class declaration with
+/// schema 1. A record follows a declaration only.
+fn declares_class(payload: &[u8], token: usize, name: &[u8]) -> bool {
+    token
+        .checked_sub(crate::layout::mfc_new_class_header::LEN)
+        .and_then(|at| crate::declaration::declaration_at(payload, at))
+        .is_some_and(|found| found.schema == 1 && found.name.as_bytes() == name)
+}
+
 pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64; 10]> {
-    let declaration = token.checked_sub(6)?;
-    if payload.get(declaration..token) != Some(&[0xff, 0xff, 1, 0, 21, 0]) {
+    if !declares_class(payload, token, b"moTransRefPlaneData_c") {
         return None;
     }
     let body = token.checked_add(b"moTransRefPlaneData_c".len())?;
@@ -313,6 +324,41 @@ fn scan_units_xml(
     Ok(())
 }
 
+pub(crate) const BOUNDING_ENVELOPE_CLASS: &str = "moBBoxCenterData_c";
+pub(crate) const DEFAULT_REFERENCE_PLANE_CLASS: &str = "moDefaultRefPlnData_c";
+pub(crate) const DOCUMENT_METADATA_SECTION: &str = "SWObjects/DocumentMetadata";
+
+/// The offsets of the class names in a `SWObjects/DocumentMetadata` section
+/// that holds nothing but bounding envelopes and default reference planes with
+/// no class declaration, the form earlier releases wrote; empty for any other
+/// section.
+fn undeclared_vectors(section: Section<'_>) -> Vec<usize> {
+    if section.name() != Some(DOCUMENT_METADATA_SECTION) {
+        return Vec::new();
+    }
+    undeclared_records(section.payload()).unwrap_or_default()
+}
+
+fn undeclared_records(payload: &[u8]) -> Option<Vec<usize>> {
+    let mut offsets = Vec::new();
+    let mut rest = payload;
+    while !rest.is_empty() {
+        offsets.push(payload.len().checked_sub(rest.len())?);
+        let envelope = rest
+            .strip_prefix(BOUNDING_ENVELOPE_CLASS.as_bytes())
+            .and_then(|body| body.strip_prefix(&1u32.to_le_bytes()));
+        rest = if let Some(body) = envelope {
+            View::finite_f64s_le_at::<4>(body, 0)?;
+            body.get(4 * 8..)?
+        } else {
+            let body = rest.strip_prefix(DEFAULT_REFERENCE_PLANE_CLASS.as_bytes())?;
+            View::finite_f64s_le_at::<9>(body, 0)?;
+            body.get(9 * 8..)?
+        };
+    }
+    Some(offsets)
+}
+
 struct VectorScan<'a> {
     token: &'a [u8],
     name: &'a cadmpeg_ir::ids::IdentityComponent,
@@ -324,6 +370,7 @@ struct VectorScan<'a> {
 fn scan_vectors(
     section: Section<'_>,
     scan: &VectorScan<'_>,
+    undeclared: &[usize],
     out: &mut Vec<SourceAttribute>,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
@@ -335,16 +382,9 @@ fn scan_vectors(
         all_lengths,
     } = *scan;
     let payload = section.payload();
-    let finder = memchr::memmem::Finder::new(token);
-    let mut cursor = 0;
-    while let Some(rel) = finder.find(&payload[cursor..]) {
-        let Some(offset) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = offset.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for offset in crate::word::matching_offsets(payload, token, 0..payload.len(), |offset| {
+        declares_class(payload, offset, token) || undeclared.contains(&offset)
+    }) {
         let Some(start) = offset
             .checked_add(token.len())
             .and_then(|end| end.checked_add(skip))

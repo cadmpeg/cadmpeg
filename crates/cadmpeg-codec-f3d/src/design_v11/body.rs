@@ -172,7 +172,7 @@ impl<'a> Source<'a> {
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
         self.assumed.push(
             code.note(format!("feature {}: {text}.", self.feature))
-                .about(self.feature),
+                .with_entity(self.feature.as_str()),
         );
     }
 
@@ -585,7 +585,7 @@ impl<'a> Source<'a> {
                         Quantity::ANGLE | Quantity::REAL => 1.0,
                         _ => return Some(Dimension::Parameter(parameter.id.clone())),
                     };
-                    crate::design::constraints::scalar_close(number.get(), value * scale)
+                    cadmpeg_ir::scalar::scalar_close(number.get(), value * scale)
                 }
                 _ => true,
             };
@@ -751,12 +751,12 @@ fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Di
     };
     match &parameter.value {
         Some(ParameterValue::Number(number))
-            if crate::design::constraints::scalar_close(number.get(), value) =>
+            if cadmpeg_ir::scalar::scalar_close(number.get(), value) =>
         {
             Dimension::Parameter(parameter.id.clone())
         }
         Some(ParameterValue::Number(number))
-            if crate::design::constraints::scalar_close(number.get(), -value) =>
+            if cadmpeg_ir::scalar::scalar_close(number.get(), -value) =>
         {
             Dimension::Negated(parameter.id.clone())
         }
@@ -911,9 +911,8 @@ fn project_feature<'s>(
                 severed
                     .iter()
                     .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+                    .collect::<crate::loss::named_records::NamedRecords>()
+            )).with_entity(feature.id.as_str()));
         }
         if !selected.native.is_empty() {
             native = true;
@@ -963,7 +962,7 @@ fn project_feature<'s>(
                             feature.id,
                             tessellation.operands.len()
                         ))
-                        .about(&feature.id),
+                        .with_entity(feature.id.as_str()),
                 );
             }
             Some(FeatureUpdate::Tessellation(scope))
@@ -986,7 +985,7 @@ fn project_feature<'s>(
                             feature.id,
                             scope.reference_members().len()
                         ))
-                        .about(&feature.id),
+                        .with_entity(feature.id.as_str()),
                 );
             }
             None
@@ -1670,7 +1669,7 @@ fn split_tool(
                 "feature {}: tool group {}: {reason}.",
                 source.feature, group.record_index
             ))
-            .about(source.feature);
+            .with_entity(source.feature.as_str());
         source.assumed.push(note);
     }
     tool

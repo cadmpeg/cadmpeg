@@ -157,14 +157,8 @@ pub(in super::super) fn slot_fillet_cylinder(
                         && (dot(candidate.axis, first.axis).abs() - 1.0).abs()
                             <= EPS_NORMAL_ALIGNMENT
                         && dot(
-                            <[f64; 3]>::from(
-                                cadmpeg_ir::math::Vector3::from(origin_delta)
-                                    .cross(cadmpeg_ir::math::Vector3::from(first.axis)),
-                            ),
-                            <[f64; 3]>::from(
-                                cadmpeg_ir::math::Vector3::from(origin_delta)
-                                    .cross(cadmpeg_ir::math::Vector3::from(first.axis)),
-                            ),
+                            crate::vecmath::cross(origin_delta, first.axis),
+                            crate::vecmath::cross(origin_delta, first.axis),
                         )
                         .sqrt()
                             <= EPS_CYLINDER_FIT * scale)
@@ -409,7 +403,7 @@ pub(in super::super) fn round_constant_radius(
                         "Round feature {feature_id} keeps stated design radius {} over disagreeing generated surface radii",
                         radius.get()
                     ),
-                );
+                )?;
             }
             return Ok(Some(radius.get()));
         }
@@ -429,7 +423,7 @@ pub(in super::super) fn round_constant_radius(
                     "Round feature {feature_id} keeps direct radius {} over disagreeing placed cylinder radii",
                     radius.get()
                 ),
-            );
+            )?;
         }
         return Ok(Some(radius.get()));
     }

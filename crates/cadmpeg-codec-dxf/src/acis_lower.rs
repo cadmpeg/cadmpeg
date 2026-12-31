@@ -254,6 +254,14 @@ fn decode_sat_bytes(
             return Ok((None, 1.0));
         }
     };
+    for diagnostic in &stream.framing {
+        losses.push(DxfLossCode::AcisDecodePartial.note(format!(
+            "{} {label} SAT byte {}: {}",
+            kind.label(),
+            diagnostic.error.offset,
+            diagnostic.error.reason
+        )));
+    }
     // `cadmpeg-asm::sat::parse` converts declared units to cm, and B-rep emission
     // multiplies by 10 -> mm. Unitless SAT stays in raw drawing units.
     let scale_factor = match stream.header.units() {
@@ -333,6 +341,10 @@ fn decode_sab_bytes(
             return Ok((None, 1.0));
         }
     };
+    if let Some(text) = solved.unread_tail_loss() {
+        losses
+            .push(DxfLossCode::AcisDecodePartial.note(format!("{} {label}: {text}", kind.label())));
+    }
     // DXF SAB streams store raw drawing units and record mm/unit in `header.metadata.scale`.
     // `cadmpeg-asm` multiplies binary SAB lengths by 10 (assuming cm), so rescale by mm_per_unit / 10.
     let mm_per_unit = header

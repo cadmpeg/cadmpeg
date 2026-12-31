@@ -295,6 +295,16 @@ fn unread_line_reference_records_with_different_tails_give_no_axis() {
 }
 
 #[test]
+fn two_lanes_whose_axes_differ_in_the_last_digit_state_one_axis() {
+    let lane = |y| revolution_with_tail_records(&[(300, [0.0, y, 0.0], [0.0, 0.0, -1.0])]);
+    let (histories, first) = lane(length(9));
+    let (_, second) = lane(length(9) * (1.0 + 4.0 * f64::EPSILON));
+    assert_ne!(first.native_payload, second.native_payload);
+    let revolutions = super::revolution_inputs(&histories, &[first, second], None);
+    assert!(revolutions.inputs["revolution"].axis.is_some());
+}
+
+#[test]
 fn the_first_of_several_walked_lines_is_the_axis() {
     let (mut histories, mut lane) = revolution_with_tail_records(&[
         (300, [0.0, length(9), 0.0], [0.0, 0.0, -1.0]),

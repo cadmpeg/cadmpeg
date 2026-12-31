@@ -8,7 +8,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::scalars::FeatureObjects;
 use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::declaration::declaration_at;
-use crate::framed_string::text_range;
 use crate::layout::feature_object_block_tail as block_tail;
 use crate::layout::split_first_surface_identity_short as identity;
 use crate::layout::split_surface_prefix as prefix;
@@ -16,6 +15,7 @@ use crate::layout::split_surface_wide_prefix as wide;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::word::{class_tag_at, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use cadmpeg_core::mfc_string::text_range;
 
 #[derive(Debug, PartialEq, Eq)]
 struct SurfacePrefix<'a> {
@@ -72,10 +72,10 @@ fn identity_words(
     class: Option<&str>,
 ) -> Option<Vec<u32>> {
     let class = class?;
-    let own_count = match class {
-        "moEndFace3IntSurfIdRep_c" => 3,
-        "moSimpleSurfIdRep_c" => 1,
-        _ => return None,
+    let own_count = if matches!(class, "moEndFace3IntSurfIdRep_c" | "moSimpleSurfIdRep_c") {
+        crate::word::identity_own_words(class)?
+    } else {
+        return None;
     };
     let body = class_body(bytes, reference, token, class)?;
     let word = View::u16_le_at(bytes, body.checked_add(identity::WORD)?)?;

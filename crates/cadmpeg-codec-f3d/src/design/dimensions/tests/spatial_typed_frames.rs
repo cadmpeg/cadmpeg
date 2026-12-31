@@ -178,6 +178,7 @@ impl Spatial {
                 curves: &self.curves,
                 entities: &[],
             },
+            &[],
             &[sketch],
             &self.entities,
             EPS_DIMENSION_PROJECTION_LINEAR,
@@ -248,7 +249,13 @@ fn a_typed_frame_replaces_the_repeated_length_of_a_spatial_sketch() {
             parameter: square.parameter(),
         }
     );
-    assert_eq!(conflicts, TypedFrameConflicts::default());
+    assert_eq!(
+        conflicts,
+        TypedFrameConflicts {
+            found_by_size: [searched.id.as_str().to_owned()].into(),
+            ..TypedFrameConflicts::default()
+        }
+    );
 
     let lines = Definition::ParallelLineDistance {
         first: id(50),
@@ -618,6 +625,7 @@ fn spatial_fallback_preserves_frame_driven_state() {
             curves: &spatial.curves,
             entities: &[planar_line],
         },
+        &[],
         &[sketch],
         &spatial.entities,
         EPS_DIMENSION_PROJECTION_LINEAR,
@@ -631,4 +639,17 @@ fn spatial_fallback_preserves_frame_driven_state() {
         constraint.id
     );
     assert_eq!(constraint.driving, Some(false));
+}
+
+#[test]
+fn a_spatial_dimension_without_operands_reports_that_they_were_found_by_size() {
+    let (relation, conflicts) = square().project(&[]);
+    assert!(
+        !matches!(relation.definition, Definition::Native { .. }),
+        "{relation:#?}"
+    );
+    assert_eq!(
+        conflicts.found_by_size,
+        [relation.id.to_string()].into_iter().collect()
+    );
 }

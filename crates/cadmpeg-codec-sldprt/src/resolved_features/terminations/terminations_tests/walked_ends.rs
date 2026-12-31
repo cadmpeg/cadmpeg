@@ -5,10 +5,15 @@ use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget, Wal
 use crate::design_read::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
-    after_end, end_spec, extrusion_end_specs, reversed_end_specs, single_face_reference,
-    walked_target, FaceCondition, FaceReference, SecondEnd, Termination, WalkedFace,
+    after_end, common_second, consensus_termination_vote, end_spec, extrusion_end_specs,
+    reversed_end_specs, single_face_reference, walked_target, FaceCondition, FaceReference,
+    SecondEnd, Termination, WalkedFace,
 };
 use crate::test_support::carchive::walk_of;
+use crate::test_support::stored_face::{curved_sheet, flat_sheet, stored};
+use cadmpeg_core::decode::test_support::service_decode_context;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_test_support::bytes::push_fields;
 
 const KIND_AT: usize = 60;
@@ -278,6 +283,182 @@ fn a_face_after_the_end_spec_is_not_its_target() {
     assert!(!after_end(&Termination::ThroughAll, "7", &end));
 }
 
+const LIST: [u32; 7] = [81, 5, 7, 0, 0, 0, 0];
+
+/// A reference to a face of another document whose marker stands at `marker`.
+fn foreign_face(marker: usize) -> WalkedEndTarget {
+    WalkedEndTarget::Face {
+        marker,
+        list: Some(LIST.to_vec()),
+        foreign: Some(ForeignEntity {
+            target: None,
+            own: None,
+        }),
+    }
+}
+
+/// The z coordinate of the plane of the face that an end names.
+fn height(end: &Termination) -> Option<f64> {
+    Some(end.plane()?.origin().get().z)
+}
+
+/// The heights of the first and the second end of an extrusion whose end spec has
+/// `references`, one for each direction. `bytes` stand from offset 120 on, and the end spec
+/// ends at `end`.
+fn heights(references: Vec<Option<WalkedEndTarget>>, bytes: &[u8], end: usize) -> [Option<f64>; 2] {
+    let two = references.len() == 2;
+    let (histories, mut lane, _) = extrusion(u32::from(!two), 4, 0, &[]);
+    let mut payload = lane.native_payload[..120].to_vec();
+    if two {
+        payload[KIND_AT + 4] = 4;
+    }
+    payload.extend(bytes);
+    payload.extend([0; 100]);
+    lane.native_payload = payload.into();
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, &lane.id).end_specs = vec![WalkedEndSpec {
+        header: KIND_AT - 16,
+        kind_at: KIND_AT,
+        end,
+        target: None,
+        marks: [0; 3],
+        references: Some(references),
+        direction: None,
+    }];
+    let lanes = std::slice::from_ref(&lane);
+    let walked = WalkedStartTags::of(&exact)
+        .with_face_planes(&service_decode_context(), lanes)
+        .expect("read");
+    let spec = extrusion_end_specs(&histories, lanes, &walked, None)
+        .remove("extrusion")
+        .expect("the extrusion's end spec");
+    let first = spec.termination.as_ref().expect("a first end");
+    assert!(matches!(first, Termination::Face { .. }));
+    let second = match &spec.second {
+        Some(SecondEnd::Read(second)) => height(second),
+        Some(SecondEnd::Unread) | None => None,
+    };
+    [height(first), second]
+}
+
+#[test]
+fn a_walked_end_has_the_plane_of_the_face_of_another_document_that_it_stores() {
+    let first_height = |target, bytes: &[u8], end| heights(vec![Some(target)], bytes, end)[0];
+    let lead = [0; 30];
+    let flat = stored(&flat_sheet([0.0, 0.0, 0.25]));
+    let one = [&lead[..], &flat].concat();
+    let end = 120 + one.len();
+    assert_eq!(first_height(foreign_face(120), &one, end), Some(250.0));
+
+    // A face of the part itself keeps no copy.
+    let own = WalkedEndTarget::Face {
+        marker: 120,
+        list: Some(LIST.to_vec()),
+        foreign: None,
+    };
+    assert_eq!(first_height(own, &one, end), None);
+
+    let curved = [&lead[..], &stored(&curved_sheet())].concat();
+    let curved_end = 120 + curved.len();
+    assert_eq!(first_height(foreign_face(120), &curved, curved_end), None);
+
+    let twice = [&one[..], &flat].concat();
+    let twice_end = 120 + twice.len();
+    assert_eq!(first_height(foreign_face(120), &twice, twice_end), None);
+
+    // The end spec ends inside the copy.
+    assert_eq!(first_height(foreign_face(120), &one, end - 1), None);
+    // No object that the walk read follows the marker.
+    assert_eq!(first_height(foreign_face(120), &one, 110), None);
+}
+
+#[test]
+fn each_of_two_walked_ends_has_the_plane_of_its_own_face() {
+    let first = stored(&flat_sheet([0.0, 0.0, 0.25]));
+    let second = stored(&flat_sheet([0.0, 0.0, 0.5]));
+    let bytes = [&[0; 30][..], &first, &[0; 30], &second].concat();
+    let markers = [120, 150 + first.len()];
+    let references = markers.map(|marker| Some(foreign_face(marker))).to_vec();
+    let end = 120 + bytes.len();
+    assert_eq!(heights(references, &bytes, end), [Some(250.0), Some(500.0)]);
+}
+
+#[test]
+fn lanes_with_different_planes_agree_on_the_face_and_state_no_plane() {
+    let vote = |z: Option<f64>| {
+        let plane = z.map(|z| {
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("a plane")
+        });
+        Some(Termination::Face {
+            condition: FaceCondition::ToFace,
+            reference: FaceReference::Canonical("face".into()),
+            selection: None,
+            walked: Some(WalkedFace {
+                list: LIST.to_vec(),
+                foreign: None,
+                plane: plane.map(Box::new),
+            }),
+            identity: "face".into(),
+        })
+    };
+    let agreed = |votes: &[Option<Termination>]| {
+        let end = consensus_termination_vote(votes).expect("one end");
+        height(&end)
+    };
+    assert_eq!(agreed(&[vote(Some(4.0)), vote(Some(4.0))]), Some(4.0));
+    assert_eq!(agreed(&[vote(Some(4.0)), vote(Some(5.0))]), None);
+    assert_eq!(agreed(&[vote(Some(4.0)), vote(None)]), None);
+
+    let agreed_second = |heights: [Option<f64>; 2]| {
+        let seconds = heights.map(|z| vote(z).map(SecondEnd::Read));
+        let Some(SecondEnd::Read(end)) = common_second(&seconds) else {
+            panic!("one second end")
+        };
+        height(&end)
+    };
+    assert_eq!(agreed_second([Some(4.0), Some(4.0)]), Some(4.0));
+    assert_eq!(agreed_second([Some(4.0), Some(5.0)]), None);
+    assert_eq!(agreed_second([Some(4.0), None]), None);
+}
+
+#[test]
+fn a_stored_face_behind_the_start_of_an_extrusion_is_not_that_of_its_end() {
+    let (_, mut lane, _) = extrusion(1, 4, 0, &[]);
+    let mut payload = lane.native_payload[..120].to_vec();
+    payload.extend([0; 30]);
+    payload.extend(stored(&flat_sheet([0.0, 0.0, 0.25])));
+    let stored_end = payload.len();
+    payload.extend([0; 100]);
+    lane.native_payload = payload.into();
+    let plane_before_start = |start: usize| {
+        let mut exact = ExactProfiles::default();
+        let walk = walk_of(&mut exact, &lane.id);
+        // The reference stands between the end spec and the start.
+        walk.end_specs = vec![WalkedEndSpec {
+            header: KIND_AT - 16,
+            kind_at: KIND_AT,
+            end: 110,
+            target: None,
+            marks: [0; 3],
+            references: Some(vec![Some(foreign_face(120))]),
+            direction: None,
+        }];
+        walk.start_types = vec![(start, 0)];
+        WalkedStartTags::of(&exact)
+            .with_face_planes(&service_decode_context(), std::slice::from_ref(&lane))
+            .expect("read")
+            .plane(&lane.id, 120)
+    };
+    let plane = plane_before_start(stored_end).expect("a plane");
+    assert_eq!(plane.origin().get().z, 250.0);
+    assert_eq!(plane_before_start(140), None);
+}
+
 #[test]
 fn a_scan_that_names_only_the_reference_takes_the_face_that_the_walk_reads_in_it() {
     let list = vec![77, 5, 7, 0, 268];
@@ -312,6 +493,7 @@ fn a_scan_that_names_only_the_reference_takes_the_face_that_the_walk_reads_in_it
         let face = named.then(|| WalkedFace {
             list: list.clone(),
             foreign: Some(ForeignEntity::default()),
+            plane: None,
         });
         assert_eq!(walked, face, "a reference scanned at {scanned}");
     }

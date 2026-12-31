@@ -2040,11 +2040,11 @@ pub(crate) fn project(
             }
         }
     }
-    if projected.assumed_dimensions > 0 {
+    if projected.assumed_states > 0 {
         losses.push(
             SolidEdgeLossCode::SketchDimensionDrivingAssumed.note(format!(
                 "{} sketch dimensions use an assumed driving state",
-                projected.assumed_dimensions
+                projected.assumed_states
             )),
         );
     }
@@ -2054,12 +2054,36 @@ pub(crate) fn project(
             projected.assumed_fixed_points
         )));
     }
+    if projected.assumed_points > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionPointsAssumed.note(format!(
+                "{} sketch dimensions use the points of their point indices, but their keypoint \
+             selectors give the same value at other points",
+                projected.assumed_points
+            )),
+        );
+    }
     if !projected.projections_with_other_ends.is_empty() {
         losses.push(SolidEdgeLossCode::SketchProjectionEndsDiffer.note(format!(
             "{} sketch curve(s) lie on a projected curve with other ends; each states the shared \
              line or circle and no derivation",
             projected.projections_with_other_ends.len()
         )));
+    }
+    if projected.assumed_proxy_tags > 0 {
+        losses.push(SolidEdgeLossCode::SketchProxyTagAssumed.note(format!(
+            "{} sketch relations use the curve of a topology proxy that has the tag of an older \
+             save",
+            projected.assumed_proxy_tags
+        )));
+    }
+    if projected.assumed_projected_operands > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchProjectedOperandAssumed.note(format!(
+                "{} sketch relations use the curve of a topology proxy where that use is assumed",
+                projected.assumed_projected_operands
+            )),
+        );
     }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(

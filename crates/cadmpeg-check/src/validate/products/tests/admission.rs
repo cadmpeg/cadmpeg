@@ -85,14 +85,23 @@ fn an_occurrence_has_exactly_one_owner() {
     );
 
     let mut ir = assembly();
+    // A bad reference does not leave the occurrences listed after it unowned.
     ir.model.product_definitions[0]
         .occurrences
-        .push("test:model:occurrence#absent".try_into().unwrap());
+        .insert(0, "test:model:occurrence#absent".try_into().unwrap());
+    assert!(messages(&ir).is_empty());
+    let report = crate::validate::validate_neutral(&ir).unwrap();
+    let missing: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.entity.as_deref() == Some("test:model:product#root"))
+        .map(|finding| (finding.rule.as_str(), finding.message.as_str()))
+        .collect();
     assert_eq!(
-        messages(&ir),
+        missing,
         [(
-            Some("test:model:product#root".into()),
-            "invalid product occurrence reference".into()
+            "referential_integrity.unresolved-typed-reference",
+            "references missing occurrence `test:model:occurrence#absent`"
         )]
     );
 }
@@ -164,16 +173,26 @@ fn product_validation_keeps_definition_occurrence_finding_order() {
         "test:model:occurrence#bad",
         "test:model:product#absent",
     ));
+    assert!(messages(&ir).is_empty());
+    let report = crate::validate::validate_neutral(&ir).unwrap();
+    let missing: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+        })
+        .map(|finding| (finding.entity.as_deref(), finding.message.as_str()))
+        .collect();
     assert_eq!(
-        messages(&ir),
+        missing,
         [
             (
-                Some("test:model:product#definition".into()),
-                "invalid product body reference".into()
+                Some("test:model:product#definition"),
+                "references missing body `test:model:body#missing`"
             ),
             (
-                Some("test:model:occurrence#bad".into()),
-                "invalid occurrence prototype".into()
+                Some("test:model:occurrence#bad"),
+                "references missing product definition `test:model:product#absent`"
             ),
         ]
     );

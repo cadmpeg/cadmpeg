@@ -162,11 +162,7 @@ fn section_turned(surface: &NurbsSurface) -> Option<NurbsSurface> {
     }
     let knots = surface.v_knots().as_slice();
     let (first, last) = (*knots.first()?, *knots.last()?);
-    let knots = knots
-        .iter()
-        .rev()
-        .map(|knot| first + last - knot)
-        .collect::<Vec<_>>();
+    let knots = cadmpeg_ir::scalar::reflected_knots(knots, [first, last]);
     let poles = match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => NurbsPoleGrid::Polynomial {
             rows: reversed(rows),

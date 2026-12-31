@@ -412,10 +412,14 @@ pub(super) fn link_items(
             } else {
                 ""
             };
-            losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                "feature {}: {}.{no_body}",
-                feature.id, link.assumed
-            )));
+            losses.push(
+                F3dLossCode::FeatureDerivedSourceAssumed
+                    .note(format!(
+                        "feature {}: {}.{no_body}",
+                        feature.id, link.assumed
+                    ))
+                    .with_entity(feature.id.as_str()),
+            );
             marks.push(Mark {
                 owner: MarkOwner::Feature(feature.id.clone()),
                 field: link.field.to_owned(),
@@ -586,8 +590,7 @@ pub(crate) fn unite(
                         others
                             .iter()
                             .map(|other| shown(other))
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                            .collect::<crate::loss::named_records::NamedRecords>()
                     ),
                 };
                 format!(

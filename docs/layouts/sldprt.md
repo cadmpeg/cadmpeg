@@ -6301,7 +6301,7 @@ Parsed by:
 | 0 | 4 | `first_flag` | `u32` | little | spec | Equals the second flag, except that it is 0 where the second flag is 1. |
 | 4 | 4 | `side_flag` | `u32` | little | spec | 1 places the thickness along the profile's oriented normal; 0 places it against the normal. |
 | 8 | 4 | `one_first` | `u32` | little | spec | The other two words are · value `1` |
-| 12 | 4 | `one_second` | `u32` | little | spec | The other two words are · value `1` |
+| 12 | 4 | `one_second` | `u32` | little | spec | 1, or 0x101 where its second byte is a flag. |
 | 16 | 5 | `zero_run` | `bytes[5]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0, 0, 0, 0]` |
 | 21 | 8 | `first_gap` | `f64` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes |
 | 29 | 2 | `gap_separator` | `bytes[2]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0]` |
@@ -7481,6 +7481,26 @@ Unstated regions:
 
 - `100..186` (86 B): Undecoded bytes between the translation and the closing bytes.
 
+## `stored_face_head`
+
+Spec §2.3 · layout: byte offsets · size: 50 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/brep/stored_face.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `minus_one` | `bytes[4]` | little | spec | It is an i32 LE `-1` · value `[255, 255, 255, 255]` |
+| 4 | 8 | `first_sign` | `f64` | little | spec | the four f64 LE `-1`, `1`, `1`, `-1` · value `-1.0` |
+| 12 | 8 | `first_unit` | `f64` | little | spec | the four f64 LE `-1`, `1`, `1`, `-1` · value `1.0` |
+| 20 | 8 | `second_unit` | `f64` | little | spec | the four f64 LE `-1`, `1`, `1`, `-1` · value `1.0` |
+| 28 | 8 | `second_sign` | `f64` | little | spec | the four f64 LE `-1`, `1`, `1`, `-1` · value `-1.0` |
+| 36 | 4 | `one` | `u32` | little | spec | a u32 LE `1`, a zero byte · value `1` |
+| 40 | 1 | `first_zero` | `u8` | little | spec | a u32 LE `1`, a zero byte · value `0` |
+| 41 | 4 | `outer_length` | `u32` | little | spec | a u32 LE length, a zero byte |
+| 45 | 1 | `second_zero` | `u8` | little | spec | a u32 LE length, a zero byte · value `0` |
+| 46 | 4 | `inner_length` | `u32` | little | spec | a u32 LE length that is the first one minus 5 |
+
 ## `held_point`
 
 Spec §Structural members · layout: byte offsets · size: 60 B
@@ -7511,6 +7531,19 @@ Parsed by:
 | 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 16 | 8 | `zeros` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 24 | 24 | `point` | `f64[3]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+
+## `loft_group_member_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 142 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/loft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 66 | `zeros_first` | `bytes[66]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes |
+| 66 | 5 | `words` | `bytes[5]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes · value `[2, 0, 0, 0, 2]` |
+| 71 | 71 | `zeros_last` | `bytes[71]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes |
 
 ## Not tabulated
 

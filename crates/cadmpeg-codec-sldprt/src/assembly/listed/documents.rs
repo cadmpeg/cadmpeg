@@ -138,7 +138,7 @@ impl List<'_> {
         let (Tag::Declaration(STRING_CLASS), path) = tag(self.payload, after)? else {
             return None;
         };
-        let name = crate::framed_string::text_range(self.payload, path)?.end;
+        let name = cadmpeg_core::mfc_string::text_range(self.payload, path)?.end;
         let (Tag::Class(string), _) = tag(self.payload, name)? else {
             return None;
         };

@@ -3,9 +3,9 @@
 
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, ArticulationId, ColliderId, Identity, IdentityKey,
-    MassPropertiesId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId, ProductDefinitionId,
-    RigidBodyId, TessellationId,
+    AppearanceBindingId, AppearanceId, ArticulationId, AttributeId, ColliderId, Identity,
+    IdentityKey, MassPropertiesId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId,
+    ProductDefinitionId, RigidBodyId, SavedViewId, TessellationId,
 };
 
 fn key(text: &str) -> IdentityKey {
@@ -108,4 +108,18 @@ pub(crate) fn feature(tag: &str) -> FeatureId {
         &cadmpeg_ir::identity_namespace!("mjcf", "design", "feature"),
         key(tag),
     ))
+}
+
+pub(crate) fn saved_view(index: usize, name: &str) -> SavedViewId {
+    SavedViewId::compose(
+        &cadmpeg_ir::identity_namespace!("mjcf", "model", "saved_view"),
+        key(&format!("cam_{index}_{name}")),
+    )
+}
+
+pub(crate) fn attribute(tag: &str) -> AttributeId {
+    AttributeId::compose(
+        &cadmpeg_ir::identity_namespace!("mjcf", "model", "attribute"),
+        key(tag),
+    )
 }

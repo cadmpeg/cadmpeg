@@ -134,6 +134,32 @@ fn identity_index_contains(
     false
 }
 
+fn identity_index_contains_target(
+    staged: &CadIr,
+    index: &IdentityIndex,
+    hash: u64,
+    identity: &str,
+    kind: cadmpeg_ir::schema::rewrite::typed::ReferenceKind,
+) -> bool {
+    use cadmpeg_ir::schema::rewrite::typed::ReferenceKind;
+    match kind {
+        ReferenceKind::Local => return true,
+        ReferenceKind::Native => return false,
+        ReferenceKind::Arena(_) | ReferenceKind::Any => {}
+    }
+    for slot in index.get(hash) {
+        if !kind.matches_arena(slot.kind) {
+            continue;
+        }
+        if let Some(candidate) = staged.arenas().identity_at(slot.kind, slot.index) {
+            if candidate == identity {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Error returned before an atomic draft commit mutates its destination.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -349,7 +375,7 @@ impl<A> ModelDraft<A> {
 
     fn validate_with_contains(
         &mut self,
-        contains: impl Fn(u64, &str) -> bool,
+        contains_target: impl Fn(u64, &str, cadmpeg_ir::schema::rewrite::typed::ReferenceKind) -> bool,
         ctx: &DecodeContext<'_>,
     ) -> Result<Result<Vec<(u64, IdentitySlot)>, DraftError>, CodecError> {
         let identity_index = match self.insertion_index.take() {
@@ -366,7 +392,7 @@ impl<A> ModelDraft<A> {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
                 $(for (index, entity) in self.staged.$home.$field.iter().enumerate() {
                     let hash = identity_hash(entity.identity());
-                    if contains(hash, entity.identity()) {
+                    if contains_target(hash, entity.identity(), cadmpeg_ir::schema::rewrite::typed::ReferenceKind::Any) {
                         let identity = entity.identity().to_owned();
                         return Ok(Err(DraftError::IdentityCollision(identity)));
                     }
@@ -375,25 +401,33 @@ impl<A> ModelDraft<A> {
             };
         }
         cadmpeg_ir::document::arena_registry!(check_external_identities);
+        let mut seen = crate::validate::referential_integrity::SeenPairs::default();
+        let resolves =
+            |_: &str, target: &str, kind: cadmpeg_ir::schema::rewrite::typed::ReferenceKind| {
+                let hash = identity_hash(target);
+                identity_index_contains_target(&self.staged, &identity_index, hash, target, kind)
+                    || contains_target(hash, target, kind)
+            };
         macro_rules! validate_arenas {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
                 $(for entity in &self.staged.$home.$field {
-                    let owner = entity.identity();
                     let mut missing = None;
-                    entity.visit_references(ctx, &mut |target| {
-                        if missing.is_some() {
-                            return Ok(());
-                        }
-                        let hash = identity_hash(target);
-                        if !identity_index_contains(&self.staged, &identity_index, hash, target)
-                            && !contains(hash, target)
-                        {
-                            missing = Some(target.to_owned());
-                        }
-                        Ok(())
-                    })?;
+                    crate::validate::referential_integrity::check_entity(
+                        ctx,
+                        entity,
+                        &resolves,
+                        false,
+                        &mut seen,
+                        |key, _| {
+                            if missing.is_none() {
+                                if let Some((target, _)) = key {
+                                    missing = Some(target);
+                                }
+                            }
+                        },
+                    )?;
                     if let Some(target) = missing {
-                        let owner = owner.to_owned();
+                        let owner = entity.identity().to_owned();
                         return Ok(Err(DraftError::UnresolvedReference { owner, target }));
                     }
                 })*
@@ -1064,6 +1098,68 @@ fn committed_identity_contains(
     )
 }
 
+fn committed_hash_contains_target(
+    base: &CadIr,
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
+    identities: &CommittedIdentityIndex,
+    hash: u64,
+    identity: &str,
+    kind: cadmpeg_ir::schema::rewrite::typed::ReferenceKind,
+) -> bool {
+    use cadmpeg_ir::schema::rewrite::typed::ReferenceKind;
+    if matches!(kind, ReferenceKind::Local) {
+        return true;
+    }
+    for owner in identities.get(hash) {
+        let candidate = match owner {
+            CommittedIdentity::Neutral(slot) => {
+                if !kind.matches_arena(slot.kind) {
+                    continue;
+                }
+                base.arenas().identity_at(slot.kind, slot.index)
+            }
+            CommittedIdentity::StagedUnknown(index) => {
+                if !matches!(kind, ReferenceKind::Native | ReferenceKind::Any) {
+                    continue;
+                }
+                unknowns.get(*index).map(|record| record.id().as_str())
+            }
+            CommittedIdentity::Native {
+                namespace_hash,
+                arena_hash,
+                record,
+            } => {
+                if !matches!(kind, ReferenceKind::Native | ReferenceKind::Any) {
+                    continue;
+                }
+                let mut found = None;
+                for (format, native) in base.native.iter_any() {
+                    if identity_hash(format) != *namespace_hash {
+                        continue;
+                    }
+                    for (name, records) in native.arenas() {
+                        if identity_hash(name.as_str()) != *arena_hash {
+                            continue;
+                        }
+                        if let Some(candidate) = records.get(*record) {
+                            found = Some(candidate.id());
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                found
+            }
+        };
+        if candidate == Some(identity) {
+            return true;
+        }
+    }
+    false
+}
+
 fn committed_hash_contains(
     base: &CadIr,
     unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
@@ -1265,8 +1361,15 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
             .as_mut()
             .ok_or_else(|| CodecError::Malformed("committed identity index is absent".into()))?;
         let staged = match draft.validate_with_contains(
-            |hash, identity| {
-                committed_hash_contains(base, &self.unknowns, identities, hash, identity)
+            |hash, identity, kind| {
+                committed_hash_contains_target(
+                    base,
+                    &self.unknowns,
+                    identities,
+                    hash,
+                    identity,
+                    kind,
+                )
             },
             ctx,
         )? {

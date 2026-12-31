@@ -27,6 +27,17 @@ const MAX_MESH_FACES: usize = 1_000_000;
 const MAX_DEFAULT_CLASSES: usize = 4_096;
 /// Tolerance below which higher-order `polycoef` terms are treated as zero.
 const NON_LINEAR_COEF_TOL: f64 = 1e-12;
+/// Default `fovy` (degrees) for `MuJoCo` cameras.
+const DEFAULT_CAMERA_FOVY_DEG: f64 = 45.0;
+/// Default `inertiagrouprange` lower and upper bounds in `MuJoCo`.
+const DEFAULT_INERTIA_GROUP_RANGE: [u8; 2] = [0, 5];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InertiaFromGeom {
+    Auto,
+    True,
+    False,
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct CompilerSettings {
@@ -34,6 +45,8 @@ pub(crate) struct CompilerSettings {
     pub(crate) eulerseq: String,
     pub(crate) global_coords: bool,
     pub(crate) autolimits: bool,
+    pub(crate) inertiafromgeom: InertiaFromGeom,
+    pub(crate) inertiagrouprange: [u8; 2],
 }
 
 impl Default for CompilerSettings {
@@ -43,6 +56,8 @@ impl Default for CompilerSettings {
             eulerseq: "xyz".to_owned(),
             global_coords: false,
             autolimits: true,
+            inertiafromgeom: InertiaFromGeom::Auto,
+            inertiagrouprange: DEFAULT_INERTIA_GROUP_RANGE,
         }
     }
 }
@@ -61,9 +76,12 @@ impl CompilerSettings {
 struct ClassDefaults {
     geom: BTreeMap<String, String>,
     joint: BTreeMap<String, String>,
+    site: BTreeMap<String, String>,
+    camera: BTreeMap<String, String>,
     material: BTreeMap<String, String>,
     mesh: BTreeMap<String, String>,
-    equality_joint: BTreeMap<String, String>,
+    tendon: BTreeMap<String, String>,
+    equality: BTreeMap<String, String>,
     general: BTreeMap<String, String>,
     motor: BTreeMap<String, String>,
     position: BTreeMap<String, String>,
@@ -75,8 +93,11 @@ impl ClassDefaults {
         match tag {
             "geom" => Some(&self.geom),
             "joint" => Some(&self.joint),
+            "site" => Some(&self.site),
+            "camera" => Some(&self.camera),
             "material" => Some(&self.material),
             "mesh" => Some(&self.mesh),
+            "tendon" => Some(&self.tendon),
             "general" => Some(&self.general),
             "motor" => Some(&self.motor),
             "position" => Some(&self.position),
@@ -89,8 +110,11 @@ impl ClassDefaults {
         match tag {
             "geom" => Some(&mut self.geom),
             "joint" => Some(&mut self.joint),
+            "site" => Some(&mut self.site),
+            "camera" => Some(&mut self.camera),
             "material" => Some(&mut self.material),
             "mesh" => Some(&mut self.mesh),
+            "tendon" => Some(&mut self.tendon),
             "general" => Some(&mut self.general),
             "motor" => Some(&mut self.motor),
             "position" => Some(&mut self.position),
@@ -106,6 +130,7 @@ pub(crate) struct MjcfMaterial {
     pub(crate) specular: Option<f64>,
     pub(crate) shininess: Option<f64>,
     pub(crate) reflectance: Option<f64>,
+    pub(crate) emission: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -168,6 +193,39 @@ pub(crate) struct MjcfGeom {
     pub(crate) contype: u32,
     pub(crate) conaffinity: u32,
     pub(crate) friction: Option<f64>,
+    pub(crate) mass: Option<f64>,
+    pub(crate) density: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MjcfCameraMode {
+    Fixed,
+    Track,
+    TrackCom,
+    TargetBody,
+    TargetBodyCom,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MjcfCamera {
+    pub(crate) name: Option<String>,
+    pub(crate) world_pose: Pose,
+    pub(crate) fovy_deg: f64,
+    pub(crate) mode: MjcfCameraMode,
+    pub(crate) target: Option<String>,
+    pub(crate) orthographic: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MjcfSite {
+    pub(crate) name: Option<String>,
+    pub(crate) owner_body: Option<usize>,
+    pub(crate) world_pose: Pose,
+    pub(crate) site_type: String,
+    pub(crate) size: Vec<f64>,
+    pub(crate) rgba: Option<[f64; 4]>,
+    pub(crate) material: Option<String>,
+    pub(crate) group: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -181,10 +239,63 @@ pub(crate) struct MjcfBody {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct MjcfEqualityJoint {
-    pub(crate) joint1: String,
-    pub(crate) joint2: String,
-    pub(crate) polycoef: [f64; 5],
+pub(crate) enum MjcfEquality {
+    Joint {
+        joint1: String,
+        joint2: String,
+        polycoef: [f64; 5],
+    },
+    Weld {
+        name: Option<String>,
+        body1: String,
+        body2: String,
+        relpose: Option<Pose>,
+        anchor: Option<[f64; 3]>,
+        active: bool,
+    },
+    Connect {
+        name: Option<String>,
+        body1: String,
+        body2: String,
+        anchor: [f64; 3],
+        active: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MjcfTendonJoint {
+    pub(crate) joint: String,
+    pub(crate) coef: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MjcfFixedTendon {
+    pub(crate) name: Option<String>,
+    pub(crate) joints: Vec<MjcfTendonJoint>,
+    pub(crate) range: Option<[f64; 2]>,
+    pub(crate) stiffness: Option<f64>,
+    pub(crate) damping: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MjcfContactExclude {
+    pub(crate) name: Option<String>,
+    pub(crate) body1: String,
+    pub(crate) body2: String,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MjcfContactPair {
+    pub(crate) geom1: String,
+    pub(crate) geom2: String,
+    pub(crate) extras: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MjcfSensor {
+    pub(crate) kind: String,
+    pub(crate) name: Option<String>,
+    pub(crate) attrs: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,7 +330,13 @@ pub(crate) struct MjcfModel {
     pub(crate) meshes: BTreeMap<String, MjcfMesh>,
     pub(crate) fixed_geoms: Vec<MjcfGeom>,
     pub(crate) bodies: Vec<MjcfBody>,
-    pub(crate) equalities: Vec<MjcfEqualityJoint>,
+    pub(crate) cameras: Vec<MjcfCamera>,
+    pub(crate) sites: Vec<MjcfSite>,
+    pub(crate) equalities: Vec<MjcfEquality>,
+    pub(crate) fixed_tendons: Vec<MjcfFixedTendon>,
+    pub(crate) contact_excludes: Vec<MjcfContactExclude>,
+    pub(crate) contact_pairs: Vec<MjcfContactPair>,
+    pub(crate) sensors: Vec<MjcfSensor>,
     pub(crate) actuators: Vec<MjcfActuator>,
     pub(crate) attributes: BTreeMap<NonBlankString, String>,
     pub(crate) losses: Vec<LossNote>,
@@ -273,7 +390,13 @@ impl<'a> Parser<'a> {
                 meshes: BTreeMap::new(),
                 fixed_geoms: Vec::new(),
                 bodies: Vec::new(),
+                cameras: Vec::new(),
+                sites: Vec::new(),
                 equalities: Vec::new(),
+                fixed_tendons: Vec::new(),
+                contact_excludes: Vec::new(),
+                contact_pairs: Vec::new(),
+                sensors: Vec::new(),
                 actuators: Vec::new(),
                 attributes: BTreeMap::new(),
                 losses: Vec::new(),
@@ -331,24 +454,14 @@ impl<'a> Parser<'a> {
         }
         // Pass 4: keyframe controls.
         let initial_ctrl = self.parse_initial_keyframe();
-        // Pass 5: equalities, actuators, and unsupported sections.
+        // Pass 5: equalities, actuators, contact, tendon, sensor sections.
         for child in self.root.children().filter(Node::is_element) {
             match child.tag_name().name() {
                 "equality" => self.parse_equality(child)?,
                 "actuator" => self.parse_actuator_section(child, &initial_ctrl)?,
                 "contact" => self.parse_contact(child)?,
-                "tendon" => {
-                    self.model.losses.push(
-                        MjcfLossCode::UnsupportedElement
-                            .note("<tendon> elements are not lowered to CADIR"),
-                    );
-                }
-                "sensor" => {
-                    self.model.losses.push(
-                        MjcfLossCode::UnsupportedElement
-                            .note("<sensor> elements are not lowered to CADIR"),
-                    );
-                }
+                "tendon" => self.parse_tendon(child)?,
+                "sensor" => self.parse_sensor(child)?,
                 _ => {}
             }
         }
@@ -403,6 +516,25 @@ impl<'a> Parser<'a> {
                 self.invalid_attr("compiler", "autolimits", auto);
             }
         }
+        if let Some(ifg) = node.attribute("inertiafromgeom") {
+            match ifg {
+                "auto" => self.model.compiler.inertiafromgeom = InertiaFromGeom::Auto,
+                "true" => self.model.compiler.inertiafromgeom = InertiaFromGeom::True,
+                "false" => self.model.compiler.inertiafromgeom = InertiaFromGeom::False,
+                other => self.invalid_attr("compiler", "inertiafromgeom", other),
+            }
+        }
+        if let Some(range) = node.attribute("inertiagrouprange") {
+            let nums: Vec<u8> = range
+                .split_ascii_whitespace()
+                .filter_map(|t| t.parse::<u8>().ok())
+                .collect();
+            if nums.len() == 2 && nums[0] <= nums[1] {
+                self.model.compiler.inertiagrouprange = [nums[0], nums[1]];
+            } else {
+                self.invalid_attr("compiler", "inertiagrouprange", range);
+            }
+        }
     }
 
     fn parse_option(&mut self, node: Node<'a, 'a>) {
@@ -437,7 +569,7 @@ impl<'a> Parser<'a> {
                 // In MuJoCo XML, <equality> defaults hold attributes for equality constraints.
                 for attr in child.attributes() {
                     current
-                        .equality_joint
+                        .equality
                         .insert(attr.name().to_owned(), attr.value().to_owned());
                 }
             } else if let Some(table) = current.table_mut(tag) {
@@ -496,13 +628,13 @@ impl<'a> Parser<'a> {
         let mut merged = BTreeMap::new();
         let class = node.attribute("class").unwrap_or("");
         if let Some(root_def) = self.defaults.get("") {
-            for (k, v) in &root_def.equality_joint {
+            for (k, v) in &root_def.equality {
                 merged.insert(k.clone(), v.clone());
             }
         }
         if !class.is_empty() {
             if let Some(cls_def) = self.defaults.get(class) {
-                for (k, v) in &cls_def.equality_joint {
+                for (k, v) in &cls_def.equality {
                     merged.insert(k.clone(), v.clone());
                 }
             }
@@ -549,6 +681,7 @@ impl<'a> Parser<'a> {
         let specular = attrs.get("specular").and_then(|raw| parse_f64(raw));
         let shininess = attrs.get("shininess").and_then(|raw| parse_f64(raw));
         let reflectance = attrs.get("reflectance").and_then(|raw| parse_f64(raw));
+        let emission = attrs.get("emission").and_then(|raw| parse_f64(raw));
         self.model.materials.insert(
             name,
             MjcfMaterial {
@@ -556,6 +689,7 @@ impl<'a> Parser<'a> {
                 specular,
                 shininess,
                 reflectance,
+                emission,
             },
         );
     }
@@ -644,6 +778,14 @@ impl<'a> Parser<'a> {
                     if let Some(geom) = self.parse_geom(child, world_class) {
                         self.model.fixed_geoms.push(geom);
                     }
+                }
+                "camera" => {
+                    let cam = self.parse_camera(child, &Pose::default(), world_class);
+                    self.model.cameras.push(cam);
+                }
+                "site" => {
+                    let site = self.parse_site(child, None, &Pose::default(), world_class);
+                    self.model.sites.push(site);
                 }
                 "body" => {
                     self.parse_body(child, None, &Pose::default(), world_class, 1)?;
@@ -739,6 +881,14 @@ impl<'a> Parser<'a> {
                             body.geoms.push(geom);
                         }
                     }
+                }
+                "camera" => {
+                    let cam = self.parse_camera(child, &world_pose, body_class);
+                    self.model.cameras.push(cam);
+                }
+                "site" => {
+                    let site = self.parse_site(child, Some(body_idx), &world_pose, body_class);
+                    self.model.sites.push(site);
                 }
                 "body" => {
                     self.parse_body(child, Some(body_idx), &world_pose, body_class, next_depth)?;
@@ -1104,6 +1254,28 @@ impl<'a> Parser<'a> {
             let nums = parse_f64_vec(raw);
             nums.first().copied().filter(|v| v.is_finite() && *v >= 0.0)
         });
+        let explicit_mass = node.attribute("mass").is_some();
+        let explicit_density = node.attribute("density").is_some();
+        let mass = if explicit_density && !explicit_mass {
+            None
+        } else {
+            attrs.get("mass").and_then(|raw| {
+                let parsed = parse_f64(raw);
+                if parsed.is_none_or(|v| v < 0.0) {
+                    self.invalid_attr("geom", "mass", raw);
+                    return None;
+                }
+                parsed
+            })
+        };
+        let density = attrs.get("density").and_then(|raw| {
+            let parsed = parse_f64(raw);
+            if parsed.is_none_or(|v| v < 0.0) {
+                self.invalid_attr("geom", "density", raw);
+                return None;
+            }
+            parsed
+        });
 
         Some(MjcfGeom {
             name,
@@ -1116,7 +1288,128 @@ impl<'a> Parser<'a> {
             contype,
             conaffinity,
             friction,
+            mass,
+            density,
         })
+    }
+
+    fn parse_camera(
+        &mut self,
+        node: Node<'a, 'a>,
+        owner_world: &Pose,
+        inherited_class: &str,
+    ) -> MjcfCamera {
+        let attrs = self.resolve_attrs(node, "camera", inherited_class);
+        let name = attrs.get("name").cloned();
+        let local_pose = self.parse_pose_from_map(&attrs, "camera");
+        let world_pose = if self.model.compiler.global_coords {
+            local_pose
+        } else {
+            owner_world.then(&local_pose)
+        };
+        let fovy_deg = attrs
+            .get("fovy")
+            .and_then(|raw| {
+                let parsed = parse_f64(raw);
+                if parsed.is_none() {
+                    self.invalid_attr("camera", "fovy", raw);
+                }
+                parsed
+            })
+            .unwrap_or(DEFAULT_CAMERA_FOVY_DEG);
+        let mode = match attrs.get("mode").map_or("fixed", String::as_str) {
+            "fixed" => MjcfCameraMode::Fixed,
+            "track" => MjcfCameraMode::Track,
+            "trackcom" => MjcfCameraMode::TrackCom,
+            "targetbody" => MjcfCameraMode::TargetBody,
+            "targetbodycom" => MjcfCameraMode::TargetBodyCom,
+            other => {
+                self.invalid_attr("camera", "mode", other);
+                MjcfCameraMode::Fixed
+            }
+        };
+        let target = attrs.get("target").cloned();
+        let orthographic = attrs
+            .get("orthographic")
+            .and_then(|raw| {
+                let parsed = parse_bool(raw);
+                if parsed.is_none() {
+                    self.invalid_attr("camera", "orthographic", raw);
+                }
+                parsed
+            })
+            .unwrap_or(false);
+        MjcfCamera {
+            name,
+            world_pose,
+            fovy_deg,
+            mode,
+            target,
+            orthographic,
+        }
+    }
+
+    fn parse_site(
+        &mut self,
+        node: Node<'a, 'a>,
+        owner_body: Option<usize>,
+        owner_world: &Pose,
+        inherited_class: &str,
+    ) -> MjcfSite {
+        let attrs = self.resolve_attrs(node, "site", inherited_class);
+        let name = attrs.get("name").cloned();
+        let site_type = attrs
+            .get("type")
+            .cloned()
+            .unwrap_or_else(|| "sphere".to_owned());
+        let size = attrs
+            .get("size")
+            .map(|raw| parse_f64_vec(raw))
+            .unwrap_or_default();
+        let fromto = attrs.get("fromto").and_then(|raw| {
+            let parsed = parse_f64_array::<6>(raw);
+            if parsed.is_none() {
+                self.invalid_attr("site", "fromto", raw);
+            }
+            parsed
+        });
+        let local_pose = match fromto.and_then(math::from_to_frame) {
+            Some((center, _, quat)) => Pose { pos: center, quat },
+            None => self.parse_pose_from_map(&attrs, "site"),
+        };
+        let world_pose = if self.model.compiler.global_coords {
+            local_pose
+        } else {
+            owner_world.then(&local_pose)
+        };
+        let material = attrs.get("material").cloned();
+        let explicit_rgba = node.attribute("rgba").is_some();
+        let explicit_material = node.attribute("material").is_some();
+        let rgba = if explicit_material && !explicit_rgba {
+            None
+        } else {
+            attrs.get("rgba").and_then(|raw| {
+                let parsed = parse_f64_array::<4>(raw);
+                if parsed.is_none() {
+                    self.invalid_attr("site", "rgba", raw);
+                }
+                parsed
+            })
+        };
+        let group = attrs
+            .get("group")
+            .and_then(|raw| raw.trim().parse::<u8>().ok())
+            .unwrap_or(0);
+        MjcfSite {
+            name,
+            owner_body,
+            world_pose,
+            site_type,
+            size,
+            rgba,
+            material,
+            group,
+        }
     }
 
     fn parse_initial_keyframe(&mut self) -> Vec<f64> {
@@ -1136,47 +1429,138 @@ impl<'a> Parser<'a> {
         for child in section.children().filter(Node::is_element) {
             self.tick_node()?;
             let tag = child.tag_name().name();
-            if tag != "joint" {
-                self.model
-                    .losses
-                    .push(MjcfLossCode::UnsupportedEquality.note(format!(
-                        "<equality><{tag}/></equality> constraint is not lowered to CADIR"
-                    )));
-                continue;
-            }
-            let attrs = self.resolve_equality_attrs(child);
-            let (Some(joint1), Some(joint2)) =
-                (attrs.get("joint1").cloned(), attrs.get("joint2").cloned())
-            else {
-                self.model.losses.push(
-                    MjcfLossCode::UnsupportedEquality
-                        .note("<equality><joint/></equality> omits joint1 or joint2"),
-                );
-                continue;
-            };
-            let mut polycoef = [0.0, 1.0, 0.0, 0.0, 0.0];
-            if let Some(raw) = attrs.get("polycoef") {
-                let nums = parse_f64_vec(raw);
-                for (slot, val) in polycoef.iter_mut().zip(nums) {
-                    *slot = val;
+            match tag {
+                "joint" => {
+                    let attrs = self.resolve_equality_attrs(child);
+                    let (Some(joint1), Some(joint2)) =
+                        (attrs.get("joint1").cloned(), attrs.get("joint2").cloned())
+                    else {
+                        self.model.losses.push(
+                            MjcfLossCode::UnsupportedEquality
+                                .note("<equality><joint/></equality> omits joint1 or joint2"),
+                        );
+                        continue;
+                    };
+                    let mut polycoef = [0.0, 1.0, 0.0, 0.0, 0.0];
+                    if let Some(raw) = attrs.get("polycoef") {
+                        let nums = parse_f64_vec(raw);
+                        for (slot, val) in polycoef.iter_mut().zip(nums) {
+                            *slot = val;
+                        }
+                    }
+                    if polycoef[2].abs() > NON_LINEAR_COEF_TOL
+                        || polycoef[3].abs() > NON_LINEAR_COEF_TOL
+                        || polycoef[4].abs() > NON_LINEAR_COEF_TOL
+                    {
+                        self.model
+                            .losses
+                            .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                                "non-linear polycoef on equality joint ({joint1}, {joint2}) is not lowered"
+                            )));
+                        continue;
+                    }
+                    self.model.equalities.push(MjcfEquality::Joint {
+                        joint1,
+                        joint2,
+                        polycoef,
+                    });
+                }
+                "weld" => {
+                    let attrs = self.resolve_equality_attrs(child);
+                    let Some(body1) = attrs.get("body1").cloned() else {
+                        self.model.losses.push(
+                            MjcfLossCode::UnsupportedEquality
+                                .note("<equality><weld/></equality> omits body1"),
+                        );
+                        continue;
+                    };
+                    let body2 = attrs
+                        .get("body2")
+                        .cloned()
+                        .unwrap_or_else(|| "world".to_owned());
+                    let relpose = attrs.get("relpose").and_then(|raw| {
+                        let Some(vals) = parse_f64_array::<7>(raw) else {
+                            self.invalid_attr("weld", "relpose", raw);
+                            return None;
+                        };
+                        let Some(quat) = math::quat_normalize([vals[3], vals[4], vals[5], vals[6]])
+                        else {
+                            self.invalid_attr("weld", "relpose", raw);
+                            return None;
+                        };
+                        Some(Pose {
+                            pos: [vals[0], vals[1], vals[2]],
+                            quat,
+                        })
+                    });
+                    let anchor = attrs.get("anchor").and_then(|raw| {
+                        let parsed = parse_f64_array::<3>(raw);
+                        if parsed.is_none() {
+                            self.invalid_attr("weld", "anchor", raw);
+                        }
+                        parsed
+                    });
+                    let active = attrs
+                        .get("active")
+                        .and_then(|raw| parse_bool(raw))
+                        .unwrap_or(true);
+                    let name = attrs.get("name").cloned();
+                    self.model.equalities.push(MjcfEquality::Weld {
+                        name,
+                        body1,
+                        body2,
+                        relpose,
+                        anchor,
+                        active,
+                    });
+                }
+                "connect" => {
+                    let attrs = self.resolve_equality_attrs(child);
+                    let Some(body1) = attrs.get("body1").cloned() else {
+                        self.model.losses.push(
+                            MjcfLossCode::UnsupportedEquality
+                                .note("<equality><connect/></equality> omits body1"),
+                        );
+                        continue;
+                    };
+                    let body2 = attrs
+                        .get("body2")
+                        .cloned()
+                        .unwrap_or_else(|| "world".to_owned());
+                    let Some(anchor) = attrs.get("anchor").and_then(|raw| {
+                        let parsed = parse_f64_array::<3>(raw);
+                        if parsed.is_none() {
+                            self.invalid_attr("connect", "anchor", raw);
+                        }
+                        parsed
+                    }) else {
+                        self.model.losses.push(
+                            MjcfLossCode::UnsupportedEquality
+                                .note("<equality><connect/></equality> omits valid anchor"),
+                        );
+                        continue;
+                    };
+                    let active = attrs
+                        .get("active")
+                        .and_then(|raw| parse_bool(raw))
+                        .unwrap_or(true);
+                    let name = attrs.get("name").cloned();
+                    self.model.equalities.push(MjcfEquality::Connect {
+                        name,
+                        body1,
+                        body2,
+                        anchor,
+                        active,
+                    });
+                }
+                _ => {
+                    self.model
+                        .losses
+                        .push(MjcfLossCode::UnsupportedEquality.note(format!(
+                            "<equality><{tag}/></equality> constraint is not lowered to CADIR"
+                        )));
                 }
             }
-            if polycoef[2].abs() > NON_LINEAR_COEF_TOL
-                || polycoef[3].abs() > NON_LINEAR_COEF_TOL
-                || polycoef[4].abs() > NON_LINEAR_COEF_TOL
-            {
-                self.model
-                    .losses
-                    .push(MjcfLossCode::UnsupportedEquality.note(format!(
-                        "non-linear polycoef on equality joint ({joint1}, {joint2}) is not lowered"
-                    )));
-                continue;
-            }
-            self.model.equalities.push(MjcfEqualityJoint {
-                joint1,
-                joint2,
-                polycoef,
-            });
         }
         Ok(())
     }
@@ -1252,18 +1636,109 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_contact(&mut self, section: Node<'a, 'a>) -> Result<(), CodecError> {
-        let mut has_non_exclude = false;
         for child in section.children().filter(Node::is_element) {
             self.tick_node()?;
-            if !child.has_tag_name("exclude") {
-                has_non_exclude = true;
+            match child.tag_name().name() {
+                "exclude" => {
+                    let (Some(body1), Some(body2)) =
+                        (child.attribute("body1"), child.attribute("body2"))
+                    else {
+                        self.invalid_attr("exclude", "body1/body2", "");
+                        continue;
+                    };
+                    self.model.contact_excludes.push(MjcfContactExclude {
+                        name: child.attribute("name").map(str::to_owned),
+                        body1: body1.to_owned(),
+                        body2: body2.to_owned(),
+                    });
+                }
+                "pair" => {
+                    let (Some(geom1), Some(geom2)) =
+                        (child.attribute("geom1"), child.attribute("geom2"))
+                    else {
+                        self.invalid_attr("pair", "geom1/geom2", "");
+                        continue;
+                    };
+                    let mut extras = BTreeMap::new();
+                    for attr in child.attributes() {
+                        if attr.name() != "geom1" && attr.name() != "geom2" {
+                            extras.insert(attr.name().to_owned(), attr.value().to_owned());
+                        }
+                    }
+                    self.model.contact_pairs.push(MjcfContactPair {
+                        geom1: geom1.to_owned(),
+                        geom2: geom2.to_owned(),
+                        extras,
+                    });
+                }
+                other => {
+                    self.model
+                        .losses
+                        .push(MjcfLossCode::UnsupportedElement.note(format!(
+                            "<contact><{other}/></contact> is not lowered to CADIR"
+                        )));
+                }
             }
         }
-        if has_non_exclude {
-            self.model.losses.push(
-                MjcfLossCode::UnsupportedElement
-                    .note("<contact> elements other than <exclude> are not lowered to CADIR"),
-            );
+        Ok(())
+    }
+
+    fn parse_tendon(&mut self, section: Node<'a, 'a>) -> Result<(), CodecError> {
+        for child in section.children().filter(Node::is_element) {
+            self.tick_node()?;
+            match child.tag_name().name() {
+                "fixed" => {
+                    let attrs = self.resolve_attrs(child, "tendon", "");
+                    let name = attrs.get("name").cloned();
+                    let range = attrs.get("range").and_then(|r| parse_f64_array::<2>(r));
+                    let stiffness = attrs.get("stiffness").and_then(|r| parse_f64(r));
+                    let damping = attrs.get("damping").and_then(|r| parse_f64(r));
+                    let mut joints = Vec::new();
+                    for term in child.children().filter(Node::is_element) {
+                        self.tick_node()?;
+                        if term.has_tag_name("joint") {
+                            let Some(joint) = term.attribute("joint") else {
+                                continue;
+                            };
+                            let coef = term.attribute("coef").and_then(parse_f64).unwrap_or(1.0);
+                            joints.push(MjcfTendonJoint {
+                                joint: joint.to_owned(),
+                                coef,
+                            });
+                        }
+                    }
+                    self.model.fixed_tendons.push(MjcfFixedTendon {
+                        name,
+                        joints,
+                        range,
+                        stiffness,
+                        damping,
+                    });
+                }
+                other => {
+                    self.model
+                        .losses
+                        .push(MjcfLossCode::UnsupportedElement.note(format!(
+                            "<tendon><{other}/></tendon> is not lowered to CADIR"
+                        )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_sensor(&mut self, section: Node<'a, 'a>) -> Result<(), CodecError> {
+        for child in section.children().filter(Node::is_element) {
+            self.tick_node()?;
+            let kind = child.tag_name().name().to_owned();
+            let name = child.attribute("name").map(str::to_owned);
+            let mut attrs = BTreeMap::new();
+            for attr in child.attributes() {
+                if attr.name() != "name" {
+                    attrs.insert(attr.name().to_owned(), attr.value().to_owned());
+                }
+            }
+            self.model.sensors.push(MjcfSensor { kind, name, attrs });
         }
         Ok(())
     }

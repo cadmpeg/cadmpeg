@@ -781,9 +781,9 @@ part-copy scale factors (`JMPartCopyFunction`), reference-plane offset
 distances (`ReferencePlaneObject`), `CLSID_JPattern2d` count and spacing
 inputs driven by `0M` relations, and contour-flange neutral factor,
 deduction, allowance, and start/end angles remain unlinked. Section 5.5 states
-the driving state for 38-byte sketch dimension operands and the parameters of
-formula inputs that are readable sketch dimensions. The state and selectors
-of shorter operands remain open in DR-5496.
+the driving state of the sketch dimension forms and the parameters of
+formula inputs that are readable sketch dimensions. The points of 22-byte
+operands remain open in DR-5496.
 
 **Need.** Change the profile plane distance of one extrusion and compare the
 tag `5` words. Save a part with a radial/diameter dimension and change only
@@ -796,12 +796,13 @@ two-sided asymmetric finite cutout bound to named variables, and compare the
 
 **Question.** Which points do keypoint selector bits `0x8`, `0x40`, `0x80` and
 `0x200` select, what do non-zero reference entities and rotated reference
-directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how are proxy operands
-in sketch relations represented, and how are `CLSID_JEllipse2d`,
-`CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`, `CLSID_JPattern2d`
-and `CLSID_JPatternCns2d` structured? In the shorter relation records, which
-point of a spline, an elliptical arc or a `CLSID_JPoint2d` does a point number
-name, and what does the value `4` of an orientation record state?
+directions in `CLSID_JHoriz2d` and `CLSID_JVert2d` mean, how do sketch
+relations use the proxy operands that section 5.5 does not read, and how are
+`CLSID_JEllipse2d`, `CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`,
+`CLSID_JPattern2d` and `CLSID_JPatternCns2d` structured? In the shorter
+relation records, which point of a spline, an elliptical arc or a
+`CLSID_JPoint2d` does a point number name, and what does the value `4` of an
+orientation record state?
 
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
@@ -814,7 +815,7 @@ with the whole-curve selector, are assumptions that charge
 stays unread. Section 5.5 also defines
 `CLSID_JColinear2d` (22 bytes) and
 `CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
-centered curves; selector `0x6` and proxy axes stay unread). Section 5.5 also
+centered curves; selector `0x6` stays unread). Section 5.5 also
 states the older named constraint classes at the current record lengths and the
 shorter records of older saves, with the point numbers of lines, arcs, circles
 and holes. A shorter record with another point number, or with a point number on
@@ -863,10 +864,22 @@ resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in
 `20`, naming a `CLSID_JProfileSet` after the tag and duplicated
 `CLSID_JProfile` typed slots near the end, with a unique embedded 2D point
 marker) resolve to `Operand::Model` with a point witness in the sketch plane.
-The neutral IR `Operand::Model` carries
-no endpoint or keypoint selector, and edge monikers carry no structured
-`TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand
-also stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
+Section 5.5 also states the proxies that hold one embedded 2D line, circle or
+arc, and how `CLSID_JPointOn2d`, `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`,
+`CLSID_JAlignVt2d`, `CLSID_JParallel2d`, `CLSID_JPerpendicular2d`,
+`CLSID_JTangent2d` and the axis of `CLSID_JSymmetric2d` use that curve. The
+neutral IR `Operand::Model` carries no endpoint or keypoint selector, so the
+witness point of the pick states the selected point. Edge monikers carry no
+structured `TopoName`. The decoder also uses an embedded curve in
+`CLSID_JColinear2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`,
+`CLSID_JIntersect2d` and `CLSID_JFilletCns2d`, as the curve that holds the keypoint of
+`CLSID_JPointOn2d`, and as a mirrored operand of `CLSID_JSymmetric2d`. These
+uses are assumptions with `sketch.projected-operand-assumed`. These proxy
+operands stay unread: a proxy with an embedded spline; a proxy without exactly
+one embedded marker; an embedded curve as the arc of `CLSID_JFilletCns2d`; a
+reference plane in `CLSID_JEqual2d` or as a mirrored operand; and a relation without a
+sketch curve. Relations
+with a null (`0`) operand also stay unread. A shorter relation record with a proxy operand stays unread. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
 and 40.
 
@@ -874,14 +887,34 @@ and 40.
 ellipse, two lines and a mirror axis. Save one variant per change: attach a
 line end to a spline interior point; attach a line end to a circle quadrant
 point; rotate the sketch coordinate system and place a horizontal constraint;
-place a symmetric constraint about a model edge and about a reference plane;
-place a chamfer constraint between two lines; fix the centre of a hole, the
-end of a spline and the end of an elliptical arc. Compare the changed selector
-words, reference direction vectors, proxy headers and operand identifiers.
-In an older save with the shorter relation records, attach a line end to each
-end of a spline and of an elliptical arc, and make a line horizontal by each
-available command. Compare the point numbers and the value at offset 14.
-Extend the neutral IR if projected model-edge keypoints must be stated.
+place a collinear constraint on a model edge, a concentric constraint on a
+circular model edge, and a point constraint on a spline model edge; place a
+chamfer constraint between two lines; fix the centre of a hole, the end of a
+spline and the end of an elliptical arc. Compare the changed selector words,
+reference direction vectors, proxy headers and operand identifiers. In an
+older save with the shorter relation records, attach a line end to each end of
+a spline and of an elliptical arc, and make a line horizontal by each available
+command. Compare the point numbers and the value at offset 14. Extend the
+neutral IR if a selected model-edge keypoint must be stated apart from the
+witness of its pick.
+
+### DR-5922. Fifth byte of a topology proxy tag in older saves
+
+**Question.** What does the fifth byte of a topology proxy tag state in older
+saves, and from which save version does it belong to the tag?
+
+**Known.** The tag of a `CLSID_JMTopologyProxy` is `C8`, a kind byte, a variant
+byte and two more bytes (§5.5, §7.6). Newer saves store one fifth byte for each
+tag, except that `C8 04 vv 49` has `02` or `00`. Older saves store `FF` after
+`C8 02 vv 42`, `C8 02 vv 46` and `C8 0B vv 07`, one of `01`, `02` and `03` after
+`C8 04 vv 48`, and `01` after `C8 04 vv 49`. These proxies hold one embedded 2D
+curve in sketch coordinates in the same form as the newer ones. The decoder
+reads the curve with `sketch.proxy-tag-assumed`. It does not read the byte.
+
+**Need.** Save one sketch with a point on a projected model edge, on a reference
+plane and on a curve of another sketch in an older version, and save it again in
+a newer version. Then change only the selected plane, and only the selected
+edge, in the older version. Compare the five tag bytes and the embedded curves.
 
 ### DR-4524. Sketch dimension angle sectors and remaining dimension kinds
 
@@ -1116,19 +1149,32 @@ Compare the operand lists, values and resulting sheet surfaces.
 
 ### DR-5496. State and selectors of shorter sketch dimensions
 
-**Question.** Which fields state driving status and point selectors for the
-30-byte and 22-byte sketch dimension operands?
+**Question.** Which field states the measured points of a sketch dimension with
+22-byte operands? When does a record with the count at offset 112 use the point
+index at entry offset 18, and when the keypoint selector at entry offset 26?
+Does the word eight bytes after the last operand name a reference line in a
+record with the count at offset 100? Does bit `0x01` at header offset 15 state
+the driving state in the records with the count at offset 92 or 88?
 
 **Known.** The operand count is a `u32` at offset 92 for 30-byte operands and
 at offset 88 for 22-byte operands. Each operand starts with a `u32` curve
-identifier. The measured `f64` is 16 bytes after the last operand. Single-curve
-lengths and radii read from these fields. The state bit at header offset 15
-is settled for 38-byte operands. The shorter forms use an assumed driving
-state.
+identifier. The measured `f64` is 16 bytes after the last operand. In the
+records with the count at 92 or 88, bit `0x01` at header offset 15 is read as
+the driving state with `sketch.dimension-driving-assumed`. A 30-byte operand
+stores the keypoint selector at entry offset 26. A 22-byte operand stores no selector,
+so only whole curves read: the length or extent of one line, one arc or circle,
+and the distance between two parallel lines. For the count at offset 112, the
+decoder tries the point indices first and uses the selectors only if the indices
+do not give the stored value. If both give it at different points, the decoder
+charges `sketch.dimension-points-assumed`. For the count at offset 100, the decoder does not
+read the word eight bytes after the last operand.
 
-**Need.** Save a sketch with a linear dimension and a circular dimension in
-each shorter form. Change only driving status, then only the selected point.
-Compare the header state and operand fields with an unchanged second save.
+**Need.** Save a sketch with a two-point linear dimension in the 22-byte form.
+Change only the selected point and compare the full record with an unchanged
+second save. Do the same for a record with the count at offset 112. Save a
+point-to-line dimension with the count at offset 100. Save one driving and one
+driven diameter dimension with the count at offset 92, and the same pair with
+the count at offset 88.
 
 ### DR-5426. `Attachments` stream of a drawing
 

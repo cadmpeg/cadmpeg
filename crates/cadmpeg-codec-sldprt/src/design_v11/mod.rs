@@ -479,7 +479,16 @@ pub(crate) fn project(
     let part_version = scan.and_then(crate::dialect::part_version);
     let body_thicknesses =
         crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes, &votes);
-    let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);
+    let mut overridden =
+        sheet_metal::overridden_templates(histories, &templates, &body_thicknesses, &base_flanges);
+    for template in &mut overridden {
+        template.thickness = template
+            .body
+            .as_deref()
+            .and_then(|body| timeline.features_by_record.get(body))
+            .and_then(|body| entries.owned(body, sheet_metal::BODY_THICKNESS))
+            .cloned();
+    }
     let restated = sheet_metal::restatements(histories, |record| {
         let Some(owner) = timeline.features_by_record.get(record) else {
             return Vec::new();
@@ -878,6 +887,7 @@ pub(crate) fn project(
             let caps = states::between::Caps {
                 sketches: &sketches.records,
                 entities: &sketches.entities,
+                evaluated_ends: &sketches.evaluated_ends,
                 generators: names.generators(),
                 producers: timeline
                     .features
