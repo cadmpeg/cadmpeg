@@ -257,9 +257,15 @@ pub(crate) fn b2_fixed_owner_boundary_face_node_cycle_stream(
     let (mut bytes, mut edge_positions, mut owner_pos, endpoint_records) =
         b2_fixed_owner_boundary_cycle_stream();
     let node_pos = edge_positions[0];
+    // The header token of the node steps the allocation address by one, so each
+    // edge counts one address more to reach its vertices.
     let node = [
-        0xb4, 0x03, 0x5f, 0x06, 0x08, 0x2e, 0x0a, 0x82, 0x0a, 0xf6, 0x03, 0x27, 0x05,
+        0xb4, 0x03, 0x5f, 0x06, 0x05, 0x00, 0x00, 0x82, 0x0a, 0xf6, 0x03, 0x27, 0x05,
     ];
+    for edge in edge_positions {
+        bytes[edge + 7] += 4;
+        bytes[edge + 8] += 4;
+    }
     bytes.splice(node_pos..node_pos, node);
     for edge in &mut edge_positions {
         *edge += node.len();

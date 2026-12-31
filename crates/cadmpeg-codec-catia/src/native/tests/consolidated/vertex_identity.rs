@@ -73,15 +73,19 @@ fn successor_relative_endpoints_do_not_share_unresolved_vertex_identities() {
         complete.vertex_identity_ids(second)[0]
     );
 
+    // A counted owner before the edges leaves their ends as the addresses state.
     let owned_complete = crate::native::CatiaNative::decode(&build(&complete_edge));
     assert!(owned_complete.consolidated_owner_packets[0]
         .face_node
         .is_some());
-    assert_eq!(owned_complete.consolidated_edge_nodes.len(), 2);
-    for node in &owned_complete.consolidated_edge_nodes {
-        assert!(node.endpoint_records.is_none());
-        assert_eq!(owned_complete.vertex_identity_ids(node), ["", ""]);
-    }
+    assert_eq!(
+        owned_complete
+            .consolidated_edge_nodes
+            .iter()
+            .map(|node| node.endpoint_records)
+            .collect::<Vec<_>>(),
+        [first.endpoint_records, second.endpoint_records]
+    );
 
     let native = crate::native::CatiaNative::decode(&build(&edge));
     let [first, second] = native.consolidated_edge_nodes.as_slice() else {

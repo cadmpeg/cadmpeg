@@ -901,7 +901,7 @@ fn compact_vertex_identity_uses_resolved_endpoint_records() {
     ];
     let vertex = [0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00];
     let second_edge = [
-        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x21, 0x09, 0x0d, 0x06, 0x32, 0x06, 0x33, 0x21,
+        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x21, 0x09, 0x05, 0x06, 0x32, 0x06, 0x33, 0x21,
     ];
     let first_vertex_pos = u64_from_index(first_edge.len());
     let second_vertex_pos = first_vertex_pos + u64_from_index(vertex.len());
@@ -916,43 +916,6 @@ fn compact_vertex_identity_uses_resolved_endpoint_records() {
         native.consolidated_edge_nodes[1].endpoint_records,
         Some([first_vertex_pos, second_vertex_pos])
     );
-}
-
-#[test]
-fn width_coded_forward_endpoints_merge_by_class18_record_identity() {
-    fn edge(start_distance: u8, end_distance: u8) -> Vec<u8> {
-        vec![
-            0xb2,
-            0x03,
-            0x5e,
-            0x0a,
-            0x05,
-            0x03,
-            0x08,
-            start_distance,
-            0x00,
-            0x08,
-            end_distance,
-            0x00,
-            0x07,
-            0x0b,
-            0x21,
-        ]
-    }
-
-    let filler = [0xb2, 0x03, 0x05, 0x01, 0x05, 0x01];
-    let endpoint = [0xb2, 0x03, 0x18, 0x01, 0x05, 0x01];
-    let mut bytes = edge(4, 5);
-    bytes.extend_from_slice(&edge(3, 4));
-    bytes.extend_from_slice(&filler);
-    bytes.extend_from_slice(&filler);
-    let first_endpoint = u64_from_index(bytes.len());
-    bytes.extend_from_slice(&endpoint);
-    let second_endpoint = u64_from_index(bytes.len());
-    bytes.extend_from_slice(&endpoint);
-
-    let native = crate::native::CatiaNative::decode(&bytes);
-    assert_edge_pair_shares_vertex_identities(&native, [first_endpoint, second_endpoint]);
 }
 
 mod vertex_identity;

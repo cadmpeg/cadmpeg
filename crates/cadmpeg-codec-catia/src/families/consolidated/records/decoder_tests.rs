@@ -422,7 +422,7 @@ fn edge_ends_resolve_by_allocation_address_across_wider_header_steps() {
     // The header token of this frame steps the allocation address by two.
     let wide_step = [0xb2, 3, 5, 1, 9, 1];
     // Both ends count three addresses back: `4n+1` and width-coded `4w`.
-    let edge = [0xb2, 3, 0x5e, 7, 5, 3, 0x0d, 0x08, 3, 0x07, 0x0b, 0x21];
+    let edge = [0xb2, 3, 0x5e, 8, 5, 3, 0x0d, 0x08, 3, 0, 0x07, 0x0b, 0x21];
     let mut bytes = vertex.to_vec();
     bytes.extend_from_slice(&vertex);
     bytes.extend_from_slice(&wide_step);
@@ -434,7 +434,9 @@ fn edge_ends_resolve_by_allocation_address_across_wider_header_steps() {
     let [resolved] = endpoints.as_slice() else {
         panic!("one edge with two vertices")
     };
-    assert_eq!(resolved.endpoint_records, [0, 0]);
+    // Three addresses back is the second vertex; three records back is the
+    // first one.
+    assert_eq!(resolved.endpoint_records, [vertex.len(), vertex.len()]);
 }
 
 #[test]
