@@ -6,7 +6,9 @@
 mod owner_index;
 
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
-use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
+use cadmpeg_ir::numeric::planar::{
+    point_segment_distance, ray_crosses, segments_intersect, strictly_inside_polygon,
+};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
 
@@ -3348,7 +3350,7 @@ fn triangulate_polygon(
                             && !triangle_box
                                 .as_ref()
                                 .is_some_and(|bounds| bounds.excludes(point))
-                            && polygon_strictly_contains(&triangle, point, tolerance);
+                            && strictly_inside_polygon(point, &triangle, tolerance);
                         if inside || diag_blocked(r, next[r]) {
                             Some((r, next[r]))
                         } else if diag_blocked(prev[r], r) {
@@ -3847,11 +3849,6 @@ fn polygon_contains_triangle(boundary: &[Point2], triangle: [Point2; 3], toleran
         .is_some_and(|polygon| polygon.contains_triangle(triangle))
 }
 
-fn polygon_strictly_contains(polygon: &[Point2], point: Point2, tolerance: f64) -> bool {
-    crossings_odd(polygon, 0..polygon.len(), point)
-        && !polygon_boundary_within(polygon, point, tolerance)
-}
-
 fn triangle_bounds_2d([a, b, c]: [Point2; 3]) -> (Point2, Point2) {
     (
         Point2::new(a.u.min(b.u).min(c.u), a.v.min(b.v).min(c.v)),
@@ -4233,7 +4230,7 @@ fn triangle_crosses_hole(
 }
 
 fn circle_overlaps_polygon(circle: CircularHole, polygon: &[Point2], tolerance: f64) -> bool {
-    polygon_strictly_contains(polygon, circle.center, tolerance)
+    strictly_inside_polygon(circle.center, polygon, tolerance)
         || polygon
             .iter()
             .any(|point| point_distance(*point, circle.center) < circle.radius + tolerance)
