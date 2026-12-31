@@ -317,7 +317,11 @@ enum SphereTip {
     Alternate,
     AlternateSplit,
     LocalBody,
+    UnchangedCopyFace,
 }
+
+/// The `FACE_ID_2001` list of a face of a copy, which wraps the list of the face it copies.
+const COPY_FACE: [u32; 11] = [57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1];
 
 fn part_with_earlier_sphere(tip_kind: SphereTip) -> cadmpeg_ir::codec::DecodeResult {
     SldprtCodec
@@ -352,7 +356,16 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
     let mut prefix = DeltasStream::embedded(tip).finish();
     let mut deltas = DeltasStream::embedded(tip);
     let prefix_len = prefix.len();
-    let (mut partition, _) = if delete_body {
+    let (mut partition, _) = if matches!(tip_kind, SphereTip::UnchangedCopyFace) {
+        (
+            crate::test_support::parasolid::parasolid_with_body(
+                "partition body",
+                "SCH_SW_33103_11000",
+                &identified_triangle(&COPY_FACE, 41),
+            ),
+            0,
+        )
+    } else if delete_body {
         for (kind, index, fields) in &nodes {
             status_node(&mut prefix, *kind, *index, fields);
         }
@@ -612,6 +625,27 @@ fn geometry_depth_leaves_saved_states_outside_the_decode_budget() {
         .losses
         .iter()
         .all(|loss| loss.code.to_string() != "decode/depth.not-delivered"));
+}
+
+#[test]
+fn a_stored_state_keeps_the_name_of_an_unchanged_copy_face() {
+    let result = part_with_earlier_sphere(SphereTip::UnchangedCopyFace);
+    let ir = result.ir();
+    let [face] = ir.geometry.faces.as_slice() else {
+        panic!("one face: {:#?}", result.report().losses);
+    };
+    assert!(ir.design.names.entries()[&EntityRef::Face(face.id.clone())]
+        .native
+        .is_some());
+    let [earlier] = ir.design.evaluations.as_slice() else {
+        panic!("one evaluation: {:#?}", result.report().losses);
+    };
+    let delta = &earlier.content.as_ref().unwrap().delta;
+    assert!(
+        delta.names.iter().all(|(_, entry)| entry.is_some()),
+        "{:#?}",
+        delta.names
+    );
 }
 
 fn assert_alternate_states_unread(tip: SphereTip, reason: &str) {
