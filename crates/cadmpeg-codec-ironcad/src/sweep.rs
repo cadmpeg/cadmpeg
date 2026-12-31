@@ -8,11 +8,11 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::regions::linear_form::Side as AxisSide;
-use cadmpeg_ir::design::regions::nesting::admit_simple_ring;
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_partials_near_point_cached,
@@ -23,7 +23,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, loop_lies_inside, loops_cross};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength, UnitVector3};
 use cadmpeg_ir::topology::{BodyKind, Edge, EdgeCarrier, Sense};
@@ -357,8 +357,6 @@ impl Ring {
 struct Outline {
     /// The lines and arcs of the curve.
     ring: Vec<PlanarSegment>,
-    /// Points of the curve, for the nesting of the loops.
-    polygon: Vec<[f64; 2]>,
     sides: Vec<Side>,
     /// The one circle that the sides make.
     circle: Option<([f64; 2], f64)>,
@@ -422,7 +420,6 @@ impl Outline {
                 .collect(),
             circle: None,
             ring: segments.iter().filter_map(Segment::planar).collect(),
-            polygon,
         }
     }
 
@@ -454,7 +451,6 @@ impl Outline {
         });
         tangent.then(|| Self {
             ring: self.ring.clone(),
-            polygon: self.polygon.clone(),
             sides: self
                 .sides
                 .iter()
@@ -473,29 +469,14 @@ impl Outline {
     }
 }
 
-/// Whether no segment of the outlines meets another, except two neighbors of one
-/// outline at their shared end.
-fn simple_and_apart(outlines: &[Outline]) -> bool {
-    outlines.iter().enumerate().all(|(at, outline)| {
-        let ring = &outline.ring;
-        let apart = outlines[..at].iter().all(|other| {
-            ring.iter().all(|segment| {
-                !other
-                    .ring
-                    .iter()
-                    .any(|met| segment.meets(met, AGREEMENT_MM))
-            })
-        });
-        apart
-            && admit_simple_ring(
-                ring.len(),
-                |_| false,
-                |i, j| Ok::<_, ()>(!ring[i].meets(&ring[j], AGREEMENT_MM)),
-                |i, j| Ok(ring[i].meets_only_at_ends(&ring[j], AGREEMENT_MM)),
-                || (),
-                || (),
-            )
-            .is_ok()
+/// Whether an outline passes through itself or two outlines cross. A touch is
+/// not a crossing.
+fn any_cross(outlines: &[Outline]) -> bool {
+    outlines.iter().enumerate().any(|(at, outline)| {
+        loop_crosses_itself(&outline.ring, AGREEMENT_MM)
+            || outlines[..at]
+                .iter()
+                .any(|other| loops_cross(&outline.ring, &other.ring, AGREEMENT_MM))
     })
 }
 
@@ -510,7 +491,30 @@ impl Swept {
     /// circle or more, which its two circles do not tell from the rest of the
     /// circle, and where a drafted profile has more than one curve or a corner,
     /// or has material behind its plane.
-    pub(crate) fn boundary(&self, solid: &Topology) -> Option<Boundary> {
+    pub(crate) fn boundary(
+        &self,
+        ctx: &DecodeContext<'_>,
+        solid: &Topology,
+    ) -> Result<Option<Boundary>, CodecError> {
+        // Each segment is compared with each other one.
+        let segments = self.segment_count();
+        ctx.charge_entities(
+            u64_from_index(segments.saturating_mul(segments)),
+            "IronCAD profile crossings",
+        )?;
+        Ok(self.swept_boundary(solid))
+    }
+
+    fn segment_count(&self) -> usize {
+        let segments = self.profile.curves.iter().map(|curve| match curve {
+            Curve::Chain(chain) => chain.segments.len(),
+            Curve::Circle { .. } => 2,
+            Curve::Construction { .. } => 0,
+        });
+        segments.fold(0, usize::saturating_add)
+    }
+
+    fn swept_boundary(&self, solid: &Topology) -> Option<Boundary> {
         let segments = self.profile.curves.iter().map(|curve| match curve {
             Curve::Chain(chain) => chain.segments.len(),
             Curve::Circle { .. } | Curve::Construction { .. } => 1,
@@ -527,17 +531,14 @@ impl Swept {
             .any(|segment| apart(segment.start, segment.end) <= AGREEMENT_MM);
         let mut outlines: Vec<Outline> =
             self.profile.curves.iter().filter_map(Outline::of).collect();
-        if degenerate || outlines.is_empty() || !simple_and_apart(&outlines) {
+        if degenerate || outlines.is_empty() || any_cross(&outlines) {
             return None;
         }
+        let nesting = Nesting::new(outlines.len(), |outer, inner| {
+            loop_lies_inside(&outlines[inner].ring, &outlines[outer].ring, AGREEMENT_MM)
+        });
         let holes: Vec<bool> = (0..outlines.len())
-            .map(|at| {
-                let inside = outlines[at].polygon[0];
-                let around = outlines.iter().enumerate().filter(|(other, outline)| {
-                    *other != at && encloses(outline.polygon.iter().copied(), inside)
-                });
-                around.count() % 2 == 1
-            })
+            .map(|at| !nesting.around(at).len().is_multiple_of(2))
             .collect();
         for (outline, _) in outlines.iter_mut().zip(holes).filter(|(_, hole)| *hole) {
             for (_, normal) in outline.sides.iter_mut().flat_map(|side| &mut side.samples) {
