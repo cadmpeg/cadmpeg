@@ -783,9 +783,10 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
         let ids = picks::references(source, "scope")?;
         if ids.is_empty() {
             if crate::reader::query::has_unresolved_ids(scope) {
-                source.usage.remark("scope", picks::UNREADABLE);
+                super::unread_targets(source, "scope", scope)
+            } else {
+                Targets::unread(Anchor::Input)
             }
-            Targets::unread(Anchor::Input)
         } else {
             Targets::Selected(picks::native_ids(&ids, Some((source, "scope")))?)
         }

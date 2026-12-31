@@ -7,7 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm, Spine};
+use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, Spine};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, SectionCondition, SolidOutput};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -94,7 +94,7 @@ pub(super) fn project(
                         })?;
                 sections.push(Section {
                     condition: condition.clone(),
-                    ..Section::new(SectionForm::Profile(profile))
+                    ..Section::of(profile)
                 });
             }
             if sections.len() != partial.sections.len() {

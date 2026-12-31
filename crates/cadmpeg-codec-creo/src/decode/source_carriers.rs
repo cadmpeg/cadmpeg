@@ -1224,7 +1224,7 @@ mod tests {
                 travel: Travel::Vector(along_z()),
                 extent: Some(extent),
                 effect: Effect::NewBody,
-                solid: Some(true),
+                solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
             })
         };
         let hole = |placement, form| {

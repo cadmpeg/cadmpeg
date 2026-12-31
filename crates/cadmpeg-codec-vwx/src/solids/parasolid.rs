@@ -299,14 +299,42 @@ pub(crate) fn decode_xt_stream(
             body_ids: Vec::new(),
         });
     };
-    let framed = PrimaryRecords::read(neutral)?.is_some_and(|records| records.is_terminated());
-    if !framed {
-        losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
-            "{label}: Parasolid transmit node sequence does not frame to its terminator"
-        )));
-        return Ok(DecodedXtBody {
-            body_ids: Vec::new(),
-        });
+    let mut reported_user_fields = false;
+    let mut reported_stop = false;
+    match PrimaryRecords::read(neutral)? {
+        Some(records) => {
+            let unread = records.unread_losses();
+            if let Some(words) = unread.nonzero_user_fields {
+                reported_user_fields = true;
+                losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                    "{label}: {}",
+                    cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words)
+                )));
+            }
+            if unread.stop_offset.is_some() {
+                if unread.framed_nodes == 0 {
+                    losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
+                        "{label}: Parasolid transmit node sequence does not frame to its terminator"
+                    )));
+                    return Ok(DecodedXtBody {
+                        body_ids: Vec::new(),
+                    });
+                }
+                reported_stop = true;
+                losses.push(
+                    VwxLossCode::SolidBodyPartial
+                        .note(format!("{label}: {}", unread.stop_clause())),
+                );
+            }
+        }
+        None => {
+            losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
+                "{label}: Parasolid transmit node sequence does not frame to its terminator"
+            )));
+            return Ok(DecodedXtBody {
+                body_ids: Vec::new(),
+            });
+        }
     }
     let kind = match description_kind(header.description) {
         DescriptionKind::Partition => XtKind::Partition,
@@ -393,6 +421,7 @@ pub(crate) fn decode_xt_stream(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| !fact.is_reported_by_host(reported_user_fields, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {

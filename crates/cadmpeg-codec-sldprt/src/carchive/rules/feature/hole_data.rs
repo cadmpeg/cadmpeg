@@ -3,13 +3,13 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::carchive::reader::{bad, Reader, Res, V};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::{
     hole_instance_tail as instance_tail, hole_wizard_catalog_tail as tail,
     hole_wizard_catalog_tail_short as short_tail, hole_wizard_data_header as header,
     hole_wizard_face_form_lead as face_lead, hole_wizard_second_data_form as second,
 };
 use cadmpeg_core::decode::View;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 const CATALOG_CELL_OFFSET: usize = short_tail::LEN;
 const CATALOG_CELL_LEN: usize = tail::LEN - CATALOG_CELL_OFFSET;
@@ -427,22 +427,10 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     } else {
         None
     };
-    let count = if bodies.is_some() {
-        Some(reader.u32()?)
-    } else {
-        let count = super::hole_body_ids_at(reader);
-        if count.is_some() {
-            reader.skip(4);
-        }
-        count
-    };
-    let Some(count) = count else {
+    if bodies.is_none() && super::hole_body_ids_at(reader).is_none() {
         return Ok(V::None);
-    };
-    if count > super::BODY_SELECTOR_IDS {
-        return Err(bad("hole body ids"));
     }
-    let ids = u32s(reader, count)?;
+    let ids = super::body_id_list(reader)?;
     let words = u32s(reader, 4)?;
     Ok(V::map([
         (

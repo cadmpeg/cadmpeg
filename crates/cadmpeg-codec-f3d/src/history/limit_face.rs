@@ -62,6 +62,7 @@ pub(super) fn bound_face_loss(operand: &str, bound: i64, own: i64) -> LossNote {
     F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed.note(format!(
         "Extrude face operand {operand} selects preceding face {bound}, whose complete boundary its recipe binds; the first prefix operand of the recipe names face {own}, and the stored states do not support face {bound} alone (DR-335)."
     ))
+    .about(operand)
 }
 
 struct Limit {
