@@ -4432,9 +4432,11 @@ struct SketchSurfaceFrame {
     v_count: usize,
 }
 
-fn parse_sketch_surface_frame(payload: &[u8]) -> Option<SketchSurfaceFrame> {
-    let properties = PropertyBlock::read(payload, 20)?;
-    let persistent_id = std::num::NonZeroU64::new(properties.unsigned("surface_tag")?)?;
+fn parse_sketch_surface_frame(
+    payload: &[u8],
+    properties: &PropertyBlock<'_>,
+    persistent_id: std::num::NonZeroU64,
+) -> Option<SketchSurfaceFrame> {
     let coordinates_at = properties.end().checked_add(4)?;
     let point_count = usize::try_from(View::u32_le_at(payload, properties.end())?).ok()?;
     if point_count == 0 || point_count > 100_000 {
@@ -4490,26 +4492,30 @@ fn parse_sketch_surface(
     payload: &[u8],
     record_at: usize,
 ) -> Result<Option<ParsedSketchSurface>, CodecError> {
-    let Some(frame) = parse_sketch_surface_frame(payload) else {
+    let Some((properties, persistent_id)) = PropertyBlock::read(payload, 20).and_then(|block| {
+        let tag = std::num::NonZeroU64::new(block.unsigned("surface_tag")?)?;
+        Some((block, tag))
+    }) else {
         return Ok(None);
     };
-    let Some(coordinates) =
-        sketch_scalar_values(payload, frame.coordinates_at, frame.coordinate_count)
-    else {
-        return Ok(None);
+    let unread = || {
+        crate::design::text::malformed_design(format_args!(
+            "F3D sketch surface at byte {record_at} does not read"
+        ))
     };
-    let Some(u_knots) = sketch_scalar_values(payload, frame.u_knots_at, frame.u_knot_count) else {
-        return Ok(None);
-    };
-    let Some(v_knots) = sketch_scalar_values(payload, frame.v_knots_at, frame.v_knot_count) else {
-        return Ok(None);
-    };
+    let frame =
+        parse_sketch_surface_frame(payload, &properties, persistent_id).ok_or_else(unread)?;
+    let coordinates = sketch_scalar_values(payload, frame.coordinates_at, frame.coordinate_count)
+        .ok_or_else(unread)?;
+    let u_knots =
+        sketch_scalar_values(payload, frame.u_knots_at, frame.u_knot_count).ok_or_else(unread)?;
+    let v_knots =
+        sketch_scalar_values(payload, frame.v_knots_at, frame.v_knot_count).ok_or_else(unread)?;
 
     let mut points = Vec::new();
     for (ordinal, values) in coordinates.chunks_exact(3).enumerate() {
-        let Some(source) = FinitePoint3::new(Point3::new(values[0], values[1], values[2])) else {
-            return Ok(None);
-        };
+        let source =
+            FinitePoint3::new(Point3::new(values[0], values[1], values[2])).ok_or_else(unread)?;
         let point = scaled_sketch_point(source).ok_or_else(|| {
             crate::design::text::malformed_design(format_args!(
                 "F3D sketch surface at byte {record_at} control point {ordinal} overflows millimetres"
@@ -4524,15 +4530,14 @@ fn parse_sketch_surface(
         row_points.extend_from_slice(row);
         control_points.push(row_points);
     }
-    let Ok(geometry) = SketchSurfaceGeometry::from_checked_parts(
+    let geometry = SketchSurfaceGeometry::from_checked_parts(
         frame.u_degree,
         frame.v_degree,
         u_knots,
         v_knots,
         control_points,
-    ) else {
-        return Ok(None);
-    };
+    )
+    .map_err(|_| unread())?;
     Ok(Some(ParsedSketchSurface {
         entity_genesis: frame.entity_genesis,
         persistent_id: frame.persistent_id,
