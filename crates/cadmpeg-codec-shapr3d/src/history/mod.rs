@@ -274,15 +274,14 @@ pub(crate) fn decode_into(
             None,
         );
         if let Some(outputs) = step_outputs.as_ref() {
-            outputs.attach_outputs(
+            losses.extend(outputs.attach_outputs(
                 &tree.steps,
                 &step_output_map,
                 &import_step_ids,
                 bodies_by_instance,
                 &scope_id,
                 ir,
-                losses,
-            );
+            ));
         }
     }
 

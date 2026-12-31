@@ -563,7 +563,7 @@ pub(crate) fn decode_evaluations(
         .filter(|step| !step.skipped)
         .filter_map(|step| {
             let (feature_id, stateless) = feature_lookup(step.feature_id)?;
-            (!stateless).then(|| (step, Position::After(Member::Feature(feature_id))))
+            (!stateless).then_some((step, Position::After(Member::Feature(feature_id))))
         })
         .collect();
     let order = StateDependencies::new(ctx, ir)?;

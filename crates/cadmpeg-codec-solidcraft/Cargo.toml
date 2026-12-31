@@ -14,6 +14,7 @@ keywords = ["cad", "solidcraft", "parametric", "geometry"]
 categories = ["encoding", "parser-implementations", "graphics"]
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
@@ -31,7 +32,6 @@ path = "src/bin/solidcraft_profile.rs"
 dist = false
 
 [dev-dependencies]
-cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 cadmpeg-codec-step.workspace = true
 # Test-only raw ZIP fixture assembly.

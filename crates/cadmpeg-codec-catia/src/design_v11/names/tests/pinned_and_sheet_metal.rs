@@ -402,9 +402,7 @@ fn feature_fedge_selects_edge_kind_and_rejects_three_faces() {
             [
                 generated(NameKind::Face, &pad, Some(GenerationRole::Start), None),
                 generated(NameKind::Face, &pad, Some(GenerationRole::End), None),
-            ]
-            .into_iter()
-            .collect(),
+            ],
             BTreeSet::new(),
         );
         assert!(matches!(

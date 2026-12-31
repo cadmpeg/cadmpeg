@@ -224,6 +224,13 @@ impl<'a> StateDependencies<'a> {
 #[derive(Debug, Clone, Default)]
 pub struct StateFeatures<'a>(Option<std::rc::Rc<HashSet<&'a str>>>);
 
+impl<'a> FromIterator<&'a str> for StateFeatures<'a> {
+    /// The state that depends on exactly `features`.
+    fn from_iter<I: IntoIterator<Item = &'a str>>(features: I) -> Self {
+        Self(Some(std::rc::Rc::new(features.into_iter().collect())))
+    }
+}
+
 impl<'a> StateFeatures<'a> {
     /// Whether the state depends on `feature`, or does not state what it
     /// depends on.

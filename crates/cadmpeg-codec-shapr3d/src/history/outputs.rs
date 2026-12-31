@@ -146,8 +146,7 @@ impl StepOutputs {
         bodies_by_instance: &BTreeMap<(i64, i64), BodyId>,
         scope_id: &ProductDefinitionId,
         ir: &mut CadIr,
-        losses: &mut Vec<LossNote>,
-    ) {
+    ) -> Option<LossNote> {
         let root_bodies: BTreeSet<BodyId> = ir
             .model
             .product_definitions
@@ -210,12 +209,6 @@ impl StepOutputs {
                     .is_none_or(|entry| entry.name.is_none())
             })
             .count();
-        if ambiguous > 0 {
-            losses.push(Shapr3dLossCode::DesignNameAmbiguous.note(format!(
-                "{ambiguous} body(ies) that two history steps create have no name from the \
-                 history"
-            )));
-        }
 
         {
             let scope = ir.scope_entry(scope_id);
@@ -238,6 +231,12 @@ impl StepOutputs {
             .map(|scope| ir.unproduced_bodies(scope))
             .unwrap_or_default();
         ir.scope_entry(scope_id).unproduced = unproduced;
+        (ambiguous > 0).then(|| {
+            Shapr3dLossCode::DesignNameAmbiguous.note(format!(
+                "{ambiguous} body(ies) that two history steps create have no name from the \
+                 history"
+            ))
+        })
     }
 }
 
@@ -414,15 +413,7 @@ mod tests {
             (30, vec![b300.clone(), b100_7.clone()]),
         ]);
         let imports = BTreeSet::from([10]);
-        outputs.attach_outputs(
-            &steps,
-            &step_out_map,
-            &imports,
-            &map,
-            &scope_id,
-            &mut ir,
-            &mut Vec::new(),
-        );
+        outputs.attach_outputs(&steps, &step_out_map, &imports, &map, &scope_id, &mut ir);
 
         assert!(matches!(
             ir.design.names.entries().get(&EntityRef::Body(b200.clone())),
@@ -541,7 +532,6 @@ mod tests {
             &BTreeMap::new(),
             &scope_id,
             &mut ir,
-            &mut Vec::new(),
         );
 
         assert_eq!(
@@ -558,16 +548,14 @@ mod tests {
         ir.model.product_definitions[0].bodies = vec![body.clone()];
         let steps = [mk_step(20, "Extrude"), mk_step(21, "Extrude")];
         let step_out_map = BTreeMap::from([(20, vec![body.clone()]), (21, vec![body.clone()])]);
-        let mut losses = Vec::new();
 
-        StepOutputs::default().attach_outputs(
+        let loss = StepOutputs::default().attach_outputs(
             &steps,
             &step_out_map,
             &BTreeSet::new(),
             &BTreeMap::new(),
             &scope_id,
             &mut ir,
-            &mut losses,
         );
 
         assert!(!ir
@@ -575,8 +563,6 @@ mod tests {
             .names
             .entries()
             .contains_key(&EntityRef::Body(body)));
-        assert!(losses
-            .iter()
-            .any(|loss| Shapr3dLossCode::DesignNameAmbiguous.matches(loss)));
+        assert!(loss.is_some_and(|loss| Shapr3dLossCode::DesignNameAmbiguous.matches(&loss)));
     }
 }

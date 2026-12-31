@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
-use std::rc::Rc;
 
+use cadmpeg_check::validate::StateFeatures;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -21,7 +21,7 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_test_support::ids::mint;
 
-use super::{settle, Depended, Names};
+use super::{settle, Names};
 use crate::loss::SldprtLossCode;
 use crate::test_support::history::sldprt_with_keyword_classes;
 use crate::SldprtCodec;
@@ -295,10 +295,8 @@ fn an_inherited_name_is_withheld_and_stated_again_as_the_states_admit_it() {
     let producer = mint::<FeatureId>("sldprt:model:feature#producer");
     let entity = EntityRef::Face(mint::<FaceId>("sldprt:brep:face#f"));
     let named = entry(Some(made(&producer, None)));
-    let holds = |held: bool| -> Depended<'_> {
-        Some(Rc::new(HashSet::from_iter(
-            held.then_some(producer.as_str()),
-        )))
+    let holds = |held: bool| -> StateFeatures<'_> {
+        held.then_some(producer.as_str()).into_iter().collect()
     };
     let mut names = Names::default();
     let mut withheld = BTreeSet::new();
