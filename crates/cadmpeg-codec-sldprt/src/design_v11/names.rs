@@ -828,6 +828,29 @@ mod tests {
     }
 
     #[test]
+    fn a_face_of_a_copy_keeps_its_wrapped_list_as_its_name() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let face = &ir.geometry.faces[0].id;
+        let wrapped = [NativeIdentity {
+            target: face.clone(),
+            values: vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
+        }];
+        let persistent = Persistent {
+            faces: &[],
+            wrapped: &wrapped,
+            bodies: &[],
+        };
+        let names = Names::new(persistent, &[], &HashMap::new());
+        let table = names.entries(&ir.geometry, &[ir.geometry.bodies[0].id.clone()], |_| true);
+        assert_eq!(
+            table
+                .get(&EntityRef::Face(face.clone()))
+                .and_then(|entry| entry.native.clone()),
+            Some(native(&wrapped[0].values))
+        );
+    }
+
+    #[test]
     fn a_face_of_merged_faces_merges_the_names_of_its_lists() {
         const A: [u32; 5] = [74, 45, 0, 0, 5];
         const B: [u32; 5] = [74, 45, 0, 0, 6];
