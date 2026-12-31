@@ -34,6 +34,7 @@ pub mod history;
 pub mod joint_sides;
 pub mod joint_trees;
 pub mod listed;
+pub(crate) mod oldwire;
 pub mod outputs;
 pub mod placed;
 pub mod presence;
@@ -43,7 +44,6 @@ pub mod state_view;
 pub mod states;
 pub mod symmetric;
 pub mod timeline;
-pub(crate) mod oldwire;
 pub(crate) mod visits;
 
 use crate::design::dimension::ParameterRef;

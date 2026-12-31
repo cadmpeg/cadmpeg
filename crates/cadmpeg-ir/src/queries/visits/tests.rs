@@ -8,16 +8,18 @@ use crate::declared_measures::DeclaredTarget;
 use crate::design::construction::{kinds, Construction, ConstructionInput};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
+use crate::design::ids::ProcessParameterId;
 use crate::design::ops::body::{TransformStep, Transformation};
 use crate::design::refs::{EntityRef, Evaluated};
 use crate::design::selection::{Members, Picks, Selection, UnresolvedPick, UnresolvedPickReason};
-use crate::ids::{BodyId, ProcessParameterId};
+use crate::ids::BodyId;
 use crate::process::Choice;
 use crate::references::InstanceTarget;
 use crate::scalar::FinitePoint3;
 use crate::test_support::changes::{
-    after, configuration, id, measure, neutral, parameter_id, reference,
+    after, configuration, feature, id, measure, neutral, parameter_id,
 };
+use crate::test_support::design_root::generated;
 
 fn body_id(key: u32) -> BodyId {
     id("body", key)
@@ -33,7 +35,7 @@ fn set(ids: &[&str]) -> BTreeSet<String> {
 
 #[test]
 fn reads_hold_positions_anchors_and_model_measures() {
-    let pick = Picked::new(PickTarget::Body(body_id(1)));
+    let pick = Picked::new(PickTarget::Feature(feature(1)));
     let selections = vec![
         pinned(after(2), pick.clone()),
         Selection::one(Anchor::Input, pick.clone()),
@@ -48,7 +50,7 @@ fn reads_hold_positions_anchors_and_model_measures() {
             StateRead::Current
         ]
     );
-    assert!(found.mentions.contains(body_id(1).as_str()));
+    assert!(found.mentions.contains(feature(1).as_str()));
     assert!(found.state_mentions.contains(after(2).id()));
     assert!(!found.mentions.contains(after(2).id()));
 
@@ -92,7 +94,7 @@ fn a_deleted_record_clears_resolutions_and_candidates() {
             candidates: Some(vec![EntityRef::Body(body_id(1))]),
             ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
         })),
-        ..Picked::new(PickTarget::Body(body_id(2)))
+        ..Picked::new(PickTarget::Feature(feature(2)))
     };
     let mut selection = Selection {
         at: Anchor::Current,
@@ -118,11 +120,13 @@ fn a_deleted_record_clears_resolutions_and_candidates() {
 
 #[test]
 fn a_bound_parameter_clears_the_composed_transform() {
-    let mut transformation = Transformation::new(vec![TransformStep::Translate {
-        direction: Construction::new(Vec::new(), None),
-        distance: Some(Dimension::Parameter(reference(1))),
-    }]);
-    transformation.resolved = Some(crate::transform::Transform::identity());
+    let mut transformation = Transformation {
+        steps: vec![TransformStep::Translate {
+            direction: Construction::new(Vec::new(), None),
+            distance: Some(Dimension::Parameter(parameter_id(1))),
+        }],
+        resolved: Some(crate::transform::Transform::identity()),
+    };
     let mut unbound = transformation.clone();
     assert!(clear_transformations(&mut transformation, &set(&[parameter_id(1).as_str()])).unwrap());
     assert_eq!(transformation.resolved, None);
@@ -214,8 +218,13 @@ fn a_lost_entity_is_not_a_use_inside_a_state_a_target_or_a_witness() {
     assert!(!names_deleted(&target, &none, &lost));
     assert!(names_deleted(&target, &lost, &none));
 
-    let entity = Picked::new(PickTarget::Entity(EntityRef::Body(body_id(1))));
-    assert!(!names_deleted(&entity, &lost, &lost));
-    let body = Picked::new(PickTarget::Body(body_id(1)));
-    assert!(names_deleted(&body, &none, &lost));
+    let entity = Picked::new(PickTarget::Entity(generated(1)));
+    let producer = set(&ids_of(&mut generated(1))
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>());
+    assert!(!producer.is_empty());
+    assert!(!names_deleted(&entity, &producer, &none));
+    let sketch = Picked::new(PickTarget::Feature(feature(1)));
+    assert!(names_deleted(&sketch, &none, &set(&[feature(1).as_str()])));
 }

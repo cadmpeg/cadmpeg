@@ -510,4 +510,3 @@ pub(crate) fn clear_choice_values(value: &mut serde_json::Value, dirty: &BTreeSe
     }
     changed
 }
-

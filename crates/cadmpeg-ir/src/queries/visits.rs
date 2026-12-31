@@ -96,14 +96,32 @@ fn js<T: Any>(record: &T) -> Option<serde_json::Value> {
     let any: &dyn Any = record;
     macro_rules! each { ($($t:ty),*) => { $(if let Some(v) = any.downcast_ref::<$t>() { return crate::hash::finite_json::to_json_value(v).ok(); })* } }
     use crate::design::*;
-    each!(feature::Feature, parameter::DesignParameter, parameter::ParameterDefinition, program::ProgramBody,
-        configuration::FeatureStateOverride, configuration::ParameterOverride, feature::FeatureDefinition,
-        ops::sketch::Sketch, ops::sketch::SpatialSketch, spreadsheet::Spreadsheet,
-        ops::sketch::SketchEntity<ops::sketch::Planar>, ops::sketch::SketchEntity<ops::sketch::Spatial>,
-        ops::sketch::SketchConstraint<ops::sketch::Planar>, ops::sketch::SketchConstraint<ops::sketch::Spatial>,
-        crate::process::setup::Setup, crate::process::operation::Operation, crate::process::feature::MachiningFeature,
-        crate::process::groups::ProcessGroup, crate::process::tool::Tool, crate::process::tool::Preset,
-        crate::process::tool::Machine, crate::process::setup::Program, crate::process::groups::ProcessParameter, Measure);
+    each!(
+        feature::Feature,
+        parameter::DesignParameter,
+        parameter::ParameterDefinition,
+        program::ProgramBody,
+        configuration::FeatureStateOverride,
+        configuration::ParameterOverride,
+        feature::FeatureDefinition,
+        ops::sketch::Sketch,
+        ops::sketch::SpatialSketch,
+        spreadsheet::Spreadsheet,
+        ops::sketch::SketchEntity<ops::sketch::Planar>,
+        ops::sketch::SketchEntity<ops::sketch::Spatial>,
+        ops::sketch::SketchConstraint<ops::sketch::Planar>,
+        ops::sketch::SketchConstraint<ops::sketch::Spatial>,
+        crate::process::setup::Setup,
+        crate::process::operation::Operation,
+        crate::process::feature::MachiningFeature,
+        crate::process::groups::ProcessGroup,
+        crate::process::tool::Tool,
+        crate::process::tool::Preset,
+        crate::process::tool::Machine,
+        crate::process::setup::Program,
+        crate::process::groups::ProcessParameter,
+        Measure
+    );
     None
 }
 
@@ -113,14 +131,27 @@ fn compare_reads<T: Any>(record: &T, new: &Reads) {
         return;
     };
     let old = crate::queries::oldwire::reads(&json, &|_| true);
-    let ids = |set: &BTreeSet<String>| set.iter().filter(|s| s.contains('#')).cloned().collect::<BTreeSet<_>>();
+    let ids = |set: &BTreeSet<String>| {
+        set.iter()
+            .filter(|s| s.contains('#'))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
     let all: BTreeSet<String> = new.all_mentions().cloned().collect();
     let old_all: BTreeSet<String> = old.mentions.union(&old.state_mentions).cloned().collect();
     assert_eq!(ids(&all), ids(&old_all), "DIFF mentions {json}");
     assert!(all.is_subset(&old_all), "DIFF extra {all:?} {json}");
-    assert_eq!(ids(&new.state_mentions), ids(&old.state_mentions), "DIFF state mentions {json}");
+    assert_eq!(
+        ids(&new.state_mentions),
+        ids(&old.state_mentions),
+        "DIFF state mentions {json}"
+    );
     let mut a: Vec<String> = new.states.iter().map(|s| format!("{s:?}")).collect();
-    let mut b: Vec<String> = old.states.iter().map(|s| format!("{s:?}").replace("oldwire::", "")).collect();
+    let mut b: Vec<String> = old
+        .states
+        .iter()
+        .map(|s| format!("{s:?}").replace("oldwire::", ""))
+        .collect();
     a.sort();
     b.sort();
     assert_eq!(a, b, "DIFF states {json}");
@@ -408,7 +439,13 @@ pub(crate) fn exchange_constructions<T: Nodes + Serialize + DeserializeOwned>(
             incoming,
             changed: false,
         },
-        |json| crate::queries::oldwire::exchange_constructions(json, outgoing.as_str(), incoming.as_str()),
+        |json| {
+            crate::queries::oldwire::exchange_constructions(
+                json,
+                outgoing.as_str(),
+                incoming.as_str(),
+            )
+        },
     )
 }
 
@@ -448,7 +485,10 @@ pub(crate) fn clear_measures<T: Nodes + Serialize + DeserializeOwned>(
         let measure: Measure = cadmpeg_core::serde_erase::from_json_value(measure).unwrap();
         stale(&record_reads(&measure))
     });
-    let mut visit = Uncache { stale, changed: false };
+    let mut visit = Uncache {
+        stale,
+        changed: false,
+    };
     record.nodes(&mut visit);
     assert_eq!(visit.changed, old_changed, "DIFF measures changed");
     let now = crate::hash::finite_json::to_json_value(&*record).map_err(malformed)?;
@@ -594,12 +634,30 @@ fn any_json<T: Any>(record: &T) -> Option<serde_json::Value> {
     let any: &dyn Any = record;
     macro_rules! each { ($($t:ty),*) => { $(if let Some(v) = any.downcast_ref::<$t>() { return crate::hash::finite_json::to_json_value(v).ok(); })* } }
     use crate::references::InstanceTarget as I;
-    each!(crate::appearance::AppearanceBinding, crate::attributes::SourceAttribute, crate::pmi::PmiAnnotation,
-        crate::physics::MassProperties, crate::physics::RigidBody, crate::physics::Collider, crate::physics::Articulation,
-        crate::physics::solver::SolverSettings, crate::drawings::Drawing, crate::declared_measures::DeclaredMeasure,
-        I<crate::presentation::PresentationItem>, crate::topology::Body, crate::topology::Face, crate::topology::Edge,
-        crate::products::ProductDefinition, crate::products::Occurrence, crate::appearance::Appearance,
-        crate::assets::Asset, crate::geometry::Surface, crate::geometry::Curve, crate::physics::PhysicalMaterial, crate::physics::PhysicsScene);
+    each!(
+        crate::appearance::AppearanceBinding,
+        crate::attributes::SourceAttribute,
+        crate::pmi::PmiAnnotation,
+        crate::physics::MassProperties,
+        crate::physics::RigidBody,
+        crate::physics::Collider,
+        crate::physics::Articulation,
+        crate::physics::solver::SolverSettings,
+        crate::drawings::Drawing,
+        crate::declared_measures::DeclaredMeasure,
+        I<crate::presentation::PresentationItem>,
+        crate::topology::Body,
+        crate::topology::Face,
+        crate::topology::Edge,
+        crate::products::ProductDefinition,
+        crate::products::Occurrence,
+        crate::appearance::Appearance,
+        crate::assets::Asset,
+        crate::geometry::Surface,
+        crate::geometry::Curve,
+        crate::physics::PhysicalMaterial,
+        crate::physics::PhysicsScene
+    );
     None
 }
 
@@ -616,8 +674,22 @@ pub(crate) fn targets<T: Nodes + Clone>(record: &T) -> Vec<Target> {
                 ids.sort();
                 format!("{ids:?} {state:?}")
             };
-            let mut a: Vec<_> = found.0.iter().map(|t| text(&t.ids, t.state.as_ref().map(|s| crate::hash::finite_json::to_json_value(s).unwrap()))).collect();
-            let mut b: Vec<_> = crate::queries::oldwire::targets(&json).iter().map(|t| text(&t.ids, t.state.clone())).collect();
+            let mut a: Vec<_> = found
+                .0
+                .iter()
+                .map(|t| {
+                    text(
+                        &t.ids,
+                        t.state
+                            .as_ref()
+                            .map(|s| crate::hash::finite_json::to_json_value(s).unwrap()),
+                    )
+                })
+                .collect();
+            let mut b: Vec<_> = crate::queries::oldwire::targets(&json)
+                .iter()
+                .map(|t| text(&t.ids, t.state.clone()))
+                .collect();
             a.sort();
             b.sort();
             assert_eq!(a, b, "DIFF targets {json}");
@@ -702,7 +774,11 @@ pub(crate) fn names_deleted<T: Nodes + Clone>(
     record.clone().nodes(&mut visit);
     if let Ok(json) = serde_json::to_value(erase(record)) {
         if !json.is_null() {
-            assert_eq!(visit.found, crate::queries::oldwire::names_deleted(&json, gone, lost), "DIFF names {json} gone {gone:?} lost {lost:?}");
+            assert_eq!(
+                visit.found,
+                crate::queries::oldwire::names_deleted(&json, gone, lost),
+                "DIFF names {json} gone {gone:?} lost {lost:?}"
+            );
         }
     }
     visit.found
