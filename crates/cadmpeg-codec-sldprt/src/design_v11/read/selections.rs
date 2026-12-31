@@ -1547,7 +1547,7 @@ mod tests {
             crate::test_support::history::classed_feature("before", 2, None),
             crate::test_support::history::classed_feature("record", 5, None),
         ])];
-        let patterns = Default::default();
+        let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let objects = crate::design_v11::read::objects::Objects::read(
             &ctx,
@@ -1562,7 +1562,7 @@ mod tests {
             &mut StreamVotes::default(),
         )
         .expect("the objects");
-        let datums = Default::default();
+        let datums = crate::resolved_features::datums::Datums::default();
         let hops = Hops {
             active: Some(1),
             ..Hops::default()
@@ -1574,7 +1574,7 @@ mod tests {
             &datums,
             hops,
             objects,
-            Default::default(),
+            cadmpeg_ir::units::Tolerances::default(),
         );
         read(&reading, &histories[0].features[1])
     }

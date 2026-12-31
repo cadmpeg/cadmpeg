@@ -2485,7 +2485,7 @@ mod tests;
 
 #[cfg(test)]
 mod stored_tests {
-    use super::{Decoded, NamedScalar, StatedParameter, Statement};
+    use super::{ConfigurationMaps, Decoded, NamedScalar, StatedParameter, Statement};
     use crate::records::FeatureInputScalarRole;
     use crate::resolved_features::stream_votes::StreamVotes;
 
@@ -2495,7 +2495,7 @@ mod stored_tests {
             configuration: Some(slot.to_owned()),
             ..crate::test_support::history::bare_lane(id)
         });
-        let mut decoded = Decoded::new(&[], &lanes, &Default::default());
+        let mut decoded = Decoded::new(&[], &lanes, &ConfigurationMaps::default());
         decoded.votes = StreamVotes::new(Some(1));
         let scalars = [2.0, 3.0]
             .into_iter()

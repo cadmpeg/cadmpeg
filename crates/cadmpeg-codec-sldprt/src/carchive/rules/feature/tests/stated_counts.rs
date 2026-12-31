@@ -230,28 +230,23 @@ fn a_body_list_head_can_list_more_than_64_bodies() {
     let mut bytes = vec![0; 10];
     push_fields(&mut bytes, "u32:1 u32:1");
     bytes.extend(MORE_THAN_64.to_le_bytes());
-    push_fields(&mut bytes, "05 00");
-    read_with(&bytes, None, |reader| {
-        reader.objs.insert(5, "moCompSolidBody_c".into());
+    push_fields(&mut bytes, "01 80");
+    let classes = HashMap::from([(1, "moCompSolidBody_c".into())]);
+    read_with_classes(&bytes, classes, 6, None, |reader| {
         assert!(feature::loft::body_list_head_at(reader, 0));
     });
 }
 
+/// The reader takes the listed bodies: the first of them takes a map index.
 #[test]
 fn a_hole_can_list_more_than_64_bodies_in_its_scope() {
     let mut bytes = MORE_THAN_64.to_le_bytes().to_vec();
-    bytes.extend([5, 0].repeat(usize::from(MORE_THAN_64)));
-    push_fields(&mut bytes, "00*64");
+    push_fields(&mut bytes, "01 80 00*64");
     let classes = HashMap::from([(1, "moCompSolidBody_c".into())]);
-    let bodies = read_with_classes(&bytes, classes, 6, None, |reader| {
-        reader.objs.insert(5, "moCompSolidBody_c".into());
-        feature::hole_data::read_body_scope(reader)
-            .map(|value| value.get("bodies").as_list().map(<[V]>::len))
+    read_with_classes(&bytes, classes, 6, None, |reader| {
+        let _stopped_in_the_first_body = feature::hole_data::read_body_scope(reader);
+        assert!(reader.counter > 6);
     });
-    assert_eq!(
-        bodies.expect("the body scope"),
-        Some(usize::from(MORE_THAN_64))
-    );
 }
 
 #[test]

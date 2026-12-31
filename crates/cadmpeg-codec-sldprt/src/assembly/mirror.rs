@@ -48,6 +48,9 @@ const _: () = assert!(
         && stored_plane::TRANSLATION == stored_plane::ROTATION + 9 * size_of::<f64>()
 );
 
+/// The bytes that a plane frame with its rotation holds more than one without.
+const PLANE_TURN: usize = 9 * size_of::<f64>();
+
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
 
@@ -242,13 +245,11 @@ fn record(bytes: &[u8], feature: u32) -> Option<Record> {
         let (_, id, header) = named_object(bytes, object)?;
         (id == feature).then_some(header)
     }))?;
-    // A plane frame with its rotation holds nine f64 more than one without.
     let straight = header.checked_add(spacing.to_data)?;
-    let turn = 9 * size_of::<f64>();
     let places = [
         Some(straight),
-        straight.checked_add(turn),
-        straight.checked_sub(turn),
+        straight.checked_add(PLANE_TURN),
+        straight.checked_sub(PLANE_TURN),
     ];
     sole(places.into_iter().flatten().filter_map(|data| {
         let body = data.checked_add(2).filter(|_| class_tag_at(bytes, data))?;
