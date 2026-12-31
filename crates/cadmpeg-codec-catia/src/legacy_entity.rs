@@ -270,6 +270,12 @@ impl<'a> StoredRun<'a> {
             .as_ref()
     }
 
+    fn proxy_opens_at(&self, at: usize) -> bool {
+        self.bytes
+            .get(at..)
+            .is_some_and(|rest| rest.starts_with(PROXY_RECORD_OPENER))
+    }
+
     /// The general reading of the records that start at `start` or after it.
     fn records_from(&self, start: usize) -> DesignRecords<'a> {
         let mut design = design_records::read(self.bytes, &self.run);

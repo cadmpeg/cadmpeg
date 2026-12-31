@@ -104,14 +104,13 @@ impl<'a> DesignSource<'a> {
             let (restated, unread) = match proxies.filter(|proxies| !proxies.records.is_empty()) {
                 Some(proxies) => {
                     let after = stopped.map(|at| (at, run.records_from(at)));
-                    // Bytes that start no design record are an unread proxy.
-                    let unread_proxy = after.as_ref().is_some_and(|(at, design)| {
-                        design
-                            .records
-                            .first()
-                            .is_none_or(|record| record.offset != *at)
-                    });
-                    let after = after.and_then(|(_, design)| restate_with_unread(&design));
+                    let after = after.map(|(at, design)| (at, restate_with_unread(&design)));
+                    // A proxy without a reading is unread, and so are bytes
+                    // that hold no design record.
+                    let unread_proxy = after
+                        .as_ref()
+                        .is_some_and(|(at, after)| after.is_none() || run.proxy_opens_at(*at));
+                    let after = after.and_then(|(_, after)| after);
                     let proxies = restate_proxies(&proxies.records).map(|stream| (stream, 0));
                     (
                         proxies.into_iter().chain(after).collect::<Vec<_>>(),

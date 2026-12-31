@@ -394,7 +394,9 @@ fn an_unread_connector_proxy_keeps_the_proxies_before_it() {
 
     with_service_context(|ctx| {
         let source = super::DesignSource::new(ctx, &run.bytes, &runs, None).expect("design source");
-        assert_eq!(source.unread_count(), 1);
+        // The unread proxy, beside the record of it that the general reading
+        // leaves without an object record.
+        assert_eq!(source.unread_count(), 2);
         let layer = ObjectLayer::for_design(ctx, &source).expect("object layer");
         let named = NamedRecords::of(
             source.bytes(),
@@ -402,15 +404,18 @@ fn an_unread_connector_proxy_keeps_the_proxies_before_it() {
             &layer.object_graphs,
             &layer.entity_records,
         );
-        let [graph] = named.graphs() else {
-            panic!("one restated graph");
+        let [proxies, after] = named.graphs() else {
+            panic!("a graph of the proxies and one of the records after them");
         };
-        let ids = named
-            .records(graph)
-            .iter()
-            .map(|record| record.entity.entity_id)
-            .collect::<Vec<_>>();
-        assert_eq!(ids, [7, 8]);
+        let ids = |graph| {
+            named
+                .records(graph)
+                .iter()
+                .map(|record| record.entity.entity_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(proxies), [7, 8]);
+        assert_eq!(ids(after), [9]);
     });
 }
 
@@ -458,7 +463,9 @@ fn design_records_after_a_readable_connector_proxy_keep_the_general_reading() {
     run.raw(b"\x08\x0fCATAsmCstProxy\x0cAsmCstProxy");
     run.raw(&[0x81, 0x81, 0xea, 7, 0, 0, 0, 0xfe]);
     run.raw(&point);
-    run.typed_identity(2, &[0x81]).head("Pad", 10);
+    // The head before an identity belongs to the record of that identity.
+    run.head("Pad", 10);
+    run.typed_identity(2, &[0x81]).integer("Memo", 1);
     run.open_objects();
     run.raw(&[0x00, 0xfe, 0xfe]).name("Pad").raw(&[0xfe, 0xfe]);
     let streams = RunStreams::of(&run.bytes);
@@ -480,6 +487,7 @@ fn design_records_after_a_readable_connector_proxy_keep_the_general_reading() {
             .map(|record| record.entity.entity_id)
             .collect::<Vec<_>>();
         assert_eq!(ids, [7, 2]);
+        assert_eq!(source.unread_count(), 0);
     });
 }
 
