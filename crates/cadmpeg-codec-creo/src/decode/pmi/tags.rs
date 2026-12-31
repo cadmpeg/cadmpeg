@@ -121,11 +121,7 @@ pub(in crate::decode) fn transfer(
                 for tag in &tags {
                     let tag_name =
                         format!("{} ({name} byte {})", tag.identification, tag.source_offset);
-                    if tag.definition_slot.is_some() {
-                        definition_slot_joins.push(tag_name.clone());
-                    }
                     let selected = datum_target(tag, &index, dimension_targets, losses);
-                    target_uses.record(&selected, &tag_name);
                     let target = selected.faces();
                     let join = datum_join(
                         label_roster_complete,
@@ -133,9 +129,6 @@ pub(in crate::decode) fn transfer(
                         &datum_indices,
                         &tag.identification,
                     );
-                    if join == DatumJoin::Separate {
-                        unresolved_label_joins.push(tag_name);
-                    }
                     let id = if let DatumJoin::Existing(index) = join {
                         let item = ir.model.pmi.get_mut(index).ok_or_else(|| {
                             CodecError::malformed("invalid Creo datum join index")
@@ -172,6 +165,14 @@ pub(in crate::decode) fn transfer(
                         });
                         id
                     };
+                    let use_ = (tag_name, id.clone());
+                    if tag.definition_slot.is_some() {
+                        definition_slot_joins.push(use_.clone());
+                    }
+                    if join == DatumJoin::Separate {
+                        unresolved_label_joins.push(use_.clone());
+                    }
+                    target_uses.of(&selected).push(use_);
                     super::super::native::annotate(
                         annotations,
                         &id,
@@ -222,13 +223,15 @@ pub(in crate::decode) fn transfer(
             "{decoded_tags} datum-tag row(s) use a class-qualified prototype boundary."
         )));
     }
-    losses.extend(CreoLossCode::PmiDatumDefinitionSlotAssumed.notes_naming(
-        "The definition slots of these datum tags use a candidate class-bounded row sequence",
+    losses.extend(tag_notes(
+        CreoLossCode::PmiDatumDefinitionSlotAssumed,
+        "The definition slots of the datum tag use a candidate class-bounded row sequence",
         &definition_slot_joins,
     ));
     losses.extend(target_uses.notes());
-    losses.extend(CreoLossCode::PmiDatumTargetUnresolved.notes_naming(
-        "The labels of these datum tags are ambiguous",
+    losses.extend(tag_notes(
+        CreoLossCode::PmiDatumTargetUnresolved,
+        "The label of the datum tag is ambiguous",
         &unresolved_label_joins,
     ));
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
@@ -243,11 +246,11 @@ enum DatumTarget {
 }
 
 impl DatumTarget {
-    fn faces(self) -> Vec<PmiTarget> {
+    fn faces(&self) -> Vec<PmiTarget> {
         match self {
             Self::Unresolved => Vec::new(),
-            Self::Surface(face) => vec![face],
-            Self::Dimension(faces) => faces,
+            Self::Surface(face) => vec![face.clone()],
+            Self::Dimension(faces) => faces.clone(),
         }
     }
 }
@@ -279,34 +282,45 @@ fn datum_target(
     }
 }
 
+/// A datum tag in the words of the source, and its record.
+type NamedTag = (String, PmiId);
+
+fn tag_notes<'a>(
+    code: CreoLossCode,
+    text: &'a str,
+    tags: &'a [NamedTag],
+) -> impl Iterator<Item = LossNote> + 'a {
+    tags.iter()
+        .map(move |(tag, id)| code.note(format!("{text}: {tag}")).with_entity(id.as_str()))
+}
+
 /// The datum tags by the way in which their target was found.
 #[derive(Debug, Default)]
 struct TargetUses {
-    surface: Vec<String>,
-    dimension: Vec<String>,
-    unresolved: Vec<String>,
+    surface: Vec<NamedTag>,
+    dimension: Vec<NamedTag>,
+    unresolved: Vec<NamedTag>,
 }
 
 impl TargetUses {
-    fn record(&mut self, target: &DatumTarget, tag: &str) {
+    fn of(&mut self, target: &DatumTarget) -> &mut Vec<NamedTag> {
         match target {
             DatumTarget::Unresolved => &mut self.unresolved,
             DatumTarget::Surface(_) => &mut self.surface,
             DatumTarget::Dimension(_) => &mut self.dimension,
         }
-        .push(tag.to_owned());
     }
 
     fn notes(&self) -> Vec<LossNote> {
         [
             (
                 CreoLossCode::PmiDatumTargetInferred,
-                "The leaders of these datum tags are attached to a dimension and use its targets",
+                "The leader of the datum tag is attached to a dimension and uses its targets",
                 &self.dimension,
             ),
             (
                 CreoLossCode::PmiDatumTargetInferred,
-                "The leaders of these datum tags use uniquely bounded surfaces as datum-feature \
+                "The leader of the datum tag uses uniquely bounded surfaces as datum-feature \
                  targets",
                 &self.surface,
             ),
@@ -317,7 +331,7 @@ impl TargetUses {
             ),
         ]
         .into_iter()
-        .flat_map(|(code, text, names)| code.notes_naming(text, names))
+        .flat_map(|(code, text, tags)| tag_notes(code, text, tags))
         .collect()
     }
 }

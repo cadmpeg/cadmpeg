@@ -301,6 +301,7 @@ pub(crate) enum F3dLossCode {
     DrawingDocumentOmitted => ("drawing.document-omitted", Warning, MetadataNotTransferred),
     HistoryBindingBudgetExceeded => ("history.binding-budget-exceeded", Error, FeatureHistoryRetained),
     HistoryBindingWorkExceeded => ("history.binding-work-exceeded", Error, FeatureHistoryRetained),
+    HistoryTopologyUnread => ("history.topology-unread", Error, FeatureHistoryRetained),
     RecipeSideSearchBudgetExceeded => ("feature.recipe-search-budget-exceeded", Error, FeatureHistoryRetained),
     FaceRecipeMatchWorkExceeded => ("feature.face-recipe-work-exceeded", Error, FeatureHistoryRetained),
     FeatureFaceRecipePriorFeatureAssumed => ("feature.face-recipe-prior-feature-assumed", Warning, FeatureHistoryRetained),
@@ -1036,6 +1037,7 @@ pub(crate) enum F3dLossCode {
     BodyMapSelectorsOrdinalAssumed => ("geometry.body-map-selectors-ordinal-assumed", Warning, DecodeDiagnostic),
     BodyLinkLengthAssumed => ("geometry.body-link-length-assumed", Warning, DecodeDiagnostic),
     PersistentSubentityTagUnreadable => ("geometry.persistent-subentity-tag-unreadable", Warning, DecodeDiagnostic),
+    PersistentSubentityTagUnnamed => ("geometry.persistent-subentity-tag-unnamed", Info, DecodeDiagnostic),
     BodyMembersUnreadable => ("design.body-members-unreadable", Warning, DecodeDiagnostic),
     SolvedRecordUntyped => ("geometry.solved-record-untyped", Warning, RecordNotTyped),
     MaterialNotTransferred => ("material.not-transferred", Warning, MaterialNotTransferred),
@@ -1109,6 +1111,7 @@ pub(crate) enum F3dLossCode {
     ScopeTableUnread => ("design.scope-table-unread", Warning, AttributesNotTransferred),
     WriterIntegerAsReal => ("writer.integer-as-real", Info, ParametricRecordOmitted),
     WriterDesignRecordOmitted => ("writer.design-record-omitted", Warning, ParametricRecordOmitted),
+    WriterSourceRecordsUnread => ("writer.source-records-unread", Warning, PassthroughRecordOmitted),
 }
 }
 
@@ -1441,6 +1444,7 @@ mod tests {
                 "drawing.document-omitted",
                 "history.binding-budget-exceeded",
                 "history.binding-work-exceeded",
+                "history.topology-unread",
                 "feature.recipe-search-budget-exceeded",
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
@@ -2071,6 +2075,7 @@ mod tests {
                 "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.body-link-length-assumed",
                 "geometry.persistent-subentity-tag-unreadable",
+                "geometry.persistent-subentity-tag-unnamed",
                 "design.body-members-unreadable",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
@@ -2144,6 +2149,7 @@ mod tests {
                 "design.scope-table-unread",
                 "writer.integer-as-real",
                 "writer.design-record-omitted",
+                "writer.source-records-unread",
             ]
         );
     }

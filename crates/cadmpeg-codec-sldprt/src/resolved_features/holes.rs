@@ -1535,7 +1535,11 @@ fn scoped_reference_support_frame(
     });
     let component = plane_index.profile_component_frame(context_start, start, end);
     let explicit = || -> Option<(Point3, Vector3, Vector3)> {
-        let (origin, normal, u_axis) = if let Some(cached) = cached_lane {
+        let stored =
+            super::reference_geometry::profile_absolute_plane_frame(payload, [start, end], classes);
+        let (origin, normal, u_axis) = if let Some(frame) = stored {
+            frame
+        } else if let Some(cached) = cached_lane {
             cached.explicit_frame(start, end)?
         } else {
             let object = payload.get(start..end)?;

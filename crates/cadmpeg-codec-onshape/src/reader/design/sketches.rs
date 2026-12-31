@@ -8,10 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
-use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityRole, Planar, PlanarCurve, Sketch, SketchEntity,
-    SketchPlane, SketchSolve,
-};
+use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity, SketchPlane, SketchSolve};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::CadIr;
 
@@ -122,18 +119,12 @@ fn sketch_records(
             name.push('_');
         };
         let at = FinitePoint2::new(*anchor).ok_or("the sketch text anchor is invalid")?;
-        anchors.push(SketchEntity {
-            roles: vec![EntityRole {
-                of: entity.id.clone(),
-                role: DefiningRole::Anchor,
-            }],
-            construction: Some(true),
-            ..SketchEntity::new(
-                id,
-                source.id.clone(),
-                EntityDefinition::Free(PlanarCurve::Point(at)),
-            )
-        });
+        anchors.push(SketchEntity::text_anchor(
+            id,
+            entity.id.clone(),
+            source.id.clone(),
+            at,
+        ));
     }
     entities.extend(anchors);
     Ok((sketch, entities))

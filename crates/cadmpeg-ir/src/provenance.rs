@@ -527,12 +527,12 @@ impl JsonSchema for Provenance<SourceLocation> {
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum Exactness {
-    /// Read verbatim from the source stream with no transformation beyond
-    /// documented unit conversion.
+    /// Stated by the source. A change of only the unit, the number format, or
+    /// the stored convention for the same quantity keeps a value byte-exact.
     ByteExact,
-    /// Computed deterministically from byte-exact inputs.
+    /// Computed deterministically from other values.
     Derived,
-    /// Filled in from context or convention rather than an explicit source field.
+    /// Supplied from context or convention where the source states no value.
     Inferred,
     /// Origin or trustworthiness could not be established.
     Unknown,
