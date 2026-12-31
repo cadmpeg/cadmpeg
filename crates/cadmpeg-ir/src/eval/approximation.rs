@@ -1946,6 +1946,7 @@ fn missed_trims(
             && uv.v >= ranges[1][0] - slack[1]
             && uv.v <= ranges[1][1] + slack[1]
     };
+    let edge_samples = u32::try_from(EDGE_DOMAIN_SAMPLES).ok()?;
     let ir = index.ir();
     let vertex = |id: &str| {
         let vertex = index.vertices(id, StandardIndex)?;
@@ -2107,7 +2108,6 @@ fn missed_trims(
                                 arc[arc.len() - 1]
                             }
                         };
-                        let samples = u32::try_from(EDGE_DOMAIN_SAMPLES).unwrap_or(u32::MAX);
                         let (mut furthest, mut worst) = (0.0_f64, 0.0_f64);
                         for step in 1..EDGE_DOMAIN_SAMPLES {
                             let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
@@ -2121,7 +2121,7 @@ fn missed_trims(
                                     };
                                     match minimum::sampled(
                                         edge_range,
-                                        samples,
+                                        edge_samples,
                                         40,
                                         allowance * 0.25,
                                         distance,
