@@ -426,7 +426,11 @@ fn minted(sketch: &str, operation: &FeatureOperation) -> FeatureId {
     };
     let (namespace, alone) = cadmpeg_f3d_native::ids::derived(sketch, namespace);
     let tail = IdentityKeyTail::percent_encode(&alone);
-    FeatureId::compose(&namespace, timeline::length_keyed(alone.len(), &tail))
+    // Not `length_prefixed`: the written id states the length before encoding.
+    let key = cadmpeg_ir::ids::IdentityKey::from(alone.len())
+        .then(cadmpeg_ir::identity_key!(":"))
+        .with_tail(&tail);
+    FeatureId::compose(&namespace, key)
 }
 
 pub(super) type Placed<'a> = HashMap<&'a FeatureId, &'a (SketchId, SpatialSketchId)>;

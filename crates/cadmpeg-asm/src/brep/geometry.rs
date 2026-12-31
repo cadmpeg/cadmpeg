@@ -429,18 +429,17 @@ pub(super) fn tolerant_coedge_interval(record: &Record) -> Option<[f64; 2]> {
     }
 }
 
-/// What moves a parameter of an edge with `sense` from the stored chart of an
-/// ellipse record to the chart of its curve. A record whose second semiaxis is
-/// the larger one states its parameters from the other axis than the curve.
-pub(super) fn stored_ellipse_shift(record: &Record, sense: Sense) -> f64 {
-    let ratio = collect_carrier(record).doubles().first().copied();
-    if !ratio.is_some_and(|ratio| ratio.abs() - 1.0 > f64::EPSILON) {
-        return 0.0;
-    }
-    match sense {
-        Sense::Forward => -std::f64::consts::FRAC_PI_2,
-        Sense::Reversed => std::f64::consts::FRAC_PI_2,
-    }
+/// The conic of an ellipse record and what its stored parameters shift by to
+/// reach the chart of the conic.
+pub(super) fn ellipse_carrier(carrier: &Carrier) -> Option<(SolvedCurveGeometry, f64)> {
+    let vectors = carrier.vectors();
+    let [axis, major] = [*vectors.first()?, *vectors.get(1)?];
+    analytic::ellipse(
+        carrier.first_position()?,
+        axis,
+        major,
+        *carrier.doubles().first()?,
+    )
 }
 
 /// Decode an analytic curve carrier.
@@ -459,10 +458,7 @@ fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry
                 direction(*vectors.first()?)?,
             ),
         ))),
-        "ellipse" => {
-            let [axis, major] = [*vectors.first()?, *vectors.get(1)?];
-            analytic::ellipse(base, axis, major, *doubles.first()?).map(CurveGeometry::Solved)
-        }
+        "ellipse" => ellipse_carrier(carrier).map(|(conic, _)| CurveGeometry::Solved(conic)),
         "degenerate_curve" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(millimetres(base)).ok()?,
         ))),

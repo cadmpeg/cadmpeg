@@ -243,3 +243,37 @@ fn ends_within_the_document_tolerance_join() {
     );
     assert_eq!(side(&curves), Some(WallSide::Left));
 }
+
+#[test]
+fn a_chain_picked_out_of_order_runs_along_the_first_curve() {
+    // The chain down, right and up from (0, 10) states Side1 on the left.
+    let [down, right, up] = [
+        line([0.0, 10.0], [0.0, 0.0]),
+        line([0.0, 0.0], [20.0, 0.0]),
+        line([20.0, 0.0], [20.0, 10.0]),
+    ];
+    for curves in [
+        [down.clone(), up.clone(), right.clone()],
+        [right.clone(), up.clone(), down.clone()],
+        [up.clone(), down.clone(), right.clone()],
+    ] {
+        assert_eq!(side(&curves), Some(WallSide::Left), "{curves:?}");
+    }
+    // A first curve drawn the other way turns the chain.
+    let back = line([20.0, 0.0], [0.0, 0.0]);
+    assert_eq!(side(&[back, down, up]), Some(WallSide::Right));
+}
+
+#[test]
+fn three_ends_that_weld_only_through_the_middle_one_branch_the_chain() {
+    let curves = [
+        line([0.0, 0.0], [10.0, 0.0]),
+        line([10.0 + 1.6 * TOLERANCE, 0.0], [10.0, 10.0]),
+        line([10.0 + 0.8 * TOLERANCE, 0.0], [20.0, 0.0]),
+    ];
+    assert_eq!(
+        is_open(&curves.iter().collect::<Vec<_>>(), TOLERANCE),
+        Some(false)
+    );
+    assert_eq!(side(&curves), None);
+}

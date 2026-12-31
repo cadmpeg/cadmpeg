@@ -951,6 +951,34 @@ fn loop_region_must_resolve_to_the_entire_single_profile() {
     }
 }
 
+#[test]
+fn a_region_of_a_loop_closed_within_the_document_tolerance_is_the_whole_profile() {
+    let mut ir = single_profile();
+    ir.tolerances.linear = PositiveLength::new(1.0e-3).unwrap();
+    ir.design.sketch_entities.clear();
+    let sketch = design::sketch_id("Profile");
+    let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    let mut sides = design::polygon(&corners);
+    sides[3] = design::line([0.0, 10.0], [0.0, 2.0e-4]);
+    let mut boundary = Vec::new();
+    for (index, side) in sides.into_iter().enumerate() {
+        let name = format!("Profile-{index}");
+        ir.design
+            .sketch_entities
+            .push(design::entity(&sketch, &name, side));
+        boundary.push(BoundaryUse::whole(design::entity_id(&name)));
+    }
+    design::extrude(&mut ir, "Boss").profile = design::picked(PickTarget::SketchRegion {
+        sketch,
+        region: SketchRegion {
+            outer: boundary,
+            ..SketchRegion::new()
+        },
+    });
+    let plan = parametric_plan(&ir).expect("the region is the whole profile");
+    drop(plan);
+}
+
 fn append_annulus(ir: &mut cadmpeg_ir::CadIr, offset: f64) {
     ir.design.sketch_entities.push(design::entity(
         &design::sketch_id("Sketch001"),

@@ -119,8 +119,12 @@ fn caps_of<'a>(ir: &'a CadIr, generators: &'a HashMap<(u32, u32), SketchEntityId
         entities: &ir.design.sketch_entities,
         producers: HashMap::from([(feature_id("Boss"), 7)]),
         generators,
+        evaluated_ends: NO_ENDS.get_or_init(HashMap::new),
     }
 }
+
+static NO_ENDS: std::sync::OnceLock<HashMap<SketchEntityId, [FinitePoint2; 2]>> =
+    std::sync::OnceLock::new();
 
 fn boss(ir: &CadIr) -> &Feature {
     ir.design
@@ -290,7 +294,7 @@ fn curve_through_respects_arc_sweep_and_supports_ellipse_and_nurbs() {
     ]
     .into_iter()
     .map(|theta| (10.0 * theta.cos(), 10.0 * theta.sin(), 0.0));
-    assert_eq!(super::curve_through(upper, &curves), None);
+    assert_eq!(super::curve_through(upper, &curves, &HashMap::new()), None);
 
     let ellipse_id = mint::<SketchEntityId>("synthetic:test:entity#ellipse");
     let ellipse = PlanarCurve::Ellipse {
@@ -310,7 +314,7 @@ fn curve_through_respects_arc_sweep_and_supports_ellipse_and_nurbs() {
         .into_iter()
         .map(|t| (10.0 * t.cos(), 5.0 * t.sin(), 0.0));
     assert_eq!(
-        super::curve_through(on_ellipse, &ellipse_curves),
+        super::curve_through(on_ellipse, &ellipse_curves, &HashMap::new()),
         Some(&ellipse_id)
     );
 
@@ -329,7 +333,42 @@ fn curve_through_respects_arc_sweep_and_supports_ellipse_and_nurbs() {
         .into_iter()
         .map(|t| (10.0 * t, 10.0 * t, 0.0));
     assert_eq!(
-        super::curve_through(on_spline, &spline_curves),
+        super::curve_through(on_spline, &spline_curves, &HashMap::new()),
+        Some(&spline_id)
+    );
+}
+
+#[test]
+fn a_spline_without_end_knots_is_told_from_a_longer_line_by_its_ends() {
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FinitePoint2;
+    use cadmpeg_test_support::ids::mint;
+
+    let point = |u, v| FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let spline_id = mint::<SketchEntityId>("synthetic:test:entity#spline");
+    let spline = PlanarCurve::Nurbs(
+        PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 1.0, 2.0, 3.0],
+            vec![Point2::new(0.0, 0.0), Point2::new(10.0, 10.0)],
+            None,
+            false,
+        )
+        .unwrap(),
+    );
+    let line_id = mint::<SketchEntityId>("synthetic:test:entity#line");
+    let line = PlanarCurve::Line {
+        start: point(0.0, 0.0),
+        end: point(20.0, 20.0),
+    };
+    let curves = HashMap::from([(&spline_id, &spline), (&line_id, &line)]);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let ends = spline.evaluated_ends(&ctx).unwrap().unwrap();
+    let evaluated = HashMap::from([(spline_id.clone(), ends)]);
+    let through = [(0.0, 0.0, 0.0), (10.0, 10.0, 0.0), (5.0, 5.0, 0.0)];
+    assert_eq!(
+        super::curve_through(through.into_iter(), &curves, &evaluated),
         Some(&spline_id)
     );
 }

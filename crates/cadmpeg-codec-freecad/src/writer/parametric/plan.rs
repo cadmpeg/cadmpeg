@@ -382,8 +382,12 @@ fn lower_each<'a>(
                     let (source, _) = sketches
                         .get(profile)
                         .ok_or_else(|| refuse("missing profile sketch"))?;
-                    let arrangement =
-                        Arrangement::new(&ir.design.sketch_entities, profile).map_err(refuse)?;
+                    let arrangement = Arrangement::within(
+                        &ir.design.sketch_entities,
+                        profile,
+                        ir.tolerances.linear.get(),
+                    )
+                    .map_err(refuse)?;
                     let taken = arrangement
                         .taken_as_alternate(&extrude.profile, source, None)
                         .map_err(refuse)?;

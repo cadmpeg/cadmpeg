@@ -363,6 +363,13 @@ pub struct SketchEntity<S: SketchSpace> {
 arena_record!(SketchEntity<Planar>, DesignSketchEntity, id);
 
 impl SketchEntity<Planar> {
+    /// The id of the anchor of the sketch text `text`, where the source
+    /// names no point of its own.
+    #[must_use]
+    pub fn text_anchor_id(text: &SketchEntityId) -> Option<SketchEntityId> {
+        SketchEntityId::mint(format!("{text}:anchor")).ok()
+    }
+
     /// The point `id` at `at` that anchors the sketch text `text`:
     /// construction geometry.
     #[must_use]

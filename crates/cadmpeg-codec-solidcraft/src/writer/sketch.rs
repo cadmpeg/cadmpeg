@@ -24,7 +24,8 @@ use cadmpeg_ir::disjoint_set::{root, union_to_least};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
-use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, counterclockwise_sweep};
+use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength};
 use cadmpeg_ir::string_values::string_values;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -501,17 +502,27 @@ fn round_carriers(points: &[[f64; 2]], curves: &[Value]) -> Vec<Carrier> {
 }
 
 fn on_carrier(carrier: &Carrier, point: [f64; 2]) -> bool {
-    let du = point[0] - carrier.center[0];
-    let dv = point[1] - carrier.center[1];
-    let radial = du.hypot(dv);
-    if (radial - carrier.radius).abs() > CARRIER_SNAP_MM || radial == 0.0 {
+    let (Some(center), Some(radius)) = (
+        FinitePoint2::new(Point2::new(carrier.center[0], carrier.center[1])),
+        PositiveLength::new(carrier.radius),
+    ) else {
         return false;
-    }
-    let Some((start, sweep)) = carrier.span else {
-        return true;
     };
-    let margin = CARRIER_SNAP_MM / carrier.radius;
-    angle_in_sweep(dv.atan2(du), start, start + sweep, margin)
+    let curve = match carrier.span {
+        None => PlanarCurve::Circle { center, radius },
+        Some((start, sweep)) => {
+            let (Some(start), Some(end)) = (Angle::new(start), Angle::new(start + sweep)) else {
+                return false;
+            };
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            }
+        }
+    };
+    curve.passes_through(Point2::new(point[0], point[1]), CARRIER_SNAP_MM)
 }
 
 /// Millimetres. Two round carriers count as the same circle when their centers

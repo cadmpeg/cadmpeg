@@ -31,7 +31,6 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::ids::IdentityKeyTail;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -638,21 +637,13 @@ impl<'a> ItemTypes<'a> {
     }
 }
 
-/// The key `length:tail` of an identity derived from another.
-pub(super) fn length_keyed(length: usize, tail: &IdentityKeyTail) -> cadmpeg_ir::ids::IdentityKey {
-    cadmpeg_ir::ids::IdentityKey::from(length)
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(tail)
-}
-
 fn derived_timeline_identity(
     source: &str,
     namespace: cadmpeg_ir::ids::IdentityNamespace,
     record: Option<u64>,
 ) -> cadmpeg_ir::ids::Identity {
     let (namespace, encoded) = cadmpeg_f3d_native::ids::derived(source, namespace);
-    let encoded = IdentityKeyTail::percent_encode(&encoded);
-    let key = length_keyed(encoded.as_str().len(), &encoded);
+    let key = cadmpeg_f3d_native::ids::length_prefixed(&encoded);
     let key = match record {
         Some(record) => key.colon(record),
         None => key,

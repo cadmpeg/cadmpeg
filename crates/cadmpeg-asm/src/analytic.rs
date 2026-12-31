@@ -25,28 +25,27 @@ pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> Option<OrthonormalFr
 }
 
 /// The conic over its angular parameter. A negative ratio turns the minor
-/// axis, which an analytic carrier states as the opposite normal.
+/// axis, which an analytic carrier states as the opposite normal. The second
+/// value is the shift of [`EllipseCurve::from_semiaxes`].
 pub(crate) fn ellipse(
     center: [f64; 3],
     axis: [f64; 3],
     major: [f64; 3],
     ratio: f64,
-) -> Option<SolvedCurveGeometry> {
+) -> Option<(SolvedCurveGeometry, f64)> {
     let center = FinitePoint3::new(millimetres(center))?;
     let turn = if ratio < 0.0 { -1.0 } else { 1.0 };
     let frame = frame(axis.map(|component| component * turn), major)?;
     let radius = Vector3::from(major).norm() * LEN_TO_MM;
     let major_radius = PositiveLength::new(radius)?;
     if (ratio.abs() - 1.0).abs() <= f64::EPSILON {
-        return Some(SolvedCurveGeometry::Circle(CircleCurve::new(
-            center,
-            frame,
-            major_radius,
-        )));
+        let circle = CircleCurve::new(center, frame, major_radius);
+        return Some((SolvedCurveGeometry::Circle(circle), 0.0));
     }
     let second_radius = PositiveLength::new(radius * ratio.abs())?;
-    let (ellipse, _) = EllipseCurve::from_semiaxes(center, frame, [major_radius, second_radius]);
-    Some(SolvedCurveGeometry::Ellipse(ellipse))
+    let (ellipse, shift) =
+        EllipseCurve::from_semiaxes(center, frame, [major_radius, second_radius]);
+    Some((SolvedCurveGeometry::Ellipse(ellipse), shift))
 }
 
 pub(crate) fn plane(

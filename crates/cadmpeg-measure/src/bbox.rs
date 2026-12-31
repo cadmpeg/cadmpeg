@@ -285,7 +285,7 @@ mod tests {
             cadmpeg_ir::ids::CurveId::mint("test:model:curve#cubic").expect("identity"),
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         );
-        let chart = CurveChart::new(&curve, Placement::identity()).expect("chart");
+        let chart = CurveChart::new(&index, &curve, Placement::identity()).expect("chart");
         let ir = cadmpeg_ir::CadIr::empty();
         let ctx = crate::test_support::builders::service_context();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
@@ -436,7 +436,7 @@ mod tests {
             CurveId::mint("test:model:curve#0001".to_owned()).unwrap(),
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         );
-        let chart = CurveChart::new(&curve, Placement::identity()).unwrap();
+        let chart = CurveChart::new(&index, &curve, Placement::identity()).unwrap();
         let ir = cadmpeg_ir::CadIr::empty();
         let ctx = service_context();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);

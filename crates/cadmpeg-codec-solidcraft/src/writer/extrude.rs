@@ -74,9 +74,9 @@ pub(super) fn record(
         .as_ref()
         .and_then(Span::one_sided)
         .is_some_and(|(_, against)| against);
+    let depth_of = |amount| ir.dimension_value(amount).ok().flatten().map(Length::get);
     let check_positive = |label: &str, amount: &Dimension<Length>| -> Result<(), CodecError> {
-        let depth = ir.dimension_value(amount).ok().flatten().map(Length::get);
-        if let Some(depth) = depth {
+        if let Some(depth) = depth_of(amount) {
             if depth == 0.0 {
                 return Err(refuse(&format!("has a zero {label} depth")));
             }
@@ -89,7 +89,7 @@ pub(super) fn record(
     match &extrude.span {
         Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
             (Limit::AtOrigin, Limit::Amount(amount)) | (Limit::Amount(amount), Limit::AtOrigin) => {
-                let depth = ir.dimension_value(amount).ok().flatten().map(Length::get);
+                let depth = depth_of(amount);
                 if depth == Some(0.0) {
                     return Err(refuse("has a zero depth"));
                 }
@@ -142,6 +142,9 @@ pub(super) fn record(
             let Some(measure) = resolved else {
                 return Err(refuse("has an unsupported span"));
             };
+            if depth_of(value) == Some(0.0) {
+                return Err(refuse("has a zero depth"));
+            }
             extent["distance"] = json!(dim(value)?);
             extent["direction"] = json!("symmetric");
             extent["convention"] = json!(match measure {
@@ -349,6 +352,27 @@ pub(super) fn picked_sketch<'a, 'l>(
     Ok((sketch, entities, *feature))
 }
 
+/// Whether `profile` takes what a name of the whole of `sketch` takes.
+pub(super) fn takes_whole_sketch(ir: &CadIr, sketch: &Sketch, profile: &ProfileRef) -> bool {
+    let Picks::Named(picks) = &profile.picks else {
+        return false;
+    };
+    // A sketch whose curves are not arranged still states its own name.
+    picks
+        .as_slice()
+        .iter()
+        .all(|pick| matches!(pick.target, PickTarget::Sketch(_)))
+        || Arrangement::within(
+            &ir.design.sketch_entities,
+            &sketch.id,
+            ir.tolerances.linear.get(),
+        )
+        .and_then(|arrangement| {
+            let taken = arrangement.taken_as_alternate(profile, sketch, None)?;
+            arrangement.takes_whole(&taken, LoopNesting::Alternate)
+        }) == Ok(true)
+}
+
 pub(super) fn profile<'a>(
     ir: &'a CadIr,
     lineage: &Lineage,
@@ -541,7 +565,7 @@ mod tests {
         Construction, ConstructionInput, InputReference, InputRole, PlaneValue, Relation, Subject,
     };
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-    use cadmpeg_ir::design::selection::PrincipalEntity;
+    use cadmpeg_ir::design::selection::{Anchor, BoundaryUse, PrincipalEntity};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::FinitePoint3;
 
@@ -598,6 +622,35 @@ mod tests {
                 }
             ]
         })
+    }
+
+    #[test]
+    fn a_region_that_covers_the_sketch_takes_the_whole_sketch() {
+        let (ir, _) = extrude_ir(&base_doc(
+            &json!({"distance": "5 mm", "direction": "positive"}),
+        ));
+        let sketch = &ir.design.sketches[0];
+        let outer = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Line { .. })
+                )
+            })
+            .map(|entity| BoundaryUse::whole(entity.id.clone()))
+            .collect();
+        let pick = Picked::new(PickTarget::SketchRegion {
+            sketch: sketch.id.clone(),
+            region: SketchRegion {
+                outer,
+                ..SketchRegion::new()
+            },
+        });
+        let region = ProfileRef::named(Anchor::Input, vec![pick]).unwrap();
+        assert!(takes_whole_sketch(&ir, sketch, &region));
     }
 
     #[test]
@@ -700,6 +753,32 @@ mod tests {
                 "through-all + amount extrude accepted end={bad}: {res:?}"
             );
         }
+    }
+
+    #[test]
+    fn symmetric_extrude_rejects_a_zero_amount() {
+        let (ir, lowered) = extrude_ir(&base_doc(&json!({
+            "distance": "10 mm",
+            "direction": "symmetric",
+            "convention": "total_distance"
+        })));
+        let item = &lowered.features[1];
+        let cadmpeg_ir::design::feature::FeatureOperation::Extrude(ext) =
+            &item.feature.definition.operation
+        else {
+            panic!("extrude");
+        };
+        let mut ext = ext.as_ref().clone();
+        ext.span = Some(Span::symmetric(
+            Dimension::Literal(Length::new(0.0).unwrap()),
+            SymmetricMeasure::Total,
+        ));
+        let limits = ResourceLimits::default();
+        let written = record(&ir, &lowered.lineage, item, None, &ext, &limits);
+        assert!(
+            matches!(&written, Err(CodecError::NotImplemented(reason)) if reason.contains("zero depth")),
+            "{written:?}"
+        );
     }
 
     #[test]
