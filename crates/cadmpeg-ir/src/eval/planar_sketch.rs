@@ -13,7 +13,6 @@ use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{portable::Portable, Point2};
-use crate::numeric::planar::ellipse;
 use crate::numeric::planar::segment::{
     angle_in_sweep, counterclockwise_sweep, point_chord_distance, PlanarSegment,
 };
