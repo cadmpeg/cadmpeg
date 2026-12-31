@@ -23,7 +23,8 @@ use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
-    lp_utf16_bounded, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
+    local_reference_len, local_reference_target, lp_utf16_bounded, typed_local_reference,
+    TYPED_LOCAL_REFERENCE_LEN,
 };
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -166,13 +167,7 @@ pub(super) fn exact_thread_construction(
         .checked_add(designation_delta)
         .ok_or(ThreadRefusal::Payload)?;
     let face_group_record_indices = match &prefix_form {
-        ThreadPrefix::Standard(_) => scope
-            .reference_members()
-            .values()
-            .take(1)
-            .copied()
-            .collect(),
-        ThreadPrefix::Compact(_) => scope
+        ThreadPrefix::Standard(_) | ThreadPrefix::Compact(_) => scope
             .reference_members()
             .values()
             .step_by(2)
@@ -603,11 +598,13 @@ fn thread_texts(bytes: &[u8], at: usize) -> Option<([String; 3], usize)> {
     Some(([designation, nominal_size, profile], at))
 }
 
+/// The Thread construction whose designation is at `designation_at`.
+/// `pair_heads` are the first records of the reference pairs of the scope.
 pub(super) fn parse_thread_payload(
     bytes: &[u8],
     designation_at: usize,
     expected_form: &ThreadPrefix,
-    face_group_record_indices: Vec<u32>,
+    pair_heads: Vec<u32>,
 ) -> Option<DesignThreadConstruction> {
     let ([designation, nominal_size_text, profile], after_profile) =
         thread_texts(bytes, designation_at)?;
@@ -724,6 +721,18 @@ pub(super) fn parse_thread_payload(
             }
             _ => None,
         };
+        let counted_groups = match trailer_kind {
+            ThreadTrailerKind::StandardLegacy => {
+                standard_counted_groups(bytes, trailer_offset, LEGACY_ZERO_RUNS, &pair_heads)
+            }
+            ThreadTrailerKind::StandardCompact => standard_counted_groups(
+                bytes,
+                trailer_offset,
+                STANDARD_COMPACT_ZERO_RUNS,
+                &pair_heads,
+            ),
+            _ => None,
+        };
         let form = match trailer_kind {
             ThreadTrailerKind::ExtendedStandard
                 if bytes.get(trailer_offset.checked_add(extended_standard::ZERO_FLAG)?)
@@ -753,34 +762,16 @@ pub(super) fn parse_thread_payload(
             {
                 DesignThreadForm::Standard
             }
-            ThreadTrailerKind::StandardLegacy
-                if counted_group_trailer(
-                    bytes,
-                    trailer_offset,
-                    LEGACY_ZERO_RUNS,
-                    &face_group_record_indices,
-                ) =>
-            {
+            ThreadTrailerKind::StandardLegacy if counted_groups.is_some() => {
                 DesignThreadForm::StandardLegacy
             }
             ThreadTrailerKind::CompactLegacy
-                if counted_group_trailer(
-                    bytes,
-                    trailer_offset,
-                    LEGACY_ZERO_RUNS,
-                    &face_group_record_indices,
-                ) =>
+                if counted_group_list(bytes, trailer_offset, LEGACY_ZERO_RUNS, &pair_heads)
+                    .is_some_and(|list| list.count == pair_heads.len()) =>
             {
                 DesignThreadForm::CompactLegacy
             }
-            ThreadTrailerKind::StandardCompact
-                if counted_group_trailer(
-                    bytes,
-                    trailer_offset,
-                    STANDARD_COMPACT_ZERO_RUNS,
-                    &face_group_record_indices,
-                ) =>
-            {
+            ThreadTrailerKind::StandardCompact if counted_groups.is_some() => {
                 DesignThreadForm::StandardCompact
             }
             ThreadTrailerKind::Compact
@@ -841,7 +832,7 @@ pub(super) fn parse_thread_payload(
             profile: cadmpeg_core::text::NonBlankString::new(profile)?,
             pitch: cadmpeg_ir::scalar::PositiveReal::new(pitch)?,
             modeled,
-            face_group_record_indices,
+            face_group_record_indices: counted_groups.unwrap_or(pair_heads),
             diameters: thread::DesignThreadDiameters::new(
                 major_diameter,
                 minor_diameter,
@@ -857,42 +848,72 @@ pub(super) fn parse_thread_payload(
     })()
 }
 
-fn counted_group_trailer(
+/// The entries of a counted face-group trailer.
+struct CountedGroupList {
+    count: usize,
+    /// The offset of the first entry.
+    entries_at: usize,
+}
+
+/// The face-selection groups that the counted trailer of a standard-prefix
+/// scope lists. They lead the first pairs of the scope references.
+fn standard_counted_groups(
     bytes: &[u8],
     trailer_offset: usize,
     zero_runs: std::ops::RangeInclusive<usize>,
-    groups: &[u32],
-) -> bool {
-    let (Some(tail), Some(first)) = (bytes.get(trailer_offset..), groups.first()) else {
-        return false;
+    pair_heads: &[u32],
+) -> Option<Vec<u32>> {
+    let list = counted_group_list(bytes, trailer_offset, zero_runs, pair_heads)?;
+    let groups = pair_heads.get(..list.count)?;
+    let entry = |at: usize, typed: bool| {
+        if typed {
+            operand_group_reference(bytes, at)
+        } else {
+            local_reference_target(bytes, at, false)
+        }
     };
+    let lists = |typed: bool| {
+        groups.iter().enumerate().all(|(ordinal, group)| {
+            ordinal
+                .checked_mul(local_reference_len(typed))
+                .and_then(|delta| list.entries_at.checked_add(delta))
+                .and_then(|at| entry(at, typed))
+                == Some(*group)
+        })
+    };
+    (groups.len() == 1 || lists(true) || lists(false)).then(|| groups.to_vec())
+}
+
+fn counted_group_list(
+    bytes: &[u8],
+    trailer_offset: usize,
+    zero_runs: std::ops::RangeInclusive<usize>,
+    pair_heads: &[u32],
+) -> Option<CountedGroupList> {
+    let tail = bytes.get(trailer_offset..)?;
     let zero_run = tail.iter().take_while(|byte| **byte == 0).count();
     if !zero_runs.contains(&zero_run) || tail.get(zero_run) != Some(&1) {
-        return false;
+        return None;
     }
-    let Some(mut count_at) = zero_run.checked_add(1_usize) else {
-        return false;
-    };
+    let mut count_at = zero_run.checked_add(1)?;
     if View::u32_le_at(tail, count_at) == Some(0)
         && take_at(tail, &mut count_at, GROUP_LIST_ZERO_BLOCK) != Some(&[0; GROUP_LIST_ZERO_BLOCK])
     {
-        return false;
+        return None;
     }
-    let (Some(marker_at), Some(index_at), Some(padding_at)) = (
-        count_at.checked_add(4_usize),
-        count_at.checked_add(5_usize),
-        count_at.checked_add(9_usize),
-    ) else {
-        return false;
-    };
-    let Some(padding_end) = padding_at.checked_add(REFERENCE_PADDING) else {
-        return false;
-    };
-    View::u32_le_at(tail, count_at).and_then(|count| usize::try_from(count).ok())
-        == Some(groups.len())
+    let count = usize::try_from(View::u32_le_at(tail, count_at)?).ok()?;
+    let marker_at = count_at.checked_add(4)?;
+    let index_at = count_at.checked_add(5)?;
+    let padding_at = count_at.checked_add(9)?;
+    let padding_end = padding_at.checked_add(REFERENCE_PADDING)?;
+    (count != 0
         && tail.get(marker_at) == Some(&1)
-        && View::u32_le_at(tail, index_at) == Some(*first)
-        && zeros_in(tail, padding_at..padding_end)
+        && View::u32_le_at(tail, index_at) == pair_heads.first().copied()
+        && zeros_in(tail, padding_at..padding_end))
+    .then_some(CountedGroupList {
+        count,
+        entries_at: trailer_offset.checked_add(marker_at)?,
+    })
 }
 
 const REFERENCE_PADDING: usize = 4;
@@ -904,6 +925,13 @@ const STANDARD_COMPACT_ZERO_RUNS: std::ops::RangeInclusive<usize> = 2..=3;
 const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 
 const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
+
+/// The record of the typed local reference to a face-selection group at `at`.
+fn operand_group_reference(bytes: &[u8], at: usize) -> Option<u32> {
+    let (record_index, guid) = typed_local_reference(bytes, at)?;
+    guid.eq_ignore_ascii_case(OPERAND_GROUP_TYPE_GUID)
+        .then_some(record_index)
+}
 
 fn typed_standard_owners_trailer(
     bytes: &[u8],
@@ -937,9 +965,7 @@ fn typed_standard_owners_trailer(
             let at = index
                 .checked_mul(TYPED_LOCAL_REFERENCE_LEN)
                 .and_then(|offset| typed_owners_trailer::LEN.checked_add(offset))?;
-            let (record_index, guid) = typed_local_reference(tail, at)?;
-            guid.eq_ignore_ascii_case(OPERAND_GROUP_TYPE_GUID)
-                .then_some(record_index)
+            operand_group_reference(tail, at)
         })
         .collect::<Option<Vec<_>>>()?;
     Some((length_owner, offset_owner, groups))
