@@ -413,7 +413,7 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     use super::{isclass, ptrs, u32s, V};
 
     let word = reader.pu16(reader.p)?;
-    let bodies = if 0 < word && word < 64 {
+    let bodies = if 0 < word && u32::from(word) <= super::BODY_SELECTOR_IDS {
         if let Some(at) = reader.p.checked_add(2) {
             if isclass(reader, at, &["moCompSolidBody_c"])? {
                 let count = reader.u16()?;

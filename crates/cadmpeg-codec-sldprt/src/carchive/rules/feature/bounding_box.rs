@@ -50,7 +50,6 @@ pub(super) fn body_selector(r: &mut Reader<'_>) -> Res<V> {
 }
 
 const BBOX_FLAG_TAIL: usize = 18;
-const BBOX_TAIL_BODIES: u16 = 64;
 
 /// The words a bounding box writes before the next body chooser in its
 /// short form: u16 `0` and u32 `1`.
@@ -268,7 +267,8 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
                 // The last u16 of the longer tail counts the bodies that
                 // follow.
                 r.slice(r.p, FLAG_PREFIX).iter().all(|&x| x <= 1)
-                    && r.pu16(count_at).is_ok_and(|n| n <= BBOX_TAIL_BODIES)
+                    && r.pu16(count_at)
+                        .is_ok_and(|n| u32::from(n) <= BODY_SELECTOR_IDS)
             } else {
                 r.slice(r.p, l).iter().all(|&x| x <= 1)
             };

@@ -6,7 +6,7 @@
 use super::sweep_options::curve_source;
 use super::{
     blend, bodies_with_selectors, bodyhead, feature, framed_members, isclass, objat, u32s, units,
-    PMARK,
+    BODY_SELECTOR_IDS, PMARK,
 };
 use crate::carchive::reader::{bad, GuideContour, Ptr, Reader, Res, WalkedGuides, V};
 use crate::layout::loft_group_member_tail as tail;
@@ -180,7 +180,6 @@ fn loft_ids(r: &mut Reader<'_>) -> Res<V> {
 
 /// The zero bytes before u32 `1` in a body head that lists bodies after that word.
 pub(super) const BODY_LIST_HEAD_ZEROS: usize = 10;
-const BODY_LIST_HEAD_BODIES: u16 = 64;
 
 /// Whether ten zero bytes, u32 `1`, u32 `1`, a u16 count and an object stand at `at`.
 pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
@@ -200,7 +199,7 @@ pub(super) fn body_list_head_at(r: &Reader<'_>, at: usize) -> bool {
         && r.eq(words, &[1, 0, 0, 0])
         && r.eq(count_list_word, &[1, 0, 0, 0])
         && r.pu16(count_at)
-            .is_ok_and(|n| (1..=BODY_LIST_HEAD_BODIES).contains(&n))
+            .is_ok_and(|n| (1..=BODY_SELECTOR_IDS).contains(&u32::from(n)))
         && objat(r, obj_at)
 }
 

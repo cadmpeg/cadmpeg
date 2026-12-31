@@ -370,9 +370,6 @@ const TOLERANCE_ZEROS: usize = 6;
 /// below [`NAMED_STRING_VERSION`].
 const TOLERANCE_ZEROS_BEFORE_10000: usize = 2;
 
-// resource-cap: MAX_CUT_ITEM_IDS = 1
-const MAX_CUT_ITEM_IDS: u32 = 64;
-
 const U16_LEN: usize = 2;
 
 const U32_LEN: usize = 4;
@@ -437,7 +434,7 @@ fn cut_item_property_count(r: &Reader<'_>, short: bool) -> Res<Option<(usize, u3
             return Ok(None);
         }
         let count = r.pu32(at)?;
-        if count == 0 || count > MAX_CUT_ITEM_IDS {
+        if count == 0 || count > BODY_SELECTOR_IDS {
             return Ok(None);
         }
         let count = usize::try_from(count).map_err(|_| bad("cut list item count exceeds usize"))?;
@@ -1389,7 +1386,7 @@ fn cut_item_lead(r: &Reader<'_>, end: usize) -> Res<bool> {
         return Ok(false);
     }
     let count = r.pu32(at)?;
-    if count == 0 || count > MAX_CUT_ITEM_IDS {
+    if count == 0 || count > BODY_SELECTOR_IDS {
         return Ok(false);
     }
     let count = usize::try_from(count).map_err(|_| bad("cut list item count exceeds usize"))?;
@@ -5479,7 +5476,6 @@ const INPLACE_PMARK_ZEROS: usize = 38;
 /// The bytes of that lead before the zero form's own fields: u16 `0` and
 /// the flag word.
 const INPLACE_PMARK_HEAD: usize = 6;
-const INPLACE_PMARK_PAIRS: usize = 64;
 
 /// Whether an in-place mark record stands at `at`: `INPLACE_PMARK_ZEROS`
 /// zero bytes, a little-endian u32 identifier, an optional little-endian
@@ -5503,8 +5499,9 @@ fn inplace_pmark_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     if faces_at(count_at)? {
         return Ok(true);
     }
-    match r.pu32(count_at).map(usize::try_from) {
-        Ok(Ok(pairs @ 1..=INPLACE_PMARK_PAIRS)) => {
+    match r.pu32(count_at) {
+        Ok(count @ 1..=MARK_PAIRS) => {
+            let pairs = usize::try_from(count).map_err(|_| bad("inplace pmark pair count"))?;
             let next = pairs
                 .checked_mul(8)
                 .and_then(|n| n.checked_add(4))
@@ -5534,9 +5531,7 @@ fn inplace_pmark_lists_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         return None;
     }
     for _ in 0..2 {
-        let c = usize::try_from(r.pu32(q).ok()?)
-            .ok()
-            .filter(|&c| c <= INPLACE_PMARK_PAIRS)?;
+        let c = usize::try_from(r.pu32(q).ok().filter(|&c| c <= MARK_PAIRS)?).ok()?;
         q = q.checked_add(4)?.checked_add(c.checked_mul(8)?)?;
         if !r.zeros(q, 4) {
             return None;
@@ -7248,8 +7243,6 @@ const COMPOSITE_CURVE_GAP: usize = 400;
 
 const CUT_LIST_ITEM_REACH: usize = 256;
 
-const CUT_LIST_IDS: u32 = 64;
-
 pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moFtrFolder_c")?;
     let mut zeros = folder_zeros(r);
@@ -7347,13 +7340,13 @@ fn at_cut_list_tail(r: &Reader<'_>) -> bool {
     cut_list_tail_fixed(r)
         && match r.pu32(word_at) {
             Ok(2 | 3) => true,
-            Ok(count) => count <= CUT_LIST_IDS && at_obj(r, r.p, cut_tail::LEN),
+            Ok(count) => count <= BODY_SELECTOR_IDS && at_obj(r, r.p, cut_tail::LEN),
             Err(_) => false,
         }
 }
 
 fn cut_list_tail_of_count(r: &Reader<'_>) -> bool {
-    cut_list_tail_fixed(r) && at_pu32_ok(r, r.p, cut_tail::WORD, |word| word <= CUT_LIST_IDS)
+    cut_list_tail_fixed(r) && at_pu32_ok(r, r.p, cut_tail::WORD, |word| word <= BODY_SELECTOR_IDS)
 }
 
 pub(crate) fn cutlistsort(reader: &mut Reader<'_>) -> Res<V> {
