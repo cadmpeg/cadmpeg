@@ -273,7 +273,10 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         .expect("validate the neutral model")
         .findings
         .iter()
-        .any(|finding| finding.message.contains("invalid occurrence prototype")));
+        .any(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.entity.as_deref() == Some(corrupted.model.occurrences[0].id.as_str())
+        }));
 }
 
 #[test]

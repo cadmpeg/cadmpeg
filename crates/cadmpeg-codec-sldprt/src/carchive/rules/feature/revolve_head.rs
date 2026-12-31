@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{isclass, next_object_tag, Reader, Res};
-use crate::framed_string::MARKER as STRING_MARKER;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 const REACH: usize = 128;
 

@@ -158,7 +158,7 @@ pub(in crate::validate::design) fn share_pick<A: MemberOrder, B: MemberOrder>(
         .any(|a| second.iter().any(|b| a.key() == b.key()))
 }
 
-pub(super) const fn is_body(class: Class) -> bool {
+pub(in crate::validate) const fn is_body(class: Class) -> bool {
     matches!(
         class,
         Class::Name(NameKind::Body) | Class::FeatureResult | Class::ContainerResult
@@ -182,19 +182,36 @@ pub(super) const fn is_vertex(class: Class) -> bool {
     matches!(class, Class::Name(NameKind::Vertex))
 }
 
-pub(in crate::validate) const fn is_plane(class: Class) -> bool {
+pub(in crate::validate) const fn is_line(class: Class) -> bool {
     matches!(
         class,
-        Class::Name(NameKind::Face | NameKind::Surface)
+        Class::Name(NameKind::Edge | NameKind::Curve)
             | Class::Datum
             | Class::SketchFrame
+            | Class::SketchEntity
+            | Class::SpatialSketchEntity
             | Class::Principal(
-                PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
+                PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
             )
     )
 }
 
-pub(super) const fn is_point(class: Class) -> bool {
+pub(in crate::validate) const fn holds_faces(class: Class) -> bool {
+    is_plane(class)
+        || matches!(
+            class,
+            Class::Name(NameKind::Body) | Class::FeatureResult | Class::SketchRegion
+        )
+}
+
+pub(in crate::validate) const fn is_plane(class: Class) -> bool {
+    matches!(
+        class,
+        Class::Name(NameKind::Face | NameKind::Surface) | Class::Datum | Class::SketchFrame
+    ) || matches!(class, Class::Principal(entity) if entity.plane_normal().is_some())
+}
+
+pub(in crate::validate) const fn is_point(class: Class) -> bool {
     matches!(
         class,
         Class::Name(NameKind::Vertex)
