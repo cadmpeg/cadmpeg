@@ -7,9 +7,7 @@ use crate::history::full_round_center::bind_full_round_center;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::four_face_bounded_operand;
 use crate::test_support::history::tetrahedron_topology;
-use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology,
-};
+use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -39,16 +37,11 @@ pub(super) fn deletion_topologies(deleted: i64) -> (AsmHistoricalTopology, AsmHi
     for face in 0..4 {
         previous
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref: 100 + face,
-                selector: 1,
-                token: format!("face{face}").into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![face].into(),
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::face_name_tag(
+                100 + face,
+                &format!("face{face}"),
+                &[face],
+            ));
     }
     let result = without_face(&previous, deleted);
     (previous, result)
@@ -190,16 +183,13 @@ fn stale_positive_references_require_one_complete_token_boundary() {
     for (ordinal, reference) in operand.recipe_references.iter_mut().enumerate() {
         topology
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref: 100 + i64::try_from(ordinal).unwrap(),
-                selector: 1,
-                token: reference.token.as_str().into(),
-                token_integer: reference.token_integer,
-                discriminator: 0,
-                design_references: vec![1000].into(),
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::entity_name_tag(
+                AsmHistoricalEntityKind::Face,
+                100 + i64::try_from(ordinal).unwrap(),
+                reference.token.as_str(),
+                reference.token_integer,
+                &[1000],
+            ));
         reference.candidate_faces.clear();
     }
     let index = crate::history::face_recipe::FaceRecipeIndex::new(&topology);

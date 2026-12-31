@@ -101,6 +101,7 @@ mod loss;
 mod manifest;
 mod materials;
 mod metastream;
+mod native_ids;
 mod paramesh;
 mod record_ids;
 mod report;
