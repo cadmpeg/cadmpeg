@@ -18,6 +18,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::bezier::{split, HomogeneousBezierSpan};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::numeric::solve::solve_dense;
+use cadmpeg_ir::scalar::interpolate;
 
 use super::convert::{surface_homogeneous, surface_point};
 use super::nurbs::Nurbs;
@@ -206,14 +207,14 @@ impl Composition<'_> {
                     - (std::f64::consts::PI * f64_from_index(node)? / degree_value).portable_cos())
             };
             matrix.push(bernstein(degree, s)?);
-            rhs.push(self.homogeneous(low + s * (high - low), power)?);
+            rhs.push(self.homogeneous(interpolate(low, high, s)?.get(), power)?);
         }
         solve_dense(&mut matrix, &mut rhs, 0.0)?;
         let coefficients = rhs;
         for check in 0..CHECK_POINTS {
             let s = (f64_from_index(check)? + 0.5) / f64_from_index(CHECK_POINTS)?;
             let fitted = bezier_point(&coefficients, s)?;
-            let exact = self.point(low + s * (high - low))?;
+            let exact = self.point(interpolate(low, high, s)?.get())?;
             let gap = (0..3)
                 .map(|axis| (fitted[axis] - exact[axis]).powi(2))
                 .sum::<f64>()

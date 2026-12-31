@@ -32,6 +32,7 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::interpolate;
 use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
@@ -1493,16 +1494,12 @@ fn projection_bounds(
     let low = *guide.knots.get(guide.order.checked_sub(1)?)?;
     let high = *guide.knots.get(guide.points.len())?;
     let point = |fraction: f64| {
-        let t = if forward {
-            range[0] + (range[1] - range[0]) * fraction
-        } else {
-            range[1] - (range[1] - range[0]) * fraction
-        };
+        let t = travel(range, forward, fraction)?;
         let p = evaluate(curve, t)?;
         (!on_axis(surface, p)).then_some(p)
     };
     let Some(samples) = angle_branches(surface, &point, &|fraction| {
-        evaluate(guide, low + (high - low) * fraction)
+        evaluate(guide, along([low, high], fraction)?)
     }) else {
         return full();
     };
@@ -1516,6 +1513,17 @@ fn projection_bounds(
     } else {
         full()
     }
+}
+
+/// The value a fraction of the way from `low` to `high`, also where their
+/// difference overflows.
+fn along([low, high]: [f64; 2], fraction: f64) -> Option<f64> {
+    interpolate(low, high, fraction).map(FiniteReal::get)
+}
+
+/// The edge parameter a fraction of the way along a use of the edge.
+fn travel([low, high]: [f64; 2], forward: bool, fraction: f64) -> Option<f64> {
+    along(if forward { [low, high] } else { [high, low] }, fraction)
 }
 
 fn projected_pcurve(
@@ -1535,19 +1543,10 @@ fn projected_pcurve(
         *guide.knots.get(guide.points.len())?,
     ];
     let point = |fraction: f64| {
-        let t = if forward {
-            range[0] + (range[1] - range[0]) * fraction
-        } else {
-            range[1] - (range[1] - range[0]) * fraction
-        };
+        let t = travel(range, forward, fraction)?;
         evaluate(curve, t)
     };
-    let guided = |fraction: f64| {
-        evaluate(
-            guide,
-            guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction,
-        )
-    };
+    let guided = |fraction: f64| evaluate(guide, along(guide_domain, fraction)?);
     let branches = angle_branches(surface, &point, &guided)?;
     let image = |fraction: f64| {
         let point = point(fraction)?;
@@ -1772,7 +1771,8 @@ fn on_edge(
         let fraction = (cadmpeg_core::convert::f64_from_index(index).unwrap_or(0.0)
             + ON_EDGE_OFFSET)
             / cadmpeg_core::convert::f64_from_index(spans).unwrap_or(1.0);
-        let Some(point) = evaluate(pcurve, low + (high - low) * fraction)
+        let Some(point) = along([low, high], fraction)
+            .and_then(|t| evaluate(pcurve, t))
             .and_then(|uv| surface_point(surface, uv))
         else {
             return false;
@@ -1826,16 +1826,12 @@ fn projected_nurbs_pcurve(
         })
     };
     let image = |fraction: f64| {
-        let t = if forward {
-            range[0] + (range[1] - range[0]) * fraction
-        } else {
-            range[1] - (range[1] - range[0]) * fraction
-        };
-        let along = guide_domain[0] + (guide_domain[1] - guide_domain[0]) * fraction;
+        let t = travel(range, forward, fraction)?;
+        let guided = along(guide_domain, fraction)?;
         project(
             surface,
             evaluate(curve, t)?,
-            in_domain(evaluate(guide, along)?),
+            in_domain(evaluate(guide, guided)?),
         )
     };
     traced(&image, 0.0, 1.0, tolerance)
@@ -1851,8 +1847,8 @@ fn grid_nearest(surface: &NurbsSurfaceRecord, point: V3) -> Option<[f64; 2]> {
     for i in 0..=SEARCH_CELLS {
         for j in 0..=SEARCH_CELLS {
             let uv = [
-                u[0] + (u[1] - u[0]) * cadmpeg_core::convert::f64_from_index(i)? / cells,
-                v[0] + (v[1] - v[0]) * cadmpeg_core::convert::f64_from_index(j)? / cells,
+                along(u, cadmpeg_core::convert::f64_from_index(i)? / cells)?,
+                along(v, cadmpeg_core::convert::f64_from_index(j)? / cells)?,
             ];
             let gap = sub(surface_point(surface, uv)?, point);
             let distance = dot(gap, gap);
@@ -1891,11 +1887,7 @@ fn derived_guide(
     let mut points: Vec<[f64; 2]> = Vec::new();
     for index in 0..=GUIDE_SAMPLES {
         let fraction = cadmpeg_core::convert::f64_from_index(index)? / count;
-        let t = if forward {
-            range[0] + (range[1] - range[0]) * fraction
-        } else {
-            range[1] - (range[1] - range[0]) * fraction
-        };
+        let t = travel(range, forward, fraction)?;
         let point = evaluate(curve, t)?;
         let start = match points.last() {
             Some(previous) => *previous,
