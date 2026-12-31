@@ -6,6 +6,7 @@
 use crate::space::{cross as vec_cross, vec_add, vec_len, vec_scale, vec_sub};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_ir::eval::fill_bspline_basis_with_partials;
 
 use crate::bits::{BitError, BitReader};
 
@@ -619,121 +620,9 @@ pub(crate) fn knot_domain(knots: &[f64], degree: usize, count: usize) -> Option<
     (lo.is_finite() && hi.is_finite() && hi > lo).then_some([lo, hi])
 }
 
-/// Locates the non-degenerate knot span index holding `t`.
-fn find_span(count: usize, degree: usize, t: f64, knots: &[f64]) -> Option<usize> {
-    let highest = count.checked_sub(1)?;
-    let hi_knot = *knots.get(count)?;
-    let lo_knot = *knots.get(degree)?;
-    if t >= hi_knot {
-        let mut last = highest;
-        while last > degree {
-            let a = knots.get(last).copied()?;
-            let b = knots.get(last.checked_add(1)?).copied()?;
-            if a < b {
-                break;
-            }
-            last = last.checked_sub(1)?;
-        }
-        return Some(last);
-    }
-    if t <= lo_knot {
-        let mut first = degree;
-        while first < highest {
-            let a = knots.get(first).copied()?;
-            let b = knots.get(first.checked_add(1)?).copied()?;
-            if a < b {
-                break;
-            }
-            first = first.checked_add(1)?;
-        }
-        return Some(first);
-    }
-    let mut low = degree;
-    let mut high = count;
-    let mut mid = low.checked_add(high.checked_sub(low)? / 2)?;
-    for _ in 0..64 {
-        let km = knots.get(mid).copied()?;
-        let km1 = knots.get(mid.checked_add(1)?).copied()?;
-        if t >= km && t < km1 {
-            return Some(mid);
-        }
-        if t < km {
-            high = mid;
-        } else {
-            low = mid;
-        }
-        mid = low.checked_add(high.checked_sub(low)? / 2)?;
-    }
-    Some(mid)
-}
-
 /// Highest order of a basis: the degree is a five-bit field.
 // resource-cap: MAX_ORDER = 1
 const MAX_ORDER: usize = 32;
-
-fn basis_and_deriv(
-    span: usize,
-    t: f64,
-    degree: usize,
-    knots: &[f64],
-) -> Option<([f64; MAX_ORDER], [f64; MAX_ORDER])> {
-    let w = degree.checked_add(1)?;
-    if w > MAX_ORDER {
-        return None;
-    }
-    let mut ndu = [0.0f64; MAX_ORDER * MAX_ORDER];
-    let mut left = [0.0f64; MAX_ORDER];
-    let mut right = [0.0f64; MAX_ORDER];
-    *ndu.get_mut(0)? = 1.0;
-    for j in 1..=degree {
-        let l_idx = span.checked_add(1)?.checked_sub(j)?;
-        let r_idx = span.checked_add(j)?;
-        *left.get_mut(j)? = t - *knots.get(l_idx)?;
-        *right.get_mut(j)? = *knots.get(r_idx)? - t;
-        let mut saved = 0.0;
-        for r in 0..j {
-            let denom = *right.get(r.checked_add(1)?)? + *left.get(j.checked_sub(r)?)?;
-            *ndu.get_mut(j.checked_mul(w)?.checked_add(r)?)? = denom;
-            let num = *ndu.get(r.checked_mul(w)?.checked_add(j.checked_sub(1)?)?)?;
-            let temp = if denom.abs() > 0.0 { num / denom } else { 0.0 };
-            *ndu.get_mut(r.checked_mul(w)?.checked_add(j)?)? =
-                saved + *right.get(r.checked_add(1)?)? * temp;
-            saved = *left.get(j.checked_sub(r)?)? * temp;
-        }
-        *ndu.get_mut(j.checked_mul(w)?.checked_add(j)?)? = saved;
-    }
-    let mut basis = [0.0f64; MAX_ORDER];
-    let mut deriv = [0.0f64; MAX_ORDER];
-    for j in 0..=degree {
-        *basis.get_mut(j)? = *ndu.get(j.checked_mul(w)?.checked_add(degree)?)?;
-    }
-    if degree > 0 {
-        let d_f64 = f64_from_index(degree)?;
-        for r in 0..=degree {
-            let mut acc = 0.0;
-            if r >= 1 {
-                let num = *ndu.get(
-                    r.checked_sub(1)?
-                        .checked_mul(w)?
-                        .checked_add(degree.checked_sub(1)?)?,
-                )?;
-                let den = *ndu.get(degree.checked_mul(w)?.checked_add(r.checked_sub(1)?)?)?;
-                if den.abs() > 0.0 {
-                    acc += num / den;
-                }
-            }
-            if r < degree {
-                let num = *ndu.get(r.checked_mul(w)?.checked_add(degree.checked_sub(1)?)?)?;
-                let den = *ndu.get(degree.checked_mul(w)?.checked_add(r)?)?;
-                if den.abs() > 0.0 {
-                    acc -= num / den;
-                }
-            }
-            *deriv.get_mut(r)? = acc * d_f64;
-        }
-    }
-    Some((basis, deriv))
-}
 
 /// Evaluates position and partial derivatives `(p, du, dv)` on `surf`.
 #[must_use]
@@ -744,14 +633,26 @@ pub(crate) fn eval_surface(
 ) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     let pu = usize::try_from(surf.degree_u).ok()?;
     let pv = usize::try_from(surf.degree_v).ok()?;
-    let [u0, u1] = knot_domain(&surf.knots_u, pu, surf.count_u)?;
-    let [v0, v1] = knot_domain(&surf.knots_v, pv, surf.count_v)?;
-    let u = u_raw.clamp(u0, u1);
-    let v = v_raw.clamp(v0, v1);
-    let su = find_span(surf.count_u, pu, u, &surf.knots_u)?;
-    let sv = find_span(surf.count_v, pv, v, &surf.knots_v)?;
-    let (nu, dnu) = basis_and_deriv(su, u, pu, &surf.knots_u)?;
-    let (nv, dnv) = basis_and_deriv(sv, v, pv, &surf.knots_v)?;
+    knot_domain(&surf.knots_u, pu, surf.count_u)?;
+    knot_domain(&surf.knots_v, pv, surf.count_v)?;
+    let (mut nu, mut dnu) = ([0.0; MAX_ORDER], [0.0; MAX_ORDER]);
+    let (mut nv, mut dnv) = ([0.0; MAX_ORDER], [0.0; MAX_ORDER]);
+    let su = fill_bspline_basis_with_partials::<true>(
+        &surf.knots_u,
+        pu,
+        surf.count_u,
+        u_raw,
+        &mut nu,
+        &mut dnu,
+    )?;
+    let sv = fill_bspline_basis_with_partials::<true>(
+        &surf.knots_v,
+        pv,
+        surf.count_v,
+        v_raw,
+        &mut nv,
+        &mut dnv,
+    )?;
     let mut sum = [0.0f64; 3];
     let mut sum_u = [0.0f64; 3];
     let mut sum_v = [0.0f64; 3];
