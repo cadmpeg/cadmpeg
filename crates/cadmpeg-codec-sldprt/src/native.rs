@@ -60,6 +60,22 @@ macro_rules! check_parents {
     };
 }
 
+/// The ids of the owner records of one arena, which no two records share.
+fn owner_ids<'a>(
+    kind: &str,
+    ids: impl Iterator<Item = &'a str>,
+) -> Result<HashSet<&'a str>, cadmpeg_ir::NativeConvertError> {
+    let mut held = HashSet::new();
+    for id in ids {
+        if !held.insert(id) {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "duplicate {kind} id {id}"
+            )));
+        }
+    }
+    Ok(held)
+}
+
 type SldprtFamilyRow = FamilyRow<SldprtNative, (), cadmpeg_ir::NativeNamespace, ()>;
 
 struct HistoryArenaView<'a>(&'a FeatureHistory);
@@ -463,18 +479,26 @@ impl SldprtNative {
             .map(crate::records::FeatureInputRelationInstanceWire::admit)
             .collect::<Result<Vec<_>, _>>()?;
         let scalars: Vec<FeatureInputScalar> = read_arena!("feature_input_scalars");
-        let history_ids = native
-            .feature_histories
-            .iter()
-            .map(|history| history.id.as_str())
-            .collect::<HashSet<_>>();
+        let history_ids = owner_ids(
+            "feature history",
+            native
+                .feature_histories
+                .iter()
+                .map(|history| history.id.as_str()),
+        )?;
+        owner_ids(
+            "feature",
+            features.iter().map(|feature| feature.id.as_str()),
+        )?;
         check_parents!("configuration", history_ids, configurations)?;
         check_parents!("feature", history_ids, features)?;
-        let lane_ids = native
-            .feature_input_lanes
-            .iter()
-            .map(|lane| lane.id.as_str())
-            .collect::<HashSet<_>>();
+        let lane_ids = owner_ids(
+            "feature-input lane",
+            native
+                .feature_input_lanes
+                .iter()
+                .map(|lane| lane.id.as_str()),
+        )?;
         let lane_payloads = native
             .feature_input_lanes
             .iter()
