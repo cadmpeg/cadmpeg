@@ -21,6 +21,7 @@ use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::numeric::planar::circle::sweep_over;
 use crate::scalar::wrap_parameter;
 use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
@@ -179,13 +180,8 @@ pub fn within_domain(
 pub fn arc_runs_forward(start: f64, end: f64, witness: f64, slack: f64) -> Option<bool> {
     let sweep = (end - start).rem_euclid(TAU);
     let passed = (witness - start).rem_euclid(TAU);
-    if passed > slack && passed < sweep - slack {
-        Some(true)
-    } else if passed > sweep + slack && passed < TAU - slack {
-        Some(false)
-    } else {
-        None
-    }
+    let clear = passed > slack && passed < TAU - slack && (passed - sweep).abs() > slack;
+    clear.then(|| sweep_over(start, witness, end) > 0.0)
 }
 
 /// Whether the arc from the angle `ends[0]` to the angle `ends[1]` that the

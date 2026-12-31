@@ -9,6 +9,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::numeric::planar::ellipse;
 use roxmltree::{Document, Node, NodeId};
 
 use crate::loops::LoweredCurve;
@@ -356,10 +357,10 @@ fn eval_curve_point(curve: &LoweredCurve, t_raw: f64) -> Option<[f64; 2]> {
                     (s0, if sp > 0.0 { sp } else { TAU })
                 }
             };
-            let (s, c) = (t0 + t * span).portable_sin_cos();
+            let [[x, y], _] = ellipse::offsets(radii, t0 + t * span);
             [
-                center[0] + radii[0] * c * major[0] + radii[1] * s * minor[0],
-                center[1] + radii[0] * c * major[1] + radii[1] * s * minor[1],
+                center[0] + x * major[0] + y * minor[0],
+                center[1] + x * major[1] + y * minor[1],
             ]
         }
         LoweredCurve::QuadraticBezier { poles } => {

@@ -217,6 +217,7 @@ pub(in crate::decode) fn transfer_fc05_cap_cylinders(
         losses,
         source_carriers,
     };
+    let surface_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     for circle in &scan.curves.fc05_circles {
         let Some(cap) = fc05_circle_model_cylinder(scan, circle, &topology_rows) else {
             continue;
@@ -231,6 +232,7 @@ pub(in crate::decode) fn transfer_fc05_cap_cylinders(
         let legacy = cap.cylinder(circle, axis_sign);
         let (witness, position_assumed) = fc05_cylinder_resolved_plane_witness(
             scan,
+            &surface_rows,
             cap.cylinder_id,
             legacy,
             sink.ir,
@@ -264,6 +266,7 @@ pub(in crate::decode) fn transfer_fc05_cap_cylinders(
         };
         let (witness, position_assumed) = fc05_cylinder_resolved_plane_witness(
             scan,
+            &surface_rows,
             pair.surface_id,
             legacy,
             sink.ir,

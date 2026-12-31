@@ -27,7 +27,7 @@ pub struct AnalyticRows {
 /// Coefficient row on `(e1, e2, axis)` for a cylinder point.
 #[inline]
 #[must_use]
-pub fn cylinder_point(radius: f64, (u_sine, u_cosine): (f64, f64), axial: f64) -> [f64; 3] {
+fn cylinder_point(radius: f64, (u_sine, u_cosine): (f64, f64), axial: f64) -> [f64; 3] {
     [radius * u_cosine, radius * u_sine, axial]
 }
 
@@ -101,7 +101,7 @@ pub fn cone(
 /// Coefficient row on `(e1, e2, axis)` for a sphere point.
 #[inline]
 #[must_use]
-pub fn sphere_point(
+fn sphere_point(
     radius: f64,
     (u_sine, u_cosine): (f64, f64),
     (v_sine, v_cosine): (f64, f64),
@@ -160,19 +160,6 @@ pub fn sphere(
             [0.0; 3]
         },
     }
-}
-
-/// Coefficient row on `(e1, e2, axis)` for a torus point.
-#[inline]
-#[must_use]
-pub fn torus_point(
-    major: f64,
-    minor: f64,
-    (u_sine, u_cosine): (f64, f64),
-    (v_sine, v_cosine): (f64, f64),
-) -> [f64; 3] {
-    let ring = major + minor * v_cosine;
-    [ring * u_cosine, ring * u_sine, minor * v_sine]
 }
 
 /// Coefficient rows on `(e1, e2, axis)` for a torus.

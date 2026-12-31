@@ -2,6 +2,7 @@
 //! Finite B-rep witnesses for implicit extrusion travel.
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::numeric::planar::ellipse;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -243,11 +244,13 @@ fn samples(curve: &Curve) -> Vec<Point2> {
     let (axis_sine, axis_cosine) = angle.sin_cos();
     (0..=CURVE_SAMPLE_INTERVALS)
         .map(|i| {
-            let (sine, cosine) =
-                (start + sweep * f64::from(i) / f64::from(CURVE_SAMPLE_INTERVALS)).sin_cos();
+            let [[x, y], _] = ellipse::offsets(
+                [major_radius, minor_radius],
+                start + sweep * f64::from(i) / f64::from(CURVE_SAMPLE_INTERVALS),
+            );
             Point2::new(
-                center.u + major_radius * cosine * axis_cosine - minor_radius * sine * axis_sine,
-                center.v + major_radius * cosine * axis_sine + minor_radius * sine * axis_cosine,
+                center.u + x * axis_cosine - y * axis_sine,
+                center.v + x * axis_sine + y * axis_cosine,
             )
         })
         .collect()

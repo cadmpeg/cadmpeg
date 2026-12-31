@@ -14,6 +14,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::numeric::planar::circle;
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
 };
@@ -880,11 +881,11 @@ fn emit_ellipse_wire(
         let t = f64::from(u32::try_from(i).unwrap_or(0))
             / f64::from(u32::try_from(CURVE_SAMPLE_SEGS).unwrap_or(1));
         let ang = start_angle + span * t;
-        let (s, c) = (libm::sin(ang), libm::cos(ang));
+        let [[x, y], _] = ellipse::offsets([major, minor], ang);
         let lp = [
-            center[0] + major * c * ux0[0] + minor * s * uy0[0],
-            center[1] + major * c * ux0[1] + minor * s * uy0[1],
-            center[2] + major * c * ux0[2] + minor * s * uy0[2],
+            center[0] + x * ux0[0] + y * uy0[0],
+            center[1] + x * ux0[1] + y * uy0[1],
+            center[2] + x * ux0[2] + y * uy0[2],
         ];
         pts.push(xform_pt(m, lp, emit.unit_scale));
     }

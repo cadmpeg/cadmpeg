@@ -59,14 +59,21 @@ pub fn through_3d(a: Point3, b: Point3, c: Point3) -> Option<(FinitePoint3, Unit
 pub fn sweep_through(center: Point2, start: Point2, middle: Point2, end: Point2) -> (f64, f64) {
     let angle = |point: Point2| (point.v - center.v).portable_atan2(point.u - center.u);
     let first = angle(start);
-    let turn = |point| f64::rem_euclid(angle(point) - first, TAU);
+    (first, sweep_over(first, angle(middle), angle(end)))
+}
+
+/// The signed sweep of the arc that runs from the angle `start` over the angle
+/// `middle` to the angle `end`: positive toward increasing angles, and a whole
+/// turn backward where `start` and `end` are one angle.
+#[must_use]
+pub fn sweep_over(start: f64, middle: f64, end: f64) -> f64 {
+    let turn = |angle: f64| f64::rem_euclid(angle - start, TAU);
     let counterclockwise = turn(end);
-    let sweep = if turn(middle) < counterclockwise {
+    if turn(middle) < counterclockwise {
         counterclockwise
     } else {
         counterclockwise - TAU
-    };
-    (first, sweep)
+    }
 }
 
 /// The center, the radius, the angle of `start` and the signed sweep of the

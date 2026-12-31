@@ -38,6 +38,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
@@ -1343,8 +1344,7 @@ fn e5_native_uv_endpoints(
             let [first, second] = radii.map(cadmpeg_ir::scalar::PositiveReal::get);
             let (turn_sine, turn_cosine) = rotation.get().sin_cos();
             Ok(finite(range.map(|parameter| {
-                let (sine, cosine) = (parameter / first.hypot(second)).sin_cos();
-                let along = [first * cosine, second * sine];
+                let [along, _] = ellipse::offsets([first, second], parameter / first.hypot(second));
                 [
                     center[0].get() + along[0] * turn_cosine - along[1] * turn_sine,
                     center[1].get() + along[0] * turn_sine + along[1] * turn_cosine,

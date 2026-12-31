@@ -272,7 +272,7 @@ impl<'a, 'ir> Owners<'a, 'ir> {
 
     /// The curves that the carrier of `surface` reads: the spine of a blend and
     /// of its zero-radius supports and the directrix of a sweep, through
-    /// offsets.
+    /// offsets and curve bounds.
     pub(crate) fn surface_curves(&self, surface: &str, into: &mut BTreeSet<&'ir str>) {
         let mut pending = vec![self.surface(surface)];
         let mut seen = BTreeSet::new();
@@ -306,6 +306,10 @@ impl<'a, 'ir> Owners<'a, 'ir> {
                 Definition::LinearSweep(sweep) => Some(sweep.directrix()),
                 Definition::Extrusion(extrusion) => Some(extrusion.directrix()),
                 Definition::AxisRevolution(revolution) => Some(revolution.directrix()),
+                Definition::CurveBounded { support, .. } => {
+                    pending.push(self.surface(support.as_str()));
+                    None
+                }
                 _ => {
                     pending.push(
                         definition

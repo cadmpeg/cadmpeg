@@ -37,6 +37,8 @@ use super::vertices::{finite_model_point, model_points_agree};
 use crate::plane::{PlaneCandidate, PlaneChart, PlaneEquation};
 use crate::vecmath::{dot, local_system_lanes};
 
+type SurfaceRows<'a> = crate::uniqueness::UniqueById<'a, crate::surface::SurfaceRow>;
+
 const EPS_ON_CARRIER: f64 = 1.0e-7;
 const EPS_POINT_UNIQUE: f64 = 1.0e-7;
 const EPS_AGREE: f64 = 1.0e-9;
@@ -804,6 +806,7 @@ fn stored_frame_branch_constraints(
 fn fc05_cylinder_branch_witnesses(
     scan: &ContainerScan,
 ) -> BTreeMap<u32, Vec<super::equations::CylinderEquation>> {
+    let rows = SurfaceRows::new(&scan.surfaces.rows, |row| row.id);
     let mut cylinder_frames = BTreeMap::new();
     for pair in &scan.curves.fc05_cylinder_cap_pairs {
         let Some(frame) = fc05_cap_pair_model_frame(scan, pair) else {
@@ -815,7 +818,7 @@ fn fc05_cylinder_branch_witnesses(
             ref_direction: frame.ref_direction,
             radius: pair.radius_mm,
         };
-        let witness = fc05_cylinder_model_witness(scan, pair.surface_id, legacy);
+        let witness = fc05_cylinder_model_witness(scan, &rows, pair.surface_id, legacy);
         cylinder_frames.insert(pair.surface_id, witness);
     }
 
@@ -831,7 +834,7 @@ fn fc05_cylinder_branch_witnesses(
             continue;
         }
         let legacy = cap.cylinder(circle, cap.axis_sign);
-        let witness = fc05_cylinder_model_witness(scan, cap.cylinder_id, legacy);
+        let witness = fc05_cylinder_model_witness(scan, &rows, cap.cylinder_id, legacy);
         cylinder_frames.insert(cap.cylinder_id, witness);
     }
 
@@ -842,12 +845,14 @@ fn fc05_cylinder_branch_witnesses(
                 .bounded_face_ids()
                 .find(|candidate| *candidate != first)?;
             if cylinder_frames.contains_key(&first)
-                && crate::surface::unique_surface_row(&scan.surfaces.rows, second)
+                && rows
+                    .get(second)
                     .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
             {
                 Some((first, second))
             } else if cylinder_frames.contains_key(&second)
-                && crate::surface::unique_surface_row(&scan.surfaces.rows, first)
+                && rows
+                    .get(first)
                     .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
             {
                 Some((second, first))
@@ -877,16 +882,18 @@ fn fc05_cylinder_branch_witnesses(
 
 pub(in crate::decode) fn fc05_cylinder_model_witness(
     scan: &ContainerScan,
+    rows: &SurfaceRows<'_>,
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
 ) -> super::equations::CylinderEquation {
     fc05_reference_cylinder(scan, cylinder_id, legacy).map_or(legacy, |reference| {
-        fc05_cylinder_by_stored_planes(scan, cylinder_id, legacy, reference).0
+        fc05_cylinder_by_stored_planes(scan, rows, cylinder_id, legacy, reference).0
     })
 }
 
 fn fc05_neighbor_plane_ids(
     scan: &ContainerScan,
+    rows: &SurfaceRows<'_>,
     cylinder_id: u32,
     require_plane_row: bool,
 ) -> BTreeSet<u32> {
@@ -898,7 +905,8 @@ fn fc05_neighbor_plane_ids(
         .filter(|face_id| {
             *face_id != cylinder_id
                 && (!require_plane_row
-                    || crate::surface::unique_surface_row(&scan.surfaces.rows, *face_id)
+                    || rows
+                        .get(*face_id)
                         .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane))
         })
         .collect()
@@ -929,11 +937,12 @@ fn choose_fc05_cylinder(
 /// two different positions have equal evidence.
 fn fc05_cylinder_by_stored_planes(
     scan: &ContainerScan,
+    rows: &SurfaceRows<'_>,
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
     reference: super::equations::CylinderEquation,
 ) -> (super::equations::CylinderEquation, bool) {
-    let plane_ids = fc05_neighbor_plane_ids(scan, cylinder_id, true);
+    let plane_ids = fc05_neighbor_plane_ids(scan, rows, cylinder_id, true);
     if let Some(winner) = choose_fc05_cylinder(&plane_ids, legacy, reference, |plane_id, cyl| {
         scan.planes
             .local_systems
@@ -1012,6 +1021,7 @@ fn fc05_reference_cylinder(
 /// the choice is an assumption.
 pub(in crate::decode) fn fc05_cylinder_resolved_plane_witness(
     scan: &ContainerScan,
+    rows: &SurfaceRows<'_>,
     cylinder_id: u32,
     legacy: super::equations::CylinderEquation,
     ir: &CadIr,
@@ -1020,7 +1030,7 @@ pub(in crate::decode) fn fc05_cylinder_resolved_plane_witness(
     let Some(reference) = fc05_reference_cylinder(scan, cylinder_id, legacy) else {
         return (legacy, false);
     };
-    let plane_ids = fc05_neighbor_plane_ids(scan, cylinder_id, false);
+    let plane_ids = fc05_neighbor_plane_ids(scan, rows, cylinder_id, false);
     let local_planes = BTreeMap::new();
     choose_fc05_cylinder(&plane_ids, legacy, reference, |face, cylinder| {
         reconciled_model_plane(&local_planes, ir, source_carriers, face).is_some_and(|equation| {
@@ -1035,7 +1045,7 @@ pub(in crate::decode) fn fc05_cylinder_resolved_plane_witness(
         })
     })
     .map_or_else(
-        || fc05_cylinder_by_stored_planes(scan, cylinder_id, legacy, reference),
+        || fc05_cylinder_by_stored_planes(scan, rows, cylinder_id, legacy, reference),
         |winner| (winner, false),
     )
 }
@@ -1661,23 +1671,16 @@ fn plane_candidates_and_contradictions(
         };
         options.push(candidate);
     }
+    let visible_rows = SurfaceRows::new(&scan.surfaces.rows, |row| row.id);
+    let nonvisible_rows = SurfaceRows::new(&scan.surfaces.nonvisible_rows, |row| row.id);
+    let nonvisible_frames =
+        crate::uniqueness::UniqueById::new(&scan.planes.nonvisible_frames, |p| p.row.id);
     let mut complete_hidden_planes = BTreeSet::new();
     for stored in &scan.planes.nonvisible_frames {
         let row = &stored.row;
-        if scan
-            .surfaces
-            .rows
-            .iter()
-            .any(|visible| visible.id == row.id)
-            || crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id)
-                != Some(row)
-            || scan
-                .planes
-                .nonvisible_frames
-                .iter()
-                .filter(|p| p.row.id == row.id)
-                .count()
-                != 1
+        if visible_rows.contains(row.id)
+            || nonvisible_rows.get(row.id) != Some(row)
+            || nonvisible_frames.get(row.id).is_none()
         {
             continue;
         }
@@ -1698,11 +1701,7 @@ fn plane_candidates_and_contradictions(
     }
     for envelope in &scan.planes.nonvisible_envelopes {
         if complete_hidden_planes.contains(&envelope.surface_id)
-            || scan
-                .surfaces
-                .rows
-                .iter()
-                .any(|row| row.id == envelope.surface_id)
+            || visible_rows.contains(envelope.surface_id)
         {
             continue;
         }

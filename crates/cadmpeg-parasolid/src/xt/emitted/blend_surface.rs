@@ -873,7 +873,8 @@ fn arc_distance(point: Vec3, section: &Section) -> f64 {
     let height = dot(offset, normal);
     let planar = sub(offset, scale(normal, height));
     let angle = norm(cross(first, second)).atan2(dot(first, second));
-    let position = dot(cross(first_unit, planar), normal).atan2(dot(first_unit, planar));
+    let position =
+        Vector3::from(first_unit).signed_angle_to(Vector3::from(planar), Vector3::from(normal));
     if !(0.0..=angle).contains(&position) {
         return ends;
     }

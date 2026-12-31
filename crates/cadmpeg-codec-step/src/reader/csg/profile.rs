@@ -672,7 +672,7 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
 fn turn_between(center: Point3, normal: Vector3, start: Point3, end: Point3) -> Option<f64> {
     let from = unit(start.vector_from(center))?;
     let to = unit(end.vector_from(center))?;
-    let angle = normal.dot(from.cross(to)).atan2(from.dot(to));
+    let angle = from.signed_angle_to(to, normal);
     let angle = if angle <= 0.0 { angle + TAU } else { angle };
     Some(angle)
 }

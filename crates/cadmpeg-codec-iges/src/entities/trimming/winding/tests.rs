@@ -1467,10 +1467,9 @@ fn an_offset_of_an_open_surface_has_no_period_where_samples_of_its_sides_meet() 
     assert_eq!(axes.unwrap(), [None, None]);
 }
 
-/// The closed axes of the offset, at a distance that no seam gap shows, of the
-/// closed triangle tube whose sides u = 0 and u = 1 have different normals.
-#[test]
-fn an_offset_of_a_surface_with_a_crease_at_its_seam_has_no_period() {
+/// The closed axes of an offset of `base` at a distance that no seam gap shows,
+/// over the stated range `u` by [0, 1].
+fn offset_closed_axes(base_geometry: SolvedSurfaceGeometry, u: [f64; 2]) -> [Option<f64>; 2] {
     use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
     use cadmpeg_ir::geometry::{
         procedural_surfaces::ProceduralSurfaceDefinition, ProceduralSurface, Surface,
@@ -1480,29 +1479,13 @@ fn an_offset_of_a_surface_with_a_crease_at_its_seam_has_no_period() {
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::scalar::FiniteReal;
 
-    let column = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 1.0, z)];
-    let tube = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                column(0.0, 0.0),
-                column(1.0, 0.0),
-                column(0.0, 1.0),
-                column(0.0, 0.0),
-            ],
-            None,
-        ),
-        false,
-    )
-    .expect("closed tube");
     let base = SurfaceId::try_from("iges:model:surface#D1").unwrap();
     let offset = SurfaceId::try_from("iges:model:surface#D3").unwrap();
     let construction = ProceduralSurfaceId::mint("iges:model:procedural_surface#D3").unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.geometry.surfaces.push(Surface::new(
         base.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(tube)),
+        SurfaceGeometry::Solved(base_geometry),
     ));
     let geometry = SurfaceGeometry::Procedural {
         construction: construction.clone(),
@@ -1524,12 +1507,62 @@ fn an_offset_of_a_surface_with_a_crease_at_its_seam_has_no_period() {
         index: &index,
         surface_id: &offset,
         geometry: &geometry,
-        stated: [Some([0.0, 1.0]), Some([0.0, 1.0])],
+        stated: [Some(u), Some([0.0, 1.0])],
         resolution: 1.0e-3,
         fit_tolerance: 1.0e-3,
     };
-    let axes = with_service_context(b"", |ctx| super::support_closed_axes(&support, ctx));
-    assert_eq!(axes.unwrap(), [None, None]);
+    with_service_context(b"", |ctx| super::support_closed_axes(&support, ctx)).unwrap()
+}
+
+/// The base closes along u. Its two sides have one normal at v = 0.25, 0.5 and
+/// 0.75, and different normals between those places.
+#[test]
+fn an_offset_of_a_surface_with_a_crease_at_its_seam_has_no_period() {
+    let column = |x: f64, z: f64, bend: f64| {
+        (0..=8)
+            .map(|row| {
+                let height = if row % 2 == 1 { z + bend } else { z };
+                Point3::new(x, f64::from(row) / 8.0, height)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut v_knots = vec![0.0];
+    v_knots.extend((0..=8).map(|row| f64::from(row) / 8.0));
+    v_knots.push(1.0);
+    let tube = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, v_knots, false),
+        NurbsSurfaceLanes::new(
+            vec![
+                column(0.0, 0.0, 0.0),
+                column(1.0, 0.0, 0.3),
+                column(0.0, 1.0, 0.0),
+                column(-1.0, 0.0, 0.0),
+                column(0.0, 0.0, 0.0),
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("closed tube");
+    let axes = offset_closed_axes(SolvedSurfaceGeometry::Nurbs(tube), [0.0, 1.0]);
+    assert_eq!(axes, [None, None]);
+}
+
+/// Half a turn of an analytic base does not close: its sides are read.
+#[test]
+fn an_offset_of_half_a_cylinder_has_no_period() {
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("cylinder"),
+    );
+    let axes = offset_closed_axes(cylinder, [0.0, std::f64::consts::PI]);
+    assert_eq!(axes, [None, None]);
 }
 
 /// A full revolution that has no spline form keeps the period that its sides

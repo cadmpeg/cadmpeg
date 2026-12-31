@@ -16,6 +16,7 @@ use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
@@ -877,9 +878,7 @@ fn parse_model_ellipse(
     }
     // Verify start and end points against the parametric ellipse equation.
     let eval = |theta: f64| {
-        let (s, c) = theta.portable_sin_cos();
-        let lx = semi_major * c;
-        let ly = semi_minor * s;
+        let [[lx, ly], _] = ellipse::offsets([semi_major, semi_minor], theta);
         (
             cx + lx * cos_rot - ly * sin_rot,
             cy + lx * sin_rot + ly * cos_rot,

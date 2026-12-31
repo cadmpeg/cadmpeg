@@ -4816,6 +4816,8 @@ pub(in super::super) fn transfer_native_brep(
         );
     }
     let mut bounded_circle_curves: BTreeSet<_> = revolution_ranges.keys().copied().collect();
+    let surface_parameters =
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     for curve_id in &neutral_edge_curves {
         let [start, end] = edge_vertices[curve_id];
         let vis = scan.curves.visibility(*curve_id);
@@ -4919,7 +4921,7 @@ pub(in super::super) fn transfer_native_brep(
                 if range.is_none() && !refused_bound_circle {
                     if let Some(faces) = curve_faces.get(curve_id).copied() {
                         range = bounded_cylinder_circle_parameter_range(
-                            scan,
+                            &surface_parameters,
                             &mut geometry,
                             faces,
                             (&ir.geometry.surfaces, &surface_positions),

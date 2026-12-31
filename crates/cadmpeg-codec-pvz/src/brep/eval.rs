@@ -9,6 +9,7 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::math::array::{add, distance, norm, scale, sub};
 use cadmpeg_ir::numeric::minimum;
+use cadmpeg_ir::numeric::planar::ellipse;
 
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 
@@ -152,10 +153,11 @@ pub(crate) fn curve_point<const N: usize>(curve: &CurveGeometry<N>, t: f64) -> O
         return None;
     }
     match curve {
-        CurveGeometry::Circle(conic) | CurveGeometry::Ellipse(conic) => Some(add(
-            conic.center,
-            add(scale(conic.x, t.cos()), scale(conic.y, t.sin())),
-        )),
+        CurveGeometry::Circle(conic) | CurveGeometry::Ellipse(conic) => {
+            // The axes of a stored conic carry its radii.
+            let [[x, y], _] = ellipse::offsets([1.0, 1.0], t);
+            Some(add(conic.center, add(scale(conic.x, x), scale(conic.y, y))))
+        }
         CurveGeometry::Line { origin, direction } => Some(add(*origin, scale(*direction, t))),
         CurveGeometry::Point(point) => Some(*point),
         CurveGeometry::Bspline(curve) => bspline_curve_point(curve, t),

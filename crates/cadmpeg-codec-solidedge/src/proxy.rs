@@ -21,6 +21,7 @@ use cadmpeg_ir::geometry::nurbs::{
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::transform::Turn;
 
@@ -344,13 +345,14 @@ fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
             EllipseCurve::try_new(origin, axis, major_direction, radius, radius * ratio).ok()?;
         let endpoints = match angles {
             Some((start, end)) => {
-                let minor = curve.frame().binormal().as_raw().scale(radius * ratio);
+                let major = *curve.frame().reference().as_raw();
+                let across = *curve.frame().binormal().as_raw();
                 let at = |angle: f64| {
-                    let (sin, cos) = angle.sin_cos();
+                    let [[x, y], _] = ellipse::offsets([radius, radius * ratio], angle);
                     FinitePoint3::new(Point3::new(
-                        origin.x + cos * radial.x + sin * minor.x,
-                        origin.y + cos * radial.y + sin * minor.y,
-                        origin.z + cos * radial.z + sin * minor.z,
+                        origin.x + x * major.x + y * across.x,
+                        origin.y + x * major.y + y * across.y,
+                        origin.z + x * major.z + y * across.z,
                     ))
                 };
                 Some([at(start)?, at(end)?])

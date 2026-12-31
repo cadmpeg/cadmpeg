@@ -21,6 +21,7 @@ use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FinitePoint3, PositiveLength, UnitVector2};
@@ -887,17 +888,11 @@ fn emit_ellipse_arc(
     let start = arc.start.get();
     let end = arc.end.get();
     let at = |angle: f64| {
-        let (cos, sin) = (angle.cos(), angle.sin());
+        let [[x, y], _] = ellipse::offsets([major_radius, minor_radius], angle);
         Point3::new(
-            center.x
-                + major_radius * cos * major_direction.x
-                + minor_radius * sin * minor_direction.x,
-            center.y
-                + major_radius * cos * major_direction.y
-                + minor_radius * sin * minor_direction.y,
-            center.z
-                + major_radius * cos * major_direction.z
-                + minor_radius * sin * minor_direction.z,
+            center.x + x * major_direction.x + y * minor_direction.x,
+            center.y + x * major_direction.y + y * minor_direction.y,
+            center.z + x * major_direction.z + y * minor_direction.z,
         )
     };
     let stored_start = at(start);

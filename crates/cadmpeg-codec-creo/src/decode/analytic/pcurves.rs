@@ -2303,7 +2303,7 @@ pub(in crate::decode) type NativePcurveCandidates =
     BTreeMap<(u32, u32), Vec<([[f64; 2]; 2], usize)>>;
 
 pub(in crate::decode) fn bounded_cylinder_circle_parameter_range(
-    scan: &ContainerScan<'_>,
+    parameters: &crate::uniqueness::UniqueById<'_, crate::surface::SurfaceParameterRecord>,
     geometry: &mut CurveGeometry,
     faces: [u32; 2],
     (surfaces, positions): (&[Surface], &ModelSurfacePositions),
@@ -2315,9 +2315,7 @@ pub(in crate::decode) fn bounded_cylinder_circle_parameter_range(
     }
     let mut frames = Vec::new();
     for face in faces {
-        let Some(record) =
-            crate::surface::unique_surface_parameter(&scan.surfaces.parameters, face)
-        else {
+        let Some(record) = parameters.get(face) else {
             continue;
         };
         if record.kind() != crate::surface::SurfaceKind::Cylinder {

@@ -294,7 +294,7 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
         first.z - along * normal.z,
     );
     let across = *UnitVector3::normalized(across)?.as_raw();
-    let angle = first.cross(last).dot(normal).atan2(first.dot(last));
+    let angle = first.signed_angle_to(last, normal);
     let turn = if arc.start == arc.end {
         TAU
     } else {

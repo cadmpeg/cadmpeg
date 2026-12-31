@@ -12,6 +12,7 @@ use super::analytic::{
 use super::SolvedCurveGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::numeric::planar::ellipse;
 use crate::scalar::{FinitePoint3, UnitVector3};
 
 const EPS_CONIC_COEFFICIENT: f64 = 1.0e-12;
@@ -434,14 +435,13 @@ mod tests {
             .flat_map(|t| match curve {
                 SolvedCurveGeometry::Circle(circle) => {
                     let radius = circle.radius().get();
-                    let point = |x, y| place(circle.center().get(), circle.frame(), x, y);
-                    [point(radius * t.cos(), radius * t.sin()); 2]
+                    let [[x, y], _] = ellipse::offsets([radius, radius], t);
+                    [place(circle.center().get(), circle.frame(), x, y); 2]
                 }
-                SolvedCurveGeometry::Ellipse(ellipse) => {
-                    let (major, minor) =
-                        (ellipse.major_radius().get(), ellipse.minor_radius().get());
-                    let point = |x, y| place(ellipse.center().get(), ellipse.frame(), x, y);
-                    [point(major * t.cos(), minor * t.sin()); 2]
+                SolvedCurveGeometry::Ellipse(conic) => {
+                    let radii = [conic.major_radius().get(), conic.minor_radius().get()];
+                    let [[x, y], _] = ellipse::offsets(radii, t);
+                    [place(conic.center().get(), conic.frame(), x, y); 2]
                 }
                 SolvedCurveGeometry::Parabola(parabola) => {
                     let focal = parabola.focal_distance().get();

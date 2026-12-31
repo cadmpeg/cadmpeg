@@ -469,7 +469,7 @@ impl Rim {
             .map(|(from, to)| {
                 let from = from - axis.scale(from.dot(axis));
                 let to = to - axis.scale(to.dot(axis));
-                axis.dot(from.cross(to)).portable_atan2(from.dot(to))
+                from.signed_angle_to(to, axis)
             })
             .sum();
         turn.abs() > std::f64::consts::PI

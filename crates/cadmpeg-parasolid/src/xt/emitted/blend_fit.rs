@@ -6,6 +6,7 @@
 //! pieces within [`BLEND_FIT_TOLERANCE_MM`].
 
 use cadmpeg_ir::eval::decode;
+use cadmpeg_ir::numeric::solve::projection_step;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, RwLock};
@@ -1269,7 +1270,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 return None;
             }
             let offset = point.vector_from(at);
-            let projected = derivative.dot(offset) / speed;
+            let projected = projection_step(derivative, offset)?.get();
             let outward = (s >= upper && projected > 0.0) || (s <= lower && projected < 0.0);
             let rounding =
                 super::evaluate::rounding_scale(after) + super::evaluate::rounding_scale(before);

@@ -113,6 +113,7 @@ fn fc05_model_witness_uses_a_unique_reference_when_tangency_improves() {
     let witness = {
         fc05_cylinder_model_witness(
             &scan,
+            &crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id),
             2,
             CylinderEquation {
                 origin: [0.0, 0.0, 0.0],
@@ -144,6 +145,7 @@ fn resolved_adjacent_plane_selects_the_bound_reference_circle() {
     };
     let (witness, assumed) = fc05_cylinder_resolved_plane_witness(
         &scan,
+        &crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id),
         2,
         legacy,
         &ir,

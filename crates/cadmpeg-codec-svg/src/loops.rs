@@ -7,6 +7,7 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::numeric::planar::ellipse;
 
 use crate::css::FillRule;
 
@@ -288,10 +289,10 @@ fn append_curve_points(curve: &LoweredCurve, reversed: bool, out: &mut Vec<[f64;
                 let frac = f64::from(k) / f64::from(steps);
                 let u = if reversed { 1.0 - frac } else { frac };
                 let theta = t0 + u * span;
-                let (s, c) = theta.portable_sin_cos();
+                let [[x, y], _] = ellipse::offsets(radii, theta);
                 let pt = [
-                    center[0] + radii[0] * c * major[0] + radii[1] * s * minor[0],
-                    center[1] + radii[0] * c * major[1] + radii[1] * s * minor[1],
+                    center[0] + x * major[0] + y * minor[0],
+                    center[1] + x * major[1] + y * minor[1],
                 ];
                 push_distinct(out, pt);
             }

@@ -7509,9 +7509,8 @@ fn circular_arc_first_order(
     let angle = sine.portable_atan2(cosine);
     let transverse = axis.cross(first_radius);
     let (section_sine, section_cosine) = (u * angle).portable_sin_cos();
-    let radial = vector_sum(&[(section_cosine, first_radius), (section_sine, transverse)]);
-    let angular_direction =
-        vector_sum(&[(-section_sine, first_radius), (section_cosine, transverse)]);
+    let [radial, angular_direction] =
+        canal::turned_radius(first_radius, transverse, (section_sine, section_cosine));
     let point = admit_point(arc_point(center, [first.0, second.0], radius, radial, u))?;
     let first_order = (|| {
         let first_radius_v = first_radius_v?;
@@ -8350,24 +8349,11 @@ fn pcurve_uv_unsettled(
             let y_axis = ellipse_pcurve.y_axis();
             let major_radius = ellipse_pcurve.major_radius();
             let minor_radius = ellipse_pcurve.minor_radius();
-            let cosine = t.portable_cos();
-            let sine = t.portable_sin();
+            let [[x, y], [dx, dy]] = ellipse::offsets([major_radius.get(), minor_radius.get()], t);
             (
-                offset2(
-                    center.get(),
-                    &[
-                        (major_radius.get() * cosine, x_axis.get()),
-                        (minor_radius.get() * sine, y_axis.get()),
-                    ],
-                ),
-                Point2::new(
-                    -major_radius.get() * sine * x_axis.u + minor_radius.get() * cosine * y_axis.u,
-                    -major_radius.get() * sine * x_axis.v + minor_radius.get() * cosine * y_axis.v,
-                ),
-                Point2::new(
-                    -major_radius.get() * cosine * x_axis.u - minor_radius.get() * sine * y_axis.u,
-                    -major_radius.get() * cosine * x_axis.v - minor_radius.get() * sine * y_axis.v,
-                ),
+                offset2(center.get(), &[(x, x_axis.get()), (y, y_axis.get())]),
+                Point2::new(dx * x_axis.u + dy * y_axis.u, dx * x_axis.v + dy * y_axis.v),
+                Point2::new(-x * x_axis.u - y * y_axis.u, -x * x_axis.v - y * y_axis.v),
             )
         }
         PcurveGeometry::Harmonic(harmonic_pcurve) => {

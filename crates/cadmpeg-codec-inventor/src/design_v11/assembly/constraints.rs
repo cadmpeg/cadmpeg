@@ -1192,7 +1192,7 @@ fn signed_angle(from: [f64; 3], to: [f64; 3], about: [f64; 3]) -> Option<f64> {
         (length > SENSE_TOLERANCE).then(|| scale(across, 1.0 / length))
     };
     let (from, to) = (projected(from)?, projected(to)?);
-    let angle = dot(cross(from, to), about).atan2(dot(from, to));
+    let angle = Vector3::from(from).signed_angle_to(Vector3::from(to), Vector3::from(about));
     angle.is_finite().then_some(angle)
 }
 

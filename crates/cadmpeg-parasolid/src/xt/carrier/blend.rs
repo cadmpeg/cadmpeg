@@ -14,6 +14,7 @@ use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::canal::turned_radius;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::edge_range::parameter_in_closed_turn;
 use cadmpeg_ir::eval::foot::{
@@ -37,11 +38,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::polynomial::{real_polynomial_roots, BoundedCoefficient};
+use cadmpeg_ir::numeric::polynomial::{bernstein_roots, real_polynomial_roots, BoundedCoefficient};
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::owners::loops_from_faces;
-use cadmpeg_ir::transform::Turn;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
@@ -900,8 +901,11 @@ fn search_blend_surface_foot(
         )?
         .map(|(_, tangent, first, second, radius)| {
             let alpha = first.signed_angle_to(second, *tangent.as_raw());
-            let radial = Turn::new(tangent, v * alpha).vector(first);
-            let section_tangent = tangent.as_raw().cross(radial);
+            let [_, section_tangent] = turned_radius(
+                first,
+                tangent.as_raw().cross(first),
+                (v * alpha).portable_sin_cos(),
+            );
             Vector3::new(
                 radius * alpha * section_tangent.x,
                 radius * alpha * section_tangent.y,
@@ -1915,7 +1919,11 @@ fn blend_surface_point_from_frame(
     v: f64,
 ) -> Point3 {
     let alpha = first.signed_angle_to(second, *tangent.as_raw());
-    let radial = Turn::new(tangent, v * alpha).vector(first);
+    let [radial, _] = turned_radius(
+        first,
+        tangent.as_raw().cross(first),
+        (v * alpha).portable_sin_cos(),
+    );
     Point3::new(
         center.x + radius * radial.x,
         center.y + radius * radial.y,
@@ -3706,220 +3714,20 @@ pub struct ScalarBezierSpan {
     pub controls: Vec<f64>,
 }
 
-const STACK_SCALAR_BEZIER_CONTROLS: usize = 16;
-
-enum SpanControls {
-    Stack {
-        values: [f64; STACK_SCALAR_BEZIER_CONTROLS],
-        len: usize,
-    },
-    Heap(Vec<f64>),
-}
-
-impl SpanControls {
-    fn from_vec(values: Vec<f64>) -> Self {
-        if values.len() <= STACK_SCALAR_BEZIER_CONTROLS {
-            let mut buf = [0.0_f64; STACK_SCALAR_BEZIER_CONTROLS];
-            buf[..values.len()].copy_from_slice(&values);
-            Self::Stack {
-                values: buf,
-                len: values.len(),
-            }
-        } else {
-            Self::Heap(values)
-        }
-    }
-
-    fn as_slice(&self) -> &[f64] {
-        match self {
-            Self::Stack { values, len } => &values[..*len],
-            Self::Heap(values) => values.as_slice(),
-        }
-    }
-
-    fn split(self, domain: [f64; 2], middle: f64) -> (([f64; 2], Self), ([f64; 2], Self)) {
-        match self {
-            Self::Stack { values, len } => {
-                #[inline]
-                fn split_fixed<const N: usize>(
-                    mut values: [f64; STACK_SCALAR_BEZIER_CONTROLS],
-                ) -> (
-                    [f64; STACK_SCALAR_BEZIER_CONTROLS],
-                    [f64; STACK_SCALAR_BEZIER_CONTROLS],
-                ) {
-                    let mut first = [0.0_f64; STACK_SCALAR_BEZIER_CONTROLS];
-                    for (level, slot) in first.iter_mut().enumerate().take(N) {
-                        *slot = values[0];
-                        for index in 0..N - level - 1 {
-                            values[index] = values[index].midpoint(values[index + 1]);
-                        }
-                    }
-                    (first, values)
-                }
-                let (first, second) = match len {
-                    1 => split_fixed::<1>(values),
-                    2 => split_fixed::<2>(values),
-                    3 => split_fixed::<3>(values),
-                    4 => split_fixed::<4>(values),
-                    5 => split_fixed::<5>(values),
-                    6 => split_fixed::<6>(values),
-                    7 => split_fixed::<7>(values),
-                    8 => split_fixed::<8>(values),
-                    9 => split_fixed::<9>(values),
-                    10 => split_fixed::<10>(values),
-                    11 => split_fixed::<11>(values),
-                    12 => split_fixed::<12>(values),
-                    13 => split_fixed::<13>(values),
-                    14 => split_fixed::<14>(values),
-                    15 => split_fixed::<15>(values),
-                    16 => split_fixed::<16>(values),
-                    _ => {
-                        let mut values = values;
-                        let mut first = [0.0_f64; STACK_SCALAR_BEZIER_CONTROLS];
-                        for (level, slot) in first.iter_mut().enumerate().take(len) {
-                            *slot = values[0];
-                            for index in 0..len - level - 1 {
-                                values[index] = values[index].midpoint(values[index + 1]);
-                            }
-                        }
-                        (first, values)
-                    }
-                };
-                (
-                    ([domain[0], middle], Self::Stack { values: first, len }),
-                    (
-                        [middle, domain[1]],
-                        Self::Stack {
-                            values: second,
-                            len,
-                        },
-                    ),
-                )
-            }
-            Self::Heap(controls) => {
-                let (first, second) =
-                    subdivide_scalar_bezier_span(ScalarBezierSpan { domain, controls }, middle);
-                (
-                    (first.domain, Self::Heap(first.controls)),
-                    (second.domain, Self::Heap(second.controls)),
-                )
-            }
-        }
-    }
-}
-
 /// Return the isolated roots of one scalar Bezier span within the geometry budget.
 pub fn scalar_bezier_roots_with_budget(
     span: ScalarBezierSpan,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Option<ScalarBezierRoots> {
-    let scale = span
-        .controls
-        .iter()
-        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    let tolerance = 64.0 * f64::EPSILON * scale;
-    let constant = span.controls.iter().all(|value| *value == 0.0);
-    if constant {
+    if span.controls.iter().all(|value| *value == 0.0) {
         return Some(ScalarBezierRoots::Constant);
     }
-    let mut parameters = Vec::new();
-    if span
-        .controls
-        .first()
-        .is_some_and(|value| value.abs() <= tolerance)
-    {
-        parameters.push(span.domain[0]);
+    let [low, high] = span.domain;
+    let mut parameters = bernstein_roots(&span.controls, &mut || geometry_budget.charge())?;
+    for parameter in &mut parameters {
+        *parameter = cadmpeg_ir::scalar::interpolate(low, high, *parameter)?.get();
     }
-    if span
-        .controls
-        .last()
-        .is_some_and(|value| value.abs() <= tolerance)
-    {
-        parameters.push(span.domain[1]);
-    }
-    let domain = span.domain;
-    let mut intervals = vec![(span.domain, SpanControls::from_vec(span.controls))];
-    while let Some((span_domain, controls)) = intervals.pop() {
-        if !geometry_budget.charge() {
-            return None;
-        }
-        let slice = controls.as_slice();
-        if !scalar_bernstein_has_sign_variation(slice) {
-            continue;
-        }
-        let middle = cadmpeg_ir::scalar::interpolate(span_domain[0], span_domain[1], 0.5)?;
-        let middle = middle.get();
-        if middle == span_domain[0] || middle == span_domain[1] {
-            let first_value = scalar_bezier_value(slice, span_domain[0], span_domain).abs();
-            let second_value = scalar_bezier_value(slice, span_domain[1], span_domain).abs();
-            let (parameter, value) = if first_value.total_cmp(&second_value).is_le() {
-                (span_domain[0], first_value)
-            } else {
-                (span_domain[1], second_value)
-            };
-            if value <= tolerance {
-                parameters.push(parameter);
-            }
-            continue;
-        }
-        let (first, second) = controls.split(span_domain, middle);
-        if first.1.as_slice().last().is_some_and(|value| *value == 0.0) {
-            parameters.push(middle);
-        }
-        intervals.push(second);
-        intervals.push(first);
-    }
-    parameters.sort_by(f64::total_cmp);
-    parameters.dedup_by(|first, second| {
-        let first = cadmpeg_ir::scalar::parameter_fraction(*first, domain[0], domain[1]);
-        let second = cadmpeg_ir::scalar::parameter_fraction(*second, domain[0], domain[1]);
-        first.zip(second).is_some_and(|(first, second)| {
-            (first.get() - second.get()).abs() <= 64.0 * f64::EPSILON
-        })
-    });
     Some(ScalarBezierRoots::Isolated(parameters))
-}
-
-fn scalar_bernstein_has_sign_variation(controls: &[f64]) -> bool {
-    let mut previous = None;
-    for &value in controls {
-        if value == 0.0 {
-            continue;
-        }
-        let positive = value.is_sign_positive();
-        if previous.is_some_and(|prev| prev != positive) {
-            return true;
-        }
-        previous = Some(positive);
-    }
-    false
-}
-
-fn subdivide_scalar_bezier_span(
-    span: ScalarBezierSpan,
-    middle: f64,
-) -> (ScalarBezierSpan, ScalarBezierSpan) {
-    let count = span.controls.len();
-    let mut levels = span.controls;
-    let first: Vec<f64> = (0..count)
-        .map(|level| {
-            let control = levels[0];
-            for index in 0..count - level - 1 {
-                levels[index] = levels[index].midpoint(levels[index + 1]);
-            }
-            control
-        })
-        .collect();
-    (
-        ScalarBezierSpan {
-            domain: [span.domain[0], middle],
-            controls: first,
-        },
-        ScalarBezierSpan {
-            domain: [middle, span.domain[1]],
-            controls: levels,
-        },
-    )
 }
 
 fn scalar_bezier_value(controls: &[f64], parameter: f64, domain: [f64; 2]) -> f64 {

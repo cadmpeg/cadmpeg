@@ -181,10 +181,13 @@ fn bounded_cylinder_envelope_selects_the_circle_interval() {
             [1.0, 0.0, 0.0],
             2.0,
         ));
+        let parameters = crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| {
+            record.surface_id
+        });
         let range = |points| {
             let mut geometry = circle.clone();
             let selected = super::super::bounded_cylinder_circle_parameter_range(
-                &scan,
+                &parameters,
                 &mut geometry,
                 [10, 0],
                 (

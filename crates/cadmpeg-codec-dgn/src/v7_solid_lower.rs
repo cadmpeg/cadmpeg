@@ -11,6 +11,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, TessellationId};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{BodyKind, Color, LoopRing, Sense};
@@ -939,11 +940,8 @@ fn sample_profile(
             let mut pts = Vec::with_capacity(sample_count);
             for i in 0..sample_count {
                 let theta = (usize_to_f64(i) / usize_to_f64(sample_count)) * TAU;
-                let (sin_t, cos_t) = theta.sin_cos();
-                pts.push(add(
-                    origin,
-                    add(scale_vec(ax, rx * cos_t), scale_vec(ay, ry * sin_t)),
-                ));
+                let [[x, y], _] = ellipse::offsets([rx, ry], theta);
+                pts.push(add(origin, add(scale_vec(ax, x), scale_vec(ay, y))));
             }
             Some(SampledProfile {
                 points: pts,
@@ -978,11 +976,8 @@ fn sample_profile(
             let mut pts = Vec::with_capacity(count);
             for i in 0..count {
                 let theta = start_rad + (usize_to_f64(i) / usize_to_f64(sample_count)) * sweep_rad;
-                let (sin_t, cos_t) = theta.sin_cos();
-                pts.push(add(
-                    origin,
-                    add(scale_vec(ax, rx * cos_t), scale_vec(ay, ry * sin_t)),
-                ));
+                let [[x, y], _] = ellipse::offsets([rx, ry], theta);
+                pts.push(add(origin, add(scale_vec(ax, x), scale_vec(ay, y))));
             }
             Some(SampledProfile {
                 points: pts,

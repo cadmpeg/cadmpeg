@@ -342,13 +342,14 @@ pub(super) fn source_meta(
         crate::coverage::DECODED_CROSS_SECTION_SURFACE_PARAMETER_RECORD_COUNT,
         scan.surfaces.cross_section_parameters.len(),
     );
+    let surface_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     coverage.record(
         crate::coverage::DECODED_POSITIONAL_EXTRUSION_DIRECTION_COUNT,
         scan.surfaces
             .parameters
             .iter()
             .filter(|record| {
-                crate::surface::unique_surface_row(&scan.surfaces.rows, record.surface_id).is_some()
+                surface_rows.get(record.surface_id).is_some()
                     && record.extrusion_direction().is_some()
             })
             .count(),

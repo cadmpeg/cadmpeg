@@ -346,7 +346,7 @@ fn offset_point(
 
 fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {
     let ends = point.distance(start).min(point.distance(end));
-    let Some((center, normal, radius)) = circle::through_3d(start, middle, end) else {
+    let Some((center, normal, radius, sweep)) = circle::arc_3d(start, middle, end) else {
         return ends.min(point.distance(middle));
     };
     let normal = *normal.as_raw();
@@ -360,8 +360,7 @@ fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {
             std::f64::consts::TAU,
         )
     };
-    let span_end = end.vector_from(center);
-    if turn(from) > turn(span_end) {
+    if turn(from) > sweep {
         return ends;
     }
     let in_plane = from.dot(first).hypot(from.dot(second));

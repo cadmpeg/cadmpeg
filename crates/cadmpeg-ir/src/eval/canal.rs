@@ -22,6 +22,18 @@ pub fn section_turn(angle: f64, sweep: f64, near: f64) -> f64 {
     nearest_turn(angle, near * sweep, TAU) / sweep
 }
 
+/// The unit radius of a circle section that has turned from `start` toward
+/// `across`, a unit radius normal to it, by the angle of which `sine` and
+/// `cosine` are given, and the derivative of that radius with respect to the
+/// angle.
+#[must_use]
+pub fn turned_radius(start: Vector3, across: Vector3, (sine, cosine): (f64, f64)) -> [Vector3; 2] {
+    [
+        super::vector_sum(&[(cosine, start), (sine, across)]),
+        super::vector_sum(&[(-sine, start), (cosine, across)]),
+    ]
+}
+
 /// The first parameters that `admit` gives for a start: `seed`, then the place
 /// in the section of the nearest spine point, then the nearest places of a
 /// `grid` with their distances.

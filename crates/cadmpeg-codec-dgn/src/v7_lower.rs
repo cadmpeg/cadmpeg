@@ -21,6 +21,7 @@ use cadmpeg_ir::ids::{
     PmiId, PointId, ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -1122,11 +1123,11 @@ impl Lowerer<'_, '_> {
             return Ok(None);
         };
         let eval_conic = |t: f64| {
-            let (s, c) = t.sin_cos();
+            let [[x, y], _] = ellipse::offsets([major_r, minor_r], t);
             [
-                origin[0] + major_r * c * u_axis[0] + minor_r * s * v_axis[0],
-                origin[1] + major_r * c * u_axis[1] + minor_r * s * v_axis[1],
-                origin[2] + major_r * c * u_axis[2] + minor_r * s * v_axis[2],
+                origin[0] + x * u_axis[0] + y * v_axis[0],
+                origin[1] + x * u_axis[1] + y * v_axis[1],
+                origin[2] + x * u_axis[2] + y * v_axis[2],
             ]
         };
         let v0 = self.alloc_vertex(eval_conic(t0))?;

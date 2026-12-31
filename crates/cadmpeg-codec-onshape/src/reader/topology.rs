@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use cadmpeg_core::json;
+use cadmpeg_ir::numeric::planar::circle::sweep_over;
 use serde_json::Value;
 
 mod evaluations;
@@ -89,8 +90,7 @@ fn conic_forward(
         Ok(alignment > 0.0)
     } else {
         let (from, mid_angle, to) = open_angles()?;
-        let turn = |target: f64| f64::rem_euclid(target - from, std::f64::consts::TAU);
-        Ok(turn(mid_angle) < turn(to))
+        Ok(sweep_over(from, mid_angle, to) > 0.0)
     }
 }
 

@@ -109,7 +109,7 @@ fn pair([first, second]: [&[Point3]; 2], (origin, axis): (Point3, UnitVector3)) 
         {
             return None;
         }
-        let angle = axis.as_raw().dot(from.cross(to)).atan2(from.dot(to));
+        let angle = from.signed_angle_to(to, *axis.as_raw());
         angle.is_finite().then_some([near, far, angle, high - low])
     };
     let mut relations = first.iter().zip(second).map(relation);

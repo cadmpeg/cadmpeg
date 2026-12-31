@@ -9,6 +9,7 @@ use super::{coordinate, number, rows, Mapping, Report};
 use crate::archive::Bundle;
 use crate::loss::OnshapeLossCode;
 use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::numeric::planar::ellipse;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -271,8 +272,8 @@ fn ellipse(
     let span = parameters(row)?;
     let mut reached = [false; 2];
     for ((_, parameter), point) in span.iter().zip(ends(entity, row, solution)?) {
-        let (sine, cosine) = parameter.sin_cos();
-        let [major, minor] = [radii[0] * cosine, radii[1] * sense * sine];
+        let [[major, across], _] = ellipse::offsets(radii, *parameter);
+        let minor = sense * across;
         reached[0] |= major.abs() > SOLVED_END_TOLERANCE_M;
         reached[1] |= minor.abs() > SOLVED_END_TOLERANCE_M;
         let at = [x + major * dx - minor * dy, y + major * dy + minor * dx];

@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, ExtrusionSurfaceConstruction, LinearSweepSurfaceConstruction,
 };
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
@@ -174,9 +174,9 @@ fn a_linear_sweep_of_a_circle_measures_the_cylinder_side() {
     assert_measured(only_face(&report).measures().area(), expected, expected);
 }
 
-/// The directrix is a cache that states no deviation, and no edge uses it.
-#[test]
-fn a_face_names_the_unstated_cache_that_its_sweep_directrix_reads() {
+/// A band whose directrix is a cache that states no deviation, and that no
+/// edge uses.
+fn band_with_an_unstated_directrix() -> (CadIr, SurfaceId, ProceduralSurfaceDefinition) {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve};
     use cadmpeg_ir::ids::ProceduralCurveId;
@@ -206,15 +206,13 @@ fn a_face_names_the_unstated_cache_that_its_sweep_directrix_reads() {
         construction,
         cache: Some(circle),
     };
-    make_procedural(
-        &mut ir,
-        &surface,
-        "sweep",
-        ProceduralSurfaceDefinition::LinearSweep(
-            LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(0.0, 0.0, 1.0))
-                .unwrap(),
-        ),
+    let sweep = ProceduralSurfaceDefinition::LinearSweep(
+        LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(0.0, 0.0, 1.0)).unwrap(),
     );
+    (ir, surface, sweep)
+}
+
+fn faces_that_name_an_unstated_cache(mut ir: CadIr) {
     ir.finalize();
     let report = measure(&ir, &faces());
     let face = only_face(&report).face().to_owned();
@@ -225,6 +223,36 @@ fn a_face_names_the_unstated_cache_that_its_sweep_directrix_reads() {
         .map(|caveat| caveat.entity())
         .collect();
     assert_eq!(named, [Some(face.as_str())]);
+}
+
+#[test]
+fn a_face_names_the_unstated_cache_that_its_sweep_directrix_reads() {
+    let (mut ir, surface, sweep) = band_with_an_unstated_directrix();
+    make_procedural(&mut ir, &surface, "sweep", sweep);
+    faces_that_name_an_unstated_cache(ir);
+}
+
+#[test]
+fn a_face_names_the_unstated_cache_that_its_bounded_support_reads() {
+    let (mut ir, surface, sweep) = band_with_an_unstated_directrix();
+    let support = SurfaceId::mint("test:model:surface#support").unwrap();
+    let plane = ir.geometry.surfaces[0].geometry.clone();
+    ir.geometry
+        .surfaces
+        .push(Surface::new(support.clone(), plane));
+    make_procedural(&mut ir, &support, "sweep", sweep);
+    make_procedural(
+        &mut ir,
+        &surface,
+        "bounded",
+        ProceduralSurfaceDefinition::CurveBounded {
+            support,
+            boundaries: Vec::new(),
+            boundary_pcurves: Vec::new(),
+            implicit_outer: true,
+        },
+    );
+    faces_that_name_an_unstated_cache(ir);
 }
 
 #[test]

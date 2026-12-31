@@ -1597,7 +1597,7 @@ fn section_parameter(section: RollingBallSection, point: Point3) -> Option<f64> 
     let normal = first.cross(second);
     let axis = unit(normal)?;
     let sweep = normal.norm().portable_atan2(first.dot(second));
-    let angle = axis.dot(first.cross(arm)).portable_atan2(first.dot(arm));
+    let angle = first.signed_angle_to(arm, axis);
     (sweep > 0.0).then(|| section_turn(angle, sweep, 0.5))
 }
 

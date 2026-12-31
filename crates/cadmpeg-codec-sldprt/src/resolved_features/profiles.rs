@@ -6286,8 +6286,10 @@ mod detached_legacy_sketch_tests {
                 radii,
                 bounds: Some(bounds),
             } => bounds.map(|at| {
-                let (sin, cos) = at.get().sin_cos();
-                let (along, across) = (radii.major().get() * cos, radii.minor().get() * sin);
+                let [[along, across], _] = cadmpeg_ir::numeric::planar::ellipse::offsets(
+                    [radii.major().get(), radii.minor().get()],
+                    at.get(),
+                );
                 let (sin, cos) = major_angle.get().sin_cos();
                 [
                     center.u + along * cos - across * sin,

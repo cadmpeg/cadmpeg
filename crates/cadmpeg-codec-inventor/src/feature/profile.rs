@@ -19,6 +19,7 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle::sweep_through;
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -1224,22 +1225,15 @@ impl<'a> Piece<'a> {
                 on_circle(start, center, radius)?;
                 on_circle(end, center, radius)?;
                 let tolerance = EPS_PROFILE_WIRE_POINT_MM / radius.get();
-                let at = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
                 if distance(start, end) <= EPS_PROFILE_WIRE_POINT_MM {
                     ([0.0, TAU], true)
                 } else {
                     let middle = frame.uv(edge.middle?)?;
                     on_circle(middle, center, radius)?;
-                    let (first, last) = (at(start), at(end));
-                    let ccw = |from: f64, to: f64| f64::rem_euclid(to - from, TAU);
-                    let from = if ccw(first, at(middle)) < ccw(first, last) {
-                        first
-                    } else {
-                        last
-                    };
-                    let to = if from == first { last } else { first };
-                    let from = f64::rem_euclid(from, TAU);
-                    let span = ccw(from, to);
+                    let (first, sweep) = sweep_through(center, start, middle, end);
+                    let from =
+                        f64::rem_euclid(if sweep > 0.0 { first } else { first + sweep }, TAU);
+                    let span = sweep.abs();
                     (span > tolerance).then_some(())?;
                     ([from, from + span], false)
                 }

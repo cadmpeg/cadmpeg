@@ -2,6 +2,7 @@
 //! Solved caches of subset curves on the subset's local parameter.
 
 use crate::math::portable::Portable;
+use crate::numeric::planar::ellipse;
 use std::f64::consts::PI;
 
 use super::SubsetCurveConstruction;
@@ -98,15 +99,12 @@ fn local_geometry(
 
 fn phased_ellipse(ellipse: &EllipseCurve, angle: f64, sense: bool) -> Option<SolvedCurveGeometry> {
     let (major, minor) = (ellipse.major_radius().get(), ellipse.minor_radius().get());
-    let (sin, cos) = angle.portable_sin_cos();
+    let [place, [x, y]] = ellipse::offsets([major, minor], angle);
     let turn = if sense { 1.0 } else { -1.0 };
     placed_conic(
         SolvedCurveGeometry::Circle(unit_conic(|o, z, x| CircleCurve::try_new(o, z, x, 1.0))?),
         ellipse.frame(),
-        [
-            [major * cos, minor * sin],
-            [-turn * major * sin, turn * minor * cos],
-        ],
+        [place, [turn * x, turn * y]],
         ellipse.center().get(),
     )
 }

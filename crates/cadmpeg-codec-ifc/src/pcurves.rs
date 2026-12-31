@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::pcurve::{
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::topology::{PcurveUse, Sense};
 
 use crate::geom_math::{cartesian_point_2d, direction_2d, dot, sub, Vec2, Vec3};
@@ -207,11 +208,11 @@ pub(crate) fn eval_curve_meta_3d(meta: &CurveMeta, t: f64) -> Option<Vec3> {
             rx,
             ry,
         } => {
-            let (st, ct) = t.sin_cos();
+            let [[x, y], _] = ellipse::offsets([rx, ry], t);
             Some([
-                center[0] + rx * ct * x_axis[0] + ry * st * y_axis[0],
-                center[1] + rx * ct * x_axis[1] + ry * st * y_axis[1],
-                center[2] + rx * ct * x_axis[2] + ry * st * y_axis[2],
+                center[0] + x * x_axis[0] + y * y_axis[0],
+                center[1] + x * x_axis[1] + y * y_axis[1],
+                center[2] + x * x_axis[2] + y * y_axis[2],
             ])
         }
         CurveMeta::Nurbs(curve) => eval_nurbs_curve_3d(curve, t),

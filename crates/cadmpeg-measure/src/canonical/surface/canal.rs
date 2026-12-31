@@ -19,16 +19,18 @@ use std::sync::Arc;
 
 use cadmpeg_ir::eval::canal::{
     canal_parameters, curve_follow, distance_hessian, plane_row, section_rates, section_turn,
-    surface_follow, Rows, SectionRates,
+    surface_follow, turned_radius, Rows, SectionRates,
 };
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::procedural::{refine, skipped, RefineCache};
-use super::{Chart, Partials, SecondPartials};
+use super::{Chart, Partials, SecondPartials, TorusChart};
 use crate::cached_values::Placement;
 use crate::canonical::curve::CurveChart;
 use crate::context::Eval;
@@ -146,10 +148,10 @@ impl CanalColumn {
         let frame = &self.centre;
         let rates = &self.rates;
         let (sine, cosine) = (s * frame.beta).sin_cos();
-        let point = offset(frame.centre, frame.turned(sine, cosine).scale(canal.radius));
         let across = frame.across;
-        let ds =
-            combine(&[(-sine, frame.start), (cosine, across)]).scale(canal.radius * frame.beta);
+        let [radial, angular] = turned_radius(frame.start, across, (sine, cosine));
+        let point = offset(frame.centre, radial.scale(canal.radius));
+        let ds = angular.scale(canal.radius * frame.beta);
         let across_rate = self.across_rate;
         let turn = s * rates.beta;
         let dt = combine(&[
@@ -214,13 +216,73 @@ impl Section {
 
 impl Frame {
     fn direction(&self, s: f64) -> Vector3 {
-        let (sine, cosine) = (s * self.beta).sin_cos();
-        self.turned(sine, cosine)
+        let [radial, _] = turned_radius(self.start, self.across, (s * self.beta).sin_cos());
+        radial
     }
+}
 
-    fn turned(&self, sine: f64, cosine: f64) -> Vector3 {
-        combine(&[(cosine, self.start), (sine, self.across)])
+/// The solved surface that a plane, cylinder, sphere or torus chart
+/// parametrizes. A foot does not depend on the parametrization.
+fn foot_carrier(chart: &Chart<'_>) -> Option<SolvedSurfaceGeometry> {
+    match chart {
+        Chart::Plane(plane) => {
+            PlaneSurface::try_new(plane.origin, plane.eu.cross(plane.ev), plane.eu)
+                .map(SolvedSurfaceGeometry::Plane)
+        }
+        Chart::Cylinder(cylinder) => {
+            CylinderSurface::try_new(cylinder.origin, cylinder.axis, cylinder.e1, cylinder.radius)
+                .map(SolvedSurfaceGeometry::Cylinder)
+        }
+        Chart::Sphere(sphere) => {
+            SphereSurface::try_new(sphere.center, sphere.axis, sphere.e1, sphere.radius)
+                .map(SolvedSurfaceGeometry::Sphere)
+        }
+        Chart::Torus(torus) => {
+            TorusSurface::try_new(torus.center, torus.axis, torus.e1, torus.major, torus.minor)
+                .map(SolvedSurfaceGeometry::Torus)
+        }
+        Chart::Cone(_) | Chart::Nurbs(_) | Chart::Procedural(_) | Chart::Canal(_) => return None,
     }
+    .ok()
+}
+
+/// The foot of `x` on a chart that `carrier` solves. On the axis of the
+/// surface, and at the center of a sphere or of a tube, every point of a
+/// circle is nearest and there is no foot. A torus chart of one sheet keeps the
+/// foot on that sheet; else the nearer sheet of a spindle torus holds it.
+fn analytic_foot(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    carrier: &SolvedSurfaceGeometry,
+    x: Point3,
+) -> Measure<Foot> {
+    let (Some(nearest), Some(mut uv)) = (carrier.foot(x, None), chart.closed_invert(x)) else {
+        return Err(no_value("a blend support has no foot point"));
+    };
+    let point = match chart {
+        Chart::Torus(torus) if torus.sheet.is_some() => chart.point(eval, uv[0], uv[1])?,
+        Chart::Torus(torus) => {
+            let inner = Chart::Torus(TorusChart {
+                sheet: Some(false),
+                ..*torus
+            });
+            if let Some(other) = inner.closed_invert(x) {
+                let near = nearest.get();
+                if chart.point(eval, other[0], other[1])?.distance(near)
+                    < chart.point(eval, uv[0], uv[1])?.distance(near)
+                {
+                    uv = other;
+                }
+            }
+            nearest.get()
+        }
+        _ => nearest.get(),
+    };
+    Ok(Foot {
+        point,
+        seed: uv,
+        second: None,
+    })
 }
 
 fn no_value(message: &str) -> MeasureFailure {
@@ -412,12 +474,8 @@ impl<'ir> CanalChart<'ir> {
             }
             CanalSupport::Surface(chart) => {
                 let chart = chart.as_chart();
-                if let Some((uv, foot)) = chart.closed_invert_point(x) {
-                    return Ok(Foot {
-                        point: foot,
-                        seed: uv,
-                        second: None,
-                    });
+                if let Some(carrier) = foot_carrier(chart) {
+                    return analytic_foot(eval, chart, &carrier, x);
                 }
                 let start = match chart.closed_invert(x).or(seed) {
                     Some(start) => start,
@@ -1232,7 +1290,7 @@ mod tests {
     use crate::context::Eval;
     use crate::owners::Owners;
     use crate::test_support::builders::{service_context, Builder};
-    use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::geometry::{Curve, SurfaceGeometry};
     use cadmpeg_ir::topology::{BodyKind, Sense};
 
     #[test]
@@ -1842,6 +1900,64 @@ mod tests {
     }
 
     #[test]
+    fn a_foot_has_no_value_on_the_axis_and_takes_the_nearer_sheet_of_a_spindle_torus() {
+        let mut builder = Builder::new();
+        builder.plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let ir = builder.finish(BodyKind::Sheet);
+        let ctx = service_context();
+        let owners = Owners::new(&ir);
+        let pass = PassAllowance::new(1 << 20);
+        let slice = pass.face_slice();
+        let eval = Eval {
+            ctx: &ctx,
+            index: &owners.index,
+            work: &slice,
+        };
+        let [e1, e2, axis] = [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ];
+        let origin = Point3::new(0.0, 0.0, 0.0);
+        let foot = |chart: &Chart<'_>, x| {
+            let carrier = foot_carrier(chart).unwrap();
+            analytic_foot(&eval, chart, &carrier, x)
+        };
+        let cylinder = Chart::Cylinder(CylinderChart {
+            origin,
+            e1,
+            e2,
+            axis,
+            radius: 2.0,
+            h: 1.0,
+        });
+        assert!(matches!(
+            foot(&cylinder, Point3::new(0.0, 0.0, 1.0)),
+            Err(MeasureFailure::Unavailable {
+                reason: UnavailableReason::EvaluationNoValue,
+                ..
+            })
+        ));
+        let spindle = Chart::Torus(TorusChart {
+            center: origin,
+            e1,
+            e2,
+            axis,
+            major: 1.0,
+            minor: 3.0,
+            sheet: None,
+            reversed: false,
+            horn: false,
+        });
+        // The inner sheet passes through (2, 0, 0), the outer through (4, 0, 0).
+        let found = foot(&spindle, Point3::new(2.2, 0.0, 0.0)).unwrap();
+        let expected = Point3::new(2.0, 0.0, 0.0);
+        assert!(found.point.distance(expected) < 1.0e-12);
+        let [u, v] = found.seed;
+        assert!(spindle.point(&eval, u, v).unwrap().distance(expected) < 1.0e-12);
+    }
+
+    #[test]
     fn analytic_invert_point_and_distance_hessians_caching_match_bit_for_bit() {
         let assert_vec_bit_eq = |a: Vector3, b: Vector3| {
             assert_eq!(a.x.to_bits(), b.x.to_bits());
@@ -1904,12 +2020,7 @@ mod tests {
         ];
         let probe = Point3::new(7.5, 4.25, 5.1);
         for chart in &charts {
-            let (uv_fast, pt_fast) = chart.closed_invert_point(probe).unwrap();
             let uv_ref = chart.closed_invert(probe).unwrap();
-            let pt_ref = chart.closed_partials(uv_ref[0], uv_ref[1]).unwrap().point;
-            assert_eq!(uv_fast[0].to_bits(), uv_ref[0].to_bits());
-            assert_eq!(uv_fast[1].to_bits(), uv_ref[1].to_bits());
-            assert_pt_bit_eq(pt_fast, pt_ref);
 
             // Second partials match separate closed_partials + second derivatives bit-for-bit.
             let mut builder = Builder::new();

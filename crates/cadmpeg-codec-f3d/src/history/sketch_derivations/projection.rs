@@ -67,10 +67,7 @@ impl Arc {
     fn angle(&self, point: Point3) -> f64 {
         let start = self.start.vector_from(self.center);
         let to = point.vector_from(self.center);
-        f64::rem_euclid(
-            self.axis.dot(start.cross(to)).atan2(start.dot(to)),
-            std::f64::consts::TAU,
-        )
+        f64::rem_euclid(start.signed_angle_to(to, self.axis), std::f64::consts::TAU)
     }
 
     fn covers(&self, point: Point3) -> bool {

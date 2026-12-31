@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::circle::sweep_through;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use serde_json::Value;
@@ -739,21 +740,14 @@ fn decode_ellipse(
     ))
 }
 
-pub(super) fn ccw_sweep(from: f64, to: f64) -> f64 {
-    f64::rem_euclid(to - from, std::f64::consts::TAU)
-}
-
 pub(super) fn orient_legacy_arc_ccw(
     center: FinitePoint2,
     start: FinitePoint2,
     mid: FinitePoint2,
     end: FinitePoint2,
 ) -> (FinitePoint2, FinitePoint2) {
-    let angle = |p: FinitePoint2| (p.get().v - center.get().v).atan2(p.get().u - center.get().u);
-    let a0 = angle(start);
-    let am = angle(mid);
-    let a1 = angle(end);
-    if ccw_sweep(a0, am) <= ccw_sweep(a0, a1) {
+    let (_, sweep) = sweep_through(center.get(), start.get(), mid.get(), end.get());
+    if sweep > 0.0 {
         (start, end)
     } else {
         (end, start)

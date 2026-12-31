@@ -12,6 +12,7 @@ use crate::geometry::analytic::CircleCurve;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::numeric::planar::circle::sweep_over;
 
 /// A bounded edge: a straight line, or an arc of a circle.
 #[derive(Debug, Clone, Copy)]
@@ -130,13 +131,15 @@ impl BlendEdge {
             return Section::straight(self.start, along, self.start.distance(self.end));
         };
         let section = Section::turned(circle, self.start, 0.0)?;
-        let sweep = section.angle(self.end).rem_euclid(TAU);
-        let beyond = through.is_some_and(|point| section.angle(point).rem_euclid(TAU) > sweep);
-        if beyond {
+        let end = section.angle(self.end);
+        let backward = through
+            .map(|point| sweep_over(0.0, section.angle(point), end))
+            .filter(|sweep| *sweep < 0.0);
+        if let Some(sweep) = backward {
             let axis = circle.axis.scale(-1.0);
-            Section::turned(Circle { axis, ..circle }, self.start, TAU - sweep)
+            Section::turned(Circle { axis, ..circle }, self.start, -sweep)
         } else {
-            Section::turned(circle, self.start, sweep)
+            Section::turned(circle, self.start, end.rem_euclid(TAU))
         }
     }
 }

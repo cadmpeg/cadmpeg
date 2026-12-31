@@ -892,9 +892,14 @@ fn support_closed_axes(
                     };
                     stations
                 }
-                _ => [0.25, 0.5, 0.75]
+                _ => Vec::new(),
+            };
+            let stations = if stations.is_empty() {
+                [0.25, 0.5, 0.75]
                     .map(|fraction| varying[0] + (varying[1] - varying[0]) * fraction)
-                    .to_vec(),
+                    .to_vec()
+            } else {
+                stations
             };
             let mut closed = true;
             for t in stations {
@@ -925,7 +930,7 @@ fn support_closed_axes(
 /// of degree `p` the sides have one normal where the product of their two
 /// derivatives across the seam and the derivative along it vanishes, a
 /// numerator of degree at most `6p`, so `6p + 1` places settle it. An analytic
-/// base has one normal on a closed axis.
+/// base has one normal on a closed axis and names no place.
 fn side_stations(base: &SolvedSurfaceGeometry, axis: usize, range: [f64; 2]) -> Option<Vec<f64>> {
     let SolvedSurfaceGeometry::Nurbs(nurbs) = base.unplaced() else {
         return Some(Vec::new());

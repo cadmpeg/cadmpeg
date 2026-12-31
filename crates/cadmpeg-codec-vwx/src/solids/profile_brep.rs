@@ -25,6 +25,7 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
@@ -2643,11 +2644,11 @@ fn circle_pt2(center: [f64; 2], radius: f64, angle: f64) -> [f64; 2] {
 }
 
 fn ellipse_pt2(center: [f64; 2], major: [f64; 2], radii: [f64; 2], t: f64) -> [f64; 2] {
-    let (s, c) = t.sin_cos();
+    let [[x, y], _] = ellipse::offsets(radii, t);
     let minor = [-major[1], major[0]];
     [
-        center[0] + radii[0] * c * major[0] + radii[1] * s * minor[0],
-        center[1] + radii[0] * c * major[1] + radii[1] * s * minor[1],
+        center[0] + x * major[0] + y * minor[0],
+        center[1] + x * major[1] + y * minor[1],
     ]
 }
 

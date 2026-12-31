@@ -15,6 +15,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::polynomial::{quadratic_roots, Coefficient};
 
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::stored_samples::{record_points, EPS_STORED_SAMPLE};
@@ -404,12 +405,19 @@ impl IntersectionBranch {
         });
         let linear = dot(planar, self.a);
         let constant = dot(planar, planar) - self.other.radius * self.other.radius;
-        let discriminant = linear * linear - self.a_norm_squared * constant;
-        if discriminant <= 0.0 || !discriminant.is_finite() {
+        let linear_terms: f64 = (0..3)
+            .map(|index| (planar[index] * self.a[index]).abs())
+            .sum();
+        let roots = quadratic_roots(
+            Coefficient::single(self.a_norm_squared),
+            Coefficient::summed(2.0 * linear, 2.0 * linear_terms),
+            Coefficient::summed(constant, dot(planar, planar) + self.other.radius.powi(2)),
+        );
+        // A tangent line has one root and no derivative.
+        let [low, high] = *roots.as_slice() else {
             return None;
-        }
-        let root = discriminant.sqrt();
-        let axial = (-linear + self.sign * root) / self.a_norm_squared;
+        };
+        let axial = if self.sign > 0.0 { high } else { low };
         let point = add(base, scale(self.parameter.axis, axial));
         let derivative_axial_other = dot(base_derivative, self.other.axis);
         let planar_derivative: [f64; 3] = std::array::from_fn(|index| {
@@ -417,11 +425,8 @@ impl IntersectionBranch {
         });
         let linear_derivative = dot(planar_derivative, self.a);
         let constant_derivative = 2.0 * dot(planar, planar_derivative);
-        let discriminant_derivative =
-            2.0 * linear * linear_derivative - self.a_norm_squared * constant_derivative;
-        let axial_derivative = (-linear_derivative
-            + self.sign * discriminant_derivative / (2.0 * root))
-            / self.a_norm_squared;
+        let axial_derivative = -(linear_derivative * axial + 0.5 * constant_derivative)
+            / (self.a_norm_squared * axial + linear);
         let tangent = add(
             base_derivative,
             scale(self.parameter.axis, axial_derivative),

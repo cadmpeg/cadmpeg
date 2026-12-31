@@ -319,10 +319,6 @@ fn moved(pose: Transform, curve: SweepCurve) -> Option<SweepCurve> {
     })
 }
 
-fn signed_angle(axis: Vector3, from: Vector3, to: Vector3) -> f64 {
-    axis.dot(from.cross(to)).atan2(from.dot(to))
-}
-
 fn section_motion(
     path: &[PathSpan],
     from_last: bool,
@@ -348,11 +344,10 @@ fn section_motion(
                 .with_translation(FiniteVector3::new(span.to.vector_from(span.from))?),
             SweepCurve::Arc { center, normal, .. } => {
                 let axis = UnitVector3::normalized(normal)?;
-                let half = signed_angle(
-                    *axis.as_raw(),
-                    span.from.vector_from(center),
-                    span.middle?.vector_from(center),
-                );
+                let half = span
+                    .from
+                    .vector_from(center)
+                    .signed_angle_to(span.middle?.vector_from(center), *axis.as_raw());
                 Turn::new(axis, 2.0 * half).transform(center)?.into()
             }
         };

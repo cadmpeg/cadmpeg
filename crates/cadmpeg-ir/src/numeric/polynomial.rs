@@ -416,6 +416,70 @@ pub fn bisected(
     }
 }
 
+/// The roots in [0, 1] of the Bezier polynomial with `controls`, in ascending
+/// order, without a change to the power basis, which loses digits.
+///
+/// As for [`real_polynomial_roots`], the roots of the derivative part [0, 1]
+/// into stretches where the polynomial is monotone, and a value within
+/// [`cancellation_bound`] of the sum of the magnitudes of its terms is zero, so
+/// a root where the polynomial only touches zero is found. A polynomial that is
+/// zero everywhere names no root. `None` where `charge` refuses or a value
+/// leaves the finite range.
+pub fn bernstein_roots(controls: &[f64], charge: &mut impl FnMut() -> bool) -> Option<Vec<f64>> {
+    if controls.iter().all(|control| *control == 0.0) {
+        return Some(Vec::new());
+    }
+    let derivative: Vec<f64> = controls.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    if derivative.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut stations = vec![0.0];
+    stations.extend(bernstein_roots(&derivative, charge)?);
+    stations.push(1.0);
+    let magnitudes: Vec<f64> = controls.iter().map(|control| control.abs()).collect();
+    let mut roots = Vec::new();
+    let mut previous: Option<(f64, bool)> = None;
+    for station in stations {
+        if !charge() {
+            return None;
+        }
+        let value = bernstein_value(controls, station);
+        let bound = cancellation_bound(bernstein_value(&magnitudes, station));
+        if !value.is_finite() || !bound.is_finite() {
+            return None;
+        }
+        if value.abs() <= bound {
+            roots.push(station);
+            previous = None;
+            continue;
+        }
+        let positive = value.is_sign_positive();
+        if let Some((lower, lower_positive)) = previous {
+            if positive != lower_positive {
+                let [low, high] = bisected([lower, station], lower_positive, |middle| {
+                    Some(bernstein_value(controls, middle).is_sign_positive())
+                });
+                roots.push(f64::midpoint(low, high));
+            }
+        }
+        previous = Some((station, positive));
+    }
+    roots.dedup_by(|second, first| (*second - *first).abs() <= cancellation_bound(1.0));
+    Some(roots)
+}
+
+/// De Casteljau's value of a Bezier polynomial.
+fn bernstein_value(controls: &[f64], parameter: f64) -> f64 {
+    let mut values = controls.to_vec();
+    while values.len() > 1 {
+        values = values
+            .windows(2)
+            .map(|pair| pair[0] * (1.0 - parameter) + pair[1] * parameter)
+            .collect();
+    }
+    values.first().copied().unwrap_or(0.0)
+}
+
 /// One polynomial of the derivative chain, scaled and cut to its degree.
 #[derive(Clone, Copy)]
 struct Scaled<const N: usize> {
@@ -1036,6 +1100,18 @@ mod tests {
             .iter()
             .map(|root| root.value)
             .collect()
+    }
+
+    #[test]
+    fn a_bezier_polynomial_keeps_a_root_where_it_only_touches_zero() {
+        // (t - 0.3)^2
+        let touching = super::bernstein_roots(&[0.09, -0.21, 0.49], &mut || true).unwrap();
+        assert_eq!(touching.len(), 1, "{touching:?}");
+        assert!((touching[0] - 0.3).abs() < 1.0e-12, "{touching:?}");
+        // (t - 0.25) (t - 0.75)
+        let crossing = super::bernstein_roots(&[0.1875, -0.3125, 0.1875], &mut || true).unwrap();
+        assert_eq!(crossing, [0.25, 0.75]);
+        assert!(super::bernstein_roots(&[1.0, -1.0], &mut || false).is_none());
     }
 
     #[test]

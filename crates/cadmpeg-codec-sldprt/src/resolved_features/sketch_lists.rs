@@ -40,6 +40,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::ccw_range;
+use cadmpeg_ir::numeric::planar::circle::sweep_through;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -2421,11 +2422,8 @@ fn arc_geometry(
         center[1] + radius_m * middle_angle_m.sin(),
     ])?;
     let (from_ir, to_ir) = (project(from)?, project(to)?);
-    let angle = |point: Point2| (point.v - center_ir.v).atan2(point.u - center_ir.u);
-    let (from_angle, to_angle, middle_angle) = (angle(from_ir), angle(to_ir), angle(middle));
-    let counterclockwise = f64::rem_euclid(middle_angle - from_angle, TAU)
-        < f64::rem_euclid(to_angle - from_angle, TAU);
-    let (from, to) = if counterclockwise {
+    let (_, sweep) = sweep_through(center_ir, from_ir, middle, to_ir);
+    let (from, to) = if sweep > 0.0 {
         (from_ir, to_ir)
     } else {
         (to_ir, from_ir)

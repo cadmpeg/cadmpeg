@@ -751,7 +751,7 @@ fn crease_knots(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> Vec<f64>
         .collect()
 }
 
-fn torus_invert_with_trig(torus: &TorusChart, point: Point3) -> ([f64; 2], (f64, f64)) {
+fn torus_invert(torus: &TorusChart, point: Point3) -> [f64; 2] {
     let offset = point.vector_from(torus.center);
     let x = offset.dot(torus.e1);
     let y = offset.dot(torus.e2);
@@ -761,7 +761,7 @@ fn torus_invert_with_trig(torus: &TorusChart, point: Point3) -> ([f64; 2], (f64,
         } else {
             0.0
         };
-    let trig @ (sine, cosine) = u.sin_cos();
+    let (sine, cosine) = u.sin_cos();
     let radial = x * cosine + y * sine - torus.major;
     let axial = offset.dot(torus.axis);
     let profile = (axial / torus.minor).atan2(radial / torus.minor);
@@ -770,7 +770,7 @@ fn torus_invert_with_trig(torus: &TorusChart, point: Point3) -> ([f64; 2], (f64,
     } else {
         profile
     };
-    (torus.source([u, v]), trig)
+    torus.source([u, v])
 }
 
 fn distinct_knots(knots: &[f64]) -> usize {
@@ -1207,64 +1207,6 @@ impl<'ir> Chart<'ir> {
         rate.iter().all(|value| value.is_finite()).then_some(rate)
     }
 
-    /// The raw parameters and surface point of a model point on a plane,
-    /// cylinder, sphere, or torus, avoiding unused partial derivatives and
-    /// duplicate trig calls.
-    pub(crate) fn closed_invert_point(&self, point: Point3) -> Option<([f64; 2], Point3)> {
-        use cadmpeg_ir::eval::analytic_partials;
-        let row_point = |origin: Point3, e1: Vector3, e2: Vector3, axis: Vector3, row: [f64; 3]| {
-            offset(
-                origin,
-                combine(&[(row[0], e1), (row[1], e2), (row[2], axis)]),
-            )
-        };
-        if let Self::Torus(torus) = self {
-            let (uv, raw_trig) = torus_invert_with_trig(torus, point);
-            let (u_std, v_std) = torus.standard(uv[0], uv[1]);
-            let u_trig = if torus.reversed {
-                u_std.sin_cos()
-            } else {
-                raw_trig
-            };
-            let row =
-                analytic_partials::torus_point(torus.major, torus.minor, u_trig, v_std.sin_cos());
-            return Some((
-                uv,
-                row_point(torus.center, torus.e1, torus.e2, torus.axis, row),
-            ));
-        }
-        if matches!(
-            self,
-            Self::Cone(_) | Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_)
-        ) {
-            return None;
-        }
-        let uv @ [u, v] = self.closed_invert(point)?;
-        let foot = match self {
-            Self::Plane(plane) => offset(
-                plane.origin,
-                combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
-            ),
-            Self::Cylinder(cylinder) => {
-                let row =
-                    analytic_partials::cylinder_point(cylinder.radius, u.sin_cos(), cylinder.h * v);
-                row_point(
-                    cylinder.origin,
-                    cylinder.e1,
-                    cylinder.e2,
-                    cylinder.axis,
-                    row,
-                )
-            }
-            Self::Sphere(sphere) => {
-                let row = analytic_partials::sphere_point(sphere.radius, u.sin_cos(), v.sin_cos());
-                row_point(sphere.center, sphere.e1, sphere.e2, sphere.axis, row)
-            }
-            _ => return None,
-        };
-        Some((uv, foot))
-    }
-
     /// The raw parameters of a model point on an analytic chart. Periodic
     /// parameters are in `(−π, π]`; the caller lifts them.
     pub(crate) fn closed_invert(&self, point: Point3) -> Option<[f64; 2]> {
@@ -1300,7 +1242,7 @@ impl<'ir> Chart<'ir> {
                 let z = d.dot(sphere.axis) / sphere.radius;
                 [y.atan2(x), z.atan2(x.hypot(y))]
             }
-            Self::Torus(torus) => torus_invert_with_trig(torus, point).0,
+            Self::Torus(torus) => torus_invert(torus, point),
             Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }
