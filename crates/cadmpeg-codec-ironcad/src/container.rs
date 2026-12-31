@@ -6,7 +6,7 @@ use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, ResourceLimit, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -366,10 +366,8 @@ pub(crate) fn admit_source_attributes(
 
 fn stream_part<'a>(entry: &CompoundStreamEntry, bytes: &'a [u8]) -> Part<'a> {
     let path = entry.path();
-    let part = Part::at("ironcad", "stream", 0, bytes, [ArenaClass::Model])
-        .named(path)
-        .in_stream(cadmpeg_ir::stream_name!("ironcad:").with_suffix(path))
-        .digest_only();
+    let namespace = cadmpeg_ir::stream_name!("ironcad:");
+    let part = cadmpeg_container::compound::ledger::stream_part("ironcad", namespace, entry, bytes);
     if path.eq_ignore_ascii_case(DOCUMENT_DATA) {
         part.costing("the root definition states no units")
     } else if path.eq_ignore_ascii_case(PUBLIC_ACCESS) {

@@ -597,7 +597,7 @@ fn read_unit_direction(bytes: &[u8], at: &mut usize) -> Option<UnitVector3> {
     let dy = read_om_scalar(bytes, at)?;
     let dz = read_om_scalar(bytes, at)?;
     let vec = Vector3::new(dx, dy, dz);
-    if (vec.dot(vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+    if !vec.is_unit_within(ORTHONORMAL_TOLERANCE) {
         return None;
     }
     UnitVector3::normalized(vec)
@@ -872,7 +872,7 @@ fn parse_model_ellipse(
     if semi_major <= 0.0 || semi_minor <= 0.0 || end_angle <= start_angle {
         return None;
     }
-    if (sin_rot.portable_hypot(cos_rot) - 1.0).abs() > ORTHONORMAL_TOLERANCE {
+    if !Vector3::new(sin_rot, cos_rot, 0.0).is_unit_within(ORTHONORMAL_TOLERANCE) {
         return None;
     }
     // Verify start and end points against the parametric ellipse equation.

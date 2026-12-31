@@ -6,9 +6,24 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
-use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{ArenaClass, Cause, GivenUpPart, Part};
+use cadmpeg_ir::StreamName;
 
 use super::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId};
+
+/// The part that the stream `entry` of the format `codec` is, as the digest of
+/// the bytes that it is given. `namespace` starts its stream name.
+pub fn stream_part<'a>(
+    codec: &'static str,
+    namespace: StreamName,
+    entry: &CompoundStreamEntry,
+    bytes: &'a [u8],
+) -> Part<'a> {
+    Part::at(codec, "stream", 0, bytes, [ArenaClass::Model])
+        .named(entry.path())
+        .in_stream(namespace.with_suffix(entry.path()))
+        .digest_only()
+}
 
 /// The outcome of each stream of a compound file, by directory entry, and the
 /// outcomes of the parts that a stream frames.
@@ -108,7 +123,8 @@ impl<'a> StreamLedger<'a> {
         Ok(())
     }
 
-    /// Lists every stream of `snapshot` whose sector chain does not read.
+    /// Lists every stream of `snapshot` whose sector chain does not read, each
+    /// as its [`stream_part`].
     ///
     /// # Errors
     ///
@@ -116,12 +132,14 @@ impl<'a> StreamLedger<'a> {
     pub fn inventory_damaged(
         &mut self,
         snapshot: &CompoundSnapshot<'a>,
-        part: impl Fn(&CompoundStreamEntry, &'a [u8]) -> Part<'a>,
+        codec: &'static str,
+        namespace: &StreamName,
     ) -> Result<(), CodecError> {
         for entry in snapshot.entries() {
             if let CompoundEntry::Stream(entry) = entry {
                 if entry.chain_error().is_some() {
-                    self.inventory(snapshot, entry, |bytes| part(entry, bytes), None)?;
+                    let part = |bytes| stream_part(codec, namespace.clone(), entry, bytes);
+                    self.inventory(snapshot, entry, part, None)?;
                 }
             }
         }

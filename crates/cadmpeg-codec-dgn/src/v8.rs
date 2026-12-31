@@ -15,15 +15,12 @@ use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, SUMMARY_INFORMATION,
 };
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{
-    u64_from_index, utf16le_checked, ArenaClass, DecodeContext, ExpandSpec, View,
-};
+use cadmpeg_core::decode::{u64_from_index, utf16le_checked, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::Part;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary};
 
 use crate::dialect::{self, DgnVersion};
@@ -129,14 +126,6 @@ pub(crate) fn deviation_losses<'s>(
     snapshot
         .deviation_notes(given_up)
         .map(|note| DgnLossCode::ContainerNoncanonical.note(note))
-}
-
-/// The part that a stream is when its bytes cannot be taken.
-pub(crate) fn stream_part<'a>(entry: &CompoundStreamEntry, bytes: &'a [u8]) -> Part<'a> {
-    Part::at("dgn", "stream", 0, bytes, [ArenaClass::Model])
-        .named(entry.path())
-        .in_stream(cadmpeg_ir::stream_name!("dgn:").with_suffix(entry.path()))
-        .digest_only()
 }
 
 pub(crate) fn summary(

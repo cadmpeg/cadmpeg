@@ -216,7 +216,7 @@ fn decode_v7(ctx: &DecodeContext<'_>, root: View<'_>, tcb: &v7::V7Tcb) -> Decode
 fn decode_v8(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let snapshot = v8::open(ctx, root)?;
     let mut ledger = StreamLedger::default();
-    ledger.inventory_damaged(&snapshot, v8::stream_part)?;
+    ledger.inventory_damaged(&snapshot, "dgn", &cadmpeg_ir::stream_name!("dgn:"))?;
     let mut losses: Vec<LossNote> =
         v8::deviation_losses(&snapshot, |id| ledger.failure(id).is_some()).collect();
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();

@@ -53,7 +53,7 @@ pub(crate) fn decode(
 ) -> Result<Decoded, CodecError> {
     let snapshot = container::open(ctx, root)?;
     let mut ledger = StreamLedger::default();
-    ledger.inventory_damaged(&snapshot, container::stream_part)?;
+    ledger.inventory_damaged(&snapshot, "rvt", &cadmpeg_ir::stream_name!("rvt:"))?;
     let mut losses = container::deviation_losses(&snapshot, |id| ledger.failure(id).is_some())
         .collect::<Vec<_>>();
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();

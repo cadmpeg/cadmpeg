@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::math::Vector3;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -345,10 +346,7 @@ fn line_scalar_count(bytes: &[u8], values_at: usize) -> Result<usize, CodecError
         .seek(marker_at)
         .and_then(|()| Some([view.f64_le()?, view.f64_le()?, view.f64_le()?]));
     if let Some(normal) = full_normal {
-        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-        if normal.iter().all(|value| value.is_finite())
-            && (length - 1.0).abs() <= EPS_RECORDS_LINE_SCALAR_COUNT_E9
-        {
+        if Vector3::from(normal).is_unit_within(EPS_RECORDS_LINE_SCALAR_COUNT_E9) {
             return Ok(12);
         }
     }
