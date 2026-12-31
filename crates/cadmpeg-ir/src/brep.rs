@@ -797,12 +797,6 @@ impl Topology {
             .filter(move |region| &region.body == body)
     }
 
-    /// Total number of records across all topology and carrier arenas.
-    #[must_use]
-    pub fn record_count(&self) -> usize {
-        self.entity_count()
-    }
-
     /// Every shell's faces and every body's regions, derived from the parent
     /// pointers in one pass over each arena.
     #[must_use]

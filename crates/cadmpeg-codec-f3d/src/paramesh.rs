@@ -785,10 +785,10 @@ fn mesh_registry(message: &[u8]) -> Result<MeshRegistry, CodecError> {
     })
 }
 
-// paramesh uses cadmpeg_container::msgpack::decode and refuses wider map/key
-// headers and unsupported scalar/array kinds because the mesh format defines
-// only fixmap/map16 name tables (fixstr/str8 keys -> uint) and fixmap stream
-// descriptors (fixstr keys -> uint, bool, or 2..=4-element uint arrays).
+// paramesh reads MessagePack through cadmpeg_container::msgpack::decode (which
+// enforces depth and item budgets); wider map/key/array headers are accepted
+// as long as lengths stay within the format's bounds and values are restricted
+// to uint (name tables) or uint, bool, and 2..=4-element uint arrays (descriptors).
 fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError> {
     let cadmpeg_container::msgpack::MsgPackValue::Map(pairs) =
         cadmpeg_container::msgpack::decode(bytes)?

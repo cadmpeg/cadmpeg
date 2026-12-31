@@ -2662,7 +2662,7 @@ impl StateDecoder<'_> {
         engine::note(|obs| obs.transfers.push(engine::TransferEligibility::Fresh));
         let asm = out.to_asm_brep();
         let scoped = self.engine.borrow().is_scoped();
-        let fresh_res = self.fresh(ctx, asm, kept, sequence, scoped)?;
+        let fresh_res = self.fresh(ctx, asm, kept, sequence, scoped, None)?;
         Ok(fresh_res.map(|rec| row_snapshot::RowSnapshot::from_state_records(&rec)))
     }
 
@@ -2679,7 +2679,7 @@ impl StateDecoder<'_> {
         follows: bool,
         sequence: u64,
     ) -> Result<Result<row_snapshot::RowSnapshot, String>, CodecError> {
-        match self.fresh_inner(ctx, asm, kept, sequence, false, Some((0, follows)))? {
+        match self.fresh(ctx, asm, kept, sequence, false, Some(follows))? {
             Ok(records) => Ok(Ok(row_snapshot::RowSnapshot::from_state_records(&records))),
             Err(reason) => Ok(Err(reason)),
         }
@@ -2701,18 +2701,7 @@ impl StateDecoder<'_> {
         kept: &[BodyId],
         sequence: u64,
         already_scoped: bool,
-    ) -> Result<Result<StateRecords, String>, CodecError> {
-        self.fresh_inner(ctx, asm, kept, sequence, already_scoped, None)
-    }
-
-    fn fresh_inner(
-        &self,
-        ctx: &DecodeContext<'_>,
-        asm: AsmBrep,
-        kept: &[BodyId],
-        sequence: u64,
-        already_scoped: bool,
-        whole_local: Option<(usize, bool)>,
+        whole_local_follows: Option<bool>,
     ) -> Result<Result<StateRecords, String>, CodecError> {
         let helix_axes_assumed = asm.stats.helix_axes_assumed;
         let mut brep = Brep::from_asm(asm)?;
@@ -2724,17 +2713,20 @@ impl StateDecoder<'_> {
                 brep.qualify_ids(ctx, cadmpeg_f3d_native::ids::ID_FORMAT, namespace)?;
             }
         }
-        let has_subsets = whole_local.is_some_and(|_| {
-            brep.asm.procedural_curves.iter().any(|(_, pc)| {
+        let has_subsets = whole_local_follows.is_some()
+            && brep.asm.procedural_curves.iter().any(|(_, pc)| {
                 matches!(
                     pc.definition(),
                     cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(_)
                 )
-            })
-        });
+            });
         let mut scratch = CadIr::empty();
         scratch.tolerances = *self.tolerances;
-        let attributes = whole_local.map_or(brep.asm.attributes.len(), |(count, _)| count);
+        let attributes = if whole_local_follows.is_some() {
+            0
+        } else {
+            brep.asm.attributes.len()
+        };
         let mut notes = Vec::new();
         let admitted = cadmpeg_asm::brep::transfer::transfer_geometry(
             ctx,
@@ -2754,7 +2746,7 @@ impl StateDecoder<'_> {
                     sequence,
                 };
                 let records = self.qualify(ctx, records)?;
-                if let Some((_, follows)) = whole_local {
+                if let Some(follows) = whole_local_follows {
                     let is_live_eligible = !has_subsets && records.records.subds.is_empty();
                     record_transfer_eligibility(follows, is_live_eligible);
                 }
@@ -2762,7 +2754,7 @@ impl StateDecoder<'_> {
             }
             Err(error) if error.is_fatal() => Err(error),
             Err(error) => {
-                if whole_local.is_some() {
+                if whole_local_follows.is_some() {
                     #[cfg(test)]
                     engine::note(|obs| obs.transfers.push(engine::TransferEligibility::Fresh));
                 }
@@ -2902,7 +2894,7 @@ impl StateDecoder<'_> {
             .filter_map(|body| graph.get(body).cloned())
             .collect();
         Ok(self
-            .fresh(ctx, asm, &kept, self.sequence.get(), false)?
+            .fresh(ctx, asm, &kept, self.sequence.get(), false, None)?
             .map(|records| {
                 let rows = row_snapshot::RowSnapshot::from_state_records(&records);
                 (
@@ -2957,7 +2949,7 @@ impl StateDecoder<'_> {
             }
         }
         Ok(self
-            .fresh(ctx, asm, &kept, self.sequence.get(), false)?
+            .fresh(ctx, asm, &kept, self.sequence.get(), false, None)?
             .map(|records| row_snapshot::RequestedSnapshot::from_state_records(&records)))
     }
 

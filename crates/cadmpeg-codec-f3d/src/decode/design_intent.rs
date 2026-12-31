@@ -384,9 +384,7 @@ pub(super) fn decode_scope_images(
     }
     let decals =
         crate::design::decode::decal::decode_decal_images(scan, scopes, &prereqs.design_types)?;
-    let (canvas, mut canvas_losses) =
-        crate::design::decode::canvas::decode_canvas_images(scan, scopes)?;
-    losses.append(&mut canvas_losses);
+    let canvas = crate::design::decode::canvas::decode_canvas_images(scan, scopes)?;
     project_scope_images(
         &ScopeImages {
             ctx,
@@ -2894,7 +2892,7 @@ fn extend_related_design_records(
             });
         let (companions, unread_companions) = companions?;
         design.design_face_source_groups = face_sources?;
-        design.design_canvas_images = canvas?.0;
+        design.design_canvas_images = canvas?;
         design.design_decal_images = decal?;
         (companions, unread_companions)
     } else {
@@ -2914,8 +2912,7 @@ fn extend_related_design_records(
         design.design_canvas_images = crate::design::decode::canvas::decode_canvas_images(
             scan,
             &design.design_parameter_scopes,
-        )?
-        .0;
+        )?;
         design.design_decal_images = crate::design::decode::decal::decode_decal_images(
             scan,
             &design.design_parameter_scopes,

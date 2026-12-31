@@ -27,51 +27,17 @@ use cadmpeg_ir::math::Point2;
 pub(crate) fn decode_canvas_images(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
-) -> Result<
-    (
-        Vec<DesignCanvasImage>,
-        Vec<cadmpeg_ir::report::loss::LossNote>,
-    ),
-    CodecError,
-> {
-    let mut ambiguous = crate::loss::named_records::NamedRecords::default();
-    let images = super::image::decode_scoped_images(
+) -> Result<Vec<DesignCanvasImage>, CodecError> {
+    super::image::decode_scoped_images(
         scan,
         scopes,
         &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Canvas,
         |bytes, stream, scope| {
             let offsets = scan.design_record_offsets(stream)?;
-            Ok(admit_canvas_image(
-                parse_canvas_image_checked(bytes, &offsets, stream, scope),
-                &scope.id,
-                &mut ambiguous,
-            ))
+            Ok(parse_canvas_image(bytes, &offsets, stream, scope))
         },
         |image| image.id.as_str(),
-    )?;
-    let losses = crate::loss::F3dLossCode::CanvasLayoutAmbiguous
-        .note_records_if_any(
-            &ambiguous,
-            "canvas scope(s) match more than one geometry layout; the image binding is omitted.",
-        )
-        .into_iter()
-        .collect();
-    Ok((images, losses))
-}
-
-fn admit_canvas_image(
-    parsed: CanvasImageParse,
-    scope_id: &str,
-    ambiguous: &mut crate::loss::named_records::NamedRecords,
-) -> Option<DesignCanvasImage> {
-    match parsed {
-        CanvasImageParse::One(image) => Some(*image),
-        CanvasImageParse::Absent => None,
-        CanvasImageParse::Ambiguous => {
-            ambiguous.push(scope_id);
-            None
-        }
-    }
+    )
 }
 
 pub(crate) fn project_canvas_images(
@@ -104,26 +70,15 @@ pub(crate) fn project_canvas_images(
     Ok(assets)
 }
 
-enum CanvasImageParse {
-    Absent,
-    One(Box<DesignCanvasImage>),
-    Ambiguous,
-}
-
-fn parse_canvas_image_checked(
+fn parse_canvas_image(
     bytes: &[u8],
     offsets: &IndexedRecordOffsets,
     stream: &str,
     scope: &DesignParameterScope,
-) -> CanvasImageParse {
-    let mut matches = DesignCanvasGeometryLayout::ALL
+) -> Option<DesignCanvasImage> {
+    DesignCanvasGeometryLayout::ALL
         .into_iter()
-        .filter_map(|layout| parse_canvas_layout(bytes, offsets, stream, scope, layout));
-    match (matches.next(), matches.next()) {
-        (Some(image), None) => CanvasImageParse::One(Box::new(image)),
-        (None, _) => CanvasImageParse::Absent,
-        (Some(_), Some(_)) => CanvasImageParse::Ambiguous,
-    }
+        .find_map(|layout| parse_canvas_layout(bytes, offsets, stream, scope, layout))
 }
 
 pub(in crate::design::decode) fn typed_canvas_reference(
@@ -343,18 +298,7 @@ fn parse_canvas_layout(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{parse_canvas_image_checked, DesignCanvasImage, DesignParameterScope};
-    fn parse_canvas_image(
-        bytes: &[u8],
-        offsets: &IndexedRecordOffsets,
-        stream: &str,
-        scope: &DesignParameterScope,
-    ) -> Option<DesignCanvasImage> {
-        match parse_canvas_image_checked(bytes, offsets, stream, scope) {
-            super::CanvasImageParse::One(image) => Some(*image),
-            super::CanvasImageParse::Absent | super::CanvasImageParse::Ambiguous => None,
-        }
-    }
+    use super::parse_canvas_image;
     use crate::metastream::IndexedRecordOffsets;
     use cadmpeg_core::serde_erase::json;
     fn header(bytes: &mut [u8], at: usize, tag: [u8; 3], index: u32) {
@@ -610,42 +554,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ambiguous_canvas_layout_is_recorded_and_absent_is_not() {
-        // The eight current `DesignCanvasGeometryLayout` variants are pairwise
-        // disjoint by first-boundary offset (24/25/26/30) and discriminator bytes
-        // (`[0,0]` vs `[36,0]` at ref+9..11 for 24/25, `bytes[73]` 0 vs 1 for 26,
-        // `bytes[62]` 1 vs 0 for 30), so `parse_canvas_image_checked` returns
-        // `Absent` when no layout matches and `admit_canvas_image` exercises the
-        // defensive `Ambiguous` branch.
-        let (_, scope) = fixture();
-        let empty = [];
-        let parsed = parse_canvas_image_checked(
-            &empty,
-            &IndexedRecordOffsets::build(&empty),
-            "Design/BulkStream.dat",
-            &scope,
-        );
-        assert!(matches!(parsed, super::CanvasImageParse::Absent));
-        let mut ambiguous = crate::loss::named_records::NamedRecords::default();
-        assert!(super::admit_canvas_image(
-            super::CanvasImageParse::Absent,
-            "f3d:Design/BulkStream.dat:scope#1",
-            &mut ambiguous,
-        )
-        .is_none());
-        assert!(ambiguous.is_empty());
-        assert!(super::admit_canvas_image(
-            super::CanvasImageParse::Ambiguous,
-            "f3d:Design/BulkStream.dat:scope#2",
-            &mut ambiguous,
-        )
-        .is_none());
-        let loss = crate::loss::F3dLossCode::CanvasLayoutAmbiguous
-            .note_records_if_any(&ambiguous, "ambiguous canvas")
-            .expect("ambiguous canvas records a loss");
-        assert_eq!(
-            loss.code,
-            crate::loss::F3dLossCode::CanvasLayoutAmbiguous.kind()
-        );
+    fn canvas_layouts_are_pairwise_disjoint() {
+        use cadmpeg_f3d_native::records::canvas::geometry_layout::DesignCanvasGeometryLayout as L;
+        // Every pair of the 8 layouts is separated by at least one fixed byte
+        // or `after_label` parity:
+        // - `expanded()` (`bytes[20]` = 1 vs 0) separates {Expanded, ExpandedPlaneless} from the other 6;
+        //   within those two, `bytes[62]` is 1 (ref) vs 0 (planeless).
+        // - `after_label = label + 4 + 2*len` parity separates {Modern, Extra12} (odd) from
+        //   {Legacy, Transitional, TypedLegacy, TypedTransitional} (even).
+        // - Within {Modern, Extra12}, `bytes[73]` is 0 (payload reserved) vs 1 (extension word).
+        // - Within the 4 even layouts, `bytes[21]` is 0 (Legacy/TypedLegacy) vs 1 (Transitional/TypedTransitional).
+        // - Within each typed/untyped pair, `plane+9..11` is `[0, 0]` (untyped) vs `[36, 0]` (typed).
+        let discriminator = |layout: L| {
+            let o = layout.offsets();
+            let expanded = layout.expanded();
+            let parity = o.label % 2;
+            let first_flag = matches!(layout, L::Transitional | L::TypedTransitional);
+            let typed = layout.typed();
+            let extra12 = layout == L::Extra12;
+            let planeless = layout == L::ExpandedPlaneless;
+            (expanded, parity, first_flag, typed, extra12, planeless)
+        };
+        let mut seen = std::collections::HashSet::new();
+        for layout in L::ALL {
+            assert!(seen.insert(discriminator(layout)), "duplicate {layout:?}");
+        }
+        assert_eq!(seen.len(), 8);
     }
 }

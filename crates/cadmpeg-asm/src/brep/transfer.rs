@@ -285,31 +285,6 @@ pub fn charge_topology(
     charge_entity_count(ctx, add_counts([topology.entity_count(), attributes])?)
 }
 
-/// Localizes subset curves, charges entity counts, and attaches procedural
-/// arenas directly onto `geometry` without an intermediate [`AsmBrep`].
-pub fn finalize_state_topology(
-    ctx: &DecodeContext<'_>,
-    geometry: &mut Topology,
-    procedural_surfaces: Vec<(
-        cadmpeg_ir::ids::SurfaceId,
-        cadmpeg_ir::geometry::ProceduralSurface,
-    )>,
-    procedural_curves: Vec<(
-        cadmpeg_ir::ids::CurveId,
-        cadmpeg_ir::geometry::ProceduralCurve,
-    )>,
-    attributes: usize,
-) -> Result<(), CodecError> {
-    transfer_prepared(
-        ctx,
-        geometry,
-        None,
-        procedural_surfaces,
-        procedural_curves,
-        attributes,
-    )
-}
-
 /// Moves the geometry arenas of `brep` into `geometry` as
 /// [`transfer_into_ir`] does, where the graph carries `attributes`
 /// attributes that the caller transfers itself.
@@ -317,25 +292,6 @@ pub fn transfer_geometry(
     ctx: &DecodeContext<'_>,
     geometry: &mut Topology,
     brep: &mut AsmBrep,
-    attributes: usize,
-) -> Result<(), CodecError> {
-    let surfaces = std::mem::take(&mut brep.procedural_surfaces);
-    let curves = std::mem::take(&mut brep.procedural_curves);
-    transfer_prepared(ctx, geometry, Some(brep), surfaces, curves, attributes)
-}
-
-fn transfer_prepared(
-    ctx: &DecodeContext<'_>,
-    geometry: &mut Topology,
-    mut from: Option<&mut AsmBrep>,
-    surfaces: Vec<(
-        cadmpeg_ir::ids::SurfaceId,
-        cadmpeg_ir::geometry::ProceduralSurface,
-    )>,
-    curves: Vec<(
-        cadmpeg_ir::ids::CurveId,
-        cadmpeg_ir::geometry::ProceduralCurve,
-    )>,
     attributes: usize,
 ) -> Result<(), CodecError> {
     fn move_arena<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
@@ -347,42 +303,32 @@ fn transfer_prepared(
         }
     }
 
-    let base_count = match from.as_deref() {
-        Some(brep) => add_counts(arena_counts!(brep))?,
-        None => u64_from_index(geometry.entity_count()),
-    };
-    let (dst_curves, dst_edges, dst_coedges) = match from.as_deref_mut() {
-        Some(brep) => (
-            &mut brep.curves[..],
-            &mut brep.edges[..],
-            &mut brep.coedges[..],
-        ),
-        None => (
-            &mut geometry.curves[..],
-            &mut geometry.edges[..],
-            &mut geometry.coedges[..],
-        ),
-    };
-    super::subsets::localize_subsets(dst_curves, dst_edges, dst_coedges, &curves)?;
+    let surfaces = std::mem::take(&mut brep.procedural_surfaces);
+    let curves = std::mem::take(&mut brep.procedural_curves);
+    let base_count = add_counts(arena_counts!(brep))?;
+    super::subsets::localize_subsets(
+        &mut brep.curves,
+        &mut brep.edges,
+        &mut brep.coedges,
+        &curves,
+    )?;
     let extra = add_counts([surfaces.len(), curves.len(), attributes])?;
     let total = base_count
         .checked_add(extra)
         .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))?;
     charge_entity_count(ctx, total)?;
-    if let Some(brep) = from {
-        move_arena(&mut geometry.bodies, &mut brep.bodies);
-        move_arena(&mut geometry.regions, &mut brep.regions);
-        move_arena(&mut geometry.shells, &mut brep.shells);
-        move_arena(&mut geometry.faces, &mut brep.faces);
-        move_arena(&mut geometry.loops, &mut brep.loops);
-        move_arena(&mut geometry.coedges, &mut brep.coedges);
-        move_arena(&mut geometry.edges, &mut brep.edges);
-        move_arena(&mut geometry.vertices, &mut brep.vertices);
-        move_arena(&mut geometry.points, &mut brep.points);
-        move_arena(&mut geometry.surfaces, &mut brep.surfaces);
-        move_arena(&mut geometry.curves, &mut brep.curves);
-        move_arena(&mut geometry.pcurves, &mut brep.pcurves);
-    }
+    move_arena(&mut geometry.bodies, &mut brep.bodies);
+    move_arena(&mut geometry.regions, &mut brep.regions);
+    move_arena(&mut geometry.shells, &mut brep.shells);
+    move_arena(&mut geometry.faces, &mut brep.faces);
+    move_arena(&mut geometry.loops, &mut brep.loops);
+    move_arena(&mut geometry.coedges, &mut brep.coedges);
+    move_arena(&mut geometry.edges, &mut brep.edges);
+    move_arena(&mut geometry.vertices, &mut brep.vertices);
+    move_arena(&mut geometry.points, &mut brep.points);
+    move_arena(&mut geometry.surfaces, &mut brep.surfaces);
+    move_arena(&mut geometry.curves, &mut brep.curves);
+    move_arena(&mut geometry.pcurves, &mut brep.pcurves);
     geometry
         .add_procedural_batch(surfaces)?
         .map_err(CodecError::malformed)?;

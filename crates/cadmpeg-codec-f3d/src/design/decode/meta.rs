@@ -555,13 +555,10 @@ pub(crate) fn decode_component_naming_spaces(
         }
         let link_entities = LinkEntities {
             linked: meta
-                .types
-                .iter()
-                .filter(|design_type| {
+                .entities_matching(|design_type| {
                     design_type.module == DESIGN_MODULE_FUSION
                         && design_type.is_type(COMPONENT_BINDING_LINK_TYPE_GUID)
                 })
-                .flat_map(|design_type| design_type.entities.values().copied())
                 .collect(),
             registered: meta
                 .types

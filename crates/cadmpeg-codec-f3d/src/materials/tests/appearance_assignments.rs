@@ -3,6 +3,46 @@
 use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
 
 #[test]
+fn record_node_candidate_scans_from_start_without_preceding_library_marker() {
+    let node_guid = "1b5e92d0-eade-40d5-ab4d-35af2eb411b4";
+    let token = "674E6024-4294-4322-B572-A88F64F0DA77_Post2015_Post2015";
+    let nodes = cadmpeg_f3d_native::history_records::fast_map::FastMap::from_iter([(
+        node_guid.to_owned(),
+        42_u64,
+    )]);
+    let strings = vec![
+        (0, node_guid.to_owned()),
+        (80, token.to_owned()),
+        (
+            200,
+            cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID.to_owned(),
+        ),
+    ];
+    // Material origin (caller checks `record_node_candidate == Some(frame.entity_id)`).
+    assert_eq!(
+        crate::materials::record_node_candidate(&strings, 1, &nodes),
+        Some(42)
+    );
+    // Set origin (caller keeps `(entity, token)` when `own_visual == index`).
+    let own = crate::materials::StoredAppearance {
+        visual: 1,
+        origin: crate::materials::AppearanceOrigin::Set,
+        is_entry: false,
+    };
+    let out = crate::materials::body_record_appearances(&strings, &nodes, Some(&own), 42);
+    assert_eq!(
+        out,
+        [(
+            42,
+            cadmpeg_f3d_native::records::presentation::DesignVisualToken::try_from(
+                token.to_owned()
+            )
+            .unwrap()
+        )]
+    );
+}
+
+#[test]
 fn browser_body_appearance_joins_through_browser_node_guid() {
     let mut bytes = vec![0u8; 8];
     let records = [

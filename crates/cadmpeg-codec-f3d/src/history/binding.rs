@@ -454,7 +454,7 @@ fn bind_with_source(
     let parallel = effective_workers > 1 && states.len() >= 8 && bytes.len() >= PARALLEL_MIN_BYTES;
     let upper = states
         .len()
-        .checked_mul(work_units(source.record_count()))
+        .checked_mul(work_units(source.entity_count()))
         .and_then(|units| units.checked_mul(2));
     if states.len() > 1 && (parallel || upper.is_none_or(|units| units > work.remaining())) {
         let env = ParallelBindEnv {

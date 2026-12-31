@@ -219,12 +219,12 @@ impl<'a: 'g, 'g, 'c> Resolver<'a, 'g, 'c> {
         let geom = &ir.geometry;
         let geom_first = graph.first_slot(geom).unwrap_or(0);
         let geom_len = if graph.first_slot(geom).is_some() {
-            geom.record_count()
+            geom.entity_count()
         } else {
             0
         };
         let mut geom_slot_by_id: Vec<Option<u32>> =
-            std::iter::repeat_n(None, graph.record_count()).collect();
+            std::iter::repeat_n(None, graph.entity_count()).collect();
         if let Ok(geom_len_u32) = u32::try_from(geom_len) {
             for offset in 0..geom_len_u32 {
                 let Some(slot) = geom_first.checked_add(offset) else {

@@ -2449,7 +2449,26 @@ fn record_node_candidate(
     visual_index: usize,
     nodes: &FastMap<String, u64>,
 ) -> Option<u64> {
-    BodyNodeWindow::new(strings, nodes).candidate(visual_index)
+    let mut window = BodyNodeWindow::new(strings, nodes);
+    let found = window.candidate(visual_index);
+    if window.named.is_some() {
+        return found;
+    }
+    // No physical-library marker opened before `visual_index`: scan from the
+    // start of the record (matching main's `.unwrap_or(0)` rule).
+    let mut named = NamedEntity::None;
+    for (_, value) in &strings[..visual_index] {
+        if let Some(&entity) = nodes.get(&value.to_ascii_lowercase()) {
+            push_node(&mut named, entity);
+            if matches!(named, NamedEntity::Several) {
+                return None;
+            }
+        }
+    }
+    match named {
+        NamedEntity::One(entity) => Some(entity),
+        NamedEntity::None | NamedEntity::Several => None,
+    }
 }
 
 fn bind_bodies(
