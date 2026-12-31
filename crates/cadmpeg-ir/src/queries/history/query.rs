@@ -82,7 +82,7 @@ impl CadIr {
     pub fn design_dependencies(&self) -> Result<DesignDependencies, EditError> {
         let design = &self.design;
         let history = History::new(design);
-        let graph = Graph::new(design, &history)?;
+        let graph = Graph::new(design, &history);
         let mut rollback_cutoffs = BTreeMap::new();
         let mut seen_containers = BTreeSet::new();
         for container in &design.containers {

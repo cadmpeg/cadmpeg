@@ -32,7 +32,7 @@ use crate::queries::history::{currents, ContainerOrder, DependencyNode, Graph, H
 use crate::queries::history::{visit_owned_by_features, MemberOwner};
 use crate::queries::listed::ListedBodies;
 use crate::queries::visits::{
-    clear_resolved, ids_of, names_deleted, re_anchor, retarget, targets, Target,
+    as_a, clear_resolved, ids_of, names_deleted, re_anchor, retarget, targets, Target,
 };
 use crate::queries::{malformed, EditError};
 use crate::schema::ArenaRecord;
@@ -83,9 +83,7 @@ impl Arenas for DeleteTargets<'_> {
             return;
         }
         records.retain_mut(|record| {
-            if let Some(layer) =
-                (record as &mut dyn std::any::Any).downcast_mut::<PresentationLayer>()
-            {
+            if let Some(layer) = as_a::<PresentationLayer>(record) {
                 layer
                     .items
                     .retain(|item| !targets(item).iter().any(|target| self.deleted(target)));
@@ -247,7 +245,7 @@ impl CadIr {
         let stale = if step.order == ContainerOrder::Ordered {
             self.features_after_edit(&history, member)?
         } else {
-            Graph::new(&self.design, &history)?
+            Graph::new(&self.design, &history)
                 .dependents(
                     &history,
                     &currents(&self.design),

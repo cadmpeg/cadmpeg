@@ -559,7 +559,7 @@ struct Readers {
 }
 
 impl Graph {
-    pub(crate) fn new(design: &Design, history: &History) -> Result<Self, EditError> {
+    pub(crate) fn new(design: &Design, history: &History) -> Self {
         let mut entries = Vec::new();
         let mut index = BTreeMap::new();
         let mut owners: BTreeMap<String, usize> = BTreeMap::new();
@@ -734,11 +734,11 @@ impl Graph {
                 reverse[target].push(at);
             }
         }
-        Ok(Self {
+        Self {
             entries,
             index,
             reverse,
-        })
+        }
     }
 
     pub(crate) fn dependents(

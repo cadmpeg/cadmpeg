@@ -120,7 +120,7 @@ impl CadIr {
         history: &History,
         member: &Member,
     ) -> Result<BTreeSet<crate::design::ids::FeatureId>, EditError> {
-        let graph = Graph::new(&self.design, history)?;
+        let graph = Graph::new(&self.design, history);
         let seeds = history
             .features_from(member)
             .into_iter()

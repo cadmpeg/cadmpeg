@@ -133,7 +133,7 @@ impl CadIr {
             .iter()
             .map(|parameter| parameter.as_str().to_owned())
             .collect();
-        let dirty = self.dirty_process_parameters(&design)?;
+        let dirty = self.dirty_process_parameters(&design);
         self.recompute_process_values(&dirty);
         let named: BTreeSet<String> = dirty
             .iter()
@@ -169,10 +169,7 @@ impl CadIr {
         }
     }
 
-    fn dirty_process_parameters(
-        &self,
-        design: &BTreeSet<String>,
-    ) -> Result<BTreeSet<ProcessParameterId>, EditError> {
+    fn dirty_process_parameters(&self, design: &BTreeSet<String>) -> BTreeSet<ProcessParameterId> {
         let mut mentions = Vec::with_capacity(self.process.parameters.len());
         for parameter in &self.process.parameters {
             mentions.push(record_reads(&parameter.definition));
@@ -192,13 +189,12 @@ impl CadIr {
                 }
             }
         }
-        Ok(self
-            .process
+        self.process
             .parameters
             .iter()
             .filter(|parameter| dirty.contains(parameter.id.as_str()))
             .map(|parameter| parameter.id.clone())
-            .collect())
+            .collect()
     }
 
     /// Recomputes the value of every process parameter of `dirty` whose
@@ -286,7 +282,7 @@ impl CadIr {
         all(&mut process.programs, named)
     }
 
-    fn process_reads(&self) -> Result<BTreeMap<String, Vec<Reads>>, EditError> {
+    fn process_reads(&self) -> BTreeMap<String, Vec<Reads>> {
         let mut found: BTreeMap<String, Vec<Reads>> = BTreeMap::new();
         macro_rules! read {
             ($($arena:ident),*) => {
@@ -315,7 +311,7 @@ impl CadIr {
                 .or_default()
                 .push(record_reads(parameter));
         }
-        Ok(found)
+        found
     }
 
     /// Marks `Stale` the toolpaths and process states that depend on an
@@ -337,7 +333,7 @@ impl CadIr {
         };
         let setups = first_by(&self.process.setups, |record| &record.id, |_, r| r);
         let order = Order::new(self, &machining.operations);
-        let reads = self.process_reads()?;
+        let reads = self.process_reads();
         let scope_of = |setup: Option<&SetupId>| {
             setup
                 .and_then(|setup| setups.get(setup))

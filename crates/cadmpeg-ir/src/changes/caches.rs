@@ -364,7 +364,7 @@ impl CadIr {
         seeds: impl IntoIterator<Item = DependencyNode>,
     ) -> Result<(), EditError> {
         let history = History::new(&self.design);
-        let graph = Graph::new(&self.design, &history)?;
+        let graph = Graph::new(&self.design, &history);
         let currents = currents(&self.design);
         let dependents = graph.dependents(&history, &currents, seeds);
         self.mark_states_stale(&history, &dependents.features);

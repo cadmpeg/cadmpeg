@@ -20,7 +20,7 @@ use crate::queries::{malformed, EditError};
 use crate::tessellation::Tessellation;
 
 /// The record as `T`, where it is one.
-fn as_a<T: 'static>(record: &mut dyn Any) -> Option<&mut T> {
+pub(crate) fn as_a<T: 'static>(record: &mut dyn Any) -> Option<&mut T> {
     record.downcast_mut()
 }
 
@@ -318,7 +318,10 @@ impl Visit for Exchange<'_> {
         resolved: &mut Option<T>,
         resolved_in: &mut BTreeMap<K, T>,
     ) {
-        let key = |id: &ConfigurationId| (id as &dyn Any).downcast_ref::<K>().cloned();
+        let key = |id: &ConfigurationId| {
+            let id: &dyn Any = id;
+            id.downcast_ref::<K>().cloned()
+        };
         let (Some(outgoing), Some(incoming)) = (key(self.outgoing), key(self.incoming)) else {
             return;
         };
