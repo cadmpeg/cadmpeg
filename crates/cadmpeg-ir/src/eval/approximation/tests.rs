@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    chart_ending_on_edge_vertices, missed_trims, sample, Approximator, Axis, CurveEdges, FitBudget,
-    SEED_PATCHES,
+    chart_ending_on_edge_vertices, missed_trims, sample, Approximator, Axis, CurveEdges, Evaluate,
+    FitBudget, FitEvaluation, SEED_PATCHES,
 };
+use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::nurbs::NurbsCurve;
@@ -20,7 +21,7 @@ use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
 use crate::scalar::DirectedParameterRange;
 use crate::scalar::FinitePoint2;
-use crate::topology::PcurveUse;
+use crate::topology::{Face, PcurveUse};
 use crate::transform::Transform2;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
