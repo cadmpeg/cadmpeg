@@ -721,7 +721,7 @@ fn consolidated_analytic_circle_run_binds_adjacent_carrier() {
         .analytic_circle
         .as_ref()
         .expect("native analytic circle");
-    assert_eq!(binding.circle, "catia:consolidated:circle#0");
+    assert_eq!(binding.circle, "catia:consolidated:circle#0000000031");
     assert_eq!(
         native.consolidated_circles[0].center_pair,
         crate::test_support::test_b5::finite_vector([12.0, 34.0])
