@@ -201,8 +201,8 @@ mod tests {
     fn a_circle_of_space_keeps_its_center_normal_and_radius_at_every_scale() {
         for scale in [1.0, 1.0e70, 1.0e-70] {
             let at = |u: f64, v: f64| Point3::new(3.0 * scale + u * scale, 2.0 * scale, v * scale);
-            let (center, normal, radius) =
-                through_3d(at(5.0, 0.0), at(0.0, 5.0), at(-5.0, 0.0)).expect("circle");
+            let (center, normal, radius) = through_3d(at(5.0, 0.0), at(0.0, 5.0), at(-5.0, 0.0))
+                .unwrap_or_else(|| panic!("no circle at scale {scale}"));
             assert!(center.get().distance(at(0.0, 0.0)) <= 1e-12 * scale);
             assert_eq!(*normal.as_raw(), Vector3::new(0.0, -1.0, 0.0));
             assert!((radius / scale - 5.0).abs() <= 1e-12);
