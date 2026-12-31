@@ -1637,6 +1637,16 @@ pub(in crate::entities) fn model_loop_winding(
     ctx: &DecodeContext<'_>,
 ) -> Result<BoundaryWinding, CodecError> {
     let unresolved = Ok(winding_from_area(None, outer));
+    // A placed support keeps the parameters of its carrier, and du x dv is its
+    // normal, so the loop taken back under the placements winds there as here.
+    let (support, placements) = support.unplaced_with_placements();
+    let Ok(back) = placements
+        .iter()
+        .map(|placement| placement.try_inverse_affine())
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return unresolved;
+    };
     let affine_nurbs = match support {
         SolvedSurfaceGeometry::Nurbs(nurbs) => AffineNurbsPlane::try_from(nurbs),
         _ => None,
@@ -1671,7 +1681,15 @@ pub(in crate::entities) fn model_loop_winding(
         if *sense == Sense::Reversed {
             run.reverse();
         }
-        points.extend(run);
+        for mut point in run {
+            for placement in &back {
+                let Some(carried) = placement.apply_point(point) else {
+                    return unresolved;
+                };
+                point = carried.get();
+            }
+            points.push(point);
+        }
     }
     if let Some(normal) = plane {
         return Ok(winding_from_area(
