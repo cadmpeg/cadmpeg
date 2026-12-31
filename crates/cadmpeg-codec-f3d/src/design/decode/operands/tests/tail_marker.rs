@@ -144,17 +144,17 @@ fn a_recipe_program_over_the_limit_is_refused_and_not_passed_over() {
         SCOPE,
     )
     .unwrap();
-    let program = vec![0; 300_000];
+    let program = vec![0; 70_000];
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"311", MEMBER);
     close_member(&mut bytes, MEMBER, MARKER);
     let recipe = recipe_record(
         &mut bytes,
-        MEMBER + 3,
+        MEMBER + 2,
         ConstructionRecipeKind::Edge,
         &program,
     );
-    indexed_header(&mut bytes, *b"324", MEMBER + 4);
+    indexed_header(&mut bytes, *b"324", MEMBER + 3);
     marker_record(&mut bytes, &[0; 18]);
     let operand = with_test_decode_context(|ctx| {
         parse_edge_operand(

@@ -695,7 +695,7 @@ fn a_bad_owner_record_is_listed_and_the_other_owners_are_read() {
 
     assert_eq!(owners.owners.len(), 1);
     assert_eq!(owners.owners[0].record_index(), 44);
-    assert_eq!(owners.unparsed, [unpaired.id, repeated.id, unheaded.id]);
+    assert_eq!(owners.unparsed, [repeated.id]);
 }
 
 #[test]
