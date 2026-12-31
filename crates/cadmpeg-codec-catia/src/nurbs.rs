@@ -816,7 +816,7 @@ impl LaneRefusals {
         }
         self.push_counted(
             crate::loss::CatiaLossCode::GeometryA5ChartUnread,
-            unread,
+            cadmpeg_core::decode::u64_from_index(unread),
             format!(
                 "{unread} A5 surface chart(s) have a side that does not read; the faces on \
                  those surfaces cannot take the carrier from the chart bounds.",
