@@ -317,7 +317,7 @@ fn relation(record: &Value) -> Option<Relation> {
     })
 }
 
-fn bounds<Q: PartialOrd>(
+fn bounds<Q: Copy + PartialOrd>(
     range: &Value,
     zero: f64,
     value: impl Fn(f64) -> Option<Q>,

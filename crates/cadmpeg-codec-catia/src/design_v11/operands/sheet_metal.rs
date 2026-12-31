@@ -169,7 +169,10 @@ impl<'a> Reader<'_, 'a> {
             "BendExtremity_RadialLength",
             "BendExtremity_AxialLength",
         ];
-        for (at, extremity) in self.records(record, name).into_iter().enumerate() {
+        for (at, extremity) in self.record_slots(record, name).into_iter().enumerate() {
+            let Some(extremity) = extremity else {
+                continue;
+            };
             let ordinal = at.checked_add(1).ok_or_else(|| {
                 CodecError::malformed("CATIA bend extremity index overflows usize")
             })?;
@@ -309,7 +312,7 @@ impl<'a> Reader<'_, 'a> {
         )?);
         let factor = self
             .value(record, FACTOR, ScalarKind::Real)?
-            .filter(|factor| factor.stored > 0.0)
+            .filter(|factor| Domain::PositiveReal.holds(factor.stored))
             .map(|factor| factor.id);
         let mut options = self.kept(record, OTHERS)?;
         if factor.is_none() {
@@ -631,7 +634,9 @@ impl<'a> Reader<'_, 'a> {
         }
         let length = self.value(record, length, ScalarKind::Length)?;
         Ok(End::Limit(match length {
-            Some(length) if length.stored > 0.0 => Limit::Amount(Dimension::Parameter(length.id)),
+            Some(length) if Domain::PositiveLength.holds(length.stored) => {
+                Limit::Amount(Dimension::Parameter(length.id))
+            }
             Some(length) if length.stored == 0.0 => Limit::AtOrigin,
             _ => Limit::Unread,
         }))
