@@ -795,13 +795,18 @@ impl Inputs<'_> {
         if !super::aligned(outward, sweep, self.angular_tolerance) {
             return None;
         }
-        let along = outward.dot(sweep);
         let has_cap = |height: f64| {
             caps.iter().any(|cap| {
                 (cap.origin.vector_from(origin).dot(sweep) - height).abs() <= self.linear_tolerance
             })
         };
-        let start = offset * along.signum();
+        let start = crate::history::extrude_face_offset::along_travel(
+            cadmpeg_ir::scalar::Length::new(offset)?,
+            outward,
+            sweep,
+            self.angular_tolerance,
+        )?
+        .get();
         Some(has_cap(start) && has_cap(start + travel))
     }
 }

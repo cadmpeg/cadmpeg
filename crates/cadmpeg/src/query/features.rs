@@ -138,7 +138,7 @@ fn row(
     feature: &ProjectedFeature<'_>,
 ) -> Vec<Cell> {
     let operation = feature.operation();
-    let status = if feature.suppressed == Some(true) || operation.cannot_change_state() {
+    let status = if feature.definition().stateless_where(feature.suppressed) {
         Some("stateless")
     } else {
         evaluation.map(EvaluationStatus::as_str)

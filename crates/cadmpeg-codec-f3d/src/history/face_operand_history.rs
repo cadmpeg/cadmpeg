@@ -2019,6 +2019,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 .iter()
                 .chain(&operand.historical_support_contexts),
             topology,
+            topology_queries,
         )?;
         operand.tangent_boundary_edge_slots = continuities.tangent;
         operand.undetermined_continuity_edge_slots = continuities.undetermined;

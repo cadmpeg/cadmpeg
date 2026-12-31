@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::feature::{BooleanField, FeatureOperation};
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::Anchor;
@@ -140,14 +141,14 @@ fn input_body_presence<'a>(
 }
 
 fn chain_body_presence<'a>(
-    layers: &[(&'a cadmpeg_ir::brep::Topology, &FastMap<&'a str, u16>)],
+    layers: &[(&'a StateDelta, &FastMap<&'a str, u16>)],
     bottom: Option<&Extent<'a>>,
     arena: &FastMap<&'a str, &'a Body>,
 ) -> (bool, bool) {
     let mut shadowed: FastSet<&'a str> = FastSet::with_hasher(FastBuildHasher::default());
     let mut has_any = false;
-    for &(records, removed) in layers {
-        for body in records.bodies.iter().rev() {
+    for &(delta, _) in layers {
+        for body in delta.records.bodies.iter().rev() {
             let id = body.id.as_str();
             if shadowed.insert(id) {
                 has_any = true;
@@ -156,12 +157,7 @@ fn chain_body_presence<'a>(
                 }
             }
         }
-        shadowed.extend(
-            removed
-                .iter()
-                .filter(|(_, &mask)| mask & Arena::Body.bit() != 0)
-                .map(|(&id, _)| id),
-        );
+        shadowed.extend(delta.removed_bodies().map(cadmpeg_ir::ids::BodyId::as_str));
     }
     if let Some(extent) = bottom {
         for body in &extent.state.bodies {
@@ -229,9 +225,11 @@ fn holds_emptied_body<'a>(
                 bodies.extend(current_bodies(extent));
                 owners.extend(current_owners(extent));
             }
-            for (records, removed) in chain.layers.iter().rev() {
-                bodies
-                    .retain(|body, _| removed.get(body).is_none_or(|m| m & Arena::Body.bit() == 0));
+            for (delta, removed) in chain.layers.iter().rev() {
+                let records = &delta.records;
+                for body in delta.removed_bodies() {
+                    bodies.remove(body.as_str());
+                }
                 bodies.extend(records.bodies.iter().map(|body| (body.id.as_str(), body)));
                 owners.retain(|region, _| {
                     removed

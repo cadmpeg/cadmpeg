@@ -12,9 +12,7 @@ struct RawNullableIndex(Option<CompactIndexAtom>);
 impl Serialize for RawNullableIndex {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self.0 {
-            Some(atom) => {
-                cadmpeg_ir::native::bytes::NativeBytes::from(atom.raw()).serialize(serializer)
-            }
+            Some(atom) => RawCompactIndex(atom).serialize(serializer),
             None => cadmpeg_ir::native::bytes::NativeBytes::from([0xff_u8]).serialize(serializer),
         }
     }

@@ -104,24 +104,6 @@ pub(super) fn check_tessellations_with(
                 ),
             );
         }
-        for assignment in mesh.texture_assignments() {
-            if index
-                .assets(assignment.texture.as_str(), StandardIndex)
-                .is_none()
-            {
-                super::record_finding(
-                    findings,
-                    Check::Tessellation,
-                    Severity::Error,
-                    Some(mesh.id.as_str()),
-                    cadmpeg_ir::rule!(
-                        "geometry_payloads.references-missing-tessellation-texture-asset",
-                        "references a missing tessellation texture asset"
-                    ),
-                );
-                break;
-            }
-        }
     }
 }
 

@@ -27,7 +27,7 @@ use crate::design::decode::text::design_record_id;
 use crate::layout::sketch_item_dimension_frame_head_typed as head;
 use crate::layout::sketch_item_dimension_frame_paired_typed as paired;
 use crate::loss::F3dLossCode;
-use crate::metastream::{indexed_record_offsets, IndexedRecordOffsets};
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::{
@@ -251,6 +251,7 @@ pub(crate) fn decode_typed_dimension_frames(
                 .insert(owner.record_index(), (owner, *parameter));
         }
         let bytes = scan.entry_bytes(&entry.name)?;
+        let record_offsets = scan.design_record_offsets(&entry.name)?;
         let first = out.len();
         let mut decoded = HashSet::new();
         for companion in stream_companions {
@@ -267,42 +268,21 @@ pub(crate) fn decode_typed_dimension_frames(
             else {
                 continue;
             };
-            let scan_bytes = &bytes[..end
-                .checked_add(11)
-                .map_or(bytes.len(), |limit| limit.min(bytes.len()))];
-            let mut offsets = Vec::new();
-            for header in indexed_record_offsets(scan_bytes.get(start..).unwrap_or_default()) {
-                let at = start.checked_add(header.offset).ok_or_else(|| {
-                    CodecError::malformed("F3D typed dimension frame offset overflow")
-                })?;
-                if at < end {
-                    let class_tag: [u8; 3] = header
-                        .class_tag
-                        .as_str()
-                        .as_bytes()
-                        .try_into()
-                        .map_err(|_| CodecError::malformed("F3D dimension class tag length"))?;
-                    offsets.push(crate::metastream::RawIndexedRecordHeader {
-                        offset: at,
-                        record_index: header.record_index,
-                        class_tag,
-                    });
-                }
-            }
-            let header_offsets = offsets
-                .iter()
-                .map(|header| header.offset)
-                .collect::<Vec<_>>();
-            let interval = IndexedRecordOffsets::from_headers(offsets);
+            let headers = record_offsets.headers();
+            let first_idx = headers.partition_point(|header| header.offset < start);
             let mut position = start;
-            for at in header_offsets {
+            for header in &headers[first_idx..] {
+                if header.offset >= end {
+                    break;
+                }
+                let at = header.offset;
                 if at < position {
                     continue;
                 }
                 let source = Source::Payload {
                     companion_record_index: companion.record_index(),
                     end,
-                    headers: &interval,
+                    headers: &record_offsets,
                 };
                 let Some(mut frame) = parse_typed_dimension_frame(bytes, at, &source, &context)
                 else {
@@ -433,9 +413,9 @@ fn parse_typed_dimension_frame(
     let (entity_genesis, metadata_absent, annotation_byte_offset) =
         annotation_property_block(bytes, after_operands)?;
     let paired_byte_offset = match source {
-        Source::Payload { headers, .. } => {
-            headers.first_at_or_after(annotation_byte_offset, record_index)?
-        }
+        Source::Payload { headers, end, .. } => headers
+            .first_at_or_after(annotation_byte_offset, record_index)
+            .filter(|&at| at < *end)?,
         Source::Index(record) if record.member_end < record.end => record.member_end,
         Source::Index(_) => return None,
     };
