@@ -768,3 +768,14 @@ fn each_unverified_acis_record_is_named_by_its_carrier() {
         );
     }
 }
+
+#[test]
+fn rank_binding_charges_each_copy_record_that_it_leaves_unplaced() {
+    let mut copy = scene_record("Stool copy", true, 5.0);
+    copy.copy = true;
+    let scene = [scene_record("Stool", true, 1.0), copy];
+    let mut losses = Vec::new();
+    let places = super::rank_binding(&scene, 1, &[], &mut losses).expect("ranked");
+    assert!(places[1].is_none());
+    assert_eq!(count(&losses, IronCadLossCode::PlacementUnbound), 1);
+}

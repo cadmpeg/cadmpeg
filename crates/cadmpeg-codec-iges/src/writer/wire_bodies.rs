@@ -279,7 +279,7 @@ fn trimmed_carrier(
 ) -> Result<Curve, CodecError> {
     let (_, curve, geometry) = edge_carrier(index, edge)?;
     let range = if edge.ends.is_some() {
-        edge_span(ctx, index, edge, &geometry)?.range
+        edge_span(ctx, index, index.curve_lookup(), edge, &geometry)?.range
     } else {
         let whole = geometry
             .solved()

@@ -1328,6 +1328,12 @@ fn rank_binding(
         )));
     }
     let (mut part_rank, mut assembly_rank) = (0, 0);
+    for record in scene.iter().filter(|record| record.copy) {
+        losses.push(IronCadLossCode::PlacementUnbound.note(format!(
+            "record `{}`: rank binds no copy record to its source; it is not placed",
+            record.name
+        )));
+    }
     let places = scene
         .iter()
         .map(|record| {

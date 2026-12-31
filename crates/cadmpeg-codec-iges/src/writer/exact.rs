@@ -286,7 +286,7 @@ fn revolved_segment<'ir>(
     let Ok((.., geometry)) = edge_carrier(index, edge) else {
         return Ok(None);
     };
-    let Ok(span) = edge_span(ctx, index, edge, &geometry) else {
+    let Ok(span) = edge_span(ctx, index, index.curve_lookup(), edge, &geometry) else {
         return Ok(None);
     };
     let Some(curve) = geometry.solved() else {

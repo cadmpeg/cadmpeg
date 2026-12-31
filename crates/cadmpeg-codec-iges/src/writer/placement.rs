@@ -525,7 +525,7 @@ fn against_edge_chains<'a>(
             )?;
             let edge = coedge_edge(index, coedge)?;
             let (.., geometry) = edge_carrier(index, edge)?;
-            let span = edge_span(ctx, index, edge, &geometry)?;
+            let span = edge_span(ctx, index, index.curve_lookup(), edge, &geometry)?;
             let context = coedge_orientation(ctx, index, (face, surface), (coedge, edge), &span);
             Ok(context.orientation(&coedge.pcurves)?)
         })?;

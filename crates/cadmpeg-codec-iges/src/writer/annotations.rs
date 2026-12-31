@@ -7,7 +7,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::Tolerance;
-use cadmpeg_ir::ids::PmiId;
+use cadmpeg_ir::geometry::Curve;
+use cadmpeg_ir::ids::{CurveId, PmiId};
 use cadmpeg_ir::pmi::{
     DimensionDisplay, HorizontalAnchor, Placement as PmiPlacement, PmiAnnotation, PmiDefinition,
     PmiDimension, PmiDimensionKind, PmiQuantity, Presentation, PresentationForm, VerticalAnchor,
@@ -552,7 +553,7 @@ fn witnesses(
 }
 
 fn validate_witness_curves(
-    ir: &CadIr,
+    curves: &BTreeMap<&CurveId, &Curve>,
     presentation: &Presentation,
     paths: &[Vec<[f64; 2]>],
 ) -> Result<(), &'static str> {
@@ -578,12 +579,7 @@ fn validate_witness_curves(
         return Err("neutral display curves disagree with witness paths");
     }
     for id in &presentation.curves {
-        let curve = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|c| c.id == *id)
-            .ok_or("display curve is absent")?;
+        let curve = curves.get(id).ok_or("display curve is absent")?;
         let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry.solved()
         else {
             return Err("display curve is not a linear NURBS segment");
@@ -797,6 +793,7 @@ fn dimension_text(before: Option<&str>, number: &str, value: f64) -> (String, bo
 
 fn dimension(
     ir: &CadIr,
+    curves: &BTreeMap<&CurveId, &Curve>,
     annotation: &PmiAnnotation,
     dimension: &PmiDimension,
     version: IgesVersion,
@@ -1030,7 +1027,7 @@ fn dimension(
     if !version_admits(version, kind, form) {
         return Err("dimension form is absent from the target version");
     }
-    validate_witness_curves(ir, parts.presentation, &witness_paths)?;
+    validate_witness_curves(curves, parts.presentation, &witness_paths)?;
     let mut properties = Vec::new();
     if matches!(version, IgesVersion::V4_0 | IgesVersion::V5_0) {
         if dimension.tolerance.is_some() || decimals.is_some() {
@@ -1251,11 +1248,17 @@ pub(super) fn append(
     }
     let start = entities.len();
     free_drawn_segments(ir, entities, losses)?;
+    let curves = ir
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| (&curve.id, curve))
+        .collect();
     let mut consumed = BTreeSet::new();
     for annotation in &ir.model.pmi {
         if let PmiDefinition::Dimension(value) = &annotation.definition {
             let (start, reported) = (entities.len(), losses.len());
-            match dimension(ir, annotation, value, version, entities, losses) {
+            match dimension(ir, &curves, annotation, value, version, entities, losses) {
                 Ok(ids) => {
                     consumed.extend(ids);
                 }

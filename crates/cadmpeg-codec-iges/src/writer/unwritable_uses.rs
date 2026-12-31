@@ -210,7 +210,7 @@ fn coedge_lies_apart<'a>(
 ) -> Result<bool, CodecError> {
     let edge = coedge_edge(index, coedge)?;
     let (.., geometry) = edge_carrier(index, edge)?;
-    let span = edge_span(ctx, index, edge, &geometry)?;
+    let span = edge_span(ctx, index, index.curve_lookup(), edge, &geometry)?;
     coedge_orientation(ctx, index, (face, surface), (coedge, edge), &span)
         .lies_apart(&coedge.pcurves)
 }

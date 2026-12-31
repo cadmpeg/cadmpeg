@@ -9,6 +9,7 @@ use super::curve_entity;
 use super::encode_file;
 use super::ensure_version_support;
 use super::generated_global;
+use super::generated_maximum_coordinate;
 use super::generated_minimum_resolution;
 use super::generation_timestamp;
 use super::hyperbola_point;
@@ -1387,4 +1388,43 @@ fn field_20_covers_the_lists_of_transformed_point_entities() {
         spline_claims: None,
     };
     assert_eq!(super::generated_maximum_coordinate(&[entity]), 2500.0);
+}
+
+#[test]
+fn a_lone_conic_and_a_lone_spline_bound_the_global_coordinate() {
+    let ellipse = || {
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Ellipse(
+            cadmpeg_ir::geometry::EllipseCurve::try_new(
+                Point3::new(900.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                100.0,
+                50.0,
+            )
+            .expect("an ellipse"),
+        )
+    };
+    let spline = || {
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(
+            cadmpeg_ir::geometry::NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1000.0, 1.0, 0.0)],
+                None,
+                false,
+            )
+            .expect("a spline"),
+        )
+    };
+    for geometry in [ellipse(), spline()] {
+        let entity = curve_entity(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &geometry,
+            None,
+            IgesVersion::V5_3,
+        )
+        .expect("a curve entity");
+        let bound = generated_maximum_coordinate(&[entity]);
+        assert!((bound - 1000.0).abs() <= 1e-9, "{bound}");
+    }
 }

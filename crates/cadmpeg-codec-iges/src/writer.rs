@@ -1206,7 +1206,7 @@ fn coedge_nurbs<'ir>(
 ) -> Option<(&'ir Edge, NurbsCurve, FiniteVector<2>)> {
     let edge = index.records.edges(coedge.edge.as_str())?;
     let (.., geometry) = edge_carrier(index, edge).ok()?;
-    let span = edge_span(ctx, index, edge, &geometry).ok()?;
+    let span = edge_span(ctx, index, index.curve_lookup(), edge, &geometry).ok()?;
     let nurbs = geometry
         .solved()?
         .to_nurbs(span.range.get(), TURN_ARCS)
@@ -1251,7 +1251,7 @@ fn append_free_edge(
         return Ok(());
     }
     let geometry = flatten_curve(solved_curve(curve)?)?;
-    let span = edge_span(ctx, index, edge, &geometry)?;
+    let span = edge_span(ctx, index, index.curve_lookup(), edge, &geometry)?;
     let first = entities.len();
     let curve_index = append_curve_entity(
         ctx,
@@ -1696,14 +1696,17 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     {
         return true;
     }
+    let with_vertices: BTreeSet<_> = ir
+        .geometry
+        .loops
+        .iter()
+        .filter(|loop_| loop_.vertices().next().is_some())
+        .map(|loop_| &loop_.id)
+        .collect();
     if ir.geometry.faces.iter().any(|face| {
-        face.loops.stated().any(|loop_id| {
-            ir.geometry
-                .loops
-                .iter()
-                .find(|loop_| loop_.id == *loop_id)
-                .is_some_and(|loop_| loop_.vertices().next().is_some())
-        })
+        face.loops
+            .stated()
+            .any(|loop_id| with_vertices.contains(loop_id))
     }) {
         return true;
     }
@@ -2599,7 +2602,7 @@ fn brep_entities<'ir>(
         named(edge_id.as_str(), || {
             let edge = required(|id| index.records.edges(id), "edge", edge_id, "topology")?;
             let (curve_id, curve, geometry) = edge_carrier(index, edge)?;
-            let span = edge_span(ctx, index, edge, &geometry)?;
+            let span = edge_span(ctx, index, index.curve_lookup(), edge, &geometry)?;
             let index = append_curve_entity(
                 ctx,
                 &mut entities,
@@ -3716,7 +3719,7 @@ fn topology_entities<'ir>(
             let Some(form) = stored_edges.get(edge.id.as_str()) else {
                 return Ok(());
             };
-            let span = edge_span(ctx, index, edge, &geometry)?;
+            let span = edge_span(ctx, index, index.curve_lookup(), edge, &geometry)?;
             let request = CurveEntityRequest {
                 lookup,
                 version,
@@ -3944,7 +3947,13 @@ fn written_edge(
 ) -> Result<CurveSpan, Unwritten> {
     let span = named(edge.id.as_str(), || {
         let (.., geometry) = edge_carrier(index, edge)?;
-        Ok(edge_span(ctx, index, edge, &geometry)?)
+        Ok(edge_span(
+            ctx,
+            index,
+            index.curve_lookup(),
+            edge,
+            &geometry,
+        )?)
     })?;
     for vertex_id in edge.vertices() {
         let vertex = required(
@@ -4256,7 +4265,7 @@ fn boundary_coedge<'ir>(
     )?;
     let edge = coedge_edge(index, coedge)?;
     let (curve_id, _, geometry) = edge_carrier(index, edge)?;
-    let span = edge_span(ctx, index, edge, &geometry)?;
+    let span = edge_span(ctx, index, index.curve_lookup(), edge, &geometry)?;
     Ok(BoundaryCoedge {
         coedge,
         edge,
@@ -5356,7 +5365,13 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         };
         let edge = coedge_edge(self.index, coedge)?;
         let (.., geometry) = edge_carrier(self.index, edge)?;
-        let span = edge_span(self.ctx, self.index, edge, &geometry)?;
+        let span = edge_span(
+            self.ctx,
+            self.index,
+            self.index.curve_lookup(),
+            edge,
+            &geometry,
+        )?;
         let [edge_start, edge_end] = span.range.finite_components().map(FiniteReal::get);
         // The first pcurve covers one part of the edge. The parts are taken as equal.
         let edge_part = (edge_end - edge_start) / parts;
@@ -6154,16 +6169,11 @@ fn extrusion_surface_entities(
             "IGES Type 122 sweep direction must be finite and non-zero".into(),
         ));
     }
-    let source_curve = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == *directrix)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "IGES Type 122 directrix {directrix} is missing"
-            ))
-        })?;
+    let source_curve = lookup.records.curves(directrix.as_str()).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "IGES Type 122 directrix {directrix} is missing"
+        ))
+    })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
     let carrier_interval = construction_carrier_interval(
         ctx,
@@ -6310,16 +6320,11 @@ fn revolution_surface_entities(
         )
     })?;
     let [start_parameter, terminate_parameter] = parameter_interval.endpoints();
-    let source_curve = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == *directrix)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "IGES Type 120 generatrix {directrix} is missing"
-            ))
-        })?;
+    let source_curve = lookup.records.curves(directrix.as_str()).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "IGES Type 120 generatrix {directrix} is missing"
+        ))
+    })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
     let carrier_interval = construction_carrier_interval(
         ctx,
@@ -7250,10 +7255,10 @@ fn curve_reference_span_inner(
                             "IGES composite child curve {curve_id} requires a parameter range"
                         )));
                     }
-                    let first = edge_span(ctx, ir, first_edge, geometry)?;
+                    let first = edge_span(ctx, ir, lookup, first_edge, geometry)?;
                     let rest_spans = rest_edges
                         .iter()
-                        .map(|edge| edge_span(ctx, ir, edge, geometry))
+                        .map(|edge| edge_span(ctx, ir, lookup, edge, geometry))
                         .collect::<Result<Vec<_>, _>>()?;
                     let tolerance = matching_edges
                         .iter()
@@ -7681,6 +7686,7 @@ fn mark_curve_descendants(
 fn edge_span(
     ctx: &DecodeContext<'_>,
     records: &impl ModelRecords,
+    lookup: &CurveLookup<'_>,
     edge: &Edge,
     geometry: &CurveGeometry,
 ) -> Result<CurveSpan, CodecError> {
@@ -7694,8 +7700,7 @@ fn edge_span(
                 edge.id
             ))
         })?;
-        let lookup = CurveLookup::new(records.ir());
-        return curve_reference_span(ctx, records.ir(), &lookup, curve_id, geometry);
+        return curve_reference_span(ctx, records.ir(), lookup, curve_id, geometry);
     }
     let range = edge.param_range().ok_or_else(|| {
         CodecError::NotImplemented(format!(
@@ -8770,40 +8775,89 @@ fn generated_maximum_coordinate(entities: &[Entity]) -> f64 {
 }
 
 fn generated_entity_coordinate_bound(entity: &Entity) -> Option<f64> {
-    if matches!(entity.type_code, 314 | 406) {
-        return Some(0.0);
-    }
-    // A transformed point, line or vertex list still states its coordinates.
-    if entity.transform.is_some() && !matches!(entity.type_code, 110 | 116 | 502) {
-        return None;
-    }
-    let values = entity
+    let tokens = entity
         .parameter_body
         .split(|byte| matches!(byte, b',' | b';'))
         .filter(|token| !token.is_empty())
-        .map(|token| {
-            std::str::from_utf8(token)
-                .ok()?
-                .replace(['D', 'd'], "E")
-                .parse::<f64>()
-                .ok()
-        })
+        .map(|token| std::str::from_utf8(token).ok())
         .collect::<Option<Vec<_>>>()?;
-    let coordinates: &[f64] = match entity.type_code {
-        110 => values.get(0..6)?,
-        116 => values.get(0..3)?,
-        502 => values.get(1..)?,
-        123 | 141 | 142 | 143 | 144 | 186 | 190 | 192 | 194 | 196 | 198 | 504 | 508 | 510 | 514 => {
-            &[]
-        }
+    let values = tokens
+        .iter()
+        .map(|token| token.replace(['D', 'd'], "E").parse::<f64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let count = |field: usize| tokens.get(field)?.parse::<usize>().ok()?.checked_add(1);
+    // The `length` values that stand before the last `after` values.
+    let poles = |after: usize, length: usize| {
+        let end = values.len().checked_sub(after)?;
+        values.get(end.checked_sub(length)?..end)
+    };
+    // Points in the definition space of the entity whose hull holds it.
+    let points: Vec<[f64; 3]> = match entity.type_code {
+        100 => match *values.as_slice() {
+            [depth, x, y, start_x, start_y, ..] => {
+                let radius = (start_x - x).hypot(start_y - y);
+                box_corners([x - radius, x + radius], [y - radius, y + radius], depth)
+            }
+            _ => return None,
+        },
+        104 => match *values.as_slice() {
+            [a, _, c, _, _, f, depth, x1, y1, x2, y2] => {
+                // Each coordinate of an arc is largest at an end, at the
+                // origin or, for an ellipse, at a semi-axis.
+                let [width, height] = if a * c > 0.0 {
+                    [(-f / a).sqrt(), (-f / c).sqrt()]
+                } else {
+                    [0.0, 0.0]
+                };
+                let across = [x1, x2, width, -width, 0.0];
+                let up = [y1, y2, height, -height, 0.0];
+                let range = |of: [f64; 5]| {
+                    [
+                        of.into_iter().fold(0.0, f64::min),
+                        of.into_iter().fold(0.0, f64::max),
+                    ]
+                };
+                box_corners(range(across), range(up), depth)
+            }
+            _ => return None,
+        },
+        110 => triples(values.get(0..6)?),
+        116 => triples(values.get(0..3)?),
+        122 => triples(values.get(1..4)?),
+        126 => triples(poles(5, count(0)?.checked_mul(3)?)?),
+        128 => triples(poles(4, count(0)?.checked_mul(count(1)?)?.checked_mul(3)?)?),
+        502 => triples(values.get(1..)?),
+        120 | 123 | 141 | 142 | 143 | 144 | 186 | 190 | 192 | 194 | 196 | 198 | 314 | 406 | 504
+        | 508 | 510 | 514 => Vec::new(),
         _ => return None,
     };
-    coordinates
+    points
         .iter()
-        .map(|value| value.abs())
+        .flat_map(|point| {
+            entity.transform.map_or(*point, |placement| {
+                placement.rows.map(|row| {
+                    row[0].get() * point[0]
+                        + row[1].get() * point[1]
+                        + row[2].get() * point[2]
+                        + row[3].get()
+                })
+            })
+        })
+        .map(f64::abs)
         .filter(|value| value.is_finite())
         .max_by(f64::total_cmp)
         .or(Some(0.0))
+}
+
+fn triples(values: &[f64]) -> Vec<[f64; 3]> {
+    values.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+}
+
+fn box_corners(across: [f64; 2], up: [f64; 2], depth: f64) -> Vec<[f64; 3]> {
+    across
+        .into_iter()
+        .flat_map(|x| up.map(|y| [x, y, depth]))
+        .collect()
 }
 
 fn generation_timestamp(
