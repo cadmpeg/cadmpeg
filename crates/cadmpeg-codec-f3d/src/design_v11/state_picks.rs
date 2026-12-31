@@ -9,14 +9,17 @@
 //! pick's ASM slot against the live entity set of its anchored state and
 //! populates `Picked.resolved` with derived or inferred exactness annotations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use self::consumed_slots::OmittedBody;
 use self::tail_slots::{TailBodies, TailSlot};
 use self::topo::{BaseGeometry, TopoIndex, TopoLayer};
 use super::exactness::{self, Mark, MarkOwner};
-use super::read::{selects_together, Read};
+use super::read::{held_entity, unheld_face_edges};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::ScopeGroups;
 use crate::history::brep_source::{entity_brep_source, entity_slot, historical_brep_source};
 use crate::loss::F3dLossCode;
@@ -75,12 +78,11 @@ use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::topology::{parallel, Sense};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-mod body_identity;
+pub(super) mod body_identity;
 mod consumed_slots;
 mod datum_faces;
 mod tail_slots;
@@ -89,7 +91,7 @@ mod topo;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) body_tails: &'a [TailBodyNodes],
     pub(crate) bound_move_faces: &'a BTreeSet<FeatureId>,
 }
@@ -219,7 +221,9 @@ fn resolve_disjoint(
     let (scopes, evaluations) = (&design.scopes, &design.evaluations);
     let parameters = datum_faces::evaluated(&design.parameters);
     let tasks = requests.iter().zip(metas).zip(owned).collect();
-    let workers = cadmpeg_core::parallelism::available_helpers() + 1;
+    let workers = cadmpeg_core::parallelism::available_helpers()
+        .checked_add(1_usize)
+        .unwrap_or(1_usize);
     let single_scope = requests.len() == 1;
     let walks = Schedule::at_once(workers).map_owned(tasks, |((request, meta), owned)| {
         let mut walked = Walked::default();
@@ -350,16 +354,7 @@ fn withdraw(losses: &mut Vec<LossNote>, code: F3dLossCode, features: &BTreeSet<F
         return;
     }
     let kind = code.kind();
-    let prefixes = features
-        .iter()
-        .map(|id| format!("feature {id}: "))
-        .collect::<Vec<_>>();
-    losses.retain(|loss| {
-        loss.code != kind
-            || !prefixes
-                .iter()
-                .any(|prefix| loss.message.starts_with(prefix))
-    });
+    losses.retain(|loss| loss.code != kind || !features.iter().any(|id| loss.is_about(id)));
 }
 
 #[derive(Default)]
@@ -424,6 +419,19 @@ type OwnedFeature<'a> = (&'a mut cadmpeg_ir::design::feature::Feature, &'a str, 
 
 const SHARED_WALK_FEATURES: usize = 32;
 const SINGLE_SCOPE_WALK_FEATURES: usize = 16;
+
+fn partition_size(len: usize, workers: usize) -> usize {
+    if len == 0 {
+        return 1_usize;
+    }
+    if workers <= 1 {
+        return len;
+    }
+    len.checked_sub(1_usize)
+        .and_then(|adjusted| adjusted.checked_div(workers))
+        .and_then(|quotient| quotient.checked_add(1_usize))
+        .unwrap_or(len)
+}
 
 struct ScopeWalk<'a, 'b> {
     document: &'b DocumentTables<'a>,
@@ -503,13 +511,23 @@ impl<'a: 'b, 'b> ScopeWalk<'a, 'b> {
         } else {
             SHARED_WALK_FEATURES
         };
-        let available = cadmpeg_core::parallelism::available_helpers() + 1;
+        let available = cadmpeg_core::parallelism::available_helpers()
+            .checked_add(1_usize)
+            .unwrap_or(1_usize);
         let workers = if owned.len() < min_features || available <= 1 {
             1
         } else {
             available
         };
-        let chunk_len = owned.len().div_ceil(workers).max(1);
+        let chunk_len = if single_scope {
+            workers
+                .checked_mul(4_usize)
+                .and_then(|d| owned.len().checked_div(d))
+                .unwrap_or(1_usize)
+                .clamp(1_usize, 8_usize)
+        } else {
+            partition_size(owned.len(), workers)
+        };
         let chunks =
             Schedule::at_once(workers).map_owned(owned.chunks_mut(chunk_len).collect(), |chunk| {
                 let mut walked = Walked::default();
@@ -540,7 +558,7 @@ fn walk_feature_in_scope(
     let brep_source = env
         .inputs
         .scope_histories
-        .get(native_ref)
+        .of(native_ref)
         .and_then(|history| historical_brep_source(history));
     let mut walker = FeatureWalker {
         states: &env.states,
@@ -617,7 +635,7 @@ fn walk_feature_in_scope(
         losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
             "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
             feature.id, walker.unstored
-        )));
+        )).about(&feature.id));
     }
     if walker.assumed_tail.get() {
         losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
@@ -1058,7 +1076,7 @@ fn resolve_sketch_derivation_picks(
                         ..
                     } = source;
                     if let Some(allowed) = &allowed_breps {
-                        if !brep_source.is_some_and(|src| allowed.contains(src)) {
+                        if brep_source.is_none_or(|src| !allowed.contains(src)) {
                             continue;
                         }
                     }
@@ -1140,10 +1158,12 @@ fn resolve_sketch_derivation_picks(
     };
     let mut assumed = BTreeMap::<String, (usize, String)>::new();
     let mut note_assumed = |sketch: &str, entity: &str| {
-        assumed
+        let entry = assumed
             .entry(sketch.to_owned())
-            .or_insert_with(|| (0, entity.to_owned()))
-            .0 += 1;
+            .or_insert_with(|| (0_usize, entity.to_owned()));
+        if let Some(next) = entry.0.checked_add(1_usize) {
+            entry.0 = next;
+        }
     };
     for entity in design.planar {
         resolve_derived_entity(
@@ -1330,12 +1350,17 @@ enum ExpectedKind {
 }
 
 impl ExpectedKind {
-    const fn of_seeds(self, rule: &SelectionRule) -> Self {
-        match rule {
+    fn of_seeds(self, rule: &SelectionRule) -> Self {
+        let of_faces = matches!(
+            rule,
             SelectionRule::Of {
                 kind: NameKind::Edge | NameKind::Body,
-            } => Self::Face,
-            _ => self,
+            }
+        );
+        if of_faces || *rule == unheld_face_edges() {
+            Self::Face
+        } else {
+            self
         }
     }
 }
@@ -1356,35 +1381,10 @@ fn extrude_point_limits(scope: &DesignParameterScope) -> impl Iterator<Item = &D
 
 type OperandKey<'a> = (&'a str, u32, u32);
 
-struct GroupSelected<'a> {
+struct GroupSelected {
     entity: DesignGroupEntity,
     slots: Vec<i64>,
-    witnesses: Vec<Option<&'a Witness>>,
     inferred: bool,
-}
-
-impl GroupSelected<'_> {
-    fn slots_of(&self, picks: &[Picked]) -> Option<Vec<i64>> {
-        if self.slots.len() != picks.len() {
-            return None;
-        }
-        let named = picks
-            .iter()
-            .map(|pick| {
-                let witness = pick.witness.as_ref()?;
-                let mut held = self
-                    .witnesses
-                    .iter()
-                    .zip(&self.slots)
-                    .filter(|(held, _)| **held == Some(witness));
-                match (held.next(), held.next()) {
-                    (Some((_, &slot)), None) => Some(slot),
-                    _ => None,
-                }
-            })
-            .collect::<Option<Vec<_>>>();
-        Some(named.unwrap_or_else(|| self.slots.clone()))
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1548,11 +1548,12 @@ struct OperandSlots<'a> {
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: FastMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    group_selected: FastMap<OperandKey<'a>, GroupSelected<'a>>,
-    joint_groups: FastMap<(&'a str, u32), Option<u32>>,
+    /// What each operand group of a scope selects, keyed by `(stream,
+    /// scope_record_index)`.
+    group_selected: FastMap<(&'a str, u32), Vec<GroupSelected>>,
     changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     member_aliases: FastSet<OperandKey<'a>>,
-    member_unresolved: FastMap<OperandKey<'a>, DesignUnresolvedMember>,
+    member_unresolved: FastMap<OperandKey<'a>, (EntityKind, DesignUnresolvedMember)>,
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     vertex_operands: FastSet<OperandKey<'a>>,
     tool_bodies: tool_entities::ToolBodies<'a>,
@@ -1562,10 +1563,10 @@ struct OperandSlots<'a> {
 impl<'a> OperandSlots<'a> {
     fn new(
         records: &'a Records,
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
         losses: &mut Vec<LossNote>,
     ) -> Self {
-        let bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
+        let mut bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
             |operand| {
                 let stream = native_stream(&operand.id)?;
                 if operand.resolved_body_slot.is_none() && operand.resolved_face_slot.is_none() {
@@ -1733,14 +1734,9 @@ impl<'a> OperandSlots<'a> {
 
         let mut group_faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
         let mut group_edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> = HashMap::new();
-        let scopes = unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
-            let stream = native_stream(&scope.id)?;
-            Some(((stream, scope.record_index), scope))
-        }));
-        let mut group_selected: FastMap<OperandKey<'a>, GroupSelected<'a>> = FastMap::default();
-        let mut joint_groups: FastMap<(&'a str, u32), Option<u32>> = FastMap::default();
+        let mut group_selected: FastMap<(&'a str, u32), Vec<GroupSelected>> = FastMap::default();
         let mut member_aliases: FastSet<OperandKey<'a>> = FastSet::default();
-        let mut member_unresolved: FastMap<OperandKey<'a>, DesignUnresolvedMember> =
+        let mut member_unresolved: FastMap<OperandKey<'a>, (EntityKind, DesignUnresolvedMember)> =
             FastMap::default();
         for group in &records.design_construction_operand_groups {
             let Some(selected) = &group.selected else {
@@ -1749,25 +1745,25 @@ impl<'a> OperandSlots<'a> {
             let Some(stream) = native_stream(&group.id) else {
                 continue;
             };
-            if let Some(first) = group.members().first() {
-                let scope_key = (stream, group.scope_record_index);
-                let scope = scopes.get(&scope_key).copied().flatten();
-                let key = (stream, group.scope_record_index, first.value);
-                group_selected.entry(key).or_insert_with(|| GroupSelected {
+            group_selected
+                .entry((stream, group.scope_record_index))
+                .or_default()
+                .push(GroupSelected {
                     entity: selected.entity,
                     slots: selected.slots.clone(),
-                    witnesses: selected
-                        .slots
-                        .iter()
-                        .map(|&slot| {
-                            Read::input(scope?, selected.state_id, selected.entity, slot)
-                                .map(|held| &held.witness)
-                        })
-                        .collect(),
                     inferred: selected.inferred,
                 });
-                if selects_together(selected) {
-                    cadmpeg_core::decode::insert_unique(&mut joint_groups, scope_key, first.value);
+            // No member slots: the members name a body of several faces. A
+            // body recipe member selects every face of that body, so one
+            // candidate face of the recipe does not state where a limit ends.
+            if selected.member_slots.is_empty() {
+                for member in group.members() {
+                    let key = (stream, group.scope_record_index, member.value);
+                    if let Some(Some(recipe)) = bodies.get_mut(&key) {
+                        if recipe.body.is_some() {
+                            recipe.face = None;
+                        }
+                    }
                 }
             }
             for (ordinal, (member, slot)) in group
@@ -1787,9 +1783,13 @@ impl<'a> OperandSlots<'a> {
                             member_aliases.insert(key);
                         }
                         DesignMemberEvidence::Unresolved(unresolved) => {
+                            let kind = match selected.entity {
+                                DesignGroupEntity::Face => EntityKind::Face,
+                                DesignGroupEntity::Edge => EntityKind::Edge,
+                            };
                             member_unresolved
                                 .entry(key)
-                                .or_insert_with(|| unresolved.clone());
+                                .or_insert_with(|| (kind, unresolved.clone()));
                         }
                     }
                 }
@@ -1856,7 +1856,7 @@ impl<'a> OperandSlots<'a> {
             let stream = native_stream(&operand.id)?;
             let key = (stream, operand.scope_record_index, operand.record_index());
             if matches!(
-                member_unresolved.get(&key).map(|entry| entry.reason),
+                member_unresolved.get(&key).map(|(_, entry)| entry.reason),
                 Some(DesignUnresolvedMemberReason::ConflictingIdentities)
             ) {
                 return None;
@@ -1890,7 +1890,7 @@ impl<'a> OperandSlots<'a> {
                 let stream = native_stream(&operand.id)?;
                 let key = (stream, operand.scope_record_index, operand.record_index());
                 if matches!(
-                    member_unresolved.get(&key).map(|entry| entry.reason),
+                    member_unresolved.get(&key).map(|(_, entry)| entry.reason),
                     Some(DesignUnresolvedMemberReason::ConflictingIdentities)
                 ) {
                     return None;
@@ -2055,7 +2055,6 @@ impl<'a> OperandSlots<'a> {
             edge_sources,
             vertices,
             group_selected,
-            joint_groups,
             changed_reference_candidates,
             member_aliases,
             member_unresolved,
@@ -2212,11 +2211,19 @@ impl PagedBits {
         self.len
     }
 
+    fn page_location(idx: usize) -> Option<(usize, usize, u64)> {
+        let page_idx = idx.checked_div(PAGE_BITS)?;
+        let in_page = idx.checked_rem(PAGE_BITS)?;
+        let word_idx = in_page.checked_div(64_usize)?;
+        let shift = u32::try_from(in_page.checked_rem(64_usize)?).ok()?;
+        let bit = 1_u64.checked_shl(shift)?;
+        Some((page_idx, word_idx, bit))
+    }
+
     fn contains(&self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         self.pages
             .get(page_idx)
             .and_then(Option::as_ref)
@@ -2224,10 +2231,9 @@ impl PagedBits {
     }
 
     fn insert(&mut self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         if self
             .pages
             .get(page_idx)
@@ -2236,34 +2242,41 @@ impl PagedBits {
         {
             return false;
         }
+        let (Some(needed_pages), Some(next_len)) =
+            (page_idx.checked_add(1_usize), self.len.checked_add(1_usize))
+        else {
+            return false;
+        };
         if page_idx >= self.pages.len() {
-            self.pages.resize(page_idx + 1, None);
+            self.pages.resize(needed_pages, None);
         }
         if let Some(page) = &mut self.pages[page_idx] {
             Arc::make_mut(page)[word_idx] |= bit;
         } else {
-            let mut words = [0u64; PAGE_WORDS];
+            let mut words = [0_u64; PAGE_WORDS];
             words[word_idx] = bit;
             self.pages[page_idx] = Some(Arc::new(words));
         }
-        self.len += 1;
+        self.len = next_len;
         true
     }
 
     fn remove(&mut self, idx: usize) -> bool {
-        let page_idx = idx / PAGE_BITS;
+        let Some((page_idx, word_idx, bit)) = Self::page_location(idx) else {
+            return false;
+        };
         let Some(Some(page)) = self.pages.get_mut(page_idx) else {
             return false;
         };
-        let in_page = idx % PAGE_BITS;
-        let word_idx = in_page / 64;
-        let bit = 1u64 << (in_page % 64);
         if page[word_idx] & bit == 0 {
             return false;
         }
+        let Some(next_len) = self.len.checked_sub(1_usize) else {
+            return false;
+        };
         let words = Arc::make_mut(page);
         words[word_idx] &= !bit;
-        self.len -= 1;
+        self.len = next_len;
         if words.iter().all(|&word| word == 0) {
             self.pages[page_idx] = None;
         }
@@ -2283,28 +2296,38 @@ impl PagedBits {
             };
             match dst {
                 None => {
-                    let added: usize = src_page
-                        .iter()
-                        .map(|word| usize::try_from(word.count_ones()).unwrap_or(0))
-                        .sum();
-                    self.len += added;
+                    let Some(added) = src_page.iter().try_fold(0_usize, |acc, word| {
+                        acc.checked_add(usize::try_from(word.count_ones()).ok()?)
+                    }) else {
+                        continue;
+                    };
+                    let Some(next_len) = self.len.checked_add(added) else {
+                        continue;
+                    };
+                    self.len = next_len;
                     *dst = Some(Arc::clone(src_page));
                 }
                 Some(dst_page) => {
                     if Arc::ptr_eq(dst_page, src_page) {
                         continue;
                     }
-                    let added: usize = dst_page
-                        .iter()
-                        .zip(src_page.iter())
-                        .map(|(&dw, &sw)| usize::try_from((!dw & sw).count_ones()).unwrap_or(0))
-                        .sum();
+                    let Some(added) = dst_page.iter().zip(src_page.iter()).try_fold(
+                        0_usize,
+                        |acc, (&dw, &sw)| {
+                            acc.checked_add(usize::try_from((!dw & sw).count_ones()).ok()?)
+                        },
+                    ) else {
+                        continue;
+                    };
                     if added > 0 {
+                        let Some(next_len) = self.len.checked_add(added) else {
+                            continue;
+                        };
                         let words = Arc::make_mut(dst_page);
                         for (dw, &sw) in words.iter_mut().zip(src_page.iter()) {
                             *dw |= sw;
                         }
-                        self.len += added;
+                        self.len = next_len;
                     }
                 }
             }
@@ -2565,12 +2588,10 @@ impl ScopeMeta {
             .iter()
             .find(|scope| &scope.definition == scope_def)?;
 
-        let containers_by_id: FastMap<&ContainerId, &Container> = ir
-            .design
-            .containers
-            .iter()
-            .map(|container| (container.id(), container))
-            .collect();
+        let mut containers_by_id: FastMap<&ContainerId, &Container> = FastMap::default();
+        for container in &ir.design.containers {
+            containers_by_id.entry(container.id()).or_insert(container);
+        }
         let mut owned_features = FastSet::default();
         let mut entering = FastMap::default();
         let mut rollbacks = FastMap::default();
@@ -2719,7 +2740,7 @@ impl<'a> ScopeStates<'a> {
             1
         };
         if eval_workers > 1 {
-            let chunk_len = scope_evals.len().div_ceil(eval_workers).max(1);
+            let chunk_len = partition_size(scope_evals.len(), eval_workers);
             let chunks: Vec<&[&'a cadmpeg_ir::design::evaluation::Evaluation]> =
                 scope_evals.chunks(chunk_len).collect();
             let overlays = Schedule::at_once(eval_workers).map_owned(chunks, |chunk| {
@@ -2759,10 +2780,10 @@ impl<'a> ScopeStates<'a> {
             .enumerate()
             .filter_map(|(idx, eval)| matches!(eval.of, Evaluated::State(_)).then_some(idx));
         let order = chains.bottom_up(starts, limits);
-        let mut remaining_uses = vec![0usize; scope_evals.len()];
+        let mut remaining_uses = vec![0_usize; scope_evals.len()];
         for &(_, base, _) in &order {
             if let Some(p) = base {
-                remaining_uses[p] += 1;
+                remaining_uses[p] = remaining_uses[p].checked_add(1_usize)?;
             }
         }
         let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
@@ -2772,7 +2793,7 @@ impl<'a> ScopeStates<'a> {
             };
             let base_state = match base {
                 Some(bidx) => {
-                    remaining_uses[bidx] -= 1;
+                    remaining_uses[bidx] = remaining_uses[bidx].checked_sub(1_usize)?;
                     let want_output = matches!(scope_evals[bidx].of, Evaluated::State(_));
                     if remaining_uses[bidx] == 0 && !want_output {
                         resolved_evals[bidx].take()
@@ -2927,22 +2948,24 @@ impl<'a> ScopeStates<'a> {
         Some(self.pool.entity_ref(kind, only))
     }
 
-    fn edge_slot_candidates(
+    fn slot_candidates(
         &self,
         stored: &[&LiveState],
         prefix: &str,
         brep_source: Option<&str>,
+        kind: EntityKind,
         slot: i64,
     ) -> Vec<EntityRef> {
         let Some((&first, rest)) = stored.split_first() else {
             return Vec::new();
         };
+        let first_set = first.set(kind);
         let mut out = self
-            .slot_matching_indices(prefix, brep_source, EntityKind::Edge, slot)
+            .slot_matching_indices(prefix, brep_source, kind, slot)
             .filter(|&idx| {
-                first.edges.contains(idx) && rest.iter().all(|state| state.edges.contains(idx))
+                first_set.contains(idx) && rest.iter().all(|state| state.set(kind).contains(idx))
             })
-            .map(|idx| EntityRef::Edge(self.pool.edges[idx].clone()))
+            .map(|idx| self.pool.entity_ref(kind, idx))
             .collect::<Vec<_>>();
         out.sort();
         out.dedup();
@@ -3014,25 +3037,28 @@ fn clear_resolved<O: MemberOrder>(picks: &mut Picks<O>) -> usize {
                     }
                     stated
                 }
-                None => 0,
+                None => 0_usize,
             };
-            terms
-                .iter_mut()
-                .chain(excluded.iter_mut())
-                .map(|term| clear_members(&mut term.seeds))
-                .sum::<usize>()
-                + together
+            let mut total = together;
+            for term in terms.iter_mut().chain(excluded.iter_mut()) {
+                if let Some(next) = total.checked_add(clear_members(&mut term.seeds)) {
+                    total = next;
+                }
+            }
+            total
         }
     }
 }
 
 fn clear_members<O: MemberOrder>(members: &mut Members<Picked, O>) -> usize {
     let mut picks = members.as_slice().to_vec();
-    let mut cleared = 0usize;
+    let mut cleared = 0_usize;
     let mut changed = false;
     for pick in picks.iter_mut().filter(|pick| pick.context.is_none()) {
         if pick.resolved.take().is_some() {
-            cleared += 1;
+            if let Some(next) = cleared.checked_add(1_usize) {
+                cleared = next;
+            }
             changed = true;
         }
         match &mut pick.resolution {
@@ -3399,7 +3425,7 @@ impl FeatureWalker<'_, '_> {
                     .iter()
                     .flat_map(Members::as_slice)
                     .filter(|pick| {
-                        pick.native.is_none()
+                        (pick.native.is_none() || held_entity(pick).is_some())
                             && pick.resolved.is_none()
                             && pick.context.is_none()
                             && pick.target == (PickTarget::Native { within: None })
@@ -3700,6 +3726,23 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    /// The face of the input state that a limit or a profile member in another
+    /// component selects.
+    fn component_face(
+        &self,
+        stored: &[&LiveState],
+        &(source, face): &(&str, &DesignInputEntity),
+    ) -> Option<(Vec<EntityRef>, Exactness)> {
+        let face = self.states.match_slot(
+            stored,
+            self.prefix,
+            Some(source),
+            EntityKind::Face,
+            face.slot,
+        )?;
+        (entity_brep_source(face.id()) == Some(source)).then(|| (vec![face], Exactness::Inferred))
+    }
+
     fn resolve_pick_entity_slots(
         &self,
         stored: &[&LiveState],
@@ -3731,11 +3774,27 @@ impl FeatureWalker<'_, '_> {
         let names_several = tail_key.is_some_and(|key| self.tails.several.contains(&key));
         let owned = matches!(pick.target, PickTarget::Native { .. });
         if pick.resolved.is_some()
-            || pick.context.is_some()
             || !(pick.target == (PickTarget::Native { within: None })
                 || ((tail.is_some() || multi_tail.is_some()) && owned))
         {
             return None;
+        }
+        // Without the witness of the limit, the design does not hold its
+        // occurrence. The operand can then keep a face of its own component.
+        let limit = u32::try_from(value)
+            .ok()
+            .filter(|_| !asm_slot_direct)
+            .and_then(|record| {
+                let key = (self.stream, self.scope_record_index, record);
+                self.slots.component_faces.get(&key)
+            })
+            .filter(|(_, face)| {
+                pick.witness
+                    .as_ref()
+                    .is_some_and(|held| *held == face.witness || *held == face.outward_witness())
+            });
+        if pick.context.is_some() {
+            return self.component_face(stored, limit?);
         }
         let slot_resolution = if asm_slot_direct {
             Some((EntityKind::Face, vec![(value, None)], false))
@@ -3768,26 +3827,8 @@ impl FeatureWalker<'_, '_> {
                 return Some(found);
             }
         }
-        // Without the witness of the limit, the design does not hold its
-        // occurrence. The operand can then keep a face of its own component.
-        let limit = u32::try_from(value)
-            .ok()
-            .filter(|_| !asm_slot_direct)
-            .and_then(|record| {
-                let key = (self.stream, self.scope_record_index, record);
-                self.slots.component_faces.get(&key)
-            })
-            .filter(|(_, face)| pick.witness.as_ref() == Some(&face.witness));
-        if let Some(&(source, face)) = limit {
-            let face = self.states.match_slot(
-                stored,
-                self.prefix,
-                Some(source),
-                EntityKind::Face,
-                face.slot,
-            )?;
-            return (entity_brep_source(face.id()) == Some(source))
-                .then(|| (vec![face], Exactness::Inferred));
+        if let Some(limit) = limit {
+            return self.component_face(stored, limit);
         }
         if slot_resolution.is_none() {
             if let Some(&Some(component)) = tail_key
@@ -4136,10 +4177,11 @@ impl FeatureWalker<'_, '_> {
                 let mut candidates = slots
                     .iter()
                     .flat_map(|&slot| {
-                        self.states.edge_slot_candidates(
+                        self.states.slot_candidates(
                             stored,
                             self.prefix,
                             self.brep_source,
+                            EntityKind::Edge,
                             slot,
                         )
                     })
@@ -4155,16 +4197,13 @@ impl FeatureWalker<'_, '_> {
                 }
             }
         }
-        if let Some(unresolved) = self.slots.member_unresolved.get(&key) {
+        if let Some((kind, unresolved)) = self.slots.member_unresolved.get(&key) {
             let mut candidates = Vec::new();
             for &slot in &unresolved.candidate_slots {
-                if let Some(entity) = self.states.match_slot(
-                    stored,
-                    self.prefix,
-                    self.brep_source,
-                    EntityKind::Edge,
-                    slot,
-                ) {
+                if let Some(entity) =
+                    self.states
+                        .match_slot(stored, self.prefix, self.brep_source, *kind, slot)
+                {
                     if !candidates.contains(&entity) {
                         candidates.push(entity);
                     }
@@ -4175,33 +4214,37 @@ impl FeatureWalker<'_, '_> {
                 ..UnresolvedPick::new(unresolved_reason(unresolved.reason))
             }));
         }
-        let (EntityKind::Edge, slots, _) = self.slots.resolve(key, expected)? else {
-            return None;
-        };
+        let (kind, slots, _) = self.slots.resolve(key, expected)?;
         if stored.is_empty() {
             return None;
         }
-        let source = self
-            .slots
-            .edge_sources
-            .get(&key)
-            .copied()
-            .flatten()
-            .or(self.brep_source);
+        let source = if kind == EntityKind::Edge {
+            self.slots
+                .edge_sources
+                .get(&key)
+                .copied()
+                .flatten()
+                .or(self.brep_source)
+        } else {
+            self.brep_source
+        };
         let candidates = self
             .states
-            .edge_slot_candidates(stored, self.prefix, source, slots[0]);
+            .slot_candidates(stored, self.prefix, source, kind, slots[0]);
         if candidates.len() > 1 {
             return Some(PickResolution::Unresolved(UnresolvedPick {
                 candidates: Some(candidates),
                 ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
             }));
         }
-        if candidates.is_empty()
-            && self
-                .states
+        let in_other_state = if kind == EntityKind::Edge {
+            self.states
                 .edge_slot_in_other_state(stored, self.prefix, source, slots[0])
-        {
+        } else {
+            self.states
+                .slot_in_other_state(stored, self.prefix, source, kind, slots[0])
+        };
+        if candidates.is_empty() && in_other_state {
             return Some(PickResolution::Unresolved(UnresolvedPick::new(
                 UnresolvedPickReason::DifferentEvaluation,
             )));
@@ -4215,17 +4258,10 @@ impl FeatureWalker<'_, '_> {
         &mut self,
         stored: &[&LiveState],
         path_prefix: &str,
-        first_seed_record: Option<u32>,
         members: &mut Members<Picked, O>,
         expected: ExpectedKind,
     ) {
-        let group = first_seed_record.and_then(|record| {
-            self.slots
-                .group_selected
-                .get(&(self.stream, self.scope_record_index, record))
-        });
         let mut picks = members.as_slice().to_vec();
-        let group = group.and_then(|group| Some((group, group.slots_of(&picks)?)));
         let mut any = false;
         let mut new_marks = Vec::new();
         for (index, pick) in picks.iter_mut().enumerate() {
@@ -4244,14 +4280,27 @@ impl FeatureWalker<'_, '_> {
             if pick.resolved.is_some()
                 || pick.context.is_some()
                 || pick.target != (PickTarget::Native { within: None })
-                || pick.native.is_some()
             {
                 continue;
             }
-            let Some((group, slots)) = &group else {
+            let Some((entity_kind, slot)) = held_entity(pick) else {
                 continue;
             };
-            let kind = match group.entity {
+            // Any group of the scope can hold the entity. It is inferred where
+            // every one that holds it is.
+            let mut holding = self
+                .slots
+                .group_selected
+                .get(&(self.stream, self.scope_record_index))
+                .into_iter()
+                .flatten()
+                .filter(|group| group.entity == entity_kind && group.slots.contains(&slot))
+                .peekable();
+            if holding.peek().is_none() {
+                continue;
+            }
+            let inferred = holding.all(|group| group.inferred);
+            let kind = match entity_kind {
                 DesignGroupEntity::Face => EntityKind::Face,
                 DesignGroupEntity::Edge => EntityKind::Edge,
             };
@@ -4269,7 +4318,7 @@ impl FeatureWalker<'_, '_> {
             }
             let Some(entity) =
                 self.states
-                    .match_slot(stored, self.prefix, self.brep_source, kind, slots[index])
+                    .match_slot(stored, self.prefix, self.brep_source, kind, slot)
             else {
                 continue;
             };
@@ -4278,7 +4327,7 @@ impl FeatureWalker<'_, '_> {
             new_marks.push(Mark {
                 owner: MarkOwner::Feature(self.feature.clone()),
                 field: format!("{path_prefix}.{index}.resolved"),
-                exactness: if group.inferred {
+                exactness: if inferred {
                     Exactness::Inferred
                 } else {
                     Exactness::Derived
@@ -4353,19 +4402,6 @@ impl FeatureWalker<'_, '_> {
                 excluded,
                 resolved,
             } => {
-                let first_seed_record = match terms.first() {
-                    Some(term) => term
-                        .seeds
-                        .as_slice()
-                        .first()
-                        .and_then(integer_native_record),
-                    None => self
-                        .slots
-                        .joint_groups
-                        .get(&(self.stream, self.scope_record_index))
-                        .copied()
-                        .flatten(),
-                };
                 for (t, term) in terms.iter_mut().enumerate() {
                     self.resolve_members(
                         &stored,
@@ -4388,7 +4424,6 @@ impl FeatureWalker<'_, '_> {
                     self.resolve_together(
                         &stored,
                         &format!("value.{at}.picks.value.resolved"),
-                        first_seed_record,
                         members,
                         expected,
                     );
@@ -4449,7 +4484,9 @@ impl FeatureWalker<'_, '_> {
         if cleared == 0 {
             return;
         }
-        self.unstored += cleared;
+        if let Some(next) = self.unstored.checked_add(cleared) {
+            self.unstored = next;
+        }
         self.changed = true;
         let given_up = GivenUp {
             feature: self.feature.clone(),
@@ -4520,76 +4557,58 @@ impl FeatureWalker<'_, '_> {
             InputReference, Relation, ScalarDimension, Subject,
         };
         use cadmpeg_ir::design::dimension::Dimension;
-        use cadmpeg_ir::math::portable::Portable;
 
-        if plane.resolved.is_none() || plane.inputs.len() != 1 {
+        let Some(solved) = plane.resolved.clone() else {
+            return false;
+        };
+        if plane.inputs.len() != 1 {
             return false;
         }
-        let input = &mut plane.inputs[0];
-        if !matches!(
+        let input = &plane.inputs[0];
+        let matches_shape = matches!(
             input.role,
             Some(ref role) if role.subject == Subject::Whole && role.relation == Relation::Offset
-        ) || !matches!(
+        ) && matches!(
             input.value,
             Some(ScalarDimension::Length(Dimension::Parameter(_)))
-        ) {
+        );
+        if !matches_shape {
             return false;
         }
-        let Some(InputReference::Picks(picks)) = &mut input.reference else {
+        let Some(InputReference::Picks(picks)) = &input.reference else {
+            return false;
+        };
+        let Picks::Named(members) = &picks.picks else {
+            return false;
+        };
+        let [pick] = members.as_slice() else {
+            return false;
+        };
+        if pick.resolved.is_some()
+            || pick.context.is_some()
+            || pick.target != (PickTarget::Native { within: None })
+            || integer_native_record(pick).is_none()
+            || !matches!(
+                pick.witness
+                    .as_ref()
+                    .and_then(|witness| witness.surface.as_ref()),
+                Some(InlineSurface::Plane(_))
+            )
+        {
+            return false;
+        }
+        let matched = self.sole_fit(input, &|walker, input, faces| {
+            walker.plane_fits(&solved, input, faces)
+        });
+        let Some(InputReference::Picks(picks)) = &mut plane.inputs[0].reference else {
             return false;
         };
         let Picks::Named(members) = &mut picks.picks else {
             return false;
         };
-        if members.as_slice().len() != 1 {
-            return false;
-        }
-        let pick = &members.as_slice()[0];
-        if pick.resolved.is_some()
-            || pick.context.is_some()
-            || pick.target != (PickTarget::Native { within: None })
-        {
-            return false;
-        }
-        let Some(record) = integer_native_record(pick) else {
-            return false;
-        };
-        let Some(InlineSurface::Plane(expected_parent)) = pick
-            .witness
-            .as_ref()
-            .and_then(|witness| witness.surface.as_ref())
-        else {
-            return false;
-        };
-
-        let expected = (
-            expected_parent.origin().get(),
-            *expected_parent.frame().axis(),
-        );
-        let sin_angular = self.angular_tolerance.portable_sin();
-        let stored = self.states.of_feature(self.feature).anchored(&picks.at);
-        let matched_entity = if stored.is_empty() {
-            None
-        } else {
-            let faces = self.datum_recipe_faces(&stored, record);
-            let mut parents = faces.into_iter().flatten().filter(|face| {
-                self.states
-                    .topo
-                    .face_oriented_plane(face)
-                    .and_then(|plane| parallel::planes(plane, expected, sin_angular))
-                    .is_some_and(|(sense, distance)| {
-                        sense == Sense::Forward && distance.abs() <= self.linear_tolerance
-                    })
-            });
-            parents
-                .next()
-                .filter(|_| parents.next().is_none())
-                .map(EntityRef::Face)
-        };
-
         let mut updated = members.as_slice().to_vec();
-        if let Some(entity) = matched_entity {
-            updated[0].resolved = Some(vec![entity]);
+        if let Some(chosen) = matched {
+            updated[0].resolved = Some(chosen.into_iter().map(EntityRef::Face).collect());
             self.marks.push(Mark {
                 owner: MarkOwner::Feature(self.feature.clone()),
                 field: "value.element.value.inputs.0.reference.value.picks.value.0.resolved"
@@ -5938,7 +5957,10 @@ fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
 fn first_branch(ends: &[[VertexId; 2]]) -> Option<(&VertexId, usize)> {
     let mut incident: FastMap<&VertexId, usize> = FastMap::default();
     for vertex in ends.iter().flatten() {
-        *incident.entry(vertex).or_default() += 1;
+        let count = incident.entry(vertex).or_default();
+        if let Some(next) = count.checked_add(1_usize) {
+            *count = next;
+        }
     }
     ends.iter()
         .flatten()

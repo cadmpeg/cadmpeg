@@ -5,6 +5,8 @@
 //! `AcDb:Handles` (with R13–R2000 second-header fallback), and every framed
 //! record in `AcDb:AcDbObjects` into [`DwgDatabase`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -268,7 +270,10 @@ pub(crate) fn read_database(
                         }
                     }
                 } else {
-                    *db.unparsed_types.entry(rec.type_name.clone()).or_insert(0) += 1;
+                    let count = db.unparsed_types.entry(rec.type_name.clone()).or_insert(0);
+                    *count = count.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("unparsed type count overflow".into())
+                    })?;
                     (ObjectPayload::Unparsed, 0)
                 };
 
@@ -381,7 +386,9 @@ fn parse_classes(
     let mut header_bits = 160_usize;
     if (version.is_at_least_r2010() && maint_version > 3) || version.is_at_least_r2018() {
         let _hsize = r.read_rl()?;
-        header_bits += 32;
+        header_bits = header_bits
+            .checked_add(32)
+            .ok_or(BitError::LengthOverflow)?;
     }
     let mut str_reader = if version.is_at_least_r2007() {
         let bitsize = index_from_u32(r.read_rl()?);
@@ -406,7 +413,7 @@ fn parse_classes(
     if max_num < 500 {
         return Ok(Vec::new());
     }
-    let count = usize::from(max_num - 499);
+    let count = usize::from(max_num.checked_sub(499).ok_or(BitError::InvalidLength)?);
     if count > MAX_CLASSES {
         return Err(BitError::InvalidLength);
     }
@@ -471,16 +478,22 @@ fn parse_header(
         .and_then(|v| v.checked_add(size));
     match crc_off.and_then(|off| off.checked_add(18).map(|end| (off, end))) {
         Some((off, end)) if end <= sec.len() => {
-            let stored_crc = View::over_retained(&sec[off..off + 2])
-                .u16_le()
+            let stored_crc = off
+                .checked_add(2)
+                .and_then(|crc_end| sec.get(off..crc_end))
+                .and_then(|slice| View::over_retained(slice).u16_le())
                 .unwrap_or(0);
-            let calc_crc = crc16_dwg(0xC0C1, &sec[sent_off + 16..off]);
-            if stored_crc != calc_crc {
-                losses.push(DwgLossCode::HeaderUnreadable.note(format!(
-                    "AcDb:Header CRC-16 mismatch (stored 0x{stored_crc:04x}, computed 0x{calc_crc:04x})"
-                )));
+            if let Some(crc_slice) = sent_off.checked_add(16).and_then(|s| sec.get(s..off)) {
+                let calc_crc = crc16_dwg(0xC0C1, crc_slice);
+                if stored_crc != calc_crc {
+                    losses.push(DwgLossCode::HeaderUnreadable.note(format!(
+                        "AcDb:Header CRC-16 mismatch (stored 0x{stored_crc:04x}, computed 0x{calc_crc:04x})"
+                    )));
+                }
             }
-            if sec.get(off + 2..end) != Some(VARIABLE_END_SENTINEL.as_slice()) {
+            if off.checked_add(2).and_then(|s| sec.get(s..end))
+                != Some(VARIABLE_END_SENTINEL.as_slice())
+            {
                 losses.push(
                     DwgLossCode::HeaderUnreadable
                         .note("AcDb:Header trailing 16-byte end sentinel mismatch"),
@@ -931,13 +944,18 @@ fn parse_handle_map(
             return Err("work bound exceeded");
         }
         let sec_start = pos;
-        let len_bytes = sec.get(pos..pos + 2).ok_or("truncated handle page size")?;
+        let len_bytes = cadmpeg_core::bytes::take_at_checked(sec, &mut pos, 2).map_err(
+            |error| match error {
+                cadmpeg_core::bytes::RangeError::Truncated => "truncated handle page size",
+                cadmpeg_core::bytes::RangeError::Overflow
+                | cadmpeg_core::bytes::RangeError::AddressSpace => "handle page offset overflow",
+            },
+        )?;
         let page_size = usize::from(
             View::over_retained(len_bytes)
                 .u16_be()
                 .ok_or("truncated handle page size")?,
         );
-        pos += 2;
         if page_size <= 2 {
             break;
         }
@@ -990,7 +1008,7 @@ fn parse_handle_map(
         }
 
         pos = page_end;
-        if let Some(crc_pair) = sec.get(pos..pos + 2) {
+        if let Some(crc_pair) = pos.checked_add(2).and_then(|end| sec.get(pos..end)) {
             let stored = View::over_retained(crc_pair)
                 .u16_be()
                 .ok_or("truncated handle page CRC")?;
@@ -1002,7 +1020,7 @@ fn parse_handle_map(
                         .ok_or("CRC mismatch count overflow")?;
                 }
             }
-            pos += 2;
+            pos = pos.checked_add(2).ok_or("handle page offset overflow")?;
         }
     }
     Ok((entries, mismatches))
@@ -1026,7 +1044,7 @@ fn locate_second_header_handles(
     .ok()?;
     let _size = r.read_rl().ok()?;
     let _addr = r.read_bl().ok()?;
-    r.skip_bits(11 * 8).ok()?; // version string
+    r.skip_bits(88).ok()?; // version string
     let _maint = r.read_rc().ok()?;
     let _flag = r.read_rc().ok()?;
     let _dwg_vers = r.read_bs().ok()?;

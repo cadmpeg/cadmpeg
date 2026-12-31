@@ -40,6 +40,7 @@ const END_FACE_CODES: [i64; 2] = [40, 81];
 const EPS_ON_CURVE_MM: f64 = 1.0e-3;
 
 const EDGE_SAMPLES: u32 = 3;
+const EDGE_SAMPLE_DIVISOR: u32 = EDGE_SAMPLES + 1;
 
 pub(in crate::design_v11) struct Caps<'a> {
     pub(in crate::design_v11) sketches: &'a [Sketch],
@@ -343,7 +344,7 @@ pub(in crate::design_v11) fn edge_samples(
         return Ok((!points.is_empty()).then_some(points));
     };
     for sample in 1..=EDGE_SAMPLES {
-        let at = start + (end - start) * f64::from(sample) / f64::from(EDGE_SAMPLES + 1);
+        let at = start + (end - start) * f64::from(sample) / f64::from(EDGE_SAMPLE_DIVISOR);
         let Some(point) =
             finite_or_refusal(curve_point(EvaluationAdmission::Standard, solved, at))?
         else {

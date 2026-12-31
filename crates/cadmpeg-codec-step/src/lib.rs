@@ -19,19 +19,32 @@
 //! Body and face colors emit per-face `STYLED_ITEM` records; direct geometry
 //! and tessellation bindings keep their presentation targets.
 
+mod additive_manufacturing;
 mod archive;
 mod codec;
+mod configuration_control;
 mod coverage;
+mod design_recipe;
 mod dialect;
 mod encodings;
 mod export;
+mod express_population;
 mod geometry;
+mod harness;
+#[cfg(test)]
+mod harness_xml;
 mod ids;
+mod kinematics;
+mod laminate;
+mod locally_refined;
 mod loss;
 mod lost;
+mod manufacturing;
 mod native;
 mod options;
 mod parse;
+mod part26_hdf5;
+mod part28_xml;
 mod pmi_words;
 mod reader;
 mod stpx;
@@ -45,7 +58,16 @@ pub use archive::{ArchiveRootChoice, ArchiveRootKind, ArchiveRootSource, Archive
 pub use codec::StepCodec;
 pub use dialect::StepSchema;
 pub use options::{
-    Ap242XmlSchemaVersion, RegionShells, ShellRoles, StepWriteOptions, StepXmlWriteOptions,
+    AdditiveManufacturingExportPolicy, Ap242XmlSchemaVersion, ConfigurationControlExportPolicy,
+    DesignRecipeExportPolicy, HarnessExportPolicy, KinematicsExportPolicy, LaminateExportPolicy,
+    ManufacturingLinksExportPolicy, RegionShells, ShellRoles, StepWriteOptions,
+    StepXmlWriteOptions,
+};
+pub use part26_hdf5::{
+    decode_part26_hdf5, write_part26_hdf5, Part26Hdf5Error, Part26Hdf5Limits, Part26Hdf5Profile,
+};
+pub use part28_xml::{
+    decode_part28_xml, write_part28_xml, Part28XmlError, Part28XmlLimits, Part28XmlProfile,
 };
 
 #[cfg(test)]

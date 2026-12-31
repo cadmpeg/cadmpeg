@@ -20,6 +20,8 @@
 //! is typed by lexical form alone: every field stays one token, so record
 //! indexing and reference resolution hold for every record.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 
 use crate::kernel_header::{KernelFamily, KernelHeader};
@@ -165,9 +167,10 @@ impl TextHeader {
 }
 
 fn resabs_cm(scale: PositiveReal, resabs: NonNegativeReal) -> f64 {
-    let converted = resabs.get() * (scale.get() / 10.0);
+    let mm_per_cm = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
+    let converted = resabs.get() * (scale.get() / mm_per_cm);
     if converted == 0.0 && resabs.get() > 0.0 {
-        (resabs.get() / 10.0) * scale.get()
+        (resabs.get() / mm_per_cm) * scale.get()
     } else {
         converted
     }
@@ -211,10 +214,13 @@ pub fn text_header_start(bytes: &[u8]) -> usize {
     if !bytes.starts_with(b"X-Sun-") {
         return 0;
     }
-    let mut offset = 0;
+    let mut offset: usize = 0;
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
         let trimmed = line.trim_ascii();
-        offset += line.len();
+        let Some(next) = offset.checked_add(line.len()) else {
+            return 0;
+        };
+        offset = next;
         if trimmed.is_empty() {
             return offset;
         }
@@ -260,7 +266,10 @@ struct FieldReader<'a> {
 impl<'a> FieldReader<'a> {
     fn skip_ws(&mut self) {
         while self.pos < self.bytes.len() && is_ws(self.bytes[self.pos]) {
-            self.pos += 1;
+            let Some(next) = self.pos.checked_add(1) else {
+                break;
+            };
+            self.pos = next;
         }
     }
 
@@ -271,13 +280,16 @@ impl<'a> FieldReader<'a> {
         }
         let start = self.pos;
         if matches!(self.bytes[self.pos], b'#' | b'{' | b'}') {
-            self.pos += 1;
+            self.pos = self.pos.checked_add(1)?;
         } else {
             while self.pos < self.bytes.len()
                 && !is_ws(self.bytes[self.pos])
                 && !matches!(self.bytes[self.pos], b'#' | b'{' | b'}')
             {
-                self.pos += 1;
+                let Some(next) = self.pos.checked_add(1) else {
+                    break;
+                };
+                self.pos = next;
             }
         }
         Some((start, self.text(start, self.pos)))
@@ -288,10 +300,14 @@ impl<'a> FieldReader<'a> {
         match std::str::from_utf8(raw) {
             Ok(text) => Cow::Borrowed(text),
             Err(error) => {
-                let (_, count) = self
-                    .invalid_utf8
-                    .get_or_insert((start + error.valid_up_to(), 0));
-                *count += 1;
+                let offset = match start.checked_add(error.valid_up_to()) {
+                    Some(offset) => offset,
+                    None => usize::MAX,
+                };
+                let (_, count) = self.invalid_utf8.get_or_insert((offset, 0));
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
                 String::from_utf8_lossy(raw)
             }
         }
@@ -306,7 +322,11 @@ impl<'a> FieldReader<'a> {
             }
             .into());
         }
-        self.pos += 1; // one separator byte after the length field
+        self.pos = self.pos.checked_add(1).ok_or_else(|| StreamError {
+            format: StreamFormat::Text,
+            offset: self.pos,
+            reason: "counted string offset overflow".to_string(),
+        })?; // one separator byte after the length field
         let end = self
             .pos
             .checked_add(len)
@@ -330,13 +350,17 @@ fn header_line<'a>(bytes: &'a [u8], pos: &mut usize, what: &str) -> Result<&'a [
     let end = bytes[start..]
         .iter()
         .position(|b| *b == b'\n')
-        .map(|off| start + off)
+        .and_then(|off| start.checked_add(off))
         .ok_or_else(|| StreamError {
             format: StreamFormat::Text,
             offset: start,
             reason: format!("missing {what} line"),
         })?;
-    *pos = end + 1;
+    *pos = end.checked_add(1).ok_or_else(|| StreamError {
+        format: StreamFormat::Text,
+        offset: end,
+        reason: format!("{what} line offset overflow"),
+    })?;
     Ok(&bytes[start..end])
 }
 
@@ -362,11 +386,19 @@ fn counted_string<'a>(
     what: &str,
 ) -> Result<&'a [u8], StreamError> {
     while *pos < line.len() && is_ws(line[*pos]) {
-        *pos += 1;
+        *pos = pos.checked_add(1).ok_or_else(|| StreamError {
+            format: StreamFormat::Text,
+            offset: at,
+            reason: format!("header {what} offset overflow"),
+        })?;
     }
     let start = *pos;
     while *pos < line.len() && line[*pos].is_ascii_digit() {
-        *pos += 1;
+        *pos = pos.checked_add(1).ok_or_else(|| StreamError {
+            format: StreamFormat::Text,
+            offset: at,
+            reason: format!("header {what} offset overflow"),
+        })?;
     }
     let len: usize = std::str::from_utf8(&line[start..*pos])
         .ok()
@@ -383,7 +415,11 @@ fn counted_string<'a>(
             reason: format!("header {what} count has no separator"),
         });
     }
-    *pos += 1;
+    *pos = pos.checked_add(1).ok_or_else(|| StreamError {
+        format: StreamFormat::Text,
+        offset: at,
+        reason: format!("header {what} offset overflow"),
+    })?;
     let end = pos
         .checked_add(len)
         .filter(|end| *end <= line.len())
@@ -400,12 +436,16 @@ fn counted_string<'a>(
 fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, StreamError> {
     let mut at = *pos;
     while bytes.get(at).is_some_and(|byte| is_ws(*byte)) {
-        at += 1;
+        let Some(next) = at.checked_add(1) else {
+            break;
+        };
+        at = next;
     }
     let word_end = bytes[at..]
         .iter()
         .position(|byte| is_ws(*byte))
-        .map_or(bytes.len(), |offset| at + offset);
+        .and_then(|offset| at.checked_add(offset))
+        .unwrap_or(bytes.len());
     match &bytes[at..word_end] {
         b"F" => {
             *pos = word_end;
@@ -414,7 +454,10 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
         b"T" => {
             let mut cursor = word_end;
             while bytes.get(cursor).is_some_and(|byte| is_ws(*byte)) {
-                cursor += 1;
+                let Some(next) = cursor.checked_add(1) else {
+                    break;
+                };
+                cursor = next;
             }
             let error = |reason: &str| StreamError {
                 format: StreamFormat::Text,
@@ -424,13 +467,18 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
             if bytes.get(cursor) != Some(&b'@') {
                 return Err(error("has no counted string"));
             }
-            let mut offset = 0;
-            let text = counted_string(&bytes[cursor + 1..], &mut offset, at, "header extension")
+            let mut offset: usize = 0;
+            let ext_start = cursor
+                .checked_add(1)
+                .ok_or_else(|| error("offset overflow"))?;
+            let text = counted_string(&bytes[ext_start..], &mut offset, at, "header extension")
                 .map_err(|_| error("has a malformed counted string"))?;
             let text = std::str::from_utf8(text)
                 .map_err(|_| error("string is not valid UTF-8"))?
                 .to_owned();
-            *pos = cursor + 1 + offset;
+            *pos = ext_start
+                .checked_add(offset)
+                .ok_or_else(|| error("offset overflow"))?;
             Ok(Some(text))
         }
         _ => Ok(None),
@@ -461,7 +509,13 @@ fn push_diagnostic(
 
 fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailure> {
     let header_start = *pos;
-    *pos += text_header_start(&bytes[*pos..]);
+    *pos = pos
+        .checked_add(text_header_start(&bytes[*pos..]))
+        .ok_or_else(|| StreamError {
+            format: StreamFormat::Text,
+            offset: header_start,
+            reason: "header offset overflow".to_string(),
+        })?;
     let at = *pos;
     let line1 = header_line(bytes, pos, "save-format")?;
     let mut fields = line1.split(|b| is_ws(*b)).filter(|field| !field.is_empty());
@@ -531,14 +585,18 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
     let line2_end = bytes[line2_start..]
         .iter()
         .position(|b| *b == b'\n')
-        .map(|off| line2_start + off)
+        .and_then(|off| line2_start.checked_add(off))
         .ok_or_else(|| StreamError {
             format: StreamFormat::Text,
             offset: at,
             reason: "missing product line".to_string(),
         })?;
     let line2 = &bytes[line2_start..line2_end];
-    *pos = line2_end + 1;
+    *pos = line2_end.checked_add(1).ok_or_else(|| StreamError {
+        format: StreamFormat::Text,
+        offset: line2_end,
+        reason: "product line offset overflow".to_string(),
+    })?;
     let mut cursor = 0usize;
     let mut products = [None, None, None];
     for (slot, what) in products
@@ -550,7 +608,14 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
         let text = field.and_then(|bytes| {
             std::str::from_utf8(bytes).map_err(|error| StreamError {
                 format: StreamFormat::Text,
-                offset: at + cursor - bytes.len() + error.valid_up_to(),
+                offset: match at
+                    .checked_add(cursor)
+                    .and_then(|end| end.checked_sub(bytes.len()))
+                    .and_then(|start| start.checked_add(error.valid_up_to()))
+                {
+                    Some(offset) => offset,
+                    None => usize::MAX,
+                },
                 reason: format!("header {what} string is not valid UTF-8"),
             })
         });
@@ -575,7 +640,10 @@ fn parse_header(bytes: &[u8], pos: &mut usize) -> Result<TextHeader, StreamFailu
             kind: StreamDiagnosticKind::Metadata,
             error: StreamError {
                 format: StreamFormat::Text,
-                offset: at + cursor,
+                offset: match at.checked_add(cursor) {
+                    Some(offset) => offset,
+                    None => usize::MAX,
+                },
                 reason: "product header line has extra fields".to_owned(),
             },
         });
@@ -719,13 +787,17 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         let table_complete = terminator.is_some()
             || record_count.is_some_and(|count| {
                 count > 0
-                    && cadmpeg_core::decode::u64_from_index(records.len() - segment_start) >= count
+                    && records
+                        .len()
+                        .checked_sub(segment_start)
+                        .is_some_and(|len| cadmpeg_core::decode::u64_from_index(len) >= count)
             });
         if let Some(next) = segments::next_header(bytes, reader.pos, table_complete) {
             let unread_start = bytes[reader.pos..next]
                 .iter()
                 .position(|byte| !is_ws(*byte))
-                .map_or(next, |offset| reader.pos + offset);
+                .and_then(|offset| reader.pos.checked_add(offset))
+                .unwrap_or(next);
             let mut end = next;
             let mut next_header = match parse_header(bytes, &mut end) {
                 Ok(header) => header,
@@ -806,16 +878,24 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             }
             let prim = lex_prim(&mut reader, at, field)?;
             match prim {
-                Prim::Open => subtype_depth += 1,
-                Prim::Close if subtype_depth == 0 => {
-                    return Err(StreamError {
-                        format: StreamFormat::Text,
-                        offset: at,
-                        reason: record_error_reason(&name, "closes an unopened subtype scope"),
-                    }
-                    .into());
+                Prim::Open => {
+                    subtype_depth = subtype_depth.checked_add(1).ok_or_else(|| {
+                        StreamFailure::Malformed(StreamError {
+                            format: StreamFormat::Text,
+                            offset: at,
+                            reason: record_error_reason(&name, "subtype nesting depth overflow"),
+                        })
+                    })?;
                 }
-                Prim::Close => subtype_depth -= 1,
+                Prim::Close => {
+                    subtype_depth = subtype_depth.checked_sub(1).ok_or_else(|| {
+                        StreamFailure::Malformed(StreamError {
+                            format: StreamFormat::Text,
+                            offset: at,
+                            reason: record_error_reason(&name, "closes an unopened subtype scope"),
+                        })
+                    })?;
+                }
                 _ => {}
             }
             prims.push(prim);
@@ -852,8 +932,13 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                     })
                 })?;
         }
+        let next_record_count = records.len().checked_add(1).ok_or_else(|| {
+            StreamFailure::from_operation(cadmpeg_core::CodecError::malformed(
+                "SAT record count overflow",
+            ))
+        })?;
         ctx.admit_entities(
-            cadmpeg_core::decode::u64_from_index(records.len() + 1),
+            cadmpeg_core::decode::u64_from_index(next_record_count),
             &mut admitted_entities,
             "admit SAT native records",
         )
@@ -871,24 +956,31 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             name,
             tokens: record_tokens.into(),
             offset: rec_start,
-            len: reader.pos - rec_start,
+            len: reader.pos.checked_sub(rec_start).ok_or_else(|| {
+                StreamFailure::Malformed(StreamError {
+                    format: StreamFormat::Text,
+                    offset: rec_start,
+                    reason: "record end precedes start".to_string(),
+                })
+            })?,
         });
     }
     let has_terminator_line = terminator.is_some();
     let terminator = match terminator {
         Some(terminator) => {
             reader.skip_ws();
-            if unread.is_none() && reader.pos != bytes.len() {
-                push_diagnostic(
-                    &mut framing,
-                    StreamDiagnosticKind::Unread,
-                    reader.pos,
-                    format_args!(
-                        "{} bytes after the terminator line are not read as records",
-                        bytes.len() - reader.pos
-                    ),
-                );
-                unread = Some(reader.pos..bytes.len());
+            if let Some(remaining) = bytes.len().checked_sub(reader.pos) {
+                if unread.is_none() && remaining > 0 {
+                    push_diagnostic(
+                        &mut framing,
+                        StreamDiagnosticKind::Unread,
+                        reader.pos,
+                        format_args!(
+                            "{remaining} bytes after the terminator line are not read as records"
+                        ),
+                    );
+                    unread = Some(reader.pos..bytes.len());
+                }
             }
             terminator
         }
@@ -1197,7 +1289,7 @@ impl<'a> Cur<'a, '_, '_> {
 
     fn bump(&mut self) -> Option<&'a Prim> {
         let prim = self.prims.get(self.pos)?;
-        self.pos += 1;
+        self.pos = self.pos.checked_add(1)?;
         Some(prim)
     }
 
@@ -1208,11 +1300,11 @@ impl<'a> Cur<'a, '_, '_> {
     fn num(&mut self) -> Option<f64> {
         match self.peek()? {
             Prim::Real(value) => {
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1)?;
                 Some(*value)
             }
             Prim::Integer(value) => {
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1)?;
                 cadmpeg_core::convert::f64_from_i64(*value)
             }
             _ => None,
@@ -1222,7 +1314,7 @@ impl<'a> Cur<'a, '_, '_> {
     fn long(&mut self) -> Option<i64> {
         match self.peek()? {
             Prim::Integer(value) => {
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1)?;
                 Some(*value)
             }
             _ => None,
@@ -1232,7 +1324,7 @@ impl<'a> Cur<'a, '_, '_> {
     fn word(&mut self) -> Option<&'a str> {
         match self.peek()? {
             Prim::Word(word) => {
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1)?;
                 Some(word)
             }
             _ => None,
@@ -1242,7 +1334,7 @@ impl<'a> Cur<'a, '_, '_> {
     fn word_is(&mut self, expected: &str) -> Option<()> {
         match self.peek()? {
             Prim::Word(word) if word == expected => {
-                self.pos += 1;
+                self.pos = self.pos.checked_add(1)?;
                 Some(())
             }
             _ => None,
@@ -1517,7 +1609,14 @@ fn spline_poles(
     let Some(knot_count) = usize::try_from(knots).ok() else {
         return cur.invalid_spline_count();
     };
-    if degree < 1 || knot_count < 2 || knot_count > (cur.prims.len() - cur.pos) / 2 {
+    if degree < 1
+        || knot_count < 2
+        || cur
+            .prims
+            .len()
+            .checked_sub(cur.pos)
+            .is_none_or(|rem| knot_count > rem / 2)
+    {
         return cur.invalid_spline_count();
     }
     let mut sum = 0i64;
@@ -1564,13 +1663,19 @@ fn bs_curve_block(cur: &mut Cur<'_, '_, '_>, kind: BsKind, out: &mut Vec<Token>)
     let knots = cur.long()?;
     push_token!(cur, out, Token::Long(knots));
     let poles = spline_poles(cur, knots, degree, out)?;
-    let (coords, scaled_coords) = match kind {
+    let (coords, scaled_coords): (usize, usize) = match kind {
         BsKind::Parameter => (2, 0),
         BsKind::PlaneLength => (2, 2),
         BsKind::Model => (3, 3),
     };
-    let per_pole = coords + usize::from(rational);
-    if poles > (cur.prims.len() - cur.pos) / per_pole {
+    let per_pole = coords.checked_add(usize::from(rational))?;
+    if cur
+        .prims
+        .len()
+        .checked_sub(cur.pos)
+        .and_then(|rem| rem.checked_div(per_pole))
+        .is_none_or(|cap| poles > cap)
+    {
         return cur.invalid_spline_count();
     }
     for _ in 0..poles {
@@ -1621,11 +1726,17 @@ fn bs_surface_block(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
     {
         poles[direction] = spline_poles(cur, knots, degree, out)?;
     }
-    let per_pole = 3 + usize::from(rational);
+    let per_pole = 3_usize.checked_add(usize::from(rational))?;
     let Some(total_poles) = poles[0].checked_mul(poles[1]) else {
         return cur.invalid_spline_count();
     };
-    if total_poles > (cur.prims.len() - cur.pos) / per_pole {
+    if cur
+        .prims
+        .len()
+        .checked_sub(cur.pos)
+        .and_then(|rem| rem.checked_div(per_pole))
+        .is_none_or(|cap| total_poles > cap)
+    {
         return cur.invalid_spline_count();
     }
     for _ in 0..total_poles {
@@ -2105,8 +2216,8 @@ fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
         && cur.save_format < 700
         && matches!(name, "exactcur" | "surfintcur" | "exactsur")
     {
-        cur.pos = scope_start + 2;
-        out.truncate(out_mark + 2);
+        cur.pos = scope_start.checked_add(2)?;
+        out.truncate(out_mark.checked_add(2)?);
         cur.used_legacy_cache_tail = legacy_mark;
         if matches!(cur.peek(), Some(Prim::Word(word)) if matches!(word.as_str(), "nubs" | "nurbs" | "full"))
         {
@@ -2141,9 +2252,9 @@ fn fallback_scope(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()>
         let prim = cur.bump()?;
         cur.push_lexical_token(out, prim);
         match prim {
-            Prim::Open => depth += 1,
+            Prim::Open => depth = depth.checked_add(1)?,
             Prim::Close => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     return Some(());
                 }

@@ -10,6 +10,8 @@
 //! neutral family is a native relation that keeps its scalar fields and its
 //! operands.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::ScalarDimension;
@@ -34,6 +36,7 @@ pub(super) struct Loci {
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
     pub(super) positions: BTreeMap<SketchEntityId, [f64; 2]>,
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
+    pub(super) bounded: BTreeMap<SketchEntityId, bool>,
     pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     pub(super) endless: BTreeSet<u64>,
     /// The points that are `fixed` in their own record.
@@ -48,6 +51,7 @@ impl Loci {
             curves: BTreeMap::new(),
             positions: BTreeMap::new(),
             classes: BTreeMap::new(),
+            bounded: BTreeMap::new(),
             roles: BTreeMap::new(),
             endless: BTreeSet::new(),
             fixed: BTreeMap::new(),
@@ -89,6 +93,10 @@ impl SketchPlaces<Planar> for &Loci {
                 .copied()
                 .unwrap_or(EntityClass::Point),
         )
+    }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        self.bounded.get(entity).copied()
     }
 }
 
@@ -229,14 +237,20 @@ impl SketchScope<'_> {
                 continue;
             };
             let Some(items) = value.as_array() else {
-                relations.dropped += 1;
+                relations.dropped = relations
+                    .dropped
+                    .checked_add(1)
+                    .unwrap_or(relations.dropped);
                 continue;
             };
             if items.is_empty() {
                 continue;
             }
             let Some(native_kind) = make::text(kind) else {
-                relations.dropped += items.len();
+                relations.dropped = relations
+                    .dropped
+                    .checked_add(items.len())
+                    .unwrap_or(relations.dropped);
                 continue;
             };
             let known_entities = known_entities.get_or_insert_with(|| {
@@ -248,7 +262,10 @@ impl SketchScope<'_> {
             });
             for (index, item) in items.iter().enumerate() {
                 if !item.is_object() {
-                    relations.dropped += 1;
+                    relations.dropped = relations
+                        .dropped
+                        .checked_add(1)
+                        .unwrap_or(relations.dropped);
                     continue;
                 }
                 let name = format!("{name_prefix}:{index}");
@@ -286,7 +303,7 @@ impl SketchScope<'_> {
                     },
                     options,
                 );
-                relations.native += 1;
+                relations.native = relations.native.checked_add(1).unwrap_or(relations.native);
             }
         }
         for (curve, index) in placing {
@@ -322,7 +339,10 @@ impl SketchScope<'_> {
             record.get("type").and_then(Value::as_str),
             record.get("id").and_then(Value::as_str),
         ) else {
-            relations.dropped += 1;
+            relations.dropped = relations
+                .dropped
+                .checked_add(1)
+                .unwrap_or(relations.dropped);
             return;
         };
         let bound = match record.get("value").and_then(Value::as_f64) {
@@ -333,7 +353,10 @@ impl SketchScope<'_> {
                     .and_then(Value::as_str)
                     .is_some_and(|p| !p.is_empty())
                 {
-                    relations.unlinked_params += 1;
+                    relations.unlinked_params = relations
+                        .unlinked_params
+                        .checked_add(1)
+                        .unwrap_or(relations.unlinked_params);
                 }
                 None
             }
@@ -360,9 +383,14 @@ impl SketchScope<'_> {
                     relations.omitted.push((name.to_owned(), omitted));
                 }
                 self.push(relations, name, relation, options);
-                relations.native += 1;
+                relations.native = relations.native.checked_add(1).unwrap_or(relations.native);
             }
-            None => relations.dropped += 1,
+            None => {
+                relations.dropped = relations
+                    .dropped
+                    .checked_add(1)
+                    .unwrap_or(relations.dropped);
+            }
         }
     }
 
@@ -384,7 +412,10 @@ impl SketchScope<'_> {
                 .and_then(Value::as_str)
                 .is_some_and(|p| !p.is_empty())
             {
-                relations.unlinked_params += 1;
+                relations.unlinked_params = relations
+                    .unlinked_params
+                    .checked_add(1)
+                    .unwrap_or(relations.unlinked_params);
             }
             return None;
         };
@@ -401,7 +432,10 @@ impl SketchScope<'_> {
             }
             other => {
                 if other.is_some_and(|param| !param.is_empty()) {
-                    relations.unlinked_params += 1;
+                    relations.unlinked_params = relations
+                        .unlinked_params
+                        .checked_add(1)
+                        .unwrap_or(relations.unlinked_params);
                 }
                 let id = make::parameter_id(&format!("{}:{name}", self.key));
                 relations.parameters.push(DimensionParameter {

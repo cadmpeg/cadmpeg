@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Notes: the `semantic text` properties of parts and shape aspects.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -206,7 +207,11 @@ impl Reader<'_, '_> {
                 Err(why) => return Ok(Err(why)),
             };
             let name = self.item_name(record, id);
-            ctx.retain_bytes(u64_from_index(line.len() + 1), "STEP note text")?;
+            let line_bytes = line
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP note text length overflow"))?;
+            ctx.retain_bytes(u64_from_index(line_bytes), "STEP note text")?;
             if !read.items.is_empty() {
                 read.text.push('\n');
             }

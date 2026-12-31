@@ -800,3 +800,254 @@ def Scope "Looks"
         );
     }
 }
+
+#[test]
+fn nd_extract_channel_is_kept_over_usd_uv_texture() {
+    let layer = r#"#usda 1.0
+def Mesh "Quad" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "faceVarying"
+    )
+    uniform token subdivisionScheme = "none"
+    rel material:binding = </Looks/Wood>
+}
+def Scope "Looks"
+{
+    def Material "Wood"
+    {
+        token outputs:mtlx:surface.connect = </Looks/Wood/Surface.outputs:out>
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            float inputs:specular_roughness.connect = </Looks/Wood/Extract.outputs:out>
+            token outputs:out
+        }
+        def Shader "Extract"
+        {
+            uniform token info:id = "ND_extract_color3"
+            int inputs:index = 1
+            color3f inputs:in.connect = </Looks/Wood/Tex.outputs:rgb>
+            float outputs:out
+        }
+        def Shader "Tex"
+        {
+            uniform token info:id = "ND_UsdUVTexture_23"
+            asset inputs:file = @./wood.png@
+            float2 inputs:st.connect = </Looks/Wood/Reader.outputs:result>
+            color3f outputs:rgb
+        }
+        def Shader "Reader"
+        {
+            uniform token info:id = "ND_UsdPrimvarReader_vector2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+}
+"#;
+    let decoded = decode_with(layer, &files());
+    let tex = &decoded.ir().model.appearances[0].textures[0];
+    assert_eq!(tex.slot, "roughness.g");
+}
+
+#[test]
+fn connected_normalmap_scale_without_value_is_reported() {
+    let layer = r#"#usda 1.0
+def Mesh "Quad" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "faceVarying"
+    )
+    uniform token subdivisionScheme = "none"
+    rel material:binding = </Looks/Wood>
+}
+def Scope "Looks"
+{
+    def Material "Wood"
+    {
+        token outputs:mtlx:surface.connect = </Looks/Wood/Surface.outputs:out>
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            vector3f inputs:geometry_normal.connect = </Looks/Wood/NormalMap.outputs:out>
+            token outputs:out
+        }
+        def Shader "ScaleNode"
+        {
+            uniform token info:id = "ND_multiply_float"
+            float outputs:out
+        }
+        def Shader "NormalMap"
+        {
+            uniform token info:id = "ND_normalmap_vector2"
+            float inputs:scale.connect = </Looks/Wood/ScaleNode.outputs:out>
+            vector3f inputs:in.connect = </Looks/Wood/Normal.outputs:out>
+            vector3f outputs:out
+        }
+        def Shader "Normal"
+        {
+            uniform token info:id = "ND_image_vector3"
+            asset inputs:file = @./wood.png@
+            float2 inputs:texcoord.connect = </Looks/Wood/Reader.outputs:out>
+            vector3f outputs:out
+        }
+        def Shader "Reader"
+        {
+            uniform token info:id = "ND_geompropvalue_vector2"
+            string inputs:geomprop = "st"
+            float2 outputs:out
+        }
+    }
+}
+"#;
+    let decoded = decode_with(layer, &files());
+    let reported = decoded.report().losses.iter().any(|loss| {
+        loss.code == UsdLossCode::TextureValueApproximated.kind()
+            && loss.message.contains("inputs:scale")
+    });
+    assert!(
+        reported,
+        "expected TextureValueApproximated naming inputs:scale, got {:?}",
+        decoded.report().losses
+    );
+}
+
+#[test]
+fn materialx_export_writes_normalmap_scale() {
+    let layer = r#"#usda 1.0
+def Mesh "Quad" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "faceVarying"
+    )
+    uniform token subdivisionScheme = "none"
+    rel material:binding = </Looks/Wood>
+}
+def Scope "Looks"
+{
+    def Material "Wood"
+    {
+        token outputs:mtlx:surface.connect = </Looks/Wood/Surface.outputs:out>
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            vector3f inputs:geometry_normal.connect = </Looks/Wood/NormalMap.outputs:out>
+            token outputs:out
+        }
+        def Shader "NormalMap"
+        {
+            uniform token info:id = "ND_normalmap_vector2"
+            float inputs:scale = 0.5
+            vector3f inputs:in.connect = </Looks/Wood/Normal.outputs:out>
+            vector3f outputs:out
+        }
+        def Shader "Normal"
+        {
+            uniform token info:id = "ND_image_vector3"
+            asset inputs:file = @./wood.png@
+            float2 inputs:texcoord.connect = </Looks/Wood/Reader.outputs:out>
+            vector3f outputs:out
+        }
+        def Shader "Reader"
+        {
+            uniform token info:id = "ND_geompropvalue_vector2"
+            string inputs:geomprop = "st"
+            float2 outputs:out
+        }
+    }
+}
+"#;
+    let decoded = decode_with(layer, &files());
+    let (exported, report) = encode(decoded.ir());
+    assert!(
+        exported.contains("float inputs:scale = 0.5"),
+        "exported MaterialX missing normal map scale:\n{exported}"
+    );
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code == UsdLossCode::ExportAppearanceReduced.kind()),
+        "expected ExportAppearanceReduced for UsdPreviewSurface normal scale: {:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn connected_usd_uv_texture_scale_and_bias_without_values_are_reported() {
+    let layer = r#"#usda 1.0
+def Mesh "Quad" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 2, 3]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+    texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+        interpolation = "faceVarying"
+    )
+    uniform token subdivisionScheme = "none"
+    rel material:binding = </Looks/Wood>
+}
+def Scope "Looks"
+{
+    def Material "Wood"
+    {
+        token outputs:surface.connect = </Looks/Wood/Surface.outputs:surface>
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Looks/Wood/Tex.outputs:rgb>
+            token outputs:surface
+        }
+        def Shader "Factor"
+        {
+            uniform token info:id = "ND_constant_color4"
+            color4f outputs:out
+        }
+        def Shader "Tex"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @./wood.png@
+            float4 inputs:scale.connect = </Looks/Wood/Factor.outputs:out>
+            float4 inputs:bias.connect = </Looks/Wood/Factor.outputs:out>
+            float2 inputs:st.connect = </Looks/Wood/Reader.outputs:result>
+            float3 outputs:rgb
+        }
+        def Shader "Reader"
+        {
+            uniform token info:id = "UsdPrimvarReader_float2"
+            string inputs:varname = "st"
+            float2 outputs:result
+        }
+    }
+}
+"#;
+    let decoded = decode_with(layer, &files());
+    let losses = &decoded.report().losses;
+    for input in ["inputs:scale", "inputs:bias"] {
+        assert!(
+            losses.iter().any(|loss| {
+                loss.code == UsdLossCode::TextureValueApproximated.kind()
+                    && loss.message.contains(input)
+            }),
+            "expected TextureValueApproximated naming {input}: {losses:?}"
+        );
+    }
+}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pattern construction records and extraction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -15,8 +17,6 @@ use std::collections::BTreeSet;
 use crate::container::Container;
 
 use super::borrowed_wires::Binary64LaneWire;
-use super::payload_content::blocks_share_one_store;
-use super::payload_content::FeaturePayloadContent;
 use super::FeatureConstructionOwner;
 use super::FeatureConstructionPayload;
 use super::FeatureOperationLabel;
@@ -42,12 +42,11 @@ use std::num::NonZeroU8;
 mod borrowed_wires;
 
 use super::collect_operation_lanes;
+use super::collect_resolved_feature_references;
 use super::construction_payload_scalar_lanes;
 use super::construction_printable_strings;
-use super::format_feature_history_id;
 use super::offset_data_block_bytes;
 
-use super::construction_records::resolved_feature_payload_references;
 use super::unique_offset_data_block_id;
 
 /// Ordered construction reference carried by a bounded pattern payload.
@@ -142,7 +141,7 @@ impl TryFrom<FeaturePatternCountedReferenceLaneWire> for FeaturePatternCountedRe
     type Error = String;
     fn try_from(wire: FeaturePatternCountedReferenceLaneWire) -> Result<Self, Self::Error> {
         let count = wire.object_indices.len();
-        if wire.declared_count != count + 1 {
+        if count.checked_add(1) != Some(wire.declared_count) {
             return Err(
                 "declared_count must equal the reference count plus the implicit owner".into(),
             );
@@ -521,11 +520,12 @@ fn selectors_from_wire(
         .zip(raw)
         .zip(offsets)
         .map(|((value, raw), offset)| {
-            Ok(crate::om::compact::LocatedCompactIndex {
-                atom: crate::om::compact::CompactIndexAtom::from_wire(value, &raw)
-                    .map_err(|error| format!("selectors/raw_selectors: {error}"))?,
+            crate::om::compact::LocatedCompactIndex::from_wire(
+                value,
+                &raw,
                 offset,
-            })
+                "selectors/raw_selectors",
+            )
         })
         .collect()
 }
@@ -535,7 +535,7 @@ impl TryFrom<FeaturePatternTransformLaneWire> for FeaturePatternTransformLane {
 
     fn try_from(wire: FeaturePatternTransformLaneWire) -> Result<Self, Self::Error> {
         let row_count = wire.keys.len();
-        if wire.declared_count != row_count + 1 {
+        if row_count.checked_add(1) != Some(wire.declared_count) {
             return Err("declared_count must equal the row count plus one".into());
         }
         let width = match wire.layout {
@@ -735,18 +735,18 @@ impl From<FeatureMultiInstanceOutputLane> for FeatureMultiInstanceOutputLaneWire
 impl TryFrom<FeatureMultiInstanceOutputLaneWire> for FeatureMultiInstanceOutputLane {
     type Error = String;
     fn try_from(wire: FeatureMultiInstanceOutputLaneWire) -> Result<Self, Self::Error> {
-        if wire.declared_count != wire.selectors.len() + 1 {
+        if wire.selectors.len().checked_add(1) != Some(wire.declared_count) {
             return Err("declared_count must equal the row count plus one".into());
         }
-        if wire
-            .row_indices
-            .iter()
-            .copied()
-            .ne(2..wire.selectors.len() + 2)
-        {
+        let row_indices_end = wire
+            .selectors
+            .len()
+            .checked_add(2)
+            .ok_or("selectors length overflows row_indices")?;
+        if wire.row_indices.iter().copied().ne(2..row_indices_end) {
             return Err("row_indices must enumerate rows from two".into());
         }
-        if wire.instance_count != wire.trailing_object_indices.len() + 1 {
+        if wire.trailing_object_indices.len().checked_add(1) != Some(wire.instance_count) {
             return Err("instance_count must equal the trailing reference count plus one".into());
         }
         if wire.raw_selectors.len() != wire.selectors.len()
@@ -770,11 +770,12 @@ impl TryFrom<FeatureMultiInstanceOutputLaneWire> for FeatureMultiInstanceOutputL
             .zip(wire.selector_source_offsets)
             .map(|(((value, raw), ordinal), offset)| {
                 Ok((
-                    crate::om::compact::LocatedCompactIndex {
-                        atom: crate::om::compact::CompactIndexAtom::from_wire(value, &raw)
-                            .map_err(|error| format!("selectors/raw_selectors: {error}"))?,
+                    crate::om::compact::LocatedCompactIndex::from_wire(
+                        value,
+                        &raw,
                         offset,
-                    },
+                        "selectors/raw_selectors",
+                    )?,
                     ordinal,
                 ))
             })
@@ -890,7 +891,7 @@ impl TryFrom<FeatureIdenticalInstanceOutputLaneWire> for FeatureIdenticalInstanc
         if wire.row_schema_indices != count_schema_index.row_indices() {
             return Err("row_schema_indices must follow count_schema_index consecutively".into());
         }
-        if wire.declared_count != wire.selectors.len() + 1 {
+        if wire.selectors.len().checked_add(1) != Some(wire.declared_count) {
             return Err("declared_count must equal the row count plus one".into());
         }
         if wire.raw_selectors.len() != wire.selectors.len()
@@ -920,47 +921,35 @@ impl TryFrom<FeatureIdenticalInstanceOutputLaneWire> for FeatureIdenticalInstanc
 pub(in crate::native) fn feature_pattern_references(
     container: &Container,
 ) -> Result<Vec<FeaturePatternReference>, cadmpeg_core::CodecError> {
-    let references = resolved_feature_payload_references(container, |record, base| {
-        Ok(PatternReferences::read(record).and_then(|decoded| {
-            let layout = decoded.layout();
-            decoded
-                .into_references()
-                .into_iter()
-                .map(|reference| {
-                    let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
-                    Some(((reference.token, layout), base.checked_add(offset)?))
-                })
-                .collect()
-        }))
-    })?;
-    references
-        .into_iter()
-        .map(|reference| {
-            let (token, layout) = reference.token;
-            let ordinal = u32::try_from(reference.ordinal).map_err(|_| {
-                cadmpeg_core::CodecError::malformed("NX pattern reference ordinal exceeds u32")
-            })?;
-            Ok(FeaturePatternReference {
-                id: format_feature_history_id(
-                    "pattern-reference",
-                    &reference.section_key,
-                    reference.operation_ordinal,
-                    Some(reference.ordinal),
-                ),
-                operation_label: format_feature_history_id(
-                    "operation-label",
-                    &reference.section_key,
-                    reference.operation_ordinal,
-                    None,
-                ),
+    collect_resolved_feature_references(
+        container,
+        "pattern-reference",
+        "NX pattern reference ordinal exceeds u32",
+        |record, base| {
+            Ok(PatternReferences::read(record).and_then(|decoded| {
+                let layout = decoded.layout();
+                decoded
+                    .into_references()
+                    .into_iter()
+                    .map(|reference| {
+                        let offset = cadmpeg_core::decode::u64_from_index(reference.offset);
+                        Some(((reference.token, layout), base.checked_add(offset)?))
+                    })
+                    .collect()
+            }))
+        },
+        |id, operation_label, ordinal, (token, layout), data_block, source_offset| {
+            FeaturePatternReference {
+                id,
+                operation_label,
                 layout,
                 ordinal,
                 token,
-                data_block: reference.data_block,
-                source_offset: reference.source_offset,
-            })
-        })
-        .collect()
+                data_block,
+                source_offset,
+            }
+        },
+    )
 }
 
 pub(in crate::native) fn feature_pattern_counted_reference_lanes(
@@ -995,12 +984,11 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
         .iter()
         .map(|label| (label.id.as_str(), label.value.as_str()))
         .collect::<BTreeMap<_, _>>();
-    let operations = references
-        .iter()
-        .map(|reference| reference.operation_label.as_str())
-        .collect::<BTreeSet<_>>();
+    let grouped = super::surface_allocation::group_by_operation(references, |reference| {
+        reference.operation_label.as_str()
+    });
     let mut output = Vec::new();
-    for operation_label in operations {
+    for (operation_label, mut graph) in grouped {
         let Some(kind) = kinds.get(operation_label) else {
             continue;
         };
@@ -1009,35 +997,23 @@ pub(in crate::native) fn feature_pattern_construction_payloads(
             "Pattern Geometry" => FeaturePatternKind::Geometry,
             _ => continue,
         };
-        let Some(graph) = super::ordered_by_ordinal(
-            references,
-            operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.ordinal,
-        ) else {
-            continue;
-        };
-        if !matches!(graph.len(), 9 | 10)
+        graph.sort_by_key(|reference| reference.ordinal);
+        if !super::has_dense_ordinals(&graph, |reference| reference.ordinal)
+            || !matches!(graph.len(), 9 | 10)
             || graph
                 .iter()
                 .any(|reference| reference.layout != graph[0].layout)
         {
             continue;
         }
-        let Some(data_blocks) = graph
-            .iter()
-            .map(|reference| reference.data_block.clone())
-            .collect::<Option<Vec<_>>>()
+        let Some((operation_key, content)) = super::single_store_payload_content(
+            operation_label,
+            graph
+                .iter()
+                .map(|reference| reference.data_block.as_deref()),
+            &blocks,
+        )?
         else {
-            continue;
-        };
-        if !blocks_share_one_store(&data_blocks) {
-            continue;
-        }
-        let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
-            continue;
-        };
-        let Some((_, operation_key)) = operation_label.rsplit_once('#') else {
             continue;
         };
         let id = format!("nx:feature-history:pattern-construction-payload#{operation_key}");
@@ -1100,31 +1076,121 @@ pub(in crate::native) fn feature_pattern_construction_binary64_lanes(
     )
 }
 
+fn relocate_offset(entry_offset: u64, offset: usize, err: &'static str) -> Result<u64, CodecError> {
+    entry_offset
+        .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+        .ok_or_else(|| CodecError::malformed(err))
+}
+
 fn relocate_compact_index(
     entry_offset: u64,
     token: crate::om::compact::LocatedCompactIndex<usize>,
-) -> crate::om::compact::LocatedCompactIndex<u64> {
-    crate::om::compact::LocatedCompactIndex {
+    err: &'static str,
+) -> Result<crate::om::compact::LocatedCompactIndex<u64>, CodecError> {
+    Ok(crate::om::compact::LocatedCompactIndex {
         atom: token.atom,
-        offset: entry_offset + cadmpeg_core::decode::u64_from_index(token.offset),
+        offset: relocate_offset(entry_offset, token.offset, err)?,
+    })
+}
+
+fn relocate_pattern_value<A>(
+    entry_offset: u64,
+    value: PatternValue<A, usize>,
+    err: &'static str,
+) -> Result<PatternValue<A, u64>, CodecError> {
+    Ok(PatternValue {
+        scalar: value.scalar,
+        offset: relocate_offset(entry_offset, value.offset, err)?,
+    })
+}
+
+fn relocate_pattern_instance(
+    entry_offset: u64,
+    end: LocatedPatternInstance<usize>,
+    err: &'static str,
+) -> Result<LocatedPatternInstance<u64>, CodecError> {
+    Ok(LocatedPatternInstance {
+        instance: end.instance,
+        offset: relocate_offset(entry_offset, end.offset, err)?,
+    })
+}
+
+fn relocate_pattern_rows(
+    entry_offset: u64,
+    rows: PatternRows<usize>,
+) -> Result<PatternRows<u64>, CodecError> {
+    const ERR: &str = "NX pattern transform lane source offset overflows";
+    match rows {
+        PatternRows::Scalar(rows) => {
+            let relocated = rows
+                .into_vec()
+                .into_iter()
+                .map(|row| {
+                    Ok(PatternRow {
+                        values: relocate_pattern_value(entry_offset, row.values, ERR)?,
+                        end: relocate_pattern_instance(entry_offset, row.end, ERR)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?;
+            BranchItems::new(relocated)
+                .map(PatternRows::Scalar)
+                .map_err(CodecError::malformed)
+        }
+        PatternRows::Wide(rows) => {
+            let relocated = rows
+                .into_vec()
+                .into_iter()
+                .map(|row| {
+                    let [a, b, c, d] = row.values.first;
+                    Ok(PatternRow {
+                        values: PatternWideValues {
+                            first: [
+                                relocate_pattern_value(entry_offset, a, ERR)?,
+                                relocate_pattern_value(entry_offset, b, ERR)?,
+                                relocate_pattern_value(entry_offset, c, ERR)?,
+                                relocate_pattern_value(entry_offset, d, ERR)?,
+                            ],
+                            terminal: relocate_pattern_value(
+                                entry_offset,
+                                row.values.terminal,
+                                ERR,
+                            )?,
+                        },
+                        end: relocate_pattern_instance(entry_offset, row.end, ERR)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?;
+            BranchItems::new(relocated)
+                .map(PatternRows::Wide)
+                .map_err(CodecError::malformed)
+        }
     }
 }
 
 pub(in crate::native) fn feature_pattern_transform_lanes(
     container: &Container,
 ) -> Result<Vec<FeaturePatternTransformLane>, cadmpeg_core::CodecError> {
-    collect_operation_lanes(
+    super::collect_operation_records(
         container,
         "pattern-transform-lane",
-        |payload, _| crate::om::pattern_payload_transform_lane(payload),
-        |id, operation_label, entry_offset, lane| FeaturePatternTransformLane {
-            id,
-            operation_label,
-            row_schema_index: lane.row_schema_index,
-            rows: lane
-                .rows
-                .map(|offset| entry_offset + cadmpeg_core::decode::u64_from_index(offset)),
-            source_offset: entry_offset + cadmpeg_core::decode::u64_from_index(lane.offset),
+        |_section, record, entry_offset, id, operation_label| {
+            let Some(lane) = crate::om::pattern_payload_transform_lane(record.payload_view())
+            else {
+                return Ok(None);
+            };
+            let source_offset = relocate_offset(
+                entry_offset,
+                lane.offset,
+                "NX pattern transform lane source offset overflows",
+            )?;
+            let rows = relocate_pattern_rows(entry_offset, lane.rows)?;
+            Ok(Some(FeaturePatternTransformLane {
+                id,
+                operation_label,
+                row_schema_index: lane.row_schema_index,
+                rows,
+                source_offset,
+            }))
         },
     )
 }
@@ -1132,17 +1198,53 @@ pub(in crate::native) fn feature_pattern_transform_lanes(
 pub(in crate::native) fn feature_multi_instance_output_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureMultiInstanceOutputLane>, cadmpeg_core::CodecError> {
-    collect_operation_lanes(
+    const ERR: &str = "NX multi-instance output lane source offset overflows";
+    super::collect_operation_records(
         container,
         "multi-instance-output-lane",
-        |payload, _| crate::om::multi_instance_output_payload_lane(payload),
-        |id, operation_label, entry_offset, lane| FeatureMultiInstanceOutputLane {
-            id,
-            operation_label,
-            outputs: lane
+        |_section, record, entry_offset, id, operation_label| {
+            let Some(lane) = crate::om::multi_instance_output_payload_lane(record.payload_view())
+            else {
+                return Ok(None);
+            };
+            let source_offset = relocate_offset(entry_offset, lane.offset, ERR)?;
+            let selectors = lane.outputs.selectors();
+            let mut rows = Vec::new();
+            rows.try_reserve_exact(selectors.len())
+                .map_err(|_| CodecError::malformed("NX multi-instance row allocation failed"))?;
+            for (index, selector) in selectors.iter().enumerate() {
+                let value = selector.atom.value();
+                let ordinal = selectors[..index]
+                    .iter()
+                    .filter(|prior| prior.atom.value() == value)
+                    .try_fold(2_u8, |ordinal, _| ordinal.checked_add(1))
+                    .ok_or_else(|| {
+                        CodecError::malformed("NX multi-instance output ordinal overflows u8")
+                    })?;
+                rows.push((
+                    relocate_compact_index(entry_offset, *selector, ERR)?,
+                    ordinal,
+                ));
+            }
+            let references = lane
                 .outputs
-                .map_offsets(|offset| entry_offset + cadmpeg_core::decode::u64_from_index(offset)),
-            source_offset: entry_offset + cadmpeg_core::decode::u64_from_index(lane.offset),
+                .references()
+                .iter()
+                .map(|reference| {
+                    Ok(crate::om::PayloadObjectReference {
+                        token: reference.token,
+                        offset: relocate_offset(entry_offset, reference.offset, ERR)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, CodecError>>()?;
+            let outputs = crate::om::instances::MultiInstanceOutputs::new(rows, references)
+                .map_err(CodecError::malformed)?;
+            Ok(Some(FeatureMultiInstanceOutputLane {
+                id,
+                operation_label,
+                outputs,
+                source_offset,
+            }))
         },
     )
 }
@@ -1150,19 +1252,32 @@ pub(in crate::native) fn feature_multi_instance_output_lanes(
 pub(in crate::native) fn feature_identical_instance_output_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureIdenticalInstanceOutputLane>, cadmpeg_core::CodecError> {
-    collect_operation_lanes(
+    const ERR: &str = "NX identical-instance output lane source offset overflows";
+    super::collect_operation_records(
         container,
         "identical-instance-output-lane",
-        |payload, _| crate::om::identical_instance_output_payload_lane(payload),
-        |id, operation_label, entry_offset, lane| FeatureIdenticalInstanceOutputLane {
-            id,
-            operation_label,
-            leading_schema_index: lane.leading_schema_index,
-            count_schema_index: lane.count_schema_index,
-            selectors: lane
+        |_section, record, entry_offset, id, operation_label| {
+            let Some(lane) =
+                crate::om::identical_instance_output_payload_lane(record.payload_view())
+            else {
+                return Ok(None);
+            };
+            let source_offset = relocate_offset(entry_offset, lane.offset, ERR)?;
+            let selectors = lane
                 .selectors
-                .map(|token| relocate_compact_index(entry_offset, token)),
-            source_offset: entry_offset + cadmpeg_core::decode::u64_from_index(lane.offset),
+                .into_iter()
+                .map(|token| relocate_compact_index(entry_offset, token, ERR))
+                .collect::<Result<Vec<_>, CodecError>>()?;
+            let selectors = crate::om::compact::CountedIndexMembers::new(selectors)
+                .map_err(CodecError::malformed)?;
+            Ok(Some(FeatureIdenticalInstanceOutputLane {
+                id,
+                operation_label,
+                leading_schema_index: lane.leading_schema_index,
+                count_schema_index: lane.count_schema_index,
+                selectors,
+                source_offset,
+            }))
         },
     )
 }

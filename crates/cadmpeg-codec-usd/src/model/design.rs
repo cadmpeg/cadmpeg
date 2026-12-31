@@ -2,6 +2,8 @@
 //! Reads the prims of the CAD design schemas into the design, drawing, and
 //! process records (spec §19).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -367,6 +369,7 @@ struct Reading<'r> {
     /// The first `Camera` prim below the prim.
     camera: Option<&'r Prim<'r>>,
     camera_issues: RefCell<Issues>,
+    camera_unread: RefCell<Vec<String>>,
 }
 
 impl Reading<'_> {
@@ -404,7 +407,8 @@ impl Reading<'_> {
 
     fn view_camera(&self, camera: &Prim<'_>) -> Result<Value, String> {
         let mut issues = self.camera_issues.borrow_mut();
-        let read = view::read(camera, self.units, &mut issues)?;
+        let mut unread = self.camera_unread.borrow_mut();
+        let read = view::read(camera, self.units, &mut issues, &mut unread)?;
         if issues.malformed.is_empty() {
             return Ok(read);
         }
@@ -701,9 +705,12 @@ impl Reading<'_> {
             let prefix = format!("cadmpeg:{operation}:set{index}:");
             self.held.names().any(|name| name.starts_with(&prefix))
         };
-        let mut count = 0;
+        let mut count = 0_usize;
         while named(count) {
-            count += 1;
+            let Some(next) = count.checked_add(1) else {
+                break;
+            };
+            count = next;
         }
         count
     }
@@ -731,8 +738,8 @@ impl Reading<'_> {
     /// sketch.
     fn sketch_plane(&self, record: &mut Value) {
         let mut identity = vec![0.0; 16];
-        for at in 0..4 {
-            identity[5 * at] = 1.0;
+        for at in [0, 5, 10, 15] {
+            identity[at] = 1.0;
         }
         let stated = table::at(record, "plane").is_some();
         let matrix = match self.held.peek("xformOp:transform") {
@@ -745,7 +752,9 @@ impl Reading<'_> {
             table::put(record, "plane", plane);
         }
         let row = |at: usize, factor: f64| {
-            let row = matrix.get(4 * at..4 * at + 3)?;
+            let row_start = at.checked_mul(4)?;
+            let row_end = row_start.checked_add(3)?;
+            let row = matrix.get(row_start..row_end)?;
             Some(json!({ "x": row[0] * factor, "y": row[1] * factor, "z": row[2] * factor }))
         };
         if let (Some(x), Some(y), Some(z), Some(origin)) =
@@ -964,6 +973,7 @@ impl Builder<'_, '_, '_, '_> {
                 units: self.scale,
                 camera,
                 camera_issues: RefCell::default(),
+                camera_unread: RefCell::default(),
             };
             let malformed = self.issues.malformed.get(since..).unwrap_or_default();
             let outcome = if malformed.is_empty() {
@@ -976,6 +986,12 @@ impl Builder<'_, '_, '_, '_> {
                 ))
             };
             self.issues.extend(reading.camera_issues.take());
+            for name in reading.camera_unread.take() {
+                let entry = self.tallies.unread_properties.entry(name).or_default();
+                *entry = entry.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("unread property count overflows")
+                })?;
+            }
             let names = resolver.named.take();
             let missing = resolver.missing.take();
             let outcome = outcome.and_then(|record| match missing.first() {
@@ -995,8 +1011,14 @@ impl Builder<'_, '_, '_, '_> {
                     named.extend(names);
                     for name in stated {
                         if !reading.held.is_taken(name) {
-                            let count = self.tallies.unread_properties.entry(name.to_owned());
-                            *count.or_default() += 1;
+                            let entry = self
+                                .tallies
+                                .unread_properties
+                                .entry(name.to_owned())
+                                .or_default();
+                            if let Some(next) = entry.checked_add(1) {
+                                *entry = next;
+                            }
                         }
                     }
                     self.tallies.schemas(prim, table::reads_schema);

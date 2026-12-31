@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve admission and retained curve-construction operands.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -58,6 +60,124 @@ fn native_reason(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<&'static str> {
+    if let Some(reason) = native_reason_non_geometric(entity) {
+        return Some(reason);
+    }
+    match &entity.kind {
+        PmDcSketchEntityKind::Spline { .. } => super::spline::native_reason(entity, entities),
+        PmDcSketchEntityKind::MemberCurve { .. } => {
+            super::member_curve::native_reason(entity, entities)
+        }
+        PmDcSketchEntityKind::Ellipse { .. }
+            if !closed_ellipse(entity) && !bounded_ellipse(entity) =>
+        {
+            Some("ellipse state and endpoints require a directed trim rule")
+        }
+        _ => None,
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct NativeCurveSummary {
+    polygon_entities: HashSet<(String, u32)>,
+    counts: BTreeMap<(InventorLossCode, String, &'static str), usize>,
+    fitted: usize,
+}
+
+fn loss_code(entity: &PmDcSketchEntity) -> InventorLossCode {
+    match entity.kind {
+        PmDcSketchEntityKind::Spline { .. } => InventorLossCode::SketchSplineCurveNative,
+        PmDcSketchEntityKind::MemberCurve { ref data } => data.native_loss_code(),
+        PmDcSketchEntityKind::Ellipse { .. } => InventorLossCode::SketchEllipseCurveNative,
+        PmDcSketchEntityKind::Point { .. }
+        | PmDcSketchEntityKind::Line { .. }
+        | PmDcSketchEntityKind::Circle { .. }
+        | PmDcSketchEntityKind::Polygon { .. }
+        | PmDcSketchEntityKind::BlockInstance { .. }
+        | PmDcSketchEntityKind::BlockMember { .. } => InventorLossCode::SketchCurveNative,
+    }
+}
+
+fn bump_reason(
+    counts: &mut BTreeMap<(InventorLossCode, String, &'static str), usize>,
+    entity: &PmDcSketchEntity,
+    reason: &'static str,
+) {
+    let key = (
+        loss_code(entity),
+        entity.identity.type_id.as_str().to_owned(),
+        reason,
+    );
+    let count = counts.entry(key).or_insert(0_usize);
+    if let Some(next) = count.checked_add(1) {
+        *count = next;
+    }
+}
+
+/// Summarizes the geometric sketch entities that stay native, reusing the
+/// record index and polygon classification already computed by
+/// `sketch::project`.
+pub(crate) fn summarize_geometric(
+    entities: &[PmDcSketchEntity],
+    sources: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+    polygon_entities: &HashSet<(&str, u32)>,
+) -> NativeCurveSummary {
+    let mut summary = NativeCurveSummary {
+        polygon_entities: polygon_entities
+            .iter()
+            .map(|&(token, ordinal)| (token.to_owned(), ordinal))
+            .collect(),
+        ..Default::default()
+    };
+    for entity in entities {
+        if is_non_geometric(entity)
+            || polygon_entities.contains(&(
+                entity.identity.segment_token.as_str(),
+                entity.identity.record_ordinal,
+            ))
+        {
+            continue;
+        }
+        if let Some(reason) = native_reason(entity, sources) {
+            bump_reason(&mut summary.counts, entity, reason);
+        } else if matches!(&entity.kind, PmDcSketchEntityKind::MemberCurve { data }
+            if data.meets_its_ends_by_fit(entity, sources))
+        {
+            if let Some(next) = summary.fitted.checked_add(1) {
+                summary.fitted = next;
+            }
+        }
+    }
+    summary
+}
+
+/// Emits native-curve loss notes using the precomputed geometric summary from
+/// `sketch::project`, adding only any un-stated non-geometric records.
+pub(crate) fn losses_from_summary(
+    summary: &NativeCurveSummary,
+    entities: &[PmDcSketchEntity],
+    stated: Option<&HashSet<String>>,
+) -> Vec<LossNote> {
+    let mut counts = summary.counts.clone();
+    for entity in entities {
+        if !is_non_geometric(entity)
+            || stated.is_none_or(|stated| stated.contains(&entity.id()))
+            || (!summary.polygon_entities.is_empty()
+                && summary.polygon_entities.contains(&(
+                    entity.identity.segment_token.as_str().to_owned(),
+                    entity.identity.record_ordinal,
+                )))
+        {
+            continue;
+        }
+        if let Some(reason) = native_reason_non_geometric(entity) {
+            bump_reason(&mut counts, entity, reason);
+        }
+    }
+    format_native_losses(counts, summary.fitted)
+}
+
+fn native_reason_non_geometric(entity: &PmDcSketchEntity) -> Option<&'static str> {
     match &entity.kind {
         PmDcSketchEntityKind::Polygon { .. } => Some(
             "polygon control value and complete ordered boundary remain unresolved",
@@ -68,20 +188,28 @@ fn native_reason(
         PmDcSketchEntityKind::BlockMember { .. } => Some(
             "block member link retains instance membership; placed member curves have separate identities",
         ),
-        PmDcSketchEntityKind::Spline { .. } => super::spline::native_reason(entity, entities),
-        PmDcSketchEntityKind::MemberCurve { .. } => {
-            super::member_curve::native_reason(entity, entities)
-        }
-        PmDcSketchEntityKind::Ellipse { .. }
-            if !closed_ellipse(entity) && !bounded_ellipse(entity) =>
-        {
-            Some("ellipse state and endpoints require a directed trim rule")
-        }
-        PmDcSketchEntityKind::Point { .. }
-        | PmDcSketchEntityKind::Line { .. }
-        | PmDcSketchEntityKind::Circle { .. }
-        | PmDcSketchEntityKind::Ellipse { .. } => None,
+        _ => None,
     }
+}
+
+fn format_native_losses(
+    counts: BTreeMap<(InventorLossCode, String, &'static str), usize>,
+    fitted: usize,
+) -> Vec<LossNote> {
+    let fitted = (fitted > 0).then(|| {
+        InventorLossCode::SketchMemberCurveFitted.note(format!(
+            "{fitted} sketch curve(s) are kernel spline curves that meet their stored end points only within their fit tolerance; the sketch states the kernel curve."
+        ))
+    });
+    counts
+        .into_iter()
+        .map(|((code, record_type, reason), count)| {
+            code.note(format!(
+                "Retained {count} Inventor sketch entity record(s) of type {record_type}: {reason}."
+            ))
+        })
+        .chain(fitted)
+        .collect()
 }
 
 #[cfg(test)]
@@ -93,6 +221,7 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
 /// `stated` holds the native identifiers of the records without a curve that
 /// the projection states. It is `None` for a decode that does not project the
 /// design and so cannot tell which of these records are native.
+#[cfg(test)]
 pub(crate) fn native_losses_of(
     inventory: &SketchInventory,
     stated: Option<&HashSet<String>>,
@@ -116,6 +245,7 @@ pub(crate) fn native_losses_of(
     native_loss_notes(&inventory.entities, &established)
 }
 
+#[cfg(test)]
 fn native_loss_notes(
     entities: &[PmDcSketchEntity],
     established: &HashSet<(&str, u32)>,
@@ -140,40 +270,16 @@ fn native_loss_notes(
             continue;
         }
         if let Some(reason) = native_reason(entity, &sources) {
-            let code = match entity.kind {
-                PmDcSketchEntityKind::Spline { .. } => InventorLossCode::SketchSplineCurveNative,
-                PmDcSketchEntityKind::MemberCurve { ref data } => data.native_loss_code(),
-                PmDcSketchEntityKind::Ellipse { .. } => InventorLossCode::SketchEllipseCurveNative,
-                PmDcSketchEntityKind::Point { .. }
-                | PmDcSketchEntityKind::Line { .. }
-                | PmDcSketchEntityKind::Circle { .. }
-                | PmDcSketchEntityKind::Polygon { .. }
-                | PmDcSketchEntityKind::BlockInstance { .. }
-                | PmDcSketchEntityKind::BlockMember { .. } => InventorLossCode::SketchCurveNative,
-            };
-            *counts
-                .entry((code, entity.identity.type_id.as_str(), reason))
-                .or_insert(0usize) += 1;
+            bump_reason(&mut counts, entity, reason);
         } else if matches!(&entity.kind, PmDcSketchEntityKind::MemberCurve { data }
             if data.meets_its_ends_by_fit(entity, &sources))
         {
-            fitted += 1;
+            if let Some(next) = fitted.checked_add(1) {
+                fitted = next;
+            }
         }
     }
-    let fitted = (fitted > 0).then(|| {
-        InventorLossCode::SketchMemberCurveFitted.note(format!(
-            "{fitted} sketch curve(s) are kernel spline curves that meet their stored end points only within their fit tolerance; the sketch states the kernel curve."
-        ))
-    });
-    counts
-        .into_iter()
-        .map(|((code, record_type, reason), count)| {
-            code.note(format!(
-                "Retained {count} Inventor sketch entity record(s) of type {record_type}: {reason}."
-            ))
-        })
-        .chain(fitted)
-        .collect()
+    format_native_losses(counts, fitted)
 }
 
 pub(crate) fn member_losses(
@@ -246,47 +352,54 @@ pub(crate) fn member_losses(
     losses
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MemberLossKey {
+    Box,
+    Group,
+    Other([u8; 16]),
+}
+
 pub(super) fn member_loss_counts<'a>(
     unresolved: &HashSet<(&str, u32)>,
     admitted: &HashSet<(&str, u32)>,
     records: impl IntoIterator<Item = (&'a str, u32, [u8; 16])>,
 ) -> Vec<LossNote> {
     let mut counts = BTreeMap::new();
-    let mut box_members = 0usize;
-    let mut group_members = 0usize;
     let mut seen = HashSet::new();
     for (token, ordinal, record_type) in records {
         if unresolved.contains(&(token, ordinal)) {
             seen.insert((token, ordinal));
-            if super::box_member::is_box_member_type(record_type)
+            let key = if super::box_member::is_box_member_type(record_type)
                 && admitted.contains(&(token, ordinal))
             {
-                box_members += 1;
+                MemberLossKey::Box
             } else if super::group_member::is_group_member_type(record_type)
                 && admitted.contains(&(token, ordinal))
             {
-                group_members += 1;
+                MemberLossKey::Group
             } else {
-                *counts.entry(record_type).or_insert(0usize) += 1;
+                MemberLossKey::Other(record_type)
+            };
+            let count = counts.entry(key).or_insert(0_usize);
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
             }
         }
     }
-    let mut losses = Vec::new();
-    if box_members != 0 {
-        losses.push(super::box_member::member_loss(box_members));
-    }
-    if group_members != 0 {
-        losses.push(super::group_member::member_loss(group_members));
-    }
-    losses.extend(counts.into_iter().map(|(record_type, count)| {
-        if super::text::is_text_member_type(record_type) {
-            return super::text::member_loss(record_type, count);
-        }
-        InventorLossCode::SketchMemberNative.note(format!(
-            "Retained {count} Inventor sketch member record(s) of type {}: byte grammar and curve operands remain unresolved.",
-            crate::pmdc::type_id_string(record_type),
-        ))
-    }));
+    let mut losses = counts
+        .into_iter()
+        .map(|(key, count)| match key {
+            MemberLossKey::Box => super::box_member::member_loss(count),
+            MemberLossKey::Group => super::group_member::member_loss(count),
+            MemberLossKey::Other(record_type) if super::text::is_text_member_type(record_type) => {
+                super::text::member_loss(record_type, count)
+            }
+            MemberLossKey::Other(record_type) => InventorLossCode::SketchMemberNative.note(format!(
+                "Retained {count} Inventor sketch member record(s) of type {}: byte grammar and curve operands remain unresolved.",
+                crate::pmdc::type_id_string(record_type),
+            )),
+        })
+        .collect::<Vec<_>>();
     let missing = unresolved.iter().filter(|key| !seen.contains(*key)).count();
     losses.extend(
         InventorLossCode::SketchMemberNative.counted(missing, |missing| {
@@ -328,38 +441,10 @@ pub(crate) fn midpoint_supported(
         )
 }
 
-pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
-    if !inventory.constraints.iter().any(|constraint| {
-        matches!(
-            constraint.kind,
-            super::PmDcSketchConstraintKind::Midpoint { .. }
-        )
-    }) {
-        return Vec::new();
-    }
-    let sources = crate::record_identity::record_index(&inventory.entities);
-    let mut losses = Vec::new();
-    let mut native_count = 0usize;
-    for constraint in &inventory.constraints {
-        let super::PmDcSketchConstraintKind::Midpoint { entity, .. } = constraint.kind else {
-            continue;
-        };
-        let curve = entity
-            .record_ordinal()
-            .and_then(|ordinal| sources.get(&(constraint.identity.segment_token.as_str(), ordinal)))
-            .and_then(Option::as_ref)
-            .and_then(|source| super::read_geometry(source, &sources));
-        if curve
-            .as_ref()
-            .is_none_or(|curve| !midpoint_supported(constraint, curve.planar.as_ref()))
-        {
-            native_count += 1;
-        }
-    }
-    losses.extend(InventorLossCode::SketchMidpointCurveNative.counted(native_count, |native_count| format!(
-            "Retained {native_count} Inventor midpoint relation(s): control values or curve locus semantics remain unresolved."
-        )));
-    losses
+pub(crate) fn midpoint_loss(count: usize) -> Option<LossNote> {
+    InventorLossCode::SketchMidpointCurveNative.counted(count, |count| format!(
+        "Retained {count} Inventor midpoint relation(s): control values or curve locus semantics remain unresolved."
+    ))
 }
 
 #[cfg(test)]

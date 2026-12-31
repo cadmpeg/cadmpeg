@@ -3,6 +3,7 @@
 //! record: older derive operations (f3d.md §1.5, "An older derive operation is
 //! stored as one `DerivedContext` record", and f3d-open-items.md, DR-4548 and
 //! DR-4764).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::scopes::shared_frames::zero_run_end;
 use std::collections::BTreeSet;
@@ -232,8 +233,9 @@ struct Fields<'a> {
 
 impl Fields<'_> {
     fn literal(&mut self, expected: &[u8]) -> Option<()> {
-        let end = self.at.checked_add(expected.len())?;
-        (self.frame.get(self.at..end)? == expected).then_some(())?;
+        let mut end = self.at;
+        (cadmpeg_core::bytes::take_at(self.frame, &mut end, expected.len())? == expected)
+            .then_some(())?;
         self.at = end;
         Some(())
     }
@@ -245,13 +247,13 @@ impl Fields<'_> {
 
     fn number(&mut self) -> Option<u32> {
         let value = View::u32_le_at(self.frame, self.at)?;
-        self.at += 4;
+        self.at = self.at.checked_add(4)?;
         Some(value)
     }
 
     fn long(&mut self) -> Option<u64> {
         let value = View::u64_le_at(self.frame, self.at)?;
-        self.at += 8;
+        self.at = self.at.checked_add(8)?;
         Some(value)
     }
 
@@ -287,7 +289,7 @@ impl Fields<'_> {
             1 => true,
             _ => return None,
         };
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         Some(value)
     }
 
@@ -435,7 +437,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
     }
     fields.reference()?;
     fields.zeros(8)?;
-    for _ in 0..fields.count(2 * REFERENCE_LEN)? {
+    for _ in 0..fields.count(2_usize.checked_mul(REFERENCE_LEN)?)? {
         let scope_record_index = fields.reference()?;
         let count = fields.count(1).filter(|count| *count != 0)?;
         let mut sources = Vec::new();
@@ -567,7 +569,7 @@ fn parse_operation(
     };
     let mut scopes = Vec::new();
     let mut component_sources = Vec::new();
-    let entries = fields.count(1 + 4 + REFERENCE_LEN)?;
+    let entries = fields.count(5_usize.checked_add(REFERENCE_LEN)?)?;
     if entries == 0 {
         return None;
     }
@@ -599,7 +601,7 @@ fn parse_operation(
     }
     let mut listed_sources = Vec::new();
     for listed in OPERATION_LISTS {
-        for _ in 0..fields.count(2 * REFERENCE_LEN)? {
+        for _ in 0..fields.count(2_usize.checked_mul(REFERENCE_LEN)?)? {
             let listed = listed?;
             let element = fields.element(form)?;
             let kind = kind_of(&element, &[listed])?;

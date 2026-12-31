@@ -17,6 +17,8 @@
 //! state are not output, so the decode gets their charges back. The design
 //! states charge the differences between states that they keep.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_asm::kernel_header::RefWidth;
@@ -499,11 +501,18 @@ impl FromIterator<(i64, i64)> for Revisions {
             let mut write = 0_usize;
             for read in 0..pairs.len() {
                 let pair = pairs[read];
-                if write > 0 && pairs[write - 1].0 == pair.0 {
-                    pairs[write - 1] = pair;
+                let prev_idx = write.checked_sub(1_usize);
+                if prev_idx.is_some_and(|prev| pairs[prev].0 == pair.0) {
+                    if let Some(prev) = prev_idx {
+                        pairs[prev] = pair;
+                    }
                 } else {
                     pairs[write] = pair;
-                    write += 1;
+                    let next_write = write.checked_add(1_usize);
+                    assert!(next_write.is_some(), "revisions write index overflow");
+                    if let Some(next_write) = next_write {
+                        write = next_write;
+                    }
                 }
             }
             pairs.truncate(write);
@@ -1026,13 +1035,19 @@ impl StateReader {
                 (Some(pl), Some((pool, _))) => {
                     let budget = pl.budget_bytes();
                     budget != u64::MAX
-                        && u128::from(pool.pinned_bytes()) * 100 > u128::from(budget) * 85
+                        && u128::from(pool.pinned_bytes())
+                            .checked_mul(100_u128)
+                            .zip(u128::from(budget).checked_mul(85_u128))
+                            .is_some_and(|(lhs, rhs)| lhs > rhs)
                 }
                 _ => false,
             };
             let wave_budget = wave_ledger.budget_bytes();
             let wave_pressured = wave_budget != u64::MAX
-                && u128::from(wave_ledger.live_bytes()) * 4 > u128::from(wave_budget) * 3;
+                && u128::from(wave_ledger.live_bytes())
+                    .checked_mul(4_u128)
+                    .zip(u128::from(wave_budget).checked_mul(3_u128))
+                    .is_some_and(|(lhs, rhs)| lhs > rhs);
             pool_pinned_pressured || wave_pressured
         };
 
@@ -1091,7 +1106,11 @@ impl StateReader {
         };
 
         let max_wave_len = if active_count > 50_000 {
-            wave_width.clamp(4, 6)
+            if wave_width <= 1 {
+                1
+            } else {
+                wave_width.clamp(4, 6)
+            }
         } else {
             wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16))
         };
@@ -1154,12 +1173,18 @@ impl StateReader {
             if let (Some(pl), Some((pool, _))) = (pool_ledger, active_pool.as_ref()) {
                 let budget = pl.budget_bytes();
                 if budget != u64::MAX
-                    && u128::from(pl.live_bytes()) * 4 > u128::from(budget) * 3
+                    && u128::from(pl.live_bytes())
+                        .checked_mul(4_u128)
+                        .zip(u128::from(budget).checked_mul(3_u128))
+                        .is_some_and(|(lhs, rhs)| lhs > rhs)
                     && pool.evictable_bytes() > 0
                 {
                     pool.evict_unpinned_to_fit(WAVE_SCRATCH_BUDGET);
                 }
-                if active_count > 50_000 && pool.evictable_bytes() > HEAVY_WAVE_TIER2_TRIM_BYTES * 2
+                if active_count > 50_000
+                    && HEAVY_WAVE_TIER2_TRIM_BYTES
+                        .checked_mul(2_u64)
+                        .is_some_and(|threshold| pool.evictable_bytes() > threshold)
                 {
                     pool.trim_unpinned_tier2(HEAVY_WAVE_TIER2_TRIM_BYTES);
                 }
@@ -1237,7 +1262,7 @@ impl StateReader {
                     };
                     (
                         item,
-                        est_step_bytes.unwrap_or(wave_budget_cap + 1),
+                        est_step_bytes.unwrap_or(wave_budget_cap),
                         step_oversized,
                     )
                 };
@@ -1414,7 +1439,9 @@ impl StateReader {
                         let producer_subtypes = factory.subtypes;
                         let producer_stream = factory.blob.stream;
                         let ctx_cp = ctx.checkpoint();
-                        let producer_workers = (wave_width - 1).max(1);
+                        let producer_workers = wave_width
+                            .checked_sub(1_usize)
+                            .map_or(1_usize, |w| w.max(1_usize));
                         let next_pairs_slot = std::sync::Mutex::new(Some(next_pairs));
                         let next_lexed_slot = std::sync::Mutex::new(None);
                         let asm_slot = std::sync::Mutex::new(Some(asm));
@@ -1620,11 +1647,24 @@ impl StateReader {
                                         sink.state_snapshot(want, records);
                                         if need_abandon {
                                             pending_unapplied.clear();
+                                            let next_want_idx =
+                                                want_idx.checked_add(1_usize).ok_or_else(|| {
+                                                    CodecError::malformed(
+                                                        "stored state want index overflow",
+                                                    )
+                                                })?;
                                             let (next_step_idx, next_want_idx, revs_emitted) =
-                                                if want_idx + 1 < item.wants.len() {
-                                                    (step_idx, want_idx + 1, true)
+                                                if next_want_idx < item.wants.len() {
+                                                    (step_idx, next_want_idx, true)
                                                 } else {
-                                                    (step_idx + 1, 0, false)
+                                                    let next_step_idx = step_idx
+                                                        .checked_add(1_usize)
+                                                        .ok_or_else(|| {
+                                                            CodecError::malformed(
+                                                                "stored state step index overflow",
+                                                            )
+                                                        })?;
+                                                    (next_step_idx, 0_usize, false)
                                                 };
                                             return Ok(CommitOutcome::FallbackAt {
                                                 step_idx: next_step_idx,
@@ -1641,9 +1681,15 @@ impl StateReader {
                                         last_committed_cp = Some(wave_step.checkpoint.clone());
                                     } else {
                                         pending_unapplied.extend_from_slice(&item.delta_slots);
+                                        let next_step_idx =
+                                            step_idx.checked_add(1_usize).ok_or_else(|| {
+                                                CodecError::malformed(
+                                                    "stored state step index overflow",
+                                                )
+                                            })?;
                                         return Ok(CommitOutcome::FallbackAt {
-                                            step_idx: step_idx + 1,
-                                            want_idx: 0,
+                                            step_idx: next_step_idx,
+                                            want_idx: 0_usize,
                                             step_accepted: false,
                                             last_committed_cp,
                                             pending_unapplied,
@@ -2479,12 +2525,18 @@ impl StateDecoder<'_> {
 
     fn next_sequence(&self) -> u64 {
         let sequence = self.sequence.get();
+        let next = sequence.checked_add(1_u64);
+        assert!(next.is_some(), "stored state sequence overflow");
         #[cfg(test)]
         if self.shadow.get().is_none() {
-            self.sequence.set(sequence + 1);
+            if let Some(next) = next {
+                self.sequence.set(next);
+            }
         }
         #[cfg(not(test))]
-        self.sequence.set(sequence + 1);
+        if let Some(next) = next {
+            self.sequence.set(next);
+        }
         sequence
     }
 
@@ -3073,6 +3125,8 @@ impl Ambiguous {
     }
 }
 
+const HEAVY_ACTIVE_PARALLEL_MIN_ROWS: usize = 50_000;
+
 fn parallel_wave_plan(
     active_count: i64,
     max_workers: usize,
@@ -3095,10 +3149,17 @@ fn parallel_wave_plan(
                 } else {
                     max_workers
                 };
-                (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
+                mem_budget
+                    .checked_div(est_worker_bytes.max(8 << 20))
+                    .map_or(1_usize, |w| w.min(wave_cap))
             })
     };
-    let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(12));
+    let min_parallel_wants =
+        if row_snapshots && active_records.is_some_and(|n| n > HEAVY_ACTIVE_PARALLEL_MIN_ROWS) {
+            Some(2)
+        } else {
+            wave_width.checked_mul(4).map(|count| count.max(12))
+        };
     (wave_width, min_parallel_wants)
 }
 
@@ -3135,19 +3196,19 @@ mod wave_plan_tests {
 
         let (cw100, cmin100) = parallel_wave_plan(100_000, 16, true);
         assert_eq!(cw100, 12);
-        assert_eq!(cmin100, Some(48));
+        assert_eq!(cmin100, Some(2));
 
         let (cw200, cmin200) = parallel_wave_plan(200_000, 16, true);
         assert_eq!(cw200, 12);
-        assert_eq!(cmin200, Some(48));
+        assert_eq!(cmin200, Some(2));
 
         let (cw234, cmin234) = parallel_wave_plan(233_831, 16, true);
         assert_eq!(cw234, 12);
-        assert_eq!(cmin234, Some(48));
+        assert_eq!(cmin234, Some(2));
 
         let (cw299, cmin299) = parallel_wave_plan(299_000, 16, true);
         assert_eq!(cw299, 12);
-        assert_eq!(cmin299, Some(48));
+        assert_eq!(cmin299, Some(2));
 
         let (cw_one, _) = parallel_wave_plan(299_000, 1, true);
         assert_eq!(cw_one, 1);

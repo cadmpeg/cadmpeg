@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 
 use cadmpeg_ir::design::options::BooleanOp;
@@ -98,12 +100,54 @@ pub(super) fn assemble_extrusion_span(
     })
 }
 
+pub(super) enum RevolveExtent {
+    Full,
+    Blind,
+}
+
+pub(super) fn is_full_turn(angle_rad: f64) -> bool {
+    const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
+    (angle_rad.abs() - std::f64::consts::TAU).abs() <= FULL_TURN_TOLERANCE_RAD
+}
+
+pub(super) fn revolve_extent(feature: &Value) -> Reading<RevolveExtent> {
+    let revolve_type = value(feature, "revolveType");
+    if revolve_type == Some("FULL") || enabled(feature, "fullRevolve")? {
+        return Ok(RevolveExtent::Full);
+    }
+    let end_bound = value(feature, "endBound");
+    if revolve_type == Some("ONE_DIRECTION")
+        || end_bound == Some("BLIND")
+        || (end_bound.is_none() && parameter(feature, "fullRevolve").is_ok())
+    {
+        return Ok(RevolveExtent::Blind);
+    }
+    Err("this revolve extent is not supported yet".into())
+}
+
+pub(super) const fn extrude_depth_role(symmetric: bool) -> &'static str {
+    if symmetric {
+        "TotalDistance"
+    } else {
+        "AlongDistance"
+    }
+}
+
 pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
     const CURRENT: &str = "oppositeExtrudeDirection";
     if parameter(feature, CURRENT).is_ok() {
         CURRENT
     } else {
         "oppositeDirection"
+    }
+}
+
+pub(super) fn extrude_reversal(feature: &Value, thin: bool) -> Reading<bool> {
+    let key = extrude_reversal_key(feature);
+    if thin {
+        required_boolean(feature, key)
+    } else {
+        enabled(feature, key)
     }
 }
 
@@ -187,34 +231,7 @@ pub(super) fn quantity(parameter: &Value, angle: bool, history: &History) -> Rea
     } else {
         Dimension::Length
     };
-    let evaluated = parameter.get("expression").map(|source| {
-        let text = source
-            .as_str()
-            .ok_or("quantity expression must be a string")?;
-        super::expression::evaluate(text, dimension, history)
-            .map(|value| value.value)
-            .or_else(|reason| {
-                let Some((scalar, unit)) = text.trim().rsplit_once(char::is_whitespace) else {
-                    return Err(reason);
-                };
-                let Some((factor, actual, _)) = super::expression::unit(unit) else {
-                    return Err(reason);
-                };
-                if actual != dimension {
-                    return Err(reason);
-                }
-                let value =
-                    super::expression::evaluate(scalar, Dimension::Scalar, history)?.value * factor;
-                value.is_finite().then_some(value).ok_or(reason)
-            })
-    });
-    if let Some(Ok(value)) = evaluated {
-        return Ok(value);
-    }
-    super::expression::stored(parameter, dimension).ok_or_else(|| match evaluated {
-        Some(Err(reason)) => reason,
-        _ => "quantity has no finite value in supported units".into(),
-    })
+    super::expression::quantity(parameter, dimension, history)
 }
 
 pub(super) fn length(feature: &Value, key: &str, history: &History) -> Reading<f64> {
@@ -998,7 +1015,7 @@ pub(super) fn validate_dependencies(
                         }
                         found => found?,
                     };
-                    superseded += explicit
+                    let extra = explicit
                         .iter()
                         .filter(|named| {
                             *named != &producer
@@ -1006,6 +1023,9 @@ pub(super) fn validate_dependencies(
                                 && inputs.created_before(named, &producer)
                         })
                         .count();
+                    superseded = superseded
+                        .checked_add(extra)
+                        .ok_or("superseded producer count overflows")?;
                     if explicit.iter().any(|named| {
                         named != &producer
                             && !((created || untyped) && inputs.created_before(named, &producer))
@@ -1438,17 +1458,13 @@ pub(super) fn map(
                     feature,
                     ordinal,
                     "depth",
-                    if symmetric_extrude(feature)? {
-                        "TotalDistance"
-                    } else {
-                        "AlongDistance"
-                    },
+                    extrude_depth_role(symmetric_extrude(feature)?),
                     Dimension::Length,
                     history,
                     staged,
                 )?;
             }
-            enabled(feature, "oppositeDirection")?;
+            extrude_reversal(feature, thin)?;
             enabled(feature, "symmetric")?;
             operation(feature)?;
             Ok(Operation::Extrude { end })
@@ -1476,24 +1492,14 @@ pub(super) fn map(
                     .axis(feature, "axis")
                     .map_err(|reason| Refusal::new(Cause::Axis, reason))?
             };
-            let angle = match value(feature, "revolveType") {
-                Some("FULL") => std::f64::consts::TAU,
-                Some("ONE_DIRECTION") => quantity(parameter(feature, "angle")?, true, history)?,
-                None if enabled(feature, "fullRevolve")? => std::f64::consts::TAU,
-                None if parameter(feature, "fullRevolve")
-                    .ok()
-                    .and_then(|p| p.get("value"))
-                    .and_then(Value::as_bool)
-                    == Some(false) =>
-                {
-                    quantity(parameter(feature, "angle")?, true, history)?
-                }
-                _ => return Err("this revolve extent is not supported yet".into()),
+            let angle = match revolve_extent(feature)? {
+                RevolveExtent::Full => std::f64::consts::TAU,
+                RevolveExtent::Blind => quantity(parameter(feature, "angle")?, true, history)?,
             };
             if angle < 0.0 {
                 return Err(negative_angle());
             }
-            if angle < std::f64::consts::TAU {
+            if !is_full_turn(angle) {
                 owned_formula(
                     feature,
                     ordinal,

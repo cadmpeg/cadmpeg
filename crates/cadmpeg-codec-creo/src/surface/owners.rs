@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored surface-row owners and guarded single-root ownership assumptions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod unstated;
 
 use std::collections::{BTreeSet, HashMap};
@@ -44,8 +46,9 @@ pub(crate) fn row_owners(payload: &[u8]) -> Vec<SurfaceRowOwner> {
     let rows = super::counted_row_bounds(payload);
     let mut owners = Vec::new();
     for (index, (row, frame_end)) in rows.iter().enumerate() {
-        let next_row = rows
-            .get(index + 1)
+        let next_row = index
+            .checked_add(1_usize)
+            .and_then(|next| rows.get(next))
             .filter(|(_, next_end)| next_end == frame_end)
             .map(|(next, _)| next.offset);
         let owner = if is_named_row(payload, row.offset) {
@@ -73,33 +76,34 @@ pub(crate) fn row_owners(payload: &[u8]) -> Vec<SurfaceRowOwner> {
 }
 
 fn is_named_row(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + b"geom_id\0".len()) == Some(b"geom_id\0".as_slice())
+    offset
+        .checked_add(b"geom_id\0".len())
+        .is_some_and(|end| payload.get(offset..end) == Some(b"geom_id\0".as_slice()))
 }
 
 fn named_owner(payload: &[u8], start: usize, end: usize) -> Option<SurfaceOwner> {
     let region = payload.get(start..end)?;
     let id_label = exactly_one_match(region, b"list_id\0")?;
-    let (list_id, after_id) = list_id_value(region, id_label + b"list_id\0".len())?;
+    let (list_id, after_id) = list_id_value(region, id_label.checked_add(b"list_id\0".len())?)?;
     let type_header = [token::NAMED_RECORD, 0x01];
-    let type_label = after_id + type_header.len();
+    let type_label = after_id.checked_add(type_header.len())?;
+    let type_end = type_label.checked_add(b"list_type\0".len())?;
     (region.get(after_id..type_label) == Some(type_header.as_slice())
-        && region.get(type_label..type_label + b"list_type\0".len())
-            == Some(b"list_type\0".as_slice()))
+        && region.get(type_label..type_end) == Some(b"list_type\0".as_slice()))
     .then_some(())?;
-    owner(list_id, *region.get(type_label + b"list_type\0".len())?)
+    owner(list_id, *region.get(type_end)?)
 }
 
 fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<SurfaceOwner> {
     let kind_at = boundary.checked_sub(1)?;
-    let mut matches = (1..=3).filter_map(|width: usize| {
+    let matches = (1..=3).filter_map(|width: usize| {
         let id_at = kind_at.checked_sub(width)?;
         let flip_at = id_at.checked_sub(1)?;
         (flip_at > start && payload.get(flip_at) == Some(&NULL_MEMBER)).then_some(())?;
         let (list_id, after) = list_id_value(payload, id_at)?;
         (after == kind_at).then_some(list_id)
     });
-    let list_id = matches.next()?;
-    matches.next().is_none().then_some(())?;
+    let list_id = cadmpeg_core::decode::exactly_one(matches)?;
     owner(list_id, *payload.get(kind_at)?)
 }
 
@@ -109,7 +113,9 @@ pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
     let mut roots = Vec::new();
     let mut search = 0;
     while let Some(label) = cadmpeg_core::bytes::find_from(payload, LABEL, search) {
-        let region_start = label + LABEL.len();
+        let Some(region_start) = label.checked_add(LABEL.len()) else {
+            break;
+        };
         search = region_start;
         let mut region_end = payload.len();
         for next in NEXT_LABELS {
@@ -120,9 +126,10 @@ pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
         let region = &payload[region_start..region_end];
         let mut cursor = 0;
         while let Some(start) = cadmpeg_core::bytes::find_from(region, b"quilt_id\0", cursor) {
-            let next =
-                cadmpeg_core::bytes::find_from(region, b"quilt_id\0", start + b"quilt_id\0".len())
-                    .unwrap_or(region.len());
+            let next = start
+                .checked_add(b"quilt_id\0".len())
+                .and_then(|from| cadmpeg_core::bytes::find_from(region, b"quilt_id\0", from))
+                .unwrap_or(region.len());
             let record = &region[start..next];
             let data_type = named_compact_value(record, b"data_type\0");
             let root = named_identifier_value(record, b"first_geom_ptr\0");
@@ -141,12 +148,12 @@ pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
 }
 
 fn named_compact_value(record: &[u8], label: &[u8]) -> Option<u32> {
-    let at = cadmpeg_core::bytes::find(record, label)? + label.len();
+    let at = cadmpeg_core::bytes::find(record, label)?.checked_add(label.len())?;
     crate::psb::compact_int(record, at).map(|(value, _)| value)
 }
 
 fn named_identifier_value(record: &[u8], label: &[u8]) -> Option<u32> {
-    let at = cadmpeg_core::bytes::find(record, label)? + label.len();
+    let at = cadmpeg_core::bytes::find(record, label)?.checked_add(label.len())?;
     list_id_value(record, at)?.0
 }
 
@@ -201,12 +208,15 @@ pub(crate) fn separate_quilts(
 
 fn list_id_value(payload: &[u8], at: usize) -> Option<(Option<u32>, usize)> {
     match *payload.get(at)? {
-        NULL_VALUE => Some((None, at + 1)),
+        NULL_VALUE => Some((None, at.checked_add(1_usize)?)),
         WIDE_IDENTIFIER => {
-            let [high, low] = [*payload.get(at + 1)?, *payload.get(at + 2)?];
+            let [high, low] = [
+                *payload.get(at.checked_add(1_usize)?)?,
+                *payload.get(at.checked_add(2_usize)?)?,
+            ];
             Some((
                 Some(u32::from(WIDE_IDENTIFIER) << 16 | u32::from(high) << 8 | u32::from(low)),
-                at + 3,
+                at.checked_add(3_usize)?,
             ))
         }
         0xc0..=0xdf => {

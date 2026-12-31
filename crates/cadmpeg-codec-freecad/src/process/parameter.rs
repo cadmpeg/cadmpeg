@@ -20,9 +20,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 
 use super::source::{self, Graph};
-use crate::design::cell_content::formula::{
-    self, Kind, Path, Python, Reference, Scope, Unparsed, Value,
-};
+use crate::design::cell_content::formula::{self, Kind, Path, Python, Reference, Scope, Value};
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
 use crate::design::v11::parameters::{property_kind, property_python, property_quantity};
 use crate::enumeration::Enumeration;
@@ -154,9 +152,13 @@ impl Stored {
             ("Enumeration", []) => {
                 let selected = Enumeration::of(property)?;
                 if selected.has_own_entries() {
-                    Self::text(selected.label()?.to_owned())
+                    match selected.label() {
+                        Some(label) => Self::text(label.to_owned()),
+                        None if selected.index.is_none() => Self::integer(selected.signed_index()?),
+                        None => None,
+                    }
                 } else {
-                    Self::integer(source::integer(property)?)
+                    Self::integer(selected.signed_index()?)
                 }
             }
             ("String" | "File" | "FileIncluded" | "Font", []) => {
@@ -455,18 +457,9 @@ impl<'a> Parameters<'a> {
     }
 
     fn charge_unresolved(&mut self, object: &'a ObjectRecord, path: &str, text: &str) {
-        let node = match formula::parse(text) {
-            Ok(node) => node,
-            Err(Unparsed::Syntax) => return,
-            Err(Unparsed::Limit) => {
-                self.losses
-                    .push(FreecadLossCode::ParameterDependencyDropped.note(format!(
-                        "FCStd CAM value {}.{path} has a formula larger than the reader parses; \
-                         its dependencies are not stated",
-                        object.name()
-                    )));
-                return;
-            }
+        let subject = format_args!("FCStd CAM value {}.{path}", object.name());
+        let Ok(node) = neutral::parse_formula(text, subject, &mut self.losses) else {
+            return;
         };
         let dropped = node
             .references()
@@ -481,15 +474,7 @@ impl<'a> Parameters<'a> {
                 }
             })
             .collect::<Vec<_>>();
-        if !dropped.is_empty() {
-            self.losses
-                .push(FreecadLossCode::ParameterDependencyDropped.note(format!(
-                    "FCStd CAM value {}.{path} has dependencies in {} without source reference \
-                     tokens",
-                    object.name(),
-                    dropped.join(", ")
-                )));
-        }
+        neutral::charge_dropped_dependencies(subject, &dropped, &mut self.losses);
     }
 
     fn operand(&self, object: &'a ObjectRecord, path: &Path) -> Option<Operand<ParamRef>> {

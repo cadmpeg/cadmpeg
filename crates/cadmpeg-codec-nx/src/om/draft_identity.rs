@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact draft identity prefixes and bounded identity frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::compact::{CompactIndexAtom, NullableCompactIndex};
 use super::discriminators::DraftIdentityBranch;
 use cadmpeg_core::decode::u64_from_index;
@@ -39,19 +41,20 @@ impl Prefix {
         }
         if bytes.get(1) == Some(&0xf0) {
             let index = NullableCompactIndex::read(bytes, 2)?;
-            let end = 2 + index.raw().len();
-            (bytes.get(end..end + 3) == Some(&[0xff, 0x02, 0x01]))
+            let end = 2_usize.checked_add(index.raw().len())?;
+            (bytes.get(end..end.checked_add(3_usize)?) == Some(&[0xff, 0x02, 0x01]))
                 .then_some(Self::Tagged { index: index.atom })
         } else {
             let first = CompactIndexAtom::read(bytes.get(1..)?)?;
-            let at = 1 + first.raw().len();
+            let at = 1_usize.checked_add(first.raw().len())?;
             if bytes.get(at) != Some(&0xf0) {
                 return None;
             }
-            let second = NullableCompactIndex::read(bytes, at + 1)?;
-            let at = at + 1 + second.raw().len();
+            let second_at = at.checked_add(1_usize)?;
+            let second = NullableCompactIndex::read(bytes, second_at)?;
+            let at = second_at.checked_add(second.raw().len())?;
             let branch = DraftIdentityBranch::try_from(*bytes.get(at)?).ok()?;
-            (bytes.get(at + 1) == Some(&0x01)).then_some(Self::IndexedBranch {
+            (bytes.get(at.checked_add(1_usize)?) == Some(&0x01)).then_some(Self::IndexedBranch {
                 first,
                 second: second.atom,
                 branch,
@@ -70,10 +73,13 @@ impl Prefix {
             atom.map_or(&[0xff], CompactIndexAtom::raw)
         }
         let mut bytes = [0_u8; 8];
-        let mut at = 0;
+        let mut at = 0_usize;
         let mut append = |part: &[u8]| {
-            bytes[at..at + part.len()].copy_from_slice(part);
-            at += part.len();
+            if cadmpeg_core::bytes::overwrite(&mut bytes, at, part).is_ok() {
+                if let Some(end) = at.checked_add(part.len()) {
+                    at = end;
+                }
+            }
         };
         match self {
             Self::IndexedBranch {
@@ -97,13 +103,16 @@ impl Prefix {
     }
 
     fn byte_len(&self) -> usize {
-        let nullable_len =
-            |atom: &Option<CompactIndexAtom>| atom.as_ref().map_or(1, |atom| atom.raw().len());
+        let nullable_len = |atom: &Option<CompactIndexAtom>| {
+            atom.as_ref().map_or(1_usize, |atom| atom.raw().len())
+        };
         match self {
             Self::IndexedBranch { first, second, .. } => {
-                4 + first.raw().len() + nullable_len(second)
+                [4_usize, first.raw().len(), nullable_len(second)]
+                    .into_iter()
+                    .sum()
             }
-            Self::Tagged { index } => 5 + nullable_len(index),
+            Self::Tagged { index } => [5_usize, nullable_len(index)].into_iter().sum(),
         }
     }
 
@@ -130,6 +139,7 @@ pub(crate) struct DraftIdentityFrame {
     prefix: Prefix,
     identity: String,
     offset: u64,
+    identity_offset: u64,
 }
 
 impl DraftIdentityFrame {
@@ -149,6 +159,7 @@ impl DraftIdentityFrame {
             prefix,
             identity,
             offset: u64_from_index(offset),
+            identity_offset: u64_from_index(start),
         })
     }
 
@@ -171,13 +182,14 @@ impl DraftIdentityFrame {
         {
             return Err("identity must contain nonempty lowercase hexadecimal digits");
         }
-        offset
+        let identity_offset = offset
             .checked_add(cadmpeg_core::decode::u64_from_index(parsed.byte_len()))
             .ok_or("payload_offset overflows identity_payload_offset")?;
         Ok(Self {
             prefix: parsed,
             identity,
             offset,
+            identity_offset,
         })
     }
 
@@ -198,6 +210,6 @@ impl DraftIdentityFrame {
         &self.identity
     }
     pub(crate) fn identity_offset(&self) -> u64 {
-        self.offset + cadmpeg_core::decode::u64_from_index(self.prefix.byte_len())
+        self.identity_offset
     }
 }

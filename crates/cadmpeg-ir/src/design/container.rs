@@ -4,6 +4,7 @@
 //! Membership lives only in containers. Every feature and container is a
 //! member of exactly one container or is a root of exactly one scope;
 //! containers form a tree.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -207,18 +208,27 @@ impl Folder {
         let mut held = 0_u64;
         let mut run = None;
         for index in (self.first..=self.last).filter_map(new_index) {
-            held += 1;
+            if let Some(next) = held.checked_add(1_u64) {
+                held = next;
+            }
             run = Some(run.map_or((index, index), |(first, last): (u32, u32)| {
                 (first.min(index), last.max(index))
             }));
         }
         match run {
             None => Remapped::Empty,
-            Some((first, last)) if u64::from(last - first) + 1 == held => Remapped::Run(Self {
-                name: self.name.clone(),
-                first,
-                last,
-            }),
+            Some((first, last))
+                if last
+                    .checked_sub(first)
+                    .and_then(|span| u64::from(span).checked_add(1_u64))
+                    == Some(held) =>
+            {
+                Remapped::Run(Self {
+                    name: self.name.clone(),
+                    first,
+                    last,
+                })
+            }
             Some(_) => Remapped::Split,
         }
     }
@@ -226,9 +236,16 @@ impl Folder {
     /// Moves the run for a member inserted at index `at` of the container: a
     /// run that holds the index grows, and a later run moves.
     pub fn insert_member(&mut self, at: usize) {
-        let moved = |index: u32| match u32::try_from(at) {
-            Ok(at) if at <= index => index.checked_add(1).unwrap_or(index),
-            _ => index,
+        let moved = |index: u32| {
+            let mut out = index;
+            if let Some(next) = u32::try_from(at)
+                .ok()
+                .filter(|&at| at <= index)
+                .and_then(|_| index.checked_add(1_u32))
+            {
+                out = next;
+            }
+            out
         };
         self.first = moved(self.first);
         self.last = moved(self.last);
@@ -238,14 +255,20 @@ impl Folder {
     /// and reports whether it still holds a member.
     pub(crate) fn remove_member(&mut self, at: u32) -> bool {
         if self.first > at {
-            self.first -= 1;
-            self.last -= 1;
+            if let Some(prev) = self.first.checked_sub(1_u32) {
+                self.first = prev;
+            }
+            if let Some(prev) = self.last.checked_sub(1_u32) {
+                self.last = prev;
+            }
             true
         } else if self.last >= at {
             if self.first == self.last {
                 return false;
             }
-            self.last -= 1;
+            if let Some(prev) = self.last.checked_sub(1_u32) {
+                self.last = prev;
+            }
             true
         } else {
             true
@@ -266,7 +289,9 @@ impl Folder {
             .map(|stays| {
                 stays.then(|| {
                     let position = next;
-                    next += 1;
+                    if let Some(after) = next.checked_add(1_u32) {
+                        next = after;
+                    }
                     position
                 })
             })

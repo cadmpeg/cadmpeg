@@ -2,6 +2,8 @@
 //! Closed analytic solid from one or two point-run tables, and the neutral
 //! form of every point-run solid.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -28,9 +30,9 @@ use cadmpeg_ir::CadIr;
 
 use super::mesh::circle_form;
 use super::{
-    centroid, cross, distance, endpoint_box_matches, fit_plane, parse_count, parse_point_row,
-    point_bounds, point_run_id, polygon_normal, sub, unit, vertex_index, DisplaySpine,
-    PointRunModel, MIN_ROW_BYTES,
+    centroid, distance, endpoint_box_matches, fit_plane, parse_count, parse_point_row,
+    point_bounds, point_run_id, polygon_normal, unit, vertex_index, DisplaySpine, PointRunModel,
+    MIN_ROW_BYTES,
 };
 use crate::boundary_roles::{outer_boundary, project_source_point, OuterBoundary};
 use crate::face_family::FaceFamilies;
@@ -42,6 +44,7 @@ use crate::families::standard::records::{
 };
 use crate::nurbs::LaneRefusals;
 use crate::wire::records::vertex_table;
+use cadmpeg_ir::math::array::{cross, sub};
 
 pub(super) const CARRIER_TOL: f64 = 2.0e-3;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
@@ -151,7 +154,8 @@ pub(super) fn parse_tables_with_mode(
         position = position.checked_add(2)?;
         let count = parse_count(main, &mut position)?;
         let rest = main.get(position..)?;
-        if count == 0 || count > rest.len() / MIN_ROW_BYTES || rest.first() != Some(&0x03) {
+        let max_count = rest.len().checked_div(MIN_ROW_BYTES)?;
+        if count == 0 || count > max_count || rest.first() != Some(&0x03) {
             return None;
         }
         for _ in 0..count {
@@ -211,6 +215,17 @@ pub(super) fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
     let mut ends = Vec::with_capacity(tables.rows.len());
     let mut incident = Vec::with_capacity(tables.rows.len());
     let mut curves = Vec::with_capacity(tables.rows.len());
+    let mut face_x = faces
+        .iter()
+        .enumerate()
+        .map(|(index, face)| {
+            let (center, half) = (face.aabb_center[0], face.aabb_half[0]);
+            let pad = CARRIER_TOL
+                .max(3.0 * f64::from(f32::EPSILON) * 1.0_f64.max(center.abs()).max(half.abs()));
+            (center - half - pad, center + half + pad, index)
+        })
+        .collect::<Vec<_>>();
+    face_x.sort_by(|a, b| a.0.total_cmp(&b.0));
     for row in &tables.rows {
         let start = vertex_index(&tables.vertices, row.first()?)?;
         let end = vertex_index(&tables.vertices, row.last()?)?;
@@ -218,7 +233,7 @@ pub(super) fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
             return None;
         }
         ends.push((start, end));
-        incident.push(bind_row(row, &faces)?);
+        incident.push(bind_row(row, &faces, &face_x)?);
         curves.push(curve_form(row)?);
     }
     fill_plane_normals(&mut faces, &incident, &tables.rows, trims.as_deref())?;
@@ -335,10 +350,25 @@ fn fill_plane_normals(
     Some(())
 }
 
-fn bind_row(row: &[[f64; 3]], faces: &[FaceCarrier]) -> Option<[usize; 2]> {
+fn bind_row(
+    row: &[[f64; 3]],
+    faces: &[FaceCarrier],
+    face_x: &[(f64, f64, usize)],
+) -> Option<[usize; 2]> {
+    let (row_min_x, row_max_x) = row
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p[0]), hi.max(p[0]))
+        });
+    let row_pad = CARRIER_TOL
+        .max(3.0 * f64::from(f32::EPSILON) * 1.0_f64.max(row_min_x.abs()).max(row_max_x.abs()));
+    let (row_lo, row_hi) = (row_min_x - row_pad, row_max_x + row_pad);
     let mut hits = Vec::new();
-    for (index, face) in faces.iter().enumerate() {
-        if row.iter().all(|point| on_face(*point, face)) {
+    for &(face_lo, face_hi, index) in face_x {
+        if face_lo > row_hi {
+            break;
+        }
+        if face_hi >= row_lo && row.iter().all(|point| on_face(*point, &faces[index])) {
             hits.push(index);
         }
     }
@@ -418,17 +448,17 @@ pub(super) fn collinear(row: &[[f64; 3]]) -> bool {
 
 fn fit_circle_curve(row: &[[f64; 3]]) -> Option<CurveForm> {
     let a = *row.first()?;
-    let b = *row.get(row.len() / 2)?;
+    let b = *row.get(row.len().checked_div(2)?)?;
     let c = *row.last()?;
     let ab = sub(b, a);
     let ac = sub(c, a);
     let normal = cross(ab, ac);
-    let nn = normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+    let nn = cadmpeg_ir::math::array::dot(normal, normal);
     if nn <= 1.0e-18 {
         return None;
     }
-    let ab2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-    let ac2 = ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2];
+    let ab2 = cadmpeg_ir::math::array::dot(ab, ab);
+    let ac2 = cadmpeg_ir::math::array::dot(ac, ac);
     let term = [
         ab2 * ac[0] - ac2 * ab[0],
         ab2 * ac[1] - ac2 * ab[1],
@@ -608,7 +638,7 @@ fn assign_face_senses(
         let samples = loop_samples(outer, rows)?;
         let newell = polygon_normal(&samples)?;
         let normal = sense_normal(face, newell)?;
-        let alignment = newell[0] * normal[0] + newell[1] * normal[1] + newell[2] * normal[2];
+        let alignment = cadmpeg_ir::math::array::dot(newell, normal);
         if !alignment.is_finite() || alignment == 0.0 {
             return None;
         }
@@ -620,7 +650,7 @@ fn assign_face_senses(
 fn sense_normal(face: &FaceCarrier, newell: [f64; 3]) -> Option<[f64; 3]> {
     let length = distance(newell, [0.0; 3]);
     if let Some(normal) = normal_of(face.aabb_center, &face.geometry) {
-        let alignment = newell[0] * normal[0] + newell[1] * normal[1] + newell[2] * normal[2];
+        let alignment = cadmpeg_ir::math::array::dot(newell, normal);
         if alignment.is_finite() && alignment.abs() > NEWELL_PARALLEL * length {
             return Some(normal);
         }
@@ -632,11 +662,10 @@ fn sense_normal(face: &FaceCarrier, newell: [f64; 3]) -> Option<[f64; 3]> {
         .copied()
         .fold(0.0_f64, f64::max)
         .max(1.0);
-    let offset = [
-        face.aabb_center[0] + direction[0] * step,
-        face.aabb_center[1] + direction[1] * step,
-        face.aabb_center[2] + direction[2] * step,
-    ];
+    let offset = cadmpeg_ir::math::array::add(
+        face.aabb_center,
+        cadmpeg_ir::math::array::scale(direction, step),
+    );
     normal_of(offset, &face.geometry)
 }
 
@@ -697,7 +726,7 @@ fn orient_loop(ring: &mut [CoedgeUse], samples: &[[f64; 3]], face: &FaceCarrier)
     let Some(normal) = normal_of(center, &face.geometry) else {
         return;
     };
-    let alignment = newell[0] * normal[0] + newell[1] * normal[1] + newell[2] * normal[2];
+    let alignment = cadmpeg_ir::math::array::dot(newell, normal);
     if !alignment.is_finite() || alignment.abs() <= NEWELL_PARALLEL * length {
         return;
     }
@@ -737,9 +766,18 @@ pub(super) fn emit(solids: &[ClosedSolid]) -> Result<Option<PointRunModel>, Code
         {
             return Ok(None);
         }
-        emitted.vertices += solid.vertices.len();
-        emitted.edges += solid.ends.len();
-        emitted.faces += solid.faces.len();
+        emitted.vertices = emitted
+            .vertices
+            .checked_add(solid.vertices.len())
+            .ok_or_else(|| CodecError::malformed("point-run vertex count overflow"))?;
+        emitted.edges = emitted
+            .edges
+            .checked_add(solid.ends.len())
+            .ok_or_else(|| CodecError::malformed("point-run edge count overflow"))?;
+        emitted.faces = emitted
+            .faces
+            .checked_add(solid.faces.len())
+            .ok_or_else(|| CodecError::malformed("point-run face count overflow"))?;
         let shell_id = point_run_id::<ShellId>("shell", body)?;
         let region_id = point_run_id::<RegionId>("region", body)?;
         let body_id = point_run_id::<BodyId>("body", body)?;
@@ -769,7 +807,10 @@ fn emit_boundary(
     before: &Emitted,
 ) -> Result<Option<()>, CodecError> {
     for (index, point) in solid.vertices.iter().enumerate() {
-        let index = before.vertices + index;
+        let index = before
+            .vertices
+            .checked_add(index)
+            .ok_or_else(|| CodecError::malformed("point-run vertex index overflow"))?;
         let Some(position) = FinitePoint3::new(Point3::new(point[0], point[1], point[2])) else {
             return Ok(None);
         };
@@ -783,7 +824,10 @@ fn emit_boundary(
         ));
     }
     for (index, (curve, (start, end))) in solid.curves.iter().zip(&solid.ends).enumerate() {
-        let index = before.edges + index;
+        let index = before
+            .edges
+            .checked_add(index)
+            .ok_or_else(|| CodecError::malformed("point-run edge index overflow"))?;
         let curve_id = point_run_id::<CurveId>("curve", index)?;
         let Some((geometry, range)) = curve_geometry(curve) else {
             return Ok(None);
@@ -795,10 +839,18 @@ fn emit_boundary(
         let Ok(carrier) = EdgeCarrier::new(Some(curve_id), Some(range)) else {
             return Ok(None);
         };
+        let start_vertex = before
+            .vertices
+            .checked_add(*start)
+            .ok_or_else(|| CodecError::malformed("point-run edge start index overflow"))?;
+        let end_vertex = before
+            .vertices
+            .checked_add(*end)
+            .ok_or_else(|| CodecError::malformed("point-run edge end index overflow"))?;
         ir.geometry.edges.push(Edge {
             ends: Some(EdgeEnds::new(
-                point_run_id::<VertexId>("vertex", before.vertices + start)?,
-                point_run_id::<VertexId>("vertex", before.vertices + end)?,
+                point_run_id::<VertexId>("vertex", start_vertex)?,
+                point_run_id::<VertexId>("vertex", end_vertex)?,
             )),
             ..Edge::new(point_run_id::<EdgeId>("edge", index)?, carrier)
         });
@@ -847,7 +899,10 @@ fn emit_faces(
     let shell_id = point_run_id::<ShellId>("shell", body)?;
     let first_coedge = ir.geometry.coedges.len();
     for (ordinal, face) in solid.faces.iter().enumerate() {
-        let face_index = before.faces + ordinal;
+        let face_index = before
+            .faces
+            .checked_add(ordinal)
+            .ok_or_else(|| CodecError::malformed("point-run face index overflow"))?;
         let surface_id = point_run_id::<SurfaceId>("surface", face_index)?;
         ir.geometry
             .surfaces
@@ -868,10 +923,14 @@ fn emit_faces(
                 return Ok(None);
             };
             for ((edge, forward), coedge_id) in ring.iter().zip(coedge_ids) {
+                let edge_index = before
+                    .edges
+                    .checked_add(*edge)
+                    .ok_or_else(|| CodecError::malformed("point-run coedge edge index overflow"))?;
                 ir.geometry.coedges.push(Coedge::new(
                     coedge_id.clone(),
                     loop_id.clone(),
-                    point_run_id::<EdgeId>("edge", before.edges + edge)?,
+                    point_run_id::<EdgeId>("edge", edge_index)?,
                     coedge_id,
                     if *forward {
                         Sense::Forward

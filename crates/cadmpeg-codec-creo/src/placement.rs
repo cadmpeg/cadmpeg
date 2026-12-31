@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space frames resolved from feature-section datum references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod stored;
 
 use crate::datum::DatumPlaneRecord;
@@ -15,8 +17,9 @@ use crate::surface::{
     sole_held_axis, unique_surface_row, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem,
     SurfaceKind, SurfaceParameterRecord, SurfaceRow,
 };
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::unique_btree_index;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -447,10 +450,10 @@ fn generated_planar_section_transform(
 
     let close = close_placement;
     let mut candidates = Vec::new();
-    for first_index in 0..sides.len() {
-        for second_index in first_index + 1..sides.len() {
-            let first = sides[first_index];
-            let second = sides[second_index];
+    let mut remaining = sides.as_slice();
+    while let Some((&first, tail)) = remaining.split_first() {
+        remaining = tail;
+        for &second in tail {
             let determinant = first.0[0].mul_add(second.0[1], -(first.0[1] * second.0[0]));
             if determinant.abs() <= EPS_PLACEMENT_GEOMETRY {
                 continue;
@@ -624,15 +627,14 @@ fn sole_local_system(
     definition: &FeatureDefinition,
     accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
-    let mut frames = definition
+    let frames = definition
         .parameter_frames
         .iter()
         .filter(|frame| {
             frame.kind == FeatureParameterFrameKind::LocalSystem && accepted(frame.owner)
         })
         .filter_map(|frame| frame.decoded_values.as_ref());
-    let values = *frames.next()?;
-    frames.next().is_none().then_some(values)
+    exactly_one(frames).copied()
 }
 
 fn reference_flip_for_reference(
@@ -1000,7 +1002,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .count();
     (datum_tables == 1).then_some(())?;
-    let mut tables = entity_tables
+    let tables = entity_tables
         .iter()
         .filter(|table| table.feature_id == feature_id)
         .filter(|table| {
@@ -1010,11 +1012,10 @@ fn zero_offset_standard_section_plane_equation(
                 .map(crate::feature::entity::FeatureEntityTableEntry::class_id)
                 .eq([204, 203, 200, 200])
         });
-    let table = tables.next()?;
-    tables.next().is_none().then_some(())?;
+    let table = cadmpeg_core::decode::exactly_one(tables)?;
     let cap_id = table.entries[1].entity_id;
     let cap = plane_equation(cap_id, sources)?;
-    let mut candidates = sources.datums.iter().filter_map(|datum| {
+    let candidates = sources.datums.iter().filter_map(|datum| {
         let equation = SignedPlaneEquation::of_datum(datum);
         let cap_alignment = dot(equation.normal, cap.normal).abs();
         let reference_alignment = dot(equation.normal, reference.normal).abs();
@@ -1022,8 +1023,7 @@ fn zero_offset_standard_section_plane_equation(
             && reference_alignment <= EPS_PLACEMENT_EXACT_GEOMETRY)
             .then_some(equation)
     });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let candidate = cadmpeg_core::decode::exactly_one(candidates)?;
     let aligned_cap_offset = if dot(candidate.normal, cap.normal).is_sign_negative() {
         -cap.offset
     } else {

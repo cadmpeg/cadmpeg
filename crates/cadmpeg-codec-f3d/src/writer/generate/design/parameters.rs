@@ -14,6 +14,8 @@
 //! (`export:dependency.cycle-broken`). A Fusion user parameter holds no
 //! tolerance, so a fit is written as none (`export:fit.dropped`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
@@ -207,6 +209,18 @@ pub(in crate::writer::generate) struct NativeParameters {
     losses: Vec<LossNote>,
 }
 
+impl<'a> DestinationParameter<'a> {
+    fn unowned(index: u32, name: &'a str, expression: &'a str, evaluated: f64) -> Self {
+        Self {
+            index,
+            owner: None,
+            name,
+            expression,
+            evaluated,
+        }
+    }
+}
+
 impl NativeParameters {
     pub(in crate::writer::generate) fn destinations(&self) -> DestinationParameters<'_> {
         self.placed
@@ -214,13 +228,12 @@ impl NativeParameters {
             .map(|(id, placed)| {
                 (
                     id.clone(),
-                    DestinationParameter {
-                        index: placed.index,
-                        owner: None,
-                        name: &placed.name,
-                        expression: &placed.expression,
-                        evaluated: placed.evaluated,
-                    },
+                    DestinationParameter::unowned(
+                        placed.index,
+                        &placed.name,
+                        &placed.expression,
+                        placed.evaluated,
+                    ),
                 )
             })
             .chain(self.appended.destinations(&self.indices))
@@ -287,14 +300,14 @@ impl Form {
     /// centimetres, angles in radians).
     fn database(self, canonical: f64) -> f64 {
         match self {
-            Self::Length => canonical / 10.0,
+            Self::Length => canonical / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             Self::Angle | Self::Real => canonical,
         }
     }
 
     fn canonical(self, database: f64) -> f64 {
         match self {
-            Self::Length => database * 10.0,
+            Self::Length => database * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             Self::Angle | Self::Real => database,
         }
     }
@@ -388,9 +401,9 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     );
     let driven = driven_candidates
         .iter()
-        .enumerate()
-        .map(|(position, (parameter, form))| {
-            let name = names.of(candidates.len() + position);
+        .zip(names.after(candidates.len()))
+        .map(|((parameter, form), name)| {
+            let name = name.as_str();
             DrivenParameter {
                 source: parameter.id.clone(),
                 name: name.to_owned(),
@@ -1001,13 +1014,12 @@ impl ParameterPlan {
             .map(|(parameter, &index)| {
                 (
                     parameter.source.clone(),
-                    DestinationParameter {
+                    DestinationParameter::unowned(
                         index,
-                        owner: None,
-                        name: &parameter.name,
-                        expression: &parameter.expression,
-                        evaluated: parameter.evaluated,
-                    },
+                        &parameter.name,
+                        &parameter.expression,
+                        parameter.evaluated,
+                    ),
                 )
             })
             .collect()
@@ -1405,12 +1417,11 @@ struct Names(Vec<String>);
 
 impl Names {
     fn new(candidates: &[(&DesignParameter, Form)], mut taken: TakenNames) -> Self {
-        let bases = candidates
-            .iter()
-            .enumerate()
-            .map(|(position, (parameter, _))| {
+        let bases = (1_usize..)
+            .zip(candidates)
+            .map(|(number, (parameter, _))| {
                 parameter.name.as_ref().map_or_else(
-                    || format!("p{}", position + 1),
+                    || format!("p{number}"),
                     |name| {
                         cadmpeg_ir::codec::taken_names::legal_identifier(name.as_str(), reserved)
                     },
@@ -1430,5 +1441,9 @@ impl Names {
 
     fn of(&self, position: usize) -> &str {
         &self.0[position]
+    }
+
+    fn after(&self, start: usize) -> &[String] {
+        self.0.get(start..).unwrap_or(&[])
     }
 }

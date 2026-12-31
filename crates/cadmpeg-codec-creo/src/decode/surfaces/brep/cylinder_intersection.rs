@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded intersections of cylinders and parallel-axis cones.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod bounded;
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
@@ -17,8 +19,9 @@ use cadmpeg_ir::math::Point3;
 use crate::curve::TwoChartPcurveSamples;
 use crate::decode::analytic::stored_samples::{record_points, EPS_STORED_SAMPLE};
 use crate::decode::analytic::vertices::{finite_model_point, model_points_agree};
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::{add, dot, normalize, points_agree_within, scale};
+use cadmpeg_core::decode::exactly_one;
 
 use super::fitted_curve::fitted_spline;
 
@@ -41,14 +44,30 @@ fn split(points: [Homogeneous; 5], t: f64) -> ([Homogeneous; 5], [Homogeneous; 5
     let mut right = [[0.0; 4]; 5];
     left[0] = level[0];
     right[4] = level[4];
-    for depth in 1..5 {
-        for index in 0..5 - depth {
+    for (step, (left_slot, right_slot)) in left
+        .iter_mut()
+        .skip(1)
+        .zip(right.iter_mut().rev().skip(1))
+        .enumerate()
+    {
+        let Some(depth) = step.checked_add(1_usize) else {
+            break;
+        };
+        let (Some(count), Some(right_index)) =
+            (5_usize.checked_sub(depth), 4_usize.checked_sub(depth))
+        else {
+            break;
+        };
+        for index in 0..count {
+            let Some(next) = index.checked_add(1) else {
+                break;
+            };
             level[index] = std::array::from_fn(|axis| {
-                (1.0 - t).mul_add(level[index][axis], t * level[index + 1][axis])
+                (1.0 - t).mul_add(level[index][axis], t * level[next][axis])
             });
         }
-        left[depth] = level[0];
-        right[4 - depth] = level[4 - depth];
+        *left_slot = level[0];
+        *right_slot = level[right_index];
     }
     (left, right)
 }
@@ -81,13 +100,14 @@ fn branch_sign(values: impl Iterator<Item = f64>, tolerance: f64) -> Option<f64>
 fn one_way_angles(mut angles: Vec<f64>) -> Option<Vec<f64>> {
     let mut direction = None;
     for index in 1..angles.len() {
-        let mut step = (angles[index] - angles[index - 1]).rem_euclid(std::f64::consts::TAU);
+        let previous = index.checked_sub(1)?;
+        let mut step = f64::rem_euclid(angles[index] - angles[previous], std::f64::consts::TAU);
         if step > std::f64::consts::PI {
             step -= std::f64::consts::TAU;
         }
         (step.abs() > EPS_PARAMETER).then_some(())?;
         (*direction.get_or_insert(step.signum()) == step.signum()).then_some(())?;
-        angles[index] = angles[index - 1] + step;
+        angles[index] = angles[previous] + step;
     }
     Some(angles)
 }
@@ -700,7 +720,7 @@ pub(super) fn carrier(
                 let solved = endpoints
                     .into_iter()
                     .find(|end| agrees(first, *end) || agrees(second, *end));
-                solved.filter(|_| index == 0 || index + 1 == record.samples.len())
+                solved.filter(|_| index == 0 || index.checked_add(1) == Some(record.samples.len()))
             })?
             else {
                 return Ok(None);

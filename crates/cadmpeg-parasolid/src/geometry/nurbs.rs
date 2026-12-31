@@ -7,6 +7,7 @@
 //! convert from metres to millimetres; knots and parameter-space poles keep
 //! their stored values. The `sense` of the wrapping `B_SURFACE` stays with
 //! the host.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -17,7 +18,7 @@ use cadmpeg_ir::geometry::nurbs::{
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
 
-use crate::records::node_type::B_CURVE;
+use crate::records::node_type::{B_CURVE, B_SURFACE};
 use crate::records::primary::Node;
 
 /// The knot vector of one parameter direction: its declared distinct-knot
@@ -148,6 +149,92 @@ pub fn b_curve_of(nodes: &BTreeMap<u32, Node<'_>>, curve: Node<'_>) -> Option<BC
     .ok()
 }
 
+/// Raw descriptor fields read once from a `NURBS_SURF` primary node.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SurfaceNodeFields {
+    pub(crate) u_degree: u16,
+    pub(crate) v_degree: u16,
+    pub(crate) u_count: usize,
+    pub(crate) v_count: usize,
+    pub(crate) u_periodic: bool,
+    pub(crate) v_periodic: bool,
+    pub(crate) u_distinct: usize,
+    pub(crate) v_distinct: usize,
+    pub(crate) u_mult: u32,
+    pub(crate) v_mult: u32,
+    pub(crate) u_knots: u32,
+    pub(crate) v_knots: u32,
+    pub(crate) vertices: u32,
+    pub(crate) vertex_dim: u16,
+    pub(crate) rational: bool,
+}
+
+/// Read the shared fields of a `NURBS_SURF` node.
+pub(crate) fn read_surface_fields(node: Node<'_>) -> Option<SurfaceNodeFields> {
+    let count = |name: &str| usize::try_from(node.integer(name)?).ok();
+    Some(SurfaceNodeFields {
+        u_degree: node.short("u_degree")?,
+        v_degree: node.short("v_degree")?,
+        u_count: count("n_u_vertices")?,
+        v_count: count("n_v_vertices")?,
+        u_periodic: node.logical("u_periodic")?,
+        v_periodic: node.logical("v_periodic")?,
+        u_distinct: count("n_u_knots")?,
+        v_distinct: count("n_v_knots")?,
+        u_mult: node.pointer("u_knot_mult")?,
+        v_mult: node.pointer("v_knot_mult")?,
+        u_knots: node.pointer("u_knots")?,
+        v_knots: node.pointer("v_knots")?,
+        vertices: node.pointer("bspline_vertices")?,
+        vertex_dim: node.short("vertex_dim")?,
+        rational: node.logical("rational")?,
+    })
+}
+
+/// The neutral geometry of a `B_SURFACE` node whose descriptor, control
+/// values, multiplicities, and knots are in `nodes`.
+#[must_use]
+pub fn b_surface_of(
+    nodes: &BTreeMap<u32, Node<'_>>,
+    surface: Node<'_>,
+    normal_reversed: bool,
+) -> Option<NurbsSurface> {
+    if surface.kind() != B_SURFACE {
+        return None;
+    }
+    let data = nodes.get(&surface.pointer("nurbs")?).copied()?;
+    let desc = read_surface_fields(data)?;
+    let vertices = nodes.get(&desc.vertices)?.reals("vertices")?;
+    let u_mult = nodes.get(&desc.u_mult)?.shorts("mult")?;
+    let v_mult = nodes.get(&desc.v_mult)?.shorts("mult")?;
+    let u_knots = nodes.get(&desc.u_knots)?.reals("knots")?;
+    let v_knots = nodes.get(&desc.v_knots)?.reals("knots")?;
+    b_surface(
+        &SurfaceFields {
+            degrees: [u32::from(desc.u_degree), u32::from(desc.v_degree)],
+            vertex_counts: [desc.u_count, desc.v_count],
+            vertex_dim: usize::from(desc.vertex_dim),
+            rational: desc.rational,
+            periodic: [desc.u_periodic, desc.v_periodic],
+            vertices: &vertices,
+            knots: [
+                Knots {
+                    count: desc.u_distinct,
+                    multiplicities: &u_mult,
+                    values: &u_knots,
+                },
+                Knots {
+                    count: desc.v_distinct,
+                    multiplicities: &v_mult,
+                    values: &v_knots,
+                },
+            ],
+        },
+        normal_reversed,
+    )
+    .ok()
+}
+
 /// The neutral geometry of a `NURBS_SURF`, with its normal reversed when the
 /// host's `B_SURFACE` sense reverses it.
 pub fn b_surface(
@@ -197,7 +284,11 @@ fn expand(knots: &Knots<'_>, expected: usize) -> Result<Vec<f64>, Refusal> {
     let mut expanded = Vec::new();
     for (value, multiplicity) in values.iter().zip(multiplicities) {
         let multiplicity = usize::from(*multiplicity);
-        if expanded.len() + multiplicity > expected {
+        if expanded
+            .len()
+            .checked_add(multiplicity)
+            .is_none_or(|total| total > expected)
+        {
             return Err(Refusal::Fields);
         }
         expanded.extend(std::iter::repeat_n(*value, multiplicity));
@@ -242,7 +333,9 @@ fn poles<P, const DIMENSION: usize>(
     rational: bool,
     point: impl Fn(&[f64], f64) -> P,
 ) -> Result<Lanes<P>, Refusal> {
-    let dim = DIMENSION + usize::from(rational);
+    let dim = DIMENSION
+        .checked_add(usize::from(rational))
+        .ok_or(Refusal::Fields)?;
     let lane = count.checked_mul(dim).ok_or(Refusal::Fields)?;
     let used = vertices.get(..lane).ok_or(Refusal::Fields)?;
     vertices[lane..]

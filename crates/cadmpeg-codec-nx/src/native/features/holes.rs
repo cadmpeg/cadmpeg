@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Holes construction records and extraction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::format_feature_history_id;
@@ -790,14 +792,9 @@ fn hole_template_candidates<T>(
     eligible: impl Fn(&FeatureOperationLabel) -> bool,
     mut build: impl FnMut(&FeaturePayloadString, String, String, String) -> Option<T>,
 ) -> Vec<T> {
-    let labels_by_id = labels
-        .iter()
-        .map(|label| (label.id.as_str(), label))
-        .collect::<BTreeMap<_, _>>();
-    let records_by_id = records
-        .iter()
-        .map(|record| (record.id.as_str(), record))
-        .collect::<BTreeMap<_, _>>();
+    let labels_by_id = crate::native::attach::index_last_by_id(labels, |label| label.id.as_str());
+    let records_by_id =
+        crate::native::attach::index_last_by_id(records, |record| record.id.as_str());
     let mut candidates = BTreeMap::new();
     for string in strings {
         let Some(record) = records_by_id.get(string.operation_record.as_str()) else {
@@ -887,19 +884,31 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureSimpleHoleRepeatedScalarLane>, cadmpeg_core::CodecError> {
     let mut pairs = Vec::new();
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |_section, section_key, entry_offset, operation_ordinal, record| {
             let Some(pair) = crate::om::simple_hole_repeated_scalar_lane(record.payload_view())
             else {
-                return;
+                return Ok(());
             };
-            let values = pair.map(|token| RepeatedScalar {
-                scalar: token.scalar,
-                witness_offsets: token
-                    .witness_offsets
-                    .map(|offset| entry_offset + cadmpeg_core::decode::u64_from_index(offset)),
-            });
+            let values = pair
+                .try_map(|token| {
+                    let first = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(
+                        token.witness_offsets[0],
+                    ))?;
+                    let second = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(
+                        token.witness_offsets[1],
+                    ))?;
+                    Some(RepeatedScalar {
+                        scalar: token.scalar,
+                        witness_offsets: [first, second],
+                    })
+                })
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "NX simple hole repeated scalar witness offset overflows",
+                    )
+                })?;
             let id = format_feature_history_id(
                 "simple-hole-repeated-scalar-lane",
                 section_key,
@@ -913,6 +922,7 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lanes(
                 operation_label,
                 values,
             });
+            Ok(())
         },
     )?;
     Ok(pairs)
@@ -1142,39 +1152,40 @@ pub(in crate::native) fn feature_hole_package_construction_group_lanes(
     container: &Container,
 ) -> Result<Vec<FeatureHolePackageConstructionGroupLane>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut lanes = Vec::new();
-    visit_feature_history_operation_records(
+    super::collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "hole-package-construction-group-lane",
+        |_section, record, entry_offset, id, operation_label| {
             let Some(lane) = crate::om::hole_package_construction_group_lane(record.payload_view())
             else {
-                return;
+                return Ok(None);
             };
             let Some(references) = package_lane_references(&indexed, entry_offset, &lane) else {
-                return;
+                return Ok(None);
             };
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            let id = format_feature_history_id(
-                "hole-package-construction-group-lane",
-                section_key,
-                operation_ordinal,
-                None,
-            );
-            lanes.push(FeatureHolePackageConstructionGroupLane {
+            let source_offset = entry_offset
+                .checked_add(cadmpeg_core::decode::u64_from_index(
+                    record.payload_offset(),
+                ))
+                .and_then(|base| {
+                    base.checked_add(cadmpeg_core::decode::u64_from_index(lane.offset))
+                })
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "NX hole package construction group lane source offset overflows",
+                    )
+                })?;
+            Ok(Some(FeatureHolePackageConstructionGroupLane {
                 id,
                 operation_label,
                 selector: lane.selector,
                 branch: lane.branch,
                 references,
                 payload_offset: cadmpeg_core::decode::u64_from_index(lane.offset),
-                source_offset: entry_offset
-                    + cadmpeg_core::decode::u64_from_index(record.payload_offset())
-                    + cadmpeg_core::decode::u64_from_index(lane.offset),
-            });
+                source_offset,
+            }))
         },
-    )?;
-    Ok(lanes)
+    )
 }
 
 fn simple_hole_group_key(group: &FeatureSimpleHoleConstructionGroup) -> [&str; 4] {

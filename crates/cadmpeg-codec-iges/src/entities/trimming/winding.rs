@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Traversal direction of a face boundary about its support normal.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -323,7 +325,7 @@ fn quadratic_stationary(net: &[[f64; 4]], axis: usize) -> [Option<f64>; 2] {
 
 fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     let (first, last) = (*points.first()?, *points.last()?);
-    let other = 1 - axis;
+    let other = 1_usize.checked_sub(axis)?;
     let [width, height] = spans(points);
     let extent = width.hypot(height);
     let gap = last[axis] - first[axis];
@@ -341,7 +343,7 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
 }
 
 /// The spline under every placement of `geometry`.
-fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
+pub(super) fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
     match geometry.unplaced() {
         SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs),
         _ => None,
@@ -378,14 +380,17 @@ fn nurbs_span_parameters(knots: &[f64], range: [f64; 2], default_steps: u32) -> 
             .collect();
     }
     let max_steps_per_span = usize::try_from(default_steps).unwrap_or(64);
-    let steps_per_span =
-        u32::try_from((TARGET_CURVED_SAMPLES / span_count).clamp(1, max_steps_per_span))
-            .unwrap_or(1);
+    let steps_per_span = u32::try_from(
+        TARGET_CURVED_SAMPLES
+            .checked_div(span_count)
+            .map_or(1_usize, |steps| steps.clamp(1, max_steps_per_span)),
+    )
+    .unwrap_or(1);
     let steps_per_span_usize = usize::try_from(steps_per_span).unwrap_or(4);
     let capacity = span_count
         .checked_mul(steps_per_span_usize)
-        .map_or(MAX_CURVED_SAMPLES, |n| n.min(MAX_CURVED_SAMPLES))
-        + 1;
+        .and_then(|n| n.min(MAX_CURVED_SAMPLES).checked_add(1))
+        .unwrap_or(MAX_CURVED_SAMPLES);
     let mut parameters = Vec::with_capacity(capacity);
     parameters.push(range[0]);
     for pair in breaks.windows(2) {
@@ -504,9 +509,9 @@ pub(super) fn points_extent(points: &[Point3]) -> Option<f64> {
 /// positive when it runs counterclockwise about it.
 fn polygon_area_about(points: &[Point3], normal: Vector3) -> Option<SignedArea> {
     let origin = points.first().copied()?;
+    let next_points = points.iter().skip(1).chain(std::iter::once(&origin));
     let mut twice = 0.0;
-    for (position, point) in points.iter().enumerate() {
-        let next = points[(position + 1) % points.len()];
+    for (point, next) in points.iter().zip(next_points) {
         twice += point
             .vector_from(origin)
             .cross(next.vector_from(origin))
@@ -632,8 +637,8 @@ impl AffineNurbsPlane {
             }
         }
         let p00 = nurbs.pole(0, 0)?.get();
-        let p10 = nurbs.pole(u_count - 1, 0)?.get();
-        let p01 = nurbs.pole(0, v_count - 1)?.get();
+        let p10 = nurbs.pole(u_count.checked_sub(1)?, 0)?.get();
+        let p01 = nurbs.pole(0, v_count.checked_sub(1)?)?.get();
         let u_span = u1 - u0;
         let v_span = v1 - v0;
         if !(u_span.is_finite() && v_span.is_finite() && u_span > 0.0 && v_span > 0.0) {
@@ -675,7 +680,9 @@ impl AffineNurbsPlane {
         let v_deg_f = f64::from(nurbs.v_degree());
         let mut du_grev = Vec::with_capacity(u_count);
         for i in 0..u_count {
-            let sum: f64 = uk[(i + 1)..=(i + u_deg)].iter().map(|&k| k - u0).sum();
+            let start = i.checked_add(1)?;
+            let end = i.checked_add(u_deg)?;
+            let sum: f64 = uk.get(start..=end)?.iter().map(|&k| k - u0).sum();
             let offset = sum / u_deg_f;
             if !offset.is_finite() {
                 return None;
@@ -684,7 +691,9 @@ impl AffineNurbsPlane {
         }
         let mut dv_grev = Vec::with_capacity(v_count);
         for j in 0..v_count {
-            let sum: f64 = vk[(j + 1)..=(j + v_deg)].iter().map(|&k| k - v0).sum();
+            let start = j.checked_add(1)?;
+            let end = j.checked_add(v_deg)?;
+            let sum: f64 = vk.get(start..=end)?.iter().map(|&k| k - v0).sum();
             let offset = sum / v_deg_f;
             if !offset.is_finite() {
                 return None;
@@ -808,11 +817,11 @@ fn solved_closed_axes(
         return Ok(support.parameter_periods());
     };
     let mut lengths = [None, None];
-    for (axis, fixed_axis) in [SurfaceParameterAxis::U, SurfaceParameterAxis::V]
-        .into_iter()
-        .enumerate()
-    {
-        let (Some(fixed), Some(varying)) = (stated[axis], stated[1 - axis]) else {
+    for (axis, other_axis, fixed_axis) in [
+        (0, 1, SurfaceParameterAxis::U),
+        (1, 0, SurfaceParameterAxis::V),
+    ] {
+        let (Some(fixed), Some(varying)) = (stated[axis], stated[other_axis]) else {
             continue;
         };
         if super::super::surfaces::surface_boundary_is_closed(
@@ -890,8 +899,7 @@ fn pole_ring_retry_seed(
 
     let periodic = [nurbs.u_periodic(), nurbs.v_periodic()];
     let mut best: Option<(f64, Point2)> = None;
-    for q_axis in 0..2 {
-        let p_axis = 1 - q_axis;
+    for (q_axis, p_axis) in [(0, 1), (1, 0)] {
         if !periodic[p_axis] {
             continue;
         }
@@ -1353,9 +1361,11 @@ fn common_point(
 /// Samples of the isocurve that holds `axis` at `value`, over `along`.
 fn isocurve(axis: usize, value: f64, along: [f64; 2]) -> impl Iterator<Item = [f64; 2]> {
     sample_parameters_with(along, ISOCURVE_COLLAPSE_STEPS).map(move |parameter| {
-        let mut uv = [value; 2];
-        uv[1 - axis] = parameter;
-        uv
+        if axis == 0 {
+            [value, parameter]
+        } else {
+            [parameter, value]
+        }
     })
 }
 
@@ -1374,15 +1384,14 @@ fn degenerate_pole_recovered_area(
     if points.len() != raw_uvs.len() || points.len() < 3 {
         return Ok(None);
     }
-    let (p_axis, period) = match closed_axes {
-        [Some(period), None] => (0, period),
-        [None, Some(period)] => (1, period),
+    let (p_axis, q_axis, period) = match closed_axes {
+        [Some(period), None] => (0, 1, period),
+        [None, Some(period)] => (1, 0, period),
         _ => return Ok(None),
     };
     if !period.is_finite() || period <= 0.0 {
         return Ok(None);
     }
-    let q_axis = 1 - p_axis;
     let tolerance = support.fit_tolerance;
     if !tolerance.is_finite() || tolerance < 0.0 {
         return Ok(None);
@@ -1410,9 +1419,12 @@ fn degenerate_pole_recovered_area(
     if poles.is_empty() {
         return Ok(None);
     }
-    let ring_len = points.len() - 1;
+    let Some((_, ring_points)) = points.split_last() else {
+        return Ok(None);
+    };
+    let ring_len = ring_points.len();
     let mut is_pole: Vec<Option<usize>> = Vec::with_capacity(ring_len);
-    for &point in &points[..ring_len] {
+    for &point in ring_points {
         let mut best: Option<(usize, f64)> = None;
         for (idx, &(_, anchor)) in poles.iter().enumerate() {
             let distance = point.distance(anchor);
@@ -1422,15 +1434,21 @@ fn degenerate_pole_recovered_area(
         }
         is_pole.push(best.map(|(idx, _)| idx));
     }
-    let Some(start) = (0..ring_len)
-        .find(|&idx| is_pole[idx].is_none() && is_pole[(idx + ring_len - 1) % ring_len].is_some())
+    let Some(last_pole) = is_pole.last().copied() else {
+        return Ok(None);
+    };
+    let prev_poles = std::iter::once(last_pole).chain(is_pole.iter().copied());
+    let Some(start) = is_pole
+        .iter()
+        .copied()
+        .zip(prev_poles)
+        .position(|(curr, prev)| curr.is_none() && prev.is_some())
     else {
         return Ok(None);
     };
     let mut non_pole_uvs: Vec<[f64; 2]> = Vec::new();
     let mut pole_idx: Option<usize> = None;
-    for offset in 0..ring_len {
-        let idx = (start + offset) % ring_len;
+    for idx in (start..ring_len).chain(0..start) {
         match (pole_idx, is_pole[idx]) {
             (None, None) => non_pole_uvs.push(raw_uvs[idx]),
             (None, Some(found)) => pole_idx = Some(found),
@@ -1521,7 +1539,7 @@ fn loop_bounds_one_region(
     resolution: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    let closed = match (support, closed_axes) {
+    let (closed, open) = match (support, closed_axes) {
         (
             SolvedSurfaceGeometry::Plane(_)
             | SolvedSurfaceGeometry::Cylinder(_)
@@ -1529,15 +1547,15 @@ fn loop_bounds_one_region(
             _,
         )
         | (SolvedSurfaceGeometry::Nurbs(_), [None, None]) => return Ok(true),
-        (SolvedSurfaceGeometry::Nurbs(_), [Some(_), None]) => 0,
-        (SolvedSurfaceGeometry::Nurbs(_), [None, Some(_)]) => 1,
+        (SolvedSurfaceGeometry::Nurbs(_), [Some(_), None]) => (0, 1),
+        (SolvedSurfaceGeometry::Nurbs(_), [None, Some(_)]) => (1, 0),
         _ => return Ok(false),
     };
-    let (Some(along), Some(ends)) = (stated[closed], stated[1 - closed]) else {
+    let (Some(along), Some(ends)) = (stated[closed], stated[open]) else {
         return Ok(false);
     };
     for end in ends {
-        let pole = common_point(isocurve(1 - closed, end, along), resolution, |[u, v]| {
+        let pole = common_point(isocurve(open, end, along), resolution, |[u, v]| {
             Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, support, u, v),
             )?)?
@@ -1741,9 +1759,9 @@ fn degenerate_pole_parameter_area(
     if !extent.is_finite() || extent <= 0.0 {
         return Ok(None);
     }
-    let fixed_axis_aligned = (0..2).any(|axis| {
+    let fixed_axis_aligned = [(0, 1), (1, 0)].into_iter().any(|(axis, other)| {
         let gap = (last[axis] - first[axis]).abs();
-        let other_gap = (last[1 - axis] - first[1 - axis]).abs();
+        let other_gap = (last[other] - first[other]).abs();
         gap.is_finite()
             && other_gap.is_finite()
             && gap <= PARAMETER_RING_CLOSURE_FRACTION * extent
@@ -1784,7 +1802,7 @@ fn unwrap_periodic_parameter_image(
     for &point in points {
         let mut current = [point[0] + offsets[0], point[1] + offsets[1]];
         if let Some(previous) = unwrapped.last().copied() {
-            for axis in 0..2 {
+            for (axis, other) in [(0, 1), (1, 0)] {
                 let Some(period) = closed_axes[axis] else {
                     continue;
                 };
@@ -1797,7 +1815,6 @@ fn unwrap_periodic_parameter_image(
                     continue;
                 }
                 let residual = (delta - shift).abs();
-                let other = 1 - axis;
                 let other_gap = (current[other] - previous[other]).abs();
                 let other_ref = spans[other].max(period);
                 if residual <= PARAMETER_RING_CLOSURE_FRACTION * period
@@ -1894,7 +1911,10 @@ pub(super) fn trimmed_boundary_windings<'a>(
         let Some(turn) = turn_of(&points, axis, length) else {
             continue;
         };
-        let Some(extremes) = boundary_extremes(items, 1 - axis) else {
+        let Some(other_axis) = 1_usize.checked_sub(axis) else {
+            return Ok(windings);
+        };
+        let Some(extremes) = boundary_extremes(items, other_axis) else {
             return Ok(windings);
         };
         turns.push(Turning {

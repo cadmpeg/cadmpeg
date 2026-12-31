@@ -7,6 +7,8 @@
 //! edges, an `Extrude.sheet_cut` cuts a sheet-metal body, and each body has
 //! at most one governing rule.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::Arrangement;
@@ -18,11 +20,11 @@ use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
 use cadmpeg_ir::design::ops::sheet_metal::{Flange, Hem, SheetMetalKind};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Thickness};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, SetSelection};
+use cadmpeg_ir::design::selection::{PickTarget, SetSelection};
 use cadmpeg_ir::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
-use super::ops::picks::share_pick;
+use super::ops::picks::{self, share_pick};
 use cadmpeg_ir::queries::design::MemberKey;
 
 pub(super) const fn named_rule(kind: &SheetMetalKind) -> Option<&SheetMetalRuleId> {
@@ -158,14 +160,13 @@ pub(super) fn entering<'a>(
 }
 
 fn whole_results(delete: &DeleteBodies) -> Vec<&str> {
-    let Picks::Named(picks) = &delete.bodies.picks else {
+    let Some(picks) = picks::named(&delete.bodies) else {
         return Vec::new();
     };
     if delete.retain != Some(Retention::DeleteSelected) {
         return Vec::new();
     }
     picks
-        .as_slice()
         .iter()
         .filter_map(|pick| match (&pick.context, &pick.target) {
             (None, PickTarget::FeatureResult(feature)) if pick.resolved.is_none() => {
@@ -376,7 +377,13 @@ fn check_applied_rules<'a>(
             }
         }
         for (at, (first, rule, bodies)) in applied.iter().enumerate() {
-            for (second, other, picked) in &applied[at + 1..] {
+            let Some(rest) = at
+                .checked_add(1_usize)
+                .and_then(|start| applied.get(start..))
+            else {
+                continue;
+            };
+            for (second, other, picked) in rest {
                 if rule != other && bodies.at == picked.at && share_pick(bodies, picked) {
                     governed.insert((*first, *second, rule.as_str(), other.as_str()));
                 }

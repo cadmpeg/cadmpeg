@@ -4,7 +4,7 @@
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::families::a5a8::records::A5GuideCurve;
@@ -73,7 +73,11 @@ impl Ruled {
         };
         let p_tangent = tangent(&self.guides[0])?;
         let q_tangent = tangent(&self.guides[1])?;
-        let du = p_tangent + (q_tangent - p_tangent).scale(weight);
+        let du = Vector3::new(
+            p_tangent.x + (q_tangent.x - p_tangent.x) * weight,
+            p_tangent.y + (q_tangent.y - p_tangent.y) * weight,
+            p_tangent.z + (q_tangent.z - p_tangent.z) * weight,
+        );
         let normal = UnitVector3::normalized_by_largest_component(du.cross(rail))?;
         Some(point.translated(*normal.as_raw(), self.offset))
     }

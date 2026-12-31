@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction operand groups, frames, paths, identities and tracking paths.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_selection::DesignExtrudeFaceEncoding;
 use super::extrude_selection::DesignExtrudeFaceRole;
@@ -60,7 +61,9 @@ pub struct DesignGroupSelection {
     pub entity: DesignGroupEntity,
     /// The history state that the slots name.
     pub state_id: i64,
-    /// The entity of each member, in member order, where one is its own.
+    /// The entity of each member, in member order, where one is its own. It is
+    /// empty where [`Self::slots`] are the several faces of a body that limits
+    /// an extrusion or a revolution.
     pub member_slots: Vec<Option<i64>>,
     /// The entities that the members select together, where no member is left
     /// out.
@@ -555,13 +558,17 @@ fn distinct_construction_records(
 
 impl DesignConstructionOperandGroupFrame {
     fn role_offset(&self) -> u64 {
-        self.opaque_index_offset - 18
+        self.opaque_index_offset
+            .checked_sub(18)
+            .unwrap_or(self.opaque_index_offset)
     }
     pub fn opaque_index_offset(&self) -> u64 {
         self.opaque_index_offset
     }
     pub fn opaque_scalar_offset(&self) -> u64 {
-        self.opaque_index_offset + 4
+        self.opaque_index_offset
+            .checked_add(4)
+            .unwrap_or(self.opaque_index_offset)
     }
     pub fn opaque_scalar(&self) -> cadmpeg_ir::scalar::NonNegativeReal {
         self.opaque_scalar
@@ -910,23 +917,28 @@ impl DesignConstructionOperandPath {
             .checked_add(EXTENDED_PATH_ENTITY_REFERENCE)
             == Some(draft.entity_ref_offset);
         let prefix_shift = if extended_prefix {
-            EXTENDED_PATH_ENTITY_REFERENCE - SHORT_PATH_ENTITY_REFERENCE
+            EXTENDED_PATH_ENTITY_REFERENCE
+                .checked_sub(SHORT_PATH_ENTITY_REFERENCE)
+                .ok_or("extended path prefix precedes short prefix")?
         } else {
             0
         };
+        let frame_tail: u64 = if matches!(
+            draft.placement,
+            DesignConstructionPathPlacement::Transform(_)
+        ) {
+            190
+        } else {
+            62
+        };
+        let frame_len = prefix_shift
+            .checked_add(frame_tail)
+            .ok_or("construction operand path frame length overflows")?;
         let frame = crate::records::frame_chain::RecordFrameChain::try_new(
             draft.record_index,
             draft.byte_offset,
             2,
-            prefix_shift
-                + if matches!(
-                    draft.placement,
-                    DesignConstructionPathPlacement::Transform(_)
-                ) {
-                    190
-                } else {
-                    62
-                },
+            frame_len,
         )?;
         let value = Self {
             frame,
@@ -989,43 +1001,52 @@ impl DesignConstructionOperandPath {
         self.frame.offset(0)
     }
     fn prefix_shift(&self) -> u64 {
+        const EXTENDED_PREFIX_SHIFT: u64 =
+            EXTENDED_PATH_ENTITY_REFERENCE - SHORT_PATH_ENTITY_REFERENCE;
         if self.extended_prefix {
-            EXTENDED_PATH_ENTITY_REFERENCE - SHORT_PATH_ENTITY_REFERENCE
+            EXTENDED_PREFIX_SHIFT
         } else {
             0
         }
     }
     fn entity_ref_offset(&self) -> u64 {
-        self.frame
-            .offset(SHORT_PATH_ENTITY_REFERENCE + self.prefix_shift())
+        let delta = SHORT_PATH_ENTITY_REFERENCE
+            .checked_add(self.prefix_shift())
+            .unwrap_or(SHORT_PATH_ENTITY_REFERENCE);
+        self.frame.offset(delta)
     }
     fn transform_offset(&self) -> u64 {
-        self.byte_offset() + 33 + self.prefix_shift()
+        let base = self.byte_offset();
+        33_u64
+            .checked_add(self.prefix_shift())
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     pub fn scope_record_index_offset(&self) -> u64 {
-        self.frame.offset(
-            self.prefix_shift()
-                + if matches!(
-                    self.placement,
-                    DesignConstructionPathPlacement::Transform(_)
-                ) {
-                    163
-                } else {
-                    35
-                },
-        )
+        let tail: u64 = if matches!(
+            self.placement,
+            DesignConstructionPathPlacement::Transform(_)
+        ) {
+            163
+        } else {
+            35
+        };
+        let delta = self.prefix_shift().checked_add(tail).unwrap_or(tail);
+        self.frame.offset(delta)
     }
     pub fn nested_record_index(&self) -> u32 {
         self.frame.index(2)
     }
     pub fn nested_record_index_offset(&self) -> u64 {
-        self.scope_record_index_offset() + 11
+        let base = self.scope_record_index_offset();
+        base.checked_add(11).unwrap_or(base)
     }
     pub fn following_record_index(&self) -> u32 {
         self.frame.index(1)
     }
     pub fn following_byte_offset(&self) -> u64 {
-        self.scope_record_index_offset() + 27
+        let base = self.scope_record_index_offset();
+        base.checked_add(27).unwrap_or(base)
     }
 }
 
@@ -1099,7 +1120,8 @@ impl TryFrom<DesignConstructionOperandPathWire> for DesignConstructionOperandPat
             entity_ref_offset: wire.entity_ref_offset,
             placement: match (wire.transform, wire.transform_offset, wire.compact_variant) {
                 (Some(value), Some(offset), None)
-                    if offset.checked_sub(wire.entity_ref_offset) == Some(33 - SHORT_PATH_ENTITY_REFERENCE) =>
+                    if offset.checked_sub(wire.entity_ref_offset)
+                        == 33_u64.checked_sub(SHORT_PATH_ENTITY_REFERENCE) =>
                 {
                     DesignConstructionPathPlacement::Transform(value)
                 }
@@ -1398,13 +1420,26 @@ impl DesignConstructionTrackingPath {
                 "tracking selector must be a fragment ordinal from one through kind".into(),
             );
         }
+        let first_extra: u64 = if draft.first_related_identity.is_some() {
+            8
+        } else {
+            0
+        };
+        let second_extra: u64 = if draft.second_related_identity.is_some() {
+            8
+        } else {
+            0
+        };
+        let second_delta = 114_u64
+            .checked_add(first_extra)
+            .ok_or("related_identity_offset overflows")?;
+        let frame_len = second_delta
+            .checked_add(second_extra)
+            .ok_or("tracking frame length overflows")?;
         if draft.first_related_identity.is_some_and(|identity| {
             draft.wrapper_byte_offset.checked_add(110) != Some(identity.offset)
         }) || draft.second_related_identity.is_some_and(|identity| {
-            draft
-                .wrapper_byte_offset
-                .checked_add(114 + u64::from(draft.first_related_identity.is_some()) * 8)
-                != Some(identity.offset)
+            draft.wrapper_byte_offset.checked_add(second_delta) != Some(identity.offset)
         }) {
             return Err("related_identity_offset disagrees with tracking frame".into());
         }
@@ -1412,8 +1447,7 @@ impl DesignConstructionTrackingPath {
             draft.wrapper_record_index,
             draft.wrapper_byte_offset,
             2,
-            114 + u64::from(draft.first_related_identity.is_some()) * 8
-                + u64::from(draft.second_related_identity.is_some()) * 8,
+            frame_len,
         )?;
         let value = Self {
             frame,
@@ -1477,21 +1511,36 @@ impl DesignConstructionTrackingPath {
         })
     }
     pub fn second_related_identity(&self) -> Option<Located<u64>> {
+        let first_extra: u64 = if self.first_related_identity.is_some() {
+            8
+        } else {
+            0
+        };
+        let delta = 114_u64.checked_add(first_extra).unwrap_or(114);
         self.second_related_identity.map(|value| Located {
             value,
-            offset: self
-                .frame
-                .offset(114 + u64::from(self.first_related_identity.is_some()) * 8),
+            offset: self.frame.offset(delta),
         })
     }
     pub fn following_record_index(&self) -> u32 {
         self.frame.index(2)
     }
     pub fn following_byte_offset(&self) -> u64 {
-        self.frame.offset(
-            114 + u64::from(self.first_related_identity.is_some()) * 8
-                + u64::from(self.second_related_identity.is_some()) * 8,
-        )
+        let first_extra: u64 = if self.first_related_identity.is_some() {
+            8
+        } else {
+            0
+        };
+        let second_extra: u64 = if self.second_related_identity.is_some() {
+            8
+        } else {
+            0
+        };
+        let delta = 114_u64
+            .checked_add(first_extra)
+            .and_then(|value| value.checked_add(second_extra))
+            .unwrap_or(114);
+        self.frame.offset(delta)
     }
 }
 
@@ -1678,7 +1727,9 @@ impl DesignConstructionPersistentIdentity {
         self.local_id_offset
     }
     pub fn asset_id_offset(&self) -> u64 {
-        self.local_id_offset + 12
+        self.local_id_offset
+            .checked_add(12)
+            .unwrap_or(self.local_id_offset)
     }
     pub fn context_id_offset(&self) -> u64 {
         self.context_id_offset
@@ -1686,15 +1737,20 @@ impl DesignConstructionPersistentIdentity {
     pub fn tail_slot_offset(&self) -> u64 {
         match self.tail {
             PersistentIdentityTail::Fixed { tail_slot_offset } => tail_slot_offset,
-            PersistentIdentityTail::Extended => self.local_id_offset + 164,
+            PersistentIdentityTail::Extended => self
+                .local_id_offset
+                .checked_add(164)
+                .unwrap_or(self.local_id_offset),
         }
     }
     pub fn next_byte_offset(&self) -> u64 {
+        let delta: u64 = match self.tail {
+            PersistentIdentityTail::Fixed { .. } => 169,
+            PersistentIdentityTail::Extended => 179,
+        };
         self.local_id_offset
-            + match self.tail {
-                PersistentIdentityTail::Fixed { .. } => 169,
-                PersistentIdentityTail::Extended => 179,
-            }
+            .checked_add(delta)
+            .unwrap_or(self.local_id_offset)
     }
 }
 

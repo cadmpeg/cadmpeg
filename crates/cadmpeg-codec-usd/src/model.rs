@@ -10,6 +10,8 @@
 //! Lengths are scaled from scene units to millimetres (spec §10.1). The up
 //! axis is recorded and coordinates are not rotated.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
@@ -65,6 +67,8 @@ mod brep;
 mod design;
 mod physics;
 mod physx;
+
+use physics::chain::Chains;
 
 const MILLIMETRES_PER_METRE: f64 = 1000.0;
 /// `metersPerUnit` when a layer does not state it (spec §10.1).
@@ -233,7 +237,10 @@ impl Tallies {
     fn schemas(&mut self, prim: &Prim<'_>, reads: impl Fn(&str) -> bool) {
         for schema in crate::schema::physx::applied(prim) {
             if !reads(schema) {
-                *self.api_schemas.entry(schema.to_owned()).or_default() += 1;
+                let entry = self.api_schemas.entry(schema.to_owned()).or_default();
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
             }
         }
     }
@@ -255,6 +262,7 @@ const API_SCHEMAS_READ: &[&str] = &[
     "PhysicsMeshCollisionAPI",
     "PhysicsArticulationRootAPI",
     "PhysicsMaterialAPI",
+    crate::schema::physics::FILTERED_PAIRS_API,
     crate::design::MATERIAL_DATA_API,
     crate::brep::solid::VERTEX_POINT_API,
     crate::brep::solid::EDGE_CURVE_API,
@@ -286,6 +294,7 @@ struct Builder<'s, 'l, 'c, 'a> {
     ctx: &'c DecodeContext<'a>,
     layers: &'s crate::layers::Layers<'a>,
     stage: &'s Stage<'l>,
+    chains: Chains,
     scale: f64,
     kilograms_per_unit: f64,
     ir: &'s mut CadIr,
@@ -331,6 +340,7 @@ pub(crate) fn build<'a>(
         ctx,
         layers,
         stage: &stage,
+        chains: Chains::of(&stage, metrics.scale),
         scale: metrics.scale,
         kilograms_per_unit: metrics.kilograms_per_unit,
         ir,
@@ -371,16 +381,39 @@ pub(crate) fn build<'a>(
             if !name.starts_with("material:binding") {
                 continue;
             }
+            if matches!(name, "material:binding" | "material:binding:preview") {
+                if let Some(stated) = prim.relationship_metadata_text(name, "bindMaterialAs") {
+                    let mut unread = Vec::new();
+                    if crate::schema::choose(
+                        stated,
+                        "bindMaterialAs",
+                        crate::schema::shading::BIND_STRENGTH,
+                        &mut unread,
+                    )
+                    .is_none()
+                    {
+                        for note in unread {
+                            builder
+                                .tallies
+                                .binding_drops
+                                .insert(format!("{}: {name} {note}", prim.path));
+                        }
+                    }
+                }
+            }
             let dropped = if name == "material:binding:physics" {
                 !physics::reads_physics_binding(&stage, prim)
             } else {
                 name.starts_with("material:binding:") && name != "material:binding:preview"
             };
-            let mut targets = prim.relationship_targets(name);
-            let unmapped = targets.is_empty()
-                && matches!(name, "material:binding" | "material:binding:preview");
+            let (mut targets, has_unmapped) = prim.relationship_targets_checked(name);
+            let unmapped = (targets.is_empty() || has_unmapped)
+                && matches!(
+                    name,
+                    "material:binding" | "material:binding:preview" | "material:binding:physics"
+                );
             if dropped || (preview && name == "material:binding") || unmapped {
-                if targets.is_empty() {
+                if targets.is_empty() || has_unmapped {
                     targets = prim.authored_relationship_targets(name);
                 }
                 if !targets.is_empty() {
@@ -581,15 +614,22 @@ impl Builder<'_, '_, '_, '_> {
             let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
             self.pending_joints.push(physics::PendingJoint {
                 path: prim.path.clone(),
+                chained: false,
                 data,
             });
+            return Ok(false);
+        }
+        if self.chains.link(prim) {
             return Ok(false);
         }
         let role = role(prim.type_name());
         match role {
             Role::Skipped => {
                 let name = prim.type_name().unwrap_or("untyped").to_owned();
-                *self.tallies.skipped_types.entry(name).or_default() += 1;
+                let entry = self.tallies.skipped_types.entry(name).or_default();
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
                 return Ok(false);
             }
             Role::Consumed => return Ok(false),
@@ -604,7 +644,7 @@ impl Builder<'_, '_, '_, '_> {
             Role::Mesh | Role::NurbsPatch if self.is_fallback_brep(prim) => {
                 return Ok(false);
             }
-            Role::Group if holds_only_shading(stage, prim) => {
+            Role::Group if holds_only_shading(stage, prim, &self.chains) => {
                 for child in prim.children.clone() {
                     self.collect_unplaced(child)?;
                 }
@@ -668,7 +708,10 @@ impl Builder<'_, '_, '_, '_> {
         for site in &prim.sites {
             for item in site.metadata {
                 if !PRIM_KEYS_READ.contains(&item.key.as_str()) {
-                    *self.tallies.metadata.entry(item.key.clone()).or_default() += 1;
+                    let entry = self.tallies.metadata.entry(item.key.clone()).or_default();
+                    if let Some(next) = entry.checked_add(1) {
+                        *entry = next;
+                    }
                 }
             }
         }
@@ -701,7 +744,10 @@ impl Builder<'_, '_, '_, '_> {
         )
         .unwrap_or(true);
         for name in unread {
-            *self.tallies.unread_properties.entry(name).or_default() += 1;
+            let entry = self.tallies.unread_properties.entry(name).or_default();
+            if let Some(next) = entry.checked_add(1) {
+                *entry = next;
+            }
         }
         let visible = (!shown || !rendered).then_some(false);
         let first = self.definitions.insert(definition.clone());
@@ -763,7 +809,11 @@ impl Builder<'_, '_, '_, '_> {
                 .entry(Some(definition.clone()))
                 .or_default()
                 .push(id);
-            self.tallies.external += 1;
+            self.tallies.external = self
+                .tallies
+                .external
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("external reference count overflows"))?;
             self.admit("usd_occurrence")?;
         }
         for child in prim.children.clone() {
@@ -911,13 +961,19 @@ impl Builder<'_, '_, '_, '_> {
                     Ok(body) => Some(body),
                     Err(reason) => {
                         let name = format!("{}: {reason}", prim.path);
-                        *self.tallies.intrinsic.entry(name).or_default() += 1;
+                        let entry = self.tallies.intrinsic.entry(name).or_default();
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
                         None
                     }
                 },
                 Err(reason) => {
                     let name = format!("{}: {reason}", prim.path);
-                    *self.tallies.intrinsic.entry(name).or_default() += 1;
+                    let entry = self.tallies.intrinsic.entry(name).or_default();
+                    if let Some(next) = entry.checked_add(1) {
+                        *entry = next;
+                    }
                     None
                 }
             },
@@ -933,11 +989,14 @@ impl Builder<'_, '_, '_, '_> {
             if name.starts_with("primvars:") {
                 self.tallies.dropped_primvars.insert(name.to_owned());
             } else {
-                *self
+                let entry = self
                     .tallies
                     .unread_properties
                     .entry(name.to_owned())
-                    .or_default() += 1;
+                    .or_default();
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
             }
         }
     }
@@ -1036,11 +1095,14 @@ impl Builder<'_, '_, '_, '_> {
         mesh: &MeshData,
     ) -> Result<Option<(Tessellation, Option<Color>)>, CodecError> {
         for name in &mesh.unread_tokens {
-            *self
+            let entry = self
                 .tallies
                 .unread_properties
                 .entry(name.clone())
-                .or_default() += 1;
+                .or_default();
+            *entry = entry
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("unread property count overflows"))?;
         }
         let coordinate_values: usize = mesh
             .texture_coordinates
@@ -1051,31 +1113,63 @@ impl Builder<'_, '_, '_, '_> {
             crate::color::ColorSpace::Unsupported => None,
             space => Some(space),
         };
-        self.ctx.retain_bytes(
-            u64_from_index(
-                mesh.points.len() * MESH_VERTEX_BYTES
-                    + mesh.triangles.len() * MESH_TRIANGLE_BYTES
-                    + coordinate_values * MESH_COORDINATE_BYTES
-                    + mesh
-                        .colors
-                        .as_ref()
-                        .map_or(0, |(_, values)| values.len() * MESH_COLOR_BYTES),
-            ),
-            RETAIN_MESH,
-        )?;
+        let retain_bytes = u64_from_index(mesh.points.len())
+            .checked_mul(u64_from_index(MESH_VERTEX_BYTES))
+            .and_then(|total| {
+                total.checked_add(
+                    u64_from_index(mesh.triangles.len())
+                        .checked_mul(u64_from_index(MESH_TRIANGLE_BYTES))?,
+                )
+            })
+            .and_then(|total| {
+                total.checked_add(
+                    u64_from_index(coordinate_values)
+                        .checked_mul(u64_from_index(MESH_COORDINATE_BYTES))?,
+                )
+            })
+            .and_then(|total| {
+                let color_bytes = match mesh.colors.as_ref() {
+                    Some((_, values)) => u64_from_index(values.len())
+                        .checked_mul(u64_from_index(MESH_COLOR_BYTES))?,
+                    None => 0,
+                };
+                total.checked_add(color_bytes)
+            })
+            .ok_or_else(|| CodecError::malformed("retained mesh size overflows u64"))?;
+        self.ctx.retain_bytes(retain_bytes, RETAIN_MESH)?;
         for name in &mesh.dropped_texture_coordinates {
             self.tallies
                 .dropped_primvars
                 .insert(format!("primvars:{name}"));
         }
-        self.tallies.rejected_faces += mesh.rejected_faces;
-        self.tallies.approximated_faces += mesh.approximated_faces;
-        self.tallies.dropped_subsets += mesh.dropped_subsets.len();
+        self.tallies.rejected_faces = self
+            .tallies
+            .rejected_faces
+            .checked_add(mesh.rejected_faces)
+            .ok_or_else(|| CodecError::malformed("rejected face count overflows"))?;
+        self.tallies.approximated_faces = self
+            .tallies
+            .approximated_faces
+            .checked_add(mesh.approximated_faces)
+            .ok_or_else(|| CodecError::malformed("approximated face count overflows"))?;
+        self.tallies.dropped_subsets = self
+            .tallies
+            .dropped_subsets
+            .checked_add(mesh.dropped_subsets.len())
+            .ok_or_else(|| CodecError::malformed("dropped subset count overflows"))?;
         if mesh.dropped_normals {
-            self.tallies.dropped_normals += 1;
+            self.tallies.dropped_normals = self
+                .tallies
+                .dropped_normals
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("dropped normal count overflows"))?;
         }
         if mesh.subdivision.is_some() {
-            self.tallies.subdivision += 1;
+            self.tallies.subdivision = self
+                .tallies
+                .subdivision
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("subdivision count overflows"))?;
         }
         let tessellation = match self.tessellation(key, mesh, space) {
             Ok(tessellation) => tessellation,
@@ -1407,7 +1501,9 @@ impl Builder<'_, '_, '_, '_> {
                 };
                 let count = self.asset_names.entry(name.clone()).or_default();
                 let asset = crate::ids::asset(&name, *count);
-                *count += 1;
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
                 self.assets.insert(identity.clone(), asset.clone());
                 asset
             });
@@ -1515,9 +1611,11 @@ impl Builder<'_, '_, '_, '_> {
         for (ordinal, curve) in curves.curves.iter().enumerate() {
             let mut reject = || {
                 if curve.breaks_rules() {
-                    broken += 1;
-                } else {
-                    unread += 1;
+                    if let Some(next) = broken.checked_add(1) {
+                        broken = next;
+                    }
+                } else if let Some(next) = unread.checked_add(1) {
+                    unread = next;
                 }
             };
             let points: Option<Vec<Point3>> = curve
@@ -1603,7 +1701,7 @@ impl Builder<'_, '_, '_, '_> {
             self.admit("usd_curve")?;
         }
         if edges.is_empty() {
-            if broken + unread > 0 {
+            if broken > 0 || unread > 0 {
                 let cause = if broken > 0 {
                     Cause::Unreadable
                 } else {
@@ -1616,8 +1714,16 @@ impl Builder<'_, '_, '_, '_> {
             }
             return Ok(None);
         }
-        self.tallies.rejected_curves += broken;
-        self.tallies.unread_curves += unread;
+        self.tallies.rejected_curves = self
+            .tallies
+            .rejected_curves
+            .checked_add(broken)
+            .ok_or_else(|| CodecError::malformed("rejected curve count overflows"))?;
+        self.tallies.unread_curves = self
+            .tallies
+            .unread_curves
+            .checked_add(unread)
+            .ok_or_else(|| CodecError::malformed("unread curve count overflows"))?;
         let color = self.display_color(prim);
         let ids = WireBodyIds {
             body: crate::ids::body(key),
@@ -1653,11 +1759,14 @@ impl Builder<'_, '_, '_, '_> {
             }
         };
         for name in &patch.unread_tokens {
-            *self
+            let entry = self
                 .tallies
                 .unread_properties
                 .entry(name.clone())
-                .or_default() += 1;
+                .or_default();
+            *entry = entry
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("unread property count overflows"))?;
         }
         let Some(surface) = self.patch_surface(&patch) else {
             let decreasing = |knots: &[f64]| knots.windows(2).any(|pair| pair[1] < pair[0]);
@@ -1690,7 +1799,11 @@ impl Builder<'_, '_, '_, '_> {
                     }
                 }
                 if bounded.range_ignored {
-                    self.tallies.ranges += 1;
+                    self.tallies.ranges = self
+                        .tallies
+                        .ranges
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("range count overflows"))?;
                 }
                 match self.brep_body(prim, key, &bounded.brep)? {
                     Ok(body) => return Ok(Some(body)),
@@ -1779,7 +1892,7 @@ fn definition_name<'p>(prim: &'p Prim<'_>, key: &str) -> &'p str {
         .unwrap_or(&prim.name)
 }
 
-fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
+fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>, chains: &Chains) -> bool {
     !prim.children.is_empty()
         && prim.children.iter().all(|child| {
             stage.prims.get(*child).is_some_and(|child| {
@@ -1788,9 +1901,10 @@ fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
                     .and_then(crate::schema::physics::JointType::of)
                     .is_some()
                     || physx::is_scene_type(child.type_name())
+                    || chains.link(child)
                     || match role(child.type_name()) {
                         Role::Consumed => true,
-                        Role::Group => holds_only_shading(stage, child),
+                        Role::Group => holds_only_shading(stage, child, chains),
                         _ => false,
                     }
             })

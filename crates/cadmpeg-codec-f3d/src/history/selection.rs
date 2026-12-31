@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical feature selection and persistent identity resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
 use super::cache::SnapshotCache;
@@ -11,6 +13,7 @@ use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
     EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, MIRROR_PLANE_DISTANCE, MIRROR_PLANE_NORMAL_SINE,
 };
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
@@ -32,7 +35,7 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
 pub(super) fn boundary_edges_in_changes(boundary_edges: &[i64], changes: &[i64]) -> Vec<i64> {
@@ -157,8 +160,10 @@ pub(super) struct EdgeContextIndex<'a> {
 impl<'a> EdgeContextIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let count = topology.coedge_topology.len();
-        let mut incident_head =
-            FastMap::with_capacity_and_hasher(count / 2, std::hash::BuildHasherDefault::default());
+        let mut incident_head = FastMap::with_capacity_and_hasher(
+            count.div_ceil(2),
+            std::hash::BuildHasherDefault::default(),
+        );
         let mut incident_next = Vec::with_capacity(count);
         let mut incident_coedges = Vec::with_capacity(count);
         for coedge in &topology.coedge_topology {
@@ -217,11 +222,21 @@ impl<'a> EdgeContextIndex<'a> {
             let Ok(coedge_ordinal) = u32::try_from(ordinal) else {
                 continue;
             };
-            let Some(&previous_coedge) = members.get((ordinal + members.len() - 1) % members.len())
+            let Some(&previous_coedge) = ordinal
+                .checked_sub(1)
+                .or_else(|| members.len().checked_sub(1))
+                .and_then(|idx| members.get(idx))
             else {
                 continue;
             };
-            let Some(&next_coedge) = members.get((ordinal + 1) % members.len()) else {
+            let Some(next_index) =
+                ordinal
+                    .checked_add(1)
+                    .map(|next| if next < members.len() { next } else { 0 })
+            else {
+                continue;
+            };
+            let Some(&next_coedge) = members.get(next_index) else {
                 continue;
             };
             let Some(face_slot) = faces.get(&coedge.owner_loop).copied().flatten() else {
@@ -987,7 +1002,10 @@ pub(crate) fn bind_selection_history(
             |ordinal, _, index, identity| faces.face(ordinal, index, identity),
         )
     };
-    let chunk = (operands.len() / workers).clamp(4, 32);
+    let chunk = operands
+        .len()
+        .checked_div(workers)
+        .map_or(4, |size| size.clamp(4, 32));
     let face_results = Schedule::at_once(workers)
         .when(operands.len() >= 16)
         .map_chunks(&operand_targets, chunk, resolve_faces);
@@ -1082,15 +1100,15 @@ pub(crate) fn bind_selection_history(
 pub(crate) fn bind_circular_pattern_axes(
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) {
     use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis;
     for scope in scopes {
         let mut matching_histories = histories.iter().filter(|history| {
             scope_histories
-                .get(&scope.id)
+                .of(&scope.id)
                 .is_some_and(|id| history.id == *id)
-                || (scope_histories.get(&scope.id).is_none() && histories.len() == 1)
+                || (scope_histories.of(&scope.id).is_none() && histories.len() == 1)
         });
         let Some(history) = matching_histories.next() else {
             continue;
@@ -1363,7 +1381,7 @@ pub(crate) struct MirrorSelectionInputs<'a> {
     pub(crate) face_operands: &'a [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
     pub(crate) identities: &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) design_types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
 }
 
@@ -1393,7 +1411,7 @@ pub(super) fn prepare_mirror_selection_planes(
     for (scope_index, scope) in scopes.iter_mut().enumerate() {
         let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).map(str::to_owned);
         let record_index = scope.record_index;
-        let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let held_histories = histories_of_scope(scope_histories.of(&scope.id), histories);
         let history_context = scope
             .mirror_construction()
             .and_then(|_| scope_state_pair(scope, held_histories));
@@ -1606,7 +1624,7 @@ pub(super) fn finish_mirror_selection_planes(
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     operands: &[cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand],
     identities: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
-    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
+    (histories, scope_histories): (&[AsmHistory], &HistoryDraft),
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let mut losses = Vec::new();
     for (scope_index, plane) in plan.ready_planes {
@@ -1638,7 +1656,7 @@ pub(super) fn finish_mirror_selection_planes(
         let scope = &mut scopes[item.scope_index];
         let operand = &operands[item.operand_index];
         let identity = item.identity_index.map(|idx| &identities[idx]);
-        let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let held_histories = histories_of_scope(scope_histories.of(&scope.id), histories);
         let mut local_ids = vec![operand.primary_identity];
         local_ids.extend(
             identity
@@ -2467,7 +2485,7 @@ pub(super) fn prepare_edge_identity_history<'a>(
     operands: &'a mut [DesignEdgeIdentityOperand],
     scopes: &'a [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     lineage_scopes: &'a HashSet<String>,
 ) -> Option<PreparedEdgeIdentityHistory<'a>> {
     if projection_was_finalized(histories) || operands.is_empty() {
@@ -2508,8 +2526,8 @@ pub(super) fn prepare_edge_identity_history<'a>(
         };
         let current_state_id = scope.history_state_id();
         let bound_history = scope_histories
-            .get(&scope.id)
-            .and_then(|id| history_indices.get(id.as_str()))
+            .of(&scope.id)
+            .and_then(|id| history_indices.get(id))
             .copied()
             .flatten();
         if multi_history {
@@ -2610,7 +2628,13 @@ pub(super) fn prepare_edge_identity_history<'a>(
         compact_group_counts
             .entry(key)
             .and_modify(|count| {
-                *count = count.and_then(|count| operand.layout().is_compact().then_some(count + 1));
+                *count = count.and_then(|count| {
+                    if operand.layout().is_compact() {
+                        count.checked_add(1)
+                    } else {
+                        None
+                    }
+                });
             })
             .or_insert(operand.layout().is_compact().then_some(1));
     }
@@ -2813,7 +2837,7 @@ pub(crate) fn bind_edge_identity_history(
     _identities: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     lineage_scopes: &HashSet<String>,
 ) {
     let Some((plan, jobs)) =

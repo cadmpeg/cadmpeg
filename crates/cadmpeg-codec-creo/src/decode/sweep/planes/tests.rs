@@ -325,6 +325,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         variables: None,
         segments: Some(crate::test_support::segment_table(vec![
             crate::feature::definitions::FeatureSegment {
+                construction: false,
                 kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                 directions: [None; 3],
                 center_id: Some(3),
@@ -817,4 +818,36 @@ fn symmetric_cylinder_frame_gives_symmetric_extent_not_one_sided() {
         ))
     );
     assert!(crate::decode::sweep::extent::bounded_cylinder_span(frame, &[]).is_none());
+}
+
+#[test]
+fn feature_outline_plane_accepts_opposite_normal_and_in_plane_origin_shift() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces
+        .rows
+        .push(surface_row(10, crate::surface::SurfaceKind::Plane, 7, 0));
+    let neg_z = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).expect("normal");
+    let pos_z = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("normal");
+    let x_axis = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("u axis");
+    scan.planes.outlines.push(crate::surface::OutlinePlane {
+        surface_id: 10,
+        origin: [0.0, 0.0, 10.0],
+        normal: neg_z,
+        u_axis: x_axis,
+        offset: 0,
+    });
+    scan.planes
+        .positional_frames
+        .push(crate::surface::OutlinePlane {
+            surface_id: 10,
+            origin: [5.0, 0.0, 10.0],
+            normal: pos_z,
+            u_axis: x_axis,
+            offset: 16,
+        });
+    assert!(super::feature_outline_plane(&scan, 7, 10).is_some());
+
+    // A plane offset along its normal still disagrees.
+    scan.planes.positional_frames[0].origin = [0.0, 0.0, 11.0];
+    assert!(super::feature_outline_plane(&scan, 7, 10).is_none());
 }

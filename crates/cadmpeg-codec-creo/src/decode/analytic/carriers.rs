@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Placed carriers, topology-bound plane transfer, and face orientations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::container::SectionRole;
 use crate::feature::schema::SchemaClass;
 
@@ -40,7 +42,8 @@ use super::stored_samples::EPS_STORED_SAMPLE;
 use super::vertices::{solve_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
@@ -123,7 +126,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             visible_surfaces.entry(face_id).or_default().push(index);
         }
     }
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for row in unique_rows
         .into_iter()
         .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)
@@ -229,7 +232,9 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                 object: format_args!("VisibGeom:{}", row.id),
             },
         )?;
-        transferred += 1;
+        transferred = transferred.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo transferred surface count overflow")
+        })?;
     }
     Ok((transferred, (!changed).then_some(solved_vertices)))
 }
@@ -300,7 +305,8 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     let edge_vertices =
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
-    let mut transferred = 0;
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let mut transferred = 0_usize;
     for (face_id, loops) in face_loops {
         let existing_indices = existing_visible
             .get(&face_id)
@@ -360,11 +366,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             face_id,
         )?;
         let reversed = if replace_unknown {
-            let Some(row) =
-                crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
-                    .into_iter()
-                    .find(|row| row.id == face_id)
-            else {
+            let Some(row) = unique_rows.get(face_id) else {
                 continue;
             };
             source_carriers.replace_surface_geometry(
@@ -372,6 +374,14 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 &mut ir.geometry.surfaces[existing_indices[0]],
                 geometry,
                 "topology_bound_cylinder",
+            )?;
+            annotate(
+                annotations,
+                &id,
+                "VisibGeom",
+                0,
+                "cylinder_topology_boundary",
+                Exactness::Derived,
             )?;
             row.reversed
         } else {
@@ -386,28 +396,27 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             ) else {
                 continue;
             };
-            source_carriers.admit_surface(
+            if !source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    source_object: Some(crate::identity::source_object(format_args!(
-                        "VisibGeom:{face_id}"
-                    ))?),
-                    ..Surface::new(id.clone(), geometry)
+                annotations,
+                id.clone(),
+                geometry,
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: 0,
+                    tag: "cylinder_topology_boundary",
+                    object: format_args!("VisibGeom:{face_id}"),
                 },
-            )?;
+            )? {
+                continue;
+            }
             reversed
         };
-        source_carriers.mark_topology_bound_cylinder(id.clone(), reversed);
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            0,
-            "cylinder_topology_boundary",
-            Exactness::Derived,
-        )?;
-        transferred += 1;
+        source_carriers.mark_topology_bound_cylinder(id, reversed);
+        transferred = transferred.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo transferred surface count overflow")
+        })?;
     }
     Ok(transferred)
 }
@@ -654,9 +663,10 @@ fn topology_bound_cylinder_reversed(
             return None;
         }
         let mut twice_area: f64 = 0.0;
-        for index in 0..polygon.len() {
-            let [first_u, first_v] = polygon[index];
-            let [second_u, second_v] = polygon[(index + 1) % polygon.len()];
+        for (&[first_u, first_v], &[second_u, second_v]) in polygon
+            .iter()
+            .zip(polygon.iter().skip(1).chain(polygon.first()))
+        {
             twice_area += first_u * second_v - second_u * first_v;
         }
         for value in polygon.iter().flatten() {
@@ -1125,9 +1135,10 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
     let point = Point2::new(point[0], point[1]);
     let finite_point = FinitePoint2::new(point);
     let mut inside = false;
-    for index in 0..polygon.len() {
-        let first = polygon[index];
-        let second = polygon[(index + 1) % polygon.len()];
+    for (&first, &second) in polygon
+        .iter()
+        .zip(polygon.iter().skip(1).chain(polygon.first()))
+    {
         let first = Point2::new(first[0], first[1]);
         let second = Point2::new(second[0], second[1]);
         let length = (second.u - first.u).hypot(second.v - first.v);
@@ -1152,13 +1163,14 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
 fn segments_intersect(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> bool {
     use cadmpeg_ir::math::Point2;
     let points = [first[0], first[1], second[0], second[1]];
-    let scale = (0..points.len())
-        .flat_map(|first| {
-            (first + 1..points.len()).map(move |second| {
-                (points[first][0] - points[second][0]).hypot(points[first][1] - points[second][1])
-            })
-        })
-        .fold(0.0_f64, f64::max);
+    let mut scale = 0.0_f64;
+    let mut rest = points.as_slice();
+    while let Some((first, tail)) = rest.split_first() {
+        for second in tail {
+            scale = scale.max((first[0] - second[0]).hypot(first[1] - second[1]));
+        }
+        rest = tail;
+    }
     let [a, b, c, d] = points.map(|point| Point2::new(point[0], point[1]));
     cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
 }
@@ -1167,20 +1179,60 @@ pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
+    let near = outer_edges_near(outer, inner);
     inner
         .first()
         .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
         && inner
             .iter()
             .copied()
+            // No outer edge near the inner polygon leaves all its points on one side.
+            .take(if near.is_empty() { 1 } else { usize::MAX })
             .all(|point| polygon_strictly_contains(outer, point))
-        && (0..inner.len()).all(|index| {
-            let inner_edge = [inner[index], inner[(index + 1) % inner.len()]];
-            (0..outer.len()).all(|outer_index| {
-                let outer_edge = [outer[outer_index], outer[(outer_index + 1) % outer.len()]];
-                !segments_intersect(inner_edge, outer_edge)
+        && inner
+            .iter()
+            .copied()
+            .zip(inner.iter().copied().skip(1).chain(inner.first().copied()))
+            .all(|(inner_start, inner_end)| {
+                let inner_edge = [inner_start, inner_end];
+                near.iter()
+                    .all(|outer_edge| !segments_intersect(inner_edge, *outer_edge))
             })
+}
+
+/// The edges of `outer` whose box comes within the contact tolerances of the
+/// box of `inner`. Every edge is near when a coordinate is not finite.
+fn outer_edges_near(outer: &[[f64; 2]], inner: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
+    let span = |points: &[[f64; 2]], axis: usize| {
+        points.iter().map(|point| point[axis]).fold(
+            [f64::INFINITY, f64::NEG_INFINITY],
+            |[lower, upper], value| [lower.min(value), upper.max(value)],
+        )
+    };
+    let finite = outer
+        .iter()
+        .chain(inner)
+        .flatten()
+        .all(|value| value.is_finite());
+    let bounds = [span(inner, 0), span(inner, 1)];
+    let reach: f64 = (0..2)
+        .flat_map(|axis| [span(outer, axis), bounds[axis]])
+        .map(|[lower, upper]| upper - lower)
+        .sum();
+    let margin = 2.0 * EPS_AGREE * reach;
+    outer
+        .iter()
+        .copied()
+        .zip(outer.iter().copied().skip(1).chain(outer.first().copied()))
+        .map(|(start, end)| [start, end])
+        .filter(|edge| {
+            !finite
+                || (0..2).all(|axis| {
+                    let [lower, upper] = span(edge, axis);
+                    lower <= bounds[axis][1] + margin && upper >= bounds[axis][0] - margin
+                })
         })
+        .collect()
 }
 
 pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
@@ -1216,7 +1268,8 @@ pub(in crate::decode) fn enclosing_loop(
 ) -> Option<usize> {
     let nesting = cadmpeg_ir::design::regions::nesting::Nesting::new(count, contains);
     let outer = nesting.outermost()?;
-    (nesting.deepest() <= 1 && nesting.inside(outer).len() + 1 == count).then_some(outer)
+    (nesting.deepest() <= 1 && nesting.inside(outer).len().checked_add(1_usize) == Some(count))
+        .then_some(outer)
 }
 
 /// Moves each polygon by the whole periods that place it in another one, if it
@@ -1491,9 +1544,8 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
     candidates
         .into_iter()
         .filter_map(|(twin, partners)| {
-            let mut partners = partners.into_iter();
-            let partner = partners.next()?;
-            partners.next().is_none().then_some((twin, partner))
+            let partners = partners.into_iter();
+            cadmpeg_core::decode::exactly_one(partners).map(|partner| (twin, partner))
         })
         .collect()
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end JT 9 tri-strip shape-LOD mesh decoding on raw byte slices.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::{assemble_f32_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -50,6 +51,31 @@ pub struct DecodedJt9Mesh {
     pub vertex_flags: Option<Vec<u32>>,
 }
 
+fn take_vertex_array<T>(
+    arrays: &[u8],
+    cursor: &mut usize,
+    decode: impl FnOnce(&[u8]) -> Result<Option<(Vec<T>, usize)>, CodecError>,
+) -> Result<Option<Vec<T>>, CodecError> {
+    let Some((values, byte_len)) = decode(arrays.get(*cursor..).unwrap_or_default())? else {
+        return Ok(None);
+    };
+    let Some(next) = cursor.checked_add(byte_len) else {
+        return Ok(None);
+    };
+    *cursor = next;
+    Ok(Some(values))
+}
+
+fn take_decoded_vertex_array<T>(
+    arrays: &[u8],
+    cursor: &mut usize,
+    decode: impl FnOnce(&[u8]) -> Result<Option<DecodedVertexArray<T>>, CodecError>,
+) -> Result<Option<Vec<T>>, CodecError> {
+    take_vertex_array(arrays, cursor, |slice| {
+        Ok(decode(slice)?.map(|array| (array.values, array.byte_len)))
+    })
+}
+
 /// Decodes a complete JT 9 tri-strip shape-LOD element body into [`DecodedJt9Mesh`].
 ///
 /// Returns `Ok(None)` when the body fails structural or numeric validation
@@ -75,7 +101,13 @@ pub fn decode_jt9_tri_strip_mesh(
     else {
         return Ok(None);
     };
-    let high_degree_lane_count = frames.len() - PREFIX_PACKET_COUNT - SPLIT_PACKET_COUNT;
+    let Some(high_degree_lane_count) = frames
+        .len()
+        .checked_sub(PREFIX_PACKET_COUNT)
+        .and_then(|rest| rest.checked_sub(SPLIT_PACKET_COUNT))
+    else {
+        return Ok(None);
+    };
     let roles = TopologyContext::ALL
         .map(TopologyPacketRole::FaceDegrees)
         .into_iter()
@@ -268,98 +300,66 @@ pub fn decode_jt9_tri_strip_mesh(
     }
 
     let mut array_cursor = 32usize;
-    let Some(DecodedVertexArray {
-        values: points_m,
-        byte_len: coord_len,
-        ..
-    }) = decode_vertex_coordinates(
-        ctx,
-        work_bound,
-        arrays.get(array_cursor..).unwrap_or_default(),
-        cadmpeg_core::decode::index_from_u32(unique_vertex_count),
-        component_ranges,
-        component_bits,
-    )?
+    let Some(points_m) = take_decoded_vertex_array(arrays, &mut array_cursor, |slice| {
+        decode_vertex_coordinates(
+            ctx,
+            work_bound,
+            slice,
+            cadmpeg_core::decode::index_from_u32(unique_vertex_count),
+            component_ranges,
+            component_bits,
+        )
+    })?
     else {
         return Ok(None);
     };
-    let Some(next) = array_cursor.checked_add(coord_len) else {
-        return Ok(None);
-    };
-    array_cursor = next;
 
     let attr_count = cadmpeg_core::decode::index_from_u32(vertex_attribute_count);
 
     let normals = if vertex_attribute_count > 0 && vertex_bindings & 0x8 != 0 {
-        let Some(DecodedVertexArray {
-            values, byte_len, ..
-        }) = decode_vertex_normals(
-            ctx,
-            work_bound,
-            arrays.get(array_cursor..).unwrap_or_default(),
-            attr_count,
-            q1,
-        )?
+        let Some(values) = take_decoded_vertex_array(arrays, &mut array_cursor, |slice| {
+            decode_vertex_normals(ctx, work_bound, slice, attr_count, q1)
+        })?
         else {
             return Ok(None);
         };
-        let Some(next) = array_cursor.checked_add(byte_len) else {
-            return Ok(None);
-        };
-        array_cursor = next;
         Some(values)
     } else {
         None
     };
 
     let colors = if vertex_attribute_count > 0 && vertex_bindings & 0x30 != 0 {
-        let Some(DecodedVertexArray {
-            values, byte_len, ..
-        }) = decode_vertex_colors(
-            ctx,
-            work_bound,
-            arrays.get(array_cursor..).unwrap_or_default(),
-            attr_count,
-            q3,
-        )?
+        let Some(values) = take_decoded_vertex_array(arrays, &mut array_cursor, |slice| {
+            decode_vertex_colors(ctx, work_bound, slice, attr_count, q3)
+        })?
         else {
             return Ok(None);
         };
-        let Some(next) = array_cursor.checked_add(byte_len) else {
-            return Ok(None);
-        };
-        array_cursor = next;
         Some(values)
     } else {
         None
     };
 
     let mut texture_channels = Vec::new();
-    for channel in 0..8_u8 {
-        let nibble =
-            u8::try_from((vertex_bindings >> (8 + 4 * usize::from(channel))) & 0xf).unwrap_or(0);
+    for (channel, shift) in (0..8_u8).zip([8_u32, 12, 16, 20, 24, 28, 32, 36]) {
+        let Some(shifted) = vertex_bindings.checked_shr(shift) else {
+            return Ok(None);
+        };
+        let Ok(nibble) = u8::try_from(shifted & 0xf) else {
+            return Ok(None);
+        };
         if nibble == 0 {
             continue;
         }
         if vertex_attribute_count == 0 {
             return Ok(None);
         }
-        let Some(DecodedVertexArray {
-            values, byte_len, ..
-        }) = decode_vertex_texture_coordinates(
-            ctx,
-            work_bound,
-            arrays.get(array_cursor..).unwrap_or_default(),
-            attr_count,
-            q2,
-        )?
+        let Some(values) = take_decoded_vertex_array(arrays, &mut array_cursor, |slice| {
+            decode_vertex_texture_coordinates(ctx, work_bound, slice, attr_count, q2)
+        })?
         else {
             return Ok(None);
         };
-        let Some(next) = array_cursor.checked_add(byte_len) else {
-            return Ok(None);
-        };
-        array_cursor = next;
         texture_channels.push(DecodedTextureChannel {
             channel,
             binding_nibble: nibble,
@@ -368,16 +368,10 @@ pub fn decode_jt9_tri_strip_mesh(
     }
 
     let vertex_flags = if vertex_attribute_count > 0 && vertex_bindings & 0x40 != 0 {
-        let Some((values, byte_len)) = decode_vertex_flags(
-            ctx,
-            work_bound,
-            arrays.get(array_cursor..).unwrap_or_default(),
-            attr_count,
-        )?
+        let Some(values) = take_vertex_array(arrays, &mut array_cursor, |slice| {
+            decode_vertex_flags(ctx, work_bound, slice, attr_count)
+        })?
         else {
-            return Ok(None);
-        };
-        let Some(_next) = array_cursor.checked_add(byte_len) else {
             return Ok(None);
         };
         Some(values)

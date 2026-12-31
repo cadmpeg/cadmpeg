@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bodies that a `Combine`, Remove, `MeshTessellate`, `SurfaceStitch`,
 //! `Extrude`, solid primitive, Coil, or `Pipe` scope names as consumed.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_f3d_native::bytes::zeros_in;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -18,7 +19,6 @@ use crate::design::decode::scopes::base_feature::{
     BODY_TO_COMPONENT_TYPE_GUID, PASTE_BODIES_TYPE_GUID,
 };
 use crate::design::decode::text::fixed_guid_end;
-use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::loss::F3dLossCode;
@@ -643,7 +643,9 @@ fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
             let Some(count) = View::u32_le_at(record, count_at) else {
                 return false;
             };
-            let mut cursor = count_at + size_of::<u32>();
+            let Some(mut cursor) = count_at.checked_add(size_of::<u32>()) else {
+                return false;
+            };
             count != 0
                 && zeros_in(record, guid_end..count_at)
                 && (0..count).all(|_| {
@@ -698,20 +700,23 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
     let Some(record) = bytes.get(frame.start..frame.member_end) else {
         return false;
     };
-    let zeros = |at: usize, len: usize| zeros_in(record, at..at + len);
-    zeros(
-        boolean_frame::ZERO_RUN_9,
-        boolean_frame::FLAG - boolean_frame::ZERO_RUN_9,
-    ) && record.get(boolean_frame::FLAG) == Some(&boolean_frame::FLAG_VALUE)
-        && zeros(
-            boolean_frame::ZERO_RUN_6,
-            boolean_frame::PROLOGUE_BYTE - boolean_frame::ZERO_RUN_6,
-        )
+    let zeros = |at: usize, len: usize| {
+        at.checked_add(len)
+            .is_some_and(|end| zeros_in(record, at..end))
+    };
+    let (Some(flag_zeros), Some(prologue_zeros), Some(operation_at)) = (
+        boolean_frame::FLAG.checked_sub(boolean_frame::ZERO_RUN_9),
+        boolean_frame::PROLOGUE_BYTE.checked_sub(boolean_frame::ZERO_RUN_6),
+        boolean_frame::OPERATION_FIELDS.checked_add(operation_fields::OPERATION),
+    ) else {
+        return false;
+    };
+    zeros(boolean_frame::ZERO_RUN_9, flag_zeros)
+        && record.get(boolean_frame::FLAG) == Some(&boolean_frame::FLAG_VALUE)
+        && zeros(boolean_frame::ZERO_RUN_6, prologue_zeros)
         && matches!(record.get(boolean_frame::PROLOGUE_BYTE), Some(0 | 1))
-        && crate::design::decode::scopes::shared_frames::extrude_operation_at(
-            record,
-            boolean_frame::OPERATION_FIELDS + operation_fields::OPERATION,
-        ) == Some(cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Join)
+        && crate::design::decode::scopes::shared_frames::extrude_operation_at(record, operation_at)
+            == Some(cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Join)
 }
 
 pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u64> {
@@ -743,10 +748,7 @@ pub(super) struct NodeReferences {
 
 pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
     let record = bytes.get(frame.start..frame.member_end)?;
-    let payload = super::presentation::parse_browser_node_from_guid(
-        record,
-        node_prefix::GUID_CODE_UNIT_COUNT,
-    )?;
+    let payload = super::presentation::parse_browser_node_payload(record)?;
     Some(NodeReferences {
         hidden: payload.hidden,
         entity: payload.entity_suffix,

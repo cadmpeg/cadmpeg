@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `0x2a` `ruled_srf` decoding for `arc_z` and `line` rails.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
@@ -66,8 +68,7 @@ pub(super) fn decode_ruled_arc_z_body(
         }
     }
     let first_close = body.iter().position(|&b| b == psb::token::COMPOUND_CLOSE)?;
-    let prefix = body.get(..first_close)?;
-    if prefix.contains(&psb::token::NAMED_RECORD) {
+    if psb::next_named_record_header(body, 0, first_close).is_some() {
         return None;
     }
     let start = first_close.checked_add(1)?;
@@ -216,7 +217,11 @@ fn decode_line_rail(
     } else {
         (end2, end1)
     };
-    UnitVector3::normalized_with_length(Vector3::from(end) - Vector3::from(start))?;
+    UnitVector3::normalized_with_length(Vector3::new(
+        end[0] - start[0],
+        end[1] - start[1],
+        end[2] - start[2],
+    ))?;
     Some((
         PositionalRuledLineRail {
             start: FinitePoint3::new(transform_point(&local_sys, start))?,
@@ -360,8 +365,16 @@ fn decode_arc_z_rail(
     let (z_local, _) = UnitVector3::normalized_with_length(Vector3::from(z_local_raw))?;
     cursor = consume_optional_trailing_ref(body, cursor)?;
 
-    let d1 = Vector3::from(end1_local) - Vector3::from(center_local);
-    let d2 = Vector3::from(end2_local) - Vector3::from(center_local);
+    let d1 = Vector3::new(
+        end1_local[0] - center_local[0],
+        end1_local[1] - center_local[1],
+        end1_local[2] - center_local[2],
+    );
+    let d2 = Vector3::new(
+        end2_local[0] - center_local[0],
+        end2_local[1] - center_local[1],
+        end2_local[2] - center_local[2],
+    );
     let r = radius.get();
     let scale = r.max(1.0);
     let (u1, l1) = UnitVector3::normalized_with_length(d1)?;
@@ -378,7 +391,12 @@ fn decode_arc_z_rail(
         }
         let sweep = t1_val - t0;
         let expected = Turn::new(z_local, sweep).vector(*u1.as_raw());
-        let diff = expected - *u2.as_raw();
+        let target = *u2.as_raw();
+        let diff = Vector3::new(
+            expected.x - target.x,
+            expected.y - target.y,
+            expected.z - target.z,
+        );
         diff.dot(diff).sqrt() <= EPS_SWEEP_AGREEMENT
     };
     let (t1, end_bound_assumed) = if matches_sweep(t1_candidate) {
@@ -509,17 +527,17 @@ fn decode_compact_vec3(body: &[u8], start: usize) -> Option<([f64; 3], usize)> {
         match token {
             0x0f => {
                 values[slot] = 1.0;
-                slot += 1;
+                slot = slot.checked_add(1_usize)?;
                 cursor = cursor.checked_add(1)?;
             }
             0x10 => {
                 values[slot] = -1.0;
-                slot += 1;
+                slot = slot.checked_add(1_usize)?;
                 cursor = cursor.checked_add(1)?;
             }
             0x18 => {
                 values[slot] = 0.0;
-                slot += 1;
+                slot = slot.checked_add(1_usize)?;
                 cursor = cursor.checked_add(1)?;
             }
             0xe4 | 0xe5 => {

@@ -2,6 +2,8 @@
 //! The product structure of a `7C08` object graph (`docs/formats/catia.md`
 //! §3.7).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -69,7 +71,12 @@ pub(super) fn read(
             Way::From(_, path) => path,
             Way::Unread => {
                 let lost = state.overrides() || state.leaves_bill_of_materials();
-                structure.unread_contextual += usize::from(lost);
+                structure.unread_contextual = structure
+                    .unread_contextual
+                    .checked_add(usize::from(lost))
+                    .ok_or_else(|| {
+                        CodecError::malformed("CATIA unread contextual instance count overflow")
+                    })?;
                 continue;
             }
             Way::Outside => continue,
@@ -87,7 +94,12 @@ pub(super) fn read(
                 state.leaves_bill_of_materials()
             }
         };
-        structure.unread_contextual += usize::from(lost);
+        structure.unread_contextual = structure
+            .unread_contextual
+            .checked_add(usize::from(lost))
+            .ok_or_else(|| {
+                CodecError::malformed("CATIA unread contextual instance count overflow")
+            })?;
     }
     structure
         .contextual
@@ -260,10 +272,11 @@ impl<'r, 'a> GraphStore<'_, 'r, 'a> {
                     StoredValue::Text(text) => text.len(),
                     _ => 0,
                 };
-                self.ctx.retain_bytes(
-                    u64_from_index(name.len() + text),
-                    "retain CATIA product user value",
-                )?;
+                let text_len = name.len().checked_add(text).ok_or_else(|| {
+                    CodecError::malformed("CATIA product user value text length overflow")
+                })?;
+                self.ctx
+                    .retain_bytes(u64_from_index(text_len), "retain CATIA product user value")?;
                 values.push(ListedValue {
                     record,
                     name,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch text, points, curves, surfaces and NURBS poles.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -1975,14 +1976,16 @@ impl SketchCurveGeometry {
         .ok_or("line endpoint displacement overflows")?;
         let displacement_raw = displacement.get();
         let source_displacement = FiniteVector3::new(Vector3::new(
-            displacement_raw.x / 10.0,
-            displacement_raw.y / 10.0,
-            displacement_raw.z / 10.0,
+            displacement_raw.x / crate::records::DESIGN_LENGTH_TO_MILLIMETRE,
+            displacement_raw.y / crate::records::DESIGN_LENGTH_TO_MILLIMETRE,
+            displacement_raw.z / crate::records::DESIGN_LENGTH_TO_MILLIMETRE,
         ))
         .ok_or("line source-unit displacement overflows")?;
         let canonical = UnitVector3::normalized(source_displacement.get())
             .ok_or("line endpoint displacement is zero in source units")?;
-        let difference = *direction.as_raw() - *canonical.as_raw();
+        let dir = *direction.as_raw();
+        let can = *canonical.as_raw();
+        let difference = Vector3::new(dir.x - can.x, dir.y - can.y, dir.z - can.z);
         if difference.norm() > EPS_SKETCH_LINE_FRAME {
             return Err("line direction disagrees with endpoints".into());
         }

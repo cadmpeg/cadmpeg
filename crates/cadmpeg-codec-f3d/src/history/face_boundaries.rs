@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face and edge changes, face boundary contexts, and edge recipe reference contexts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::topology_cache::TopologyQueryCache;
 use super::topology_rows::surface_of_face;
@@ -326,7 +328,14 @@ pub(super) fn historical_loop_boundary(
     };
     let mut vertices = Vec::new();
     for (ordinal, coedge) in coedges.iter().enumerate() {
-        let previous = coedges[(ordinal + coedges.len() - 1) % coedges.len()].edge_slot;
+        let Some(previous) = ordinal
+            .checked_sub(1)
+            .and_then(|idx| coedges.get(idx))
+            .or_else(|| coedges.last())
+        else {
+            return DesignHistoricalLoopBoundary::Coedges(coedges);
+        };
+        let previous = previous.edge_slot;
 
         let endpoints = |slot| edge_endpoints.get(&slot).copied().flatten();
         let (Some(previous), Some(current)) = (endpoints(previous), endpoints(coedge.edge_slot))

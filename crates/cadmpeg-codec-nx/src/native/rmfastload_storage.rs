@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete physical `RMFastLoad` allocations, without entity or token semantics.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::om::ClassDefinition;
 use crate::container::Container;
 use crate::layout::{rmfastload_header, rmfastload_prefix};
@@ -81,9 +83,9 @@ impl StorageWire {
         else {
             return false;
         };
-        let Some(first_header_byte) = self
-            .source_offset
-            .checked_add(u64_from_index(rmfastload_prefix::PLATFORM_LENGTH + 8))
+        let Some(first_header_byte) = rmfastload_prefix::PLATFORM_LENGTH
+            .checked_add(8_usize)
+            .and_then(|offset| self.source_offset.checked_add(u64_from_index(offset)))
         else {
             return false;
         };
@@ -102,9 +104,11 @@ impl StorageWire {
             return false;
         }
         for (span, pair) in self.physical_spans.iter().zip(self.boundaries.windows(2)) {
-            if pair[1] < pair[0]
-                || self.source_offset.checked_add(u64::from(pair[0])) != Some(span.source_offset)
-                || span.byte_len != u64::from(pair[1] - pair[0])
+            let Some(len) = pair[1].checked_sub(pair[0]) else {
+                return false;
+            };
+            if self.source_offset.checked_add(u64::from(pair[0])) != Some(span.source_offset)
+                || span.byte_len != u64::from(len)
             {
                 return false;
             }
@@ -121,7 +125,10 @@ impl StorageWire {
                 .iter()
                 .map(|t| u64_from_index(t.bytes().len()))
                 .sum::<u64>();
-            let Some(next) = cursor.checked_add(3 + width) else {
+            let Some(next) = cursor
+                .checked_add(3_u64)
+                .and_then(|cursor| cursor.checked_add(width))
+            else {
                 return false;
             };
             cursor = next;
@@ -137,11 +144,11 @@ pub(super) struct RmFastLoadStorage(StorageWire);
 
 impl<'de> Deserialize<'de> for RmFastLoadStorage {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = StorageWire::deserialize(deserializer)?;
-        if !wire.is_complete() {
-            return Err(serde::de::Error::custom("RMFastLoad storage must have complete consistent physical arrays and terminal rows"));
-        }
-        Ok(Self(wire))
+        cadmpeg_core::absent_key::deserialize_validated::<_, StorageWire, _>(
+            deserializer,
+            |wire| wire.is_complete().then_some(Self(wire)),
+            "RMFastLoad storage must have complete consistent physical arrays and terminal rows",
+        )
     }
 }
 
@@ -189,10 +196,16 @@ pub(super) fn collect(
         for pair in boundaries.windows(2) {
             let start = index_from_u32(pair[0]);
             let end = index_from_u32(pair[1]);
+            let span_len = end
+                .checked_sub(start)
+                .ok_or_else(|| CodecError::malformed("NX RMFastLoad physical span inverted"))?;
+            let span_bytes = bytes.get(start..end).ok_or_else(|| {
+                CodecError::malformed("NX RMFastLoad physical span out of bounds")
+            })?;
             physical_spans.push(PhysicalSpan {
                 source_offset: absolute(source_offset, start)?,
-                byte_len: u64_from_index(end - start),
-                sha256: Sha256Digest::digest(&bytes[start..end]),
+                byte_len: u64_from_index(span_len),
+                sha256: Sha256Digest::digest(span_bytes),
             });
         }
         let mut terminal_rows = Vec::new();
@@ -210,8 +223,10 @@ pub(super) fn collect(
                 "NX RMFastLoad storage identity"
             ))
         })?;
-        let preamble = bytes
-            .get(storage.terminal_offset..storage.terminal_offset + 12)
+        let preamble = storage
+            .terminal_offset
+            .checked_add(12_usize)
+            .and_then(|terminal_end| bytes.get(storage.terminal_offset..terminal_end))
             .and_then(|b| NativeBytes::try_from(b).ok())
             .ok_or_else(|| {
                 CodecError::malformed(format_args!(

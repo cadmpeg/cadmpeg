@@ -10,6 +10,7 @@
 //! meaning, so neither they nor the nodes under them are members; the origin
 //! is a datum feature (§6.2). A feature node under such a node is listed, so
 //! that a loss names it.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -202,7 +203,9 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         }
                         continue;
                     }
-                    let last = timeline.features.len() - 1;
+                    let Some(last) = timeline.features.len().checked_sub(1_usize) else {
+                        continue;
+                    };
                     let index = |at: usize| {
                         u32::try_from(at).map_err(|_| {
                             CodecError::malformed("SLDPRT timeline member index exceeds u32")

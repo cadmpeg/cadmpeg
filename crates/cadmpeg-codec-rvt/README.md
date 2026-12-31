@@ -4,7 +4,7 @@ Read-only decoder for Autodesk Revit project (`.rvt`) and family (`.rfa`) compou
 
 <!-- generated: capability rvt -->
 
-Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autodesk-revit-rvt-and-rfa)).
+Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autodesk-revit-rvt-and-rfa)).
 
 <!-- /generated: capability rvt -->
 

@@ -5,6 +5,7 @@
 //! The component tree states the visibility that a component has in its own
 //! assembly document. The configuration manager states the choice that the
 //! decoded assembly makes for a component further down.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -98,13 +99,14 @@ fn declaration(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
     }
     let length = usize::from(word(bytes, at.checked_add(4)?)?);
     let start = at.checked_add(6)?;
-    let name = bytes.get(start..start.checked_add(length)?)?;
+    let end = start.checked_add(length)?;
+    let name = bytes.get(start..end)?;
     let valid = CLASS_NAME.contains(&length)
         && !name.first()?.is_ascii_digit()
         && name
             .iter()
             .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-    valid.then_some((name, start + length))
+    valid.then_some((name, end))
 }
 
 /// The framed string at `at` and the offset after it, or `None` where there is
@@ -147,22 +149,31 @@ impl<'a> Archive<'a> {
                 }
             }
             let found = if let Some((class, body)) = declaration(bytes, at) {
-                last += 1;
+                last = last.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("SolidWorks configuration manager class count overflows")
+                })?;
                 classes.insert(last, class);
                 Some((class, body))
             } else {
+                let body = at.checked_add(2);
                 word(bytes, at)
                     .filter(|tag| tag & CLASS_REFERENCE_BIT != 0)
                     .and_then(|tag| classes.get(&u32::from(tag & !CLASS_REFERENCE_BIT)))
-                    .filter(|class| opens(bytes, at + 2, class, &classes))
-                    .map(|class| (*class, at + 2))
+                    .zip(body)
+                    .filter(|(class, body)| opens(bytes, *body, class, &classes))
+                    .map(|(class, body)| (*class, body))
             };
             let Some((class, body)) = found else {
-                at += 1;
+                let Some(next) = at.checked_add(1) else {
+                    break;
+                };
+                at = next;
                 continue;
             };
             ctx.charge_entities(1, "find SolidWorks configuration manager object")?;
-            last += 1;
+            last = last.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("SolidWorks configuration manager object count overflows")
+            })?;
             archive.objects.insert(last, Object { body, class });
             archive.starts.insert(at, last);
             at = body;
@@ -190,7 +201,9 @@ impl<'a> Archive<'a> {
             return Some((*object, None));
         }
         let object = self.objects.get(&u32::from(word(self.bytes, at)?))?;
-        (object.class == class).then_some((*object, Some(at + 2)))
+        (object.class == class)
+            .then(|| at.checked_add(2).map(|next| (*object, Some(next))))
+            .flatten()
     }
 
     /// The name that `at` states, and the offset after it.
@@ -223,35 +236,50 @@ impl<'a> Archive<'a> {
             return Ok(None);
         };
         // The number of strings here grows with the version of the format.
-        let mut at = at + FEATURE_STAMP;
-        let mut strings = 0;
+        let Some(mut at) = at.checked_add(FEATURE_STAMP) else {
+            return Ok(None);
+        };
+        let mut strings = 0_usize;
         while let Some((_, end)) = text(ctx, self.bytes, at)? {
-            strings += 1;
+            let Some(next_strings) = strings.checked_add(1) else {
+                return Ok(None);
+            };
+            strings = next_strings;
             at = end;
         }
         if self.bytes.get(at) == Some(&0) {
-            if let Some((_, end)) = text(ctx, self.bytes, at + 1)? {
-                at = end;
+            if let Some(next_at) = at.checked_add(1) {
+                if let Some((_, end)) = text(ctx, self.bytes, next_at)? {
+                    at = end;
+                }
             }
         }
         if strings == 0 || !starts_with(self.bytes, at, &FOUR_SET) {
             return Ok(None);
         }
         // A zero byte and the u32 number of the component.
-        let Some((name, at)) = self.name(ctx, at + 9)? else {
+        let Some(name_at) = at.checked_add(9) else {
+            return Ok(None);
+        };
+        let Some((name, at)) = self.name(ctx, name_at)? else {
             return Ok(None);
         };
         let mut end = None;
         for gap in [10, 12] {
-            if let Some((_, after)) = text(ctx, self.bytes, at + gap)? {
-                end = Some(after);
-                break;
+            if let Some(gap_at) = at.checked_add(gap) {
+                if let Some((_, after)) = text(ctx, self.bytes, gap_at)? {
+                    end = Some(after);
+                    break;
+                }
             }
         }
         let Some(end) = end.filter(|end| starts_with(self.bytes, *end, &FOUR_SET)) else {
             return Ok(None);
         };
-        Ok(Some(([path, title], name, after.unwrap_or(end + 8))))
+        let Some(fallback_after) = end.checked_add(8_usize) else {
+            return Ok(None);
+        };
+        Ok(Some(([path, title], name, after.unwrap_or(fallback_after))))
     }
 }
 
@@ -313,8 +341,16 @@ impl NestedVisibility {
                     .filter(|choice| choice.path.len() > 1 && choice.visible == visible)
                     .count()
             };
-            unread.0 = unread.0.max(section.unread.0 + nested(false));
-            unread.1 = unread.1.max(section.unread.1 + nested(true));
+            unread.0 = unread
+                .0
+                .max(section.unread.0.checked_add(nested(false)).ok_or_else(|| {
+                    CodecError::malformed("SolidWorks unread nested visibility count overflows")
+                })?);
+            unread.1 = unread
+                .1
+                .max(section.unread.1.checked_add(nested(true)).ok_or_else(|| {
+                    CodecError::malformed("SolidWorks unread nested visibility count overflows")
+                })?);
         }
         Ok(Self {
             choices: Vec::new(),
@@ -335,7 +371,7 @@ impl NestedVisibility {
             .filter(|object| object.class == CONFIGURATION)
             .count();
         let mut whole = configurations == 1 && archive.is_short();
-        let mut nested = (0, 0);
+        let mut nested = (0_usize, 0_usize);
         let mut choices = Vec::new();
         let mut before = Before::Other;
         for object in archive.objects.values() {
@@ -360,10 +396,15 @@ impl NestedVisibility {
                 } else {
                     &mut nested.0
                 };
-                *side += 1;
+                *side = side.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("SolidWorks nested visibility list count overflows")
+                })?;
             }
             whole &= matches!(from, Before::State(1 | 2));
-            let mut at = object.body + 4;
+            let Some(mut at) = object.body.checked_add(4) else {
+                whole = false;
+                continue;
+            };
             let mut path = Vec::new();
             let mut documents = None;
             for _ in 0..count.min(MAX_PATH) {
@@ -407,7 +448,9 @@ impl NestedVisibility {
                 .iter()
                 .any(|occurrence| occurrence.visible == Some(false))
         {
-            hidden += self.unread.1;
+            if let Some(next) = hidden.checked_add(self.unread.1) {
+                hidden = next;
+            }
         }
         // A component's own document can also have records here. Their paths
         // start in that document and not in the root.
@@ -417,7 +460,7 @@ impl NestedVisibility {
         }
         let instances = Instances::of(projection);
         let mut stated = Vec::new();
-        let mut roots = 0;
+        let mut roots = 0_usize;
         for group in groups.into_values() {
             let nested = group.iter().filter(|choice| choice.path.len() > 1).count();
             if nested == 0 {
@@ -430,17 +473,25 @@ impl NestedVisibility {
             if placed.iter().all(|(_, steps)| steps.is_none()) {
                 continue;
             }
-            roots += 1;
+            if let Some(next) = roots.checked_add(1) {
+                roots = next;
+            }
             for (choice, steps) in placed {
                 match steps {
                     Some(steps) if steps.len() > 1 => stated.push((steps, choice.visible)),
-                    None if choice.path.len() > 1 => hidden += 1,
+                    None if choice.path.len() > 1 => {
+                        if let Some(next) = hidden.checked_add(1) {
+                            hidden = next;
+                        }
+                    }
                     _ => {}
                 }
             }
         }
         if roots > 1 {
-            hidden += stated.len();
+            if let Some(next) = hidden.checked_add(stated.len()) {
+                hidden = next;
+            }
             stated.clear();
         }
         let mut seen = BTreeMap::<Vec<usize>, BTreeSet<bool>>::new();
@@ -449,7 +500,9 @@ impl NestedVisibility {
         }
         for (steps, visible) in seen {
             let (Some(visible), [first, _, ..]) = (sole(&visible), steps.as_slice()) else {
-                hidden += 1;
+                if let Some(next) = hidden.checked_add(1) {
+                    hidden = next;
+                }
                 continue;
             };
             let Some(own) = steps

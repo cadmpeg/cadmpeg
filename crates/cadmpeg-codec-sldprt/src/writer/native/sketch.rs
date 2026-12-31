@@ -10,6 +10,8 @@
 //! about the origin also holds the origin point's projection, as native ones
 //! do. Byte runs `sldprt.md` gives as lengths only are zero.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::archive::Archive;
 use super::block::{block, named, Schema, Tail, TAIL};
 use super::tree::{unit_component, Plane, ORIGIN_PLANE_REFERENCE};
@@ -238,10 +240,12 @@ pub(super) fn profile_feature(
     archive.zeros(10);
     archive.object("sgSketch");
     let about_origin = one_circle_about_origin(sketch);
-    let points = archive.count(
-        sketch.points.len() + usize::from(about_origin),
-        "sketch point count",
-    );
+    let points = if let Some(total) = sketch.points.len().checked_add(usize::from(about_origin)) {
+        archive.count(total, "sketch point count")
+    } else {
+        archive.record_overflow("sketch point count");
+        0
+    };
     archive.u32(points);
     archive.u16(0);
     archive.u16(0);
@@ -337,17 +341,22 @@ fn point_record(archive: &mut Archive, sketch: &Sketch, index: usize, point: &Po
     }
     archive.u32(0xffff_fffe);
     archive.zeros(36);
-    let last = index + 1 == sketch.points.len();
+    let last = index.checked_add(1) == Some(sketch.points.len());
     let lines = lines(sketch);
     let next_array = archive.count(if last { lines } else { 0 }, "line count");
     archive.u32(next_array);
     archive.u16(0);
     let id = match (last, lines) {
-        (false, _) => index + 2,
-        (true, 0) => 0,
+        (false, _) => index.checked_add(2),
+        (true, 0) => Some(0),
         (true, _) => chain_identifier(0),
     };
-    let id = archive.count(id, "point identifier");
+    let id = if let Some(id) = id {
+        archive.count(id, "point identifier")
+    } else {
+        archive.record_overflow("point identifier");
+        0
+    };
     archive.u32(id);
 }
 
@@ -483,8 +492,8 @@ fn origin_projection(archive: &mut Archive, reference: u32) {
     archive.cstring(ORIGIN_POINT_NAME);
 }
 
-const fn chain_identifier(position: usize) -> usize {
-    position + 1
+fn chain_identifier(position: usize) -> Option<usize> {
+    position.checked_add(1)
 }
 
 /// An operand handle: its position among the records of its kind, i32 `-1`
@@ -519,10 +528,16 @@ fn dimension_groups(archive: &mut Archive, sketch: &Sketch, next_id: &mut u32) {
         archive.zeros(16);
         archive.u32(dimension.code);
         let placeholder = dimension.operands.len() == 1;
-        let operands = archive.count(
-            dimension.operands.len() + usize::from(placeholder),
-            "dimension operand count",
-        );
+        let operands = if let Some(total) = dimension
+            .operands
+            .len()
+            .checked_add(usize::from(placeholder))
+        {
+            archive.count(total, "dimension operand count")
+        } else {
+            archive.record_overflow("dimension operand count");
+            0
+        };
         archive.u16(operands);
         archive.u32(1);
         archive.u16(0);
@@ -587,7 +602,7 @@ fn relation_groups(archive: &mut Archive, sketch: &Sketch, about_origin: bool) {
             }
         }
     }
-    archive.zeros(2 * (RELATION_GROUPS - RELATION_GROUPS_WRITTEN + 1));
+    archive.zeros(RELATION_TRAILER_ZEROS);
 }
 
 /// A relation up to its operand handles.
@@ -608,6 +623,8 @@ const RELATION_GROUPS: usize = 8;
 
 const RELATION_GROUPS_WRITTEN: usize = 3;
 
+const RELATION_TRAILER_ZEROS: usize = 2 * (RELATION_GROUPS - RELATION_GROUPS_WRITTEN + 1);
+
 /// The curve lists: the lead word and the lines, then, when arcs follow, the
 /// 12-byte list header and the arcs and circles. The ten bytes before each
 /// curve record end with its chain identifier and its record identifier, and
@@ -620,7 +637,10 @@ const RELATION_GROUPS_WRITTEN: usize = 3;
 /// bytes after a line and 22 after an arc.
 fn curve_lists(archive: &mut Archive, sketch: &Sketch, head: (u32, [u16; 2])) {
     let lines = lines(sketch);
-    let arcs = sketch.curves.len() - lines;
+    let Some(arcs) = sketch.curves.len().checked_sub(lines) else {
+        archive.record_overflow("arc count");
+        return;
+    };
     let arc_count: u16 = archive.count(arcs, "arc count");
     let arc_count_high = u32::from(arc_count) << 16;
     archive.u32(match (lines, arcs) {
@@ -631,18 +651,40 @@ fn curve_lists(archive: &mut Archive, sketch: &Sketch, head: (u32, [u16; 2])) {
     for (index, curve) in sketch.curves.iter().enumerate() {
         if index == lines {
             archive.u32(0);
-            let chain = archive.count(chain_identifier(index), "chain identifier");
+            let chain = if let Some(chain) = chain_identifier(index) {
+                archive.count(chain, "chain identifier")
+            } else {
+                archive.record_overflow("chain identifier");
+                0
+            };
             archive.u32(chain);
             archive.u32(1);
         }
         let (kind_index, kind_count) = if index < lines {
             (index, lines)
         } else {
-            (index - lines, arcs)
+            let Some(arc_index) = index.checked_sub(lines) else {
+                archive.record_overflow("curve index");
+                return;
+            };
+            (arc_index, arcs)
         };
-        let next = if kind_index + 1 < kind_count {
-            let chain = archive.count(chain_identifier(index + 1), "chain identifier");
-            let record = archive.count(kind_index + 2, "curve identifier");
+        let next = if kind_index
+            .checked_add(1)
+            .is_some_and(|next| next < kind_count)
+        {
+            let chain = if let Some(chain) = index.checked_add(1).and_then(chain_identifier) {
+                archive.count(chain, "chain identifier")
+            } else {
+                archive.record_overflow("chain identifier");
+                0
+            };
+            let record = if let Some(record) = kind_index.checked_add(2) {
+                archive.count(record, "curve identifier")
+            } else {
+                archive.record_overflow("curve identifier");
+                0
+            };
             (chain, record)
         } else if index < lines {
             (0, arc_count_high)
@@ -705,7 +747,12 @@ fn chain_list(archive: &mut Archive, chains: &[Vec<usize>]) {
         let curves = archive.count(chain.len(), "chain curve count");
         archive.u16(curves);
         for &curve in chain {
-            let id = archive.count(chain_identifier(curve), "chain identifier");
+            let id = if let Some(id) = chain_identifier(curve) {
+                archive.count(id, "chain identifier")
+            } else {
+                archive.record_overflow("chain identifier");
+                0
+            };
             archive.u32(id);
         }
         archive.u16(1);

@@ -3,6 +3,8 @@
 //! record-framing parser for PTC Creo Elements/Direct (`CoCreate` /
 //! `OneSpace Designer` / `SolidDesigner`) package, bundle, and content streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
@@ -355,10 +357,10 @@ pub(crate) fn is_foreign_stream(bytes: &[u8]) -> bool {
     {
         return true;
     }
-    if bytes.len() >= TAR_USTAR_OFFSET + TAR_USTAR_MAGIC.len()
-        && &bytes[TAR_USTAR_OFFSET..TAR_USTAR_OFFSET + TAR_USTAR_MAGIC.len()] == TAR_USTAR_MAGIC
-    {
-        return true;
+    if let Some(end) = TAR_USTAR_OFFSET.checked_add(TAR_USTAR_MAGIC.len()) {
+        if bytes.get(TAR_USTAR_OFFSET..end) == Some(TAR_USTAR_MAGIC.as_slice()) {
+            return true;
+        }
     }
     let trimmed = strip_utf8_bom(bytes);
     let trimmed = skip_leading_ascii_ws(trimmed);
@@ -1660,7 +1662,10 @@ fn truncate_field(raw: &str) -> String {
     }
     let mut end = MAX_FIELD_LEN;
     while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
+        let Some(next) = end.checked_sub(1) else {
+            break;
+        };
+        end = next;
     }
-    trimmed[..end].to_owned()
+    trimmed.get(..end).unwrap_or_default().to_owned()
 }

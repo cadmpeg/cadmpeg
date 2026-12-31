@@ -2,6 +2,8 @@
 //! B-rep records: the carriers and topology of one body, converted from and
 //! to the IR, and encoded as a B-rep prim (spec §17).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod convert;
 pub(crate) mod lift;
 pub(crate) mod nurbs;
@@ -199,17 +201,28 @@ impl NurbsSurfaceRecord {
             let degree = order.checked_sub(1).and_then(|at| u32::try_from(at).ok());
             degree.ok_or("an order has no degree")
         };
-        let row = |u: usize| u * self.v_count..(u + 1) * self.v_count;
+        let row = |u: usize| {
+            let start = u.checked_mul(self.v_count)?;
+            let end = start.checked_add(self.v_count)?;
+            Some(start..end)
+        };
         let rows = (0..self.u_count).map(|u| {
-            let points = self.points.get(row(u)).ok_or("a pole is missing")?;
+            let range = row(u).ok_or("a pole index overflows")?;
+            let points = self.points.get(range).ok_or("a pole is missing")?;
             let points = points.iter().map(|point| finite_point(*point, scale));
             points.map(|point| point.map(FinitePoint3::get)).collect()
         });
         let rows = rows.collect::<Result<Vec<Vec<Point3>>, String>>()?;
-        let weights = rational(&self.weights).map(|weights| {
-            let rows = (0..self.u_count).map(|u| weights.get(row(u)).unwrap_or_default().to_vec());
-            rows.collect()
-        });
+        let weights = rational(&self.weights)
+            .map(|weights| {
+                (0..self.u_count)
+                    .map(|u| {
+                        let range = row(u).ok_or("a pole index overflows")?;
+                        Ok(weights.get(range).unwrap_or_default().to_vec())
+                    })
+                    .collect::<Result<Vec<Vec<f64>>, String>>()
+            })
+            .transpose()?;
         let poles = NurbsPoleGrid::from_lanes(rows, weights).map_err(|error| error.to_string())?;
         NurbsSurface::new(
             NurbsSurfaceAxis::new(degree(self.u_order)?, self.u_knots.clone(), u_periodic),

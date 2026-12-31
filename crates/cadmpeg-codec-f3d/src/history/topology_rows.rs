@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical topology rows, shell ranks, and body design links.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
@@ -116,7 +118,13 @@ impl ShellRanks {
     }
 
     pub(super) fn start_shell(&mut self) {
-        self.shell += 1;
+        match self.shell.checked_add(1) {
+            Some(next) => self.shell = next,
+            None => {
+                self.visits.fill(0);
+                self.shell = 1;
+            }
+        }
         self.ranks.clear();
     }
 
@@ -362,11 +370,21 @@ pub(super) fn historical_topology(
         let ring = loop_.coedges();
         for (ordinal, coedge) in ring.iter().enumerate() {
             let key = (&loop_.id, coedge);
+            let Some(next_ordinal) =
+                ordinal
+                    .checked_add(1)
+                    .map(|next| if next < ring.len() { next } else { 0 })
+            else {
+                continue;
+            };
+            let Some(prev_ordinal) = ordinal.checked_sub(1).or_else(|| ring.len().checked_sub(1))
+            else {
+                continue;
+            };
 
-            ring_neighbors.entry(key).or_insert((
-                &ring[(ordinal + 1) % ring.len()],
-                &ring[(ordinal + ring.len() - 1) % ring.len()],
-            ));
+            ring_neighbors
+                .entry(key)
+                .or_insert((&ring[next_ordinal], &ring[prev_ordinal]));
         }
     }
 
@@ -697,7 +715,8 @@ pub(super) fn body_design_links(
 ) -> Result<Vec<crate::brep::BodyLinkGroup>, cadmpeg_core::CodecError> {
     let mut links = Vec::new();
     for attribute in &brep.attributes {
-        links.extend(crate::brep::body_link_groups(attribute)?);
+        let (mut groups, _) = crate::brep::body_link_groups(attribute)?;
+        links.append(&mut groups);
     }
     Ok(links)
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch dimension constraints (`CLSID_JDim`, `docs/formats/solidedge.md` §5.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::View;
@@ -14,7 +16,7 @@ use cadmpeg_ir::design::sketch_measure::{Shape, Straight, Tolerance};
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::origin_proxy;
-use super::{constraint_id, MemberOutcome, PointKind, RelationCtx};
+use super::{constraint_id, point_number_selector, MemberOutcome, PointKind, RelationCtx};
 use crate::counted_span;
 use crate::dimension::diameter as diameter_of;
 use crate::layout::{
@@ -97,7 +99,9 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
         let Some((rows, end)) = counted_span(bytes, base, width) else {
             continue;
         };
-        let count = rows.len() / width;
+        let Some(count) = rows.len().checked_div(width) else {
+            continue;
+        };
         if count == 0 || count > MAX_OPERANDS {
             continue;
         }
@@ -134,37 +138,29 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
                 break;
             };
             if rctx.sketch.curves.contains_key(&entity) {
-                in_sketch += 1;
+                in_sketch = in_sketch
+                    .checked_add(1)
+                    .ok_or("sketch dimension operand count overflows")?;
             } else if rctx.types.class_name(obj.form, obj.flags) == Some(PROXY_CLASS) {
-                proxy_count += 1;
+                proxy_count = proxy_count
+                    .checked_add(1)
+                    .ok_or("sketch dimension operand count overflows")?;
             }
             if legacy && count == 2 {
                 if width != sketch_dim_operand::LEN {
                     all_exist = false;
                     break;
                 }
-                selector = match (
-                    rctx.sketch.curves.get(&entity).map(|(_, curve)| curve),
-                    selector,
-                ) {
-                    (Some(PlanarCurve::Line { .. } | PlanarCurve::Nurbs(_)), 0) => super::SEL_START,
-                    (Some(PlanarCurve::Line { .. } | PlanarCurve::Nurbs(_)), 1) => super::SEL_END,
-                    (Some(PlanarCurve::Line { .. }), 2) => super::SEL_MIDPOINT,
-                    (
-                        Some(
-                            PlanarCurve::Circle { .. }
-                            | PlanarCurve::Arc { .. }
-                            | PlanarCurve::Point(_),
-                        ),
-                        0,
-                    ) => super::SEL_CENTER,
-                    (Some(PlanarCurve::Arc { .. }), 1) => super::SEL_START,
-                    (Some(PlanarCurve::Arc { .. }), 2) => super::SEL_END,
-                    _ => {
-                        all_exist = false;
-                        break;
-                    }
+                let named = rctx
+                    .sketch
+                    .curves
+                    .get(&entity)
+                    .and_then(|(_, curve)| point_number_selector(curve, selector));
+                let Some(named) = named else {
+                    all_exist = false;
+                    break;
                 };
+                selector = named;
             }
             ids.push(entity);
             operands.push(OperandEntry { entity, selector });
@@ -194,7 +190,8 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
                 operands,
                 value,
                 reference_line: if legacy {
-                    View::u32_le_at(bytes, end + sketch_dim_after_operands::REFERENCE_LINE)
+                    end.checked_add(sketch_dim_after_operands::REFERENCE_LINE)
+                        .and_then(|at| View::u32_le_at(bytes, at))
                         .filter(|id| *id != 0)
                 } else {
                     None
@@ -241,7 +238,10 @@ pub(super) fn project_member(
             );
         }
         if dim.driving.is_none() {
-            rctx.out.assumed_dimensions += 1;
+            rctx.out.assumed_dimensions =
+                rctx.out.assumed_dimensions.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("assumed sketch dimension count overflows")
+                })?;
         }
     }
     Ok(Some(outcome))

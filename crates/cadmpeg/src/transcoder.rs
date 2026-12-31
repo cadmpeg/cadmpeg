@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Result as AnyResult};
 use cadmpeg_core::decode::{DecodeDemand, NativeDemand, ResourceLimits};
 use cadmpeg_ir::codec::write::{
-    target::TargetRequest, EditSupport, EncodeError, Encoder, ExportPlan, MissingStateForm,
-    OutputNames, Outputs,
+    target::TargetRequest, EditSupport, EncodeError, EncodeInput, Encoder, ExportPlan,
+    MissingStateForm, OutputNames, Outputs,
 };
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::{
@@ -24,7 +24,7 @@ use crate::application::artifact_store::{
 };
 use crate::application::document::{DocumentEdit, LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
-use crate::application::validators::validate_loaded_with_demand;
+use crate::application::validators::check_loaded;
 use crate::loader;
 
 pub(crate) struct SourceRequest<'a> {
@@ -80,6 +80,21 @@ impl ExportTarget {
             }
             .into()),
         }
+    }
+
+    /// Refuses a target that holds no rigid bodies: a write of the added
+    /// records there drops them, and the unedited source with them.
+    pub(crate) fn admit_simulation(&self) -> Result<(), ApplicationError> {
+        if self.encoder.holds_physics() {
+            return Ok(());
+        }
+        Err(ConversionRefusal::UnsupportedOutputFormat {
+            message: format!(
+                "--simulation: {} holds no rigid bodies; write usd or cadir",
+                self.selection.format.name()
+            ),
+        }
+        .into())
     }
 }
 
@@ -383,10 +398,18 @@ impl DestinationPolicy {
     }
 }
 
+/// The request to add the physical records that a simulation needs.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Simulation {
+    /// The density of a body that states none.
+    pub(crate) density: Option<cadmpeg_measure::Density>,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct ConversionPolicy {
     pub(crate) strictness: StrictnessFlags,
     pub(crate) missing_states: MissingStateForm,
+    pub(crate) simulation: Option<Simulation>,
     pub(crate) destination: DestinationPolicy,
     pub(crate) dry_run: bool,
 }
@@ -406,9 +429,13 @@ impl ResolvedDestination {
     }
 }
 
-pub(crate) struct PreparedConversion {
+pub(crate) struct PreparedConversion<'a> {
     pub(crate) document: LoadedDocument,
-    pub(crate) validation: Validation,
+    inputs: &'a InputCatalog,
+    source: &'a SourceRequest<'a>,
+    /// Whether the export refuses a document whose check did not run to its
+    /// end.
+    requires_check: bool,
     encoder: Box<dyn Encoder>,
     selection: TargetSelection,
     assets: loader::companions::Directory,
@@ -417,7 +444,6 @@ pub(crate) struct PreparedConversion {
     spool: Option<PayloadSpool>,
     write_strictness: Strictness,
     missing_states: MissingStateForm,
-    limits: ResourceLimits,
 }
 
 #[derive(Debug, Clone)]
@@ -429,6 +455,13 @@ pub(crate) enum Validation {
 impl Validation {
     #[must_use]
     pub(crate) const fn report(&self) -> Option<&ValidationReport> {
+        match self {
+            Self::Complete(report) => Some(report),
+            Self::Incomplete(_) => None,
+        }
+    }
+
+    fn into_report(self) -> Option<ValidationReport> {
         match self {
             Self::Complete(report) => Some(report),
             Self::Incomplete(_) => None,
@@ -530,15 +563,15 @@ pub(crate) fn open_conversion(
     })
 }
 
-pub(crate) fn prepare_opened(
+pub(crate) fn prepare_opened<'a>(
     opened: OpenedConversion,
-    inputs: &InputCatalog,
-    source: &SourceRequest<'_>,
+    inputs: &'a InputCatalog,
+    source: &'a SourceRequest<'a>,
     target: ExportTarget,
     policy: &ConversionPolicy,
-) -> Result<PreparedConversion, ApplicationError> {
+) -> Result<PreparedConversion<'a>, ApplicationError> {
     let OpenedConversion {
-        document,
+        mut document,
         spool,
         destination,
         assets,
@@ -551,21 +584,20 @@ pub(crate) fn prepare_opened(
             .admit_edit(edit)
             .map_err(|error| error.with_load(&document))?;
     }
-    let validation = match validate_loaded_with_demand(
-        inputs,
-        &document,
-        &source.options.policy,
-        source.work,
-        source.geometry,
-        source.options.demand,
-    ) {
-        Ok(report) => Validation::Complete(report),
-        Err(error) if !policy.strictness.reject_errors && is_resource_limit(&error) => {
-            Validation::Incomplete(error.to_string())
-        }
-        Err(error) => return Err(error.with_load(&document)),
-    };
     let mut write_strictness = policy.strictness.write();
+    if let Some(simulation) = policy.simulation {
+        add_simulation(&mut document, simulation, &source.options.policy)
+            .map_err(|error| error.with_load(&document))?;
+        let losses = document.load_reports().simulation.unwrap_or_default();
+        if let Some(entry) = write_strictness.first_refused(losses, false) {
+            let refusal = ConversionRefusal::StrictMeasureRejected {
+                decode_report: document.reported_decode().cloned(),
+                operation: "simulation",
+                loss: Box::new(losses[entry].clone()),
+            };
+            return Err(ApplicationError::from(refusal).with_load(&document));
+        }
+    }
     if edit.is_some() {
         for code in EDIT_WRITE_CODES {
             write_strictness = write_strictness.with_code(code);
@@ -573,7 +605,9 @@ pub(crate) fn prepare_opened(
     }
     Ok(PreparedConversion {
         document,
-        validation,
+        inputs,
+        source,
+        requires_check: policy.strictness.reject_errors,
         encoder: target.encoder,
         selection: target.selection,
         assets,
@@ -585,8 +619,28 @@ pub(crate) fn prepare_opened(
         spool,
         write_strictness,
         missing_states: policy.missing_states,
-        limits: source.options.policy.limits,
     })
+}
+
+fn add_simulation(
+    document: &mut LoadedDocument,
+    simulation: Simulation,
+    policy: &cadmpeg_core::decode::DecodePolicy,
+) -> Result<(), ApplicationError> {
+    let measure = |error| ApplicationError::from(error).at_stage(RefusalStage::Measure);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let ctx =
+        cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, policy, document.input_bytes)
+            .map_err(measure)?;
+    let added = document.add_simulation(&ctx, simulation.density);
+    let finished = ctx.finish_session();
+    added.map_err(|error| match error {
+        cadmpeg_mechanism::MechanismError::Measure(cadmpeg_measure::MeasureError::Codec(error)) => {
+            measure(error)
+        }
+        error => ApplicationError::from(anyhow::Error::new(error)),
+    })?;
+    finished.map_err(measure)
 }
 
 fn binary_stdout_refusal(
@@ -608,6 +662,14 @@ fn binary_stdout_refusal(
     .into()
 }
 
+fn one_stdout_refusal(format: Format, files: usize) -> ApplicationError {
+    ApplicationError::from(anyhow!(
+        "the {} encode writes {files} files, and standard output takes one; name an output file",
+        format.name()
+    ))
+    .at_stage(RefusalStage::Plan)
+}
+
 fn is_resource_limit(error: &ApplicationError) -> bool {
     matches!(
         error.refusal(),
@@ -615,38 +677,72 @@ fn is_resource_limit(error: &ApplicationError) -> bool {
     )
 }
 
-impl PreparedConversion {
-    pub(crate) fn plan(self) -> Result<PlannedConversion, ApplicationError> {
+impl<'a> PreparedConversion<'a> {
+    /// Checks the document and plans its export. A check that a resource limit
+    /// ends leaves the export with a plain document, unless
+    /// [`Self::requires_check`].
+    pub(crate) fn plan(self) -> Result<PlannedConversion<'a>, ApplicationError> {
+        let options = &self.source.options;
+        let checked = match check_loaded(
+            self.inputs,
+            &self.document,
+            &options.policy,
+            self.source.work,
+            self.source.geometry,
+            options.demand,
+        ) {
+            Ok(checked) => Ok(checked),
+            Err(error) if !self.requires_check && is_resource_limit(&error) => {
+                Err(error.to_string())
+            }
+            Err(error) => return Err(error.with_load(&self.document)),
+        };
         let names = self.output_names()?;
-        let mut input = self
-            .document
-            .encode_input()
+        let document = match &checked {
+            Ok(checked) => EncodeInput::checked(checked),
+            Err(_) => self.document.encode_input(),
+        };
+        let mut input = document
             .with_assets(&self.assets)
             .with_target(self.selection.request())
-            .with_limits(self.limits)
+            .with_limits(options.policy.limits)
             .with_missing_states(self.missing_states)
             .with_strictness(&self.write_strictness);
-        if let Some(report) = self.validation.report() {
-            input = input.with_validation(report);
-        }
         if let Some(names) = &names {
             input = input.with_outputs(Outputs::Named(names));
+        }
+        let path = self.destination.path();
+        let stem = path.and_then(|path| Some(path.file_stem()?.to_string_lossy()));
+        if let Some(stem) = &stem {
+            input = input.with_stem(stem);
         }
         if let Some(spool) = &self.spool {
             input = input.with_spool(spool, self.document.rendering.as_ref());
         }
-        let plan = match self.encoder.plan(input) {
+        let planned = self.encoder.plan(input);
+        let validation = match checked {
+            Ok(checked) => Validation::Complete(checked.into_report()),
+            Err(reason) => Validation::Incomplete(reason),
+        };
+        let plan = match planned {
             Ok(plan) => plan,
             Err(error) => {
                 return Err(plan_refusal(
                     error,
                     self.document.reported_decode().cloned(),
-                    self.validation.report().cloned(),
+                    validation.into_report(),
                 )
                 .with_load(&self.document));
             }
         };
-        if matches!(self.destination, ResolvedDestination::Stdout) && !self.allow_binary_stdout {
+        let stdout = matches!(self.destination, ResolvedDestination::Stdout);
+        if stdout && plan.outputs().len() > 1 {
+            return Err(one_stdout_refusal(
+                self.selection.format,
+                plan.outputs().len(),
+            ));
+        }
+        if stdout && !self.allow_binary_stdout {
             if let Some(dialect) = plan
                 .report()
                 .target()
@@ -655,13 +751,10 @@ impl PreparedConversion {
                 return Err(binary_stdout_refusal(self.selection.format, Some(dialect)));
             }
         }
-        let carried = self.validation.report().map_or(0, |report| {
-            plan.carried_errors(&self.document.ir, report).len()
-        });
         Ok(PlannedConversion {
             plan,
             prepared: self,
-            carried_errors: carried,
+            validation,
         })
     }
 
@@ -672,12 +765,7 @@ impl PreparedConversion {
         }
         let path = match &self.destination {
             ResolvedDestination::Stdout => {
-                return Err(ApplicationError::from(anyhow!(
-                    "the {} encode writes {} files, and standard output takes one; name an output file",
-                    self.selection.format.name(),
-                    definitions.len()
-                ))
-                .at_stage(RefusalStage::Plan));
+                return Err(one_stdout_refusal(self.selection.format, definitions.len()));
             }
             ResolvedDestination::File(path) => path,
         };
@@ -708,19 +796,25 @@ impl PreparedConversion {
     }
 }
 
-pub(crate) struct PlannedConversion {
+pub(crate) struct PlannedConversion<'a> {
     plan: ExportPlan,
-    prepared: PreparedConversion,
-    carried_errors: usize,
+    prepared: PreparedConversion<'a>,
+    validation: Validation,
 }
 
-impl PlannedConversion {
-    pub(crate) const fn carried_errors(&self) -> usize {
-        self.carried_errors
+impl<'a> PlannedConversion<'a> {
+    pub(crate) fn carried_errors(&self) -> usize {
+        self.plan.carried_errors().len()
+    }
+
+    /// What the check of the planned document gave.
+    #[must_use]
+    pub(crate) const fn validation(&self) -> &Validation {
+        &self.validation
     }
 
     #[must_use]
-    pub(crate) const fn prepared(&self) -> &PreparedConversion {
+    pub(crate) const fn prepared(&self) -> &PreparedConversion<'a> {
         &self.prepared
     }
 

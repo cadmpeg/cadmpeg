@@ -2,6 +2,8 @@
 //! Exact geometric helpers shared by DWG curves, meshes, and hatches:
 //! bulge-to-arc conversion and cubic B-spline interpolation for fit points.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::portable::Portable;
@@ -93,24 +95,41 @@ pub(crate) fn bulge_arc_to_wcs_mm(
 
 /// Evaluates a single B-spline basis function `N_{i, p}(u)` over knot vector `knots`.
 fn bspline_basis(i: usize, p: usize, u: f64, knots: &[f64]) -> f64 {
+    let Some(i1) = i.checked_add(1) else {
+        return 0.0;
+    };
     if p == 0 {
         let last = knots.last().copied().unwrap_or(0.0);
-        if knots[i] <= u && u < knots[i + 1] {
+        let (Some(&k0), Some(&k1)) = (knots.get(i), knots.get(i1)) else {
+            return 0.0;
+        };
+        if k0 <= u && u < k1 {
             return 1.0;
         }
-        if u == last && knots[i] < knots[i + 1] && knots[i + 1] == last {
+        if u == last && k0 < k1 && k1 == last {
             return 1.0;
         }
         return 0.0;
     }
+    let (Some(ip), Some(pm1)) = (i.checked_add(p), p.checked_sub(1)) else {
+        return 0.0;
+    };
+    let Some(ip1) = ip.checked_add(1) else {
+        return 0.0;
+    };
+    let (Some(&ki), Some(&kip), Some(&ki1), Some(&kip1)) =
+        (knots.get(i), knots.get(ip), knots.get(i1), knots.get(ip1))
+    else {
+        return 0.0;
+    };
     let mut val = 0.0;
-    let d1 = knots[i + p] - knots[i];
+    let d1 = kip - ki;
     if d1 != 0.0 {
-        val += ((u - knots[i]) / d1) * bspline_basis(i, p - 1, u, knots);
+        val += ((u - ki) / d1) * bspline_basis(i, pm1, u, knots);
     }
-    let d2 = knots[i + p + 1] - knots[i + 1];
+    let d2 = kip1 - ki1;
     if d2 != 0.0 {
-        val += ((knots[i + p + 1] - u) / d2) * bspline_basis(i + 1, p - 1, u, knots);
+        val += ((kip1 - u) / d2) * bspline_basis(i1, pm1, u, knots);
     }
     val
 }
@@ -132,21 +151,22 @@ fn factor_tridiagonal(mut rows: Vec<[f64; 3]>) -> Option<TridiagFactors> {
         } else {
             u[i]
         };
-        if i + 1 < n {
-            let next = rows[i + 1];
+        let next_i = i.checked_add(1)?;
+        if next_i < n {
+            let next = rows[next_i];
             if next[0].abs() > cur[0].abs() {
                 swapped[i] = true;
-                rows[i + 1] = cur;
+                rows[next_i] = cur;
                 cur = next;
             }
             if !cur[0].is_finite() || cur[0].abs() <= 1.0e-18 {
                 return None;
             }
-            let mult = rows[i + 1][0] / cur[0];
+            let mult = rows[next_i][0] / cur[0];
             l[i] = mult;
-            u[i + 1] = [
-                rows[i + 1][1] - mult * cur[1],
-                rows[i + 1][2] - mult * cur[2],
+            u[next_i] = [
+                rows[next_i][1] - mult * cur[1],
+                rows[next_i][2] - mult * cur[2],
                 0.0,
             ];
         } else if !cur[0].is_finite() || cur[0].abs() <= 1.0e-18 {
@@ -163,20 +183,22 @@ fn solve_tridiagonal(factors: &TridiagFactors, rhs: &mut [f64]) -> Option<Vec<f6
     if n == 0 || l.len() != n || u.len() != n || swapped.len() != n {
         return None;
     }
-    for i in 0..n - 1 {
+    let last = n.checked_sub(1)?;
+    for i in 0..last {
+        let next_i = i.checked_add(1)?;
         if swapped[i] {
-            rhs.swap(i, i + 1);
+            rhs.swap(i, next_i);
         }
-        rhs[i + 1] -= l[i] * rhs[i];
+        rhs[next_i] -= l[i] * rhs[i];
     }
     let mut x: Vec<f64> = std::iter::repeat_n(0.0_f64, n).collect();
     for i in (0..n).rev() {
         let mut sum = rhs[i];
-        if i + 1 < n {
-            sum -= u[i][1] * x[i + 1];
+        if let Some(&xi1) = i.checked_add(1).and_then(|idx| x.get(idx)) {
+            sum -= u[i][1] * xi1;
         }
-        if i + 2 < n {
-            sum -= u[i][2] * x[i + 2];
+        if let Some(&xi2) = i.checked_add(2).and_then(|idx| x.get(idx)) {
+            sum -= u[i][2] * xi2;
         }
         let val = sum / u[i][0];
         if !val.is_finite() {
@@ -298,13 +320,15 @@ pub(crate) fn interpolate_fit_spline(
     }
 
     let t0 = params[0];
-    let t_end = params[k_len - 1];
-    let mut knots = Vec::with_capacity(k_len + 6);
+    let last_pt = k_len.checked_sub(1)?;
+    let t_end = params[last_pt];
+    let knot_cap = k_len.checked_add(6)?;
+    let mut knots = Vec::with_capacity(knot_cap);
     knots.extend_from_slice(&[t0, t0, t0, t0]);
-    knots.extend_from_slice(&params[1..k_len - 1]);
+    knots.extend_from_slice(&params[1..last_pt]);
     knots.extend_from_slice(&[t_end, t_end, t_end, t_end]);
 
-    let m = k_len + 2;
+    let m = k_len.checked_add(2)?;
     // Every row of the clamped cubic B-spline interpolation system is tridiagonal:
     // row `i` holds `[col i-1, col i, col i+1]`.
     let mut tri_rows: Vec<[f64; 3]> = std::iter::repeat_n([0.0; 3], m).collect();
@@ -328,15 +352,20 @@ pub(crate) fn interpolate_fit_spline(
         tri_rows[1][2] = 1.0 / d2;
     }
 
-    for (row_offset, &u) in params.iter().enumerate().take(k_len - 1).skip(1) {
-        let row = row_offset + 1;
+    for (row_offset, &u) in params.iter().enumerate().take(last_pt).skip(1) {
+        let row = row_offset.checked_add(1)?;
+        let c2 = row_offset.checked_add(2)?;
         tri_rows[row][0] = bspline_basis(row_offset, 3, u, &knots);
-        tri_rows[row][1] = bspline_basis(row_offset + 1, 3, u, &knots);
-        tri_rows[row][2] = bspline_basis(row_offset + 2, 3, u, &knots);
+        tri_rows[row][1] = bspline_basis(row, 3, u, &knots);
+        tri_rows[row][2] = bspline_basis(c2, 3, u, &knots);
     }
 
+    let m_minus_2 = m.checked_sub(2)?;
+    let m_minus_1 = m.checked_sub(1)?;
+    let m_plus_1 = m.checked_add(1)?;
+    let m_plus_2 = m.checked_add(2)?;
     if has_end {
-        let denom = knots[m + 2] - knots[m - 1];
+        let denom = knots[m_plus_2] - knots[m_minus_1];
         if denom == 0.0 {
             return None;
         }
@@ -344,8 +373,8 @@ pub(crate) fn interpolate_fit_spline(
         tri_rows[k_len][1] = -c;
         tri_rows[k_len][2] = c;
     } else {
-        let d1 = knots[m + 1] - knots[m - 2];
-        let d2 = knots[m + 2] - knots[m - 1];
+        let d1 = knots[m_plus_1] - knots[m_minus_2];
+        let d2 = knots[m_plus_2] - knots[m_minus_1];
         if d1 == 0.0 || d2 == 0.0 {
             return None;
         }
@@ -353,7 +382,7 @@ pub(crate) fn interpolate_fit_spline(
         tri_rows[k_len][1] = -(1.0 / d1 + 1.0 / d2);
         tri_rows[k_len][2] = 1.0 / d2;
     }
-    tri_rows[k_len + 1][1] = 1.0;
+    tri_rows[k_len.checked_add(1)?][1] = 1.0;
 
     let factors = factor_tridiagonal(tri_rows)?;
     let mut coords = [Vec::new(), Vec::new(), Vec::new()];
@@ -361,11 +390,11 @@ pub(crate) fn interpolate_fit_spline(
         let mut rhs = Vec::with_capacity(m);
         rhs.push(pts[0][axis]);
         rhs.push(if has_beg { beg_tan[axis] } else { 0.0 });
-        for pt in pts.iter().take(k_len - 1).skip(1) {
+        for pt in pts.iter().take(last_pt).skip(1) {
             rhs.push(pt[axis]);
         }
         rhs.push(if has_end { end_tan[axis] } else { 0.0 });
-        rhs.push(pts[k_len - 1][axis]);
+        rhs.push(pts[last_pt][axis]);
         coords[axis] = solve_tridiagonal(&factors, &mut rhs)?;
     }
 

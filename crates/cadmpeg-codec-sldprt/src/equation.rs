@@ -2,6 +2,8 @@
 //! The text of a `SolidWorks` equation (`docs/formats/sldprt.md`): its
 //! tokens, its syntax tree, and the parameters that its names reach.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -33,11 +35,13 @@ pub(crate) enum Symbol {
     Comma,
 }
 
-const SYMBOLS: [(&str, Symbol); 18] = [
+const SYMBOLS: [(&str, Symbol); 20] = [
     ("<MOD-DIAM>", Symbol::Display),
     ("&lt;MOD-DIAM&gt;", Symbol::Display),
     ("<MOD-RHO>", Symbol::Display),
     ("&lt;MOD-RHO&gt;", Symbol::Display),
+    ("\u{2300}", Symbol::Display),
+    ("\u{00d8}", Symbol::Display),
     ("<=", Symbol::Comparison("<=")),
     (">=", Symbol::Comparison(">=")),
     ("<>", Symbol::Comparison("<>")),
@@ -73,7 +77,7 @@ pub(crate) fn tokens(
         if rest.is_empty() {
             return None;
         }
-        let start = text.len() - rest.len();
+        let start = text.len().checked_sub(rest.len())?;
         let symbol = SYMBOLS.iter().find(|(symbol, _)| rest.starts_with(symbol));
         let (token, length) = if let Some((text, symbol)) = symbol {
             (Token::Symbol(*symbol), text.len())
@@ -82,12 +86,12 @@ pub(crate) fn tokens(
                 at = text.len();
                 return Some(None);
             };
-            (Token::Name(name), rest.len() - after.len())
+            (Token::Name(name), rest.len().checked_sub(after.len())?)
         } else {
             let length = word_length(rest);
             (Token::Word(&rest[..length]), length)
         };
-        at = start + length;
+        at = start.checked_add(length)?;
         Some(Some((start..at, token)))
     })
 }
@@ -109,13 +113,14 @@ fn opens_number(text: &str) -> bool {
 
 pub(crate) fn quoted_name(text: &str) -> Option<(Cow<'_, str>, &str)> {
     let body = text.strip_prefix('"')?;
-    let mut end = 0;
+    let mut end = 0_usize;
     loop {
-        end += body[end..].find('"')?;
-        if !body[end + 1..].starts_with('"') {
+        end = end.checked_add(body.get(end..)?.find('"')?)?;
+        let after_quote = end.checked_add(1)?;
+        if !body.get(after_quote..)?.starts_with('"') {
             break;
         }
-        end += 2;
+        end = end.checked_add(2)?;
     }
     let name = &body[..end];
     let name = if name.contains('"') {
@@ -123,7 +128,8 @@ pub(crate) fn quoted_name(text: &str) -> Option<(Cow<'_, str>, &str)> {
     } else {
         Cow::Borrowed(name)
     };
-    Some((name, &body[end + 1..]))
+    let after_quote = end.checked_add(1)?;
+    Some((name, body.get(after_quote..)?))
 }
 
 pub(crate) fn quoted(name: &str) -> String {
@@ -260,19 +266,21 @@ impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
         if depth >= MAX_DEPTH {
             return None;
         }
+        let next_depth = depth.checked_add(1)?;
         while self.take(Symbol::Sum(AddOp::Add)) {}
         if self.take(Symbol::Sum(AddOp::Subtract)) {
-            return Some(Tree::Negate(Box::new(self.unary(depth + 1)?)));
+            return Some(Tree::Negate(Box::new(self.unary(next_depth)?)));
         }
         let base = self.primary(depth)?;
         Some(if self.take(Symbol::Power) {
-            Tree::Power(Box::new([base, self.unary(depth + 1)?]))
+            Tree::Power(Box::new([base, self.unary(next_depth)?]))
         } else {
             base
         })
     }
 
     fn primary(&mut self, depth: usize) -> Option<Tree<'a, N>> {
+        let next_depth = depth.checked_add(1)?;
         match self.0.next()?? {
             Token::Name(name) => Some(Tree::Name(name)),
             Token::Word(word) => {
@@ -280,15 +288,15 @@ impl<'a, N, I: Iterator<Item = Option<Token<'a, N>>>> Parser<I> {
                     return Some(Tree::Word(word));
                 }
                 let function = Function::parse(word)?;
-                let mut arguments = vec![self.comparison(depth + 1)?];
+                let mut arguments = vec![self.comparison(next_depth)?];
                 while self.take(Symbol::Comma) {
-                    arguments.push(self.comparison(depth + 1)?);
+                    arguments.push(self.comparison(next_depth)?);
                 }
                 self.take(Symbol::Close)
                     .then_some(Tree::Call(function, arguments))
             }
             Token::Symbol(Symbol::Open) => {
-                let tree = self.comparison(depth + 1)?;
+                let tree = self.comparison(next_depth)?;
                 self.take(Symbol::Close).then_some(tree)
             }
             Token::Symbol(Symbol::Display) => match self.0.next()?? {
@@ -368,24 +376,37 @@ pub(crate) struct Naming<'a> {
 
 impl ParameterNames {
     pub(crate) fn insert(&mut self, id: &ParameterId, naming: &Naming<'_>) {
+        fn insert_ref(map: &mut HashMap<String, Option<ParameterId>>, key: &str, id: &ParameterId) {
+            if map
+                .get(key)
+                .is_some_and(|existing| existing.is_none() || existing.as_ref() == Some(id))
+            {
+                return;
+            }
+            insert_consistent(map, key.to_owned(), id.clone());
+        }
         let (stated, equation_id) = match naming.equation_id {
             Some(stated) if stated.contains('@') => (Some(stated), None),
             bare => (None, bare),
         };
         if let Some(stated) = stated {
-            insert_consistent(&mut self.qualified, stated.to_owned(), id.clone());
+            insert_ref(&mut self.qualified, stated, id);
         }
         for name in std::iter::once(naming.name).chain(equation_id) {
             if let Some(feature) = naming.feature_name {
                 let qualified = format!("{name}@{feature}");
-                insert_consistent(&mut self.qualified, qualified, id.clone());
+                insert_ref(&mut self.qualified, &qualified, id);
             }
             if let Some(feature) = naming.feature {
-                let local = self.local.entry(feature.clone()).or_default();
-                insert_consistent(local, name.to_owned(), id.clone());
+                if !self.local.contains_key(feature) {
+                    self.local.insert(feature.clone(), HashMap::new());
+                }
+                if let Some(local) = self.local.get_mut(feature) {
+                    insert_ref(local, name, id);
+                }
             }
             if naming.global {
-                insert_consistent(&mut self.global, name.to_owned(), id.clone());
+                insert_ref(&mut self.global, name, id);
             }
         }
     }

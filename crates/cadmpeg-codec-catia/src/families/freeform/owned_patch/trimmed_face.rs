@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Nonrectangular loop lifting on source-owned carrier charts.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap};
@@ -103,7 +105,12 @@ impl Trim {
     }
 
     fn sample(&self, step: u32, forward: bool) -> f64 {
-        let f = f64::from(if forward { step } else { TRIM_STEPS - step }) / f64::from(TRIM_STEPS);
+        let offset = if forward {
+            f64::from(step)
+        } else {
+            f64::from(TRIM_STEPS) - f64::from(step)
+        };
+        let f = offset / f64::from(TRIM_STEPS);
         interval_parameter(self.range, f)
     }
 }
@@ -197,6 +204,7 @@ where
                     sources: &[],
                     resolve: &resolve,
                     prev_contiguous: &prev_contiguous,
+                    allow_unextended_mapped: false,
                 };
                 match parse_surface_wrapper(record.class(), bytes, &lookup)? {
                     SurfaceWrapper::Alias(reference) => {
@@ -499,7 +507,15 @@ where
         };
         if curve_rec.class() == 0x16 {
             let raw = payload(self.bytes, curve_rec)?;
-            return Some((space_spline(raw)?.ok()?.nurbs, false));
+            let spline = space_spline(raw)?.ok()?;
+            if spline.inferred_degree.is_some() {
+                if let Some(offset) = (self.physical)(curve_rec.byte_offset()) {
+                    state
+                        .refusal
+                        .push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+                }
+            }
+            return Some((spline.nurbs, false));
         }
         if curve_rec.class() == 0x15 {
             let curve = extrusion::uncompressed_3d_jet(payload(self.bytes, curve_rec)?)?;
@@ -666,9 +682,8 @@ where
         let mut at = 0;
         let base_ref = allocation_reference(bytes, &mut at)?;
         let map = CopyTail::read_rigid_3d(bytes.get(at..)?, |bytes, at| {
-            let value = View::u32_le_at(bytes, *at)?;
-            *at += size_of::<u32>();
-            Some(value)
+            let raw = cadmpeg_core::bytes::take_at(bytes, at, size_of::<u32>())?;
+            Some(cadmpeg_core::bytes::assemble_u32_le(raw.try_into().ok()?))
         })?;
         let base_idx = (self.resolve)(support, base_ref)?;
         if base_idx == support {
@@ -966,6 +981,11 @@ where
         refusal: &mut LaneRefusals,
     ) -> Option<(PcurveGeometry, [f64; 2])> {
         let spline = ChartSpline::read(payload(self.bytes, record)?)?;
+        if spline.inferred_degree.is_some() {
+            if let Some(offset) = (self.physical)(record.byte_offset()) {
+                refusal.push_nurbs_interiors_inferred(offset, [spline.inferred_degree, None]);
+            }
+        }
         if spline.terminal_inferred {
             refusal.push_pcurve_terminal_reading((self.physical)(record.byte_offset())?, 2);
         }
@@ -1465,7 +1485,7 @@ where
         }
         if rolling {
             for i in 0..trims.len() {
-                let j = (i + 1) % trims.len();
+                let j = i.checked_add(1)?.checked_rem(trims.len())?;
                 let Some((vertex, a, b)) = split_line_junction(&trims[i], &trims[j]) else {
                     continue;
                 };
@@ -1507,8 +1527,8 @@ fn split_line_junction(first: &Trim, second: &Trim) -> Option<(usize, usize, usi
     (pairs.next().is_none()
         && first.stations[a].is_none()
         && second.stations[b].is_none()
-        && first.stations[1 - a].is_some()
-        && second.stations[1 - b].is_some())
+        && first.stations[1_usize.checked_sub(a)?].is_some()
+        && second.stations[1_usize.checked_sub(b)?].is_some())
     .then_some((vertex, a, b))
 }
 
@@ -1589,7 +1609,7 @@ fn ring_tail(bytes: &[u8], count: usize, inner: bool) -> Option<RingTail> {
     {
         return None;
     }
-    view.skip((3 * count).div_ceil(8))?;
+    view.skip(count.checked_mul(3)?.div_ceil(8))?;
     let bounds = match view.u8()? {
         0x01 if view.is_empty() => RingTail::Unbounded,
         0x00 if view.u8()? == 0x00 => RingTail::Unbounded,
@@ -2059,7 +2079,8 @@ impl LineTrim {
             _ => None,
         };
         let elided = bounds.map_or([0.0; 3], |bounds| {
-            let [first, last] = bounds[1 - axis];
+            let other_axis = usize::from(axis == 0);
+            let [first, last] = bounds[other_axis];
             [bounds[axis][0], first, last]
         });
         let [fixed, first, last] =
@@ -2125,7 +2146,7 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
         allocation_reference(bytes, &mut at)?,
     ];
     let terminal = *bytes.get(at)?;
-    (at + 1 == bytes.len()
+    (at.checked_add(1) == Some(bytes.len())
         && matches!(
             terminal,
             0x01 | 0x02 | 0x11 | 0x21 | 0x22 | 0x25 | 0x29 | 0x2a
@@ -2138,8 +2159,12 @@ fn polygon(sides: &[Use]) -> Option<Vec<[f64; 2]>> {
     for side in sides {
         let [lo, hi] = side.curve.full_knot_endpoints();
         for i in 0..TRIM_STEPS {
-            let fraction =
-                f64::from(if side.forward { i } else { TRIM_STEPS - i }) / f64::from(TRIM_STEPS);
+            let offset = if side.forward {
+                f64::from(i)
+            } else {
+                f64::from(TRIM_STEPS) - f64::from(i)
+            };
+            let fraction = offset / f64::from(TRIM_STEPS);
             let t = (hi - lo).mul_add(fraction, lo);
             let p = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, t)
                 .ok()?
@@ -2200,11 +2225,11 @@ fn two_edge_joints(
             let bi = usize::from(second);
             let end_a = anchor_a.unwrap_or([
                 stations[0][0].unwrap_or(a.range[ai]),
-                stations[0][1].unwrap_or(b.range[1 - bi]),
+                stations[0][1].unwrap_or(b.range[1_usize.checked_sub(bi)?]),
             ]);
             let end_b = anchor_b.unwrap_or([
                 stations[1][0].unwrap_or(b.range[bi]),
-                stations[1][1].unwrap_or(a.range[1 - ai]),
+                stations[1][1].unwrap_or(a.range[1_usize.checked_sub(ai)?]),
             ]);
             let a_delta = end_a[0] - end_b[1];
             let b_delta = end_b[0] - end_a[1];
@@ -2407,13 +2432,17 @@ fn extend_sphere_circles(trims: &mut [Trim], [lo, hi]: [f64; 2]) {
             continue;
         }
         let mut range = trim.range;
-        for u in [
-            meridians[(i + count - 1) % count],
-            meridians[(i + 1) % count],
-        ]
-        .into_iter()
-        .flatten()
-        {
+        let Some(prev) = (if i == 0 {
+            count.checked_sub(1)
+        } else {
+            i.checked_sub(1)
+        }) else {
+            continue;
+        };
+        let Some(next) = i.checked_add(1).and_then(|v| v.checked_rem(count)) else {
+            continue;
+        };
+        for u in [meridians[prev], meridians[next]].into_iter().flatten() {
             range = [range[0].min(u), range[1].max(u)];
         }
         trim.range = range;
@@ -2482,7 +2511,9 @@ fn fit(
 fn bound_collinear_joints(trims: &mut [Trim]) -> bool {
     let mut changed = false;
     for i in 0..trims.len() {
-        let j = (i + 1) % trims.len();
+        let Some(j) = i.checked_add(1).and_then(|v| v.checked_rem(trims.len())) else {
+            continue;
+        };
         let sides = [&trims[i], &trims[j]];
         if !sides.iter().all(|side| side.pcurve.is_line()) {
             continue;
@@ -2610,10 +2641,12 @@ fn fit_with_alternate_lines(
         return None;
     }
     let mut solution: Option<Patch> = None;
-    for mask in 1..(1usize << choices.len()) {
+    let limit = 1_usize.checked_shl(u32::try_from(choices.len()).ok()?)?;
+    for mask in 1..limit {
         let mut ring = trims.to_vec();
         for (lane, lines) in choices.values().enumerate() {
-            if mask & (1 << lane) != 0 {
+            let bit = 1_usize.checked_shl(u32::try_from(lane).ok()?)?;
+            if mask & bit != 0 {
                 for &(i, line) in lines {
                     ring[i].pcurve = PcurveGeometry::Line(line).into();
                 }
@@ -2760,7 +2793,7 @@ fn fit_ring(
     } else {
         (0..trims.len())
             .map(|i| {
-                let j = (i + 1) % trims.len();
+                let j = i.checked_add(1)?.checked_rem(trims.len())?;
                 let stations = [
                     trims[i].stations[usize::from(topological[i])],
                     trims[j].stations[usize::from(!topological[j])],
@@ -2890,7 +2923,12 @@ fn fit_ring(
             if !reflected && !repeated_line {
                 continue;
             }
-            let entry = joints[(index + joints.len() - 1) % joints.len()][1];
+            let prev = if index == 0 {
+                joints.len().checked_sub(1)?
+            } else {
+                index.checked_sub(1)?
+            };
+            let entry = joints.get(prev)?[1];
             let exit = joints[index][0];
             for (endpoint, parameter) in if topological[index] {
                 [(0, entry), (1, exit)]
@@ -2923,7 +2961,12 @@ fn fit_ring(
             if !trim.pcurve.is_line() {
                 continue;
             }
-            let entry = joints[(index + joints.len() - 1) % joints.len()][1];
+            let prev = if index == 0 {
+                joints.len().checked_sub(1)?
+            } else {
+                index.checked_sub(1)?
+            };
+            let entry = joints.get(prev)?[1];
             let exit = joints[index][0];
             for t in [entry, exit] {
                 let bounded = t.clamp(trim.range[0], trim.range[1]);
@@ -2936,7 +2979,12 @@ fn fit_ring(
     }
     let mut chart_order = Vec::new();
     for (index, trim) in trims.iter_mut().enumerate() {
-        let entry = joints[(index + joints.len() - 1) % joints.len()][1];
+        let prev = if index == 0 {
+            joints.len().checked_sub(1)?
+        } else {
+            index.checked_sub(1)?
+        };
+        let entry = joints.get(prev)?[1];
         let exit = joints[index][0];
         if entry == exit {
             return None;
@@ -3156,9 +3204,10 @@ fn fit_ring(
         sense_inferred: carrier.roster_sense_inferred(),
         surface_fit: carrier.surface_fit(),
         surface: solved,
-        priority: u8::from(recover) * 8
-            + u8::from(extended_join_used) * 6
-            + match carrier {
+        priority: u8::from(recover)
+            .checked_mul(8)?
+            .checked_add(u8::from(extended_join_used).checked_mul(6)?)?
+            .checked_add(match carrier {
                 Carrier::OwnedRollingBall { .. } | Carrier::OffsetTensor(..) => 4,
                 Carrier::CachedTensor(..) => 3,
                 Carrier::Tensor(..)
@@ -3168,7 +3217,7 @@ fn fit_ring(
                 Carrier::Ruled(..) => 2,
                 Carrier::Plane(..) => 1,
                 _ => 0,
-            },
+            })?,
         sides,
         inner_starts: Vec::new(),
         recovery: super::SheetBoundaryRecovery {

@@ -1,6 +1,8 @@
 //! The macro feature rule: a feature whose parts hold identity hops, strings, a frame and a
 //! component or a mesh.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::reader::{bad, MacroMesh, MeshSource, Reader, Res, V};
 use super::feature::{
     block, body_selector, f64s, feature, isclass, objat, M12345, PLANE_SELECTOR_TAIL, PMARK,
@@ -30,12 +32,14 @@ fn macro_lead_words(r: &Reader<'_>, at: usize) -> Option<usize> {
         return None;
     }
     let k = r
-        .pu32(at + MACRO_LEAD_HEAD.len())
+        .pu32(at.checked_add(MACRO_LEAD_HEAD.len())?)
         .ok()
         .filter(|k| (1..=MACRO_LEAD_WORDS).contains(k))?;
     let words = usize::try_from(k).ok()?;
-    let end = at + MACRO_LEAD_HEAD.len() + 4 + 4 * words;
-    (r.pu16(end).ok().map(u32::from) == Some(k) && objat(r, end + 2)).then_some(words)
+    let end = at
+        .checked_add(const { MACRO_LEAD_HEAD.len() + 4 })?
+        .checked_add(4_usize.checked_mul(words)?)?;
+    (r.pu16(end).ok().map(u32::from) == Some(k) && objat(r, end.checked_add(2)?)).then_some(words)
 }
 
 /// Where `count` back-references that start at `at` end: a u16 index each, or u16 `0x7fff` and a
@@ -56,21 +60,34 @@ fn face_box_end(r: &Reader<'_>) -> Option<usize> {
     if objat(r, r.p) {
         return None;
     }
-    let run = r.find(&M12345, r.p, r.p + MACRO_FACE_HANDLE_REACH + M12345.len())?;
-    let values = run + sentinel_box::BOX;
-    let end = run + sentinel_box::LEN + MACRO_FACE_WORDS;
+    let reach =
+        r.p.checked_add(const { MACRO_FACE_HANDLE_REACH + M12345.len() })?;
+    let run = r.find(&M12345, r.p, reach)?;
+    let values = run.checked_add(sentinel_box::BOX)?;
+    let end = run.checked_add(const { sentinel_box::LEN + MACRO_FACE_WORDS })?;
     (sketch::three_sentinel_head_at(r, run)
-        && (0..4).all(|i| r.pf64(values + 8 * i).is_ok_and(f64::is_finite))
-        && r.zeros(run + sentinel_box::LEN, 4))
+        && (0_usize..4).all(|i| {
+            i.checked_mul(8)
+                .and_then(|off| values.checked_add(off))
+                .is_some_and(|at| r.pf64(at).is_ok_and(f64::is_finite))
+        })
+        && r.zeros(run.checked_add(sentinel_box::LEN)?, 4))
     .then_some(end)
 }
 
 /// Whether the bytes after an edge's curve reference stand at the reader: a flag byte, two i32
 /// `-1` and six zero bytes.
 fn curve_tail_at(r: &Reader<'_>) -> bool {
-    r.byte(r.p + curve_tail::FLAG).is_ok_and(|flag| flag <= 1)
-        && r.eq(r.p + curve_tail::MINUS_ONES, &curve_tail::MINUS_ONES_VALUE)
-        && r.zeros(r.p + curve_tail::ZEROS, curve_tail::LEN - curve_tail::ZEROS)
+    let (Some(flag_at), Some(m1_at), Some(z_at)) = (
+        r.p.checked_add(curve_tail::FLAG),
+        r.p.checked_add(curve_tail::MINUS_ONES),
+        r.p.checked_add(curve_tail::ZEROS),
+    ) else {
+        return false;
+    };
+    r.byte(flag_at).is_ok_and(|flag| flag <= 1)
+        && r.eq(m1_at, &curve_tail::MINUS_ONES_VALUE)
+        && r.zeros(z_at, curve_tail::LEN - curve_tail::ZEROS)
 }
 
 /// The words before a macro feature's component, before a u32 flag and u16 `1`.
@@ -86,7 +103,11 @@ pub(crate) fn macrofeature(r: &mut Reader<'_>) -> Res<V> {
     let mut parts = vec![macro_part(r)?];
     loop {
         let z = r.zero_run(r.p, MACRO_ZERO_REACH);
-        if r.p + z + 2 > r.len() || objat(r, r.p + z) {
+        let Some(after) = r.p.checked_add(z) else {
+            r.skip(z);
+            break;
+        };
+        if after.checked_add(2).is_none_or(|end| end > r.len()) || objat(r, after) {
             r.skip(z);
             break;
         }
@@ -152,7 +173,7 @@ fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
         let len = usize::try_from(n)
             .ok()
             .and_then(|n| n.checked_mul(stride))
-            .filter(|&len| r.p + len <= r.len())
+            .filter(|&len| r.p.checked_add(len).is_some_and(|end| end <= r.len()))
             .ok_or_else(|| bad(format!("{what} count {n}")))?;
         if n != 0 && !r.eq(r.p, &[3, 0, 0, 0]) {
             return Err(bad(format!("{what} record at +{}", r.p)));
@@ -172,7 +193,11 @@ fn macro_mesh(r: &mut Reader<'_>) -> Res<V> {
 fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     let mut hops = Vec::new();
     let n = r.pu16(r.p)?;
-    if n != 0 && super::refs::hop_at(r, r.p + 2) {
+    if n != 0
+        && r.p
+            .checked_add(2)
+            .is_some_and(|p| super::refs::hop_at(r, p))
+    {
         // A u16 count and that many identity hops of the macro's faces.
         r.skip(2);
         for _ in 0..n {
@@ -181,15 +206,23 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         // Further hops, each after up to eight small u32 words, and further counted hop lists.
         loop {
             if r.pu16(r.p).is_ok_and(|n| n != 0 && !tagword(n))
-                && super::refs::hop_at(r, r.p + 2)
+                && r.p
+                    .checked_add(2)
+                    .is_some_and(|p| super::refs::hop_at(r, p))
                 && !super::refs::hop_at(r, r.p)
             {
                 hops.push(V::from(r.u16()?));
                 continue;
             }
             let Some(words) = (0..=MACRO_HOP_WORDS).find(|&k| {
-                (0..k).all(|i| r.pu32(r.p + 4 * i).is_ok_and(|w| w <= MACRO_HOP_WORD_MAX))
-                    && super::refs::hop_at(r, r.p + 4 * k)
+                (0..k).all(|i| {
+                    i.checked_mul(4)
+                        .and_then(|off| r.p.checked_add(off))
+                        .is_some_and(|p| r.pu32(p).is_ok_and(|w| w <= MACRO_HOP_WORD_MAX))
+                }) && k
+                    .checked_mul(4)
+                    .and_then(|off| r.p.checked_add(off))
+                    .is_some_and(|p| super::refs::hop_at(r, p))
             }) else {
                 break;
             };
@@ -198,9 +231,10 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
             }
             hops.push(V::from(r.ptr(None)?));
         }
-        let Some(at) =
-            (r.p..r.p + MACRO_HEAD_REACH).find(|&q| isclass(r, q, PMARK).unwrap_or(false))
-        else {
+        let reach =
+            r.p.checked_add(MACRO_HEAD_REACH)
+                .ok_or_else(|| bad("macro feature head reach"))?;
+        let Some(at) = (r.p..reach).find(|&q| isclass(r, q, PMARK).unwrap_or(false)) else {
             return Err(bad(format!(
                 "macro feature mark record after the hops at +{}",
                 r.p
@@ -219,19 +253,25 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     let word = r.u32()?;
     let rotation = f64s(r, 9)?;
     if r.u32()? > 1 {
-        return Err(bad(format!("macro feature u32 1 at +{}", r.p - 4)));
+        let at = r.p.checked_sub(4).map_or(0_usize, |at| at);
+        return Err(bad(format!("macro feature u32 1 at +{at}")));
     }
     r.u32()?;
     let translation = f64s(r, 3)?;
     let scale = r.f64()?;
     let z = r.zero_run(r.p, MACRO_ZERO_REACH);
-    let lead = r.p + z;
+    let lead =
+        r.p.checked_add(z)
+            .ok_or_else(|| bad("macro feature lead offset"))?;
     let ids = r.pu16(lead).map_or(0, usize::from);
     let counted = if macro_lead_words(r, lead).is_some() {
         Some(None)
     } else {
-        (ids > 0 && macro_lead_words(r, macro_references_end(r, lead + 2, ids)).is_some())
-            .then_some(Some(ids))
+        (ids > 0
+            && lead
+                .checked_add(2)
+                .is_some_and(|at| macro_lead_words(r, macro_references_end(r, at, ids)).is_some()))
+        .then_some(Some(ids))
     };
     let component = if let Some(ids) = counted {
         // An optional u16 count and that many back-references, then the counted lead.
@@ -244,7 +284,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
             }
         }
         let k = macro_lead_words(r, r.p).ok_or_else(|| bad("macro feature lead"))?;
-        r.skip(MACRO_LEAD_HEAD.len() + 4);
+        r.skip(const { MACRO_LEAD_HEAD.len() + 4 });
         for _ in 0..k {
             values.push(V::from(r.u32()?));
         }
@@ -263,10 +303,17 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         }
         V::List(values)
     } else if r.eq(lead, &MACRO_COMPONENT_LEAD)
-        && r.pu32(lead + MACRO_COMPONENT_LEAD.len())? <= 1
-        && r.eq(lead + MACRO_COMPONENT_LEAD.len() + 4, &[1, 0])
+        && lead
+            .checked_add(MACRO_COMPONENT_LEAD.len())
+            .is_some_and(|at| r.pu32(at).is_ok_and(|w| w <= 1))
+        && lead
+            .checked_add(const { MACRO_COMPONENT_LEAD.len() + 4 })
+            .is_some_and(|at| r.eq(at, &[1, 0]))
     {
-        r.skip(z + MACRO_COMPONENT_LEAD.len() + 6);
+        r.skip(
+            z.checked_add(const { MACRO_COMPONENT_LEAD.len() + 6 })
+                .ok_or_else(|| bad("macro feature component lead skip"))?,
+        );
         V::from(r.ptr(None)?)
     } else {
         r.skip(z);
@@ -275,7 +322,12 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     let mut maps = Vec::new();
     loop {
         let z = r.zero_run(r.p, usize::MAX);
-        if !(r.pu16(r.p + z).is_ok_and(|n| n != 0) && r.eq(r.p + z + 2, &STRING_MARKER)) {
+        let Some(at) = r.p.checked_add(z) else {
+            break;
+        };
+        if !(r.pu16(at).is_ok_and(|n| n != 0)
+            && at.checked_add(2).is_some_and(|p| r.eq(p, &STRING_MARKER)))
+        {
             break;
         }
         // A named value map: u16 *n* and *n* names, the counted lead, u16 *k* and *k* values.
@@ -316,7 +368,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     if !maps.is_empty() {
         loop {
             let z = r.zero_run(r.p, MACRO_ICON_GAP);
-            if !objat(r, r.p + z) {
+            if r.p.checked_add(z).is_none_or(|at| !objat(r, at)) {
                 break;
             }
             r.skip(z);
@@ -324,7 +376,11 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
             if sketch::body_selector_at(r, r.p) {
                 // A body's selector, then u16 `0`, a u32 flag, a byte and a u16.
                 body_selector(r)?;
-                if r.zeros(r.p, 2) && objat(r, r.p + PLANE_SELECTOR_TAIL) {
+                if r.zeros(r.p, 2)
+                    && r.p
+                        .checked_add(PLANE_SELECTOR_TAIL)
+                        .is_some_and(|at| objat(r, at))
+                {
                     r.skip(PLANE_SELECTOR_TAIL);
                 }
             }
@@ -333,7 +389,11 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     let mut icons = Vec::new();
     loop {
         let z = r.zero_run(r.p, MACRO_ICON_GAP);
-        if !r.eq(r.p + z, &STRING_MARKER) {
+        if !r
+            .p
+            .checked_add(z)
+            .is_some_and(|at| r.eq(at, &STRING_MARKER))
+        {
             break;
         }
         r.skip(z);

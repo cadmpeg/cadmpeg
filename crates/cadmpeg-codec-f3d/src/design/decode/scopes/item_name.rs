@@ -2,6 +2,8 @@
 //! The name in the relation record of an assembly item: a joint record, a
 //! motion-link relation, or a constraint set.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::as_built_joint_code::{after_properties, members, word};
@@ -91,7 +93,9 @@ fn record<'a>(
     index: u32,
 ) -> Option<(usize, &'a [u8])> {
     let start = *records.offsets(index).first()?;
-    let end = records.next_offset(start + 1).unwrap_or(bytes.len());
+    let end = records
+        .next_offset(start.checked_add(1)?)
+        .unwrap_or(bytes.len());
     Some((start, bytes.get(start..end)?))
 }
 
@@ -101,13 +105,15 @@ fn constraint_set(scope: &[u8]) -> Option<u32> {
     if !(1..=CONSTRAINT_COUNT_LIMIT).contains(&relations) {
         return None;
     }
-    let operands = constraint_scope::LEN + relations * MARKED_REFERENCE_LEN;
+    let operands = relations
+        .checked_mul(MARKED_REFERENCE_LEN)?
+        .checked_add(constraint_scope::LEN)?;
     if View::u32_le_at(scope, operands)? != 2 {
         return None;
     }
     marked_record_reference(
         scope,
-        operands + size_of::<u32>() + 2 * MARKED_REFERENCE_LEN,
+        operands.checked_add(const { size_of::<u32>() + 2 * MARKED_REFERENCE_LEN })?,
     )
 }
 
@@ -126,16 +132,25 @@ fn last_name((start, record): (usize, &[u8])) -> Option<Located<String>> {
     if record.get(end) != Some(&0) {
         return None;
     }
-    let (units, count_at) = (0..=NAME_UNITS).find_map(|units| {
-        let at = end.checked_sub(size_of::<u32>() + 2 * units)?;
-        (usize::try_from(View::u32_le_at(record, at)?).ok() == Some(units)).then_some((units, at))
-    })?;
+    let mut found = None;
+    for units in 0_usize..=NAME_UNITS {
+        let len = units.checked_mul(2)?.checked_add(size_of::<u32>())?;
+        let Some(at) = end.checked_sub(len) else {
+            break;
+        };
+        if View::u32_le_at(record, at).and_then(|value| usize::try_from(value).ok()) == Some(units)
+        {
+            found = Some((units, at));
+            break;
+        }
+    }
+    let (units, count_at) = found?;
     if units == 0 {
         return None;
     }
     let (name, _) = lp_utf16_bounded(record, count_at, units..=units)?;
     (!name.trim().is_empty() && !name.chars().any(char::is_control)).then_some(Located {
         value: name,
-        offset: u64_from_index(start + count_at + size_of::<u32>()),
+        offset: u64_from_index(start.checked_add(count_at)?.checked_add(size_of::<u32>())?),
     })
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered `EXTRACT_FACE` construction relations without authored topology roles.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::operation_record::OperationPayload;
 use super::reference_index::FeatureReferenceToken;
 use cadmpeg_core::decode::View;
@@ -39,26 +41,30 @@ impl TryFrom<Vec<ExtractFaceRelation>> for ExtractFaceLane {
 
 impl ExtractFaceLane {
     fn byte_len(&self) -> usize {
-        2 + self
+        let members: usize = self
             .0
             .iter()
-            .map(|r| 1 + r.left.raw().len() + r.right.raw().len())
-            .sum::<usize>()
+            .map(|r| {
+                [1_usize, r.left.raw().len(), r.right.raw().len()]
+                    .into_iter()
+                    .sum::<usize>()
+            })
+            .sum();
+        [2_usize, members].into_iter().sum()
     }
 
     fn read(bytes: &[u8], at: &mut usize) -> Option<Self> {
-        let Some(&[1, count @ 1..=255]) = bytes.get(*at..*at + 2) else {
+        let &[1, count @ 1..=255] = cadmpeg_core::bytes::take_at(bytes, at, 2_usize)? else {
             return None;
         };
-        *at += 2;
         let mut members = Vec::new();
         for _ in 1..count {
             let &key = bytes.get(*at)?;
-            *at += 1;
+            *at = at.checked_add(1_usize)?;
             let left = bytes.get(*at..).and_then(FeatureReferenceToken::read)?;
-            *at += left.raw().len();
+            *at = at.checked_add(left.raw().len())?;
             let right = bytes.get(*at..).and_then(FeatureReferenceToken::read)?;
-            *at += right.raw().len();
+            *at = at.checked_add(right.raw().len())?;
             members.push(ExtractFaceRelation { key, left, right });
         }
         Some(Self(members))
@@ -99,18 +105,17 @@ impl ExtractFaceEnvelope {
     }
 
     pub(crate) fn byte_len(&self) -> usize {
-        5 + 20
-            + 6
-            + self
-                .lanes
+        [
+            40_usize,
+            self.lanes
                 .iter()
                 .map(ExtractFaceLane::byte_len)
-                .sum::<usize>()
-            + 1
-            + self.terminal.raw().len()
-            + 5
-            + 3
-            + self.navigator_text.len()
+                .sum::<usize>(),
+            self.terminal.raw().len(),
+            self.navigator_text.len(),
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(crate) fn read(record: OperationPayload<'_>) -> Option<Self> {
@@ -122,41 +127,44 @@ impl ExtractFaceEnvelope {
         if bytes.get(1..5) != Some(&[0, 0, 1, 0]) {
             return None;
         }
-        let mut at = 5;
+        let mut at = 5_usize;
         let mut control_words = [0; 4];
         for word in &mut control_words {
             if bytes.get(at) != Some(&1) {
                 return None;
             }
-            let value = View::u32_be_at(bytes, at + 1)?;
+            let value = View::u32_be_at(bytes, at.checked_add(1_usize)?)?;
             *word = value;
-            at += 5;
+            at = at.checked_add(5_usize)?;
         }
-        if bytes.get(at..at + 6) != Some(&[0; 6]) {
+        let zeros_end = at.checked_add(6_usize)?;
+        if bytes.get(at..zeros_end) != Some(&[0; 6]) {
             return None;
         }
-        at += 6;
+        at = zeros_end;
         let first = ExtractFaceLane::read(bytes, &mut at)?;
         let second = ExtractFaceLane::read(bytes, &mut at)?;
         if bytes.get(at) != Some(&255) {
             return None;
         }
-        at += 1;
+        at = at.checked_add(1_usize)?;
         let terminal = bytes.get(at..).and_then(FeatureReferenceToken::read)?;
-        at += terminal.raw().len();
-        if bytes.get(at..at + 5) != Some(&[0; 5]) {
+        at = at.checked_add(terminal.raw().len())?;
+        let tail_zeros_end = at.checked_add(5_usize)?;
+        if bytes.get(at..tail_zeros_end) != Some(&[0; 5]) {
             return None;
         }
-        at += 5;
-        let Some(&[3, len @ 2..=255]) = bytes.get(at..at + 2) else {
+        at = tail_zeros_end;
+        let header_end = at.checked_add(2_usize)?;
+        let Some(&[3, len @ 2..=255]) = bytes.get(at..header_end) else {
             return None;
         };
-        let end = at + usize::from(len);
+        let end = at.checked_add(usize::from(len))?;
         if bytes.get(end) != Some(&0) {
             return None;
         }
         let text = bytes
-            .get(at + 2..end)
+            .get(header_end..end)
             .and_then(|b| std::str::from_utf8(b).ok())?;
         let mut navigator_text = String::new();
         navigator_text.push_str(text);

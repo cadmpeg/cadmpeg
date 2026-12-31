@@ -202,14 +202,14 @@ fn formatted_text_dimension_value<'a>(name: &str, expression: &'a str) -> Option
         if rest[..start].contains('>') {
             return None;
         }
-        let after_start = &rest[start + 1..];
+        let after_start = rest.get(start..)?.strip_prefix('<')?;
         let end = after_start.find('>')?;
         let tag = &after_start[..end];
         if tag.trim().is_empty() || tag.contains('<') {
             return None;
         }
-        tags += 1;
-        rest = &after_start[end + 1..];
+        tags = tags.checked_add(1)?;
+        rest = after_start.get(end..)?.strip_prefix('>')?;
     }
     (tags > 0 && !rest.contains('>')).then_some(expression)
 }
@@ -427,12 +427,14 @@ pub(crate) fn format_native_scalar(
     expression: Option<&str>,
 ) -> Option<String> {
     if let Some(display) = expression.and_then(dimension_display) {
+        let trimmed =
+            expression.map(|value| crate::history::literals::strip_dimension_count(value.trim()));
         let prefix = match display {
-            DimensionDisplay::Diameter => expression
-                .filter(|value| value.trim().starts_with("&lt;MOD-DIAM&gt;"))
+            DimensionDisplay::Diameter => trimmed
+                .filter(|value| value.starts_with("&lt;MOD-DIAM&gt;"))
                 .map_or("<MOD-DIAM>", |_| "&lt;MOD-DIAM&gt;"),
-            DimensionDisplay::Radius => expression
-                .filter(|value| value.trim().starts_with("&lt;MOD-RHO&gt;"))
+            DimensionDisplay::Radius => trimmed
+                .filter(|value| value.starts_with("&lt;MOD-RHO&gt;"))
                 .map_or("<MOD-RHO>", |_| "&lt;MOD-RHO&gt;"),
         };
         Some(format!(
@@ -594,7 +596,7 @@ pub(crate) fn parameters_with_unevaluable_expressions(
     }
     let names = parameter_names(parameters, feature_names, global_owners);
     let mut states = parameter_value_states(parameters, configurations, false);
-    let mut count = 0;
+    let mut count = 0_usize;
     for parameter in parameters {
         let equation = Equation::read(&parameter.expression);
         for values in &mut states {
@@ -607,7 +609,9 @@ pub(crate) fn parameters_with_unevaluable_expressions(
             if evaluated.is_none()
                 && text_parameter_literal(&parameter.name, &parameter.expression).is_none()
             {
-                count += 1;
+                count = count.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("SLDPRT unevaluable parameter count overflow")
+                })?;
                 break;
             }
         }
@@ -641,7 +645,7 @@ pub(crate) fn parameters_with_incoherent_evaluated_values(
     }
     let names = parameter_names(parameters, feature_names, global_owners);
     let mut states = parameter_value_states(parameters, configurations, true);
-    let mut count = 0;
+    let mut count = 0_usize;
     for parameter in parameters
         .iter()
         .filter(|parameter| !parameter.dependencies.is_empty())
@@ -661,7 +665,9 @@ pub(crate) fn parameters_with_incoherent_evaluated_values(
                 values.insert(id, value);
             }
             if incoherent {
-                count += 1;
+                count = count.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("SLDPRT incoherent parameter count overflow")
+                })?;
                 break;
             }
         }

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History state lookup, state pairs, and state reachability.
-
-use std::collections::HashMap;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::fast_map::FastMap;
 use crate::history_records::{AsmDeltaState, AsmHistory};
@@ -159,8 +158,8 @@ pub fn pair_holders<'l>(
 pub struct StateLookup<'a> {
     names: FastMap<&'a str, Option<usize>>,
     holders: FastMap<i64, Vec<usize>>,
-    /// The number of histories that store each state id, once or more often.
-    stores: FastMap<i64, usize>,
+    /// Whether a state id is stored more than once (`false` = once, `true` = multiple).
+    stores: FastMap<i64, bool>,
     histories: &'a [AsmHistory],
 }
 
@@ -168,11 +167,14 @@ impl<'a> StateLookup<'a> {
     pub fn new(histories: &'a [AsmHistory]) -> Self {
         let mut names = FastMap::default();
         let mut holders = FastMap::<_, Vec<_>>::default();
-        let mut stores = FastMap::<_, usize>::default();
+        let mut stores = FastMap::<_, bool>::default();
         for (h, history) in histories.iter().enumerate() {
             cadmpeg_core::decode::insert_unique(&mut names, history.id.as_str(), h);
             for (&id, link) in &history.links().0 {
-                *stores.entry(id).or_default() += 1;
+                stores
+                    .entry(id)
+                    .and_modify(|multiple| *multiple = true)
+                    .or_insert(false);
                 if link.is_some() {
                     holders.entry(id).or_default().push(h);
                 }
@@ -203,7 +205,7 @@ impl<'a> StateLookup<'a> {
 
     /// Whether one history alone stores a state `id`.
     pub fn is_in_one_history(&self, id: i64) -> bool {
-        self.stores.get(&id) == Some(&1)
+        self.stores.get(&id) == Some(&false)
     }
 
     pub fn candidates(&self, id: i64, previous: Option<i64>) -> Vec<usize> {
@@ -238,12 +240,11 @@ impl<'a> StateLookup<'a> {
     }
 }
 
-pub fn histories_of_scope<'a, S: ::std::hash::BuildHasher>(
-    scope_id: &str,
-    scope_histories: &HashMap<String, String, S>,
+pub fn histories_of_scope<'a>(
+    bound: Option<&str>,
     histories: &'a [AsmHistory],
 ) -> &'a [AsmHistory] {
-    let Some(bound) = scope_histories.get(scope_id) else {
+    let Some(bound) = bound else {
         return histories;
     };
     bound_history_index(histories, bound)
@@ -403,21 +404,21 @@ fn linked_previous_state<'h>(
     (previous, holder.filter(|_| !multiple))
 }
 
-pub fn scope_states<'h, S: ::std::hash::BuildHasher>(
+pub fn scope_states<'h>(
     scope: &crate::records::feature::scope::DesignParameterScope,
-    scope_histories: &HashMap<String, String, S>,
+    bound: Option<&str>,
     histories: &'h [AsmHistory],
 ) -> Option<ScopeStates> {
     let state_id = scope.history_state_id()?;
     let named = scope.previous_history_state_id();
     let indexed = || histories.iter().enumerate();
     let links = |(index, history): (usize, &'h AsmHistory)| (index, history.links());
-    let (history, previous) = if let Some(bound) = scope_histories.get(&scope.id) {
+    let (history, previous) = if let Some(bound) = bound {
         let history = bound_history_index(histories, bound);
         let previous = if let Some(previous) = named {
             PreviousState::Linked(previous, PredecessorSource::Stored)
         } else {
-            let bound_histories = indexed().filter(|(_, history)| &history.id == bound);
+            let bound_histories = indexed().filter(|(_, history)| history.id == bound);
             let (previous, _) = linked_previous_state(
                 bound_histories.map(links),
                 state_id,
@@ -429,7 +430,7 @@ pub fn scope_states<'h, S: ::std::hash::BuildHasher>(
                 PreviousState::Unheld | PreviousState::Unnamed => {
                     linked_previous_state(
                         indexed()
-                            .filter(|(_, history)| &history.id != bound)
+                            .filter(|(_, history)| history.id != bound)
                             .map(links),
                         state_id,
                         previous,
@@ -539,16 +540,6 @@ pub fn history_state_pair(
         &history.states()[state],
         &history.states()[previous],
     ))
-}
-
-pub fn insert_scope_history_binding<S: ::std::hash::BuildHasher>(
-    resolved: &mut HashMap<String, String, S>,
-    scope_id: &str,
-    history_id: &str,
-) {
-    let scope = scope_id.to_owned();
-    let history = history_id.to_owned();
-    resolved.insert(scope, history);
 }
 
 pub fn inserts_body(state: &crate::history_records::AsmDeltaState, slot: i64) -> bool {

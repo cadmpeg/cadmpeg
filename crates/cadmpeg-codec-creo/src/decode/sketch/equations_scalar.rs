@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section-equation scalar constraints, seeds, and resolved scalar values.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 
@@ -28,7 +29,6 @@ const EPS_RADIAL_ANGLE: f64 = 1.0e-9;
 const EPS_RADIAL_ZERO: f64 = 1.0e-12;
 const EPS_AXIS_DISTANCE: f64 = 1.0e-9;
 const EPS_AXIS_ZERO: f64 = 1.0e-12;
-const EPS_SCALAR_EQUALITY: f64 = 1.0e-9;
 
 pub(super) fn active_rows<T>(rows: Vec<T>, active: impl Fn(&T) -> Option<bool>) -> Vec<T> {
     rows.into_iter()
@@ -657,19 +657,24 @@ pub(super) fn section_equation_scalar_seed_values(
         .into_iter()
         .map(|key| (key, None))
         .collect::<BTreeMap<_, _>>();
+    let mut by_variable =
+        BTreeMap::<SectionScalarVariable, Vec<crate::feature::definitions::ScalarLane>>::new();
     for row in &variables.rows {
         if matches!(row.variable_type, VariableType::U | VariableType::V) {
             continue;
         }
-        let variable = (row.variable_type, row.key);
-        match row.value.value() {
-            Some(value) if value.is_finite() => {
-                merge_scalar_value_candidate(&mut values, variable, value);
-            }
-            Some(_) => {
+        by_variable
+            .entry((row.variable_type, row.key))
+            .or_default()
+            .push(row.value);
+    }
+    for (variable, lanes) in by_variable {
+        match crate::feature::definitions::reconcile_scalar_rows(lanes.into_iter()) {
+            Ok(Some(value)) => merge_scalar_value_candidate(&mut values, variable, value.get()),
+            Ok(None) => {}
+            Err(()) => {
                 values.insert(variable, None);
             }
-            None => {}
         }
     }
     for (variable, value) in section_equation_scalar_equalities(definition) {
@@ -855,7 +860,7 @@ pub(super) fn section_equation_scalar_values_from_coordinates(
         };
         let mut invalid = false;
         let mut candidates = [None; 2];
-        let mut candidate_count = 0;
+        let mut candidate_count = 0_usize;
         for (coordinate, variable) in SectionAxis::ALL.into_iter().zip(constraint.coordinates) {
             let Some(value) = point[coordinate.index()] else {
                 continue;
@@ -865,8 +870,16 @@ pub(super) fn section_equation_scalar_values_from_coordinates(
                 break;
             }
             if !seed_values.contains_key(&variable) {
-                candidates[candidate_count] = Some((variable, value));
-                candidate_count += 1;
+                let Some(slot) = candidates.get_mut(candidate_count) else {
+                    invalid = true;
+                    break;
+                };
+                *slot = Some((variable, value));
+                let Some(next) = candidate_count.checked_add(1_usize) else {
+                    invalid = true;
+                    break;
+                };
+                candidate_count = next;
             }
         }
         if !invalid {
@@ -1039,48 +1052,51 @@ fn scalar_equality_values_for_components(
     rows: &[crate::feature::definitions::FeatureVariableRow],
     components: &[BTreeSet<SectionScalarVariable>],
 ) -> BTreeMap<SectionScalarVariable, Result<Option<f64>, ()>> {
-    let mut values = BTreeMap::<SectionScalarVariable, Vec<f64>>::new();
-    let mut invalid = BTreeSet::<SectionScalarVariable>::new();
+    let mut lanes_by_variable =
+        BTreeMap::<SectionScalarVariable, Vec<crate::feature::definitions::ScalarLane>>::new();
     for row in rows {
         if matches!(row.variable_type, VariableType::U | VariableType::V) {
             continue;
         }
-        let variable = (row.variable_type, row.key);
-        if row.value == crate::feature::definitions::ScalarLane::OpaqueFullWidth {
-            invalid.insert(variable);
-        }
-        match row.value.value() {
-            Some(value) if value.is_finite() => {
-                let samples = values.entry(variable).or_default();
-                samples.push(value);
-            }
-            Some(_) => {
-                invalid.insert(variable);
-            }
-            None => {}
-        }
+        lanes_by_variable
+            .entry((row.variable_type, row.key))
+            .or_default()
+            .push(row.value);
     }
+    let value_by_variable = lanes_by_variable
+        .into_iter()
+        .map(|(variable, lanes)| {
+            (
+                variable,
+                crate::feature::definitions::reconcile_scalar_rows(lanes.into_iter()),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
 
-    let mut resolved = BTreeMap::new();
+    let mut resolved = value_by_variable
+        .iter()
+        .filter_map(|(&variable, value)| matches!(value, Err(())).then_some((variable, Err(()))))
+        .collect::<BTreeMap<_, _>>();
     for component in components {
-        let value = if component.iter().any(|variable| invalid.contains(variable)) {
-            Err(())
-        } else {
-            let component_values = || {
-                component
-                    .iter()
-                    .flat_map(|variable| values.get(variable).into_iter().flatten().copied())
-            };
-            match component_values().next() {
-                None => Ok(None),
-                Some(first) => {
-                    let scale = component_values().map(f64::abs).fold(1.0, f64::max);
-                    component_values()
-                        .all(|value| (value - first).abs() <= EPS_SCALAR_EQUALITY * scale)
-                        .then_some(Some(first))
-                        .ok_or(())
+        let mut has_error = false;
+        let mut values = Vec::new();
+        for variable in component {
+            match value_by_variable.get(variable) {
+                Some(Ok(Some(value))) => {
+                    values.push(crate::feature::definitions::ScalarLane::Value(value.get()));
+                }
+                Some(Ok(None)) | None => {}
+                Some(Err(())) => {
+                    has_error = true;
+                    break;
                 }
             }
+        }
+        let value = if has_error {
+            Err(())
+        } else {
+            crate::feature::definitions::reconcile_scalar_rows(values.into_iter())
+                .map(|value| value.map(cadmpeg_ir::scalar::FiniteReal::get))
         };
         for variable in component.iter().copied() {
             resolved.insert(variable, value);
@@ -1272,7 +1288,7 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                         let derived_angle = delta[1].atan2(delta[0]);
                         if angle_value.is_some_and(|value| {
                             let difference =
-                                (value.get() - derived_angle).rem_euclid(std::f64::consts::TAU);
+                                f64::rem_euclid(value.get() - derived_angle, std::f64::consts::TAU);
                             difference.min(std::f64::consts::TAU - difference) > EPS_RADIAL_ANGLE
                         }) {
                             return None;
@@ -1652,16 +1668,14 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
                 if !stored.is_finite() || stored < 0.0 {
                     return None;
                 }
-                let mut matches = matches_distance(stored);
-                let value = matches.next()?;
-                matches.next().is_none().then_some(value)?
+                let matches = matches_distance(stored);
+                cadmpeg_core::decode::exactly_one(matches)?
             } else {
-                let mut nonzero = SectionAxis::ALL.into_iter().zip(deltas.iter())
+                let nonzero = SectionAxis::ALL.into_iter().zip(deltas.iter())
                     .filter_map(|(coordinate, delta)| {
                         (*delta > EPS_AXIS_ZERO).then_some((coordinate, *delta))
                     });
-                let value = nonzero.next()?;
-                nonzero.next().is_none().then_some(value)?
+                cadmpeg_core::decode::exactly_one(nonzero)?
             };
             Some(SectionFunctionFortyThreeAxisDistance {
                 first: first_u.key,
@@ -1692,5 +1706,6 @@ pub(super) fn complete_section_equations(
     let equations =
         crate::feature::definitions::equation_table(&definition.body, 0, definition.body.len())?;
     let declared_count = usize::try_from(equations.declared_count).ok()?;
-    (declared_count == equations.rows.len() + 1).then_some((variables, equations))
+    (equations.rows.len().checked_add(1_usize) == Some(declared_count))
+        .then_some((variables, equations))
 }

@@ -29,7 +29,7 @@ use crate::scalar::{
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize, P: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName, P: Serialize",
         deserialize = "Q: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
     )
 )]
@@ -51,7 +51,7 @@ pub enum RadialDimension<Q, P = ParameterId> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -165,7 +165,7 @@ impl<Q> Span<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -249,7 +249,7 @@ impl<Q> Span<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -602,7 +602,7 @@ pub struct LinearRun {
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -655,7 +655,7 @@ impl<Q> PatternRun<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -700,7 +700,7 @@ pub enum RunSides<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -810,7 +810,7 @@ pub enum Spacing<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -997,6 +997,14 @@ pub struct Joint {
         deserialize_with = "deserialize_alignment"
     )]
     pub alignment: Option<Alignment>,
+    /// Whether a solver keeps the joint out of the articulation of the
+    /// components that it connects, as a joint that closes a loop of it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_outside_articulation"
+    )]
+    pub outside_articulation: Option<bool>,
     /// Source options whose effect is not established.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub native_options: NativeOptions,
@@ -1245,6 +1253,10 @@ pub enum JointKind {
     },
     /// A source joint kind whose meaning is not established.
     Native(NonBlankString),
+    /// Two axes coincide, and neither component turns about them against the
+    /// other.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    ConcentricLocked,
 }
 
 /// The degrees of freedom a motion joint leaves. An axis is an axis of the
@@ -1389,7 +1401,7 @@ pub enum AxisLimits {
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -1816,6 +1828,11 @@ cadmpeg_core::named_optional_field!(deserialize_profile<T>, T, "profile");
 cadmpeg_core::named_optional_field!(deserialize_radius<T>, T, "radius");
 cadmpeg_core::named_optional_field!(deserialize_tip<T>, T, "tip");
 cadmpeg_core::named_optional_field!(deserialize_alignment<T>, T, "alignment");
+cadmpeg_core::named_optional_field!(
+    deserialize_outside_articulation,
+    bool,
+    "outside_articulation"
+);
 cadmpeg_core::named_optional_field!(deserialize_angle<T>, T, "angle");
 cadmpeg_core::named_optional_field!(deserialize_axes<T>, T, "axes");
 cadmpeg_core::named_optional_field!(deserialize_contact<T>, T, "contact");

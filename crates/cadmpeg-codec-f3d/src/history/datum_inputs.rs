@@ -18,6 +18,7 @@ use super::vertex_recipes::{common_recipe_vertex, input_state};
 use crate::design::decode::operands::datum_inputs::{
     DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -73,7 +74,7 @@ pub(super) fn prepare_datum_inputs<'a>(
     picks: &'a [DatumInputPick],
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Vec<(usize, usize, DatumInputJob<'a>)> {
     let order = crate::design::features::ordinals(scopes, timelines);
     let features = FeatureStates::new(scopes, &order.positions, histories, scope_histories);
@@ -254,7 +255,7 @@ pub(crate) fn bind(
     picks: Vec<DatumInputPick>,
     timelines: &[DesignFeatureTimeline],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     model_blobs: &[String],
 ) -> Result<(), CodecError> {
     let jobs = prepare_datum_inputs(scopes, &picks, timelines, histories, scope_histories);
@@ -556,7 +557,13 @@ impl<'a> Surroundings<'a> {
             .and_then(|plane| Some((plane.origin, plane.normal.unit()?)));
         let holds = |point: Point3| {
             plane.is_some_and(|(origin, normal)| {
-                point.vector_from(origin).dot(normal).abs() <= EPS_DATUM_INPUT_MM
+                cadmpeg_ir::design::sketch_measure::Straight::new(
+                    Vector3::new(origin.x, origin.y, origin.z),
+                    normal,
+                )
+                .along(Vector3::new(point.x, point.y, point.z))
+                .abs()
+                    <= EPS_DATUM_INPUT_MM
             })
         };
         let normal_to = |point, direction: Vector3| {
@@ -647,7 +654,12 @@ impl<'a> Surroundings<'a> {
 }
 
 fn line_holds(origin: Point3, direction: Vector3, point: Point3) -> bool {
-    point.vector_from(origin).cross(direction).norm() <= EPS_DATUM_INPUT_MM
+    cadmpeg_ir::design::sketch_measure::Straight::new(
+        Vector3::new(origin.x, origin.y, origin.z),
+        direction,
+    )
+    .distance(Vector3::new(point.x, point.y, point.z))
+        <= EPS_DATUM_INPUT_MM
 }
 
 fn same_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {

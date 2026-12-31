@@ -2,6 +2,8 @@
 //! `SmartPaint` material appearances and display facet meshes from
 //! `Public Access Data` (`ironcad.md` §3.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
@@ -133,7 +135,9 @@ pub(crate) fn project(
             }
             facets.push(part.facet);
         }
-        let entities = u64_from_index(unique.len() + binding_count);
+        let entities = u64_from_index(unique.len())
+            .checked_add(u64_from_index(binding_count))
+            .ok_or_else(|| CodecError::Malformed("appearance entity count overflows".into()))?;
         if let Err(limit) = ctx.admit_optional(0, entities, "admit IronCAD SmartPaint appearances")
         {
             return Ok(Err(container::unheld(&limit, "the appearances")));
@@ -234,7 +238,10 @@ fn bind(paints: Vec<SmartPaint>, of_part: &[usize], result_bodies: &[Vec<BodyId>
                 &cadmpeg_ir::identity_namespace!("ironcad", "model", "appearance-binding"),
                 u64_from_index(binding_ordinal),
             );
-            binding_ordinal += 1;
+            binding_ordinal = match binding_ordinal.checked_add(1) {
+                Some(next) => next,
+                None => return,
+            };
             ir.model.appearance_bindings.push(AppearanceBinding::new(
                 id,
                 AppearanceTarget::Body(body_id.clone()),
@@ -264,7 +271,9 @@ fn parse_part_data(payload: &[u8]) -> Option<Vec<PartData>> {
     if root_len < 8 || root_len.checked_add(SMARTPAINT_RECORD_LEN)? != payload.len() {
         return None;
     }
-    if payload.get(root_len..root_len + SMARTPAINT_GUID.len()) != Some(SMARTPAINT_GUID.as_slice()) {
+    if payload.get(root_len..root_len.checked_add(SMARTPAINT_GUID.len())?)
+        != Some(SMARTPAINT_GUID.as_slice())
+    {
         return None;
     }
     let mut parts = Vec::new();
@@ -286,25 +295,35 @@ fn walk_node(
     let mut after_nonempty_node = false;
     let mut has_record = false;
     while pos < end {
-        if pos + 8 <= end {
-            let w0 = View::u32_le_at(payload, pos)?;
-            let w1 = View::u32_le_at(payload, pos + 4)?;
-            let node_len = usize::try_from(w0).ok()?;
-            if w1 == 0 && node_len >= 8 && pos.checked_add(node_len)? <= end {
-                let child_end = pos + node_len;
-                let child_has =
-                    walk_node(payload, pos + 8, child_end, depth + 1, inside_part, parts)?;
-                if child_has {
-                    has_record = true;
-                    after_nonempty_node = true;
-                } else {
-                    after_nonempty_node = false;
+        if let Some(hdr_end) = pos.checked_add(8) {
+            if hdr_end <= end {
+                let w0 = View::u32_le_at(payload, pos)?;
+                let w1 = View::u32_le_at(payload, pos.checked_add(4)?)?;
+                let node_len = usize::try_from(w0).ok()?;
+                if w1 == 0 && node_len >= 8 {
+                    let child_end = pos.checked_add(node_len)?;
+                    if child_end <= end {
+                        let child_has = walk_node(
+                            payload,
+                            hdr_end,
+                            child_end,
+                            depth.checked_add(1)?,
+                            inside_part,
+                            parts,
+                        )?;
+                        if child_has {
+                            has_record = true;
+                            after_nonempty_node = true;
+                        } else {
+                            after_nonempty_node = false;
+                        }
+                        pos = child_end;
+                        continue;
+                    }
                 }
-                pos = child_end;
-                continue;
             }
         }
-        if payload.get(pos..pos + 4) == Some(DATA_RECORD_MARKER.as_slice()) {
+        if payload.get(pos..pos.checked_add(4)?) == Some(DATA_RECORD_MARKER.as_slice()) {
             let sp = find_from(payload, &SMARTPAINT_GUID, pos)?;
             let rec_end = sp.checked_add(SMARTPAINT_RECORD_LEN)?;
             if rec_end > end {
@@ -338,23 +357,27 @@ fn walk_node(
 fn parse_record_facet_mesh(payload: &[u8], start: usize, end: usize) -> Option<FacetMesh> {
     let record = payload.get(start..end)?;
     if View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET)? != FACET_TABLE_TAG
-        || View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET + 4)? != FACET_MESH_COUNT
+        || View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET.checked_add(4)?)? != FACET_MESH_COUNT
     {
         return None;
     }
-    let face_count =
-        usize::try_from(View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET + 8)?).ok()?;
+    let face_count = usize::try_from(View::u32_le_at(
+        record,
+        FACET_RECORD_HEADER_OFFSET.checked_add(8)?,
+    )?)
+    .ok()?;
     let ids_start = FACET_RECORD_HEADER_OFFSET.checked_add(16)?;
     let ids_bytes = face_count.checked_mul(4)?;
     let header_at = ids_start.checked_add(ids_bytes)?;
     // Verify each stored face identifier fits before the mesh header.
     record.get(ids_start..header_at)?;
     let byte_len = usize::try_from(View::u32_le_at(record, header_at)?).ok()?;
-    if View::u32_le_at(record, header_at + 4)? != 0 || View::u32_le_at(record, header_at + 8)? != 0
+    if View::u32_le_at(record, header_at.checked_add(4)?)? != 0
+        || View::u32_le_at(record, header_at.checked_add(8)?)? != 0
     {
         return None;
     }
-    let last_face = usize::try_from(View::u32_le_at(record, header_at + 12)?).ok()?;
+    let last_face = usize::try_from(View::u32_le_at(record, header_at.checked_add(12)?)?).ok()?;
     if last_face.checked_add(1)? != face_count {
         return None;
     }
@@ -441,7 +464,8 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
                 return None;
             }
             let mut polygon = Vec::with_capacity(arity);
-            for slot in (cursor + 1)..next {
+            let slot_start = cursor.checked_add(1)?;
+            for slot in slot_start..next {
                 let raw = View::u32_le_at(poly_words, slot.checked_mul(4)?)?;
                 let index = usize::try_from(raw & FACET_INDEX_MASK).ok()?;
                 if index >= n_vertices {
@@ -540,7 +564,7 @@ pub(crate) fn parse_legacy_facet_mesh(
     let tail_at = LEGACY_FACET_HEADER_LEN.checked_add(ids_bytes)?;
     record.get(LEGACY_FACET_HEADER_LEN..tail_at)?;
     let skipped = usize::try_from(View::u32_le_at(record, tail_at)?).ok()?;
-    let last_face = usize::try_from(View::u32_le_at(record, tail_at + 4)?).ok()?;
+    let last_face = usize::try_from(View::u32_le_at(record, tail_at.checked_add(4)?)?).ok()?;
     if skipped > face_count || last_face.checked_add(1)? != face_count {
         return None;
     }
@@ -549,7 +573,7 @@ pub(crate) fn parse_legacy_facet_mesh(
     if record.get(guid_at..body_start)? != FACET_MESH_GUID.as_slice() {
         return None;
     }
-    parse_legacy_face_records(record.get(body_start..)?, face_count - skipped)
+    parse_legacy_face_records(record.get(body_start..)?, face_count.checked_sub(skipped)?)
 }
 
 fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetMesh> {
@@ -602,7 +626,8 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
                 return None;
             }
             let mut polygon = Vec::with_capacity(arity);
-            for slot in (cursor + 1)..next {
+            let slot_start = cursor.checked_add(1)?;
+            for slot in slot_start..next {
                 let raw = View::u16_le_at(poly_words, slot.checked_mul(2)?)?;
                 let index = usize::from(raw & LEGACY_FACET_INDEX_MASK);
                 if index >= n_vertices {
@@ -735,21 +760,38 @@ fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]
             && cross(c, a, p) * sign >= -EAR_EPS
     };
     let mut rem = polygon.to_vec();
-    let mut tris = Vec::with_capacity(polygon.len() - 2);
-    let Some(max_steps) = polygon.len().checked_mul(polygon.len()) else {
-        for idx in 1..rem.len() - 1 {
-            tris.push([rem[0], rem[idx], rem[idx + 1]]);
+    let mut tris = Vec::with_capacity(polygon.get(2..).map_or(0, <[usize]>::len));
+    let push_fan = |rem: &[usize], tris: &mut Vec<[usize; 3]>| {
+        if let Some((&first, rest)) = rem.split_first() {
+            for pair in rest.windows(2) {
+                tris.push([first, pair[0], pair[1]]);
+            }
         }
+    };
+    let Some(max_steps) = polygon.len().checked_mul(polygon.len()) else {
+        push_fan(&rem, &mut tris);
         return tris;
     };
     let mut steps = 0_usize;
     while rem.len() > 3 && steps < max_steps {
-        steps += 1;
+        let Some(next_steps) = steps.checked_add(1) else {
+            break;
+        };
+        steps = next_steps;
         let len = rem.len();
         let mut clipped = false;
         for k in 0..len {
-            let prev = (k + len - 1) % len;
-            let next = (k + 1) % len;
+            let prev = match k.checked_sub(1) {
+                Some(p) => p,
+                None => match len.checked_sub(1) {
+                    Some(last) => last,
+                    None => return tris,
+                },
+            };
+            let next = match k.checked_add(1) {
+                Some(n) if n < len => n,
+                _ => 0,
+            };
             let (ia, ib, ic) = (rem[prev], rem[k], rem[next]);
             let (a, b, c) = (project(ia), project(ib), project(ic));
             if cross(a, b, c) * sign <= EAR_EPS {
@@ -768,9 +810,7 @@ fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]
         }
         if !clipped {
             // Fall back to fan on degenerate near-collinear polygons.
-            for idx in 1..rem.len() - 1 {
-                tris.push([rem[0], rem[idx], rem[idx + 1]]);
-            }
+            push_fan(&rem, &mut tris);
             return tris;
         }
     }
@@ -831,17 +871,20 @@ pub(crate) fn project_legacy(
             binding_pairs.push((bodies.clone(), app_idx));
         }
         if !unique.is_empty() && binding_count > 0 {
-            let entities = u64_from_index(unique.len() + binding_count);
-            if ctx
-                .admit_optional(0, entities, "admit IronCAD legacy SmartPaint appearances")
-                .is_ok()
+            if let Some(entities) =
+                u64_from_index(unique.len()).checked_add(u64_from_index(binding_count))
             {
-                let bodies_per_part: Vec<Vec<BodyId>> = binding_pairs
-                    .iter()
-                    .map(|(bodies, _)| bodies.clone())
-                    .collect();
-                let indices: Vec<usize> = binding_pairs.iter().map(|(_, idx)| *idx).collect();
-                bind(unique, &indices, &bodies_per_part, ir);
+                if ctx
+                    .admit_optional(0, entities, "admit IronCAD legacy SmartPaint appearances")
+                    .is_ok()
+                {
+                    let bodies_per_part: Vec<Vec<BodyId>> = binding_pairs
+                        .iter()
+                        .map(|(bodies, _)| bodies.clone())
+                        .collect();
+                    let indices: Vec<usize> = binding_pairs.iter().map(|(_, idx)| *idx).collect();
+                    bind(unique, &indices, &bodies_per_part, ir);
+                }
             }
         }
     }
@@ -856,17 +899,18 @@ fn parse_smartpaint(payload: &[u8], at: usize) -> Option<SmartPaint> {
 }
 
 fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
-    let r = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET)?;
-    let g = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 8)?;
-    let b = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 16)?;
-    let transparency = View::f64_le_at(payload, at + TRANSPARENCY_OFFSET)?;
+    let field = |offset: usize| at.checked_add(offset);
+    let r = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?)?;
+    let g = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(8)?)?;
+    let b = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(16)?)?;
+    let transparency = View::f64_le_at(payload, field(TRANSPARENCY_OFFSET)?)?;
     let color = Color::new(r, g, b, transparency)?.invert_alpha();
-    let shininess = View::f64_le_at(payload, at + SHININESS_OFFSET).and_then(FiniteReal::new);
+    let shininess = View::f64_le_at(payload, field(SHININESS_OFFSET)?).and_then(FiniteReal::new);
     let diffuse_intensity =
-        View::f64_le_at(payload, at + DIFFUSE_INTENSITY_OFFSET).and_then(FiniteReal::new);
+        View::f64_le_at(payload, field(DIFFUSE_INTENSITY_OFFSET)?).and_then(FiniteReal::new);
     let specular_intensity =
-        View::f64_le_at(payload, at + SPECULAR_INTENSITY_OFFSET).and_then(FiniteReal::new);
-    let ior = View::f64_le_at(payload, at + IOR_OFFSET).and_then(FiniteReal::new);
+        View::f64_le_at(payload, field(SPECULAR_INTENSITY_OFFSET)?).and_then(FiniteReal::new);
+    let ior = View::f64_le_at(payload, field(IOR_OFFSET)?).and_then(FiniteReal::new);
     Some(SmartPaint {
         color,
         shininess,

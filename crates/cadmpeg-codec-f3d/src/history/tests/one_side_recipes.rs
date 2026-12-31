@@ -11,7 +11,6 @@ use cadmpeg_f3d_native::history_records::{
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
-use std::collections::HashMap;
 
 const TREATED: i64 = 31;
 const FACES: [i64; 2] = [10, 20];
@@ -209,7 +208,8 @@ pub(super) fn bind_recipe_updating(
             offset: 32,
         }),
     };
-    let owners = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let owners =
+        crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]);
     let (_, notes) = bind_edge_operand_history_candidates_with_notes(
         std::slice::from_mut(&mut operand),
         &[scope],
@@ -399,6 +399,7 @@ fn a_path_recipe_of_one_clause_binds_the_closed_edge_that_the_feature_keeps() {
             DesignFeatureKind::Sweep,
             DesignFeatureKind::Pipe,
             DesignFeatureKind::Loft,
+            DesignFeatureKind::PathPattern,
         ] {
             let (operand, notes) = bind_recipe(
                 kind,
@@ -420,6 +421,7 @@ fn a_path_recipe_without_clauses_binds_no_edge() {
         DesignFeatureKind::Sweep,
         DesignFeatureKind::Pipe,
         DesignFeatureKind::Loft,
+        DesignFeatureKind::PathPattern,
     ] {
         let (operand, notes) = bind_recipe(
             kind,

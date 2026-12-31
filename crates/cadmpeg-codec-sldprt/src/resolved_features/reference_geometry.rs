@@ -1,5 +1,7 @@
 //! Reference-plane, reference-axis, reference-point, and coordinate-system geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_cells::{identity, is_identity};
 use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
@@ -15,7 +17,8 @@ use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::history::literals::parse_point3_mm;
 use crate::history::literals::{
-    parse_dimension_display_length, valid_direction, valid_plane_frame, DisplayNumber,
+    parse_dimension_display_length, parse_dimension_display_length_in, valid_direction,
+    valid_plane_frame, DisplayNumber,
 };
 use crate::history::project::{source_lookup_key, unique_source_bindings};
 use crate::records::{classify, principal_plane_with_siblings};
@@ -109,8 +112,15 @@ fn reconcile_reference_plane_frame_with_source(
 const FIXED_PLANE_DATA_CLASSES: [&str; 2] = ["moFixedRefPlnData_c", "moAbsoluteRefPlnData_c"];
 
 fn is_plane_data(class: &FeatureInputClass) -> bool {
-    class.name.ends_with("RefPlnData_c") || class.name.ends_with("RefplaneData_c")
+    names_plane_data(&class.name)
 }
+
+fn names_plane_data(class: &str) -> bool {
+    class.ends_with("RefPlnData_c") || class.ends_with("RefplaneData_c")
+}
+
+/// Reads the plane-data object that the declaration of a class at an offset starts.
+type PlaneDataReader = fn(&[u8], usize, &str) -> Option<PlaneFrame>;
 
 type Readings<'a, T> = BTreeMap<(usize, usize), Vec<Reading<'a, T>>>;
 
@@ -253,17 +263,18 @@ pub(super) fn reference_planes(
                 ));
             }
             let constraint = constraint_midplane_frame(bytes)?;
-            let mut anchored_frames = Vec::new();
-            for class in &lane.classes {
-                let frame = (|| {
+            let anchored = |read: PlaneDataReader| {
+                let own = lane.classes.iter().filter_map(|class| {
                     let offset = usize::try_from(class.offset).ok()?;
-                    (start..end).contains(&offset).then(|| {
-                        constraint_reference_plane_frame(&lane.native_payload, offset, &class.name)
-                    })?
-                })();
-                if let Some(frame) = frame {
-                    anchored_frames.push(frame);
-                }
+                    (start..end)
+                        .contains(&offset)
+                        .then(|| read(&lane.native_payload, offset, &class.name))?
+                });
+                own.collect::<Vec<_>>()
+            };
+            let mut anchored_frames = anchored(constraint_reference_plane_frame);
+            if anchored_frames.is_empty() {
+                anchored_frames = anchored(flagged_reference_plane_frame);
             }
             anchored_frames.sort_by(|left, right| {
                 reference_plane_frame_key(left).cmp(&reference_plane_frame_key(right))
@@ -399,13 +410,7 @@ pub(super) fn reference_planes(
 }
 
 fn displayed_offset_distance(text: &str, unit: Option<UnitSymbol>) -> Option<Length> {
-    let (Some(shown), Some(unit)) = (DisplayNumber::of(text), unit) else {
-        return parse_dimension_display_length(text);
-    };
-    let (factor, quantity) = unit.canonical();
-    (quantity == Quantity::LENGTH)
-        .then(|| Length::new(shown.number * factor))
-        .flatten()
+    parse_dimension_display_length_in(text, unit)
 }
 
 /// The distance the `D1` parameter object of the reference plane whose object
@@ -461,14 +466,23 @@ fn plane_data_head(lane: &FeatureInputLane, start: usize, end: usize) -> Option<
         .iter()
         .filter(|class| is_plane_data(class))
         .filter_map(|class| {
+            let class_len = 2_usize.checked_add(class.name.len())?;
             usize::try_from(class.offset)
                 .ok()?
-                .checked_add(CLASS_MARKER.len() + 2 + class.name.len())
+                .checked_add(CLASS_MARKER.len().checked_add(class_len)?)
         })
         .collect::<HashSet<_>>();
     (name_end(payload, start)?..end.min(payload.len()))
-        .filter(|at| declared.contains(at) || behind_class_token(payload, *at))
+        .filter(|at| {
+            declared.contains(at)
+                || behind_class_token(payload, *at)
+                || behind_large_class_tag(payload, *at)
+        })
         .find_map(|at| plane_data_head_at(payload, at))
+}
+
+fn slice_at(payload: &[u8], base: usize, start: usize, end: usize) -> Option<&[u8]> {
+    payload.get(base.checked_add(start)?..base.checked_add(end)?)
 }
 
 /// The frame at the head of the plane-data object of the reference plane
@@ -488,7 +502,7 @@ fn tagged_plane_data_frame(
     let at = (name_end(payload, start)?..payload.len()).find(|at| {
         at.checked_sub(PLANE_DATA_TOKEN_ZEROS + 2)
             .is_some_and(|zeros| zeros >= start)
-            && behind_class_token(payload, *at)
+            && (behind_class_token(payload, *at) || behind_large_class_tag(payload, *at))
             && plane_data_head_at(payload, *at).is_some()
     })?;
     let bytes = |len: usize| payload.get(at..at.checked_add(len)?);
@@ -522,17 +536,37 @@ fn tagged_plane_data_frame(
 
 /// Whether the bytes before `at` are six zero bytes and a class token.
 fn behind_class_token(payload: &[u8], at: usize) -> bool {
-    at.checked_sub(PLANE_DATA_TOKEN_ZEROS + 2)
-        .and_then(|zeros| payload.get(zeros..at - 2))
+    const PREFIX_LEN: usize = PLANE_DATA_TOKEN_ZEROS + 2;
+    let Some(token_at) = at.checked_sub(2) else {
+        return false;
+    };
+    at.checked_sub(PREFIX_LEN)
+        .and_then(|zeros| payload.get(zeros..token_at))
         .is_some_and(|zeros| zeros.iter().all(|byte| *byte == 0))
-        && View::u16_le_at(payload, at - 2).is_some_and(is_class_token)
+        && View::u16_le_at(payload, token_at).is_some_and(is_class_token)
+}
+
+/// Whether the bytes before `at` are the tag of a class whose index does not fit a class token: u16
+/// `0x7fff` and the index as a u32 with its highest bit set.
+fn behind_large_class_tag(payload: &[u8], at: usize) -> bool {
+    const LARGE_TAG: u16 = 0x7fff;
+    let Some((tag_at, index_at)) = at.checked_sub(6).zip(at.checked_sub(4)) else {
+        return false;
+    };
+    View::u16_le_at(payload, tag_at) == Some(LARGE_TAG)
+        && View::u32_le_at(payload, index_at).is_some_and(|index| index >> 31 == 1)
 }
 
 fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
     let bytes = payload.get(at..at.checked_add(data_head::LEN)?)?;
     let point = stored::point(bytes, data_head::POINT)?;
     let normal = stored::vector(bytes, data_head::NORMAL)?;
-    ((normal.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE && bytes[data_head::FLAG] <= 1)
+    (crate::axis_tail::unit_direction_within(
+        [normal.x, normal.y, normal.z],
+        2.0 * REFERENCE_PLANE_FRAME_TOLERANCE,
+    )
+    .is_some()
+        && bytes[data_head::FLAG] <= 1)
         .then_some((point, normal))
 }
 
@@ -644,9 +678,12 @@ fn resolved_reference_point(
         let start = name_end.checked_add(position)?;
         let end = name_end.checked_add(len)?;
         if end > record_end
-            || payload.get(name_end + zero_before..start) != Some(&[0; 16])
-            || !matches!(View::u16_le_at(payload, name_end + form)?, 4 | 5)
-            || payload.get(name_end + trailer..end) != Some(&[0; 8])
+            || payload.get(name_end.checked_add(zero_before)?..start) != Some(&[0; 16])
+            || !matches!(
+                View::u16_le_at(payload, name_end.checked_add(form)?)?,
+                4 | 5
+            )
+            || payload.get(name_end.checked_add(trailer)?..end) != Some(&[0; 8])
         {
             return None;
         }
@@ -889,7 +926,9 @@ fn coordinate_system_ordinal_axes(
         Vector3::new(0.0, 1.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
     ];
-    Some((basis[ordinals[0] - 1], basis[ordinals[1] - 1]))
+    let first_ordinal = ordinals[0].checked_sub(1)?;
+    let second_ordinal = ordinals[1].checked_sub(1)?;
+    Some((basis[first_ordinal], basis[second_ordinal]))
 }
 
 fn coordinate_system_tail(
@@ -933,6 +972,9 @@ fn coordinate_system_origin(record: &[u8]) -> Option<(Point3, u32, usize)> {
     Some((candidate.point, candidate.generation, candidate.end))
 }
 
+/// Two consecutive i32 `-12345` handle-block sentinels.
+const TWO_HANDLE_SENTINELS: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+
 fn coordinate_system_endpoint_origins(
     record: &[u8],
 ) -> impl Iterator<Item = CoordinateSystemOrigin> + '_ {
@@ -940,58 +982,86 @@ fn coordinate_system_endpoint_origins(
         0x2f, 0x80, 0x02, 0, 0, 0, 0x40, 0, 0, 0x75, 0, 0, 0, 0x75, 0, 0, 0,
     ];
     const NULL_SLOT: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
-    const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     component_vector_markers(record, 0..record.len()).filter_map(move |marker| {
         let prefix = marker.checked_sub(ep_path_pre::COMPONENT_MARKER)?;
-        if record.get(prefix..prefix + ep_path_pre::ZERO_HEADER)? != PREFIX
-            || record.get(prefix + ep_path_pre::ZERO_HEADER..prefix + ep_path_pre::SENTINEL)?
-                != [0; 28]
-            || record
-                .get(prefix + ep_path_pre::SENTINEL..prefix + ep_path_pre::ZERO_BEFORE_SELECTOR)?
-                != [0xff; 16]
-            || record
-                .get(prefix + ep_path_pre::ZERO_BEFORE_SELECTOR..prefix + ep_path_pre::SELECTOR)?
-                != [0; 8]
-            || record.get(
-                prefix + ep_path_pre::ZERO_BEFORE_COUNT..prefix + ep_path_pre::PATH_ENTRY_COUNT,
+        if slice_at(record, prefix, 0, ep_path_pre::ZERO_HEADER)? != PREFIX
+            || slice_at(
+                record,
+                prefix,
+                ep_path_pre::ZERO_HEADER,
+                ep_path_pre::SENTINEL,
+            )? != [0; 28]
+            || slice_at(
+                record,
+                prefix,
+                ep_path_pre::SENTINEL,
+                ep_path_pre::ZERO_BEFORE_SELECTOR,
+            )? != [0xff; 16]
+            || slice_at(
+                record,
+                prefix,
+                ep_path_pre::ZERO_BEFORE_SELECTOR,
+                ep_path_pre::SELECTOR,
+            )? != [0; 8]
+            || slice_at(
+                record,
+                prefix,
+                ep_path_pre::ZERO_BEFORE_COUNT,
+                ep_path_pre::PATH_ENTRY_COUNT,
             )? != [0; 7]
         {
             return None;
         }
-        identity(record, prefix + ep_path_pre::SELECTOR)?;
-        identity(record, prefix + ep_path_pre::TOKEN)?;
+        identity(record, prefix.checked_add(ep_path_pre::SELECTOR)?)?;
+        identity(record, prefix.checked_add(ep_path_pre::TOKEN)?)?;
         let path_end = compact_component_path_end_at(record, marker)?;
-        if record.get(path_end..path_end + 8)? != NULL_SLOT {
+        if slice_at(record, path_end, 0, 8)? != NULL_SLOT {
             return None;
         }
         let trailer = path_end.checked_add(8)?;
-        if record.get(trailer..trailer + ep_path_suf::ONE)? != [0; 70]
-            || record.get(trailer + ep_path_suf::ONE..trailer + ep_path_suf::ZERO_BEFORE_OBJECT)?
-                != 1u32.to_le_bytes()
-            || record
-                .get(trailer + ep_path_suf::ZERO_BEFORE_OBJECT..trailer + ep_path_suf::OBJECT_ID)?
-                != [0; 4]
-            || record
-                .get(trailer + ep_path_suf::ZERO_BEFORE_HANDLES..trailer + ep_path_suf::HANDLES)?
-                != [0; 12]
-        {
-            return None;
-        }
-        identity(record, trailer + ep_path_suf::OBJECT_ID)?;
-        let handles = trailer.checked_add(ep_path_suf::HANDLES)?;
-        if record.get(handles..handles + 8)? != HANDLES
-            || record.get(
-                trailer + ep_path_suf::ZERO_BEFORE_GENERATION..trailer + ep_path_suf::GENERATION,
+        if slice_at(record, trailer, 0, ep_path_suf::ONE)? != [0; 70]
+            || slice_at(
+                record,
+                trailer,
+                ep_path_suf::ONE,
+                ep_path_suf::ZERO_BEFORE_OBJECT,
+            )? != 1u32.to_le_bytes()
+            || slice_at(
+                record,
+                trailer,
+                ep_path_suf::ZERO_BEFORE_OBJECT,
+                ep_path_suf::OBJECT_ID,
             )? != [0; 4]
-            || record
-                .get(trailer + ep_path_suf::ZERO_BEFORE_ORIGIN..trailer + ep_path_suf::ORIGIN)?
-                != [0; 8]
+            || slice_at(
+                record,
+                trailer,
+                ep_path_suf::ZERO_BEFORE_HANDLES,
+                ep_path_suf::HANDLES,
+            )? != [0; 12]
         {
             return None;
         }
-        let generation = identity(record, trailer + ep_path_suf::GENERATION)?;
+        identity(record, trailer.checked_add(ep_path_suf::OBJECT_ID)?)?;
+        let handles = trailer.checked_add(ep_path_suf::HANDLES)?;
+        if slice_at(record, handles, 0, 8)? != TWO_HANDLE_SENTINELS
+            || slice_at(
+                record,
+                trailer,
+                ep_path_suf::ZERO_BEFORE_GENERATION,
+                ep_path_suf::GENERATION,
+            )? != [0; 4]
+            || slice_at(
+                record,
+                trailer,
+                ep_path_suf::ZERO_BEFORE_ORIGIN,
+                ep_path_suf::ORIGIN,
+            )? != [0; 8]
+        {
+            return None;
+        }
+        let generation = identity(record, trailer.checked_add(ep_path_suf::GENERATION)?)?;
         Some(CoordinateSystemOrigin {
-            point: stored::point(record, trailer + ep_path_suf::ORIGIN)?,
+            point: stored::point(record, trailer.checked_add(ep_path_suf::ORIGIN)?)?,
             generation,
             start: prefix,
             end: trailer.checked_add(ep_path_suf::LEN)?,
@@ -1002,23 +1072,22 @@ fn coordinate_system_endpoint_origins(
 
 fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSystemOrigin> + '_ {
     const PREFIX_SUFFIX: &[u8] = &[0x80, 0x02, 0, 0, 0, 0, 0, 0, 0];
-    const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     record
-        .windows(PREFIX_SUFFIX.len() + 1)
+        .windows(const { PREFIX_SUFFIX.len() + 1 })
         .enumerate()
         .filter_map(move |(prefix, bytes)| {
             if !(matches!(bytes[0], 0x2d | 0x2f) && bytes[1..] == *PREFIX_SUFFIX) {
                 return None;
             }
-            if record.get(prefix + cs_pt::ZERO_HEADER..prefix + cs_pt::SENTINEL) != Some(&[0; 35])
-                || record.get(prefix + cs_pt::SENTINEL..prefix + cs_pt::ZERO_BEFORE_SOURCE)
+            if slice_at(record, prefix, cs_pt::ZERO_HEADER, cs_pt::SENTINEL) != Some(&[0; 35])
+                || slice_at(record, prefix, cs_pt::SENTINEL, cs_pt::ZERO_BEFORE_SOURCE)
                     != Some(&[0xff; 16])
-                || record.get(prefix + cs_pt::ZERO_BEFORE_SOURCE..prefix + cs_pt::SOURCE_ID)
+                || slice_at(record, prefix, cs_pt::ZERO_BEFORE_SOURCE, cs_pt::SOURCE_ID)
                     != Some(&[0; 8])
             {
                 return None;
             }
-            let source = View::u32_le_at(record, prefix + cs_pt::SOURCE_ID)?;
+            let source = View::u32_le_at(record, prefix.checked_add(cs_pt::SOURCE_ID)?)?;
             if source == 0 {
                 return None;
             }
@@ -1031,64 +1100,92 @@ fn coordinate_system_origins(record: &[u8]) -> impl Iterator<Item = CoordinateSy
                     extended: false,
                 });
             }
-            identity(record, prefix + cs_pt::SOURCE_STAMP)?;
-            let (object, generation, origin_offset, record_len, extended) = if record
-                .get(prefix + cs_pt::ZERO_SELECTOR..prefix + cs_pt::ONE_SELECTOR)
-                == Some(&[0; 2])
-                && record.get(prefix + cs_pt::ONE_SELECTOR..prefix + cs_pt::ZERO_BEFORE_OBJECT)
-                    == Some(&1u16.to_le_bytes())
-                && record.get(prefix + cs_pt::ZERO_BEFORE_OBJECT..prefix + cs_pt::OBJECT_ID)
-                    == Some(&[0; 6])
-                && record.get(prefix + cs_pt::ZERO_BEFORE_HANDLES..prefix + cs_pt::HANDLES)
-                    == Some(&[0; 12])
-                && record.get(prefix + cs_pt::HANDLES..prefix + cs_pt::ZERO_BEFORE_GENERATION)
-                    == Some(HANDLES)
-                && record.get(prefix + cs_pt::ZERO_BEFORE_GENERATION..prefix + cs_pt::GENERATION)
-                    == Some(&[0; 4])
-                && record.get(prefix + cs_pt::ZERO_BEFORE_ORIGIN..prefix + cs_pt::ORIGIN)
-                    == Some(&[0; 8])
-            {
-                (
-                    View::u32_le_at(record, prefix + cs_pt::OBJECT_ID)?,
-                    View::u32_le_at(record, prefix + cs_pt::GENERATION)?,
-                    cs_pt::ORIGIN,
-                    cs_pt::LEN,
-                    false,
-                )
-            } else if record.get(prefix + cs_ext::SENTINEL..prefix + cs_ext::ZERO_BEFORE_COUNT)
-                == Some(&[0xff; 4])
-                && record.get(prefix + cs_ext::ZERO_BEFORE_COUNT..prefix + cs_ext::REFERENCE_COUNT)
-                    == Some(&[0; 4])
-                && record.get(prefix + cs_ext::ONE..prefix + cs_ext::ZERO_BEFORE_OBJECT)
-                    == Some(&1u32.to_le_bytes())
-                && record.get(prefix + cs_ext::ZERO_BEFORE_OBJECT..prefix + cs_ext::OBJECT_ID)
-                    == Some(&[0; 4])
-                && record.get(prefix + cs_ext::ZERO_BEFORE_HANDLES..prefix + cs_ext::HANDLES)
-                    == Some(&[0; 12])
-                && record.get(prefix + cs_ext::HANDLES..prefix + cs_ext::ZERO_BEFORE_GENERATION)
-                    == Some(HANDLES)
-                && record.get(prefix + cs_ext::ZERO_BEFORE_GENERATION..prefix + cs_ext::GENERATION)
-                    == Some(&[0; 4])
-                && record.get(prefix + cs_ext::ZERO_BEFORE_ORIGIN..prefix + cs_ext::ORIGIN)
-                    == Some(&[0; 8])
-            {
-                identity(record, prefix + cs_ext::REFERENCE_ID)?;
-                identity(record, prefix + cs_ext::REFERENCE_COUNT)?;
-                (
-                    View::u32_le_at(record, prefix + cs_ext::OBJECT_ID)?,
-                    View::u32_le_at(record, prefix + cs_ext::GENERATION)?,
-                    cs_ext::ORIGIN,
-                    cs_ext::LEN,
-                    true,
-                )
-            } else {
-                return None;
-            };
+            identity(record, prefix.checked_add(cs_pt::SOURCE_STAMP)?)?;
+            let (object, generation, origin_offset, record_len, extended) =
+                if slice_at(record, prefix, cs_pt::ZERO_SELECTOR, cs_pt::ONE_SELECTOR)
+                    == Some(&[0; 2])
+                    && slice_at(
+                        record,
+                        prefix,
+                        cs_pt::ONE_SELECTOR,
+                        cs_pt::ZERO_BEFORE_OBJECT,
+                    ) == Some(&1u16.to_le_bytes())
+                    && slice_at(record, prefix, cs_pt::ZERO_BEFORE_OBJECT, cs_pt::OBJECT_ID)
+                        == Some(&[0; 6])
+                    && slice_at(record, prefix, cs_pt::ZERO_BEFORE_HANDLES, cs_pt::HANDLES)
+                        == Some(&[0; 12])
+                    && slice_at(
+                        record,
+                        prefix,
+                        cs_pt::HANDLES,
+                        cs_pt::ZERO_BEFORE_GENERATION,
+                    ) == Some(TWO_HANDLE_SENTINELS)
+                    && slice_at(
+                        record,
+                        prefix,
+                        cs_pt::ZERO_BEFORE_GENERATION,
+                        cs_pt::GENERATION,
+                    ) == Some(&[0; 4])
+                    && slice_at(record, prefix, cs_pt::ZERO_BEFORE_ORIGIN, cs_pt::ORIGIN)
+                        == Some(&[0; 8])
+                {
+                    (
+                        View::u32_le_at(record, prefix.checked_add(cs_pt::OBJECT_ID)?)?,
+                        View::u32_le_at(record, prefix.checked_add(cs_pt::GENERATION)?)?,
+                        cs_pt::ORIGIN,
+                        cs_pt::LEN,
+                        false,
+                    )
+                } else if slice_at(record, prefix, cs_ext::SENTINEL, cs_ext::ZERO_BEFORE_COUNT)
+                    == Some(&[0xff; 4])
+                    && slice_at(
+                        record,
+                        prefix,
+                        cs_ext::ZERO_BEFORE_COUNT,
+                        cs_ext::REFERENCE_COUNT,
+                    ) == Some(&[0; 4])
+                    && slice_at(record, prefix, cs_ext::ONE, cs_ext::ZERO_BEFORE_OBJECT)
+                        == Some(&1u32.to_le_bytes())
+                    && slice_at(
+                        record,
+                        prefix,
+                        cs_ext::ZERO_BEFORE_OBJECT,
+                        cs_ext::OBJECT_ID,
+                    ) == Some(&[0; 4])
+                    && slice_at(record, prefix, cs_ext::ZERO_BEFORE_HANDLES, cs_ext::HANDLES)
+                        == Some(&[0; 12])
+                    && slice_at(
+                        record,
+                        prefix,
+                        cs_ext::HANDLES,
+                        cs_ext::ZERO_BEFORE_GENERATION,
+                    ) == Some(TWO_HANDLE_SENTINELS)
+                    && slice_at(
+                        record,
+                        prefix,
+                        cs_ext::ZERO_BEFORE_GENERATION,
+                        cs_ext::GENERATION,
+                    ) == Some(&[0; 4])
+                    && slice_at(record, prefix, cs_ext::ZERO_BEFORE_ORIGIN, cs_ext::ORIGIN)
+                        == Some(&[0; 8])
+                {
+                    identity(record, prefix.checked_add(cs_ext::REFERENCE_ID)?)?;
+                    identity(record, prefix.checked_add(cs_ext::REFERENCE_COUNT)?)?;
+                    (
+                        View::u32_le_at(record, prefix.checked_add(cs_ext::OBJECT_ID)?)?,
+                        View::u32_le_at(record, prefix.checked_add(cs_ext::GENERATION)?)?,
+                        cs_ext::ORIGIN,
+                        cs_ext::LEN,
+                        true,
+                    )
+                } else {
+                    return None;
+                };
             if object == 0 || !is_identity(generation) {
                 return None;
             }
             Some(CoordinateSystemOrigin {
-                point: stored::point(record, prefix + origin_offset)?,
+                point: stored::point(record, prefix.checked_add(origin_offset)?)?,
                 generation,
                 start: prefix,
                 end: prefix.checked_add(record_len)?,
@@ -1116,7 +1213,7 @@ fn coordinate_system_two_point_frame(record: &[u8]) -> Option<(Point3, Vector3, 
             two_pt_sep::FINAL_TOKENS + 2,
         ]
         .into_iter()
-        .any(|offset| separator.get(offset..offset + 2) == Some(&[0, 0]))
+        .any(|offset| slice_at(separator, offset, 0, 2) == Some(&[0, 0]))
     {
         return None;
     }
@@ -1153,45 +1250,66 @@ fn coordinate_system_component_path_origin(
     record: &[u8],
     prefix: usize,
 ) -> Option<(Point3, u32, usize)> {
-    const HANDLES: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     const NULL_SLOT: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0];
     let marker = prefix.checked_add(cs_path_pre::COMPONENT_MARKER)?;
-    if record.get(prefix + cs_path_pre::SENTINEL..prefix + cs_path_pre::PATH_ENTRY_COUNT)?
-        != [0xff; 7]
+    if slice_at(
+        record,
+        prefix,
+        cs_path_pre::SENTINEL,
+        cs_path_pre::PATH_ENTRY_COUNT,
+    )? != [0xff; 7]
     {
         return None;
     }
     let path_end = compact_component_path_end_at(record, marker)?;
-    let trailer = if record.get(path_end..path_end + NULL_SLOT.len()) == Some(NULL_SLOT) {
-        path_end + NULL_SLOT.len()
+    let trailer = if slice_at(record, path_end, 0, NULL_SLOT.len()) == Some(NULL_SLOT) {
+        path_end.checked_add(NULL_SLOT.len())?
     } else {
         path_end
     };
-    if record.get(trailer..trailer + cs_path_suf::ONE)? != [0; 14]
-        || record.get(trailer + cs_path_suf::ONE..trailer + cs_path_suf::ZERO_BEFORE_OBJECT)?
-            != 1u32.to_le_bytes()
-        || record
-            .get(trailer + cs_path_suf::ZERO_BEFORE_OBJECT..trailer + cs_path_suf::OBJECT_ID)?
-            != [0; 4]
-        || record.get(trailer + cs_path_suf::ZERO_BEFORE_HANDLES..trailer + cs_path_suf::HANDLES)?
-            != [0; 12]
+    if slice_at(record, trailer, 0, cs_path_suf::ONE)? != [0; 14]
+        || slice_at(
+            record,
+            trailer,
+            cs_path_suf::ONE,
+            cs_path_suf::ZERO_BEFORE_OBJECT,
+        )? != 1u32.to_le_bytes()
+        || slice_at(
+            record,
+            trailer,
+            cs_path_suf::ZERO_BEFORE_OBJECT,
+            cs_path_suf::OBJECT_ID,
+        )? != [0; 4]
+        || slice_at(
+            record,
+            trailer,
+            cs_path_suf::ZERO_BEFORE_HANDLES,
+            cs_path_suf::HANDLES,
+        )? != [0; 12]
     {
         return None;
     }
-    identity(record, trailer + cs_path_suf::OBJECT_ID)?;
+    identity(record, trailer.checked_add(cs_path_suf::OBJECT_ID)?)?;
     let handles = trailer.checked_add(cs_path_suf::HANDLES)?;
-    if record.get(handles..handles + 8)? != HANDLES
-        || record
-            .get(trailer + cs_path_suf::ZERO_BEFORE_GENERATION..trailer + cs_path_suf::GENERATION)?
-            != [0; 4]
-        || record.get(trailer + cs_path_suf::ZERO_BEFORE_ORIGIN..trailer + cs_path_suf::ORIGIN)?
-            != [0; 8]
+    if slice_at(record, handles, 0, 8)? != TWO_HANDLE_SENTINELS
+        || slice_at(
+            record,
+            trailer,
+            cs_path_suf::ZERO_BEFORE_GENERATION,
+            cs_path_suf::GENERATION,
+        )? != [0; 4]
+        || slice_at(
+            record,
+            trailer,
+            cs_path_suf::ZERO_BEFORE_ORIGIN,
+            cs_path_suf::ORIGIN,
+        )? != [0; 8]
     {
         return None;
     }
-    let generation = identity(record, trailer + cs_path_suf::GENERATION)?;
+    let generation = identity(record, trailer.checked_add(cs_path_suf::GENERATION)?)?;
     Some((
-        stored::point(record, trailer + cs_path_suf::ORIGIN)?,
+        stored::point(record, trailer.checked_add(cs_path_suf::ORIGIN)?)?,
         generation,
         trailer.checked_add(cs_path_suf::LEN)?,
     ))
@@ -1202,29 +1320,41 @@ fn coordinate_system_line_axes(
     generation: u32,
     origin_end: usize,
 ) -> impl Iterator<Item = (usize, Point3, Vector3)> + '_ {
-    const PREFIX: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     record
-        .windows(PREFIX.len())
+        .windows(TWO_HANDLE_SENTINELS.len())
         .enumerate()
-        .filter(move |(prefix, bytes)| *prefix >= origin_end && *bytes == PREFIX)
+        .filter(move |(prefix, bytes)| *prefix >= origin_end && *bytes == TWO_HANDLE_SENTINELS)
         .filter_map(move |(prefix, _)| {
-            if record
-                .get(prefix + line_axis::ZERO_BEFORE_GENERATION..prefix + line_axis::GENERATION)
-                != Some(&[0; 4])
-                || record
-                    .get(prefix + line_axis::GENERATION..prefix + line_axis::ZERO_BEFORE_SCALAR)
-                    != Some(&generation.to_le_bytes())
-                || record
-                    .get(prefix + line_axis::ZERO_BEFORE_SCALAR..prefix + line_axis::CARRIER_SCALAR)
-                    != Some(&[0; 16])
-                || record.get(prefix + line_axis::SEPARATOR) != Some(&0)
+            if slice_at(
+                record,
+                prefix,
+                line_axis::ZERO_BEFORE_GENERATION,
+                line_axis::GENERATION,
+            ) != Some(&[0; 4])
+                || slice_at(
+                    record,
+                    prefix,
+                    line_axis::GENERATION,
+                    line_axis::ZERO_BEFORE_SCALAR,
+                ) != Some(&generation.to_le_bytes())
+                || slice_at(
+                    record,
+                    prefix,
+                    line_axis::ZERO_BEFORE_SCALAR,
+                    line_axis::CARRIER_SCALAR,
+                ) != Some(&[0; 16])
+                || prefix
+                    .checked_add(line_axis::SEPARATOR)
+                    .and_then(|at| record.get(at))
+                    != Some(&0)
             {
                 return None;
             }
-            let scalar = finite_f64(record, prefix + line_axis::CARRIER_SCALAR)?;
-            let point = stored::point(record, prefix + line_axis::LINE_POINT)?;
-            let direction = stored::vector(record, prefix + line_axis::DIRECTION)?;
-            let repeated = stored::vector(record, prefix + line_axis::REPEATED_DIRECTION)?;
+            let scalar = finite_f64(record, prefix.checked_add(line_axis::CARRIER_SCALAR)?)?;
+            let point = stored::point(record, prefix.checked_add(line_axis::LINE_POINT)?)?;
+            let direction = stored::vector(record, prefix.checked_add(line_axis::DIRECTION)?)?;
+            let repeated =
+                stored::vector(record, prefix.checked_add(line_axis::REPEATED_DIRECTION)?)?;
             let repeated_matches = (direction.x - repeated.x).abs()
                 <= EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12
                 && (direction.y - repeated.y).abs()
@@ -1232,8 +1362,11 @@ fn coordinate_system_line_axes(
                 && (direction.z - repeated.z).abs()
                     <= EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E12;
             (scalar > 0.0
-                && (direction.norm() - 1.0).abs()
-                    <= EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9
+                && crate::axis_tail::unit_direction_within(
+                    [direction.x, direction.y, direction.z],
+                    2.0 * EPS_REFERENCE_GEOMETRY_COORDINATE_SYSTEM_LINE_AXES_E9,
+                )
+                .is_some()
                 && repeated_matches)
                 .then_some((prefix, point, direction))
         })
@@ -1310,8 +1443,9 @@ pub(crate) fn enrich_history_sketch_block_references(
                 else {
                     continue;
                 };
-                let end = instance_names
-                    .get(position + 1)
+                let end = position
+                    .checked_add(1)
+                    .and_then(|next| instance_names.get(next))
                     .and_then(|(next, _)| usize::try_from(next.offset).ok())
                     .unwrap_or(lane.native_payload.len());
                 let Some(start) = usize::try_from(name.offset).ok() else {
@@ -1328,8 +1462,9 @@ pub(crate) fn enrich_history_sketch_block_references(
                 );
             }
             for (position, (name, instance_index)) in instance_names.iter().enumerate() {
-                let end = instance_names
-                    .get(position + 1)
+                let end = position
+                    .checked_add(1)
+                    .and_then(|next| instance_names.get(next))
                     .and_then(|(next, _)| usize::try_from(next.offset).ok())
                     .unwrap_or(lane.native_payload.len());
                 let origin = usize::try_from(name.offset).ok().and_then(|start| {
@@ -1392,8 +1527,9 @@ pub(crate) fn enrich_history_sketch_block_references(
                 }
             }
             for (position, (name, instance_index)) in instance_names.iter().enumerate() {
-                let end = instance_names
-                    .get(position + 1)
+                let end = position
+                    .checked_add(1)
+                    .and_then(|next| instance_names.get(next))
                     .and_then(|(next, _)| usize::try_from(next.offset).ok())
                     .unwrap_or(lane.native_payload.len());
                 let Some(local_id) = sketch_block_compact_local_id(&lane.native_payload, name, end)
@@ -1561,10 +1697,12 @@ fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
     }
     let mut fields = [0.0; 13];
     for (index, field) in fields[..9].iter_mut().enumerate() {
-        *field = View::f64_le_at(record, 64 + index * 8)?;
+        let offset = 64_usize.checked_add(index.checked_mul(8)?)?;
+        *field = View::f64_le_at(record, offset)?;
     }
     for (index, field) in fields[9..12].iter_mut().enumerate() {
-        *field = View::f64_le_at(record, 144 + index * 8)?;
+        let offset = 144_usize.checked_add(index.checked_mul(8)?)?;
+        *field = View::f64_le_at(record, offset)?;
     }
     fields[12] = View::f64_le_at(record, 168)?;
     if !fields.iter().all(|field| field.is_finite()) || fields[12] <= 0.0 {
@@ -1605,11 +1743,15 @@ fn sketch_block_record_identity(payload: &[u8], start: usize, end: usize) -> Opt
         .rev()
         .find_map(|(relative, window)| {
             let local_id = View::u16_le_at(window, 18)?;
-            (window.get(..4) == Some(&[0xff; 4])
+            if window.get(..4) == Some(&[0xff; 4])
                 && window.get(12..18) == Some(&[0x02, 0, 0, 0, 0, 0])
                 && local_id != 0
-                && window.get(40..44) == Some(&[0, 0, 1, 0]))
-            .then_some((local_id, start + relative))
+                && window.get(40..44) == Some(&[0, 0, 1, 0])
+            {
+                Some((local_id, start.checked_add(relative)?))
+            } else {
+                None
+            }
         })
 }
 
@@ -1625,12 +1767,12 @@ fn sketch_block_record_origin(payload: &[u8], start: usize, end: usize) -> Optio
     let class_len = u16::try_from(ABSOLUTE_POINT_CLASS.len())
         .ok()?
         .to_le_bytes();
-    let coordinates = if payload.get(body..body + CLASS_MARKER.len()) == Some(CLASS_MARKER)
-        && payload.get(body + 4..body + 6) == Some(&class_len)
-        && payload.get(body + 6..body + 6 + ABSOLUTE_POINT_CLASS.len())
+    let coordinates = if slice_at(payload, body, 0, CLASS_MARKER.len()) == Some(CLASS_MARKER)
+        && slice_at(payload, body, 4, 6) == Some(&class_len)
+        && slice_at(payload, body, 6, const { 6 + ABSOLUTE_POINT_CLASS.len() })
             == Some(ABSOLUTE_POINT_CLASS)
     {
-        body.checked_add(6 + ABSOLUTE_POINT_CLASS.len())?
+        body.checked_add(const { 6 + ABSOLUTE_POINT_CLASS.len() })?
     } else {
         let point_token = View::u16_le_at(payload, body)?;
         if !is_class_token(point_token) {
@@ -1657,32 +1799,37 @@ pub(crate) fn sketch_block_identity_normalization_origin(
     const CLASS: &[u8] = b"sgBlock";
 
     let bytes = payload.get(start..end)?;
-    let record_len = CLASS_MARKER.len() + 2 + CLASS.len();
+    let record_len = const { CLASS_MARKER.len() + 2 + CLASS.len() };
     let class_len = u16::try_from(CLASS.len()).ok()?.to_le_bytes();
     let records = bytes
         .windows(record_len)
         .enumerate()
         .filter_map(|(relative, record)| {
-            (record.get(..CLASS_MARKER.len()) == Some(CLASS_MARKER)
-                && record.get(CLASS_MARKER.len()..CLASS_MARKER.len() + 2) == Some(&class_len)
-                && record.get(CLASS_MARKER.len() + 2..) == Some(CLASS))
-            .then_some(start + relative + record_len)
+            if record.get(..CLASS_MARKER.len()) == Some(CLASS_MARKER)
+                && record.get(CLASS_MARKER.len()..const { CLASS_MARKER.len() + 2 })
+                    == Some(&class_len)
+                && record.get(const { CLASS_MARKER.len() + 2 }..) == Some(CLASS)
+            {
+                start.checked_add(relative)?.checked_add(record_len)
+            } else {
+                None
+            }
         });
     let body = sole(records)?;
     if body.checked_add(192)? > end
         || View::u32_le_at(payload, body) != Some(0)
-        || View::u32_le_at(payload, body + 4) != Some(source)
-        || payload.get(body + 8..body + 10) != Some(&[0xff, 0xff])
-        || payload.get(body + 13..body + 17) != Some(&[0xff; 4])
-        || payload.get(body + 21..body + 25) != Some(&[0, 0, 0x80, 0xbf])
+        || View::u32_le_at(payload, body.checked_add(4)?) != Some(source)
+        || slice_at(payload, body, 8, 10) != Some(&[0xff, 0xff])
+        || slice_at(payload, body, 13, 17) != Some(&[0xff; 4])
+        || slice_at(payload, body, 21, 25) != Some(&[0, 0, 0x80, 0xbf])
     {
         return None;
     }
-    let row = |at: usize| stored::triple(payload, body + at);
+    let row = |at: usize| stored::triple(payload, body.checked_add(at)?);
     if [row(72)?, row(96)?, row(120)?] != [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
-        || payload.get(body + 144..body + 152) != Some(&1_u64.to_le_bytes())
-        || finite_f64(payload, body + 176)? != 1.0
-        || payload.get(body + 184..body + 192) != Some(&0_u64.to_le_bytes())
+        || slice_at(payload, body, 144, 152) != Some(&1_u64.to_le_bytes())
+        || finite_f64(payload, body.checked_add(176)?)? != 1.0
+        || slice_at(payload, body, 184, 192) != Some(&0_u64.to_le_bytes())
     {
         return None;
     }
@@ -1751,9 +1898,12 @@ pub(super) fn reference_axes(
             for class in &axis_data_classes {
                 let Some(frame) = usize::try_from(class.offset)
                     .ok()
-                    .and_then(|offset| offset.checked_sub(start)?.checked_add(6 + class.name.len()))
-                    .and_then(|body| bytes.get(body..body.checked_add(88)?))
-                    .and_then(explicit_reference_axis_frame)
+                    .and_then(|offset| {
+                        let class_len = 6_usize.checked_add(class.name.len())?;
+                        offset.checked_sub(start)?.checked_add(class_len)
+                    })
+                    .and_then(|body| bytes.get(body..body.checked_add(AXIS_FRAME_LEN)?))
+                    .and_then(own_reference_axis_frame)
                 else {
                     continue;
                 };
@@ -1920,71 +2070,87 @@ fn complete_reference_axis_triad(
     Some((missing, (origin, normalize(direction)?)))
 }
 
-fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
+const AXIS_FRAME_LEN: usize = 88;
+
+/// The line at the start of an axis-data object. Its direction is the stored one, which can run from
+/// the second point to the first.
+fn own_reference_axis_frame(bytes: &[u8]) -> Option<(Point3, Vector3)> {
+    explicit_reference_axis_frame(bytes).or_else(|| {
+        let (frame, _) = reference_axis_frame_at(bytes, true)?;
+        Some(frame)
+    })
+}
+
+/// The line that `bytes` start with, and whether its parameters are those of its points along its
+/// direction. With `reversed`, the direction runs from the second point to the first.
+fn reference_axis_frame_at(bytes: &[u8], reversed: bool) -> Option<((Point3, Vector3), bool)> {
     const UNIT_TOLERANCE: f64 = 1e-9;
     const ORIGIN_ZERO_TOLERANCE_MM: f64 = 1e-9;
     const DIRECTION_ZERO_TOLERANCE: f64 = 1e-12;
     const PARAMETER_TOLERANCE: f64 = 1e-9;
 
-    let candidate = |bytes: &[u8]| {
-        let first = stored::vector(bytes, 0)?;
-        let second = stored::vector(bytes, 24)?;
-        let first_parameter = finite_f64(bytes, 48)?;
-        let second_parameter = finite_f64(bytes, 56)?;
-        let stored_direction = stored::vector(bytes, 64)?;
-        let delta = Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z);
-        let delta_length = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
-        let direction_length = (stored_direction.x * stored_direction.x
-            + stored_direction.y * stored_direction.y
-            + stored_direction.z * stored_direction.z)
-            .sqrt();
-        if delta_length <= EPS_REFERENCE_GEOMETRY_EXPLICIT_REFERENCE_AXIS_FRAME_E12
-            || (direction_length - 1.0).abs() > UNIT_TOLERANCE
-            || [first.x, first.y, first.z, second.x, second.y, second.z]
-                .into_iter()
-                .any(|value| value.abs() > 1.0e6)
-        {
-            return None;
-        }
-        let direction = Vector3::new(
-            stored_direction.x / direction_length,
-            stored_direction.y / direction_length,
-            stored_direction.z / direction_length,
-        );
-        let aligned =
-            (delta.x * direction.x + delta.y * direction.y + delta.z * direction.z) / delta_length;
-        if aligned < 1.0 - UNIT_TOLERANCE {
-            return None;
-        }
-        let parametrized = ((aligned * delta_length) - (second_parameter - first_parameter)).abs()
-            <= PARAMETER_TOLERANCE;
-        let projection = first.x * direction.x + first.y * direction.y + first.z * direction.z;
-        let origin = Point3::new(
-            (first.x - projection * direction.x) * NATIVE_TO_IR,
-            (first.y - projection * direction.y) * NATIVE_TO_IR,
-            (first.z - projection * direction.z) * NATIVE_TO_IR,
-        );
-        let canonical_zero =
-            |value: f64, tolerance: f64| if value.abs() <= tolerance { 0.0 } else { value };
-        Some((
-            (
-                Point3::new(
-                    canonical_zero(origin.x, ORIGIN_ZERO_TOLERANCE_MM),
-                    canonical_zero(origin.y, ORIGIN_ZERO_TOLERANCE_MM),
-                    canonical_zero(origin.z, ORIGIN_ZERO_TOLERANCE_MM),
-                ),
-                Vector3::new(
-                    canonical_zero(direction.x, DIRECTION_ZERO_TOLERANCE),
-                    canonical_zero(direction.y, DIRECTION_ZERO_TOLERANCE),
-                    canonical_zero(direction.z, DIRECTION_ZERO_TOLERANCE),
-                ),
+    let first = stored::vector(bytes, 0)?;
+    let second = stored::vector(bytes, 24)?;
+    let first_parameter = finite_f64(bytes, 48)?;
+    let second_parameter = finite_f64(bytes, 56)?;
+    let stored_direction = stored::vector(bytes, 64)?;
+    let delta = Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z);
+    let delta_length = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
+    let direction_values = [stored_direction.x, stored_direction.y, stored_direction.z];
+    let direction_length = (stored_direction.x * stored_direction.x
+        + stored_direction.y * stored_direction.y
+        + stored_direction.z * stored_direction.z)
+        .sqrt();
+    if delta_length <= EPS_REFERENCE_GEOMETRY_EXPLICIT_REFERENCE_AXIS_FRAME_E12
+        || crate::axis_tail::unit_direction_within(direction_values, 2.0 * UNIT_TOLERANCE).is_none()
+        || [first.x, first.y, first.z, second.x, second.y, second.z]
+            .into_iter()
+            .any(|value| value.abs() > 1.0e6)
+    {
+        return None;
+    }
+    let direction = Vector3::new(
+        stored_direction.x / direction_length,
+        stored_direction.y / direction_length,
+        stored_direction.z / direction_length,
+    );
+    let aligned =
+        (delta.x * direction.x + delta.y * direction.y + delta.z * direction.z) / delta_length;
+    let sense = if reversed { -aligned } else { aligned };
+    if sense < 1.0 - UNIT_TOLERANCE {
+        return None;
+    }
+    let parametrized = ((aligned * delta_length) - (second_parameter - first_parameter)).abs()
+        <= PARAMETER_TOLERANCE;
+    let projection = first.x * direction.x + first.y * direction.y + first.z * direction.z;
+    let origin = Point3::new(
+        (first.x - projection * direction.x) * NATIVE_TO_IR,
+        (first.y - projection * direction.y) * NATIVE_TO_IR,
+        (first.z - projection * direction.z) * NATIVE_TO_IR,
+    );
+    let canonical_zero =
+        |value: f64, tolerance: f64| if value.abs() <= tolerance { 0.0 } else { value };
+    Some((
+        (
+            Point3::new(
+                canonical_zero(origin.x, ORIGIN_ZERO_TOLERANCE_MM),
+                canonical_zero(origin.y, ORIGIN_ZERO_TOLERANCE_MM),
+                canonical_zero(origin.z, ORIGIN_ZERO_TOLERANCE_MM),
             ),
-            parametrized,
-        ))
-    };
+            Vector3::new(
+                canonical_zero(direction.x, DIRECTION_ZERO_TOLERANCE),
+                canonical_zero(direction.y, DIRECTION_ZERO_TOLERANCE),
+                canonical_zero(direction.z, DIRECTION_ZERO_TOLERANCE),
+            ),
+        ),
+        parametrized,
+    ))
+}
+
+fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
     let candidates = payload
-        .windows(88)
-        .filter_map(candidate)
+        .windows(AXIS_FRAME_LEN)
+        .filter_map(|bytes| reference_axis_frame_at(bytes, false))
         .collect::<Vec<_>>();
     let preferred = candidates.iter().any(|(_, parametrized)| *parametrized);
     let mut unique = None;
@@ -2083,19 +2249,28 @@ fn plane_intersection_axis_sources(
     known_sources: &HashSet<u32>,
 ) -> Option<[u32; 2]> {
     const RECORD_LEN: usize = 46;
-    const TERMINATOR: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
     let mut sources = [0; 2];
-    let mut source_count = 0;
-    let finder = memchr::memmem::Finder::new(TERMINATOR);
-    let mut cursor = 38;
+    let mut source_count = 0_usize;
+    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
+    let mut cursor = 38_usize;
     while cursor < payload.len() {
         let Some(rel) = finder.find(&payload[cursor..]) else {
             break;
         };
-        let term = cursor + rel;
-        cursor = term + 1;
-        let offset = term - 38;
-        let Some(bytes) = payload.get(offset..offset + RECORD_LEN) else {
+        let Some(term) = cursor.checked_add(rel) else {
+            break;
+        };
+        let Some(next_cursor) = term.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
+        let Some(offset) = term.checked_sub(38) else {
+            continue;
+        };
+        let Some(bytes) = offset
+            .checked_add(RECORD_LEN)
+            .and_then(|end| payload.get(offset..end))
+        else {
             continue;
         };
         let source = (|| {
@@ -2116,7 +2291,7 @@ fn plane_intersection_axis_sources(
             }
             let slot = sources.get_mut(source_count)?;
             *slot = source;
-            source_count += 1;
+            source_count = source_count.checked_add(1)?;
         }
     }
     (source_count == 2).then_some(sources)
@@ -2128,7 +2303,7 @@ fn compact_offset_plane_source(payload: &[u8]) -> Option<u32> {
         0x2d, 0x80, 0x2b, 0x80,
     ];
     let mut unique = None;
-    if payload.len() < 4 + TRAILER.len() {
+    if payload.len() < const { 4 + TRAILER.len() } {
         return None;
     }
     for rel in memchr::memmem::find_iter(&payload[4..], TRAILER) {
@@ -2149,18 +2324,27 @@ fn compact_offset_plane_source(payload: &[u8]) -> Option<u32> {
 
 fn structured_offset_plane_sources(payload: &[u8]) -> impl Iterator<Item = u32> + '_ {
     const RECORD_LEN: usize = 140;
-    const TERMINATOR: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    let finder = memchr::memmem::Finder::new(TERMINATOR);
-    let mut cursor = 132;
+    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
+    let mut cursor = 132_usize;
     let mut out = Vec::new();
     while cursor < payload.len() {
         let Some(rel) = finder.find(&payload[cursor..]) else {
             break;
         };
-        let term = cursor + rel;
-        cursor = term + 1;
-        let offset = term - 132;
-        let Some(bytes) = payload.get(offset..offset + RECORD_LEN) else {
+        let Some(term) = cursor.checked_add(rel) else {
+            break;
+        };
+        let Some(next_cursor) = term.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
+        let Some(offset) = term.checked_sub(132) else {
+            continue;
+        };
+        let Some(bytes) = offset
+            .checked_add(RECORD_LEN)
+            .and_then(|end| payload.get(offset..end))
+        else {
             continue;
         };
         let found = (|| {
@@ -2199,7 +2383,7 @@ fn structured_offset_plane_sources(payload: &[u8]) -> impl Iterator<Item = u32> 
 fn classed_offset_plane_sources(payload: &[u8]) -> impl Iterator<Item = u32> + '_ {
     const TRAILER: &[u8] = b"\xff\xff\x01\x00\x1b\x00moFromSktEnt3IntSurfIdRep_c\x00\x00";
     let mut out = Vec::new();
-    if payload.len() >= 4 + TRAILER.len() {
+    if payload.len() >= const { 4 + TRAILER.len() } {
         for rel in memchr::memmem::find_iter(&payload[4..], TRAILER) {
             if let Some(source) = View::u32_le_at(payload, rel) {
                 out.push(source);
@@ -2216,18 +2400,27 @@ fn offset_plane_reference_source(
     self_source: Option<u32>,
 ) -> Option<u32> {
     const RECORD_LEN: usize = 46;
-    const TERMINATOR: &[u8] = &[0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
-    let finder = memchr::memmem::Finder::new(TERMINATOR);
+    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
     let mut typed_sources = Vec::new();
-    let mut cursor = 38;
+    let mut cursor = 38_usize;
     while cursor < payload.len() {
         let Some(rel) = finder.find(&payload[cursor..]) else {
             break;
         };
-        let term = cursor + rel;
-        cursor = term + 1;
-        let offset = term - 38;
-        let Some(bytes) = payload.get(offset..offset + RECORD_LEN) else {
+        let Some(term) = cursor.checked_add(rel) else {
+            break;
+        };
+        let Some(next_cursor) = term.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
+        let Some(offset) = term.checked_sub(38) else {
+            continue;
+        };
+        let Some(bytes) = offset
+            .checked_add(RECORD_LEN)
+            .and_then(|end| payload.get(offset..end))
+        else {
             continue;
         };
         let found = (|| {
@@ -2275,18 +2468,27 @@ fn offset_plane_reference_source(
 }
 
 fn legacy_offset_plane_face_alias(payload: &[u8]) -> Option<(usize, u32, u32)> {
-    const TERMINATOR: &[u8] = b"\xc7\xcf\xff\xff\xc7\xcf\xff\xff";
     let mut unique = None;
-    let finder = memchr::memmem::Finder::new(TERMINATOR);
-    let mut cursor = 107;
+    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
+    let mut cursor = 107_usize;
     while cursor < payload.len() {
         let Some(rel) = finder.find(&payload[cursor..]) else {
             break;
         };
-        let term = cursor + rel;
-        cursor = term + 1;
-        let offset = term - 107;
-        let Some(body) = payload.get(offset..offset + 115) else {
+        let Some(term) = cursor.checked_add(rel) else {
+            break;
+        };
+        let Some(next_cursor) = term.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
+        let Some(offset) = term.checked_sub(107) else {
+            continue;
+        };
+        let Some(body) = offset
+            .checked_add(115)
+            .and_then(|end| payload.get(offset..end))
+        else {
             continue;
         };
         let alias = (|| {
@@ -2379,6 +2581,7 @@ pub(super) fn profile_face_plane_frame(
     classes: WalkedClasses<'_>,
 ) -> Option<FacePlane> {
     const DECLARATION: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
+    const START_OFFSET: usize = PLANE_DATA_TOKEN_ZEROS + 2;
     let object = payload.get(start..end)?;
     let class_index = classes.tags.and_then(|tags| {
         tags.iter()
@@ -2387,14 +2590,15 @@ pub(super) fn profile_face_plane_frame(
             .min()
     });
     let declared = memchr::memmem::find_iter(object, DECLARATION)
-        .map(|offset| start + offset + DECLARATION.len());
+        .filter_map(|offset| start.checked_add(offset)?.checked_add(DECLARATION.len()));
     let mut named = declared.collect::<Vec<_>>();
     let mut unnamed = Vec::new();
-    for body in start + PLANE_DATA_TOKEN_ZEROS + 2..end {
+    for body in start.checked_add(START_OFFSET)?..end {
         if !behind_class_token(payload, body) {
             continue;
         }
-        let index = View::u16_le_at(payload, body - 2)? & 0x7fff;
+        let token_at = body.checked_sub(2)?;
+        let index = View::u16_le_at(payload, token_at)? & 0x7fff;
         if class_index == Some(index) {
             named.push(body);
         } else if class_index.is_none()
@@ -2481,7 +2685,13 @@ pub(super) fn explicit_reference_plane_frame(payload: &[u8]) -> Result<Option<Pl
 }
 
 fn strong_reference_plane_overlap(payload: &[u8], offset: usize, len: usize) -> bool {
-    let preceding_bytes = matrix_plane::LEN.max(fixed_plane::LEN) - 1;
+    let preceding_bytes = const {
+        if matrix_plane::LEN > fixed_plane::LEN {
+            matrix_plane::LEN - 1
+        } else {
+            fixed_plane::LEN - 1
+        }
+    };
     let start = offset
         .checked_sub(preceding_bytes)
         .map_or(0, std::convert::identity);
@@ -2511,37 +2721,52 @@ fn strong_reference_plane_overlap(payload: &[u8], offset: usize, len: usize) -> 
     })
 }
 
+/// The frame of the plane-data object of any class, in the form that its flag byte states.
+fn flagged_reference_plane_frame(
+    payload: &[u8],
+    class_offset: usize,
+    class_name: &str,
+) -> Option<PlaneFrame> {
+    if !names_plane_data(class_name) {
+        return None;
+    }
+    let body = class_offset.checked_add(6_usize.checked_add(class_name.len())?)?;
+    face_plane_data_frame(payload.get(body..)?)
+}
+
 fn constraint_reference_plane_frame(
     payload: &[u8],
     class_offset: usize,
     class_name: &str,
 ) -> Option<(Point3, Vector3, Vector3)> {
-    let body = class_offset.checked_add(6 + class_name.len())?;
+    let body = class_offset.checked_add(6_usize.checked_add(class_name.len())?)?;
     match class_name {
         "moConstraintCoincLineAtAnglePlaneRefplaneData_c"
         | "moConstraintCoincLinePerpPlaneRefplaneData_c" => {
-            matrix_reference_plane_frame(payload.get(body..body + matrix_plane::LEN)?)
+            matrix_reference_plane_frame(slice_at(payload, body, 0, matrix_plane::LEN)?)
         }
-        "moPerLinePtRefPlnData_c" => payload
-            .get(body..body + matrix_plane::LEN)
+        "moPerLinePtRefPlnData_c" => slice_at(payload, body, 0, matrix_plane::LEN)
             .and_then(matrix_reference_plane_frame)
             .or_else(|| {
-                minimal_reference_plane_frame(payload.get(body..body + minimal_plane::LEN)?)
+                minimal_reference_plane_frame(slice_at(payload, body, 0, minimal_plane::LEN)?)
             }),
-        "moFacePtRefPlnData_c" => payload
-            .get(body..body + matrix_plane::LEN)
+        "moFacePtRefPlnData_c" => slice_at(payload, body, 0, matrix_plane::LEN)
             .and_then(matrix_reference_plane_frame)
-            .or_else(|| fixed_reference_plane_frame(payload.get(body..body + fixed_plane::LEN)?)),
-        "moConstraintCoincLineParallelPlaneRefplaneData_c" => payload
-            .get(body..body + fixed_plane::LEN)
-            .and_then(fixed_reference_plane_frame)
-            .or_else(|| {
-                minimal_reference_plane_frame(
-                    payload.get(body..body + MINIMAL_REFERENCE_PLANE_FRAME_LEN)?,
-                )
-            }),
+            .or_else(|| fixed_reference_plane_frame(slice_at(payload, body, 0, fixed_plane::LEN)?)),
+        "moConstraintCoincLineParallelPlaneRefplaneData_c" => {
+            slice_at(payload, body, 0, fixed_plane::LEN)
+                .and_then(fixed_reference_plane_frame)
+                .or_else(|| {
+                    minimal_reference_plane_frame(slice_at(
+                        payload,
+                        body,
+                        0,
+                        MINIMAL_REFERENCE_PLANE_FRAME_LEN,
+                    )?)
+                })
+        }
         "moConstraintPerpPlnTanOneCylinderRefplaneData_c" | "moFixedRefPlnData_c" => {
-            let frame = payload.get(body..body + fixed_plane::LEN)?;
+            let frame = slice_at(payload, body, 0, fixed_plane::LEN)?;
             if class_name == "moFixedRefPlnData_c" {
                 fixed_reference_plane_frame(frame)
                     .or_else(|| repeated_normal_reference_plane_frame(frame))
@@ -2550,9 +2775,12 @@ fn constraint_reference_plane_frame(
             }
         }
         "moDefaultRefPlnData_c" | "moConstraintPrllPlnTanOneCylinderRefplaneData_c" => {
-            minimal_reference_plane_frame(
-                payload.get(body..body + MINIMAL_REFERENCE_PLANE_FRAME_LEN)?,
-            )
+            minimal_reference_plane_frame(slice_at(
+                payload,
+                body,
+                0,
+                MINIMAL_REFERENCE_PLANE_FRAME_LEN,
+            )?)
         }
         FACE_PLANE_DATA_CLASS => face_plane_data_frame(payload.get(body..)?),
         _ => None,
@@ -2620,7 +2848,13 @@ fn fixed_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3
 
 fn repeated_normal_reference_plane_frame(bytes: &[u8]) -> Option<(Point3, Vector3, Vector3)> {
     let (origin, [normal, first_axis, second_axis]) = fixed_reference_plane_vectors(bytes)?;
-    let unit = |vector: Vector3| (vector.norm() - 1.0).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE;
+    let unit = |vector: Vector3| {
+        crate::axis_tail::unit_direction_within(
+            [vector.x, vector.y, vector.z],
+            2.0 * REFERENCE_PLANE_FRAME_TOLERANCE,
+        )
+        .is_some()
+    };
     let plane_axis = |vector: Vector3| {
         unit(vector) && normal.dot(vector).abs() <= REFERENCE_PLANE_FRAME_TOLERANCE
     };
@@ -2651,8 +2885,7 @@ fn fixed_reference_plane_frame_candidates(
                 .map(|frame| (offset, frame))
         })
         .filter(|(offset, _)| {
-            payload
-                .get(*offset..*offset + matrix_plane::LEN)
+            slice_at(payload, *offset, 0, matrix_plane::LEN)
                 .and_then(matrix_reference_plane_frame)
                 .is_none()
         })
@@ -2697,7 +2930,9 @@ fn offset_reference_plane_frame_pair(
             break;
         }
         matrix_unique[matrix_count] = Some(*frame);
-        matrix_count += 1;
+        if let Some(next) = matrix_count.checked_add(1) {
+            matrix_count = next;
+        }
     }
     if let [Some(result), Some(reference), None] = matrix_unique {
         return valid_pair(result, reference);
@@ -2710,15 +2945,14 @@ fn offset_reference_plane_frame_pair(
         let matrix = matrix_candidates
             .iter()
             .find_map(|(matrix_offset, frame)| (*matrix_offset == offset).then_some(*frame));
-        let compact = match payload.get(offset..offset + COMPACT_REFERENCE_PLANE_FRAME_LEN) {
+        let compact = match slice_at(payload, offset, 0, COMPACT_REFERENCE_PLANE_FRAME_LEN) {
             Some(window) => compact_reference_plane_frame(window),
             None => None,
         };
         let candidates = [
             fixed,
             matrix,
-            payload
-                .get(offset..offset + MINIMAL_REFERENCE_PLANE_FRAME_LEN)
+            slice_at(payload, offset, 0, MINIMAL_REFERENCE_PLANE_FRAME_LEN)
                 .and_then(minimal_reference_plane_frame),
             compact,
         ];
@@ -2731,7 +2965,10 @@ fn offset_reference_plane_frame_pair(
     let mut unique_pair = None;
     let mut ambiguous = false;
     for (result_index, (result_offset, result)) in frames.iter().enumerate() {
-        for (reference_offset, reference) in frames.iter().skip(result_index + 1) {
+        let Some(skip_start) = result_index.checked_add(1) else {
+            continue;
+        };
+        for (reference_offset, reference) in frames.iter().skip(skip_start) {
             if result_offset >= reference_offset {
                 continue;
             }
@@ -2751,11 +2988,13 @@ fn offset_reference_plane_frame_pair(
     }
 }
 
+/// The plane that the data object of a mid-plane states by its origin and its normal, where the frame
+/// after them is not read.
 fn constraint_midplane_frame(
     payload: &[u8],
 ) -> Result<Option<(Point3, Vector3, Vector3)>, CodecError> {
     const CLASS: &[u8] = b"moConstraintMidPlaneRefplaneData_c";
-    let record_len = CLASS_MARKER.len() + 2 + CLASS.len();
+    let record_len = const { CLASS_MARKER.len() + 2 + CLASS.len() };
     let class_len = u16::try_from(CLASS.len())
         .map_err(|_| CodecError::malformed("SLDPRT midplane constraint class name is too long"))?
         .to_le_bytes();
@@ -2763,35 +3002,22 @@ fn constraint_midplane_frame(
     let mut ambiguous = false;
     for (offset, bytes) in payload.windows(record_len).enumerate() {
         if bytes.get(..CLASS_MARKER.len()) != Some(CLASS_MARKER)
-            || bytes.get(CLASS_MARKER.len()..CLASS_MARKER.len() + 2) != Some(&class_len)
-            || bytes.get(CLASS_MARKER.len() + 2..) != Some(CLASS)
+            || bytes.get(CLASS_MARKER.len()..const { CLASS_MARKER.len() + 2 }) != Some(&class_len)
+            || bytes.get(const { CLASS_MARKER.len() + 2 }..) != Some(CLASS)
         {
             continue;
         }
-        let body = offset + record_len;
-        let frame = (|| {
-            payload.get(body..body + 8)?;
-            let tolerance = finite_f64(payload, body + 8)?;
-            if tolerance.abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
-                return None;
-            }
-            let distance = finite_f64(payload, body + 16)?;
-            let normal = stored::vector(payload, body + 24)?;
-            let squared_norm = normal.x * normal.x + normal.y * normal.y + normal.z * normal.z;
-            if (squared_norm - 1.0).abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
-                return None;
-            }
+        let body = offset.checked_add(record_len);
+        let frame = body.and_then(|body| {
+            let origin = stored::point(payload, body)?;
+            let normal = stored::vector(payload, body.checked_add(data_head::NORMAL)?)?;
+            crate::axis_tail::unit_direction_within(
+                [normal.x, normal.y, normal.z],
+                EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9,
+            )?;
             let u_axis = *UnitVector3::new(normal)?.derived_reference().as_raw();
-            Some((
-                Point3::new(
-                    normal.x * distance * NATIVE_TO_IR,
-                    normal.y * distance * NATIVE_TO_IR,
-                    normal.z * distance * NATIVE_TO_IR,
-                ),
-                normal,
-                u_axis,
-            ))
-        })();
+            Some((origin, normal, u_axis))
+        });
         if let Some(frame) = frame {
             match unique {
                 None => unique = Some(frame),
@@ -2838,7 +3064,9 @@ fn matrix_reference_plane_frame_candidates(
 ) -> impl Iterator<Item = (usize, ReferencePlaneFrame)> + '_ {
     marked_windows(payload, matrix_plane::FRAME_MARKER, 1, matrix_plane::LEN).filter_map(
         move |(offset, bytes)| {
-            if View::f64_le_at(payload, offset + component_mirror_plane::SCALE)
+            if offset
+                .checked_add(component_mirror_plane::SCALE)
+                .and_then(|at| View::f64_le_at(payload, at))
                 .is_some_and(|scale| scale != 1.0)
             {
                 return None;
@@ -2854,8 +3082,11 @@ fn matrix_reference_plane_frame_candidates(
             let v_axis = Vector3::new(rows[0].y, rows[1].y, rows[2].y);
             let matrix_normal = Vector3::new(rows[0].z, rows[1].z, rows[2].z);
             let frame = Transform::from_columns([u_axis, v_axis, matrix_normal])?;
-            if (normal.norm() - 1.0).abs()
-                > EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
+            if crate::axis_tail::unit_direction_within(
+                [normal.x, normal.y, normal.z],
+                2.0 * EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9,
+            )
+            .is_none()
                 || normal.dot(matrix_normal)
                     < 1.0 - EPS_REFERENCE_GEOMETRY_MATRIX_REFERENCE_PLANE_FRAME_CANDIDATES_E9
                 || frame.rigid_mirrored(

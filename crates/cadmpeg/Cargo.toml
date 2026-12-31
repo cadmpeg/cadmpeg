@@ -50,6 +50,7 @@ default = [
   "ironcad",
   "jt",
   "kompas",
+  "mjcf",
   "nwd",
   "nx",
   "onshape",
@@ -73,6 +74,7 @@ default = [
   "svg",
   "topsolid",
   "u3d",
+  "urdf",
   "usd",
   "vda",
   "vwx",
@@ -113,6 +115,7 @@ inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
 kompas = ["cadmpeg-registry/kompas"]
+mjcf = ["cadmpeg-registry/mjcf"]
 nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
@@ -136,6 +139,7 @@ step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
 svg = ["cadmpeg-registry/svg"]
 topsolid = ["cadmpeg-registry/topsolid"]
 u3d = ["cadmpeg-registry/u3d"]
+urdf = ["cadmpeg-registry/urdf"]
 usd = ["cadmpeg-registry/usd"]
 vda = ["cadmpeg-registry/vda"]
 vwx = ["cadmpeg-registry/vwx"]
@@ -151,6 +155,7 @@ cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-measure.workspace = true
+cadmpeg-mechanism.workspace = true
 cadmpeg-tessellate.workspace = true
 cadmpeg-registry.workspace = true
 cadmpeg-codec-freecad = { workspace = true, optional = true }

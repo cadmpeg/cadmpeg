@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP codec backend and encoder.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::{compression, PackageEvidence};
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
@@ -430,7 +432,9 @@ fn inspect_parsed_exchange(
         let (entity_count, counts) = section_counts
             .get_mut(index)
             .ok_or_else(|| CodecError::malformed("STEP instance has no DATA section"))?;
-        *entity_count += 1;
+        *entity_count = entity_count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("STEP entity count overflow"))?;
         if !opaque_offsets.contains(&record.span.start) {
             continue;
         }
@@ -438,7 +442,11 @@ fn inspect_parsed_exchange(
             let name = partial.name.as_str();
 
             match counts.entry(name) {
-                Entry::Occupied(mut entry) => *entry.get_mut() += 1,
+                Entry::Occupied(mut entry) => {
+                    *entry.get_mut() = entry.get().checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("STEP opaque record count overflow")
+                    })?;
+                }
                 Entry::Vacant(entry) => {
                     entry.insert(1);
                 }
@@ -592,6 +600,9 @@ mod tests {
             Confidence::No
         );
         assert!(!starts_with_step_magic(b"/* incomplete ISO-10303-21;"));
+        assert!(starts_with_step_magic(
+            b"/\n* split comment *\n/ISO-10303-21;"
+        ));
     }
     #[test]
     fn inspection_counts_data_populations_by_source_extent() {

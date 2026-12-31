@@ -25,7 +25,10 @@
 //! Resolved members keep their faces at their member positions. The other
 //! faces fill the remaining positions in face-slot order.
 
-use std::collections::{HashMap, HashSet};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::design::scope_histories::ScopeHistories;
+use std::collections::HashSet;
 
 use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::DecodeContext;
@@ -85,7 +88,7 @@ pub(crate) struct FaceProfileSetResolution<'a> {
     pub(crate) groups: &'a ScopeGroups<'a>,
     pub(crate) operands: &'a Operands<'a, DesignFaceOperand>,
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) ctx: &'a DecodeContext<'a>,
 }
@@ -153,9 +156,11 @@ impl SetRule {
 }
 
 fn disputed(group: &str, reason: &str) -> LossNote {
-    F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.note(format!(
-        "Extrude profile group {group} stays native: {reason}."
-    ))
+    F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
+        .note(format!(
+            "Extrude profile group {group} stays native: {reason}."
+        ))
+        .about(group)
 }
 
 pub(crate) fn bind_extrude_face_profile_sets(
@@ -288,8 +293,7 @@ fn bind_one(
         return Ok(Vec::new());
     };
     let histories = cadmpeg_f3d_native::history_records::states::histories_of_scope(
-        &scope.id,
-        resolution.scope_histories,
+        resolution.scope_histories.of(&scope.id),
         resolution.histories,
     );
     let Some((history, state, previous_state)) =
@@ -357,7 +361,7 @@ fn bind_one(
             let note = F3dLossCode::FeatureExtrudeProfileCapFacesInferred.note(format!(
                 "Extrude profile group {group} takes faces {faces:?}: the transition's end caps at the blind length cover these preceding faces. {}",
                 passed.describe(),
-            ));
+            )).about(&group);
             turned = passed.turned;
             (SetRule::EndCaps, faces, note)
         }
@@ -368,7 +372,7 @@ fn bind_one(
             let note = F3dLossCode::FeatureExtrudeProfileDeletedFacesInferred.note(format!(
                 "Extrude profile group {group} takes faces {:?}: no end cap selects a face set that a member resolves or the transition deletes or updates, and the transition deletes these faces, one per member, on the plane of the resolved faces {resolved:?}. It passes over the coplanar faces {:?} that the transition updates and {:?} that it keeps. {}",
                 deleted.faces, deleted.updated, deleted.kept, passed.describe(),
-            ));
+            )).about(&group);
             (SetRule::DeletedFaces, deleted.faces, note)
         }
         CapReading::Disputed(reason) => return Ok(vec![disputed(&group, reason)]),
@@ -385,7 +389,7 @@ fn bind_one(
                     "Extrude profile group {group} stays native: its end-cap search passed a local cap of {} faces or {} caps on one plane, {} outline points, or {} edges on one face.",
                     limits.pool_faces, limits.cap_faces, limits.outline_points, limits.face_edges,
                 ),
-            )]);
+            ).about(&group)]);
         }
     };
     let Some(ordered) = member_order(&members, &faces) else {
@@ -410,14 +414,14 @@ fn bind_one(
     if !turned.is_empty() && !side_is_stated(scope.extrude_prologue(), scope.byte_offset()) {
         losses.push(F3dLossCode::FeatureExtrudeProfileFaceSideAssumed.note(format!(
             "Extrude profile group {group} passes over faces {turned:?} at the place of its profile: it assumes that the outward normal of the profile face is the profile normal, which this form of the Extrude leaves open (DR-262)."
-        )));
+        )).about(&group));
     }
     if unresolved > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(
             "Extrude profile group {group}: the transition's {} give its {} faces; its {unresolved} unresolved members take the faces left after the resolved members in face-slot order.",
             rule.name(),
             members.len(),
-        )));
+        )).about(&group));
     }
     Ok(losses)
 }
@@ -570,12 +574,11 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
     let mut grouped = vec![false; planar.len()];
     let mut selections: Vec<Vec<i64>> = Vec::new();
     let mut passed = PassedOver::default();
-    for first in 0..planar.len() {
+    for (first, (_, first_plane)) in planar.iter().enumerate() {
         if grouped[first] {
             continue;
         }
-        let Some(frame) = PlaneFrame::of_plane(planar[first].1.origin, planar[first].1.normal)
-        else {
+        let Some(frame) = PlaneFrame::of_plane(first_plane.origin, first_plane.normal) else {
             return CapReading::Disputed("an inserted planar face has no unit normal");
         };
         let mut cap_faces = Vec::new();
@@ -599,7 +602,10 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
                 continue;
             }
             if !could_be_profile(&pool) {
-                passed.skipped += 1;
+                let Some(skipped) = passed.skipped.checked_add(1_usize) else {
+                    return CapReading::Capped;
+                };
+                passed.skipped = skipped;
                 continue;
             }
             if pool.len() > limits.pool_faces
@@ -669,7 +675,10 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
                 continue;
             }
             if !could_be_profile(&selected) {
-                passed.skipped += 1;
+                let Some(skipped) = passed.skipped.checked_add(1_usize) else {
+                    return CapReading::Capped;
+                };
+                passed.skipped = skipped;
                 continue;
             }
             if unread_oversized {
@@ -844,15 +853,19 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
         });
     let mean = Point2::new(u / count, v / count);
     let inside_the_face = |point: Point2| {
-        let parity = rings
+        let parity = (rings
             .iter()
             .filter(|ring| encloses(ring.iter().copied(), point))
             .count()
-            % 2
-            == 1;
+            & 1_usize)
+            == 1_usize;
         let clearance = rings
             .iter()
-            .flat_map(|ring| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()])))
+            .flat_map(|ring| {
+                ring.iter()
+                    .copied()
+                    .zip(ring.iter().copied().cycle().skip(1))
+            })
             .map(|segment| point_chord_distance(point, segment))
             .fold(f64::INFINITY, f64::min);
         parity && clearance > tolerance

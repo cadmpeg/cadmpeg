@@ -168,11 +168,13 @@ impl<'a> Graph<'a> {
     }
 
     pub(super) fn points(&self, property: &PropertyRecord) -> Option<Vec<FinitePoint3>> {
-        let [name] = property.side_entries() else {
-            return property.side_entries().is_empty().then(Vec::new);
-        };
-        let entry = self.entries.get(name.as_str()).copied()?;
-        let points = crate::real_list::read(View::over_retained(entry.data())).ok()?;
+        let points = crate::real_list::read_property_list(property, |name| {
+            self.entries
+                .get(name)
+                .copied()
+                .map(|entry| View::over_retained(entry.data()))
+        })
+        .ok()?;
         Some(points.into_iter().map(Into::into).collect())
     }
 }
@@ -195,7 +197,7 @@ pub(super) fn integer(property: &PropertyRecord) -> Option<i64> {
 }
 
 pub(super) fn flag(property: &PropertyRecord) -> Option<bool> {
-    crate::native::parse_bool(value(property)?)
+    crate::native::property_bool_word(value(property)?)
 }
 
 pub(super) fn strings(property: &PropertyRecord) -> Vec<&str> {
@@ -219,27 +221,19 @@ fn elements<'p>(property: &'p PropertyRecord, tag: &str, attribute: &str) -> Vec
 }
 
 pub(super) fn component(property: &PropertyRecord, axis: &str) -> Option<f64> {
-    let attribute = match axis {
-        "x" => "valueX",
-        "y" => "valueY",
-        "z" => "valueZ",
-        _ => return None,
-    };
-    coordinate(property, attribute)
+    axis_coordinate(property, axis, ["valueX", "valueY", "valueZ"])
 }
 
 pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
-    let attribute = match axis {
-        "x" => "Px",
-        "y" => "Py",
-        "z" => "Pz",
-        _ => return None,
-    };
-    coordinate(property, attribute)
+    axis_coordinate(property, axis, ["Px", "Py", "Pz"])
 }
 
-fn coordinate(property: &PropertyRecord, attribute: &str) -> Option<f64> {
-    parse_finite(property.values().first()?.attributes.get(attribute)?)
+fn axis_coordinate(property: &PropertyRecord, axis: &str, attrs: [&str; 3]) -> Option<f64> {
+    parse_finite(crate::facts::axis_text(
+        property.values().first()?,
+        axis,
+        attrs,
+    )?)
 }
 
 pub(super) fn vector(property: &PropertyRecord) -> Option<[f64; 3]> {

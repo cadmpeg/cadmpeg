@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Frame whole-body reference tails by stable `MetaStream` registration.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::decode::scopes::shared_frames::zeros;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -112,10 +114,9 @@ fn context(
 }
 
 fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) -> Option<View<'_>> {
+    const PREFIX_ZERO_LEN: usize = fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX;
     indexed_header(&mut view, frame, type_ordinal)?;
-    if view.take(fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX)?
-        != [0; fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX]
-    {
+    if view.take(PREFIX_ZERO_LEN)? != [0; PREFIX_ZERO_LEN] {
         return None;
     }
     let count = view.u32_le()?;
@@ -131,10 +132,12 @@ fn recipe_selection_nodes(
     type_ordinal: usize,
     version: u32,
 ) -> Option<(bool, tail::ReferenceRunSpan)> {
+    const V2_ZERO_RUN_LEN: usize = recipe_v2::FLAG_BYTE - recipe_v2::ZERO_RUN;
+    const V3_ZERO_RUN_LEN: usize = recipe_v3::FLAG_BYTE - recipe_v3::ZERO_RUN;
     indexed_header(&mut view, frame, type_ordinal)?;
     let zero_run = match version {
-        2 => recipe_v2::FLAG_BYTE - recipe_v2::ZERO_RUN,
-        3 => recipe_v3::FLAG_BYTE - recipe_v3::ZERO_RUN,
+        2 => V2_ZERO_RUN_LEN,
+        3 => V3_ZERO_RUN_LEN,
         _ => return None,
     };
     zeros(&mut view, zero_run)?;
@@ -243,6 +246,30 @@ pub(crate) struct SelectionNodes {
     pub(crate) flag: bool,
 }
 
+fn resolve_body_nodes(
+    bytes: &[u8],
+    targets: &[u64],
+    nodes: &std::collections::HashSet<u64>,
+    by_entity: &std::collections::HashMap<u64, PrimaryRecordFrame>,
+) -> Option<Vec<DesignCombineBodyNode>> {
+    targets
+        .iter()
+        .map(|target| {
+            if !nodes.contains(target) {
+                return None;
+            }
+            let node_frame = by_entity.get(target).copied()?;
+            let node = super::body_consumers::node_references(bytes, node_frame)?;
+            let (body, creator) = (node.entity, node.creating_scope?);
+            Some(DesignCombineBodyNode {
+                record_index: u32::try_from(*target).ok()?,
+                body_entity_suffix: u32::try_from(body).ok()?,
+                creating_scope_record_index: u32::try_from(creator).ok()?,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn decode_stream_selection_nodes(
     meta: &crate::metastream::MetaStream,
     bulk: &[u8],
@@ -260,23 +287,7 @@ pub(crate) fn decode_stream_selection_nodes(
     let selects =
         |kind: &SegmentTypeData| is_selection_type(kind) || is_recipe_selection_type(kind);
     for_each_selection(root, meta, &by_entity, selects, |frame, flag, targets| {
-        let resolved = targets
-            .iter()
-            .map(|target| {
-                if !nodes.contains(target) {
-                    return None;
-                }
-                let node_frame = by_entity.get(target).copied()?;
-                let node = super::body_consumers::node_references(root.window(), node_frame)?;
-                let (body, creator) = (node.entity, node.creating_scope?);
-                Some(DesignCombineBodyNode {
-                    record_index: u32::try_from(*target).ok()?,
-                    body_entity_suffix: u32::try_from(body).ok()?,
-                    creating_scope_record_index: u32::try_from(creator).ok()?,
-                })
-            })
-            .collect::<Option<Vec<_>>>();
-        if let Some(nodes) = resolved {
+        if let Some(nodes) = resolve_body_nodes(root.window(), targets, &nodes, &by_entity) {
             if !nodes.is_empty() {
                 out.insert(frame.entity_id, SelectionNodes { nodes, flag });
             }
@@ -328,25 +339,7 @@ pub(crate) fn decode(
                     };
                     let second_body_nodes = local_targets(root, fields.second)
                         .and_then(|targets| {
-                            targets
-                                .iter()
-                                .map(|target| {
-                                    if !nodes.contains(target) {
-                                        return None;
-                                    }
-                                    let frame = by_entity.get(target).copied()?;
-                                    let node = super::body_consumers::node_references(
-                                        root.window(),
-                                        frame,
-                                    )?;
-                                    let (body, creator) = (node.entity, node.creating_scope?);
-                                    Some(DesignCombineBodyNode {
-                                        record_index: u32::try_from(*target).ok()?,
-                                        body_entity_suffix: u32::try_from(body).ok()?,
-                                        creating_scope_record_index: u32::try_from(creator).ok()?,
-                                    })
-                                })
-                                .collect::<Option<Vec<_>>>()
+                            resolve_body_nodes(root.window(), &targets, &nodes, &by_entity)
                         })
                         .unwrap_or_default();
                     let Some(record) = crate::design::decode::record::recover_frame(

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 pub mod geometry_layout;
 use geometry_layout::DesignCanvasGeometryLayout;
 
-const DESIGN_CANVAS_LENGTH_TO_MM: f64 = 10.0;
+use crate::records::DESIGN_LENGTH_TO_MILLIMETRE;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesignCanvasGeometryPayload {
@@ -65,9 +66,9 @@ impl TryFrom<&[u8]> for DesignCanvasGeometryPayload {
             FiniteReal::new(origin_z).ok_or_else(invalid_frame)?,
         ];
         let origin = FinitePoint3::new(Point3::new(
-            origin_x * DESIGN_CANVAS_LENGTH_TO_MM,
-            origin_y * DESIGN_CANVAS_LENGTH_TO_MM,
-            origin_z * DESIGN_CANVAS_LENGTH_TO_MM,
+            origin_x * DESIGN_LENGTH_TO_MILLIMETRE,
+            origin_y * DESIGN_LENGTH_TO_MILLIMETRE,
+            origin_z * DESIGN_LENGTH_TO_MILLIMETRE,
         ))
         .ok_or_else(invalid_frame)?;
         let u_axis = UnitVector3::new(Vector3::from(u_components)).ok_or_else(invalid_frame)?;
@@ -88,18 +89,16 @@ impl DesignCanvasGeometryPayload {
     fn bytes(&self) -> [u8; 77] {
         let mut bytes = [0; 77];
         bytes[..4].copy_from_slice(&self.opacity.to_le_bytes());
-        let mut at = 5;
         let u_axis = self.frame.u_axis();
         let v_axis = self.frame.v_axis();
-        for value in self
-            .origin_centimetres
-            .into_iter()
-            .map(FiniteReal::get)
-            .chain([u_axis.as_raw().x, u_axis.as_raw().y, u_axis.as_raw().z])
-            .chain([v_axis.as_raw().x, v_axis.as_raw().y, v_axis.as_raw().z])
-        {
-            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-            at += 8;
+        for (slot, value) in bytes[5..].chunks_exact_mut(8).zip(
+            self.origin_centimetres
+                .into_iter()
+                .map(FiniteReal::get)
+                .chain([u_axis.as_raw().x, u_axis.as_raw().y, u_axis.as_raw().z])
+                .chain([v_axis.as_raw().x, v_axis.as_raw().y, v_axis.as_raw().z]),
+        ) {
+            slot.copy_from_slice(&value.to_le_bytes());
         }
         bytes
     }
@@ -163,19 +162,31 @@ impl DesignCanvasBounds {
         let origin = plane
             .origin()
             .get()
-            .translated(plane_u, origin_corner.u * DESIGN_CANVAS_LENGTH_TO_MM)
-            .translated(plane_v, origin_corner.v * DESIGN_CANVAS_LENGTH_TO_MM);
+            .translated(plane_u, origin_corner.u * DESIGN_LENGTH_TO_MILLIMETRE)
+            .translated(plane_v, origin_corner.v * DESIGN_LENGTH_TO_MILLIMETRE);
+        let u_part_a = plane_u.scale(width_delta.u / width);
+        let u_part_b = plane_v.scale(width_delta.v / width);
+        let v_part_a = plane_u.scale(height_delta.u / height);
+        let v_part_b = plane_v.scale(height_delta.v / height);
         let frame = PerpendicularUnitPlaneFrame::new(
             origin,
-            plane_u.scale(width_delta.u / width) + plane_v.scale(width_delta.v / width),
-            plane_u.scale(height_delta.u / height) + plane_v.scale(height_delta.v / height),
+            cadmpeg_ir::math::Vector3::new(
+                u_part_a.x + u_part_b.x,
+                u_part_a.y + u_part_b.y,
+                u_part_a.z + u_part_b.z,
+            ),
+            cadmpeg_ir::math::Vector3::new(
+                v_part_a.x + v_part_b.x,
+                v_part_a.y + v_part_b.y,
+                v_part_a.z + v_part_b.z,
+            ),
         )
         .ok_or("Canvas image frame must be finite and orthonormal")?;
         let bounds = NondegenerateImageBounds::new([
             Point2::new(0.0, 0.0),
             Point2::new(
-                width * DESIGN_CANVAS_LENGTH_TO_MM,
-                height * DESIGN_CANVAS_LENGTH_TO_MM,
+                width * DESIGN_LENGTH_TO_MILLIMETRE,
+                height * DESIGN_LENGTH_TO_MILLIMETRE,
             ),
         ])
         .ok_or("Canvas image dimensions must be finite and positive")?;
@@ -197,7 +208,11 @@ impl TryFrom<[u8; 15]> for DesignCanvasPrologue {
 }
 impl DesignCanvasPrologue {
     pub fn from_layout(layout: DesignCanvasGeometryLayout, bytes: &[u8]) -> Result<Self, String> {
-        let length = layout.offsets().first_boundary - 11;
+        let length = layout
+            .offsets()
+            .first_boundary
+            .checked_sub(11)
+            .ok_or("geometry_prologue offset precedes fixed header")?;
         if bytes.len() != length || !matches!(bytes.last(), Some(0 | 1)) {
             return Err("geometry_prologue must match its layout and visibility Boolean".into());
         }
@@ -222,7 +237,9 @@ impl DesignCanvasPrologue {
         Ok(Self {
             layout,
             first_flag: bytes[first_flag_at] != 0,
-            visible: bytes[length - 1] != 0,
+            visible: bytes
+                .get(length.checked_sub(1).ok_or("geometry_prologue is empty")?)
+                .is_some_and(|&byte| byte != 0),
         })
     }
     pub fn visible(self) -> bool {
@@ -252,8 +269,9 @@ impl DesignCanvasPrologue {
                 bytes
             }
         };
-        let last = bytes.len() - 1;
-        bytes[last] = u8::from(self.visible);
+        if let Some(last) = bytes.last_mut() {
+            *last = u8::from(self.visible);
+        }
         bytes
     }
 }
@@ -294,7 +312,10 @@ impl DesignCanvasGeometry {
         }
         let units = u32::try_from(label.encode_utf16().count())
             .map_err(|_| "label UTF-16 count must fit u32")?;
-        let frame_length = u64_from_index(prologue.layout.offsets().prefix) + 2 * u64::from(units);
+        let frame_length = u64::from(units)
+            .checked_mul(2)
+            .and_then(|len| u64_from_index(prologue.layout.offsets().prefix).checked_add(len))
+            .ok_or("canvas geometry frame length overflows")?;
         byte_offset
             .checked_add(frame_length)
             .and_then(|end| end.checked_add(prologue.layout.paired_len()))
@@ -321,48 +342,67 @@ impl DesignCanvasGeometry {
         self.record_index
     }
     fn frame_length(&self) -> u64 {
-        u64_from_index(self.prologue.layout.offsets().prefix)
-            + 2 * u64_from_index(self.label.encode_utf16().count())
+        let prefix = u64_from_index(self.prologue.layout.offsets().prefix);
+        u64_from_index(self.label.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| prefix.checked_add(len))
+            .unwrap_or(prefix)
     }
     fn paired_byte_offset(&self) -> u64 {
-        self.byte_offset + self.frame_length()
+        self.byte_offset
+            .checked_add(self.frame_length())
+            .unwrap_or(self.byte_offset)
     }
     fn scope_reference_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().scope + 1)
+        u64_from_index(self.prologue.layout.offsets().scope)
+            .checked_add(1)
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
     fn visibility_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().first_boundary - 1)
+        u64_from_index(self.prologue.layout.offsets().first_boundary)
+            .checked_sub(1)
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
     fn paired_component_reference_offset(&self) -> u64 {
-        self.paired_byte_offset() + 20
+        let base = self.paired_byte_offset();
+        base.checked_add(20).unwrap_or(base)
     }
     fn boundary_coordinate_offsets(&self) -> [u64; 8] {
-        {
-            let offsets = self.prologue.layout.offsets();
-            [
-                offsets.first_boundary,
-                offsets.first_boundary + 8,
-                offsets.first_boundary + 16,
-                offsets.first_boundary + 24,
-                offsets.second_boundary,
-                offsets.second_boundary + 8,
-                offsets.second_boundary + 16,
-                offsets.second_boundary + 24,
-            ]
-            .map(|relative| self.byte_offset + u64_from_index(relative))
-        }
+        let offsets = self.prologue.layout.offsets();
+        let add = |base: usize, extra: usize| {
+            base.checked_add(extra)
+                .map(u64_from_index)
+                .and_then(|delta| self.byte_offset.checked_add(delta))
+                .unwrap_or(self.byte_offset)
+        };
+        [
+            add(offsets.first_boundary, 0),
+            add(offsets.first_boundary, 8),
+            add(offsets.first_boundary, 16),
+            add(offsets.first_boundary, 24),
+            add(offsets.second_boundary, 0),
+            add(offsets.second_boundary, 8),
+            add(offsets.second_boundary, 16),
+            add(offsets.second_boundary, 24),
+        ]
     }
     fn second_boundary_flag_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().state)
+        self.byte_offset
+            .checked_add(u64_from_index(self.prologue.layout.offsets().state))
+            .unwrap_or(self.byte_offset)
     }
     fn plane_reference_offset(&self) -> u64 {
         let marker = u64_from_index(self.prologue.layout.offsets().plane);
         let value = if self.prologue.layout == DesignCanvasGeometryLayout::ExpandedPlaneless {
             marker
         } else {
-            marker + 1
+            marker.checked_add(1).unwrap_or(marker)
         };
-        self.byte_offset + value
+        self.byte_offset
+            .checked_add(value)
+            .unwrap_or(self.byte_offset)
     }
     pub fn display_through(&self) -> Option<bool> {
         (self.prologue.layout == DesignCanvasGeometryLayout::Modern)
@@ -376,13 +416,21 @@ impl DesignCanvasGeometry {
             )
     }
     fn component_reference_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().component + 1)
+        u64_from_index(self.prologue.layout.offsets().component)
+            .checked_add(1)
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
     fn asset_reference_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().asset + 1)
+        u64_from_index(self.prologue.layout.offsets().asset)
+            .checked_add(1)
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
     fn label_offset(&self) -> u64 {
-        self.byte_offset + u64_from_index(self.prologue.layout.offsets().prefix)
+        self.byte_offset
+            .checked_add(u64_from_index(self.prologue.layout.offsets().prefix))
+            .unwrap_or(self.byte_offset)
     }
 }
 
@@ -407,7 +455,10 @@ impl DesignCanvasAsset {
         })
     }
     fn frame_length(&self) -> u64 {
-        CANVAS_IMAGE_ASSET_PREFIX_BYTES + 2 * u64_from_index(self.name.encode_utf16().count())
+        u64_from_index(self.name.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| CANVAS_IMAGE_ASSET_PREFIX_BYTES.checked_add(len))
+            .unwrap_or(CANVAS_IMAGE_ASSET_PREFIX_BYTES)
     }
 }
 
@@ -494,16 +545,23 @@ impl DesignCanvasImage {
         &self.asset.name
     }
     pub fn scope_byte_offset(&self) -> u64 {
-        self.asset_byte_offset() + self.asset.frame_length()
+        let base = self.asset_byte_offset();
+        base.checked_add(self.asset.frame_length()).unwrap_or(base)
     }
     fn asset_byte_offset(&self) -> u64 {
-        self.geometry.paired_byte_offset() + self.geometry.prologue.layout.paired_len()
+        let base = self.geometry.paired_byte_offset();
+        base.checked_add(self.geometry.prologue.layout.paired_len())
+            .unwrap_or(base)
     }
     fn asset_name_offset(&self) -> u64 {
-        self.asset_byte_offset() + CANVAS_IMAGE_ASSET_PREFIX_BYTES
+        let base = self.asset_byte_offset();
+        base.checked_add(CANVAS_IMAGE_ASSET_PREFIX_BYTES)
+            .unwrap_or(base)
     }
     fn geometry_reference_offset(&self) -> u64 {
-        self.scope_byte_offset() + self.scope_form.reference_offset()
+        let base = self.scope_byte_offset();
+        base.checked_add(self.scope_form.reference_offset())
+            .unwrap_or(base)
     }
 }
 

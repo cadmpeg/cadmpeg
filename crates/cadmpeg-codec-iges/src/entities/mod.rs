@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed IGES entity accessors and neutral projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -262,10 +264,12 @@ fn why_at(losses: &[LossNote], at: usize, sequence: u32) -> Option<usize> {
 }
 
 fn remove_at(losses: &mut Vec<LossNote>, removed: &BTreeSet<usize>) {
-    let mut at = 0;
+    let mut at = 0_usize;
     losses.retain(|_| {
         let kept = !removed.contains(&at);
-        at += 1;
+        if let Some(next) = at.checked_add(1) {
+            at = next;
+        }
         kept
     });
 }
@@ -708,6 +712,24 @@ fn push_domain_loss_needing(
     );
 }
 
+fn push_surface(
+    ir: &mut cadmpeg_ir::CadIr,
+    sequences: &mut geometry::SourceSequences,
+    ctx: &DecodeContext<'_>,
+    entry: &DirectoryEntry,
+    geometry: cadmpeg_ir::geometry::SurfaceGeometry,
+    charge: &'static str,
+) -> Result<cadmpeg_ir::ids::SurfaceId, CodecError> {
+    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
+    sequences.record_surface(&surface_id, entry.sequence);
+    ctx.charge_entities(1, charge)?;
+    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+        source_object: Some(geometry::source_object(entry)?),
+        ..cadmpeg_ir::geometry::Surface::new(surface_id.clone(), geometry)
+    });
+    Ok(surface_id)
+}
+
 fn admit_value<T>(
     result: Result<T, &str>,
     entry: &DirectoryEntry,
@@ -784,6 +806,22 @@ fn require_retained_geometry_record<'a>(
         );
     }
     record
+}
+
+fn try_entry_transform(
+    entry: &DirectoryEntry,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    matrices: crate::global::MatrixContext,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<cadmpeg_ir::transform::Transform>, CodecError> {
+    match geometry::entry_transform(entry, entries, records, matrices, ctx) {
+        Ok(transform) => Ok(Some(transform)),
+        Err(error) => {
+            error.non_resource()?;
+            Ok(None)
+        }
+    }
 }
 
 fn require_geometry_transform(
@@ -898,7 +936,10 @@ fn record_numbers<const N: usize>(
 ) -> Option<[f64; N]> {
     let mut values = [0.0; N];
     for (offset, slot) in values.iter_mut().enumerate() {
-        match record.number(start + offset) {
+        match start
+            .checked_add(offset)
+            .and_then(|field| record.number(field))
+        {
             Some(value) => *slot = value,
             None => {
                 push_domain_loss(

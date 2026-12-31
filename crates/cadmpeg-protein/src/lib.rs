@@ -7,6 +7,7 @@
 //! rejections, [`SchemaCatalog::load`] to parse the schemas alone, [`framing`]
 //! for paged logical-record assembly, [`property`] for typed property carriers,
 //! and [`appearance`] for neutral material and texture projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -64,10 +65,8 @@ fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<Strin
     if count > max {
         return None;
     }
-    let end = start.checked_add(count)?;
-    let value = std::str::from_utf8(bytes.get(start..end)?).ok()?.to_owned();
-    *at = end;
-    Some(value)
+    let raw = cadmpeg_core::bytes::take_at(bytes, at, count)?;
+    Some(std::str::from_utf8(raw).ok()?.to_owned())
 }
 
 fn schema_too_large(bytes: u64) -> CodecError {
@@ -303,7 +302,9 @@ fn resolve_inheritance(
             .ok_or_else(|| inherited_properties_exceeded(current))?;
         let mut properties = inherited.cloned().unwrap_or_default();
         properties.extend(schema.properties.clone());
-        *inherited_entries += properties.len();
+        *inherited_entries = inherited_entries
+            .checked_add(properties.len())
+            .ok_or_else(|| inherited_properties_exceeded(current))?;
         resolved.insert(current.to_owned(), properties);
         drop(depth_guards.pop());
     }
@@ -823,10 +824,7 @@ fn read_connections(bytes: &[u8], at: &mut usize) -> Result<Vec<String>, CodecEr
 }
 
 fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
-    let end = at.checked_add(N)?;
-    let value = bytes.get(*at..end)?.try_into().ok()?;
-    *at = end;
-    Some(value)
+    cadmpeg_core::bytes::take_at(bytes, at, N)?.try_into().ok()
 }
 
 #[cfg(test)]

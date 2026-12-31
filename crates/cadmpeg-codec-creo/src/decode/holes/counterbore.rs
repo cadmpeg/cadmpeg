@@ -22,7 +22,10 @@ use super::drilled::paired_corner_envelope_axis_spans;
 use super::patches::{envelope_scale, PatchRanges};
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
+use cadmpeg_core::decode::exactly_one;
+
+pub(in crate::decode) mod section;
 
 const EPS_COUNTERBORE_GEOMETRY: f64 = 1.0e-9;
 const EPS_COUNTERBORE_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -69,41 +72,14 @@ pub(in crate::decode) fn counterbore_dimensions(
     }) {
         generated_radii.push(radius);
     }
-    let tables = scan
-        .features
-        .definitions
-        .iter()
-        .filter(|definition| definition.identity.id() == 911)
-        .filter_map(|definition| Some((definition.offset, definition.dimensions.as_ref()?)))
-        .collect::<Vec<_>>();
-    let has_feat_defs = scan
-        .framing
-        .sections
-        .iter()
-        .any(|section| section.name() == "FeatDefs");
-    let own_entry = super::drilled::current_definitions::current_entry_range(scan, feature_id);
-    let own = tables
-        .iter()
-        .filter(|(offset, _)| {
-            own_entry
-                .as_ref()
-                .is_some_and(|entry| entry.contains(offset))
-        })
-        .map(|(_, table)| *table)
-        .collect::<Vec<_>>();
-    // A FeatDefs section that names no range for this hole contributes no table.
-    // An entry that holds no 911 table, and a file with no FeatDefs section, are
-    // proved from every 911 table.
-    let proving = if has_feat_defs && own_entry.is_none() {
-        Vec::new()
-    } else if own.is_empty() {
-        tables.into_iter().map(|(_, table)| table).collect()
-    } else {
-        own.clone()
+    let sections = section::dimension_sections(scan, feature_id);
+    let proving = || {
+        sections
+            .proving
+            .iter()
+            .filter_map(|section| section.dimensions.as_ref())
     };
-    if let Some(dimensions) =
-        counterbore_dimension_values(proving.iter().copied(), &generated_radii)
-    {
+    if let Some(dimensions) = counterbore_dimension_values(proving(), &generated_radii) {
         return Some(dimensions);
     }
     let sources = counterbore_cylinder_sources(scan, feature_id)?;
@@ -122,9 +98,14 @@ pub(in crate::decode) fn counterbore_dimensions(
     };
     let source_spans = [source_span(first_source), source_span(second_source)];
     if source_spans.iter().any(Option::is_some) {
-        counterbore_envelope_dimension_values(proving.into_iter(), &source_spans)
+        counterbore_envelope_dimension_values(proving(), &source_spans)
     } else {
-        counterbore_unenveloped_dimension_values(own.into_iter())
+        counterbore_unenveloped_dimension_values(
+            sections
+                .own
+                .iter()
+                .filter_map(|section| section.dimensions.as_ref()),
+        )
     }
 }
 

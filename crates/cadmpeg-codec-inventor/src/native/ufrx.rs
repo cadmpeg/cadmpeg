@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `UFRx` document states and their owned child records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::arena;
 use crate::layout::{
     ufrx_model_state_suffix_head as suffix_head, ufrx_model_state_suffix_tail as suffix_tail,
     ufrx_occurrence_pattern as pattern, ufrx_occurrence_pattern_copy as pattern_copy,
@@ -26,19 +28,25 @@ fn is_blank(value: &str) -> bool {
     value.chars().all(char::is_whitespace)
 }
 
+const SUFFIX_WITH_TABLE_LEN: usize = suffix_head::LEN + pattern_table::LEN + suffix_tail::LEN;
+const SUFFIX_WITHOUT_TABLE_LEN: usize = suffix_head::LEN + suffix_tail::LEN;
+pub(crate) const SHORT_LEGACY_SUFFIX_LEN: usize = 11;
+
 /// The bytes of a model-state suffix whose occurrence-pattern table holds
 /// `patterns`.
-fn suffix_len_with(patterns: &[UfrxOccurrencePatternRecord]) -> u64 {
+fn suffix_len_with(patterns: &[UfrxOccurrencePatternRecord]) -> Option<u64> {
     let size = cadmpeg_core::decode::u64_from_index;
     let sources = patterns.iter().flat_map(|pattern| &pattern.sources);
-    let copies = sources
-        .clone()
-        .map(|source| size(source.copies.len()))
-        .sum::<u64>();
-    size(suffix_head::LEN + pattern_table::LEN + suffix_tail::LEN)
-        + size(patterns.len()) * size(pattern::LEN)
-        + size(sources.count()) * size(pattern_source::LEN)
-        + copies * size(pattern_copy::LEN)
+    let copies = sources.clone().try_fold(0_u64, |acc, source| {
+        acc.checked_add(size(source.copies.len()))
+    })?;
+    let base = size(SUFFIX_WITH_TABLE_LEN);
+    let pattern_bytes = size(patterns.len()).checked_mul(size(pattern::LEN))?;
+    let source_bytes = size(sources.count()).checked_mul(size(pattern_source::LEN))?;
+    let copy_bytes = copies.checked_mul(size(pattern_copy::LEN))?;
+    base.checked_add(pattern_bytes)?
+        .checked_add(source_bytes)?
+        .checked_add(copy_bytes)
 }
 
 pub(crate) fn model_state_issue(
@@ -46,9 +54,11 @@ pub(crate) fn model_state_issue(
     patterns: &[UfrxOccurrencePatternRecord],
     name: &str,
 ) -> Option<&'static str> {
-    let without_table = cadmpeg_core::decode::u64_from_index(suffix_head::LEN + suffix_tail::LEN);
-    let stores_no_table = patterns.is_empty() && suffix_len == without_table;
-    if !stores_no_table && suffix_len != suffix_len_with(patterns) {
+    let without_table = cadmpeg_core::decode::u64_from_index(SUFFIX_WITHOUT_TABLE_LEN);
+    let short_legacy = cadmpeg_core::decode::u64_from_index(SHORT_LEGACY_SUFFIX_LEN);
+    let stores_no_table =
+        patterns.is_empty() && (suffix_len == without_table || suffix_len == short_legacy);
+    if !stores_no_table && suffix_len_with(patterns) != Some(suffix_len) {
         Some("suffix_len must be the length of the suffix that holds occurrence_patterns")
     } else if is_blank(name) {
         Some("name must not be empty")
@@ -250,8 +260,10 @@ impl UfrxModelStateRecord {
 impl Serialize for UfrxModelStateRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let stores_patterns = !self.occurrence_patterns.is_empty();
-        let mut fields = serializer
-            .serialize_struct("UfrxModelStateRecordWire", 9 + usize::from(stores_patterns))?;
+        let field_count = 9_usize
+            .checked_add(usize::from(stores_patterns))
+            .ok_or_else(|| serde::ser::Error::custom("model state field count overflow"))?;
+        let mut fields = serializer.serialize_struct("UfrxModelStateRecordWire", field_count)?;
         fields.serialize_field("id", &self.id)?;
         fields.serialize_field("ordinal", &self.ordinal)?;
         fields.serialize_field("prefix", &self.prefix)?;
@@ -320,7 +332,9 @@ impl UfrxOccurrencePatternRecord {
     /// position other than (0, 0), and no occurrence is named twice.
     fn fills_its_grid(&self) -> bool {
         let [first, second] = self.extents;
-        let positions = u64::from(first) * u64::from(second);
+        let Some(positions) = u64::from(first).checked_mul(u64::from(second)) else {
+            return false;
+        };
         let mut named = HashSet::new();
         !self.sources.is_empty()
             && self
@@ -377,8 +391,15 @@ impl OccurrencePatternAgreement {
             .iter()
             .flat_map(UfrxModelStateRecord::occurrence_patterns)
         {
-            agreement.patterns += 1;
-            agreement.unmatched_grids += usize::from(!pattern.fills_its_grid());
+            if let Some(next) = agreement.patterns.checked_add(1) {
+                agreement.patterns = next;
+            }
+            if let Some(next) = agreement
+                .unmatched_grids
+                .checked_add(usize::from(!pattern.fills_its_grid()))
+            {
+                agreement.unmatched_grids = next;
+            }
             let mut alike = true;
             for source in &pattern.sources {
                 unlinked.extend(
@@ -392,13 +413,18 @@ impl OccurrencePatternAgreement {
                     .map(ExternalReferenceRecord::ordinal);
                 let first = prototypes.next();
                 alike &= prototypes.all(|other| Some(other) == first);
-                agreement.other_states += source
+                let other = source
                     .copies
                     .iter()
                     .filter(|copy| copy.state != UfrxOccurrencePatternCopyRecord::KNOWN_STATE)
                     .count();
+                if let Some(next) = agreement.other_states.checked_add(other) {
+                    agreement.other_states = next;
+                }
             }
-            agreement.unlike_prototypes += usize::from(!alike);
+            if let Some(next) = agreement.unlike_prototypes.checked_add(usize::from(!alike)) {
+                agreement.unlike_prototypes = next;
+            }
         }
         agreement.unlinked_ids = unlinked.len();
         agreement
@@ -1039,7 +1065,11 @@ impl FamilyMembers {
             .filter_map(|reference| reference.member_value)
             .filter(|id| is_factory(*id))
         {
-            *members.entry(factory).or_default() += 1;
+            let count: &mut u64 = members.entry(factory).or_default();
+            debug_assert!(*count < u64::MAX);
+            if let Some(next) = count.checked_add(1_u64) {
+                *count = next;
+            }
         }
         let unlinked = references
             .iter()
@@ -1247,25 +1277,31 @@ impl UfrxRecord {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut NativeNamespace,
     ) -> Result<(), NativeConvertError> {
-        namespace.set_arena(ctx, "ufrx", std::slice::from_ref(self))?;
-        namespace.set_arena(ctx, "ufrx_model_states", self.model_states())?;
-        namespace.set_arena(ctx, "external_references", self.external_references())?;
-        namespace.set_arena(ctx, "embedded_references", self.embedded_references())?;
-        namespace.set_arena(ctx, "ufrx_occurrences", self.occurrences())?;
+        namespace.set_arena(ctx, arena::UFRX, std::slice::from_ref(self))?;
+        namespace.set_arena(ctx, arena::UFRX_MODEL_STATES, self.model_states())?;
+        namespace.set_arena(ctx, arena::EXTERNAL_REFERENCES, self.external_references())?;
+        namespace.set_arena(ctx, arena::EMBEDDED_REFERENCES, self.embedded_references())?;
+        namespace.set_arena(ctx, arena::UFRX_OCCURRENCES, self.occurrences())?;
         Ok(())
     }
     pub(crate) fn read(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &NativeNamespace,
     ) -> Result<Self, NativeConvertError> {
-        super::read_state_record(ctx, namespace, "ufrx", "UFRxDoc", |wire: UfrxRecordWire| {
-            Ok(wire.into_record(
-                namespace.arena_as_for_decode(ctx, "ufrx_model_states")?,
-                namespace.arena_as_for_decode(ctx, "external_references")?,
-                namespace.arena_as_for_decode(ctx, "embedded_references")?,
-                namespace.arena_as_for_decode(ctx, "ufrx_occurrences")?,
-            ))
-        })
+        super::read_state_record(
+            ctx,
+            namespace,
+            arena::UFRX,
+            "UFRxDoc",
+            |wire: UfrxRecordWire| {
+                Ok(wire.into_record(
+                    namespace.arena_as_for_decode(ctx, arena::UFRX_MODEL_STATES)?,
+                    namespace.arena_as_for_decode(ctx, arena::EXTERNAL_REFERENCES)?,
+                    namespace.arena_as_for_decode(ctx, arena::EMBEDDED_REFERENCES)?,
+                    namespace.arena_as_for_decode(ctx, arena::UFRX_OCCURRENCES)?,
+                ))
+            },
+        )
     }
 }
 
@@ -1400,10 +1436,11 @@ mod tests {
             extents: [2, 1],
             sources,
         };
-        // 77 has no table and 81 an empty table. A pattern adds 16 bytes, a
-        // source 8, and a copy 16.
+        // 11 is the short schema-15 section-version-15 part suffix, 77 has no
+        // table, and 81 has an empty table. A pattern adds 16 bytes, a source
+        // 8, and a copy 16.
         for (patterns, stored) in [
-            (vec![], &[77, 81][..]),
+            (vec![], &[11, 77, 81][..]),
             (vec![pattern(vec![])], &[97]),
             (vec![pattern(vec![source(0)])], &[105]),
             (

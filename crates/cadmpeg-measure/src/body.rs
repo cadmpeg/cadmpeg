@@ -53,6 +53,26 @@ pub(crate) fn shell_closed<'ir>(
         && closure(owners, faces, edges, shell).closed()
 }
 
+pub(crate) fn body_shells_open<'ir>(
+    owners: &Owners<'_, 'ir>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    body: &Body,
+) -> Option<(Vec<&'ir Shell>, BTreeSet<&'ir str>)> {
+    let regions = owners.complete_body_shells(&body.id)?;
+    let no_faces = crate::fast_map();
+    let shells: Vec<&'ir Shell> = regions
+        .into_iter()
+        .flatten()
+        .filter_map(|id| owners.shell(id.as_str()))
+        .collect();
+    let open = shells
+        .iter()
+        .filter(|shell| !shell_closed(owners, &no_faces, edges, shell))
+        .map(|shell| shell.id.as_str())
+        .collect();
+    Some((shells, open))
+}
+
 impl<'a> BodyInput<'a, '_> {
     pub(crate) fn row(&self, body: &Body) -> BodyMeasures {
         let id = body.id.as_str();
@@ -358,10 +378,13 @@ impl<'a> BodyInput<'a, '_> {
                 let Some(shell) = self.owners.shell(shell_id.as_str()) else {
                     continue;
                 };
+                let shell_closure = closure(self.owners, self.faces, self.edges, shell);
+                let closed =
+                    !self.owners.stated_shell_faces(&shell.id).is_empty() && shell_closure.closed();
                 let Closure {
                     open,
                     natural_edge_faces,
-                } = closure(self.owners, self.faces, self.edges, shell);
+                } = shell_closure;
                 rows.push(ShellMeasures {
                     shell: shell_id.as_str().to_owned(),
                     role: if position == 0 {
@@ -369,9 +392,7 @@ impl<'a> BodyInput<'a, '_> {
                     } else {
                         ShellRole::Void
                     },
-                    closed: !self.owners.stated_shell_faces(&shell.id).is_empty()
-                        && open.is_empty()
-                        && natural_edge_faces.is_empty(),
+                    closed,
                     open_edges: open
                         .iter()
                         .take(LISTED_OPEN_EDGES)

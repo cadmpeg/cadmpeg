@@ -2,15 +2,19 @@
 //! The planar area of a swept CSG solid: the boundary loops of a
 //! `CURVE_BOUNDED_SURFACE` whose basis surface is a `PLANE`
 //! (ISO 10303-42 §6.4.37, `swept_area_solid` WR1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::transform::Turn;
 
 use super::super::geometry::{prefers_cartesian_trim, trim_selectors, GeometryData};
 use super::super::{RecordExt, ValueExt};
 use super::angles::AngleUnits;
-use super::frame::{rotate_about, unit, Frame};
+use super::frame::{unit, Frame};
 use crate::parse::{Exchange, RawRecord, Value};
 
 #[derive(Debug, Clone, Copy)]
@@ -53,7 +57,9 @@ impl Segment {
                 start,
                 sweep,
                 ..
-            } => rotate_about(start, center, normal, sweep * fraction),
+            } => UnitVector3::normalized(normal).map_or(start, |axis| {
+                Turn::new(axis, sweep * fraction).point(center, start)
+            }),
         }
     }
 
@@ -186,7 +192,11 @@ impl Profile {
             let mut mapped = Vec::with_capacity(count);
             for (index, segment) in profile_loop.iter().enumerate() {
                 let start = place(segment.start());
-                let end = place(profile_loop[(index + 1) % count].start());
+                let next_index = index
+                    .checked_add(1)
+                    .and_then(|n| n.checked_rem(count))
+                    .unwrap_or(0);
+                let end = place(profile_loop[next_index].start());
                 mapped.push(match *segment {
                     Segment::Line { .. } => Segment::Line { start, end },
                     Segment::Arc {
@@ -303,10 +313,19 @@ fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
         return fallback;
     }
     let sign = if ccw { 1.0 } else { -1.0 };
+    let wrap_prev = |i: usize| match i.checked_sub(1) {
+        Some(prev) => prev,
+        None => count.abs_diff(1),
+    };
+    let wrap_next = |i: usize| {
+        i.checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .unwrap_or(0)
+    };
     let Some(index) = (0..count)
         .filter(|&i| {
-            let prev = polygon[(i + count - 1) % count];
-            let next = polygon[(i + 1) % count];
+            let prev = polygon[wrap_prev(i)];
+            let next = polygon[wrap_next(i)];
             sign * orient_2d(prev, polygon[i], next) > 0.0
         })
         .min_by(|&left, &right| {
@@ -317,8 +336,8 @@ fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
     else {
         return fallback;
     };
-    let prev_index = (index + count - 1) % count;
-    let next_index = (index + 1) % count;
+    let prev_index = wrap_prev(index);
+    let next_index = wrap_next(index);
     let (prev, vertex, next) = (polygon[prev_index], polygon[index], polygon[next_index]);
     let closest = (0..count)
         .filter(|&j| j != prev_index && j != index && j != next_index)
@@ -348,7 +367,11 @@ fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
     let count = polygon.len();
     for index in 0..count {
         let [ax, ay] = polygon[index];
-        let [bx, by] = polygon[(index + 1) % count];
+        let next = index
+            .checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .unwrap_or(0);
+        let [bx, by] = polygon[next];
         if (ay > py) != (by > py) {
             let crossing = ax + (py - ay) * (bx - ax) / (by - ay);
             if px < crossing {
@@ -360,23 +383,16 @@ fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
 }
 
 fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
-    let mut depth = 0;
+    let mut depth: usize = 0;
     while let Some(parent) = parents[index] {
-        depth += 1;
+        depth = depth.checked_add(1).unwrap_or(depth);
         index = parent;
     }
     depth
 }
 
 fn signed_area_2d(polygon: &[[f64; 2]]) -> f64 {
-    let count = polygon.len();
-    (0..count)
-        .map(|index| {
-            let [ax, ay] = polygon[index];
-            let [bx, by] = polygon[(index + 1) % count];
-            ax * by - bx * ay
-        })
-        .sum()
+    polygon_area_twice(polygon).map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 pub(super) const PROFILE_RELATIVE_RESOLUTION: f64 = 1.0e-7;
@@ -594,7 +610,11 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
     let mut junctions = Vec::with_capacity(count);
     for index in 0..count {
         let before = &read[index];
-        let after = &read[(index + 1) % count];
+        let next = index
+            .checked_add(1)
+            .and_then(|n| n.checked_rem(count))
+            .ok_or("boundary index overflow")?;
+        let after = &read[next];
         let end = before.segment.end();
         let start = after.segment.start();
         gap = gap.max(end.distance(start));
@@ -610,7 +630,11 @@ fn close_junctions(read: &[ReadSegment], tolerance: f64) -> Result<(ProfileLoop,
     }
     let mut closed = Vec::with_capacity(count);
     for (index, piece) in read.iter().enumerate() {
-        let start = junctions[(index + count - 1) % count];
+        let prev = match index.checked_sub(1) {
+            Some(prev) => prev,
+            None => count.checked_sub(1).ok_or("boundary is empty")?,
+        };
+        let start = junctions[prev];
         let end = junctions[index];
         closed.push(match piece.segment {
             Segment::Line { .. } => Segment::Line { start, end },
@@ -733,7 +757,10 @@ impl Circle {
 
     fn parameter_of(&self, point: Point3) -> f64 {
         let offset = point.vector_from(self.frame.origin);
-        offset.dot(self.frame.y).atan2(offset.dot(self.frame.x))
+        cadmpeg_ir::numeric::planar::planar_angle(
+            offset.dot(self.frame.x),
+            offset.dot(self.frame.y),
+        )
     }
 }
 

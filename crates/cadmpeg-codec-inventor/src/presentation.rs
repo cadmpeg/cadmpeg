@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed `PmApp` document-default and rendering-style records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
@@ -14,24 +16,24 @@ use cadmpeg_ir::topology::Color;
 
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::reader::Cursor;
-use crate::record_identity::{Located, RecordIdentity};
+use crate::record_identity::{push_parsed, push_record, Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordReferenceTargets, RseInventory, SegmentKind};
 use crate::unresolved::count_unresolved;
 
-const DEFAULT_STYLE_TYPE: [u8; 16] = [
+pub(crate) const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,
 ];
-const RENDERING_STYLE_TYPE: [u8; 16] = [
+pub(crate) const RENDERING_STYLE_TYPE: [u8; 16] = [
     0x6f, 0xd8, 0x59, 0x67, 0xd2, 0x11, 0x38, 0x78, 0x60, 0x00, 0x94, 0xb7, 0x0b, 0x02, 0xec, 0xb0,
 ];
-const GRAPHICS_FACE_TYPE: [u8; 16] = [
+pub(crate) const GRAPHICS_FACE_TYPE: [u8; 16] = [
     0xa3, 0xe9, 0x94, 0x51, 0xd2, 0x11, 0x9b, 0x28, 0x60, 0x00, 0x6a, 0xb7, 0x2c, 0x39, 0xcd, 0xb0,
 ];
-const GRAPHICS_STYLE_COLLECTION_TYPE: [u8; 16] = [
+pub(crate) const GRAPHICS_STYLE_COLLECTION_TYPE: [u8; 16] = [
     0x07, 0x86, 0xeb, 0x48, 0xd2, 0x11, 0x0c, 0x07, 0x60, 0x00, 0xf9, 0x9a, 0xc5, 0x36, 0x1a, 0xb0,
 ];
-const GRAPHICS_PRIMARY_COLOR_STYLE_TYPE: [u8; 16] = [
+pub(crate) const GRAPHICS_PRIMARY_COLOR_STYLE_TYPE: [u8; 16] = [
     0x0f, 0x56, 0x48, 0xaf, 0xd4, 0x11, 0xc7, 0x8d, 0x10, 0x00, 0xd5, 0x8d, 0xc0, 0x4a, 0x0a, 0xb5,
 ];
 const GRAPHICS_OVERLAY_WRAPPER_TYPE: [u8; 16] = [
@@ -516,7 +518,12 @@ fn project_face_bindings(
                 &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-color"),
                 style.identity.key()?,
             );
-            projection.face_color_appearances += 1;
+            projection.face_color_appearances = projection
+                .face_color_appearances
+                .checked_add(1)
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor face color appearance count overflows")
+                })?;
             projection.appearances.push(Appearance::of_color(
                 id.clone(),
                 "InventorPrimaryColorStyle",
@@ -526,7 +533,12 @@ fn project_face_bindings(
             id
         };
         ctx.charge_entities(1, "project Inventor face appearance binding")?;
-        projection.additional_style_bindings += usize::from(additional_styles);
+        projection.additional_style_bindings = projection
+            .additional_style_bindings
+            .checked_add(usize::from(additional_styles))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor additional style binding count overflows")
+            })?;
         projection.bindings.push(AppearanceBinding {
             native_ref: native_record_id(graphics_face_id(&graphics_face.identity)),
             ..AppearanceBinding::new(
@@ -565,7 +577,6 @@ pub(crate) fn inventory<'a>(
         let mut has_overlay_wrapper = false;
         for record in &table.records {
             let token = segment.pair.token.key();
-            let ordinal = record.ordinal;
             let parsed = match record.type_id {
                 GRAPHICS_OVERLAY_WRAPPER_TYPE
                     if segment.kind == SegmentKind::PmGraphics && version > 14 =>
@@ -573,58 +584,49 @@ pub(crate) fn inventory<'a>(
                     has_overlay_wrapper = true;
                     continue;
                 }
-                DEFAULT_STYLE_TYPE => parse_default_style(record.payload, version).map(|value| {
-                    push_presentation_record(
-                        &mut default_styles,
-                        value,
-                        record.type_id,
-                        token,
-                        ordinal,
-                    );
-                }),
-                RENDERING_STYLE_TYPE => {
-                    parse_rendering_style(ctx, record.payload, version).map(|value| {
-                        push_presentation_record(
-                            &mut rendering_styles,
-                            value,
-                            record.type_id,
-                            token,
-                            ordinal,
-                        );
-                    })
-                }
-                GRAPHICS_FACE_TYPE if segment.kind == SegmentKind::PmGraphics => {
-                    parse_graphics_face(record.payload, version).map(|value| {
-                        push_presentation_record(
-                            &mut graphics_faces,
-                            value,
-                            record.type_id,
-                            token,
-                            ordinal,
-                        );
-                    })
-                }
+                DEFAULT_STYLE_TYPE => push_parsed(
+                    ctx,
+                    &mut default_styles,
+                    parse_default_style(record.payload, version),
+                    token,
+                    record,
+                    "admit Inventor default style",
+                ),
+                RENDERING_STYLE_TYPE => push_parsed(
+                    ctx,
+                    &mut rendering_styles,
+                    parse_rendering_style(ctx, record.payload, version),
+                    token,
+                    record,
+                    "admit Inventor rendering style",
+                ),
+                GRAPHICS_FACE_TYPE if segment.kind == SegmentKind::PmGraphics => push_parsed(
+                    ctx,
+                    &mut graphics_faces,
+                    parse_graphics_face(record.payload, version),
+                    token,
+                    record,
+                    "admit Inventor graphics face",
+                ),
                 GRAPHICS_STYLE_COLLECTION_TYPE if segment.kind == SegmentKind::PmGraphics => {
-                    parse_graphics_style_collection(record.payload, version).map(|value| {
-                        push_presentation_record(
-                            &mut graphics_style_collections,
-                            value,
-                            record.type_id,
-                            token,
-                            ordinal,
-                        );
-                    })
+                    push_parsed(
+                        ctx,
+                        &mut graphics_style_collections,
+                        parse_graphics_style_collection(record.payload, version),
+                        token,
+                        record,
+                        "admit Inventor graphics style collection",
+                    )
                 }
                 GRAPHICS_PRIMARY_COLOR_STYLE_TYPE if segment.kind == SegmentKind::PmGraphics => {
-                    parse_graphics_primary_color_style(record.payload, version).map(|value| {
-                        push_presentation_record(
-                            &mut graphics_primary_color_styles,
-                            value,
-                            record.type_id,
-                            token,
-                            ordinal,
-                        );
-                    })
+                    push_parsed(
+                        ctx,
+                        &mut graphics_primary_color_styles,
+                        parse_graphics_primary_color_style(record.payload, version),
+                        token,
+                        record,
+                        "admit Inventor graphics primary color style",
+                    )
                 }
                 _ => continue,
             };
@@ -642,12 +644,13 @@ pub(crate) fn inventory<'a>(
         }
         if has_overlay_wrapper {
             collect_thread_overlays(
+                ctx,
                 segment.pair.token.key(),
                 version,
                 table,
                 &reference_targets,
                 &mut graphics_thread_overlays,
-            );
+            )?;
         }
     }
     Ok(PresentationInventory {
@@ -663,12 +666,13 @@ pub(crate) fn inventory<'a>(
 }
 
 fn collect_thread_overlays(
+    ctx: &DecodeContext<'_>,
     token: &IdentityKey,
     version: u8,
     table: &crate::records::RseRecordTable<'_>,
     reference_targets: &RecordReferenceTargets,
     out: &mut Vec<Located<PmGraphicsThreadOverlay>>,
-) {
+) -> Result<(), CodecError> {
     let mut by_ordinal = std::collections::HashMap::with_capacity(table.records.len());
     for record in &table.records {
         by_ordinal
@@ -745,14 +749,16 @@ fn collect_thread_overlays(
         if !valid_graphics_overlay_flag(flag_rec.payload) {
             continue;
         }
-        push_presentation_record(
+        push_record(
+            ctx,
             out,
             PmGraphicsThreadOverlay,
-            record.type_id,
             token,
-            record.ordinal,
-        );
+            record,
+            "admit Inventor graphics thread overlay",
+        )?;
     }
+    Ok(())
 }
 
 fn parse_graphics_overlay_wrapper(source: View<'_>, version: u8) -> Option<[PmDcReference; 2]> {
@@ -839,21 +845,6 @@ fn valid_graphics_overlay_flag(source: View<'_>) -> bool {
         Ok(THREAD_OVERLAY_HEADER_VERSION)
     ) && matches!(cursor.u16("overlay flag state"), Ok(1))
         && cursor.finish("overlay flag").is_ok()
-}
-
-fn push_presentation_record<T>(
-    records: &mut Vec<Located<T>>,
-    value: T,
-    type_id: [u8; 16],
-    token: &IdentityKey,
-    ordinal: u32,
-) {
-    records.push(Located::new(
-        value,
-        crate::record_identity::RecordTypeId::from_bytes(type_id),
-        token.clone(),
-        ordinal,
-    ));
 }
 
 fn parse_graphics_primary_color_style(
@@ -974,8 +965,11 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
     let edge_references =
         cursor.paired_reference_list(2, "graphics-face edge list", Cursor::u32_array)?;
     let visibility_state = cursor.u8("graphics-face visibility state")?;
+    let visibility_padding_len = legacy_block_len(version)
+        .checked_mul(2)
+        .ok_or_else(|| CodecError::malformed("Inventor graphics-face padding length overflows"))?;
     cursor.skip(
-        legacy_block_len(version) * 2,
+        visibility_padding_len,
         "graphics-face legacy visibility padding",
     )?;
     let mut bounds = [FiniteReal::ZERO; 6];
@@ -2294,7 +2288,9 @@ mod tests {
                 table.records.iter().map(|r| r.ordinal),
             );
             let mut out = Vec::new();
-            super::collect_thread_overlays(&token, version, table, &targets, &mut out);
+            let ctx = crate::native::test_ctx();
+            super::collect_thread_overlays(&ctx, &token, version, table, &targets, &mut out)
+                .expect("collect thread overlays");
             out
         };
         let good = build_table(vec![

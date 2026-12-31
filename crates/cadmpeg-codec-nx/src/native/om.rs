@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-model, data-block, expression, and external-reference extractors and record types.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -113,6 +115,8 @@ pub(super) struct OmAuditTrailRow {
     source_entry: String,
     /// Absolute file offset of the row's opening `04` marker.
     source_offset: u64,
+    /// Absolute file offset immediately past the row.
+    end_offset: u64,
 }
 
 impl OmAuditTrailRow {
@@ -123,13 +127,15 @@ impl OmAuditTrailRow {
         source_entry: String,
         source_offset: u64,
     ) -> Option<Self> {
-        source_offset.checked_add(cadmpeg_core::decode::u64_from_index(record.byte_len()))?;
+        let end_offset =
+            source_offset.checked_add(cadmpeg_core::decode::u64_from_index(record.byte_len()))?;
         Some(Self {
             id,
             section_link,
             record,
             source_entry,
             source_offset,
+            end_offset,
         })
     }
 
@@ -140,7 +146,7 @@ impl OmAuditTrailRow {
         self.source_offset
     }
     fn end_offset(&self) -> u64 {
-        self.source_offset + cadmpeg_core::decode::u64_from_index(self.record.byte_len())
+        self.end_offset
     }
 }
 
@@ -528,8 +534,11 @@ pub(super) fn operation_state_groups(
         let Some(table) = section.operation_state_group_table(ctx)? else {
             continue;
         };
-        let table_end_offset =
-            entry_offset + cadmpeg_core::decode::u64_from_index(table.end_offset());
+        let table_end_offset = entry_offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(table.end_offset()))
+            .ok_or_else(|| {
+                CodecError::malformed("NX operation state group table end offset overflows")
+            })?;
         let table_footer = table.footer();
         let frames = table
             .into_groups()
@@ -1110,7 +1119,7 @@ impl ClassDefinition {
         }
         let mut tail = [0_u8; 17];
         tail[0] = self.definition.trailing_code;
-        let end = self.definition.registry_suffix.len() + 1;
+        let end = self.definition.registry_suffix.len().checked_add(1)?;
         tail[1..end].copy_from_slice(&self.definition.registry_suffix);
         crate::om::registry::class_registry_layout(&tail[..end])
     }
@@ -1531,7 +1540,7 @@ fn stable_object_record_identities(
     source_entry: &str,
     records: &[&[u8]],
     work_bound: usize,
-) -> (Vec<Option<String>>, usize) {
+) -> Result<(Vec<Option<String>>, usize), CodecError> {
     let mut references = Vec::new();
     for bytes in records {
         let parsed = crate::om::counted_record_references(bytes, 0, records.len());
@@ -1542,16 +1551,13 @@ fn stable_object_record_identities(
                 .collect::<Vec<_>>(),
         );
     }
-    let mut graph_work = StableGraphWork {
-        remaining: work_bound,
-        refused: false,
-    };
+    let mut graph_work = StableGraphWork::new(work_bound);
 
     let mut identities = Vec::new();
-    let mut bounded = 0;
-    for root in 0..records.len() {
+    let mut bounded = 0_usize;
+    for (root, &record) in records.iter().enumerate() {
         let identity = if references[root].is_empty() {
-            Some(stable_object_record_identity(source_entry, records[root]))
+            Some(stable_object_record_identity(source_entry, record))
         } else {
             graph_work.refused = false;
             let identity = stable_object_record_graph_identity(
@@ -1562,30 +1568,38 @@ fn stable_object_record_identities(
                 &mut graph_work,
             );
             if graph_work.refused {
-                bounded += 1;
+                bounded = bounded
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("NX bounded identity count overflows"))?;
             }
             identity
         };
         identities.push(identity);
     }
-    (identities, bounded)
+    Ok((identities, bounded))
 }
 
 // resource-cap: MAX_STABLE_GRAPH_WORK = 4
 pub(super) const MAX_STABLE_GRAPH_WORK: usize = 8 * 1024 * 1024;
 
 struct StableGraphWork {
-    remaining: usize,
+    budget: cadmpeg_core::decode::WorkBudget,
     refused: bool,
 }
 
 impl StableGraphWork {
+    fn new(limit: usize) -> Self {
+        Self {
+            budget: cadmpeg_core::decode::WorkBudget::new(limit),
+            refused: false,
+        }
+    }
+
     fn charge(&mut self, amount: usize) -> Option<()> {
-        let Some(remaining) = self.remaining.checked_sub(amount) else {
+        if !self.budget.charge_if_affordable(amount) {
             self.refused = true;
             return None;
-        };
-        self.remaining = remaining;
+        }
         Some(())
     }
 }
@@ -1639,7 +1653,10 @@ fn stable_object_record_graph_identity(
     const REFERENCE_BACK: u8 = 0xf4;
     const DOMAIN: &[u8] = b"nx:om:object-record-graph\0";
 
-    let seed_work = source_entry.len().checked_add(DOMAIN.len() + 8)?;
+    let seed_work = source_entry
+        .len()
+        .checked_add(DOMAIN.len())
+        .and_then(|work| work.checked_add(8))?;
     let () = graph_work.charge(seed_work)?;
     let mut digest = Sha256::new();
     digest.update(DOMAIN);
@@ -1848,6 +1865,10 @@ impl Serialize for DataBlockControlForm {
                 leading.map(ControlLeadingValue::value),
             ),
         };
+        let byte_len = self
+            .kind
+            .byte_len()
+            .ok_or_else(|| serde::ser::Error::custom("control-form byte_len overflows u64"))?;
         DataBlockControlFormRef {
             id: &self.id,
             data_block: &self.data_block,
@@ -1855,7 +1876,7 @@ impl Serialize for DataBlockControlForm {
             value_count: self.kind.value_count(),
             leading_value_width,
             leading_value,
-            byte_len: self.kind.byte_len(),
+            byte_len,
             source_offset: self.source_offset,
         }
         .serialize(serializer)
@@ -1871,10 +1892,10 @@ impl DataBlockControlFormKind {
         }
     }
 
-    fn byte_len(self) -> u64 {
+    fn byte_len(self) -> Option<u64> {
         match self {
-            Self::ZeroPrefixed { value_count } => u64::from(value_count.get()) * 4,
-            Self::ProductAnchored { byte_len, .. } => byte_len.get(),
+            Self::ZeroPrefixed { value_count } => u64::from(value_count.get()).checked_mul(4),
+            Self::ProductAnchored { byte_len, .. } => Some(byte_len.get()),
         }
     }
 }
@@ -1928,7 +1949,10 @@ impl From<DataBlockControlForm> for DataBlockControlFormWire {
             value_count: value.kind.value_count(),
             leading_value_width,
             leading_value,
-            byte_len: value.kind.byte_len(),
+            byte_len: value
+                .kind
+                .byte_len()
+                .expect("control-form byte_len fits u64"),
             source_offset: value.source_offset,
         }
     }
@@ -1945,7 +1969,7 @@ impl TryFrom<DataBlockControlFormWire> for DataBlockControlForm {
         let kind = match (wire.kind, wire.leading_value_width, wire.leading_value) {
             (DataBlockControlFormKindWire::ZeroPrefixed, None, None) => {
                 let kind = DataBlockControlFormKind::ZeroPrefixed { value_count };
-                if kind.byte_len() != byte_len.get() {
+                if kind.byte_len() != Some(byte_len.get()) {
                     return Err(
                         "control-form byte_len must equal four times value_count".to_owned()
                     );
@@ -2730,10 +2754,7 @@ fn parse_material_texture_catalog(
     if root.tag_name().name() != "folderContents" {
         return Ok(Err("the root element is not folderContents"));
     }
-    let assets_by_path = assets
-        .iter()
-        .map(|asset| (asset.storage_path(), asset))
-        .collect::<BTreeMap<_, _>>();
+    let assets_by_path = super::attach::index_last_by_id(assets, |asset| asset.storage_path());
     let mut catalog = Vec::new();
     let mut seen_assets = BTreeSet::new();
     for node in root.children().filter(roxmltree::Node::is_element) {
@@ -2825,12 +2846,17 @@ pub(super) fn external_references(
             0
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
+        let source_offset = entry_offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(relative))
+            .ok_or_else(|| {
+                CodecError::malformed("NX external reference source offset overflows")
+            })?;
         references.push(ExternalReference {
             id: format!("nx:external-reference:{}#{current}", entry.name),
             ordinal: current,
             path,
             source_entry: entry.name.clone(),
-            source_offset: entry_offset + cadmpeg_core::decode::u64_from_index(relative),
+            source_offset,
         });
     }
     Ok(references)
@@ -2881,6 +2907,7 @@ pub(super) fn external_reference_records(
 pub(super) fn external_reference_indexed_records(
     container: &Container,
     decoded: &[ExternalReferenceRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Vec<ExternalReferenceIndexedRecord> {
     let decoded_by_id = cadmpeg_core::decode::unique_index(
         decoded
@@ -2893,15 +2920,27 @@ pub(super) fn external_reference_indexed_records(
     let mut output = Vec::new();
     for (entry, record) in parsed {
         let Some((entry_offset, _)) = entry.file_span() else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference entry '{}' has no readable file span for indexed record #{}.",
+                entry.name, record.record_id
+            )));
             continue;
         };
         let Some(source_offset) =
             entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference indexed record #{} in '{}' overflows source offset.",
+                record.record_id, entry.name
+            )));
             continue;
         };
         let byte_len = cadmpeg_core::decode::u64_from_index(record.byte_len);
         let Some(bytes) = container.bounded_entry_bytes(source_offset, byte_len) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference indexed record #{} in '{}' exceeds bounded entry bytes.",
+                record.record_id, entry.name
+            )));
             continue;
         };
         let entry_key = entry_keys
@@ -2935,11 +2974,16 @@ pub(super) fn external_reference_indexed_records(
 pub(super) fn external_reference_empty_records(
     container: &Container,
     indexed: &[ExternalReferenceIndexedRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Vec<ExternalReferenceEmptyRecord> {
     let mut output = Vec::new();
     for record in indexed {
         let Some(bytes) = container.bounded_entry_bytes(record.source_offset, record.byte_len)
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference record '{}' exceeds bounded entry bytes.",
+                record.id
+            )));
             continue;
         };
         let Some(closing_marker) = crate::container::parse_extref_empty_record(bytes) else {
@@ -2967,6 +3011,7 @@ fn external_reference_record_key(id: &str) -> &str {
 pub(super) fn external_reference_tail_reference_pairs(
     container: &Container,
     records: &[ExternalReferenceRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ExternalReferenceTailReferencePair>, cadmpeg_core::CodecError> {
     let mut out = Vec::new();
     for record in records {
@@ -2977,9 +3022,17 @@ pub(super) fn external_reference_tail_reference_pairs(
                     record.handles.prefix_byte_len(),
                 ))
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference tail '{}' overflows source offset.",
+                record.id
+            )));
             continue;
         };
         let Some(bytes) = container.bounded_entry_bytes(source_offset, record.tail_byte_len) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference tail '{}' exceeds bounded entry bytes.",
+                record.id
+            )));
             continue;
         };
         for (ordinal, (offset, persistent_handle, tagged_reference)) in
@@ -3082,12 +3135,11 @@ pub(super) fn external_reference_record_children(
             .map(|reference| (reference.id.as_str(), reference)),
     );
     let mut uses_by_record =
-        BTreeMap::<&str, ([Option<&ExternalReferenceRecordStringUse>; 4], usize, bool)>::new();
+        BTreeMap::<&str, ([Option<&ExternalReferenceRecordStringUse>; 4], bool)>::new();
     for use_ in uses {
-        let (slots, count, duplicate) = uses_by_record
+        let (slots, duplicate) = uses_by_record
             .entry(use_.external_record.as_str())
-            .or_insert(([None; 4], 0, false));
-        *count += 1;
+            .or_insert(([None; 4], false));
         let slot = &mut slots[use_.slot.index()];
         if slot.is_some() {
             *duplicate = true;
@@ -3101,13 +3153,13 @@ pub(super) fn external_reference_record_children(
         if record.id_slots[0] == 0 {
             continue;
         }
-        let Some((record_uses, count, duplicate)) = uses_by_record.get(record.id.as_str()) else {
+        let Some((record_uses, duplicate)) = uses_by_record.get(record.id.as_str()) else {
             continue;
         };
         let [Some(slot0), Some(slot1), Some(slot2), Some(slot3)] = *record_uses else {
             continue;
         };
-        if *duplicate || *count != 4 {
+        if *duplicate {
             continue;
         }
         let slot_uses = [slot0, slot1, slot2, slot3];
@@ -3344,18 +3396,19 @@ fn parse_part_attributes(
 }
 
 fn find_root_start_tag(xml: &str, tag: &str) -> Option<usize> {
-    let mut offset = 0usize;
+    let mut offset = 0_usize;
     while let Some(rest) = xml.get(offset..) {
         let trimmed = rest.trim_start();
-        offset += rest.len() - trimmed.len();
+        let ws = rest.len().checked_sub(trimmed.len())?;
+        offset = offset.checked_add(ws)?;
         if let Some(after_comment) = trimmed.strip_prefix("<!--") {
             let end = after_comment.find("-->")?;
-            offset += 4 + end + 3;
+            offset = offset.checked_add(4)?.checked_add(end)?.checked_add(3)?;
             continue;
         }
         if let Some(after_pi) = trimmed.strip_prefix("<?") {
             let end = after_pi.find("?>")?;
-            offset += 2 + end + 2;
+            offset = offset.checked_add(2)?.checked_add(end)?.checked_add(2)?;
             continue;
         }
         return trimmed.starts_with(tag).then_some(offset);
@@ -3370,15 +3423,15 @@ fn inject_xsi_namespace(xml: &str) -> Option<(String, usize, usize)> {
         return None;
     }
     let tag_start = find_root_start_tag(xml, TAG)?;
-    let insert_at = tag_start + TAG.len();
+    let insert_at = tag_start.checked_add(TAG.len())?;
     let next = xml.as_bytes().get(insert_at).copied()?;
     if !matches!(next, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/') {
         return None;
     }
-    let mut patched = String::with_capacity(xml.len() + DECL.len());
-    patched.push_str(&xml[..insert_at]);
+    let mut patched = String::with_capacity(xml.len().checked_add(DECL.len())?);
+    patched.push_str(xml.get(..insert_at)?);
     patched.push_str(DECL);
-    patched.push_str(&xml[insert_at..]);
+    patched.push_str(xml.get(insert_at..)?);
     Some((patched, insert_at, DECL.len()))
 }
 
@@ -3490,7 +3543,15 @@ fn parse_part_attributes_document(
         assumed_attr_version |= version.is_none();
         let raw_start = stream.document.source_range(node.range()).start;
         let orig_start = match offset_shift {
-            Some((insert_at, len)) if raw_start >= insert_at + len => raw_start - len,
+            Some((insert_at, len))
+                if insert_at
+                    .checked_add(len)
+                    .is_some_and(|insert_end| raw_start >= insert_end) =>
+            {
+                raw_start.checked_sub(len).ok_or_else(|| {
+                    CodecError::malformed("NX part attribute offset shift underflows")
+                })?
+            }
             _ => raw_start,
         };
         let source_offset = stream
@@ -3690,7 +3751,7 @@ pub(super) fn object_records(
             .map(|record| record.bytes)
             .collect::<Vec<_>>();
         let (stable_identities, bounded) =
-            stable_object_record_identities(&entry.name, &record_bytes, identity_work_bound);
+            stable_object_record_identities(&entry.name, &record_bytes, identity_work_bound)?;
         if bounded != 0 {
             bounded_sections.push(IdentityBoundedSection {
                 source_entry: entry.name.clone(),
@@ -3788,13 +3849,19 @@ pub(super) fn rmfastload_object_id_table(
     let count_u64 = u64::try_from(count)
         .map_err(|_| CodecError::NotImplemented("FastLoad object ID count exceeds u64".into()))?;
     let unique = cadmpeg_core::decode::unique_keys(values.iter().copied());
-    ctx.charge_entities(count_u64 + 1, "admit NX FastLoad native entities")?;
+    let entity_count = count_u64
+        .checked_add(1)
+        .ok_or_else(|| CodecError::NotImplemented("FastLoad entity count overflows u64".into()))?;
+    ctx.charge_entities(entity_count, "admit NX FastLoad native entities")?;
     let table_id = "nx:rmfastload:object-id-table#0".to_owned();
     let mut object_ids = Vec::new();
 
     for (ordinal, value) in values.iter().enumerate() {
+        let member_offset = table
+            .member_offset(ordinal)
+            .ok_or_else(|| CodecError::Malformed("FastLoad member offset overflows".into()))?;
         let source_offset = entry_offset
-            .checked_add(u64::try_from(table.member_offset(ordinal)).map_err(|_| {
+            .checked_add(u64::try_from(member_offset).map_err(|_| {
                 CodecError::NotImplemented("FastLoad member offset exceeds u64".into())
             })?)
             .ok_or_else(|| {
@@ -3965,17 +4032,18 @@ pub(super) fn data_block_controls(
     let mut registries_by_entry =
         BTreeMap::<usize, BTreeMap<usize, &crate::om::TypeDefinition<'_>>>::new();
     let mut complete_by_entry = BTreeMap::<usize, bool>::new();
-    for (entry, section) in &framed_sections {
-        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
+    for (entry, type_registry_complete, types) in framed_sections
+        .iter()
+        .map(|(entry, section)| (entry, section.type_registry_complete, &section.types))
+        .chain(
+            indexed_sections
+                .iter()
+                .map(|(entry, section)| (entry, section.type_registry_complete, &section.types)),
+        )
+    {
+        *complete_by_entry.entry(entry.index()).or_insert(true) &= type_registry_complete;
         let map = registries_by_entry.entry(entry.index()).or_default();
-        for definition in section.types.iter() {
-            map.entry(definition.offset).or_insert(definition);
-        }
-    }
-    for (entry, section) in &indexed_sections {
-        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
-        let map = registries_by_entry.entry(entry.index()).or_default();
-        for definition in section.types.iter() {
+        for definition in types.iter() {
             map.entry(definition.offset).or_insert(definition);
         }
     }
@@ -4095,10 +4163,18 @@ pub(super) fn data_block_controls(
                                     .and_then(|idx| defs.get(idx).copied())
                             });
                             if is_bounded {
-                                bounded += 1;
+                                bounded = bounded.checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "NX bounded control class reference count overflows",
+                                    )
+                                })?;
                             }
                             if definition.is_some() && !is_complete {
-                                unproved += 1;
+                                unproved = unproved.checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "NX unproved control class reference count overflows",
+                                    )
+                                })?;
                             }
                             let class = definition.map(|definition| DataBlockControlClassRef {
                                 definition: format!(
@@ -4120,8 +4196,22 @@ pub(super) fn data_block_controls(
                         },
                         &mut out.class_references,
                     )?;
-                    out.unproved_class_references += unproved;
-                    out.bounded_class_references += bounded;
+                    out.unproved_class_references = out
+                        .unproved_class_references
+                        .checked_add(unproved)
+                        .ok_or_else(|| {
+                            CodecError::malformed(
+                                "NX unproved control class reference count overflows",
+                            )
+                        })?;
+                    out.bounded_class_references = out
+                        .bounded_class_references
+                        .checked_add(bounded)
+                        .ok_or_else(|| {
+                            CodecError::malformed(
+                                "NX bounded control class reference count overflows",
+                            )
+                        })?;
                 }
             }
             crate::om::OffsetStoreControlForm::ProductAnchored {
@@ -4150,7 +4240,10 @@ pub(super) fn data_block_controls(
                 }
                 let leading_width =
                     usize::from(leading_value.map_or(0, ControlLeadingValue::width));
-                let block_count = records.len() + 1;
+                let block_count = records
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("NX data block count overflows"))?;
                 let base_offset = control.offset.checked_add(leading_width).ok_or_else(|| {
                     CodecError::malformed("NX control index value source offset overflows")
                 })?;
@@ -4365,7 +4458,13 @@ fn push_color_table(
     let mut parsed_definitions = Vec::new();
     let mut definition_ids = Vec::new();
     for color_index in PaletteIndex::all() {
-        let definition = &table.definitions[usize::from(color_index.value()) - 1];
+        let index = usize::from(color_index.value())
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::malformed("NX part color index must be nonzero"))?;
+        let definition = table
+            .definitions
+            .get(index)
+            .ok_or_else(|| CodecError::malformed("NX part color definition index out of range"))?;
         let id = format!(
             "nx:part-color-definitions-{section_ordinal}:color#{}",
             color_index.value()
@@ -4970,6 +5069,7 @@ pub(super) fn expression_declarations(
 pub(super) fn expressions(
     container: &Container,
     declarations: &[ExpressionDeclaration],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ParameterFormula>, CodecError> {
     let mut unindexed = BTreeMap::<(String, String), Vec<(Option<String>, FiniteReal)>>::new();
     for (entry, section) in container.om_sections()? {
@@ -5038,7 +5138,14 @@ pub(super) fn expressions(
     }
     let mut expressions = Vec::new();
     for (entry_index, entry) in container.entries.iter().enumerate() {
+        if entry.file_span().is_none() {
+            continue;
+        }
         let Some((entry_offset, payload)) = entry.payload_in(&container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "Container entry '{}' has no readable payload when scanning expressions.",
+                entry.name
+            )));
             continue;
         };
         let markers = std::cell::OnceCell::new();
@@ -5046,8 +5153,10 @@ pub(super) fn expressions(
             let offsets = markers.get_or_init(|| {
                 crate::om::scan::prefix_matches(payload, b"hostglobalvariables").collect::<Vec<_>>()
             });
-            let count =
-                offsets.partition_point(|&i| i + b"hostglobalvariables".len() <= expression.offset);
+            let count = offsets.partition_point(|&i| {
+                i.checked_add(b"hostglobalvariables".len())
+                    .is_some_and(|end| end <= expression.offset)
+            });
             let Some(&table_offset) = offsets[..count].last() else {
                 continue;
             };
@@ -5195,7 +5304,8 @@ mod object_record_identity_tests {
 
     fn stable_identities_for_test(records: &[&[u8]]) -> Vec<Option<String>> {
         let (identities, bounded) =
-            super::stable_object_record_identities("/entry", records, super::MAX_STABLE_GRAPH_WORK);
+            super::stable_object_record_identities("/entry", records, super::MAX_STABLE_GRAPH_WORK)
+                .expect("bounded identity count fits usize");
         assert_eq!(bounded, 0);
         identities
     }
@@ -5209,10 +5319,7 @@ mod object_record_identity_tests {
         ];
         let references = [vec![(2, 1)], vec![(2, 0)]];
         crate::test_support::with_decode_context(|_ctx| {
-            let mut work = super::StableGraphWork {
-                remaining: PREIMAGE_BYTES,
-                refused: false,
-            };
+            let mut work = super::StableGraphWork::new(PREIMAGE_BYTES);
             let identity = super::stable_object_record_graph_identity(
                 "/entry",
                 &records,
@@ -5226,13 +5333,10 @@ mod object_record_identity_tests {
                     "nx:om:object-record:38dd4fb2bf0010eae741dfec63f1d7055e7f0fd4950414bca0d29c58eecee177"
                 )
             );
-            assert_eq!(work.remaining, 0);
+            assert_eq!(work.budget.remaining(), 0);
         });
         crate::test_support::with_decode_context(|_ctx| {
-            let mut work = super::StableGraphWork {
-                remaining: PREIMAGE_BYTES - 1,
-                refused: false,
-            };
+            let mut work = super::StableGraphWork::new(PREIMAGE_BYTES - 1);
             assert_eq!(
                 super::stable_object_record_graph_identity(
                     "/entry",
@@ -5288,7 +5392,8 @@ mod object_record_identity_tests {
         ];
 
         let (identities, bounded) =
-            super::stable_object_record_identities("/entry", &records, WORK_BOUND);
+            super::stable_object_record_identities("/entry", &records, WORK_BOUND)
+                .expect("bounded identity count fits usize");
 
         assert_eq!(bounded, 2);
         assert!(identities[..2].iter().all(Option::is_none));

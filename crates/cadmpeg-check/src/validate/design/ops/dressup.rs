@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dress-up and holes (§6.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::options::{self, BooleanAt};
 use super::{error, picks, warning, Site};
 use cadmpeg_core::matching;
@@ -119,7 +121,11 @@ fn check_fillet_set(site: Site<'_, '_>, set: &FilletSet, findings: &mut Vec<Find
                     ),
                 );
             }
-            let holds = usize::from(first.hold.is_some()) + usize::from(second.hold.is_some());
+            let holds = match (first.hold.is_some(), second.hold.is_some()) {
+                (true, true) => 2,
+                (true, false) | (false, true) => 1,
+                (false, false) => 0,
+            };
             (Some(section), holds)
         }
         FilletSet::FullRound {
@@ -1013,9 +1019,14 @@ fn check_bore(site: Site<'_, '_>, bore: &Bore, findings: &mut Vec<Finding>) {
         _ => None,
     };
     for cone in cones.into_iter().flatten().chain(head_cone) {
-        let stated = usize::from(cone.diameter.is_some())
-            + usize::from(cone.depth.is_some())
-            + usize::from(cone.angle.is_some());
+        let stated = [
+            cone.diameter.is_some(),
+            cone.depth.is_some(),
+            cone.angle.is_some(),
+        ]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
         if stated > 2 {
             error(
                 findings,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The counted lists of references that the feature objects of a stream hold.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::reader::{Reader, WalkedEntity};
 
 pub(super) const WRAPPER_SUFFIX: &str = "Ref_w";
@@ -50,13 +52,116 @@ pub(super) fn lists(reader: &Reader<'_>) -> Vec<ReferenceList> {
         if let Some(items) = &mut list.items {
             items.push(entity);
         }
-        *left -= 1;
+        let Some(next) = left.checked_sub(1_usize) else {
+            break;
+        };
+        *left = next;
         if *left == 0 {
             lists.extend(open.take().map(|(list, _)| list));
         }
     }
     lists.extend(open.map(|(list, _)| cut(&list)));
     lists
+}
+
+/// What the components of a counted list name.
+pub(crate) type Named = Vec<Option<WalkedEntity>>;
+
+/// The sides of a weld bead and the edges that it follows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedBead {
+    pub(crate) sides: Vec<BeadSide>,
+    pub(crate) path: Named,
+}
+
+/// One side of a weld bead (`weldBeadSideData_c`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BeadSide {
+    /// The faces of the first and of the second set.
+    pub(crate) faces: [Named; 2],
+    /// The edges that start the path.
+    pub(crate) starts: Named,
+    /// The two u32 after these edges and the f64 after them.
+    pub(crate) words: [u32; 2],
+    pub(crate) value: f64,
+}
+
+const SIDE_CLASS: &str = "weldBeadSideData_c";
+const LIST_CLASS: &str = "suObList";
+/// The zero bytes between the last edge that starts the path and the words of a side.
+const EDGE_TAIL: usize = 62;
+
+/// The weld beads of the stream, each with the place of its first side. `None` stands for a bead
+/// whose lists do not follow each other.
+pub(super) fn weld_beads(reader: &Reader<'_>) -> Vec<(usize, Option<WalkedBead>)> {
+    let mut beads = Vec::new();
+    let mut inside = 0;
+    let sides = reader.trace.iter();
+    for side in sides.filter(|object| &*object.class == SIDE_CLASS) {
+        if side.at < inside {
+            continue;
+        }
+        let bead = weld_bead(reader, side.at);
+        inside = bead.as_ref().map_or(inside, |(_, end)| *end);
+        beads.push((side.at, bead.map(|(bead, _)| bead)));
+    }
+    beads
+}
+
+fn weld_bead(reader: &Reader<'_>, at: usize) -> Option<(WalkedBead, usize)> {
+    let (first, next) = bead_side(reader, at)?;
+    let mut sides = vec![first];
+    let next = if reader.pu16(next).ok()? == 0 {
+        next.checked_add(size_of::<u16>())?
+    } else {
+        let (second, next) = bead_side(reader, next)?;
+        sides.push(second);
+        next
+    };
+    let (path, end) = component_list(reader, next)?;
+    Some((WalkedBead { sides, path }, end))
+}
+
+fn bead_side(reader: &Reader<'_>, at: usize) -> Option<(BeadSide, usize)> {
+    let next = object(reader, at, SIDE_CLASS)?;
+    let (first, next) = component_list(reader, next)?;
+    let (second, next) = component_list(reader, next)?;
+    let (starts, end) = component_list(reader, next)?;
+    if !reader.zeros(end, EDGE_TAIL) {
+        return None;
+    }
+    let next = end.checked_add(EDGE_TAIL)?;
+    let second_word = next.checked_add(size_of::<u32>())?;
+    let value = second_word.checked_add(size_of::<u32>())?;
+    let side = BeadSide {
+        faces: [first, second],
+        starts,
+        words: [reader.pu32(next).ok()?, reader.pu32(second_word).ok()?],
+        value: reader.pf64(value).ok()?,
+    };
+    Some((side, value.checked_add(size_of::<f64>())?))
+}
+
+/// Where the body of the object at `at` starts, when it has the class `class`.
+fn object(reader: &Reader<'_>, at: usize, class: &str) -> Option<usize> {
+    let index = reader.trace.partition_point(|object| object.at < at);
+    let object = reader.trace.get(index)?;
+    (object.at == at && &*object.class == class).then_some(object.body)
+}
+
+/// The components of the `suObList` object at `at`, which stand one after another, and where the
+/// last one ends.
+fn component_list(reader: &Reader<'_>, at: usize) -> Option<(Named, usize)> {
+    let body = object(reader, at, LIST_CLASS)?;
+    let count = reader.pu16(body).ok()?;
+    let mut next = body.checked_add(size_of::<u16>())?;
+    let mut items = Vec::new();
+    for _ in 0..count {
+        let end = *reader.ends.get(&next)?;
+        items.push(reader.component(next));
+        next = end;
+    }
+    Some((items, next))
 }
 
 fn cut(list: &ReferenceList) -> ReferenceList {
@@ -128,5 +233,88 @@ mod tests {
             )]))]),
         };
         assert_eq!(walked(&bytes), [list]);
+    }
+
+    /// Lays the objects of a weld bead out from the start of a stream, and reads it. `tail` zero
+    /// bytes follow the edge that starts the path of a side.
+    fn read_bead(sides: usize, tail: usize) -> Vec<(usize, Option<super::WalkedBead>)> {
+        use crate::carchive::reader::Trace;
+
+        let mut bytes = Vec::new();
+        let mut trace = Vec::new();
+        let mut items = Vec::new();
+        let mut open = |bytes: &mut Vec<u8>, class: &str| {
+            trace.push(Trace {
+                class: class.into(),
+                at: bytes.len(),
+                body: bytes.len() + 2,
+            });
+            bytes.extend([0x01, 0x80]);
+        };
+        let mut list = |bytes: &mut Vec<u8>, count: u16| {
+            open(bytes, "suObList");
+            bytes.extend(count.to_le_bytes());
+            for _ in 0..count {
+                items.push(bytes.len());
+                bytes.extend([0x02, 0x80, 7, 7]);
+            }
+        };
+        let mut starts = Vec::new();
+        for _ in 0..sides {
+            starts.push(bytes.len());
+            bytes.extend([0x03, 0x80]);
+            for count in [1, 2, 1] {
+                list(&mut bytes, count);
+            }
+            bytes.extend(vec![0; tail]);
+            bytes.extend([1, 0, 0, 0, 2, 0, 0, 0]);
+            bytes.extend(0.003_f64.to_le_bytes());
+        }
+        if sides == 1 {
+            bytes.extend([0; 2]);
+        }
+        list(&mut bytes, 3);
+        bytes.extend([0; 8]);
+        trace.extend(starts.iter().map(|&at| Trace {
+            class: "weldBeadSideData_c".into(),
+            at,
+            body: at + 2,
+        }));
+        trace.sort_by_key(|object| object.at);
+        read_with(&bytes, None, |reader| {
+            reader.trace = trace;
+            for (number, at) in (1..).zip(items) {
+                reader.ends.insert(at, at + 4);
+                let face = WalkedEntity::Face(vec![number]);
+                reader.entities.insert(at, Some(face));
+            }
+            super::weld_beads(reader)
+        })
+    }
+
+    #[test]
+    fn a_weld_bead_holds_its_sides_and_then_its_path() {
+        let faces = |numbers: std::ops::Range<u32>| {
+            let faces = numbers.map(|number| Some(WalkedEntity::Face(vec![number])));
+            faces.collect::<Vec<_>>()
+        };
+        for (count, sides) in [(1_u32, 1_usize), (2, 2)] {
+            let beads = read_bead(sides, super::EDGE_TAIL);
+            let [(0, Some(bead))] = &beads[..] else {
+                panic!("one bead")
+            };
+            assert_eq!(bead.sides.len(), sides);
+            for (first, side) in (1..).step_by(4).zip(&bead.sides) {
+                assert_eq!(
+                    side.faces,
+                    [faces(first..first + 1), faces(first + 1..first + 3)]
+                );
+                assert_eq!(side.starts, faces(first + 3..first + 4));
+                assert_eq!((side.words, side.value), ([1, 2], 0.003));
+            }
+            let last = 4 * count + 1;
+            assert_eq!(bead.path, faces(last..last + 3));
+        }
+        assert_eq!(read_bead(1, super::EDGE_TAIL - 4), [(0, None)]);
     }
 }

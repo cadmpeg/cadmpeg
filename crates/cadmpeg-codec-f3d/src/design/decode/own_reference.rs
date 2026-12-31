@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The own Design reference of a construction recipe ([spec "§3.1"](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::ops::RangeInclusive;
 
@@ -66,7 +67,11 @@ fn closing_table(prefix: &[u8]) -> Option<ClosingTable> {
             let operands =
                 View::u32_le_at(prefix, *at).and_then(|count| usize::try_from(count).ok());
             operands.is_some_and(|count| {
-                (1..=(prefix.len() - *at) / MINIMUM_OPERAND_SIZE).contains(&count)
+                prefix
+                    .len()
+                    .checked_sub(*at)
+                    .and_then(|remaining| remaining.checked_div(MINIMUM_OPERAND_SIZE))
+                    .is_some_and(|limit| (1..=limit).contains(&count))
             })
         })?;
     let mut view = View::over_retained(prefix);

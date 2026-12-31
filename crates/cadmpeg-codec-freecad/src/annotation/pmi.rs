@@ -40,7 +40,7 @@ use crate::facts::{
 };
 use crate::loss::FreecadLossCode;
 use crate::native::{
-    model_id, parse_bool, AnnotationRuntimeType, PropertyRecord, SemanticAnnotationRecord,
+    model_id, property_bool_word, AnnotationRuntimeType, PropertyRecord, SemanticAnnotationRecord,
 };
 
 const SETTINGS: &[&str] = &[
@@ -184,7 +184,7 @@ fn pixel_leaders(gui: &crate::gui::Graph) -> HashSet<&str> {
                 && property
                     .values
                     .first()
-                    .and_then(|value| parse_bool(value.attributes.get("value")?))
+                    .and_then(|value| property_bool_word(value.attributes.get("value")?))
                     == Some(true)
         })
         .map(|property| property.owner.as_str())
@@ -551,7 +551,7 @@ impl Reader<'_, '_> {
     }
 
     fn position(&self) -> Option<FiniteVector<2>> {
-        let coordinate = |name| self.facts.peek(name, "Float")?.parse().ok();
+        let coordinate = |name| crate::native::parse_finite(self.facts.peek(name, "Float")?);
         FiniteVector::new([coordinate("X")?, coordinate("Y")?])
     }
 
@@ -604,9 +604,12 @@ impl Reader<'_, '_> {
         }
         let x = self.facts.peek("OriginX", "Float");
         let y = self.facts.peek("OriginY", "Float");
-        let tip = x
-            .zip(y)
-            .and_then(|(x, y)| FiniteVector::new([x.parse().ok()?, y.parse().ok()?]));
+        let tip = x.zip(y).and_then(|(x, y)| {
+            FiniteVector::new([
+                crate::native::parse_finite(x)?,
+                crate::native::parse_finite(y)?,
+            ])
+        });
         if tip.is_some() {
             self.facts.consumed.mark_all(["OriginX", "OriginY"]);
         }

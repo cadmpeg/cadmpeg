@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -147,9 +148,14 @@ fn read_construction(
     }
     let context_placement = read_placement(prefix, origin, &mut at)?;
     let guid_at = at;
-    let (guid, guid_end) =
-        cadmpeg_f3d_native::bytes::lp_utf16_bounded(prefix, guid_at + guid_trailer::GUID, 36..=36)
-            .ok_or(ReadError::Form)?;
+    let (guid, guid_end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(
+        prefix,
+        guid_at
+            .checked_add(guid_trailer::GUID)
+            .ok_or(ReadError::Form)?,
+        36..=36,
+    )
+    .ok_or(ReadError::Form)?;
     ctx.retain_bytes(u64_from_index(guid.len()), "F3D derived trailer GUID")?;
     let trailer_guid = DesignRelaxedGuidText::try_from(guid).map_err(|_| ReadError::Form)?;
     if guid_at.checked_add(guid_trailer::LEN) != Some(prefix.len())
@@ -233,10 +239,7 @@ fn members<T: Clone>(
 }
 
 fn take<'a>(bytes: &'a [u8], at: &mut usize, count: usize) -> ReadResult<&'a [u8]> {
-    let end = at.checked_add(count).ok_or(ReadError::Form)?;
-    let value = bytes.get(*at..end).ok_or(ReadError::Form)?;
-    *at = end;
-    Ok(value)
+    cadmpeg_core::bytes::take_at(bytes, at, count).ok_or(ReadError::Form)
 }
 
 fn read_count(bytes: &[u8], at: &mut usize, minimum: usize) -> ReadResult<usize> {

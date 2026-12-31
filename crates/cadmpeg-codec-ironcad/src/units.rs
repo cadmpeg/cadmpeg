@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scene units of the `Document Data` stream (`ironcad.md` §4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{utf16le_lossy, View};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
@@ -168,11 +170,21 @@ fn entries(payload: &[u8]) -> Vec<Entry> {
     let mut run_end = None;
     let mut at = 0;
     while let Some(found) = find_from(payload, &NAME_MARKER, at) {
-        let Some(&count) = payload.get(found + NAME_MARKER.len()) else {
+        let Some(count_at) = found.checked_add(NAME_MARKER.len()) else {
             break;
         };
-        let start = found + NAME_MARKER.len() + 1;
-        let end = start + 2 * usize::from(count);
+        let Some(&count) = payload.get(count_at) else {
+            break;
+        };
+        let Some(start) = count_at.checked_add(1) else {
+            break;
+        };
+        let Some(byte_len) = usize::from(count).checked_mul(2) else {
+            break;
+        };
+        let Some(end) = start.checked_add(byte_len) else {
+            break;
+        };
         let Some(text) = payload.get(start..end).map(utf16le_lossy) else {
             break;
         };
@@ -211,7 +223,7 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
     for _ in 0..LEGACY_ENTRY_COUNT {
         let scale =
             View::f64_le_at(payload, at).filter(|scale| scale.is_finite() && *scale > 0.0)?;
-        at += std::mem::size_of::<f64>();
+        at = at.checked_add(std::mem::size_of::<f64>())?;
         let name = ascii_string(payload, &mut at)?;
         if name.is_empty() {
             return None;
@@ -229,11 +241,10 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
 /// The text of printable ASCII at `at` after its `u8` length. Moves `at` past it.
 pub(crate) fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
     let length = usize::from(*payload.get(*at)?);
-    let start = *at + 1;
-    let end = start.checked_add(length)?;
-    let raw = payload.get(start..end)?;
+    let mut start = at.checked_add(1)?;
+    let raw = cadmpeg_core::bytes::take_at(payload, &mut start, length)?;
     let text = printable_ascii(raw)?;
-    *at = end;
+    *at = start;
     Some(text.to_owned())
 }
 

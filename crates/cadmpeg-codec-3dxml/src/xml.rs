@@ -3,12 +3,24 @@
 //! descriptors, `Model_3dxml`, and V6/`3DEXPERIENCE` authored product
 //! structures.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use roxmltree::Node;
+
+use crate::material_xml::{
+    self, MaterialDomainInstanceRecord, MaterialDomainRecord, MaterialRefRecord, RepImageRecord,
+};
+use crate::views::{self, ViewpointRecord};
+pub(crate) use crate::xml_util::{
+    attr_non_empty, attr_xsi_type, increment_u64, normalize_associated_target, parse_bool_flag,
+    parse_line_color, parse_line_width, parse_surface_color, parse_urn_reference, trimmed_text,
+    ColorParse, MaterialTargetRef, RgbaColor,
+};
 
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 const NAMESPACE_3DXML_MARKER: &[u8] = b"www.3ds.com/xsd/3DXML";
@@ -17,8 +29,6 @@ const NAMESPACE_3DS_MARKER: &[u8] = b"www.3ds.com";
 const AUTODESK_DWF_MARKER: &[u8] = b"schemas.autodesk.com/dwf";
 const MODEL_ROOT_TAG: &str = "Model_3dxml";
 const MANIFEST_ROOT_TAG: &str = "Manifest";
-const URN_3DXML_PREFIX: &str = "urn:3DXML:";
-const URN_3DXC_PREFIX: &str = "urn:3DXC:";
 
 const THREEDXC_ROOT_TAGS: &[&str] = &[
     "Package_3dxc",
@@ -42,6 +52,12 @@ const MAX_PRODUCT_NODES: usize = 65_536;
 
 // resource-cap: MAX_XML_TRAVERSAL_NODES = 4
 const MAX_XML_TRAVERSAL_NODES: usize = 262_144;
+
+// resource-cap: MAX_VIEW_PROPERTIES = 4
+const MAX_VIEW_PROPERTIES: usize = 65_536;
+
+// resource-cap: MAX_INLINE_XML_REP_BYTES = 2
+const MAX_INLINE_XML_REP_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ManifestInfo {
@@ -124,6 +140,21 @@ pub(crate) struct RepInstanceRecord {
     pub(crate) relative_matrix: Option<[f64; 12]>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DefaultViewPropertyRecord {
+    pub(crate) occurrence_path: Vec<String>,
+    pub(crate) color: Option<RgbaColor>,
+    pub(crate) visible: Option<bool>,
+    pub(crate) material_ref: Option<MaterialTargetRef>,
+    pub(crate) invalid_color: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InlineXmlRep {
+    pub(crate) owner_rep_id: Option<String>,
+    pub(crate) xml: String,
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ModelFlags(u8);
 
@@ -168,15 +199,18 @@ pub(crate) struct ModelInventory {
     pub(crate) product_instances: Vec<ProductInstanceRecord>,
     pub(crate) rep_refs: Vec<RepRefRecord>,
     pub(crate) rep_instances: Vec<RepInstanceRecord>,
+    pub(crate) default_view_properties: Vec<DefaultViewPropertyRecord>,
+    pub(crate) viewpoints: Vec<ViewpointRecord>,
+    pub(crate) material_refs: Vec<MaterialRefRecord>,
+    pub(crate) material_domains: Vec<MaterialDomainRecord>,
+    pub(crate) material_domain_instances: Vec<MaterialDomainInstanceRecord>,
+    pub(crate) rep_images: Vec<RepImageRecord>,
+    pub(crate) inline_xml_reps: Vec<InlineXmlRep>,
     pub(crate) malformed_matrix_count: u64,
     pub(crate) flags: ModelFlags,
 }
 
 impl ModelInventory {
-    pub(crate) const fn has_default_view(&self) -> bool {
-        self.flags.has(ModelFlags::DEFAULT_VIEW)
-    }
-
     pub(crate) const fn is_structure_capped(&self) -> bool {
         self.flags.has(ModelFlags::STRUCTURE_CAPPED)
     }
@@ -300,6 +334,30 @@ pub(crate) fn looks_like_xml_rep_prefix(bytes: &[u8]) -> bool {
     starts_with_tag(rest, b"<XMLRepresentation")
         || starts_with_tag(rest, b"<Model_3dxml")
         || starts_with_tag(rest, b"<BagRep")
+}
+
+/// Checks whether expanded bytes of a `.3DRep` member start with an XML
+/// `TECHREP` material parameter document root element.
+pub(crate) fn looks_like_xml_techrep_prefix(bytes: &[u8]) -> bool {
+    let Some(rest) = skip_xml_prologue(bytes) else {
+        return false;
+    };
+    starts_with_tag(rest, b"<MaterialDomain")
+        || starts_with_tag(rest, b"<RenderingDomain")
+        || starts_with_tag(rest, b"<XMLMaterial")
+        || starts_with_tag(rest, b"<Material")
+        || starts_with_tag(rest, b"<Appearance")
+}
+
+/// Checks whether expanded bytes start with an XML `<!DOCTYPE` declaration
+/// (after optional BOM, XML declaration, comments, and whitespace), so callers
+/// can route DTD-bearing `.3DRep` payloads through the bounded XML parser for
+/// explicit rejection.
+pub(crate) fn looks_like_xml_doctype_prefix(bytes: &[u8]) -> bool {
+    let Some(rest) = skip_xml_prologue(bytes) else {
+        return false;
+    };
+    starts_with_tag_ignore_ascii_case(rest, b"<!DOCTYPE")
 }
 
 /// Classifies a leading byte slice as a standalone `Model_3dxml` or `.3dxc`
@@ -572,6 +630,7 @@ pub(crate) fn parse_model_xml(
     }
 
     let mut visited_nodes: usize = 0;
+    let mut inline_bytes_used: usize = 0;
 
     for section in root.children().filter(Node::is_element) {
         let section_name = section.tag_name().name();
@@ -585,7 +644,14 @@ pub(crate) fn parse_model_xml(
                 if let Some(root_id) = attr_non_empty(section, "root") {
                     inventory.root_id = Some(root_id);
                 }
-                walk_product_container(section, &mut inventory, &mut visited_nodes, false);
+                walk_product_container(
+                    section,
+                    text,
+                    &mut inline_bytes_used,
+                    &mut inventory,
+                    &mut visited_nodes,
+                    false,
+                );
             }
             "Authoring" | "AuthoringData" | "CATAuthoring" => {
                 push_unique(&mut inventory.root_sections, section_name);
@@ -595,19 +661,45 @@ pub(crate) fn parse_model_xml(
                         inventory.root_id = Some(root_id);
                     }
                 }
-                walk_product_container(section, &mut inventory, &mut visited_nodes, true);
+                walk_product_container(
+                    section,
+                    text,
+                    &mut inline_bytes_used,
+                    &mut inventory,
+                    &mut visited_nodes,
+                    true,
+                );
             }
             "CATMaterialRef" => {
                 push_unique(&mut inventory.root_sections, section_name);
-                parse_material_ref_section(section, &mut inventory);
+                material_xml::parse_material_ref_section(
+                    section,
+                    &mut inventory.material_ref_count,
+                    &mut inventory.material_refs,
+                    &mut inventory.material_domains,
+                    &mut inventory.material_domain_instances,
+                    &mut inventory.associated_files,
+                );
             }
             "CATRepImage" => {
                 push_unique(&mut inventory.root_sections, section_name);
-                parse_rep_image_section(section, &mut inventory);
+                material_xml::parse_rep_image_section(
+                    section,
+                    &mut inventory.rep_image_count,
+                    &mut inventory.rep_images,
+                    &mut inventory.associated_files,
+                );
             }
             "DefaultView" | "CATMaterial" => {
                 push_unique(&mut inventory.root_sections, section_name);
                 inventory.flags.set(ModelFlags::DEFAULT_VIEW);
+                if section_name == "DefaultView" {
+                    parse_default_view_section(section, &mut inventory);
+                }
+            }
+            "XMLRepresentation" => {
+                push_unique(&mut inventory.root_sections, section_name);
+                record_inline_xml_rep(section, text, None, &mut inline_bytes_used, &mut inventory);
             }
             // Direct VPM / Product3D / CATPart / CAT3DRepReference / AuthoringStream at root level.
             "Reference3D" | "Product3D" | "VPMReference" | "CATProduct" | "Instance3D"
@@ -615,7 +707,13 @@ pub(crate) fn parse_model_xml(
             | "CATRepReference" | "CATPart" | "CATShape" | "3DRep" | "Rep3D" | "InstanceRep"
             | "VPMRepInstance" | "CAT3DRepInstance" | "CATRepInstance" | "AuthoringStream" => {
                 push_unique(&mut inventory.root_sections, section_name);
-                inspect_structure_element(section, &mut inventory, false);
+                inspect_structure_element(
+                    section,
+                    text,
+                    &mut inline_bytes_used,
+                    &mut inventory,
+                    false,
+                );
             }
             other => {
                 push_unique(&mut inventory.root_sections, other);
@@ -652,6 +750,8 @@ fn parse_header(header_node: Node<'_, '_>, inventory: &mut ModelInventory) {
 
 fn walk_product_container(
     container: Node<'_, '_>,
+    source_text: &str,
+    inline_bytes_used: &mut usize,
     inventory: &mut ModelInventory,
     visited_nodes: &mut usize,
     in_authoring_section: bool,
@@ -710,7 +810,7 @@ fn walk_product_container(
                 stack.extend(children);
             }
             _ => {
-                inspect_structure_element(node, inventory, in_auth);
+                inspect_structure_element(node, source_text, inline_bytes_used, inventory, in_auth);
             }
         }
     }
@@ -718,6 +818,8 @@ fn walk_product_container(
 
 fn inspect_structure_element(
     node: Node<'_, '_>,
+    source_text: &str,
+    inline_bytes_used: &mut usize,
     inventory: &mut ModelInventory,
     in_authoring_section: bool,
 ) {
@@ -776,6 +878,17 @@ fn inspect_structure_element(
                 _ => {}
             }
             let record = parse_rep_ref(node, tag, in_authoring_section, inventory.rep_refs.len());
+            for child in node.children().filter(Node::is_element) {
+                if child.tag_name().name() == "XMLRepresentation" {
+                    record_inline_xml_rep(
+                        child,
+                        source_text,
+                        Some(record.id.clone()),
+                        inline_bytes_used,
+                        inventory,
+                    );
+                }
+            }
             if let Some(format) = &record.format {
                 let entry = inventory.rep_formats.entry(format.clone()).or_insert(0);
                 increment_u64(entry);
@@ -1095,25 +1208,236 @@ fn parse_relative_matrix(text: &str) -> Option<[f64; 12]> {
     Some(values)
 }
 
-fn parse_material_ref_section(section: Node<'_, '_>, inventory: &mut ModelInventory) {
+fn record_inline_xml_rep(
+    node: Node<'_, '_>,
+    source_text: &str,
+    owner_rep_id: Option<String>,
+    inline_bytes_used: &mut usize,
+    inventory: &mut ModelInventory,
+) {
+    let range = node.range();
+    let Some(slice) = source_text.get(range.start..range.end) else {
+        return;
+    };
+    let Some(next_total) = inline_bytes_used.checked_add(slice.len()) else {
+        inventory.flags.set(ModelFlags::STRUCTURE_CAPPED);
+        return;
+    };
+    if next_total > MAX_INLINE_XML_REP_BYTES {
+        inventory.flags.set(ModelFlags::STRUCTURE_CAPPED);
+        return;
+    }
+    *inline_bytes_used = next_total;
+    let xml = splice_missing_namespaces(node, slice);
+    inventory
+        .inline_xml_reps
+        .push(InlineXmlRep { owner_rep_id, xml });
+}
+
+fn splice_missing_namespaces(node: Node<'_, '_>, slice: &str) -> String {
+    let Some(gt_idx) = slice.find('>') else {
+        return slice.to_owned();
+    };
+    let insert_at = slice
+        .get(..gt_idx)
+        .filter(|head| head.ends_with('/'))
+        .and_then(|_| gt_idx.checked_sub(1))
+        .unwrap_or(gt_idx);
+    let open_tag = slice.get(..insert_at).unwrap_or("");
+    let mut additions = String::new();
+    for ns in node.namespaces() {
+        let Some(prefix) = ns.name() else {
+            continue;
+        };
+        let decl = format!("xmlns:{prefix}=");
+        if !open_tag.contains(&decl) {
+            additions.push(' ');
+            additions.push_str(&decl);
+            additions.push('"');
+            additions.push_str(ns.uri());
+            additions.push('"');
+        }
+    }
+    if additions.is_empty() {
+        return slice.to_owned();
+    }
+    let Some(cap) = slice.len().checked_add(additions.len()) else {
+        return slice.to_owned();
+    };
+    let mut out = String::with_capacity(cap);
+    out.push_str(open_tag);
+    out.push_str(&additions);
+    if let Some(tail) = slice.get(insert_at..) {
+        out.push_str(tail);
+    }
+    out
+}
+
+fn parse_default_view_section(section: Node<'_, '_>, inventory: &mut ModelInventory) {
     for child in section.children().filter(Node::is_element) {
-        match child.tag_name().name() {
-            "CATMatReference" => increment_u64(&mut inventory.material_ref_count),
-            "MaterialDomain" => {
-                record_associated_file(child, &mut inventory.associated_files);
+        let name = child.tag_name().name();
+        if name == "DefaultViewProperty" {
+            if inventory.default_view_properties.len() >= MAX_VIEW_PROPERTIES {
+                inventory.flags.set(ModelFlags::STRUCTURE_CAPPED);
+                break;
             }
-            _ => {}
+            if let Some(prop) = parse_default_view_property(child) {
+                inventory.default_view_properties.push(prop);
+            }
+        } else if views::is_viewpoint_tag(name) {
+            if let Some(vp) = views::parse_viewpoint_node(child) {
+                inventory.viewpoints.push(vp);
+            }
+        } else if matches!(name, "Viewpoints" | "Cameras" | "Views") {
+            for grandchild in child.children().filter(Node::is_element) {
+                if views::is_viewpoint_tag(grandchild.tag_name().name()) {
+                    if let Some(vp) = views::parse_viewpoint_node(grandchild) {
+                        inventory.viewpoints.push(vp);
+                    }
+                }
+            }
         }
     }
 }
 
-fn parse_rep_image_section(section: Node<'_, '_>, inventory: &mut ModelInventory) {
-    for child in section.children().filter(Node::is_element) {
-        if child.tag_name().name() == "CATRepresentationImage" {
-            increment_u64(&mut inventory.rep_image_count);
-            record_associated_file(child, &mut inventory.associated_files);
+fn parse_default_view_property(node: Node<'_, '_>) -> Option<DefaultViewPropertyRecord> {
+    let mut occurrence_path = Vec::new();
+    let mut color = None;
+    let mut invalid_color = false;
+    let mut visible = None;
+    let mut material_ref = None;
+
+    for child in node.children().filter(Node::is_element) {
+        match child.tag_name().name() {
+            "OccurenceId" | "OccurrenceId" => {
+                for id_node in child.children().filter(Node::is_element) {
+                    if id_node.tag_name().name() == "id" {
+                        if let Some(text) = trimmed_text(id_node) {
+                            let target = parse_urn_reference(&text);
+                            if !target.fragment.is_empty() {
+                                occurrence_path.push(target.fragment);
+                            }
+                        }
+                    }
+                }
+                if occurrence_path.is_empty() {
+                    if let Some(text) = trimmed_text(child) {
+                        let target = parse_urn_reference(&text);
+                        if !target.fragment.is_empty() {
+                            occurrence_path.push(target.fragment);
+                        }
+                    }
+                }
+            }
+            "GraphicProperties" => {
+                if let Some(show_attr) = attr_non_empty(child, "show") {
+                    visible = parse_bool_flag(&show_attr);
+                }
+                for gp_child in child.children().filter(Node::is_element) {
+                    match gp_child.tag_name().name() {
+                        "SurfaceAttributes" => match parse_surface_color(gp_child) {
+                            ColorParse::Color(parsed) => color = Some(parsed),
+                            ColorParse::Invalid => invalid_color = true,
+                            ColorParse::Absent => {}
+                        },
+                        "Show" => {
+                            if let Some(raw) =
+                                trimmed_text(gp_child).or_else(|| attr_non_empty(gp_child, "value"))
+                            {
+                                visible = parse_bool_flag(&raw);
+                            }
+                        }
+                        "GeneralAttributes" if visible.is_none() => {
+                            if let Some(show_attr) = attr_non_empty(gp_child, "show") {
+                                visible = parse_bool_flag(&show_attr);
+                            }
+                            for ga_child in gp_child.children().filter(Node::is_element) {
+                                if ga_child.tag_name().name() == "Show" {
+                                    if let Some(raw) = trimmed_text(ga_child)
+                                        .or_else(|| attr_non_empty(ga_child, "value"))
+                                    {
+                                        visible = parse_bool_flag(&raw);
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "SurfaceAttributes" => match parse_surface_color(child) {
+                ColorParse::Color(parsed) => color = Some(parsed),
+                ColorParse::Invalid => invalid_color = true,
+                ColorParse::Absent => {}
+            },
+            "Show" => {
+                if let Some(raw) = trimmed_text(child).or_else(|| attr_non_empty(child, "value")) {
+                    visible = parse_bool_flag(&raw);
+                }
+            }
+            "MaterialApplication" => {
+                if let Some(mat_ref) = parse_material_application(child) {
+                    material_ref = Some(mat_ref);
+                }
+            }
+            _ => {}
         }
     }
+
+    if occurrence_path.is_empty()
+        && color.is_none()
+        && !invalid_color
+        && visible.is_none()
+        && material_ref.is_none()
+    {
+        return None;
+    }
+
+    Some(DefaultViewPropertyRecord {
+        occurrence_path,
+        color,
+        visible,
+        material_ref,
+        invalid_color,
+    })
+}
+
+fn parse_material_application(node: Node<'_, '_>) -> Option<MaterialTargetRef> {
+    if let Some(raw) = attr_non_empty(node, "associatedFile")
+        .or_else(|| attr_non_empty(node, "href"))
+        .or_else(|| attr_non_empty(node, "materialRef"))
+    {
+        let parsed = parse_urn_reference(&raw);
+        if !parsed.fragment.is_empty() {
+            return Some(parsed);
+        }
+    }
+    for child in node.children().filter(Node::is_element) {
+        if matches!(child.tag_name().name(), "MaterialId" | "MaterialReference") {
+            for id_node in child.children().filter(Node::is_element) {
+                if id_node.tag_name().name() == "id" {
+                    if let Some(raw) = trimmed_text(id_node) {
+                        let parsed = parse_urn_reference(&raw);
+                        if !parsed.fragment.is_empty() {
+                            return Some(parsed);
+                        }
+                    }
+                }
+            }
+            if let Some(raw) = attr_non_empty(child, "associatedFile")
+                .or_else(|| attr_non_empty(child, "href"))
+                .or_else(|| trimmed_text(child))
+            {
+                let parsed = parse_urn_reference(&raw);
+                if !parsed.fragment.is_empty() {
+                    return Some(parsed);
+                }
+            }
+        }
+    }
+    trimmed_text(node)
+        .map(|raw| parse_urn_reference(&raw))
+        .filter(|parsed| !parsed.fragment.is_empty())
 }
 
 fn record_associated_file(node: Node<'_, '_>, files: &mut Vec<String>) {
@@ -1127,20 +1451,6 @@ fn record_associated_file(node: Node<'_, '_>, files: &mut Vec<String>) {
     if !target.is_empty() {
         push_unique(files, &target);
     }
-}
-
-fn normalize_associated_target(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let without_urn = trimmed
-        .strip_prefix(URN_3DXML_PREFIX)
-        .or_else(|| trimmed.strip_prefix(URN_3DXC_PREFIX))
-        .unwrap_or(trimmed);
-    without_urn
-        .split('#')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_owned()
 }
 
 pub(crate) fn is_authored_rep_format(format: &str) -> bool {
@@ -1165,6 +1475,10 @@ pub(crate) fn is_authored_rep_format(format: &str) -> bool {
 pub(crate) fn is_binary_tessellation_format(format: &str) -> bool {
     let upper = format.trim().to_ascii_uppercase();
     matches!(upper.as_str(), "UVR" | "CGR")
+}
+
+pub(crate) fn is_xml_tessellated_format(format: &str) -> bool {
+    format.trim().eq_ignore_ascii_case("TESSELLATED")
 }
 
 fn is_authored_xsi_type(xsi_type: &str) -> bool {
@@ -1214,24 +1528,6 @@ fn is_truthy_flag(value: &str) -> bool {
     trimmed.eq_ignore_ascii_case("true") || trimmed == "1"
 }
 
-fn attr_non_empty(node: Node<'_, '_>, name: &str) -> Option<String> {
-    node.attribute(name)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-}
-
-fn attr_xsi_type(node: Node<'_, '_>) -> Option<String> {
-    node.attributes()
-        .find(|attr| attr.name() == "type")
-        .map(|attr| attr.value().trim().to_owned())
-        .filter(|value| !value.is_empty())
-}
-
-fn increment_u64(counter: &mut u64) {
-    *counter = counter.checked_add(1).unwrap_or(*counter);
-}
-
 fn sum_u64<const N: usize>(values: [u64; N]) -> u64 {
     values
         .into_iter()
@@ -1241,15 +1537,6 @@ fn sum_u64<const N: usize>(values: [u64; N]) -> u64 {
 fn push_unique(list: &mut Vec<String>, item: &str) {
     if !list.iter().any(|existing| existing == item) {
         list.push(item.to_owned());
-    }
-}
-
-fn trimmed_text(node: Node<'_, '_>) -> Option<String> {
-    let text = node.text()?.trim();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text.to_owned())
     }
 }
 

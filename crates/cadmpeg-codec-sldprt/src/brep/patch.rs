@@ -5,6 +5,8 @@
 //! scalar, pole, and knot values and leaves record framing, counts, and
 //! references unchanged.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::stored::IR_TO_NATIVE;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -24,8 +26,7 @@ fn write_values(bytes: &mut [u8], at: usize, values: &[f64]) -> bool {
     let Some(slots) = values
         .len()
         .checked_mul(8)
-        .and_then(|size| at.checked_add(size))
-        .and_then(|end| bytes.get_mut(at..end))
+        .and_then(|size| cadmpeg_core::bytes::slot_mut(bytes, at, size).ok())
     else {
         return false;
     };
@@ -96,8 +97,12 @@ pub(crate) fn patch_point_values(
     old: Point3,
     new: Point3,
 ) -> bool {
-    let read =
-        |slot: usize| Some(View::f64_be_at(stream, xyz_at + slot * 8)? * IR_TO_NATIVE.recip());
+    let read = |slot: usize| {
+        let byte_offset = slot
+            .checked_mul(8_usize)
+            .and_then(|offset| xyz_at.checked_add(offset))?;
+        Some(View::f64_be_at(stream, byte_offset)? * IR_TO_NATIVE.recip())
+    };
     let Some(((x, y), z)) = read(0).zip(read(1)).zip(read(2)) else {
         return false;
     };

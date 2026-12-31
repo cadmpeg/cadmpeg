@@ -1,7 +1,9 @@
 //! Extrusion terminations, combine selections and sweep paths.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::component_paths::{
-    component_feature_precedes, component_path_features, component_path_terminal_feature,
+    component_feature_precedes, component_path_input_features, component_path_terminal_feature,
     is_profile_feature_object, same_component_path_semantics,
 };
 use super::feature_sources::FeatureIndex;
@@ -304,7 +306,7 @@ pub(crate) fn reversed_end_specs(
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
 ) -> HashMap<String, Vec<EndSpecAnchor>> {
-    end_specs(histories, lanes, walked)
+    end_specs(histories, lanes, walked, None)
         .anchors
         .into_iter()
         .map(|(record, anchors)| {
@@ -373,6 +375,7 @@ pub(crate) fn extrusion_end_specs(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> HashMap<String, EndSpec> {
     let EndSpecs {
         terminations,
@@ -383,7 +386,7 @@ pub(crate) fn extrusion_end_specs(
         mut start_faces,
         mut start_entities,
         seconds,
-    } = end_specs(histories, lanes, walked);
+    } = end_specs(histories, lanes, walked, length_unit);
     terminations
         .into_iter()
         .map(|(record, votes)| {
@@ -457,6 +460,7 @@ fn end_specs(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> EndSpecs {
     let mut terminations = HashMap::<String, Vec<Option<Termination>>>::new();
     let mut anchors = HashMap::<String, Vec<Option<EndSpecAnchor>>>::new();
@@ -473,18 +477,15 @@ fn end_specs(
         for name in &lane.names {
             names_by_id.insert(name.id.as_str(), name);
         }
-        let scan_end = if lane.native_payload.len() >= 103 {
-            lane.native_payload.len() - 103
-        } else {
-            0
-        };
         let mut grouped_blind = HashMap::<String, Option<()>>::new();
         let blind_header_tag: &[u8] = &[0, 0, 1, 0, 0, 0];
-        let blind_offsets = if scan_end > 0 {
-            &lane.native_payload[2..scan_end + 7]
-        } else {
-            &[][..]
-        };
+        let blind_offsets = lane
+            .native_payload
+            .len()
+            .checked_sub(103_usize)
+            .and_then(|scan_end| scan_end.checked_add(7_usize))
+            .and_then(|end| lane.native_payload.get(2..end))
+            .unwrap_or_default();
         for offset in memchr::memmem::find_iter(blind_offsets, blind_header_tag) {
             if !compact_end_spec_identity_at(&lane.native_payload, offset) {
                 continue;
@@ -514,12 +515,12 @@ fn end_specs(
                 let Some(value) = feature.parameters.get(name.value.as_str()) else {
                     continue;
                 };
-                if crate::history::literals::parse_dimension_display_length(value).is_some_and(
-                    |value| {
+                if crate::history::literals::parse_dimension_display_length_in(value, length_unit)
+                    .is_some_and(|value| {
                         (value.get() - scalar_value.get() * NATIVE_TO_IR).abs()
                             <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
-                    },
-                ) {
+                    })
+                {
                     owners.push(feature);
                 }
             }
@@ -618,7 +619,10 @@ fn end_specs(
                 scanned = scanned.max(scan_end);
                 for offset in from..scan_end {
                     if !compact_end_spec_identity_at(&lane.native_payload, offset)
-                        && lane.native_payload.get(offset..offset + 2) != Some(&[3, 0])
+                        && offset
+                            .checked_add(2_usize)
+                            .and_then(|two| lane.native_payload.get(offset..two))
+                            != Some(&[3, 0])
                     {
                         continue;
                     }
@@ -710,12 +714,14 @@ fn end_specs(
                             let (prefix, point) = match kind {
                                 CompactPointReferenceKind::Point => (
                                     "point-ref",
-                                    point_reference_vertex(
-                                        &lane.native_payload,
-                                        offset + 30,
-                                        end_spec_end,
-                                        point_m,
-                                    ),
+                                    offset.checked_add(30_usize).and_then(|start| {
+                                        point_reference_vertex(
+                                            &lane.native_payload,
+                                            start,
+                                            end_spec_end,
+                                            point_m,
+                                        )
+                                    }),
                                 ),
                                 CompactPointReferenceKind::EdgeEndpoint { .. } => {
                                     ("edge-endpoint-ref", None)
@@ -763,14 +769,14 @@ fn end_specs(
                         let anchor = EndSpecAnchor {
                             lane: lane_index,
                             offset,
-                            reversed: View::u32_le_at(
-                                &lane.native_payload,
-                                offset + end_spec::REVERSAL,
-                            ) == Some(1),
-                            outside: View::u32_le_at(
-                                &lane.native_payload,
-                                offset + end_spec::BOOLEAN_WORD,
-                            ) == Some(1),
+                            reversed: offset
+                                .checked_add(end_spec::REVERSAL)
+                                .and_then(|at| View::u32_le_at(&lane.native_payload, at))
+                                == Some(1),
+                            outside: offset
+                                .checked_add(end_spec::BOOLEAN_WORD)
+                                .and_then(|at| View::u32_le_at(&lane.native_payload, at))
+                                == Some(1),
                             direction: None,
                         };
                         candidates.push((candidate, Some(anchor), travel));
@@ -1036,8 +1042,9 @@ pub(crate) fn enrich_history_extrusion_terminations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let specs = extrusion_end_specs(histories, lanes, walked);
+    let specs = extrusion_end_specs(histories, lanes, walked, length_unit);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -1268,7 +1275,10 @@ pub(crate) fn combine_selections(
             let mut first = None;
             let mut last = None;
             let mut ambiguous = false;
-            for marker in component_vector_markers(&lane.native_payload, start + 12..end) {
+            let Some(marker_start) = start.checked_add(12_usize) else {
+                continue;
+            };
+            for marker in component_vector_markers(&lane.native_payload, marker_start..end) {
                 match compact_body_component_path_state_at(&lane.native_payload, marker) {
                     Some(CompactBodyPath::Complete(path)) => {
                         if first.is_none() {
@@ -1456,16 +1466,8 @@ pub(crate) fn combine_path(
     if !precedes(&producer) {
         return None;
     }
-    let mut dependencies = Vec::new();
-    for component in &components {
-        if let Some(record) =
-            component_path_terminal_feature(std::slice::from_ref(component), features)
-        {
-            if precedes(&record) && !dependencies.contains(&record) {
-                dependencies.push(record);
-            }
-        }
-    }
+    let mut dependencies =
+        component_path_input_features(&components, features, consumer.id.as_str());
     if !dependencies.contains(&producer) {
         dependencies.push(producer.clone());
     }
@@ -1501,7 +1503,9 @@ impl ReferenceCurveClass {
         let wrapper = offset.checked_sub(2)?;
         Some(Self {
             offset,
-            body: offset.checked_add(mfc_new_class_header::LEN + class.name.len())?,
+            body: mfc_new_class_header::LEN
+                .checked_add(class.name.len())
+                .and_then(|len| offset.checked_add(len))?,
             wrapper: lane.native_payload.get(wrapper..offset)?.try_into().ok()?,
         })
     }
@@ -1566,28 +1570,33 @@ fn reference_path(
         |at: usize| format!("sldprt:feature-input:component-reference-curve:{lane_key}:{at}");
     let mut generated = Vec::new();
     for wrapper in object.clone() {
-        if payload.get(wrapper..wrapper + 2) != Some(class.wrapper.as_slice())
-            || payload.get(wrapper + 4..wrapper + 9) != Some(&[0x2b, 0x80, 0x02, 0, 0])
+        let Some(after_wrapper) = wrapper.checked_add(2_usize) else {
+            continue;
+        };
+        let Some(marker_start) = wrapper.checked_add(4_usize) else {
+            continue;
+        };
+        let Some(marker_end) = wrapper.checked_add(9_usize) else {
+            continue;
+        };
+        if payload.get(wrapper..after_wrapper) != Some(class.wrapper.as_slice())
+            || payload.get(marker_start..marker_end) != Some(&[0x2b, 0x80, 0x02, 0, 0])
             || wrapper
                 .checked_sub(2)
                 .is_some_and(|prefix| payload.get(prefix..wrapper) == Some(&[1, 0]))
         {
             continue;
         }
-        let markers = component_vector_markers(payload, wrapper + 4..object.end);
+        let markers = component_vector_markers(payload, marker_start..object.end);
         let components = component_reference_curve_path_at(payload, sole(markers)?)?;
-        let precedes = |id: &String| {
-            features
-                .first_by_id(id)
-                .is_some_and(|source| component_feature_precedes(source, sweep.into()))
-        };
         let records = component_path_terminal_feature(&components, features)
-            .filter(precedes)
-            .map(|_| component_path_features(&components, features))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(precedes)
-            .collect();
+            .filter(|id| {
+                features
+                    .first_by_id(id)
+                    .is_some_and(|source| component_feature_precedes(source, sweep.into()))
+            })
+            .map(|_| component_path_input_features(&components, features, sweep.id.as_str()))
+            .unwrap_or_default();
         let curves = components
             .iter()
             .filter_map(|curve| {
@@ -1646,8 +1655,10 @@ enum CompactBodyPath {
 
 fn compact_body_component_path_state_at(payload: &[u8], marker: usize) -> Option<CompactBodyPath> {
     let (count, selector) = component_vector_at(payload, marker)?;
-    is_component_vector_selector_for_role(&selector, 3)
-        .then(|| compact_body_component_entries_at(payload, marker + 18, count))?
+    if !is_component_vector_selector_for_role(&selector, 3) {
+        return None;
+    }
+    compact_body_component_entries_at(payload, marker.checked_add(18_usize)?, count)
 }
 
 fn compact_body_component_entries_at(
@@ -1669,12 +1680,12 @@ fn compact_body_component_entries_at(
             .then_some((components, end))
     };
     let unambiguous = |components: &[FeatureInputComponentPathEntry], end: usize| {
-        !components.last().is_some_and(|component| {
-            component.local_id.is_some()
+        components.last().is_none_or(|component| {
+            !(component.local_id.is_some()
                 && end
                     .checked_sub(4)
                     .and_then(|offset| compact_mixed_component_at(payload, offset, 1))
-                    .is_some_and(|(entry, _)| entry.instance.is_some())
+                    .is_some_and(|(entry, _)| entry.instance.is_some()))
         })
     };
     if let Some((components, end)) = parse(count) {
@@ -1685,7 +1696,7 @@ fn compact_body_component_entries_at(
         });
     }
     if count > 1 {
-        let (components, end) = parse(count - 1)?;
+        let (components, end) = parse(count.checked_sub(1_usize)?)?;
         return compact_body_null_slot_at(payload, end).then(|| {
             if unambiguous(&components, end) {
                 CompactBodyPath::Complete(components)
@@ -1698,34 +1709,50 @@ fn compact_body_component_entries_at(
 }
 
 fn compact_body_null_slot_at(payload: &[u8], end: usize) -> bool {
-    payload.get(end..end + 8) == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])
-        || payload.get(end..end + 10) == Some(&[0; 10])
+    end.checked_add(8_usize)
+        .and_then(|stop| payload.get(end..stop))
+        == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])
+        || end
+            .checked_add(10_usize)
+            .and_then(|stop| payload.get(end..stop))
+            == Some(&[0; 10])
 }
 
 fn compact_extrusion_through_all_at(payload: &[u8], offset: usize) -> bool {
     compact_extrusion_end_spec_header(payload, offset, 1)
         && (compact_extrusion_traversal_tail_at(payload, offset)
             || compact_extrusion_dimensioned_traversal_at(payload, offset)
-            || compact_extrusion_dimension_child_at(payload, offset + 26).is_some())
+            || offset
+                .checked_add(26_usize)
+                .and_then(|child| compact_extrusion_dimension_child_at(payload, child))
+                .is_some())
 }
 
 fn compact_extrusion_dimensioned_traversal_at(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset + 26..offset + 30) == Some(&[0; 4])
-        && payload.get(offset + 30..offset + 34) == Some(&[1, 0, 0, 1])
-        && payload
-            .get(offset + 34..offset + 44)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload.get(offset + 44..offset + 48) == Some(&1u32.to_le_bytes())
-        && payload
-            .get(offset + 48..offset + 68)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && compact_extrusion_dimension_child_at(payload, offset + 68).is_some()
+    let slice = |start: usize, end: usize| {
+        payload.get(offset.checked_add(start)?..offset.checked_add(end)?)
+    };
+    slice(26, 30) == Some(&[0; 4])
+        && slice(30, 34) == Some(&[1, 0, 0, 1])
+        && slice(34, 44).is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice(44, 48) == Some(&1u32.to_le_bytes())
+        && slice(48, 68).is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && offset
+            .checked_add(68_usize)
+            .and_then(|child| compact_extrusion_dimension_child_at(payload, child))
+            .is_some()
 }
 
 fn compact_extrusion_blind_at(payload: &[u8], offset: usize) -> bool {
     compact_extrusion_end_spec_header(payload, offset, 0)
-        && (compact_extrusion_dimension_child_at(payload, offset + 26).is_some()
-            || compact_extrusion_dimension_child_at(payload, offset + 22).is_some())
+        && (offset
+            .checked_add(26_usize)
+            .and_then(|child| compact_extrusion_dimension_child_at(payload, child))
+            .is_some()
+            || offset
+                .checked_add(22_usize)
+                .and_then(|child| compact_extrusion_dimension_child_at(payload, child))
+                .is_some())
 }
 
 fn compact_extrusion_through_next_at(payload: &[u8], offset: usize) -> bool {
@@ -1734,46 +1761,65 @@ fn compact_extrusion_through_next_at(payload: &[u8], offset: usize) -> bool {
 }
 
 fn compact_extrusion_through_all_both_at(payload: &[u8], offset: usize) -> bool {
+    let slice = |start: usize, end: usize| {
+        payload.get(offset.checked_add(start)?..offset.checked_add(end)?)
+    };
     (compact_extrusion_two_direction_header(payload, offset, 1)
-        && payload.get(offset + 26..offset + 30) == Some(&[0, 0, 0, 0])
+        && slice(26, 30) == Some(&[0, 0, 0, 0])
         && compact_extrusion_traversal_body_at(payload, offset))
         || (compact_extrusion_end_spec_directions(payload, offset, 9).is_some()
-            && payload.get(offset + 22..offset + 26) == Some(&[1, 0, 0, 0])
-            && compact_extrusion_dimension_child_at(payload, offset + 26).is_some())
+            && slice(22, 26) == Some(&[1, 0, 0, 0])
+            && offset
+                .checked_add(26_usize)
+                .and_then(|child| compact_extrusion_dimension_child_at(payload, child))
+                .is_some())
 }
 
 fn compact_extrusion_two_direction_header(payload: &[u8], offset: usize, code: u32) -> bool {
     compact_extrusion_end_spec_directions(payload, offset, code) == Some(EndSpecDirections::Two)
-        && payload.get(offset + 22..offset + 26) == Some(&[1, 0, 0, 0])
+        && offset
+            .checked_add(22_usize)
+            .zip(offset.checked_add(26_usize))
+            .and_then(|(a, b)| payload.get(a..b))
+            == Some(&[1, 0, 0, 0])
 }
 
 fn compact_extrusion_traversal_tail_at(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset + 26..offset + 30) == Some(&[0, 0, 0, 0])
-        && compact_extrusion_traversal_body_from(payload, offset + 30)
+    offset
+        .checked_add(26_usize)
+        .zip(offset.checked_add(30_usize))
+        .and_then(|(a, b)| payload.get(a..b))
+        == Some(&[0, 0, 0, 0])
+        && offset
+            .checked_add(30_usize)
+            .is_some_and(|start| compact_extrusion_traversal_body_from(payload, start))
 }
 
 /// Shared traversal run from `+30`: the `[1, 0, 0, 1]` marker and the fixed
 /// zero fill through the `+90` word.
 fn compact_extrusion_traversal_body_at(payload: &[u8], offset: usize) -> bool {
-    compact_extrusion_traversal_body_from(payload, offset + 30)
+    offset
+        .checked_add(30_usize)
+        .is_some_and(|start| compact_extrusion_traversal_body_from(payload, start))
 }
 
 fn compact_extrusion_traversal_body_from(payload: &[u8], start: usize) -> bool {
-    payload.get(start..start + 4) == Some(&[1, 0, 0, 1])
-        && payload
-            .get(start + 4..start + 60)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && payload
-            .get(start + 60..start + 64)
-            .is_some_and(|word| word == [0, 0, 1, 0] || word == [1, 0, 0, 0])
-        && payload
-            .get(start + 64..start + 70)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
-        && compact_extrusion_traversal_follow_on_at(payload, start + 70)
+    let slice =
+        |from: usize, to: usize| payload.get(start.checked_add(from)?..start.checked_add(to)?);
+    slice(0, 4) == Some(&[1, 0, 0, 1])
+        && slice(4, 60).is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice(60, 64).is_some_and(|word| word == [0, 0, 1, 0] || word == [1, 0, 0, 0])
+        && slice(64, 70).is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && start
+            .checked_add(70_usize)
+            .is_some_and(|follow| compact_extrusion_traversal_follow_on_at(payload, follow))
 }
 
 fn compact_extrusion_traversal_follow_on_at(payload: &[u8], offset: usize) -> bool {
-    let Some(bytes) = payload.get(offset..offset + 4) else {
+    let Some(bytes) = offset
+        .checked_add(4_usize)
+        .and_then(|end| payload.get(offset..end))
+    else {
         return false;
     };
     if bytes == [0, 0, 0, 0]
@@ -1783,13 +1829,20 @@ fn compact_extrusion_traversal_follow_on_at(payload: &[u8], offset: usize) -> bo
         return true;
     }
     bytes[1] & 0x80 != 0
-        && payload.get(offset + 2..offset + 6) == Some(&5u32.to_le_bytes())
-        && compact_extrusion_dimension_child_at(payload, offset + 6).is_some()
+        && offset
+            .checked_add(2_usize)
+            .zip(offset.checked_add(6_usize))
+            .and_then(|(a, b)| payload.get(a..b))
+            == Some(&5u32.to_le_bytes())
+        && offset
+            .checked_add(6_usize)
+            .and_then(|child| compact_extrusion_dimension_child_at(payload, child))
+            .is_some()
 }
 
 fn compact_extrusion_two_direction_blind_at(payload: &[u8], offset: usize) -> Option<u32> {
     if compact_extrusion_end_spec_directions(payload, offset, 0)? != EndSpecDirections::Two
-        || compact_extrusion_dimension_child_at(payload, offset + 26).is_none()
+        || compact_extrusion_dimension_child_at(payload, offset.checked_add(26_usize)?).is_none()
     {
         return None;
     }
@@ -1822,9 +1875,13 @@ fn walked_end(
 ) -> Option<WalkedEnds> {
     let payload = &lane.native_payload;
     let offset = walked.header.checked_sub(end_spec::ZERO_AFTER_CLASS)?;
-    let word = |at: usize| View::u32_le_at(payload, offset + at);
+    let word = |at: usize| {
+        offset
+            .checked_add(at)
+            .and_then(|pos| View::u32_le_at(payload, pos))
+    };
     let kind = View::u32_le_at(payload, walked.kind_at)?;
-    let second_code = View::u32_le_at(payload, walked.kind_at + 4)?;
+    let second_code = View::u32_le_at(payload, walked.kind_at.checked_add(4_usize)?)?;
     let two = word(end_spec::DIRECTION_COUNT)? == 0;
     let sole = [walked.target.clone()];
     let mut targets = walked
@@ -1939,9 +1996,13 @@ fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
     else {
         return false;
     };
-    let prefix = single_face_reference(lane_key, String::new());
-    let marker = reference.strip_prefix(&prefix);
-    marker.is_some_and(|marker| marker.parse::<usize>().is_ok_and(|at| at >= end.end))
+    scanned_marker(reference, lane_key).is_some_and(|at| at >= end.end)
+}
+
+/// The offset in its lane that a scanned face reference names.
+fn scanned_marker(reference: &str, lane_key: &str) -> Option<usize> {
+    let prefix = single_face_reference(lane_key, "");
+    reference.strip_prefix(&prefix)?.parse().ok()
 }
 
 fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
@@ -1954,11 +2015,16 @@ fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
             }),
             Termination::Face {
                 reference: FaceReference::Lane { reference, .. },
+                selection,
                 walked,
                 identity,
                 ..
             },
-        ) if *reference == single_face_reference(lane_key, *marker) => {
+        ) if *reference == single_face_reference(lane_key, *marker)
+            || (selection.is_none()
+                && scanned_marker(reference, lane_key)
+                    .is_some_and(|at| (end.header..*marker).contains(&at))) =>
+        {
             if foreign.is_some() {
                 *identity = format!("{foreign:?}:{list:?}");
             }
@@ -1991,41 +2057,47 @@ fn single_face_reference(lane_key: &str, marker: impl std::fmt::Display) -> Stri
 fn compact_extrusion_mid_plane_at(payload: &[u8], offset: usize) -> bool {
     compact_extrusion_end_spec_directions(payload, offset, 6).is_some()
         && compact_extrusion_second_direction_code(payload, offset).is_some()
-        && compact_extrusion_dimension_child_at(payload, offset + 26).is_some()
+        && offset
+            .checked_add(26_usize)
+            .and_then(|child| compact_extrusion_dimension_child_at(payload, child))
+            .is_some()
 }
 
 fn compact_extrusion_second_direction_code(payload: &[u8], offset: usize) -> Option<u32> {
-    View::u32_le_at(payload, offset + 22).filter(|code| matches!(code, 0..=6 | 9))
+    View::u32_le_at(payload, offset.checked_add(22_usize)?).filter(|code| matches!(code, 0..=6 | 9))
 }
 
 fn compact_extrusion_dimension_child_at(payload: &[u8], child: usize) -> Option<usize> {
     let declaration = b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c";
-    let block = if payload.get(child..child + declaration.len()) == Some(declaration) {
-        child + declaration.len()
-    } else if payload
-        .get(child + 1)
+    let decl_end = child.checked_add(declaration.len())?;
+    let block = if payload.get(child..decl_end) == Some(declaration) {
+        decl_end
+    } else if child
+        .checked_add(1_usize)
+        .and_then(|at| payload.get(at))
         .is_some_and(|byte| byte & 0x80 != 0 && *byte != 0xff)
     {
-        child + 2
+        child.checked_add(2_usize)?
     } else {
         return None;
     };
-    (payload.get(block..block + 16).is_some_and(|bytes| {
+    let slice =
+        |from: usize, to: usize| payload.get(block.checked_add(from)?..block.checked_add(to)?);
+    (slice(0, 16).is_some_and(|bytes| {
         bytes.iter().enumerate().all(|(index, byte)| match index {
             8 => matches!(*byte, 0 | 0x40),
             9 => byte.trailing_zeros() >= 3,
             _ => *byte == 0,
         })
-    }) && payload.get(block + 16..block + 20) == Some(&[0xff, 0xff, 0, 0])
-        && payload
-            .get(block + 20)
+    }) && slice(16, 20) == Some(&[0xff, 0xff, 0, 0])
+        && block
+            .checked_add(20_usize)
+            .and_then(|at| payload.get(at))
             .is_some_and(|byte| *byte == 1 || *byte == 3)
-        && payload.get(block + 21..block + 25) == Some(&[0xff, 0xff, 0xff, 0xff])
-        && payload.get(block + 25..block + 29) == Some(&[0, 0, 0, 0])
-        && payload
-            .get(block + 29..block + 33)
-            .is_some_and(|value| value == (-1.0f32).to_le_bytes() || value == [0; 4]))
-    .then_some(block + 33)
+        && slice(21, 25) == Some(&[0xff, 0xff, 0xff, 0xff])
+        && slice(25, 29) == Some(&[0, 0, 0, 0])
+        && slice(29, 33).is_some_and(|value| value == (-1.0f32).to_le_bytes() || value == [0; 4]))
+    .then_some(block.checked_add(33_usize)?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2052,20 +2124,33 @@ pub(super) fn compact_extrusion_to_vertex_at(
     let payload = payload.get(..end)?;
     if !compact_extrusion_end_spec_header(payload, offset, 3)
         || compact_extrusion_second_direction_code(payload, offset).is_none()
-        || payload.get(offset + 26..offset + 30) != Some(&[0, 0, 0, 0])
+        || payload.get(offset.checked_add(26_usize)?..offset.checked_add(30_usize)?)
+            != Some(&[0, 0, 0, 0])
     {
         return None;
     }
-    let child = offset + 30;
+    let child = offset.checked_add(30_usize)?;
     let point_declaration = b"\xff\xff\x01\x00\x0c\x00moPointRef_w";
     let endpoint_declaration = b"\xff\xff\x01\x00\x0f\x00moEndPointRef_w";
-    let token_at = |at: usize| payload.get(at + 1).is_some_and(|byte| byte & 0x80 != 0);
+    let token_at = |at: usize| {
+        at.checked_add(1_usize)
+            .and_then(|pos| payload.get(pos))
+            .is_some_and(|byte| byte & 0x80 != 0)
+    };
     let point_body_at = |body: usize| {
         token_at(body)
-            && payload.get(body + 2..body + 4).is_some_and(|bytes| {
-                bytes == [0xa9, 0x80] || bytes == [0x2b, 0x80] || bytes == [0x2d, 0x80]
-            })
-            && payload.get(body + 4..body + 9) == Some(&[2, 0, 0, 0, 0])
+            && body
+                .checked_add(2_usize)
+                .zip(body.checked_add(4_usize))
+                .and_then(|(a, b)| payload.get(a..b))
+                .is_some_and(|bytes| {
+                    bytes == [0xa9, 0x80] || bytes == [0x2b, 0x80] || bytes == [0x2d, 0x80]
+                })
+            && body
+                .checked_add(4_usize)
+                .zip(body.checked_add(9_usize))
+                .and_then(|(a, b)| payload.get(a..b))
+                == Some(&[2, 0, 0, 0, 0])
     };
     let point_m = stored_vertex(payload, child, end);
     let marker = match compact_termination_reference_offsets(payload, child, end, true) {
@@ -2074,22 +2159,24 @@ pub(super) fn compact_extrusion_to_vertex_at(
         ReferenceOffsets::Empty | ReferenceOffsets::Ambiguous => return None,
     };
     let kind = (|| {
-        let kind = if (payload.get(child..child + point_declaration.len())
-            == Some(point_declaration)
-            && point_body_at(child + point_declaration.len()))
+        let point_end = child.checked_add(point_declaration.len())?;
+        let endpoint_end = child.checked_add(endpoint_declaration.len())?;
+        let kind = if (payload.get(child..point_end) == Some(point_declaration)
+            && point_body_at(point_end))
             || point_body_at(child)
-            || (token_at(child) && point_body_at(child + 2))
+            || (token_at(child) && point_body_at(child.checked_add(2_usize)?))
         {
             CompactPointReferenceKind::Point
-        } else if payload.get(child..child + endpoint_declaration.len())
-            == Some(endpoint_declaration)
-        {
+        } else if payload.get(child..endpoint_end) == Some(endpoint_declaration) {
             let edge_declaration = b"\xff\xff\x01\x00\x0c\x00moCompEdge_c";
-            let inner = child + endpoint_declaration.len();
-            let body = inner + edge_declaration.len();
-            if payload.get(inner..inner + edge_declaration.len()) != Some(edge_declaration)
-                || payload.get(body + 1).is_none_or(|byte| byte & 0x80 == 0)
-                || payload.get(body + 2..body + 7) != Some(&[2, 0, 0, 0, 0x40])
+            let inner = endpoint_end;
+            let body = inner.checked_add(edge_declaration.len())?;
+            if payload.get(inner..body) != Some(edge_declaration)
+                || payload
+                    .get(body.checked_add(1_usize)?)
+                    .is_none_or(|byte| byte & 0x80 == 0)
+                || payload.get(body.checked_add(2_usize)?..body.checked_add(7_usize)?)
+                    != Some(&[2, 0, 0, 0, 0x40])
             {
                 return None;
             }
@@ -2120,14 +2207,15 @@ fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
     ];
     const LEAD: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
     let window = payload.get(start..end)?;
-    let handle = sole(memchr::memmem::find_iter(window, &HANDLE).map(|at| start + at))?;
-    if payload.get(handle + 12..handle + 16) != Some(&[0; 4]) {
+    let handle =
+        sole(memchr::memmem::find_iter(window, &HANDLE).filter_map(|at| start.checked_add(at)))?;
+    if payload.get(handle.checked_add(12_usize)?..handle.checked_add(16_usize)?) != Some(&[0; 4]) {
         return None;
     }
     let pointer_end = handle.checked_sub(14).filter(|at| *at >= start);
     let lead = pointer_end
         .and_then(|at| memchr::memmem::rfind(payload.get(start..at.checked_sub(2)?)?, &LEAD))
-        .map(|at| start + at);
+        .and_then(|at| start.checked_add(at));
     let copy_before = |at: usize| payload.get(at.checked_sub(POINT_BYTES)?..at);
     let copies: Vec<&[u8]> = lead
         .into_iter()
@@ -2139,17 +2227,18 @@ fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
         })
         .flatten()
         .collect();
-    let tail = payload.get(handle + 20..end)?;
+    let tail_start = handle.checked_add(20_usize)?;
+    let tail = payload.get(tail_start..end)?;
     let tail_len = up_to_vertex_handle_tail(tail, &copies)?;
     if tail_len == 12
         && tail
-            .get(10..10 + POINT_BYTES)
+            .get(10_usize..10_usize.checked_add(POINT_BYTES)?)
             .is_some_and(|point| copies.contains(&point))
     {
         return None;
     }
-    let point_at = handle + 20 + tail_len;
-    if point_at + POINT_BYTES > end {
+    let point_at = tail_start.checked_add(tail_len)?;
+    if point_at.checked_add(POINT_BYTES)? > end {
         return None;
     }
     triple(payload, point_at)
@@ -2197,9 +2286,20 @@ fn stored_vertex_point(payload: &[u8], child: usize, end: usize) -> Option<[f64;
         })
         .filter(|&run| {
             let words = handle_run_len(bounded, run);
-            View::u32_le_at(bounded, run + 4 * words + tail::VERSION)
+            let version_at = words
+                .checked_mul(4_usize)
+                .and_then(|skip| run.checked_add(skip))
+                .and_then(|at| at.checked_add(tail::VERSION));
+            let sentinel_at = words
+                .checked_mul(8_usize)
+                .and_then(|skip| run.checked_add(skip))
+                .and_then(|at| at.checked_add(tail::LEN));
+            version_at
+                .and_then(|at| View::u32_le_at(bounded, at))
                 .is_some_and(|version| version != 0)
-                && bounded.get(run + 8 * words + tail::LEN..run + 8 * words + tail::LEN + 4)
+                && sentinel_at
+                    .zip(sentinel_at.and_then(|at| at.checked_add(4_usize)))
+                    .and_then(|(a, b)| bounded.get(a..b))
                     != Some(&POINT_HANDLE_SENTINEL)
         })
         .find_map(|run| handle_run_point(bounded, run).map(|(point, _)| point))
@@ -2213,21 +2313,32 @@ pub(super) fn compact_extrusion_offset_from_face_at(
     let end = super::DeclaredEnd::of(end, payload.len())?.get();
     let payload = payload.get(..end)?;
     if !compact_extrusion_end_spec_header(payload, offset, 5)
-        || payload.get(offset + 22..offset + 26) != Some(&[0, 0, 0, 0])
+        || payload.get(offset.checked_add(22_usize)?..offset.checked_add(26_usize)?)
+            != Some(&[0, 0, 0, 0])
     {
         return None;
     }
-    let resume = compact_extrusion_dimension_child_at(payload, offset + 26)?;
+    let resume = compact_extrusion_dimension_child_at(payload, offset.checked_add(26_usize)?)?;
     let declaration = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
     let mut candidates = ReferenceOffsets::Empty;
     let scan_end = end.checked_sub(2)?;
     for anchor in resume..scan_end {
-        if payload.get(anchor..anchor + 3) != Some(&[1, 1, 0]) {
+        if anchor
+            .checked_add(3_usize)
+            .and_then(|stop| payload.get(anchor..stop))
+            != Some(&[1, 1, 0])
+        {
             continue;
         }
-        let child = anchor + 3;
-        let body = if payload.get(child..child + declaration.len()) == Some(declaration) {
-            child + declaration.len()
+        let Some(child) = anchor.checked_add(3_usize) else {
+            continue;
+        };
+        let body = if child
+            .checked_add(declaration.len())
+            .and_then(|stop| payload.get(child..stop))
+            == Some(declaration)
+        {
+            child.checked_add(declaration.len())?
         } else {
             child
         };
@@ -2235,8 +2346,14 @@ pub(super) fn compact_extrusion_offset_from_face_at(
         let open_end = body.checked_add(9).map(|offset| offset.min(end))?;
         for open in (open_start..open_end).filter(|cursor| {
             cursor.checked_add(7).is_some_and(|stop| stop <= end)
-                && payload.get(cursor - 1).is_some_and(|byte| byte & 0x80 != 0)
-                && payload.get(*cursor..cursor + 7) == Some(&[2, 0, 0, 0, 0x40, 0, 0])
+                && cursor
+                    .checked_sub(1_usize)
+                    .and_then(|at| payload.get(at))
+                    .is_some_and(|byte| byte & 0x80 != 0)
+                && cursor
+                    .checked_add(7_usize)
+                    .and_then(|stop| payload.get(*cursor..stop))
+                    == Some(&[2, 0, 0, 0, 0x40, 0, 0])
         }) {
             match compact_termination_reference_offsets(payload, open, end, true) {
                 ReferenceOffsets::Empty => {}
@@ -2262,27 +2379,34 @@ pub(super) fn compact_extrusion_to_face_at(
     // two-byte token `03 00`; their remaining header and child grammar is
     // identical. Keep that token scoped to the to-face form whose required
     // single-face child independently validates the interpretation.
-    let legacy_header = payload.get(offset..offset + 2) == Some(&[3, 0])
-        && payload.get(offset + 2..offset + 12) == Some(&[0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
-        && View::u32_le_at(payload, offset + 12).is_some_and(|flag| flag <= 1)
-        && payload.get(offset + 16..offset + 18) == Some(&[0, 0])
-        && payload.get(offset + 18..offset + 22) == Some(&[4, 0, 0, 0]);
+    let slice = |start: usize, end: usize| {
+        payload.get(offset.checked_add(start)?..offset.checked_add(end)?)
+    };
+    let legacy_header = slice(0, 2) == Some(&[3, 0])
+        && slice(2, 12) == Some(&[0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
+        && View::u32_le_at(payload, offset.checked_add(12_usize)?).is_some_and(|flag| flag <= 1)
+        && slice(16, 18) == Some(&[0, 0])
+        && slice(18, 22) == Some(&[4, 0, 0, 0]);
     if !(compact_extrusion_end_spec_header(payload, offset, 4) || legacy_header)
-        || View::u32_le_at(payload, offset + 22).is_none_or(|flag| flag > 1)
-        || payload.get(offset + 26..offset + 30) != Some(&[0, 0, 0, 0])
-        || payload.get(offset + 30..offset + 33) != Some(&[1, 1, 0])
+        || View::u32_le_at(payload, offset.checked_add(22_usize)?).is_none_or(|flag| flag > 1)
+        || slice(26, 30) != Some(&[0, 0, 0, 0])
+        || slice(30, 33) != Some(&[1, 1, 0])
     {
         return None;
     }
     let declaration = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
-    let child = offset + 33;
-    let declared = payload.get(child..child + declaration.len()) == Some(declaration);
+    let child = offset.checked_add(33_usize)?;
+    let decl_end = child.checked_add(declaration.len())?;
+    let declared = payload.get(child..decl_end) == Some(declaration);
     let body_offset = if declared {
-        child + declaration.len()
-    } else if compact_single_face_child_body_at(payload, child + 2) {
-        child + 2
+        decl_end
     } else {
-        return None;
+        let token_body = child.checked_add(2_usize)?;
+        if compact_single_face_child_body_at(payload, token_body) {
+            token_body
+        } else {
+            return None;
+        }
     };
     if !declared && !compact_single_face_child_body_at(payload, body_offset) {
         return None;
@@ -2361,8 +2485,10 @@ fn compact_tokenized_single_face_child_at(payload: &[u8], offset: usize) -> bool
         return true;
     }
     let declaration = b"\xff\xff\x01\x00\x0c\x00moCompFace_c";
-    payload.get(offset..offset + declaration.len()) == Some(declaration)
-        && compact_tokenized_face_body_at(payload, offset + declaration.len(), 1)
+    offset.checked_add(declaration.len()).is_some_and(|body| {
+        payload.get(offset..body) == Some(declaration)
+            && compact_tokenized_face_body_at(payload, body, 1)
+    })
 }
 
 fn compact_tokenized_face_body_at(
@@ -2370,24 +2496,40 @@ fn compact_tokenized_face_body_at(
     offset: usize,
     leading_class_tokens: usize,
 ) -> bool {
-    let word_count = leading_class_tokens + 7;
-    let Some(body) = payload.get(offset..offset + word_count * 2) else {
+    let Some(word_count) = leading_class_tokens.checked_add(7_usize) else {
         return false;
     };
-    let token_at = |index: usize| View::u16_le_at(body, index * 2);
+    let Some(body_len) = word_count.checked_mul(2_usize) else {
+        return false;
+    };
+    let Some(body) = offset
+        .checked_add(body_len)
+        .and_then(|stop| payload.get(offset..stop))
+    else {
+        return false;
+    };
+    let token_at = |index: usize| {
+        index
+            .checked_mul(2_usize)
+            .and_then(|at| View::u16_le_at(body, at))
+    };
+    let expected = |extra: usize| leading_class_tokens.checked_add(extra).and_then(token_at);
     (1..=2).contains(&leading_class_tokens)
         && (0..leading_class_tokens).all(|index| token_at(index).is_some_and(is_class_token))
         && token_at(leading_class_tokens) == Some(2)
-        && token_at(leading_class_tokens + 1).is_some_and(is_class_token)
-        && token_at(leading_class_tokens + 2) == Some(0)
-        && token_at(leading_class_tokens + 3).is_some_and(is_class_token)
-        && token_at(leading_class_tokens + 4) == Some(1)
-        && token_at(leading_class_tokens + 5) == Some(0)
-        && token_at(leading_class_tokens + 6).is_some_and(is_class_token)
+        && expected(1).is_some_and(is_class_token)
+        && expected(2) == Some(0)
+        && expected(3).is_some_and(is_class_token)
+        && expected(4) == Some(1)
+        && expected(5) == Some(0)
+        && expected(6).is_some_and(is_class_token)
 }
 
 fn compact_single_face_child_body_at(payload: &[u8], offset: usize) -> bool {
-    let Some(body) = payload.get(offset..offset + 11) else {
+    let Some(body) = offset
+        .checked_add(11_usize)
+        .and_then(|stop| payload.get(offset..stop))
+    else {
         return false;
     };
     View::u16_le_at(body, 0).is_some_and(is_class_token)
@@ -2398,13 +2540,16 @@ fn compact_single_face_child_body_at(payload: &[u8], offset: usize) -> bool {
 }
 
 fn compact_end_spec_identity_at(payload: &[u8], offset: usize) -> bool {
+    let Some(end) = offset.checked_add(2_usize) else {
+        return false;
+    };
     payload
-        .get(offset..offset + 2)
+        .get(offset..end)
         .and_then(|bytes| View::u16_le_at(bytes, 0))
         .is_some_and(is_class_token)
         || offset
             .checked_sub(15)
-            .and_then(|start| payload.get(start..offset + 2))
+            .and_then(|start| payload.get(start..end))
             == Some(b"\xff\xff\x01\x00\x0b\x00moEndSpec_c".as_slice())
 }
 
@@ -2425,18 +2570,24 @@ fn compact_extrusion_end_spec_directions(
 ) -> Option<EndSpecDirections> {
     let identity = compact_end_spec_identity_at(payload, offset)
         || (code == 2
-            && payload.get(offset..offset + 2) == Some(&[3, 0])
+            && offset
+                .checked_add(2_usize)
+                .and_then(|two| payload.get(offset..two))
+                == Some(&[3, 0])
             && compact_extrusion_traversal_tail_at(payload, offset));
+    let slice = |start: usize, end: usize| {
+        payload.get(offset.checked_add(start)?..offset.checked_add(end)?)
+    };
     let header = identity
-        && payload.get(offset + 2..offset + 4) == Some(&[0, 0])
-        && View::u32_le_at(payload, offset + 8).is_some_and(|word| word <= 1)
-        && View::u32_le_at(payload, offset + 12).is_some_and(|flag| flag <= 1)
-        && payload.get(offset + 16..offset + 18) == Some(&[0, 0])
-        && payload.get(offset + 18..offset + 22) == Some(code.to_le_bytes().as_slice());
+        && slice(2, 4) == Some(&[0, 0])
+        && View::u32_le_at(payload, offset.checked_add(8_usize)?).is_some_and(|word| word <= 1)
+        && View::u32_le_at(payload, offset.checked_add(12_usize)?).is_some_and(|flag| flag <= 1)
+        && slice(16, 18) == Some(&[0, 0])
+        && slice(18, 22) == Some(code.to_le_bytes().as_slice());
     if !header {
         return None;
     }
-    match View::u32_le_at(payload, offset + 4)? {
+    match View::u32_le_at(payload, offset.checked_add(4_usize)?)? {
         0 => Some(EndSpecDirections::Two),
         1 => Some(EndSpecDirections::One),
         _ => None,
@@ -2448,25 +2599,30 @@ pub(super) fn compact_single_face_reference_record_at(
     marker: usize,
 ) -> Option<super::selections::ComponentPathReference> {
     let count = compact_termination_reference_frame_at(payload, marker)?;
-    if let Some((components, _)) = compact_heterogeneous_component_path(payload, marker + 18, count)
-    {
+    let cursor = marker.checked_add(18_usize)?;
+    if let Some((components, _)) = compact_heterogeneous_component_path(payload, cursor, count) {
         return Some(super::selections::ComponentPathReference(components, None));
     }
-    for serialized_roots in [1usize, 2] {
+    for serialized_roots in [1_usize, 2] {
         let Some(entry_count) = count.checked_sub(serialized_roots) else {
             continue;
         };
         let Some((components, end)) =
-            compact_heterogeneous_component_path(payload, marker + 18, entry_count)
+            compact_heterogeneous_component_path(payload, cursor, entry_count)
         else {
             continue;
         };
-        let source = [0usize, 4, 8].into_iter().find_map(|gap| {
+        let source = [0_usize, 4, 8].into_iter().find_map(|gap| {
             let filler = match gap {
                 0 => true,
-                4 => payload.get(end..end + 4) == Some(&[0; 4]),
+                4 => {
+                    end.checked_add(4_usize)
+                        .and_then(|stop| payload.get(end..stop))
+                        == Some(&[0; 4])
+                }
                 8 => matches!(
-                    payload.get(end..end + 8),
+                    end.checked_add(8_usize)
+                        .and_then(|stop| payload.get(end..stop)),
                     Some(
                         [0, 0, 0, 0, 0, 0, 0, 0]
                             | [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]
@@ -2478,12 +2634,16 @@ pub(super) fn compact_single_face_reference_record_at(
             if !filler {
                 return None;
             }
-            let terminal = end + gap;
-            if payload.get(terminal..terminal + 8) == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]) {
+            let terminal = end.checked_add(gap)?;
+            if terminal
+                .checked_add(8_usize)
+                .and_then(|stop| payload.get(terminal..stop))
+                == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])
+            {
                 return Some(None);
             }
-            let source = View::u32_le_at(payload, terminal + 20)?;
-            (payload.get(terminal..terminal + 20)? == [0; 20] && source != 0)
+            let source = View::u32_le_at(payload, terminal.checked_add(20_usize)?)?;
+            (payload.get(terminal..terminal.checked_add(20_usize)?)? == [0; 20] && source != 0)
                 .then_some(Some(source))
         });
         if let Some(source) = source {
@@ -2511,30 +2671,43 @@ pub(super) fn compact_termination_reference_path_at(
     }
     let count = compact_termination_reference_frame_at(payload, marker)?;
     let entry_at = |offset: usize| -> Option<FeatureInputComponentPathEntry> {
-        let instance = payload.get(offset..offset + 4)?;
+        let instance = payload.get(offset..offset.checked_add(4_usize)?)?;
         if instance[0..2] == [0, 0]
             || instance[0..2] == [0xff, 0xff]
             || instance[2..4] != [0, 0]
-            || payload.get(offset + 4..offset + 6)? == [0, 0]
+            || payload.get(offset.checked_add(4_usize)?..offset.checked_add(6_usize)?)? == [0, 0]
         {
             return None;
         }
         Some(FeatureInputComponentPathEntry {
             instance: Some(View::u16_le_at(instance, 0)?),
-            type_signature: payload.get(offset + 4..offset + 16)?.try_into().ok()?,
-            local_id: Some(View::u32_le_at(payload, offset + 16)?),
+            type_signature: payload
+                .get(offset.checked_add(4_usize)?..offset.checked_add(16_usize)?)?
+                .try_into()
+                .ok()?,
+            local_id: Some(View::u32_le_at(payload, offset.checked_add(16_usize)?)?),
         })
     };
-    let mut cursor = marker + 18;
+    let mut cursor = marker.checked_add(18_usize)?;
     if entry_at(cursor).is_some()
-        && entry_at(cursor + 16).is_some()
-        && payload.get(cursor + 20..cursor + 32) == payload.get(cursor + 4..cursor + 16)
+        && cursor.checked_add(16_usize).and_then(&entry_at).is_some()
+        && cursor
+            .checked_add(20_usize)
+            .zip(cursor.checked_add(32_usize))
+            .and_then(|(a, b)| payload.get(a..b))
+            == cursor
+                .checked_add(4_usize)
+                .zip(cursor.checked_add(16_usize))
+                .and_then(|(a, b)| payload.get(a..b))
     {
-        cursor += 16;
+        cursor = cursor.checked_add(16_usize)?;
     }
     let filler_gap = |offset: usize, gap: usize| -> bool {
+        let slice = offset
+            .checked_add(gap)
+            .and_then(|end| payload.get(offset..end));
         matches!(
-            (gap, payload.get(offset..offset + gap)),
+            (gap, slice),
             (4, Some([0, 0, 0, 0] | [0xa0, 0x86, 0x01, 0x00]))
                 | (
                     8,
@@ -2546,7 +2719,7 @@ pub(super) fn compact_termination_reference_path_at(
                     )
                 )
         ) || (gap == 4
-            && payload.get(offset..offset + 4).is_some_and(|bytes| {
+            && slice.is_some_and(|bytes| {
                 View::u16_le_at(bytes, 0)
                     .is_some_and(|ordinal| ordinal != 0 && ordinal & 0x8000 == 0)
                     && bytes[2..4] == [0, 0]
@@ -2554,56 +2727,68 @@ pub(super) fn compact_termination_reference_path_at(
     };
     let ends_with_trailer = |offset: usize| -> bool {
         let mut at = offset;
-        while payload.get(at) == Some(&0) && at - offset < 32 {
-            at += 1;
+        while payload.get(at) == Some(&0)
+            && at.checked_sub(offset).is_some_and(|len| len < 32_usize)
+        {
+            let Some(next) = at.checked_add(1_usize) else {
+                return false;
+            };
+            at = next;
         }
-        at - offset >= 6
-            && (payload.get(at..at + 4) == Some(&[1, 0, 0, 0])
+        at.checked_sub(offset).is_some_and(|len| len >= 6_usize)
+            && (at.checked_add(4_usize).and_then(|end| payload.get(at..end)) == Some(&[1, 0, 0, 0])
                 || (View::u32_le_at(payload, at).is_some_and(is_version)
-                    && payload.get(at + 4..at + 8) == Some(&[0; 4])))
+                    && at
+                        .checked_add(4_usize)
+                        .zip(at.checked_add(8_usize))
+                        .and_then(|(start, end)| payload.get(start..end))
+                        == Some(&[0; 4])))
     };
     let mut entries = Vec::new();
-    let mut seen = 0usize;
+    let mut seen = 0_usize;
     while seen < count {
-        if let Some(gap) = [4usize, 8usize]
-            .into_iter()
-            .find(|&gap| filler_gap(cursor, gap) && entry_at(cursor + gap).is_some())
-        {
-            cursor += gap;
+        if let Some(gap) = [4_usize, 8_usize].into_iter().find(|&gap| {
+            filler_gap(cursor, gap) && cursor.checked_add(gap).and_then(&entry_at).is_some()
+        }) {
+            cursor = cursor.checked_add(gap)?;
             continue;
         }
+        let next_seen = seen.checked_add(1_usize)?;
         if let Some(entry) = entry_at(cursor) {
-            let short = seen + 1 < count
-                && View::u16_le_at(payload, cursor + 16).is_some_and(is_class_token)
-                && entry_at(cursor + 16).is_some();
+            let short = next_seen < count
+                && cursor
+                    .checked_add(16_usize)
+                    .and_then(|at| View::u16_le_at(payload, at))
+                    .is_some_and(is_class_token)
+                && cursor.checked_add(16_usize).and_then(&entry_at).is_some();
             if short {
                 entries.push(FeatureInputComponentPathEntry {
                     local_id: None,
                     ..entry
                 });
-                cursor += 16;
+                cursor = cursor.checked_add(16_usize)?;
             } else {
                 entries.push(entry);
-                cursor += 20;
+                cursor = cursor.checked_add(20_usize)?;
             }
-            seen += 1;
+            seen = next_seen;
             continue;
         }
-        let null_at = [8usize, 4usize, 0usize]
+        let null_at = [8_usize, 4_usize, 0_usize]
             .into_iter()
             .filter(|&gap| gap == 0 || filler_gap(cursor, gap))
-            .map(|gap| cursor + gap)
+            .filter_map(|gap| cursor.checked_add(gap))
             .find(|&at| {
-                payload.get(at..at + 2) == Some(&[0, 0]) && {
-                    let after = at + 2;
-                    (seen + 1 < count && entry_at(after).is_some())
-                        || (seen + 1 == count && ends_with_trailer(after))
-                }
+                at.checked_add(2_usize).and_then(|end| payload.get(at..end)) == Some(&[0, 0])
+                    && at.checked_add(2_usize).is_some_and(|after| {
+                        (next_seen < count && entry_at(after).is_some())
+                            || (next_seen == count && ends_with_trailer(after))
+                    })
             });
         match null_at {
             Some(at) => {
-                seen += 1;
-                cursor = at + 2;
+                seen = next_seen;
+                cursor = at.checked_add(2_usize)?;
             }
             None => break,
         }

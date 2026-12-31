@@ -8,6 +8,7 @@
 //!
 //! A feature whose traces or sections do not read stays unresolved and
 //! adds `feature.extent-unread`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::extents::{output, FeatureSlots};
 use crate::feature_list::{

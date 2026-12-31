@@ -2,6 +2,7 @@
 //! Autodesk Fusion native design and construction-history records.
 
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::parallelism;
@@ -397,50 +398,54 @@ impl F3dNative {
     }
 
     pub fn geometry_record_count(&self) -> usize {
-        self.design_feature_timelines
-            .iter()
-            .map(|timeline| timeline.frame().items().len())
-            .sum::<usize>()
-            + self.entity_record_header_count()
-            + self.design_sketch_placements.len()
-            + self.design_placement_constructions.len()
-            + self.sketch_points.len()
-            + self.sketch_curve_identities.len()
-            + self.sketch_surfaces.len()
-            + self.sketch_geometry_groups.len()
-            + self.sketch_derivations.len()
-            + self.sketch_texts.len()
-            + self.sketch_relations.len()
-            + self.design_component_occurrences.len()
-            + self.design_component_paths.len()
-            + self.design_mesh_features.len()
-            + self.design_inline_meshes.len()
-            + self.design_joint_motions.len()
-            + self.design_surface_trim_operations.len()
-            + self.design_sheet_metal_settings.len()
-            + self.construction_recipes.len()
-            + self.persistent_references.len()
-            + self.design_body_bounds.len()
-            + self.design_body_recipe_operands.len()
-            + self.design_loft_legacy_body_carriers.len()
-            + self.design_edge_operands.len()
-            + self.design_edge_treatment_vertex_operands.len()
-            + self.design_edge_identity_operands.len()
-            + self.design_face_operands.len()
-            + self.design_face_source_groups.len()
-            + self.design_profile_curve_selections.len()
-            + self.design_construction_operand_groups.len()
-            + self.design_construction_operand_identities.len()
-            + self.design_extrude_selection_groups.len()
-            + self.design_extrude_selection_members.len()
-            + self.design_entity_selection_operands.len()
-            + self.design_fillet_radius_groups.len()
-            + self.design_dimension_annotation_frames.len()
-            + self.design_dimension_presentation_frames.len()
-            + self.design_dimension_locus_pairs.len()
-            + self.design_dimension_locus_groups.len()
-            + self.design_dimension_null_locus_pairs.len()
-            + self.design_dimension_recipe_records.len()
+        [
+            self.design_feature_timelines
+                .iter()
+                .map(|timeline| timeline.frame().items().len())
+                .sum::<usize>(),
+            self.entity_record_header_count(),
+            self.design_sketch_placements.len(),
+            self.design_placement_constructions.len(),
+            self.sketch_points.len(),
+            self.sketch_curve_identities.len(),
+            self.sketch_surfaces.len(),
+            self.sketch_geometry_groups.len(),
+            self.sketch_derivations.len(),
+            self.sketch_texts.len(),
+            self.sketch_relations.len(),
+            self.design_component_occurrences.len(),
+            self.design_component_paths.len(),
+            self.design_mesh_features.len(),
+            self.design_inline_meshes.len(),
+            self.design_joint_motions.len(),
+            self.design_surface_trim_operations.len(),
+            self.design_sheet_metal_settings.len(),
+            self.construction_recipes.len(),
+            self.persistent_references.len(),
+            self.design_body_bounds.len(),
+            self.design_body_recipe_operands.len(),
+            self.design_loft_legacy_body_carriers.len(),
+            self.design_edge_operands.len(),
+            self.design_edge_treatment_vertex_operands.len(),
+            self.design_edge_identity_operands.len(),
+            self.design_face_operands.len(),
+            self.design_face_source_groups.len(),
+            self.design_profile_curve_selections.len(),
+            self.design_construction_operand_groups.len(),
+            self.design_construction_operand_identities.len(),
+            self.design_extrude_selection_groups.len(),
+            self.design_extrude_selection_members.len(),
+            self.design_entity_selection_operands.len(),
+            self.design_fillet_radius_groups.len(),
+            self.design_dimension_annotation_frames.len(),
+            self.design_dimension_presentation_frames.len(),
+            self.design_dimension_locus_pairs.len(),
+            self.design_dimension_locus_groups.len(),
+            self.design_dimension_null_locus_pairs.len(),
+            self.design_dimension_recipe_records.len(),
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub fn load_inner(

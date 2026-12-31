@@ -5,7 +5,7 @@ use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
 use super::property_value::validate_gui_property;
-use crate::native::{parse_bool, GuiPropertyRecord, GuiStateRecord, GuiViewProviderRecord};
+use crate::native::{parse_int_flag, GuiPropertyRecord, GuiStateRecord, GuiViewProviderRecord};
 
 fn value_copy_bound_error(context: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("{context} exceeds the value XML copy bound"))
@@ -35,24 +35,6 @@ pub(super) fn gui_state(
     })
 }
 
-pub(super) fn unique_child<'a, 'input>(
-    parent: roxmltree::Node<'a, 'input>,
-    tag: &str,
-) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
-    let mut children = parent
-        .children()
-        .filter(|child| child.is_element() && child.has_tag_name(tag));
-    let Some(first) = children.next() else {
-        return Ok(None);
-    };
-    if children.next().is_some() {
-        return Err(CodecError::Malformed(
-            "GUI record has multiple child containers".into(),
-        ));
-    }
-    Ok(Some(first))
-}
-
 pub(super) fn append_native_provider(
     xml: &XmlDocument<'_>,
     provider: roxmltree::Node<'_, '_>,
@@ -76,11 +58,16 @@ pub(super) fn append_native_provider(
             })
             .transpose()?,
         name: name.to_owned(),
-        expanded: provider.attribute("expanded").and_then(parse_bool),
+        expanded: provider.attribute("expanded").and_then(parse_int_flag),
         order,
         raw_xml: crate::persistence::source_xml(xml, provider).to_owned(),
     });
-    let Some(container) = unique_child(provider, "Properties")? else {
+    let Some(container) = crate::native::unique_child_element(
+        provider,
+        "Properties",
+        "GUI record has multiple child containers",
+    )?
+    else {
         return Err(CodecError::malformed(format_args!(
             "ViewProvider {name} has no Properties"
         )));

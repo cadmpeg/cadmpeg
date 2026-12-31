@@ -2,6 +2,8 @@
 //! Distance of a point from the extrusion, revolution, and rolling-ball
 //! carriers, which store no closed-form inverse.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::foot::nearest_starts;
@@ -332,7 +334,13 @@ fn offset_point(
             UnitVector3::normalized(du.cross(tangent))?
         }
     };
-    FinitePoint3::new(from + normal.as_raw().scale(offset)).map(FinitePoint3::get)
+    let scaled = normal.as_raw().scale(offset);
+    FinitePoint3::new(Point3::new(
+        from.x + scaled.x,
+        from.y + scaled.y,
+        from.z + scaled.z,
+    ))
+    .map(FinitePoint3::get)
 }
 
 fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {
@@ -343,21 +351,36 @@ fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {
     if area == 0.0 {
         return ends.min(point.distance(middle));
     }
-    let to_center = (whole.cross(normal).scale(chord.dot(chord))
-        + normal.cross(chord).scale(whole.dot(whole)))
+    let term_a = whole.cross(normal).scale(chord.dot(chord));
+    let term_b = normal.cross(chord).scale(whole.dot(whole));
+    let to_center = Vector3::new(
+        term_a.x + term_b.x,
+        term_a.y + term_b.y,
+        term_a.z + term_b.z,
+    )
     .scale(0.5 / area);
     let radius = to_center.dot(to_center).sqrt();
     let normal = normal.scale(1.0 / area.sqrt());
     let first = to_center.scale(-1.0 / radius);
     let second = normal.cross(first);
-    let from = point.vector_from(start) - to_center;
+    let offset = point.vector_from(start);
+    let from = Vector3::new(
+        offset.x - to_center.x,
+        offset.y - to_center.y,
+        offset.z - to_center.z,
+    );
     let turn = |vector: Vector3| {
-        vector
-            .dot(second)
-            .atan2(vector.dot(first))
-            .rem_euclid(std::f64::consts::TAU)
+        f64::rem_euclid(
+            vector.dot(second).atan2(vector.dot(first)),
+            std::f64::consts::TAU,
+        )
     };
-    if turn(from) > turn(whole - to_center) {
+    let span_end = Vector3::new(
+        whole.x - to_center.x,
+        whole.y - to_center.y,
+        whole.z - to_center.z,
+    );
+    if turn(from) > turn(span_end) {
         return ends;
     }
     let in_plane = from.dot(first).hypot(from.dot(second));

@@ -7,6 +7,8 @@
 //! joint degree of freedom, on the mimic joint's axes, or on another
 //! attribute of the schema resolves when the attribute is read.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod mujoco;
 mod newton;
 mod table;
@@ -61,14 +63,14 @@ impl Dim {
 
     const NONE: Self = Self::new(0, 0, 0, 0, false);
 
-    const fn over(self, other: Self) -> Self {
-        Self::new(
-            self.length - other.length,
-            self.mass - other.mass,
-            self.angle - other.angle,
-            self.time - other.time,
+    fn over(self, other: Self) -> Option<Self> {
+        Some(Self::new(
+            self.length.checked_sub(other.length)?,
+            self.mass.checked_sub(other.mass)?,
+            self.angle.checked_sub(other.angle)?,
+            self.time.checked_sub(other.time)?,
             self.degrees || other.degrees,
-        )
+        ))
     }
 
     pub(crate) fn dimension(self) -> cadmpeg_ir::design::units::Quantity {
@@ -102,7 +104,12 @@ impl Unit {
             Self::None => Vec::new(),
             Self::Fixed(dim) => vec![dim],
             Self::Joint { linear, angular } => vec![linear, angular],
-            Self::MimicGearing => vec![Dim::NONE, DEGREES.over(DISTANCE), DISTANCE.over(DEGREES)],
+            Self::MimicGearing => {
+                let mut out = vec![Dim::NONE];
+                out.extend(DEGREES.over(DISTANCE));
+                out.extend(DISTANCE.over(DEGREES));
+                out
+            }
             Self::Switched { off, on, .. } => vec![off, on],
             Self::Mode {
                 force,
@@ -251,21 +258,38 @@ pub(crate) fn attributes(schema: &str) -> impl Iterator<Item = &'static Attribut
 }
 
 /// The attributes that the codec carries for the applied schemas of a prim.
-pub(crate) struct Carried<'n>(Vec<(&'static Attribute, Option<&'n str>)>);
+pub(crate) struct Carried<'n> {
+    exact: BTreeSet<&'static str>,
+    templated: Vec<(&'static str, &'n str, &'static str)>,
+}
 
 impl<'n> Carried<'n> {
     pub(crate) fn by(schemas: &BTreeSet<&'n str>) -> Self {
-        let carried = schemas.iter().flat_map(|schema| {
+        let mut exact = BTreeSet::new();
+        let mut templated = Vec::new();
+        for schema in schemas {
             let (base, instance) = split(schema);
-            attributes(base).map(move |attribute| (attribute, instance))
-        });
-        Self(carried.collect())
+            for attribute in attributes(base) {
+                match (instance, attribute.name.split_once("{}")) {
+                    (Some(instance), Some((before, after))) => {
+                        templated.push((before, instance, after));
+                    }
+                    _ => {
+                        exact.insert(attribute.name);
+                    }
+                }
+            }
+        }
+        Self { exact, templated }
     }
 
     pub(crate) fn holds(&self, name: &str) -> bool {
-        self.0
-            .iter()
-            .any(|(attribute, instance)| attribute.is_named(*instance, name))
+        self.exact.contains(name)
+            || self.templated.iter().any(|(before, instance, after)| {
+                name.strip_prefix(before)
+                    .and_then(|rest| rest.strip_prefix(instance))
+                    == Some(*after)
+            })
     }
 }
 
@@ -333,6 +357,7 @@ pub(crate) fn read(
     schema: &str,
     freedom: Option<Freedom>,
     issues: &mut Issues,
+    unread: &mut Vec<String>,
 ) -> Vec<(String, Read)> {
     let (base, instance) = split(schema);
     let freedom = instance.and_then(axis_freedom).or(freedom);
@@ -340,11 +365,12 @@ pub(crate) fn read(
     for spec in attributes(base) {
         let name = spec.instance_name(instance);
         if spec.value == Value::Targets {
-            let targets = prim.relationship_targets(&name);
+            let (targets, unmapped) = prim.relationship_targets_checked(&name);
+            if unmapped {
+                unread.push(name.clone());
+            }
             if !targets.is_empty() {
                 out.push((name, Read::Targets(targets)));
-            } else if !prim.authored_relationship_targets(&name).is_empty() {
-                out.push((name, Read::Targets(Vec::new())));
             }
             continue;
         }
@@ -355,7 +381,14 @@ pub(crate) fn read(
             continue;
         };
         let unit = if matches!(spec.value, Value::Real | Value::Reals) {
-            resolve(spec.unit, stage, prim, instance, freedom, issues)
+            match resolve(spec.unit, stage, prim, instance, freedom, issues, unread) {
+                Ok(unit) => Some(unit),
+                Err(UnitMissing::UnmappedLeader) => {
+                    unread.push(name);
+                    continue;
+                }
+                Err(UnitMissing::Other) => None,
+            }
         } else {
             Some(Dim::NONE)
         };
@@ -384,6 +417,11 @@ pub(crate) fn read(
     out
 }
 
+enum UnitMissing {
+    UnmappedLeader,
+    Other,
+}
+
 fn resolve(
     unit: Unit,
     stage: &Stage<'_>,
@@ -391,36 +429,49 @@ fn resolve(
     instance: Option<&str>,
     freedom: Option<Freedom>,
     issues: &mut Issues,
-) -> Option<Dim> {
+    unread: &mut Vec<String>,
+) -> Result<Dim, UnitMissing> {
     let of = |freedom: Freedom| match freedom {
         Freedom::Linear => DISTANCE,
         Freedom::Angular => DEGREES,
     };
-    Some(match unit {
+    Ok(match unit {
         Unit::None => Dim::NONE,
         Unit::Fixed(dim) => dim,
-        Unit::Joint { linear, angular } => match freedom? {
+        Unit::Joint { linear, angular } => match freedom.ok_or(UnitMissing::Other)? {
             Freedom::Linear => linear,
             Freedom::Angular => angular,
         },
         Unit::MimicGearing => {
-            let follower = freedom?;
+            let follower = freedom.ok_or(UnitMissing::Other)?;
             let reference = match instance {
                 Some(instance) => {
                     let axis = format!("physxMimicJoint:{instance}:referenceJointAxis");
-                    crate::schema::token(prim, &axis, issues)
-                        .as_deref()
-                        .and_then(axis_freedom)
-                        .unwrap_or(Freedom::Angular)
+                    match crate::schema::token(prim, &axis, issues) {
+                        Some(stated) => axis_freedom(&stated).unwrap_or_else(|| {
+                            push_unique(unread, format!("{axis} ({stated})"));
+                            Freedom::Angular
+                        }),
+                        None => Freedom::Angular,
+                    }
                 }
-                None => prim
-                    .relationship_targets("newton:mimicJoint")
-                    .first()
-                    .and_then(|leader| stage.find(leader)?.type_name())
-                    .and_then(JointType::of)
-                    .map_or(follower, JointType::freedom),
+                None => {
+                    let (targets, unmapped) =
+                        prim.relationship_targets_checked("newton:mimicJoint");
+                    if unmapped {
+                        return Err(UnitMissing::UnmappedLeader);
+                    }
+                    match targets.first() {
+                        Some(leader) => stage
+                            .find(leader)
+                            .and_then(Prim::type_name)
+                            .and_then(JointType::of)
+                            .map_or(follower, JointType::freedom),
+                        None => follower,
+                    }
+                }
             };
-            of(follower).over(of(reference))
+            of(follower).over(of(reference)).ok_or(UnitMissing::Other)?
         }
         Unit::Switched { switch, off, on } => {
             if crate::schema::boolean(prim, switch, issues).unwrap_or(false) {
@@ -432,11 +483,28 @@ fn resolve(
         Unit::Mode {
             force,
             acceleration,
-        } => match crate::schema::token(prim, "physxForce:mode", issues).as_deref() {
-            Some("force") => force,
-            _ => acceleration,
-        },
+        } => {
+            let mut mode_unread = Vec::new();
+            let chosen = crate::schema::choice(
+                prim,
+                "physxForce:mode",
+                &[("force", force), ("acceleration", acceleration)],
+                issues,
+                &mut mode_unread,
+            )
+            .unwrap_or(acceleration);
+            for note in mode_unread {
+                push_unique(unread, note);
+            }
+            chosen
+        }
     })
+}
+
+fn push_unique(unread: &mut Vec<String>, note: String) {
+    if !unread.contains(&note) {
+        unread.push(note);
+    }
 }
 
 #[cfg(test)]

@@ -2,6 +2,8 @@
 //! Names of faces, edges, and vertices (`catia.md` §7.7): the label that a
 //! selection stores, and the member of the naming report that names a face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -29,7 +31,7 @@ use super::placements::FACES;
 use super::producers::face_tags;
 use crate::classes;
 use crate::loss::CatiaLossCode;
-use crate::naming_report::{NamingReport, NamingReports, ReportMember, ReportResult};
+use crate::naming_report::{NamingReport, NamingReports, ReportKey, ReportMember, ReportResult};
 use crate::native::feature_tree::BODY_CLASSES;
 use crate::native::inline_location::{self, LocationNode};
 use crate::native::named_records::{NamedRecord, NamedRecords};
@@ -184,7 +186,7 @@ pub(super) struct Names<'r, 'a> {
     shm_owners: HashMap<u32, Option<u32>>,
     report: Option<Report<'r>>,
     solids: HashMap<u32, Option<FeatureId>>,
-    unread: usize,
+    unread: Option<usize>,
     cells: HashMap<u32, Option<Rc<Cell>>>,
     origins: BTreeMap<TopoName, usize>,
     origin_of: HashMap<u32, usize>,
@@ -282,8 +284,8 @@ impl<'r, 'a> Names<'r, 'a> {
         stated: Stated,
     ) -> Self {
         let mut recorded = elements(sketches, entities, stored_elements);
-        let elements_by_number = numbered(named, graph, sketches, &recorded);
         recorded.extend(elements(sketches, entities, projected_elements));
+        let elements_by_number = numbered(named, graph, sketches, &recorded);
         let (shm_owners, projected_sets) = indexed_children(named, graph, &recorded);
         let mut names = Self {
             ctx,
@@ -296,7 +298,7 @@ impl<'r, 'a> Names<'r, 'a> {
             shm_owners,
             report: None,
             solids: HashMap::new(),
-            unread: reports.unread,
+            unread: Some(reports.unread),
             cells: HashMap::new(),
             origins: BTreeMap::new(),
             origin_of: HashMap::new(),
@@ -323,11 +325,12 @@ impl<'r, 'a> Names<'r, 'a> {
         } else if solid_count == 0 && all.len() == 1 {
             names.report = all.pop();
         } else {
-            names.unread += if solid_count > 1 {
+            let extra = if solid_count > 1 {
                 solid_count
             } else {
                 all.len()
             };
+            names.unread = names.unread.and_then(|count| count.checked_add(extra));
         }
         let Some(report) = &names.report else {
             return names;
@@ -357,13 +360,30 @@ impl<'r, 'a> Names<'r, 'a> {
             return;
         };
         let mut tagged = HashMap::new();
+        let mut fallback = HashMap::new();
         for (id, member) in report.by_precedence() {
+            let empty_selector = member.sources.is_empty()
+                && matches!(member.key, ReportKey::None)
+                && report.entities.get(&member.result).is_some_and(|&entity| {
+                    self.named
+                        .record(self.graph, entity)
+                        .is_some_and(|record| selects(record.class()))
+                });
+            let table = if empty_selector {
+                &mut fallback
+            } else {
+                &mut tagged
+            };
             for tag in &member.tags {
-                tagged.entry(*tag).or_insert(id);
+                table.entry(*tag).or_insert(id);
             }
         }
         self.current = face_tags(geometry)
-            .filter_map(|(face, tag)| Some((face.id.clone(), tag?, *tagged.get(&tag?)?)))
+            .filter_map(|(face, tag)| {
+                let tag = tag?;
+                let member = tagged.get(&tag).or_else(|| fallback.get(&tag))?;
+                Some((face.id.clone(), tag, *member))
+            })
             .collect();
     }
 
@@ -842,10 +862,11 @@ impl<'r, 'a> Names<'r, 'a> {
     ) -> Result<Option<Rc<Cell>>, CodecError> {
         let mut room = MAX_LABEL_NAME_NODES;
         let cell = self.evaluated(location, kind, &mut room);
-        self.ctx.charge_entities(
-            u64_from_index(MAX_LABEL_NAME_NODES - room),
-            "name a CATIA selection",
-        )?;
+        let spent = MAX_LABEL_NAME_NODES
+            .checked_sub(room)
+            .ok_or_else(|| CodecError::malformed("CATIA selection name node budget underflowed"))?;
+        self.ctx
+            .charge_entities(u64_from_index(spent), "name a CATIA selection")?;
         Ok(cell)
     }
 
@@ -1024,8 +1045,11 @@ impl<'r, 'a> Names<'r, 'a> {
             self.cells.insert(top, cell);
             open.pop();
         }
+        let spent = room
+            .checked_sub(self.room)
+            .ok_or_else(|| CodecError::malformed("CATIA report cell node budget underflowed"))?;
         self.ctx
-            .charge_entities(u64_from_index(room - self.room), "name a CATIA report cell")
+            .charge_entities(u64_from_index(spent), "name a CATIA report cell")
     }
 
     fn reported(&self, member: &ReportMember, room: &mut usize) -> Option<Rc<Cell>> {
@@ -1110,52 +1134,153 @@ impl<'r, 'a> Names<'r, 'a> {
         Some(record)
     }
 
-    /// The owning pattern of a feature copy inside a `GenerativeTool` record.
-    fn pattern_of_copy(&self, record: &'r NamedRecord<'a>) -> Option<&'r NamedRecord<'a>> {
+    /// The owning pattern and `GenerativeTool` holder of a feature copy inside
+    /// a `GenerativeTool` record.
+    fn pattern_of_copy(
+        &self,
+        record: &'r NamedRecord<'a>,
+    ) -> Option<(&'r NamedRecord<'a>, &'r NamedRecord<'a>)> {
         let holder = record
             .object
             .owner_entity_id()
             .and_then(|id| self.named.record(self.graph, id))
             .filter(|owner| owner.class() == classes::GENERATIVE_TOOL)?;
-        holder
+        let pattern = holder
             .object
             .owner_entity_id()
             .and_then(|id| self.named.record(self.graph, id))
             .filter(|pattern| {
                 self.stated.features.contains_key(&pattern.entity.entity_id)
                     && classes::operation(pattern.class()) == Operation::Pattern
-            })
+            })?;
+        Some((pattern, holder))
     }
 
-    /// The owning `Mirror` and seed feature entity of a feature copy inside a
-    /// `Mirror`'s `GenerativeTool` record.
-    fn mirror_copy(&self, record: &'r NamedRecord<'a>) -> Option<(&'r NamedRecord<'a>, u32)> {
-        let mirror = self
-            .pattern_of_copy(record)
-            .filter(|pattern| pattern.class() == "Mirror")?;
+    /// The owning pattern, seed feature entity, and instance index of a feature
+    /// copy inside a `Mirror` or one-dimensional `RectPattern` `GenerativeTool`
+    /// record.
+    fn pattern_copy(
+        &self,
+        record: &'r NamedRecord<'a>,
+    ) -> Option<(&'r NamedRecord<'a>, u32, InstanceIndex)> {
+        let (pattern, holder) = self.pattern_of_copy(record)?;
         let (None, seed) = persistent_identity(&record.object.head)? else {
             return None;
         };
         let seed_record = self.named.record(self.graph, seed)?;
-        let listed = mirror.fields().entities("ListSpec").contains(&seed)
-            || mirror.fields().entity("Item") == Some(seed);
-        (listed
-            && seed_record.class() == record.class()
-            && self.stated.features.contains_key(&seed))
-        .then_some((mirror, seed))
+        let listed = pattern.fields().entities("ListSpec").contains(&seed)
+            || pattern.fields().entity("Item") == Some(seed);
+        if !listed
+            || seed_record.class() != record.class()
+            || !self.stated.features.contains_key(&seed)
+        {
+            return None;
+        }
+        let instance = match pattern.class() {
+            "Mirror" => InstanceIndex(vec![1]),
+            "RectPattern" => self.rect_copy_instance(pattern, holder, record, seed)?,
+            _ => return None,
+        };
+        Some((pattern, seed, instance))
     }
 
-    /// The seed sketch entity of a sketch owned by a `Mirror`'s `GenerativeTool` copy.
-    fn mirror_sketch_seed(&self, sketch: u32) -> Option<u32> {
+    /// The 1-based instance index of `record` inside a one-dimensional
+    /// `RectPattern`'s `GenerativeTool._FtrList`, requiring exact copy count
+    /// agreement with `Nb1` and a unique occurrence of `record`.
+    fn rect_copy_instance(
+        &self,
+        pattern: &NamedRecord<'a>,
+        holder: &NamedRecord<'a>,
+        record: &NamedRecord<'a>,
+        seed: u32,
+    ) -> Option<InstanceIndex> {
+        let selects = |name| self.named.target(pattern, name);
+        let opens = |name| {
+            selects(name).is_none_or(|position| {
+                matches!(position.value().and_then(|value| value.integer()), Some(1))
+            })
+        };
+        if !opens("i") || !opens("j") || selects("Line1").is_none() {
+            return None;
+        }
+        let single_second = selects("Line2").is_none()
+            || matches!(
+                selects("Nb2")
+                    .and_then(NamedRecord::value)
+                    .and_then(|value| value.integer()),
+                Some(1)
+            );
+        if !single_second {
+            return None;
+        }
+        let count = selects("Nb1")
+            .and_then(NamedRecord::value)
+            .and_then(|value| value.integer())
+            .filter(|&count| count >= 2)?;
+        let expected = usize::try_from(count.checked_sub(1)?).ok()?;
+        let target_id = record.entity.entity_id;
+        let target_class = record.class();
+        let mut total = 0_usize;
+        let mut found = None;
+        for &member_id in holder.fields().entities("_FtrList") {
+            let Some(member) = self.named.record(self.graph, member_id) else {
+                continue;
+            };
+            if member.class() != target_class {
+                continue;
+            }
+            if persistent_identity(&member.object.head) != Some((None, seed)) {
+                continue;
+            }
+            if member_id == target_id && found.replace(total).is_some() {
+                return None;
+            }
+            total = total.checked_add(1)?;
+        }
+        if total != expected {
+            return None;
+        }
+        let step = i32::try_from(found?.checked_add(1)?).ok()?;
+        let index = if selects("Line2").is_some() {
+            vec![step, 0]
+        } else {
+            vec![step]
+        };
+        Some(InstanceIndex(index))
+    }
+
+    /// The seed sketch entity of a sketch owned by a `Mirror` or `RectPattern`
+    /// `GenerativeTool` feature copy, or directly by a `RectPattern`'s
+    /// `GenerativeTool` record.
+    fn copy_sketch_seed(&self, sketch: u32) -> Option<u32> {
         let record = self.named.record(self.graph, sketch)?;
-        let copy = record
+        if !classes::is_sketch(record.class()) {
+            return None;
+        }
+        let owner = record
             .object
             .owner_entity_id()
             .and_then(|id| self.named.record(self.graph, id))?;
-        self.mirror_copy(copy)?;
         let (None, seed) = persistent_identity(&record.object.head)? else {
             return None;
         };
+        let allowed = if owner.class() == classes::GENERATIVE_TOOL {
+            owner
+                .object
+                .owner_entity_id()
+                .and_then(|id| self.named.record(self.graph, id))
+                .is_some_and(|pattern| {
+                    self.stated.features.contains_key(&pattern.entity.entity_id)
+                        && pattern.class() == "RectPattern"
+                        && (pattern.fields().entities("ListSpec").contains(&seed)
+                            || pattern.fields().entity("Item") == Some(seed))
+                })
+        } else {
+            self.pattern_copy(owner).is_some()
+        };
+        if !allowed {
+            return None;
+        }
         let seed_record = self.named.record(self.graph, seed)?;
         (seed_record.class() == record.class() && classes::is_sketch(seed_record.class()))
             .then_some(seed)
@@ -1176,7 +1301,7 @@ impl<'r, 'a> Names<'r, 'a> {
             && !sources.is_empty()
             && !self.stated.features.contains_key(&record.entity.entity_id)
         {
-            if let Some(pattern) = self.pattern_of_copy(record) {
+            if let Some((pattern, _)) = self.pattern_of_copy(record) {
                 record = pattern;
             }
         }
@@ -1217,13 +1342,13 @@ impl<'r, 'a> Names<'r, 'a> {
                 .then(|| Rc::new(Cell::Plane(feature.clone(), plane)));
         }
         let Some(feature) = self.stated.features.get(&entity) else {
-            let (mirror, seed) = self.mirror_copy(record)?;
-            let mirror_feature = self.stated.features.get(&mirror.entity.entity_id)?;
+            let (pattern, seed, instance) = self.pattern_copy(record)?;
+            let pattern_feature = self.stated.features.get(&pattern.entity.entity_id)?;
             let seed_cell = self.cell(seed, key, raw_sources, child_entities, kind, room)?;
             let Cell::Entity(seed_entity) = seed_cell.as_ref() else {
                 return None;
             };
-            return wrap_instance(mirror_feature, seed_entity, room).map(Rc::new);
+            return wrap_instance(pattern_feature, &instance, seed_entity, room).map(Rc::new);
         };
         let made = Making {
             record,
@@ -1231,7 +1356,10 @@ impl<'r, 'a> Names<'r, 'a> {
             key,
             kind,
         };
-        if kind == NameKind::Face {
+        if kind == NameKind::Face && class == "RectPattern" {
+            self.copied_hole_wire(feature, record, key, &sources, child_entities, room)
+                .or_else(|| self.face(&made, &sources, room))
+        } else if kind == NameKind::Face {
             self.face(&made, &sources, room)
         } else {
             self.edge_or_vertex(&made, &sources, room)
@@ -1255,7 +1383,7 @@ impl<'r, 'a> Names<'r, 'a> {
         }
         let element = key.parse().ok().and_then(|number| {
             self.elements.get(&(sketch, number)).or_else(|| {
-                let seed = self.mirror_sketch_seed(sketch)?;
+                let seed = self.copy_sketch_seed(sketch)?;
                 self.elements.get(&(seed, number))
             })
         });
@@ -1310,8 +1438,13 @@ impl<'r, 'a> Names<'r, 'a> {
                 | Operation::Curve(_)
         );
         makes_faces.then_some(())?;
-        if matches!(class, "Rib" | "Slot") && key == "0" && sources.len() == 2 {
+        if matches!(class, "Rib" | "Slot") && key == "0" && sources.len() >= 2 {
             if let Some(cell) = self.swept_side(made_by, sources, room) {
+                return Some(cell);
+            }
+        }
+        if class == "GSMLoft" && key.is_empty() && sources.len() >= 2 {
+            if let Some(cell) = Self::loft_face(feature, sources, room) {
                 return Some(cell);
             }
         }
@@ -1497,9 +1630,9 @@ impl<'r, 'a> Names<'r, 'a> {
             })
     }
 
-    /// A `Rib` or `Slot` side face (`key = "0"`) generated from its profile
-    /// sketch element and one path curve or element. The path is omitted from
-    /// the neutral name, so the result is marked partial.
+    /// A `Rib` or `Slot` side face (`key = "0"`) generated from its unique
+    /// profile sketch element and one or more path curves or elements. The
+    /// paths are omitted from the neutral name, so the result is marked partial.
     fn swept_side(
         &self,
         made_by: &Making<'_, 'a>,
@@ -1512,18 +1645,57 @@ impl<'r, 'a> Names<'r, 'a> {
             key,
             ..
         } = *made_by;
-        let [first, second] = sources else {
-            return None;
-        };
         let profile = self.profile_sketch(record);
-        let ((Some(element), None) | (None, Some(element))) = (
-            swept_profile(first, second, profile),
-            swept_profile(second, first, profile),
-        ) else {
-            return None;
+        let element = match sources {
+            [first, second] => match (
+                swept_profile(first, second, profile),
+                swept_profile(second, first, profile),
+            ) {
+                (Some(element), None) | (None, Some(element)) => element,
+                _ => return None,
+            },
+            _ if sources.len() >= 3 => {
+                let profile_sketch = profile?;
+                let mut found = None;
+                for source in sources {
+                    match source {
+                        Cell::Element(Some(element)) if element.sketch == profile_sketch => {
+                            if found.replace(element).is_some() {
+                                return None;
+                            }
+                        }
+                        other if swept_path(other, profile_sketch) => {}
+                        _ => return None,
+                    }
+                }
+                found?
+            }
+            _ => return None,
         };
         let role = role(record.class(), key, true)?;
         of_element(NameKind::Face, feature, Some(role), Some(element), room)
+            .map(|cell| cell.leaving_out(true))
+    }
+
+    /// A `GSMLoft` face (`key = ""`) generated from two or more sketch elements
+    /// or unassumed edge or face curves, with at least one decoded sketch
+    /// element. Section, guide, and support roles are not separated by the
+    /// naming report, so the generators are omitted and the name is marked
+    /// partial.
+    fn loft_face(feature: &FeatureId, sources: &[&Cell], room: &mut usize) -> Option<Cell> {
+        let mut has_sketch_element = false;
+        for source in sources {
+            match source {
+                Cell::Element(Some(_)) => has_sketch_element = true,
+                Cell::Element(None) => {}
+                Cell::Entity(entity)
+                    if !entity.assumed
+                        && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face)) => {}
+                _ => return None,
+            }
+        }
+        has_sketch_element.then_some(())?;
+        made(generated(NameKind::Face, feature, None, None), room)
             .map(|cell| cell.leaving_out(true))
     }
 
@@ -1592,12 +1764,66 @@ impl<'r, 'a> Names<'r, 'a> {
         }
     }
 
+    /// A three-part `RectPattern` face key `<role>-<i>-<j>` whose child is an
+    /// unindexed `Skt2DWire` owned by the pattern's unique stated `Hole` seed.
+    fn copied_hole_wire(
+        &self,
+        feature: &FeatureId,
+        pattern: &NamedRecord<'a>,
+        key: &str,
+        sources: &[&Cell],
+        child_entities: &[Option<u32>],
+        room: &mut usize,
+    ) -> Option<Cell> {
+        let parts = key.split('-').collect::<Vec<_>>();
+        let [role_key, first, second] = *parts.as_slice() else {
+            return None;
+        };
+        let role = numbered_role(role_key)?;
+        let ([Cell::Element(None)], [Some(child_id)]) = (sources, child_entities) else {
+            return None;
+        };
+        let child = self.named.record(self.graph, *child_id)?;
+        if child.class() != WIRES {
+            return None;
+        }
+        let (hole_id, hole_feature) = self.unique_seed_of_class(pattern, "Hole")?;
+        if child.object.owner_entity_id() != Some(hole_id) {
+            return None;
+        }
+        let outer_instance = self.instance(pattern, first.parse().ok()?, second.parse().ok()?)?;
+        let seed = made(
+            generated(NameKind::Face, hole_feature, Some(role), None),
+            room,
+        )?;
+        let Cell::Entity(seed_entity) = &seed else {
+            return None;
+        };
+        let copy = |mut names: Vec<TopoName>| TopoName::Instance {
+            feature: feature.clone(),
+            instance: outer_instance.clone(),
+            of: Box::new(names.swap_remove(0)),
+        };
+        made_from(&[seed_entity], room, copy, copy)
+    }
+
     /// The unique `RectPattern` seed feature of a `RectPattern`, when its
     /// `ListSpec` and `Item` fields select a single stated `RectPattern`.
     fn unique_rect_seed<'s>(
         &'s self,
         pattern: &NamedRecord<'a>,
     ) -> Option<(&'r NamedRecord<'a>, &'s FeatureId)> {
+        let (seed_id, feature) = self.unique_seed_of_class(pattern, "RectPattern")?;
+        Some((self.named.record(self.graph, seed_id)?, feature))
+    }
+
+    /// The unique seed entity and feature id of `expected_class` selected by a
+    /// pattern's `ListSpec` and `Item` fields.
+    fn unique_seed_of_class<'s>(
+        &'s self,
+        pattern: &NamedRecord<'a>,
+        expected_class: &str,
+    ) -> Option<(u32, &'s FeatureId)> {
         let mut seed_id = None;
         for &id in pattern
             .fields()
@@ -1613,10 +1839,10 @@ impl<'r, 'a> Names<'r, 'a> {
         }
         let seed_id = seed_id?;
         let seed = self.named.record(self.graph, seed_id)?;
-        if seed.class() != "RectPattern" {
+        if seed.class() != expected_class {
             return None;
         }
-        Some((seed, self.stated.features.get(&seed_id)?))
+        Some((seed_id, self.stated.features.get(&seed_id)?))
     }
 
     /// The instance index of a `RectPattern`, or `PatternStep::Seed` when
@@ -1759,11 +1985,14 @@ impl<'r, 'a> Names<'r, 'a> {
     }
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
-        if self.unread != 0 {
-            losses.push(CatiaLossCode::DesignNamesUnstated.note(format!(
-                "the current faces have no name: {} naming report(s) have no reading, or are not the part's only report",
-                self.unread
-            )));
+        match self.unread {
+            Some(0) => {}
+            Some(count) => losses.push(CatiaLossCode::DesignNamesUnstated.note(format!(
+                "the current faces have no name: {count} naming report(s) have no reading, or are not the part's only report"
+            ))),
+            None => losses.push(CatiaLossCode::DesignNamesUnstated.note(
+                "the current faces have no name: naming report unread count overflowed usize",
+            )),
         }
         for (records, code, statement) in [
             (
@@ -1945,10 +2174,15 @@ fn generates(class: &str) -> bool {
                 | Operation::Shell
                 | Operation::OffsetSurface
                 | Operation::ThickSurface
+                | Operation::Extrapolate
                 | Operation::Wall
                 | Operation::SheetMetal
                 | Operation::Curve(
-                    Curve::Helix | Curve::Intersection | Curve::Projection | Curve::Combined
+                    Curve::Helix
+                        | Curve::Spiral
+                        | Curve::Intersection
+                        | Curve::Projection
+                        | Curve::Combined
                 )
                 | Operation::Shape(_)
         )
@@ -2108,19 +2342,22 @@ fn sketched(element: Option<&Element>) -> Option<Generator> {
     }
 }
 
+fn swept_path(cell: &Cell, profile_sketch: u32) -> bool {
+    match cell {
+        Cell::Entity(entity) => {
+            !entity.assumed && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face))
+        }
+        Cell::Element(Some(other_element)) => other_element.sketch != profile_sketch,
+        _ => false,
+    }
+}
+
 fn swept_profile<'c>(cand: &'c Cell, other: &Cell, profile: Option<u32>) -> Option<&'c Element> {
     let Cell::Element(Some(element)) = cand else {
         return None;
     };
     let matches_profile = profile.is_some_and(|sketch| element.sketch == sketch);
-    let other_is_path = match other {
-        Cell::Entity(entity) => {
-            !entity.assumed && matches!(entity.kind, Some(NameKind::Edge | NameKind::Face))
-        }
-        Cell::Element(Some(other_element)) => other_element.sketch != element.sketch,
-        _ => false,
-    };
-    (other_is_path
+    (swept_path(other, element.sketch)
         && (matches_profile || (profile.is_none() && !matches!(other, Cell::Element(_)))))
     .then_some(element)
 }
@@ -2187,14 +2424,19 @@ fn merged(feature: Option<&FeatureId>, sources: &[&Cell], room: &mut usize) -> O
     )
 }
 
-fn wrap_instance(feature: &FeatureId, entity: &Entity, room: &mut usize) -> Option<Cell> {
+fn wrap_instance(
+    feature: &FeatureId,
+    instance: &InstanceIndex,
+    entity: &Entity,
+    room: &mut usize,
+) -> Option<Cell> {
     let depth = entity.depth.checked_add(1)?;
     let nodes = entity.nodes.checked_add(1)?;
     (depth <= MAX_NAME_DEPTH && nodes <= MAX_NAME_NODES).then_some(())?;
     *room = room.checked_sub(1)?;
     let wrap = |name: &TopoName| TopoName::Instance {
         feature: feature.clone(),
-        instance: InstanceIndex(vec![1]),
+        instance: instance.clone(),
         of: Box::new(name.clone()),
     };
     Some(Cell::Entity(Entity {
@@ -2219,7 +2461,8 @@ fn made_from(
     name: impl FnOnce(Vec<TopoName>) -> TopoName,
     origin: impl FnOnce(Vec<TopoName>) -> TopoName,
 ) -> Option<Cell> {
-    let depth = 1 + sources.iter().map(|it| it.depth).max().unwrap_or(0);
+    let max_depth = sources.iter().map(|it| it.depth).max().unwrap_or(0_usize);
+    let depth = max_depth.checked_add(1)?;
     let nodes = sources
         .iter()
         .try_fold(1_usize, |nodes, it| nodes.checked_add(it.nodes))?;
@@ -2257,7 +2500,7 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
     let mut rest = text.strip_prefix('2')?;
     let mut nodes = Vec::<Node<'_>>::new();
     let mut open = Vec::<usize>::new();
-    let mut closed = 0;
+    let mut closed = 0_usize;
     loop {
         if let Some(after) = rest.strip_prefix('(') {
             let (kind, after) = match after.split_at_checked(1)? {
@@ -2298,7 +2541,7 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
             if nodes[index].kind == Kind::Thickness && nodes[index].children.is_empty() {
                 return None;
             }
-            closed += 1;
+            closed = closed.checked_add(1)?;
             nodes[index].closed = closed;
             rest = after;
             if open.is_empty() {
@@ -2321,7 +2564,7 @@ type Nodes<'t> = (Vec<Node<'t>>, Vec<Option<u32>>);
 fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<Nodes<'t>> {
     let mut nodes = Vec::<Node<'t>>::new();
     let mut entities = Vec::new();
-    let mut closed = 0;
+    let mut closed = 0_usize;
     let mut room = MAX_NAME_NODES;
     crate::naming_report::walk_location(
         root,
@@ -2359,7 +2602,7 @@ fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<N
                 Some(())
             }
             crate::naming_report::WalkEvent::Close { index } => {
-                closed += 1;
+                closed = closed.checked_add(1)?;
                 nodes[index].closed = closed;
                 Some(())
             }

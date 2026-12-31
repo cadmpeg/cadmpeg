@@ -55,6 +55,7 @@ fn path(carrier: u64, elements: &[(u64, Kind)], rows: [[f64; 4]; 4]) -> DesignCo
             })
             .collect(),
         transform: Some(ComponentPathTransform::try_from(rows).unwrap()),
+        closing_chain: None,
         frame_bytes: Vec::new().into(),
     }
 }
@@ -715,6 +716,8 @@ fn closing_frame(mut path: DesignComponentPath, owners: &[u64]) -> (DesignCompon
     reference(&mut frame, 276);
     reference(&mut frame, 1);
     assert!(crate::xref::component_path_carrier(&frame, None).is_some());
+    path.closing_chain = crate::xref::component_path_closing_chain(&frame)
+        .and_then(|chain| chain.to_design_closing_chain());
     path.frame_bytes = frame.into();
     (path, count_at)
 }
@@ -782,6 +785,14 @@ fn closing_paths_must_agree_with_the_listed_owner() {
 fn closing_paths_bound_counts_and_require_local_references() {
     let (path, count_at) = closing_frame(bare(900, 200, pose(EYE, [2.0, 3.0, 4.0])), &[100, 200]);
     assert!(closing_references(&path).is_some());
+    assert_eq!(
+        path.closing_chain,
+        Some(
+            cadmpeg_f3d_native::records::component_path::DesignComponentPathClosingChain::Records {
+                records: vec![100, 200],
+            }
+        )
+    );
     let mut excessive = path.clone();
     let mut bytes = excessive.frame_bytes.as_ref().to_vec();
     bytes[count_at..count_at + size_of::<u32>()].copy_from_slice(&u32::MAX.to_le_bytes());

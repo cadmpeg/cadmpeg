@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entity index, Directory Entry references, cycles, and validation states.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod expectation;
 use expectation::{ExpectationLabel, ReferenceExpectation};
@@ -408,8 +409,8 @@ fn expected(kind: ReferenceKind, source: &DirectoryEntry) -> ReferenceExpectatio
             _ => ReferenceExpectation::Named(ExpectationLabel::StructureNotPermitted),
         },
         ReferenceKind::LineFont => ReferenceExpectation::Type {
-            entity_type: 304,
-            forms: vec![1, 2],
+            entity_type: crate::profile::LINE_FONT_DEFINITION.0,
+            forms: crate::profile::LINE_FONT_DEFINITION.1.to_vec(),
         },
         ReferenceKind::Level => ReferenceExpectation::Type {
             entity_type: 406,
@@ -427,8 +428,8 @@ fn expected(kind: ReferenceKind, source: &DirectoryEntry) -> ReferenceExpectatio
             forms: vec![5],
         },
         ReferenceKind::Color => ReferenceExpectation::Type {
-            entity_type: 314,
-            forms: vec![0],
+            entity_type: crate::profile::COLOR_DEFINITION.0,
+            forms: crate::profile::COLOR_DEFINITION.1.to_vec(),
         },
     }
 }
@@ -522,7 +523,9 @@ pub(crate) fn summary_notes(graph: &BTreeMap<u32, Vec<ReferenceEdge>>) -> Vec<St
             Resolution::Resolved(_) => 4,
             Resolution::WrongType(_) => 5,
         };
-        counts[index] += 1;
+        if let Some(next) = counts[index].checked_add(1) {
+            counts[index] = next;
+        }
     }
     let mut notes = Vec::new();
     for (resolution, count) in [

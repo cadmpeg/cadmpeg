@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Morph-control payload decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::fmt;
 use std::ops::Range;
@@ -169,9 +170,12 @@ fn scale_interval(
             "scaled localizer interval is invalid",
         ))
     })?;
+    let end_offset = offset
+        .checked_add(8)
+        .ok_or_else(|| GeometryError::malformed(offset, "localizer interval offset overflow"))?;
     let end = scaled_coordinate(value[1], scale).map_err(|unscaled| {
         unscaled.charge(GeometryError::malformed(
-            offset + 8,
+            end_offset,
             "scaled localizer interval is invalid",
         ))
     })?;
@@ -246,14 +250,20 @@ fn versioned_child<T>(
     let (mut child, next, major, minor) =
         anonymous_record(data, reader.position(), reader.end(), archive, family)?;
     if major != 1 || minor < 0 {
+        let version_offset = child.position().checked_sub(8).ok_or_else(|| {
+            GeometryError::malformed(reader.position(), "child version offset underflow")
+        })?;
         return Err(GeometryError::UnsupportedVersion {
-            offset: child.position() - 8,
+            offset: version_offset,
             message: format!("unsupported {version_name} version {major}.{minor}"),
         });
     }
     let value = read(&mut child)?;
     child.skip_remaining()?;
-    reader.skip(next - reader.position())?;
+    let consumed = next
+        .checked_sub(reader.position())
+        .ok_or_else(|| GeometryError::malformed(reader.position(), "child chunk overran parent"))?;
+    reader.skip(consumed)?;
     Ok(value)
 }
 
@@ -261,9 +271,10 @@ fn scaled_transform(
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
 ) -> Result<Xform, GeometryError> {
+    let transform_offset = reader.position();
     xform(reader)?.to_millimetres(scale).ok_or_else(|| {
         Unscaled::Overflow.charge(GeometryError::malformed(
-            reader.position() - 128,
+            transform_offset,
             "scaled cage transform is invalid",
         ))
     })
@@ -277,7 +288,10 @@ fn cage_at(
 ) -> Result<Cage, GeometryError> {
     let (cage, next) =
         crate::cage::decode_at(expand, reader.position(), reader.end(), scale, archive)?;
-    reader.skip(next - reader.position())?;
+    let consumed = next
+        .checked_sub(reader.position())
+        .ok_or_else(|| GeometryError::malformed(reader.position(), "cage chunk overran parent"))?;
+    reader.skip(consumed)?;
     Ok(cage)
 }
 
@@ -312,6 +326,7 @@ pub(crate) fn decode(
         });
     }
 
+    let variant_offset = outer.position();
     let control = match outer.i32()? {
         1 => Control::Curve {
             start: control_child(data, &mut outer, archive, "morph start control", |reader| {
@@ -347,7 +362,7 @@ pub(crate) fn decode(
         },
         _ => {
             return Err(GeometryError::malformed(
-                outer.position() - 4,
+                variant_offset,
                 "invalid morph-control variant",
             ))
         }
@@ -356,8 +371,8 @@ pub(crate) fn decode(
 
     let localizers = localizers(data, &mut outer, scale, archive)?;
     let settings = if minor >= 1 {
+        let offset = outer.position();
         let raw_tolerance = outer.f64()?;
-        let offset = outer.position() - 8;
         let invalid = || GeometryError::malformed(offset, "invalid morph tolerance");
         let tolerance = scaled_coordinate(raw_tolerance, scale)
             .map_err(|unscaled| unscaled.charge(invalid()))
@@ -517,25 +532,19 @@ mod tests {
     }
 
     fn surface_payload(x: f64) -> Vec<u8> {
-        let mut bytes = vec![0x10];
-        for value in [3_i32, 1, 2, 2, 2, 2, 0, 0] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend([0; 48]);
-        for knots in [[5.0_f64, 6.0], [7.0, 9.0]] {
-            bytes.extend(2_i32.to_le_bytes());
-            bytes.extend(knots.into_iter().flat_map(f64::to_le_bytes));
-        }
-        bytes.extend(4_i32.to_le_bytes());
-        for pole in [
-            [0.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 1.0],
-            [x, 0.0, 0.0, 1.0],
-            [2.0 * x, 2.0, 0.0, 2.0],
-        ] {
-            bytes.extend(pole.into_iter().flat_map(f64::to_le_bytes));
-        }
-        bytes
+        crate::surfaces::tests::surface_payload_with_poles(
+            [2, 2],
+            [2, 2],
+            true,
+            &[5.0, 6.0],
+            &[7.0, 9.0],
+            &[
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [x, 0.0, 0.0, 1.0],
+                [2.0 * x, 2.0, 0.0, 2.0],
+            ],
+        )
     }
 
     fn variant_morph(code: i32, start: &[u8], end: &[u8]) -> Vec<u8> {

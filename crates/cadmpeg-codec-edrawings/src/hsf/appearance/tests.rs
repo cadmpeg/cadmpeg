@@ -33,6 +33,19 @@ fn decode_bytes(bytes: &[u8]) -> CadIr {
         .clone()
 }
 
+fn texture_assets(ir: &CadIr) -> Vec<&cadmpeg_ir::assets::Asset> {
+    ir.model
+        .assets
+        .iter()
+        .filter(|a| {
+            a.name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                != Some("preview.jpg")
+        })
+        .collect()
+}
+
 fn assert_near(actual: f64, expected: f64) {
     assert!(
         (actual - expected).abs() < 1.0e-3,
@@ -581,7 +594,7 @@ fn sub_segment_texture_and_material_property_override_body_with_texture() {
     s.separator().trailer_and_end();
 
     let ir = decode_bytes(&part_package(&s.into_bytes()));
-    assert_eq!(ir.model.assets.len(), 2);
+    assert_eq!(texture_assets(&ir).len(), 2);
     let face_bindings: Vec<_> = ir
         .model
         .appearance_bindings
@@ -728,7 +741,7 @@ fn empty_image_payload_reports_texture_reduced_without_failing() {
 
     let (ir, losses) = decode_with_report(&part_package(&s.into_bytes()));
     assert_eq!(ir.geometry.bodies.len(), 1);
-    assert!(ir.model.assets.is_empty());
+    assert!(texture_assets(&ir).is_empty());
     assert!(losses
         .iter()
         .any(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()));
@@ -774,7 +787,7 @@ fn same_name_distinct_images_resolve_per_scope_and_global_conflict_reports_loss(
     s.separator().trailer_and_end();
 
     let ir = decode_bytes(&part_package(&s.into_bytes()));
-    assert_eq!(ir.model.assets.len(), 2);
+    assert_eq!(texture_assets(&ir).len(), 2);
 
     let mut s2 = Stream::new();
     s2.header(0).camera("default");
@@ -845,7 +858,7 @@ fn ambiguous_style_reference_reports_texture_reduced() {
     s.separator().trailer_and_end();
 
     let (ir, losses) = decode_with_report(&part_package(&s.into_bytes()));
-    assert!(ir.model.assets.is_empty());
+    assert!(texture_assets(&ir).is_empty());
     assert!(losses.iter().any(|l| {
         l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()
             && l.message.contains("matched more than one segment")
@@ -993,7 +1006,7 @@ fn node_only_texture_override_binds_to_occurrence() {
     s.separator().trailer_and_end();
 
     let ir = decode_bytes(&part_package(&s.into_bytes()));
-    assert_eq!(ir.model.assets.len(), 1);
+    assert_eq!(texture_assets(&ir).len(), 1);
     let occ0 = &ir.model.occurrences[0];
     let binding = ir
         .model
@@ -1072,7 +1085,7 @@ fn inactive_config_skipped_and_colour_map_scoped_to_segment() {
 
     let ir = decode_bytes(&part_package(&s.into_bytes()));
     assert!(
-        ir.model.assets.is_empty(),
+        texture_assets(&ir).is_empty(),
         "inactive config image leaked into active model"
     );
     let body_has_red = ir.model.appearances.iter().any(|a| {
@@ -1734,7 +1747,7 @@ fn appearances_that_differ_in_one_field_stay_apart() {
                 TextureAssetId::Guid(cadmpeg_core::nonblank_const!("t")),
                 "generic_diffuse".to_owned(),
                 "UnifiedBitmapSchema".to_owned(),
-                super::build_texture_mapping(None, None, &mut BTreeMap::default()),
+                super::build_texture_mapping(None, None, &mut BTreeMap::default()).unwrap(),
             )
         }],
     );
@@ -1770,7 +1783,7 @@ fn sheared_texture_matrix_projects_area_preserving_scale_and_notes_loss() {
     let sheared = [
         2.0_f32, 0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0, 0.25, -0.5, 0.0,
     ];
-    let mapping = super::build_texture_mapping(Some(&sheared), None, &mut notes);
+    let mapping = super::build_texture_mapping(Some(&sheared), None, &mut notes).unwrap();
     assert_eq!(mapping.u_scale.unwrap().get(), 2.0);
     assert_eq!(mapping.v_scale.unwrap().get(), 3.0);
     assert_eq!(mapping.u_offset.unwrap().get(), 0.25);

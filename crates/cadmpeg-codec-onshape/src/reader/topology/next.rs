@@ -2,6 +2,9 @@
 //! Exact `UP_TO_NEXT` target proof: the first stored planar input face that every
 //! ray of a closed convex line profile meets. Face footprints are line boundaries;
 //! no sample, area or bounding box decides coverage.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
@@ -20,11 +23,11 @@ const WORK_LIMIT: usize = 1_000_000;
 type Point = [f64; 2];
 type Segment = (Point, Point);
 
-fn charge(work: &mut usize, cost: Option<usize>) -> Mapping<()> {
+fn charge(work: &cadmpeg_core::decode::WorkBudget, cost: Option<usize>) -> Mapping<()> {
     let cost = cost.ok_or("the exact extent work count exceeds the limit")?;
-    *work = work
-        .checked_sub(cost)
-        .ok_or("the exact extent work budget is exhausted")?;
+    if !work.charge_by(cost) {
+        return Err("the exact extent work budget is exhausted".into());
+    }
     Ok(())
 }
 
@@ -176,7 +179,7 @@ impl Ring {
             |i, j| Ok(!touches(edges[i], edges[j], tolerance)),
             |i, j| {
                 let (first, second) = (edges[j], edges[i]);
-                let bad = if i == j + 1 {
+                let bad = if j.checked_add(1) == Some(i) {
                     distance_to(first.0, second) <= tolerance
                         || distance_to(second.1, first) <= tolerance
                 } else {
@@ -495,7 +498,7 @@ fn read_profile(
     feature: &Value,
     profile: &Selected,
     sketches: &[SolvedSketch],
-    work: &mut usize,
+    work: &cadmpeg_core::decode::WorkBudget,
 ) -> Mapping<Profile> {
     let (sketch, curves) = source_curves(profile, sketches)?;
     let frame = sketch.frame;
@@ -583,8 +586,12 @@ fn convex(points: &[[f64; 3]], ends: &[[f64; 3]], normal: [f64; 3]) -> Mapping<(
     let tolerance = roundoff(points);
     let mut sense = None;
     for (index, start) in points.iter().enumerate() {
+        let next_index = match index.checked_add(1) {
+            Some(next) if next < points.len() => next,
+            _ => 0,
+        };
         let next = points
-            .get((index + 1) % points.len())
+            .get(next_index)
             .ok_or("boundary endpoint is missing")?;
         let end = ends.get(index).ok_or("boundary endpoint is missing")?;
         if sub(*next, *end).into_iter().any(|v| v.abs() > tolerance) {
@@ -616,7 +623,7 @@ fn read_face(
     face: &Value,
     state: &State,
     profile: &Profile,
-    work: &mut usize,
+    work: &cadmpeg_core::decode::WorkBudget,
 ) -> Mapping<Face> {
     let frame = &profile.frame;
     let surface = face
@@ -673,9 +680,7 @@ fn read_face(
                 .and_then(|n| cost.checked_add(n))
         })
         .ok_or("the exact extent work count exceeds the limit")?;
-    *work = work
-        .checked_sub(cost)
-        .ok_or("the exact extent work budget is exhausted")?;
+    charge(work, Some(cost))?;
     let mut charted = Vec::new();
     let mut footprint = Vec::new();
     for lp in loops {
@@ -740,9 +745,7 @@ fn read_face(
             chart_segments.push((chart(start), chart(end)));
             footprint_segments.push((frame.project(start), frame.project(end)));
         }
-        *work = work
-            .checked_sub(chart_segments.len())
-            .ok_or("the exact extent work budget is exhausted")?;
+        charge(work, Some(chart_segments.len()))?;
         let order = chain(&chart_segments)?;
         charted.push((is_outer, Ring::new(&chart_segments, &order)?));
         footprint.push((is_outer, Ring::new(&footprint_segments, &order)?));
@@ -772,8 +775,8 @@ pub(super) fn prove(
     profile: &Selected,
     sketches: &[SolvedSketch],
 ) -> Mapping<Picked> {
-    let mut work = WORK_LIMIT;
-    let profile = read_profile(feature, profile, sketches, &mut work)?;
+    let work = cadmpeg_core::decode::WorkBudget::new(WORK_LIMIT);
+    let profile = read_profile(feature, profile, sketches, &work)?;
     if matches!(profile.shape, Shape::Polygon(_)) {
         convex(&profile.corners, &profile.ends, profile.normal)?;
     }
@@ -784,7 +787,7 @@ pub(super) fn prove(
         if !state.live_faces.contains(id) {
             continue;
         }
-        let face = read_face(id, face, state, &profile, &mut work)?;
+        let face = read_face(id, face, state, &profile, &work)?;
         if face.bounds[1] < reach[0] - tolerance
             || face.bounds[0] > reach[1] + tolerance
             || face.bounds[3] < reach[2] - tolerance
@@ -800,7 +803,7 @@ pub(super) fn prove(
         faces.push(face);
     }
     charge(
-        &mut work,
+        &work,
         faces
             .len()
             .checked_mul(faces.len())
@@ -823,7 +826,7 @@ pub(super) fn prove(
         };
         let mut first = true;
         for other in &faces {
-            charge(&mut work, Some(1))?;
+            charge(&work, Some(1))?;
             if blocks(other) {
                 first = false;
                 break;

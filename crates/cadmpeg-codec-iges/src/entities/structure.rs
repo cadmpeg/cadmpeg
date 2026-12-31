@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product definitions, occurrences, and ordered assembly relationships.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_conversion::angularly_equal;
 use super::geometry::{
-    curve_geometry_coplanar, entry_transform, linear_nurbs_points, plane_coordinates,
-    points_coincide, resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
+    curve_geometry_coplanar, linear_nurbs_points, plane_coordinates, points_coincide,
+    resolve_transform, PlanarPairBudget, ProjectionOutcome, TransformFailure,
     TransformResolutionError,
 };
 use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
@@ -120,13 +122,10 @@ fn subfigure_definition_transform_valid(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
-        Ok(_) => Ok(true),
-        Err(error) => {
-            error.non_resource()?;
-            Ok(false)
-        }
-    }
+    Ok(
+        super::try_entry_transform(entry, entries, records, global.matrix_context(), ctx)?
+            .is_some(),
+    )
 }
 
 #[derive(Clone)]
@@ -230,15 +229,11 @@ pub(crate) fn flow_join_target_valid(target: &DirectoryEntry, global_table: Glob
 }
 
 fn flow_associativity_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
-    if entry.entity_type != 402 {
-        return false;
-    }
-    match global_table {
-        GlobalTable::V4_0 => {
-            entry.form == 18 && entry.status.use_flag(global_table) == Some(UseFlag::Other)
-        }
-        _ => matches!(entry.form, 18 | 20),
-    }
+    entry.entity_type == 402
+        && matches!(entry.form, 18 | 20)
+        && crate::profile::envelope_a_admits(entry.entity_type, entry.form, global_table)
+        && (global_table != GlobalTable::V4_0
+            || entry.status.use_flag(global_table) == Some(UseFlag::Other))
 }
 
 fn flow_connection_target_valid(
@@ -260,7 +255,9 @@ fn flow_display_target_valid(
     global_table: GlobalTable,
 ) -> bool {
     target.entity_type == 312
-        || (form == 18 && !matches!(global_table, GlobalTable::V4_0) && target.entity_type == 212)
+        || (form == 18
+            && !matches!(global_table, GlobalTable::V4_0)
+            && crate::profile::general_note_type(target.entity_type, target.form))
 }
 
 fn flow_continuation_target_valid(
@@ -296,8 +293,11 @@ fn array_mask_valid(
     };
     let mut positions = BTreeSet::new();
     for index in 0..count {
+        let Some(field) = first_position_index.checked_add(index) else {
+            return false;
+        };
         let Some(position) = record
-            .integer(first_position_index + index)
+            .integer(field)
             .and_then(|value| usize::try_from(value).ok())
             .filter(|position| *position >= 1 && *position <= total)
         else {
@@ -406,7 +406,7 @@ fn legacy_associativity_valid(
     };
     match entry.form {
         8 => {
-            let Some(layout) = signal_string_layout(record) else {
+            let Some(layout) = signal_string_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let names_valid = layout.signal_names().all(|index| {
@@ -437,21 +437,29 @@ fn legacy_associativity_valid(
                 && legacy_primary_end_valid(record, layout.primary_end(), trailing_pointer_analysis)
         }
         10 => {
-            let Some(layout) = text_node_layout(record) else {
+            let Some(layout) = text_node_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let description = layout.description_start();
+            let (Some(d1), Some(d2), Some(d3), Some(d4), Some(d5), Some(d6)) = (
+                description.checked_add(1_usize),
+                description.checked_add(2_usize),
+                description.checked_add(3_usize),
+                description.checked_add(4_usize),
+                description.checked_add(5_usize),
+                description.checked_add(6_usize),
+            ) else {
+                return false;
+            };
             let numeric_fields_valid = record.number_or(description, 0.0).is_some()
-                && record.number_or(description + 1, 0.0).is_some()
-                && record
-                    .number_or(description + 3, std::f64::consts::FRAC_PI_2)
-                    .is_some()
-                && record.number_or(description + 4, 0.0).is_some();
+                && record.number_or(d1, 0.0).is_some()
+                && record.number_or(d3, std::f64::consts::FRAC_PI_2).is_some()
+                && record.number_or(d4, 0.0).is_some();
             let mirror_valid = record
-                .integer_or(description + 5, 0)
+                .integer_or(d5, 0)
                 .is_some_and(|value| matches!(value, 0..=2));
             let rotate_internal_valid = record
-                .integer_or(description + 6, 0)
+                .integer_or(d6, 0)
                 .is_some_and(|value| matches!(value, 0..=1));
             let points_valid =
                 context.pointer_list_valid(record, layout.geometry(), point_target, true);
@@ -459,13 +467,13 @@ fn legacy_associativity_valid(
                 && !layout.geometry().is_empty()
                 && points_valid
                 && numeric_fields_valid
-                && negative_font_pointer_valid(record, description + 2, entries)
+                && negative_font_pointer_valid(record, d2, entries)
                 && mirror_valid
                 && rotate_internal_valid
                 && legacy_primary_end_valid(record, layout.primary_end(), trailing_pointer_analysis)
         }
         11 => {
-            let Some(layout) = connect_node_layout(record) else {
+            let Some(layout) = connect_node_layout(record, &mut |_, _| {}) else {
                 return false;
             };
             let data_valid = layout.data().all(|index| record.value(index).is_some());
@@ -640,11 +648,13 @@ fn functional_level_identifier_valid(value: &[u8]) -> bool {
     SIDE_QUALIFIED_FUNCTIONAL_LEVEL_IDENTIFIERS
         .iter()
         .any(|identifier| {
-            let identifier_length = identifier.len();
-            value.len() > identifier_length + 1
-                && value[..identifier_length].eq_ignore_ascii_case(identifier)
-                && value[identifier_length] == b'_'
-                && functional_level_suffix_valid(&value[identifier_length + 1..])
+            value
+                .split_at_checked(identifier.len())
+                .and_then(|(prefix, rest)| prefix.eq_ignore_ascii_case(identifier).then_some(rest))
+                .and_then(<[u8]>::split_first)
+                .is_some_and(|(&separator, suffix)| {
+                    separator == b'_' && !suffix.is_empty() && functional_level_suffix_valid(suffix)
+                })
         })
 }
 
@@ -661,9 +671,12 @@ fn functional_level_suffix_valid(value: &[u8]) -> bool {
         if !byte.is_ascii_digit() {
             return false;
         }
+        let Some(digit) = byte.checked_sub(b'0') else {
+            return false;
+        };
         let Some(next) = number
-            .checked_mul(10)
-            .and_then(|value| value.checked_add(u64::from(*byte - b'0')))
+            .checked_mul(10_u64)
+            .and_then(|value| value.checked_add(u64::from(digit)))
         else {
             return false;
         };
@@ -731,7 +744,7 @@ fn property_fields_valid(
             .integer(1)
             .and_then(|declared| u64::try_from(declared).ok())
             == Some(count)
-            && u64_from_index(end) == count + 2
+            && count.checked_add(2_u64) == Some(u64_from_index(end))
     };
     let integer_range = |index, range: std::ops::RangeInclusive<i64>| {
         record
@@ -781,11 +794,17 @@ fn property_fields_valid(
             else {
                 return false;
             };
-            let types_valid = (0..independent_count).all(|offset| integer_range(5 + offset, 1..=8));
-            let counts = (0..independent_count)
-                .map(|offset| {
+            let Some(types_end) = independent_count.checked_add(5_usize) else {
+                return false;
+            };
+            let Some(counts_end) = types_end.checked_add(independent_count) else {
+                return false;
+            };
+            let types_valid = (5..types_end).all(|index| integer_range(index, 1..=8));
+            let counts = (types_end..counts_end)
+                .map(|index| {
                     record
-                        .integer(5 + independent_count + offset)
+                        .integer(index)
                         .and_then(|value| usize::try_from(value).ok())
                         .filter(|count| *count > 0)
                 })
@@ -800,8 +819,7 @@ fn property_fields_valid(
                 dependent_count
                     .checked_mul(point_count)
                     .and_then(|dependent_values| {
-                        5_usize
-                            .checked_add(2 * independent_count)?
+                        counts_end
                             .checked_add(independent_values)?
                             .checked_add(dependent_values)
                     });
@@ -810,20 +828,25 @@ fn property_fields_valid(
                 .is_some_and(|value| matches!(value, 1..=9999))
                 && types_valid
                 && expected_end == Some(end)
-                && record.integer(1) == i64::try_from(end - 2).ok()
-                && (5 + 2 * independent_count..end).all(|index| record.number(index).is_some())
+                && record.integer(1)
+                    == end
+                        .checked_sub(2_usize)
+                        .and_then(|value| i64::try_from(value).ok())
+                && (counts_end..end).all(|index| record.number(index).is_some())
         }
         12 | 14 => record.count(1).is_some_and(|count| {
             count > 0
-                && end == count + 2
-                && (0..count).all(|offset| record.string(2 + offset).is_some())
+                && count.checked_add(2_usize).is_some_and(|values_end| {
+                    end == values_end && (2..values_end).all(|index| record.string(index).is_some())
+                })
         }),
         13 => {
             matches!(record.integer(1), Some(2 | 3))
                 && record
                     .integer(1)
                     .and_then(|value| usize::try_from(value).ok())
-                    .is_some_and(|value| end == value + 2)
+                    .and_then(|value| value.checked_add(2_usize))
+                    == Some(end)
                 && record.number(2).is_some()
                 && record.string(3).is_some()
                 && (record.integer(1) == Some(2) || record.string(4).is_some())
@@ -858,25 +881,44 @@ fn property_fields_valid(
             .count(2)
             .filter(|count| *count > 0)
             .is_some_and(|count| {
-                exact(1 + 4 * u64_from_index(count))
+                u64_from_index(count)
+                    .checked_mul(4_u64)
+                    .and_then(|span| span.checked_add(1_u64))
+                    .is_some_and(exact)
                     && (0..count).all(|offset| {
-                        let start = 3 + offset * 4;
-                        record.integer(start).is_some_and(|value| value >= 0)
-                            && record.string(start + 1).is_some()
-                            && record.integer(start + 2).is_some_and(|value| value >= 0)
-                            && record
-                                .string(start + 3)
+                        (|| -> Option<()> {
+                            let start: usize = offset.checked_mul(4_usize)?.checked_add(3_usize)?;
+                            if record.integer(start).is_none_or(|value| value < 0) {
+                                return None;
+                            }
+                            record.string(start.checked_add(1_usize)?)?;
+                            if record
+                                .integer(start.checked_add(2_usize)?)
+                                .is_none_or(|value| value < 0)
+                            {
+                                return None;
+                            }
+                            if !record
+                                .string(start.checked_add(3_usize)?)
                                 .is_some_and(functional_level_identifier_valid)
+                            {
+                                return None;
+                            }
+                            Some(())
+                        })()
+                        .is_some()
                     })
             }),
         25 => record
             .count(3)
             .filter(|count| *count > 0 && *count <= end)
             .is_some_and(|count| {
-                exact(2 + u64_from_index(count))
+                u64_from_index(count).checked_add(2_u64).is_some_and(exact)
                     && record.string(2).is_some_and(|value| !value.is_empty())
-                    && (0..count)
-                        .all(|offset| record.integer(4 + offset).is_some_and(|value| value >= 0))
+                    && count.checked_add(4_usize).is_some_and(|values_end| {
+                        (4..values_end)
+                            .all(|index| record.integer(index).is_some_and(|value| value >= 0))
+                    })
             }),
         26 => {
             exact(3)
@@ -893,13 +935,24 @@ fn property_fields_valid(
             .count(3)
             .filter(|count| *count > 0)
             .is_some_and(|count| {
-                exact(2 + 2 * u64_from_index(count))
+                u64_from_index(count)
+                    .checked_mul(2_u64)
+                    .and_then(|span| span.checked_add(2_u64))
+                    .is_some_and(exact)
                     && record.string(2).is_some_and(|value| !value.is_empty())
                     && (0..count).all(|offset| {
-                        let index = 4 + offset * 2;
-                        record.integer(index).is_some_and(|data_type| {
-                            generic_property_value_valid(record, index + 1, data_type, entries)
-                        })
+                        (|| -> Option<()> {
+                            let index: usize = offset.checked_mul(2_usize)?.checked_add(4_usize)?;
+                            let data_type = record.integer(index)?;
+                            generic_property_value_valid(
+                                record,
+                                index.checked_add(1_usize)?,
+                                data_type,
+                                entries,
+                            )
+                            .then_some(())
+                        })()
+                        .is_some()
                     })
             }),
         28 => {
@@ -955,12 +1008,17 @@ fn property_fields_valid(
                     && integer_range(11, 0..=1)
                     && record.number(12).is_some()
                     && (0..count).all(|offset| {
-                        let start = 14 + offset * 3;
-                        integer_range(start, 1..=4)
-                            && record
-                                .integer(start + 1)
-                                .zip(record.integer(start + 2))
-                                .is_some_and(|(first, last)| first > 0 && last >= first)
+                        (|| -> Option<()> {
+                            let start: usize =
+                                offset.checked_mul(3_usize)?.checked_add(14_usize)?;
+                            if !integer_range(start, 1..=4) {
+                                return None;
+                            }
+                            let first = record.integer(start.checked_add(1_usize)?)?;
+                            let last = record.integer(start.checked_add(2_usize)?)?;
+                            (first > 0 && last >= first).then_some(())
+                        })()
+                        .is_some()
                     })
             }),
         31 => exact(8) && (2..=9).all(|index| record.number(index).is_some()),
@@ -979,14 +1037,21 @@ fn property_fields_valid(
             .count(2)
             .filter(|count| *count > 0 && *count <= end)
             .is_some_and(|count| {
-                exact(1 + u64_from_index(count) * 3)
+                u64_from_index(count)
+                    .checked_mul(3_u64)
+                    .and_then(|span| span.checked_add(1_u64))
+                    .is_some_and(exact)
                     && (0..count).all(|offset| {
-                        let start = 3 + offset * 3;
-                        record.integer(start).is_some_and(|value| value > 0)
-                            && record
-                                .integer(start + 1)
-                                .zip(record.integer(start + 2))
-                                .is_some_and(|(first, last)| first > 0 && last >= first)
+                        (|| -> Option<()> {
+                            let start: usize = offset.checked_mul(3_usize)?.checked_add(3_usize)?;
+                            if record.integer(start).is_none_or(|value| value <= 0) {
+                                return None;
+                            }
+                            let first = record.integer(start.checked_add(1_usize)?)?;
+                            let last = record.integer(start.checked_add(2_usize)?)?;
+                            (first > 0 && last >= first).then_some(())
+                        })()
+                        .is_some()
                     })
             }),
         36 => {
@@ -994,7 +1059,8 @@ fn property_fields_valid(
                 && record
                     .integer(1)
                     .and_then(|value| usize::try_from(value).ok())
-                    .is_some_and(|value| end == value + 2)
+                    .and_then(|value| value.checked_add(2_usize))
+                    == Some(end)
                 && integer_range(2, 0..=2)
                 && (record.integer(1) == Some(1) || integer_range(3, 0..=2))
         }
@@ -1020,21 +1086,44 @@ fn predefined_associativity_valid(
             let Some(count) = record.count(1).filter(|count| *count > 0) else {
                 return false;
             };
-            end == 2 + count * 7
+            let Some(expected_end) = count
+                .checked_mul(7_usize)
+                .and_then(|span| span.checked_add(2_usize))
+            else {
+                return false;
+            };
+            end == expected_end
                 && (0..count).all(|offset| {
-                    let start = 2 + offset * 7;
-                    existing_pointer(record, start, entries).is_some_and(|sequence| {
-                        entries
-                            .get(sequence)
-                            .is_some_and(|target| target.entity_type == 410)
-                    }) && (start + 1..=start + 3).all(|index| record.number(index).is_some())
-                        && existing_pointer(record, start + 4, entries).is_some_and(|sequence| {
-                            entries
-                                .get(sequence)
-                                .is_some_and(|target| target.entity_type == 214)
-                        })
-                        && record.integer(start + 5).is_some_and(|level| level >= 0)
-                        && existing_pointer(record, start + 6, entries).is_some()
+                    (|| -> Option<()> {
+                        let start: usize = offset.checked_mul(7_usize)?.checked_add(2_usize)?;
+                        let view = existing_pointer(record, start, entries)?;
+                        if entries
+                            .get(view)
+                            .is_none_or(|target| target.entity_type != 410)
+                        {
+                            return None;
+                        }
+                        for field in start.checked_add(1_usize)?..=start.checked_add(3_usize)? {
+                            record.number(field)?;
+                        }
+                        let leader =
+                            existing_pointer(record, start.checked_add(4_usize)?, entries)?;
+                        if entries
+                            .get(leader)
+                            .is_none_or(|target| target.entity_type != 214)
+                        {
+                            return None;
+                        }
+                        if record
+                            .integer(start.checked_add(5_usize)?)
+                            .is_none_or(|level| level < 0)
+                        {
+                            return None;
+                        }
+                        existing_pointer(record, start.checked_add(6_usize)?, entries)?;
+                        Some(())
+                    })()
+                    .is_some()
                 })
         }
         6 => {
@@ -1042,20 +1131,22 @@ fn predefined_associativity_valid(
                 .then(|| record.count(2))
                 .flatten();
             let view = existing_pointer(record, 3, entries);
-            let visible_valid = visible_count.is_some_and(|count| {
-                (0..count).all(|offset| {
-                    existing_pointer(record, 4 + offset, entries)
-                        .and_then(|sequence| records.get(&sequence))
-                        .is_some_and(|owner| {
-                            has_association_back_pointer(
-                                owner,
-                                entry.sequence,
-                                trailing_pointer_analysis,
-                            )
-                        })
-                })
+            let Some(expected_end) = visible_count.and_then(|count| count.checked_add(4_usize))
+            else {
+                return false;
+            };
+            let visible_valid = (4..expected_end).all(|index| {
+                existing_pointer(record, index, entries)
+                    .and_then(|sequence| records.get(&sequence))
+                    .is_some_and(|owner| {
+                        has_association_back_pointer(
+                            owner,
+                            entry.sequence,
+                            trailing_pointer_analysis,
+                        )
+                    })
             });
-            visible_count.is_some_and(|count| end == 4 + count)
+            end == expected_end
                 && view.is_some_and(|sequence| {
                     entries
                         .get(sequence)
@@ -1072,6 +1163,10 @@ fn predefined_associativity_valid(
         }
         9 => {
             let child_count = record.count(2).filter(|count| *count > 0);
+            let Some(expected_end) = child_count.and_then(|count| count.checked_add(4_usize))
+            else {
+                return false;
+            };
             let linked = |index: usize| {
                 existing_pointer(record, index, entries)
                     .and_then(|sequence| records.get(&sequence))
@@ -1095,33 +1190,44 @@ fn predefined_associativity_valid(
                         None => record.integer(index).is_some(),
                     }
             };
-            let members_valid = child_count.is_some_and(|count| {
-                linked(3) && (4..4 + count).all(|index| linked(index) || plane_slot(index))
-            });
-            record.integer(1) == Some(1)
-                && child_count.is_some_and(|count| end == 4 + count)
-                && members_valid
+            let members_valid =
+                linked(3) && (4..expected_end).all(|index| linked(index) || plane_slot(index));
+            record.integer(1) == Some(1) && end == expected_end && members_valid
         }
         2 | 12 => {
             let count = record.count(1).filter(|count| *count > 0);
-            count.is_some_and(|count| {
-                end == 2 + count * 2
-                    && (0..count).all(|offset| {
-                        let start = 2 + offset * 2;
-                        record.string(start).is_some_and(|name| !name.is_empty())
-                            && existing_pointer(record, start + 1, entries).is_some()
-                    })
-            })
+            count
+                .and_then(|count| {
+                    let expected_end = count.checked_mul(2_usize)?.checked_add(2_usize)?;
+                    Some((count, expected_end))
+                })
+                .is_some_and(|(count, expected_end)| {
+                    end == expected_end
+                        && (0..count).all(|offset| {
+                            (|| -> Option<()> {
+                                let start: usize =
+                                    offset.checked_mul(2_usize)?.checked_add(2_usize)?;
+                                if record.string(start).is_none_or(<[u8]>::is_empty) {
+                                    return None;
+                                }
+                                existing_pointer(record, start.checked_add(1_usize)?, entries)?;
+                                Some(())
+                            })()
+                            .is_some()
+                        })
+                })
         }
         13 => {
             let geometry_count = record.count(2).filter(|count| *count > 0);
             let dimension = existing_pointer(record, 3, entries);
             record.integer(1) == Some(1)
-                && geometry_count.is_some_and(|count| {
-                    end == 4 + count
-                        && (0..count)
-                            .all(|offset| existing_pointer(record, 4 + offset, entries).is_some())
-                })
+                && geometry_count
+                    .and_then(|count| count.checked_add(4_usize))
+                    .is_some_and(|expected_end| {
+                        end == expected_end
+                            && (4..expected_end)
+                                .all(|index| existing_pointer(record, index, entries).is_some())
+                    })
                 && dimension.is_some_and(|sequence| {
                     entries
                         .get(sequence)
@@ -1148,11 +1254,13 @@ fn predefined_associativity_valid(
             };
             record.integer(1) == Some(1)
                 && transform_valid
-                && count.is_some_and(|count| {
-                    end == 4 + count
-                        && (0..count)
-                            .all(|offset| existing_pointer(record, 4 + offset, entries).is_some())
-                })
+                && count
+                    .and_then(|count| count.checked_add(4_usize))
+                    .is_some_and(|expected_end| {
+                        end == expected_end
+                            && (4..expected_end)
+                                .all(|index| existing_pointer(record, index, entries).is_some())
+                    })
         }
         21 => {
             let geometry_count = record.count(2).filter(|count| *count > 0);
@@ -1168,22 +1276,41 @@ fn predefined_associativity_valid(
                 })
             });
             let angle_valid = record.number(5).is_some();
-            let geometry_valid = geometry_count.is_some_and(|count| {
-                end == 6 + count * 5
-                    && (0..count).all(|offset| {
-                        let start = 6 + offset * 5;
-                        let pointer_valid = match record.integer(start) {
-                            Some(0) => offset + 1 == count,
-                            Some(_) => existing_pointer(record, start, entries).is_some(),
-                            None => false,
-                        };
-                        pointer_valid
-                            && record
-                                .integer(start + 1)
-                                .is_some_and(|location| matches!(location, 0..=5))
-                            && (start + 2..=start + 4).all(|index| record.number(index).is_some())
-                    })
-            });
+            let geometry_valid = geometry_count
+                .and_then(|count| {
+                    let expected_end = count.checked_mul(5_usize)?.checked_add(6_usize)?;
+                    Some((count, expected_end))
+                })
+                .is_some_and(|(count, expected_end)| {
+                    end == expected_end
+                        && (0..count).all(|offset| {
+                            (|| -> Option<()> {
+                                let start: usize =
+                                    offset.checked_mul(5_usize)?.checked_add(6_usize)?;
+                                let pointer_valid = match record.integer(start) {
+                                    Some(0) => offset.checked_add(1_usize) == Some(count),
+                                    Some(_) => existing_pointer(record, start, entries).is_some(),
+                                    None => false,
+                                };
+                                if !pointer_valid {
+                                    return None;
+                                }
+                                if !record
+                                    .integer(start.checked_add(1_usize)?)
+                                    .is_some_and(|location| matches!(location, 0..=5))
+                                {
+                                    return None;
+                                }
+                                for field in
+                                    start.checked_add(2_usize)?..=start.checked_add(4_usize)?
+                                {
+                                    record.number(field)?;
+                                }
+                                Some(())
+                            })()
+                            .is_some()
+                        })
+                });
             let arrow_cardinality_valid = dimension_entry.is_none_or(|dimension| {
                 if dimension.entity_type != 216 {
                     return true;
@@ -1715,11 +1842,14 @@ fn legacy_single_parent_face(
     let Some(child_count) = record.count(2).filter(|count| *count > 0) else {
         return Err("legacy single-parent plane hole has no children".into());
     };
+    let Some(children_end) = child_count.checked_add(4_usize) else {
+        return Err("legacy single-parent plane hole child count overflows".into());
+    };
     let mut children = Vec::new();
-    for offset in 0..child_count {
+    for field in 4..children_end {
         children.push((
-            record.integer(4 + offset),
-            existing_pointer(record, 4 + offset, entries),
+            record.integer(field),
+            existing_pointer(record, field, entries),
         ));
     }
     let has_plane_child = children.iter().any(|(_, sequence)| {
@@ -1779,7 +1909,9 @@ fn legacy_single_parent_face(
             .is_some_and(|entry| entry.entity_type == 108 && entry.form == 1)
             && (has_plane_child || child.is_none())
     }) {
-        let boundary_index = offset + 1;
+        let Some(boundary_index) = offset.checked_add(1_usize) else {
+            return Err("legacy single-parent plane hole index overflows".into());
+        };
         let Some(child) = child else {
             lost.push(LostHole {
                 loop_id: crate::ids::r#loop(&stem.slot(boundary_index)),
@@ -2349,19 +2481,20 @@ pub(super) fn project(
                         let basic_consistent = (record.integer(2) == Some(2)) == has_basic;
                         let notes_valid = note_count == 0
                             || existing_pointer(owner_record, 1, &entries).is_some_and(|note| {
-                                entries
-                                    .get(note)
-                                    .is_some_and(|note| note.entity_type == 212)
-                                    && records
-                                        .get(&note)
-                                        .and_then(|note| note.integer(1))
-                                        .is_some_and(|text_count| {
-                                            (0..note_count).all(|offset| {
-                                                record
-                                                    .integer(16 + offset * 3)
-                                                    .is_some_and(|last| last <= text_count)
-                                            })
+                                entries.get(note).is_some_and(|note| {
+                                    crate::profile::general_note_type(note.entity_type, note.form)
+                                }) && records
+                                    .get(&note)
+                                    .and_then(|note| note.integer(1))
+                                    .is_some_and(|text_count| {
+                                        (0..note_count).all(|offset| {
+                                            offset
+                                                .checked_mul(3_usize)
+                                                .and_then(|span| span.checked_add(16_usize))
+                                                .and_then(|field| record.integer(field))
+                                                .is_some_and(|last| last <= text_count)
                                         })
+                                    })
                             });
                         display_count == 1 && basic_consistent && notes_valid
                     });
@@ -2411,15 +2544,16 @@ pub(super) fn project(
             }
             34 => {
                 owners.len() == 1
-                    && entries
-                        .get(owners[0])
-                        .is_some_and(|owner| owner.entity_type == 212)
+                    && entries.get(owners[0]).is_some_and(|owner| {
+                        crate::profile::general_note_type(owner.entity_type, owner.form)
+                    })
             }
             35 => {
                 owners.len() == 1
-                    && entries
-                        .get(owners[0])
-                        .is_some_and(|owner| matches!(owner.entity_type, 212 | 312))
+                    && entries.get(owners[0]).is_some_and(|owner| {
+                        owner.entity_type == 312
+                            || crate::profile::general_note_type(owner.entity_type, owner.form)
+                    })
             }
             36 => {
                 let arity = record
@@ -2482,15 +2616,18 @@ pub(super) fn project(
                     .integer(attribute.at)
                     .filter(|value| (0..=9999).contains(value) && attribute_types.insert(*value))?;
                 let data_type = record
-                    .integer(attribute.at + 1)
+                    .integer(attribute.at.checked_add(1_usize)?)
                     .filter(|value| matches!(value, 0..=6))?;
                 let values_valid = attribute.values(entry.form).all(|value| {
                     let template_valid = entry.form != 2
-                        || record.integer_or(value + 1, 0).is_some_and(|template| {
-                            template == 0
-                                || stated_target(template, &entries)
-                                    .is_some_and(|target| target.entity_type == 312)
-                        });
+                        || value
+                            .checked_add(1_usize)
+                            .and_then(|field| record.integer_or(field, 0))
+                            .is_some_and(|template| {
+                                template == 0
+                                    || stated_target(template, &entries)
+                                        .is_some_and(|target| target.entity_type == 312)
+                            });
                     template_valid && attribute_value_valid(record, value, data_type, &entries)
                 });
                 values_valid.then_some((data_type, attribute.count?))
@@ -2578,17 +2715,32 @@ pub(super) fn project(
         };
         let count = record.count(1).filter(|count| *count > 0);
         let mut types = BTreeSet::<&[u8]>::new();
-        let mut units_valid = count.is_some_and(|count| record.parameter_end() == 2 + count * 3);
+        let mut units_valid = count
+            .and_then(|count| count.checked_mul(3_usize))
+            .and_then(|span| span.checked_add(2_usize))
+            .is_some_and(|expected_end| record.parameter_end() == expected_end);
         if let Some(count) = count.filter(|_| units_valid) {
             for offset in 0..count {
-                let start = 2 + offset * 3;
+                let Some(start) = offset
+                    .checked_mul(3_usize)
+                    .and_then(|span| span.checked_add(2_usize))
+                else {
+                    units_valid = false;
+                    break;
+                };
+                let (Some(value_index), Some(scale_index)) =
+                    (start.checked_add(1_usize), start.checked_add(2_usize))
+                else {
+                    units_valid = false;
+                    break;
+                };
                 let valid = if let Some((unit_type, value)) =
-                    record.string(start).zip(record.string(start + 1))
+                    record.string(start).zip(record.string(value_index))
                 {
                     unit_value_valid(unit_type, value)
                         && types.insert(unit_type)
                         && record
-                            .number(start + 2)
+                            .number(scale_index)
                             .is_some_and(|scale| scale.is_finite() && scale > 0.0)
                 } else {
                     false
@@ -2621,22 +2773,34 @@ pub(super) fn project(
             continue;
         };
         let class_count = record.count(1).filter(|count| *count > 0);
-        let mut cursor = 2;
+        let mut cursor: usize = 2;
         let mut classes_valid = class_count.is_some();
         for _ in 0..class_count.unwrap_or_default() {
+            let (Some(i1), Some(i2), Some(next_cursor)) = (
+                cursor.checked_add(1_usize),
+                cursor.checked_add(2_usize),
+                cursor.checked_add(3_usize),
+            ) else {
+                classes_valid = false;
+                break;
+            };
             classes_valid &= record
                 .integer(cursor)
                 .is_some_and(|value| matches!(value, 1..=2));
             classes_valid &= record
-                .integer(cursor + 1)
+                .integer(i1)
                 .is_some_and(|value| matches!(value, 1..=2));
-            let item_count = record.count(cursor + 2).filter(|count| *count > 0);
-            cursor += 3;
+            let item_count = record.count(i2).filter(|count| *count > 0);
+            cursor = next_cursor;
             for _ in 0..item_count.unwrap_or_default() {
                 classes_valid &= record
                     .integer(cursor)
                     .is_some_and(|value| matches!(value, 1..=3));
-                cursor += 1;
+                let Some(next) = cursor.checked_add(1_usize) else {
+                    classes_valid = false;
+                    break;
+                };
+                cursor = next;
             }
             classes_valid &= item_count.is_some();
         }
@@ -2666,11 +2830,13 @@ pub(super) fn project(
             continue;
         };
         let count = record.count(1).filter(|count| *count > 0);
-        let member_sequences = count.and_then(|count| {
-            (0..count)
-                .map(|index| existing_pointer(record, 2 + index, &entries))
-                .collect::<Option<Vec<_>>>()
-        });
+        let member_sequences = count
+            .and_then(|count| count.checked_add(2_usize))
+            .and_then(|end| {
+                (2..end)
+                    .map(|index| existing_pointer(record, index, &entries))
+                    .collect::<Option<Vec<_>>>()
+            });
         let Some(member_sequences) = member_sequences else {
             super::push_entity_finding(
                 &mut losses,
@@ -2761,7 +2927,8 @@ pub(super) fn project(
             && record
                 .count(2)
                 .filter(|count| *count > 0)
-                .is_some_and(|count| record.parameter_end() == 4 + count)
+                .and_then(|count| count.checked_add(4_usize))
+                .is_some_and(|expected_end| record.parameter_end() == expected_end)
             && existing_pointer(record, 3, &entries).is_some_and(|parent| {
                 entries
                     .get(parent)
@@ -2784,12 +2951,15 @@ pub(super) fn project(
                     .is_some_and(|parent| parent.entity_type == 108 && parent.form == 1)
             });
             if let (9, Some(parent)) = (entry.form, parent) {
-                let count = record.count(2).unwrap_or(0);
-                hole_relations.extend(
-                    (4..4 + count)
-                        .filter_map(|index| existing_pointer(record, index, &entries))
-                        .map(|child| (child, entry.sequence)),
-                );
+                if let Some(children_end) =
+                    record.count(2).and_then(|count| count.checked_add(4_usize))
+                {
+                    hole_relations.extend(
+                        (4..children_end)
+                            .filter_map(|index| existing_pointer(record, index, &entries))
+                            .map(|child| (child, entry.sequence)),
+                    );
+                }
                 match legacy_single_parent_face(
                     &index,
                     LegacyPlaneSource {
@@ -3336,12 +3506,20 @@ pub(super) fn project(
             );
             continue;
         };
+        let Some(transforms_start) = count.checked_add(2_usize) else {
+            super::push_entity_finding(
+                &mut losses,
+                entry,
+                format_args!("solid-assembly item tuple is invalid"),
+            );
+            continue;
+        };
         let mut items = Vec::new();
         let mut items_valid = true;
         for index in 0..count {
             let Some(item) = (|| {
-                let item = super::pointer(record, 2 + index)?;
-                let transformation = match record.integer(2 + count + index)? {
+                let item = super::pointer(record, index.checked_add(2_usize)?)?;
+                let transformation = match record.integer(transforms_start.checked_add(index)?)? {
                     0 => 0,
                     value => stated_sequence(value)?,
                 };

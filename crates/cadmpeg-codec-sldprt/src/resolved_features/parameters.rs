@@ -337,7 +337,8 @@ pub(crate) fn enrich_parameters<'a>(
                     .parameters
                     .get(name.as_str())
                     .is_some_and(|expression| {
-                        crate::history::literals::strip_diameter_modifier(expression).is_some()
+                        crate::history::literals::dimension_display(expression)
+                            == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
                     }) =>
             {
                 crate::history::parameters::format_native_scalar(

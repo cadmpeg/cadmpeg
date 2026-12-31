@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design dimension recipe records: loci, annotation frames and presentation frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -19,7 +20,7 @@ use super::sketch_relations::{
     SketchConstraintKind,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
 cadmpeg_core::named_optional_field!(
@@ -139,10 +140,14 @@ pub fn reference_lanes(references: &[DesignRecipeReference]) -> Vec<&[DesignReci
     let mut lanes = Vec::new();
     let mut start = 0;
     for index in 1..=references.len() {
-        let joins = references.get(index).is_some_and(|reference| {
-            reference.operand_offset.is_some()
-                && reference.operand_offset == references[index - 1].operand_offset
-        });
+        let joins = index
+            .checked_sub(1)
+            .and_then(|prev| references.get(prev))
+            .zip(references.get(index))
+            .is_some_and(|(prev, reference)| {
+                reference.operand_offset.is_some()
+                    && reference.operand_offset == prev.operand_offset
+            });
         if !joins {
             lanes.push(&references[start..index]);
             start = index;
@@ -248,11 +253,11 @@ impl DesignDimensionLocusPair {
         let second_geometry_record_index = draft.loci[1]
             .geometry_record_index
             .ok_or("second_geometry_record_index must name an indexed sketch-geometry record")?;
-        let prefix = match first {
-            DimensionFirstLocus::Null => 25,
-            DimensionFirstLocus::Geometry { .. } => 40,
+        let (prefix, min_frame): (u64, u64) = match first {
+            DimensionFirstLocus::Null => (25, 54),
+            DimensionFirstLocus::Geometry { .. } => (40, 69),
         };
-        if draft.frame_length <= prefix + 29 {
+        if draft.frame_length <= min_frame {
             return Err("frame_length does not contain the complete locus frame".into());
         }
         let paired_byte_offset = draft
@@ -265,19 +270,26 @@ impl DesignDimensionLocusPair {
         if draft
             .opaque_index
             .as_ref()
-            .is_some_and(|opaque| opaque.offset != draft.byte_offset + 35)
+            .is_some_and(|opaque| draft.byte_offset.checked_add(35) != Some(opaque.offset))
         {
             return Err("opaque_index_offset disagrees with byte_offset".into());
         }
         for (ordinal, locus) in draft.loci.iter().enumerate() {
-            let offset = draft.byte_offset + prefix + u64_from_index(ordinal) * 15;
+            let offset = u64_from_index(ordinal)
+                .checked_mul(15)
+                .and_then(|step| prefix.checked_add(step))
+                .and_then(|delta| draft.byte_offset.checked_add(delta))
+                .ok_or("locus geometry_reference_offset overflows")?;
+            let role_offset = offset
+                .checked_add(10)
+                .ok_or("locus role_offset overflows")?;
             let field = if ordinal == 0 { "first" } else { "second" };
             if locus.geometry_reference_offset != offset {
                 return Err(format!(
                     "{field}_geometry_reference_offset disagrees with byte_offset"
                 ));
             }
-            if locus.role_offset != offset + 10 {
+            if locus.role_offset != role_offset {
                 return Err(format!("{field}_role_offset disagrees with byte_offset"));
             }
         }
@@ -306,7 +318,9 @@ impl DesignDimensionLocusPair {
     }
 
     pub fn paired_byte_offset(&self) -> u64 {
-        self.byte_offset + self.frame_length
+        self.byte_offset
+            .checked_add(self.frame_length)
+            .unwrap_or(self.byte_offset)
     }
 
     pub fn kind_mask(&self) -> Option<u64> {
@@ -318,28 +332,34 @@ impl DesignDimensionLocusPair {
             DimensionFirstLocus::Null => None,
             DimensionFirstLocus::Geometry { opaque_index, .. } => Some(Located {
                 value: opaque_index,
-                offset: self.byte_offset + 35,
+                offset: self.byte_offset.checked_add(35).unwrap_or(self.byte_offset),
             }),
         }
     }
 
     pub fn loci(&self) -> [DesignDimensionAnnotationOperand; 2] {
-        let (first, prefix) = match self.first {
+        let (first, prefix): (Option<NonZeroU32>, u64) = match self.first {
             DimensionFirstLocus::Null => (None, 25),
             DimensionFirstLocus::Geometry { record_index, .. } => (Some(record_index), 40),
+        };
+        let add = |delta: u64| {
+            prefix
+                .checked_add(delta)
+                .and_then(|offset| self.byte_offset.checked_add(offset))
+                .unwrap_or(self.byte_offset)
         };
         [
             DesignDimensionAnnotationOperand {
                 geometry_record_index: first,
-                geometry_reference_offset: self.byte_offset + prefix,
+                geometry_reference_offset: add(0),
                 role: self.roles[0],
-                role_offset: self.byte_offset + prefix + 10,
+                role_offset: add(10),
             },
             DesignDimensionAnnotationOperand {
                 geometry_record_index: Some(self.second_geometry_record_index),
-                geometry_reference_offset: self.byte_offset + prefix + 15,
+                geometry_reference_offset: add(15),
                 role: self.roles[1],
-                role_offset: self.byte_offset + prefix + 25,
+                role_offset: add(25),
             },
         ]
     }
@@ -524,12 +544,12 @@ pub struct DesignDimensionPresentationOperand {
     pub role_offset: u64,
 }
 
-fn deserialize_presentation_geometry_index<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<NonZeroU32, D::Error> {
-    NonZeroU32::new(u32::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("geometry_record_index must be nonzero"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_presentation_geometry_index,
+    u32 => NonZeroU32,
+    NonZeroU32::new,
+    "geometry_record_index must be nonzero"
+);
 
 /// Paired `EntityGenesis` dimension frame carrying annotation geometry.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -634,7 +654,9 @@ impl DesignDimensionAnnotationFrame {
             return Err("typed_paired_flag must be 0 or 1".into());
         }
         let reference = annotation_reference_length(typed_paired_flag);
-        let operand_stride = reference + 4;
+        let operand_stride = reference
+            .checked_add(4)
+            .ok_or("annotation operand stride overflows")?;
         if draft.metadata_absent && draft.entity_genesis.is_some() {
             return Err("an absent metadata block carries no EntityGenesis entry".into());
         }
@@ -686,9 +708,19 @@ impl DesignDimensionAnnotationFrame {
             return Err("owner_reference_offset disagrees with frame layout".into());
         }
         for (ordinal, operand) in draft.operands.iter().enumerate() {
-            let start = draft.byte_offset + 24 + u64_from_index(ordinal) * operand_stride;
-            if operand.geometry_reference_offset != start + 1
-                || operand.role_offset != start + reference
+            let start = u64_from_index(ordinal)
+                .checked_mul(operand_stride)
+                .and_then(|step| step.checked_add(24))
+                .and_then(|delta| draft.byte_offset.checked_add(delta))
+                .ok_or("operand offset overflows frame layout")?;
+            let geometry_reference_offset = start
+                .checked_add(1)
+                .ok_or("operand geometry_reference_offset overflows frame layout")?;
+            let role_offset = start
+                .checked_add(reference)
+                .ok_or("operand role_offset overflows frame layout")?;
+            if operand.geometry_reference_offset != geometry_reference_offset
+                || operand.role_offset != role_offset
             {
                 return Err(
                     "operands geometry_reference_offset or role_offset disagrees with frame layout"
@@ -701,7 +733,7 @@ impl DesignDimensionAnnotationFrame {
                 .ok()
                 .and_then(|ordinal| ordinal.checked_mul(reference))
                 .and_then(|delta| governing_owner_reference_offset.checked_add(delta))
-                .and_then(|offset| offset.checked_add(reference + 4))
+                .and_then(|offset| offset.checked_add(operand_stride))
                 .ok_or("return_member_offsets overflow")?;
             if member.offset != expected {
                 return Err("return_member_offsets disagree with frame layout".into());
@@ -717,19 +749,23 @@ impl DesignDimensionAnnotationFrame {
             .iter()
             .map(|member| member.value)
             .collect::<Vec<_>>();
-        let mut unmatched = std::collections::BTreeMap::new();
+        let mut unmatched: std::collections::BTreeMap<NonZeroU32, usize> =
+            std::collections::BTreeMap::new();
         for index in &operand_members {
-            let count = unmatched.get(index).copied().unwrap_or(0usize);
-            unmatched.insert(*index, count + 1);
+            let count = unmatched.get(index).copied().unwrap_or(0_usize);
+            let next = count
+                .checked_add(1)
+                .ok_or("operand member count overflows")?;
+            unmatched.insert(*index, next);
         }
         let mut members_agree = return_members.len() == operand_members.len();
         for member in &return_members {
-            let count = unmatched.get(member).copied().unwrap_or(0usize);
-            if count == 0 {
+            let count = unmatched.get(member).copied().unwrap_or(0_usize);
+            let Some(next) = count.checked_sub(1) else {
                 members_agree = false;
                 break;
-            }
-            unmatched.insert(*member, count - 1);
+            };
+            unmatched.insert(*member, next);
         }
         if !members_agree {
             return Err("return_members disagree with operands geometry indices".into());
@@ -801,33 +837,52 @@ impl DesignDimensionAnnotationFrame {
     }
 
     fn operand_offset(&self, ordinal: usize) -> u64 {
-        self.byte_offset + 24 + u64_from_index(ordinal) * (self.reference_length() + 4)
+        self.reference_length()
+            .checked_add(4)
+            .and_then(|stride| u64_from_index(ordinal).checked_mul(stride))
+            .and_then(|step| step.checked_add(24))
+            .and_then(|delta| self.byte_offset.checked_add(delta))
+            .unwrap_or(self.byte_offset)
     }
 
     fn return_member_offset(&self, ordinal: usize) -> u64 {
         let reference = self.reference_length();
-        self.governing_owner_reference_offset()
-            + reference
-            + 4
-            + u64_from_index(ordinal) * reference
+        let base = self.governing_owner_reference_offset();
+        u64_from_index(ordinal)
+            .checked_mul(reference)
+            .and_then(|step| step.checked_add(4))
+            .and_then(|step| reference.checked_add(step))
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
 
     pub fn annotation_byte_offset(&self) -> u64 {
-        self.operand_offset(self.operands.len())
-            + annotation_metadata_length(self.entity_genesis, self.metadata_absent)
-            + self.other_properties_length
+        let base = self.operand_offset(self.operands.len());
+        base.checked_add(annotation_metadata_length(
+            self.entity_genesis,
+            self.metadata_absent,
+        ))
+        .and_then(|offset| offset.checked_add(self.other_properties_length))
+        .unwrap_or(base)
     }
 
     fn governing_owner_reference_offset(&self) -> u64 {
-        self.annotation_byte_offset() + u64_from_index(self.annotation_bytes.len()) + 1
+        let base = self.annotation_byte_offset();
+        u64_from_index(self.annotation_bytes.len())
+            .checked_add(1)
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
 
     pub fn paired_byte_offset(&self) -> u64 {
-        self.byte_offset + self.frame_length
+        self.byte_offset
+            .checked_add(self.frame_length)
+            .unwrap_or(self.byte_offset)
     }
 
     fn owner_reference_offset(&self) -> u64 {
-        self.paired_byte_offset() + 20
+        let base = self.paired_byte_offset();
+        base.checked_add(20).unwrap_or(base)
     }
 
     pub fn into_draft(self) -> DesignDimensionAnnotationFrameDraft {
@@ -857,8 +912,12 @@ impl DesignDimensionAnnotationFrame {
                 .map(|(ordinal, operand)| DesignDimensionAnnotationOperand {
                     geometry_record_index: operand.geometry_record_index,
                     role: operand.role,
-                    geometry_reference_offset: operand_offsets[ordinal] + 1,
-                    role_offset: operand_offsets[ordinal] + reference,
+                    geometry_reference_offset: operand_offsets[ordinal]
+                        .checked_add(1)
+                        .unwrap_or(operand_offsets[ordinal]),
+                    role_offset: operand_offsets[ordinal]
+                        .checked_add(reference)
+                        .unwrap_or(operand_offsets[ordinal]),
                 })
                 .collect(),
             entity_genesis: self.entity_genesis,
@@ -950,11 +1009,14 @@ impl Serialize for AnnotationOperands<'_> {
                 .operands
                 .iter()
                 .enumerate()
-                .map(|(ordinal, operand)| DesignDimensionAnnotationOperand {
-                    geometry_record_index: operand.geometry_record_index,
-                    geometry_reference_offset: self.0.operand_offset(ordinal) + 1,
-                    role: operand.role,
-                    role_offset: self.0.operand_offset(ordinal) + self.0.reference_length(),
+                .map(|(ordinal, operand)| {
+                    let base = self.0.operand_offset(ordinal);
+                    DesignDimensionAnnotationOperand {
+                        geometry_record_index: operand.geometry_record_index,
+                        geometry_reference_offset: base.checked_add(1).unwrap_or(base),
+                        role: operand.role,
+                        role_offset: base.checked_add(self.0.reference_length()).unwrap_or(base),
+                    }
                 }),
         )
     }
@@ -1299,5 +1361,48 @@ impl TryFrom<DesignDimensionLocusGroupWire> for DesignDimensionLocusGroup {
             next_record_index: wire.next_record_index,
             next_byte_offset: wire.next_byte_offset,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DesignDimensionAnnotationOperand, DesignDimensionLocusPair, DesignDimensionLocusPairDraft,
+    };
+    use crate::records::references::DesignClassTag;
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn locus_pair_rejects_overflowing_offsets() {
+        let tag = DesignClassTag::try_from("256".to_owned()).unwrap();
+        let error = DesignDimensionLocusPair::try_new(DesignDimensionLocusPairDraft {
+            id: "test:dim".to_owned(),
+            companion_record_index: 1,
+            governing_companion_record_index: 1,
+            byte_offset: u64::MAX - 54,
+            class_tag: tag.clone(),
+            record_index: 1,
+            frame_length: 55,
+            opaque_index: None,
+            loci: [
+                DesignDimensionAnnotationOperand {
+                    geometry_record_index: None,
+                    geometry_reference_offset: 0,
+                    role: 0,
+                    role_offset: 0,
+                },
+                DesignDimensionAnnotationOperand {
+                    geometry_record_index: NonZeroU32::new(2),
+                    geometry_reference_offset: 0,
+                    role: 0,
+                    role_offset: 0,
+                },
+            ],
+            kind_mask: None,
+            paired_class_tag: tag,
+            paired_byte_offset: u64::MAX,
+        })
+        .unwrap_err();
+        assert!(error.contains("overflow"), "unexpected error: {error}");
     }
 }

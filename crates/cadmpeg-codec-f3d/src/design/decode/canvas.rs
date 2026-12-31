@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse exact image-plane bindings owned by Design `Canvas` scopes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::ContainerScan;
 use crate::design::decode::image::embedded_image_asset;
@@ -41,8 +42,10 @@ pub(crate) fn project_canvas_images(
     scan: &ContainerScan,
     scopes: &[&DesignParameterScope],
     images: &[DesignCanvasImage],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
+    let mut unresolved = crate::loss::named_records::NamedRecords::default();
     for image in images {
         let Some(_) = scopes.iter().find(|scope| {
             scope.record_index == image.scope_record_index
@@ -51,8 +54,12 @@ pub(crate) fn project_canvas_images(
         }) else {
             continue;
         };
-        let Some(asset) = embedded_image_asset(ctx, scan, image.asset_name())? else {
-            continue;
+        let asset = match embedded_image_asset(ctx, scan, image.asset_name())? {
+            Some(asset) => asset,
+            None => {
+                unresolved.push(&image.id);
+                super::decal::unresolved_image_asset(Some(image.asset_name()), &image.id)?
+            }
         };
         let asset_id = asset.id.clone();
         if !assets
@@ -61,6 +68,12 @@ pub(crate) fn project_canvas_images(
         {
             assets.push(asset);
         }
+    }
+    if !unresolved.is_empty() {
+        losses.push(crate::loss::F3dLossCode::CanvasImageUnresolved.note_records(
+            &unresolved,
+            "Canvas feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
+        ));
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(assets)
@@ -103,12 +116,16 @@ fn canvas_reference(
 ) -> Option<u32> {
     let target = marked_reference(bytes, at)?;
     let width = layout.reference_len();
-    if bytes.get(at + 5..at + 9)? != [0; 4] || bytes.get(at + width - 2..at + width)? != [0; 2] {
+    let end = at.checked_add(width)?;
+    if bytes.get(at.checked_add(5)?..at.checked_add(9)?)? != [0; 4]
+        || bytes.get(end.checked_sub(2)?..end)? != [0; 2]
+    {
         return None;
     }
     if layout.typed() {
-        let (guid, end) = lp_ascii_filtered_view(bytes, at + 9, 36..=36, u8::is_ascii_graphic)?;
-        if !guid.eq_ignore_ascii_case(type_guid) || end != at + 49 {
+        let (guid, end) =
+            lp_ascii_filtered_view(bytes, at.checked_add(9)?, 36..=36, u8::is_ascii_graphic)?;
+        if !guid.eq_ignore_ascii_case(type_guid) || end != at.checked_add(49)? {
             return None;
         }
     }
@@ -130,7 +147,8 @@ fn parse_canvas_layout(
         lp_ascii_filtered_view(bytes, geometry_at, 0..=2000, u8::is_ascii_graphic)?;
     let geometry_prologue = DesignCanvasPrologue::from_layout(
         layout,
-        bytes.get(geometry_at + 11..geometry_at + offsets.first_boundary)?,
+        bytes
+            .get(geometry_at.checked_add(11)?..geometry_at.checked_add(offsets.first_boundary)?)?,
     )
     .ok()?;
     if View::u32_le_at(bytes, after_geometry_tag)? != geometry_record_index {
@@ -144,28 +162,27 @@ fn parse_canvas_layout(
     )?;
     let (paired_geometry_class_tag, after_paired_tag) =
         lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
-    let paired_component_at = paired_at + 19;
+    let paired_component_at = paired_at.checked_add(19)?;
     if View::u32_le_at(bytes, after_paired_tag)? != geometry_record_index
         || paired_at <= geometry_at
-        || bytes.get(paired_at + 11..paired_component_at)? != [0; 8]
+        || bytes.get(paired_at.checked_add(11)?..paired_component_at)? != [0; 8]
     {
         return None;
     }
 
     let boundary_offsets = [
         offsets.first_boundary,
-        offsets.first_boundary + 8,
-        offsets.first_boundary + 16,
-        offsets.first_boundary + 24,
+        offsets.first_boundary.checked_add(8)?,
+        offsets.first_boundary.checked_add(16)?,
+        offsets.first_boundary.checked_add(24)?,
         offsets.second_boundary,
-        offsets.second_boundary + 8,
-        offsets.second_boundary + 16,
-        offsets.second_boundary + 24,
-    ]
-    .map(|offset| geometry_at + offset);
+        offsets.second_boundary.checked_add(8)?,
+        offsets.second_boundary.checked_add(16)?,
+        offsets.second_boundary.checked_add(24)?,
+    ];
     let mut coordinates = [0.0; 8];
     for (coordinate, offset) in coordinates.iter_mut().zip(boundary_offsets) {
-        *coordinate = View::f64_le_at(bytes, offset)?;
+        *coordinate = View::f64_le_at(bytes, geometry_at.checked_add(offset)?)?;
     }
     let boundary_segments = [
         [
@@ -179,10 +196,10 @@ fn parse_canvas_layout(
     ];
     let boundary = DesignCanvasBounds::try_from(boundary_segments).ok()?;
 
-    let plane_at = geometry_at + offsets.plane;
-    let scope_reference_at = geometry_at + offsets.scope;
-    let component_at = geometry_at + offsets.component;
-    let asset_at = geometry_at + offsets.asset;
+    let plane_at = geometry_at.checked_add(offsets.plane)?;
+    let scope_reference_at = geometry_at.checked_add(offsets.scope)?;
+    let component_at = geometry_at.checked_add(offsets.component)?;
+    let asset_at = geometry_at.checked_add(offsets.asset)?;
     let plane_entity_suffix = if layout == DesignCanvasGeometryLayout::ExpandedPlaneless {
         if *bytes.get(plane_at)? != 0 {
             return None;
@@ -214,7 +231,7 @@ fn parse_canvas_layout(
         layout,
         "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573",
     )?;
-    let second_boundary_flag = match bytes.get(geometry_at + offsets.state)? {
+    let second_boundary_flag = match bytes.get(geometry_at.checked_add(offsets.state)?)? {
         0 => false,
         1 if layout != DesignCanvasGeometryLayout::Legacy => true,
         _ => return None,
@@ -226,35 +243,41 @@ fn parse_canvas_layout(
             layout,
             "8EF00D65-F18D-4179-A644-FE0CA39943D6",
         )? != component_entity_suffix
-        || !zeros_in(bytes, component_at + layout.reference_len()..asset_at)
+        || !zeros_in(
+            bytes,
+            component_at.checked_add(layout.reference_len())?..asset_at,
+        )
     {
         return None;
     }
     if layout == DesignCanvasGeometryLayout::Extra12 {
-        let extension = plane_at + layout.reference_len();
+        let extension = plane_at.checked_add(layout.reference_len())?;
         if View::u32_le_at(bytes, extension)? != 0
-            || View::u32_le_at(bytes, extension + 4)? != 1
-            || View::u32_le_at(bytes, extension + 8)? != 0
+            || View::u32_le_at(bytes, extension.checked_add(4)?)? != 1
+            || View::u32_le_at(bytes, extension.checked_add(8)?)? != 0
         {
             return None;
         }
     }
-    let geometry_payload = bytes.get(geometry_at + offsets.payload..scope_reference_at)?;
+    let geometry_payload =
+        bytes.get(geometry_at.checked_add(offsets.payload)?..scope_reference_at)?;
     let geometry_payload = DesignCanvasGeometryPayload::try_from(geometry_payload).ok()?;
 
-    let (label, after_label) = lp_utf16_bounded(bytes, geometry_at + offsets.label, 1..=256)?;
+    let (label, after_label) =
+        lp_utf16_bounded(bytes, geometry_at.checked_add(offsets.label)?, 1..=256)?;
     if after_label != paired_at {
         return None;
     }
     let asset_record_at = paired_at.checked_add(usize::try_from(layout.paired_len()).ok()?)?;
     let (asset_class_tag, after_asset_tag) =
         lp_ascii_filtered_view(bytes, asset_record_at, 0..=2000, u8::is_ascii_graphic)?;
+    let asset_name_at = asset_record_at.checked_add(21)?;
     if View::u32_le_at(bytes, after_asset_tag)? != asset_record_index
-        || bytes.get(asset_record_at + 11..asset_record_at + 21)? != [0; 10]
+        || bytes.get(asset_record_at.checked_add(11)?..asset_name_at)? != [0; 10]
     {
         return None;
     }
-    let (asset_name, after_asset_name) = lp_utf16_bounded(bytes, asset_record_at + 21, 1..=1024)?;
+    let (asset_name, after_asset_name) = lp_utf16_bounded(bytes, asset_name_at, 1..=1024)?;
     if after_asset_name != scope_at {
         return None;
     }
@@ -265,7 +288,7 @@ fn parse_canvas_layout(
     DesignCanvasImage::new(
         ids::native_design_canvas_image_id(stream, geometry_at),
         scope.record_index,
-        u64::try_from(geometry_reference_at + 1).ok()?,
+        u64::try_from(geometry_reference_at.checked_add(1)?).ok()?,
         DesignCanvasGeometry::new(
             [geometry_class_tag, paired_geometry_class_tag],
             geometry_record_index,
@@ -514,5 +537,33 @@ pub(crate) mod tests {
                 assert!(parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).is_none());
             }
         }
+    }
+
+    #[test]
+    fn missing_canvas_image_emits_loss_and_external_asset() {
+        let (bytes, scope) = fixture();
+        let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        let archive = zip.finish().unwrap().into_inner();
+        let mut losses = Vec::new();
+        let assets = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let policy = cadmpeg_core::decode::DecodePolicy::service();
+            let (ctx, _) =
+                cadmpeg_core::decode::DecodeContext::from_root_bytes(&archive, &arena, &policy)
+                    .unwrap();
+            super::project_canvas_images(&ctx, scan, &[&scope], &[image], &mut losses).unwrap()
+        });
+        assert_eq!(assets.len(), 1);
+        assert!(matches!(
+            assets[0].content,
+            cadmpeg_ir::assets::AssetContent::External { .. }
+        ));
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            [&crate::loss::F3dLossCode::CanvasImageUnresolved.kind()]
+        );
     }
 }

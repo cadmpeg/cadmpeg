@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part and assembly records of the `Public Access` stream (`ironcad.md` §5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{utf16le, View};
 use cadmpeg_ir::scalar::Magnification;
@@ -133,14 +135,21 @@ pub(crate) fn records(payload: &[u8]) -> Vec<SceneRecord> {
     let markers = object_markers(payload);
     let mut out = Vec::new();
     let mut features = false;
-    let mut at = 0;
+    let mut at = 0_usize;
     let mut previous = 0;
     while let Some(found) = find_from(payload, &NAME_MARKER, at) {
-        at = found + NAME_MARKER.len();
+        let Some(next_at) = found.checked_add(NAME_MARKER.len()) else {
+            break;
+        };
+        at = next_at;
         let Some((name, after)) = record_name(payload, found) else {
             continue;
         };
-        if payload.get(after..after + FEATURE.len()) == Some(FEATURE.as_slice()) {
+        if after
+            .checked_add(FEATURE.len())
+            .and_then(|end| payload.get(after..end))
+            == Some(FEATURE.as_slice())
+        {
             features = true;
             continue;
         }
@@ -233,14 +242,26 @@ fn post_order_tree_nodes(payload: &[u8]) -> Option<Vec<TreeNodeInfo>> {
     let mut headers = Vec::new();
     let mut at = 0usize;
     while let Some(found) = find_from(payload, &TREE_NODE_TAG, at) {
-        at = found + TREE_NODE_TAG.len();
+        let Some(next_at) = found.checked_add(TREE_NODE_TAG.len()) else {
+            break;
+        };
+        at = next_at;
         let valid = if found == 0 {
-            found + TREE_ROOT_KIND_OFFSET + 20 <= payload.len()
+            found
+                .checked_add(TREE_ROOT_KIND_OFFSET)
+                .and_then(|off| off.checked_add(20))
+                .is_some_and(|end| end <= payload.len())
         } else {
-            found + TREE_CHILD_KIND_OFFSET + 8 <= payload.len()
-                && payload
-                    .get(found + TREE_NODE_SENTINEL_OFFSET..found + TREE_NODE_SENTINEL_OFFSET + 12)
-                    == Some(TREE_NODE_SENTINEL.as_slice())
+            let child_ok = found
+                .checked_add(TREE_CHILD_KIND_OFFSET)
+                .and_then(|off| off.checked_add(8))
+                .is_some_and(|end| end <= payload.len());
+            let sentinel_ok = found
+                .checked_add(TREE_NODE_SENTINEL_OFFSET)
+                .and_then(|start| start.checked_add(12).map(|end| (start, end)))
+                .and_then(|(start, end)| payload.get(start..end))
+                == Some(TREE_NODE_SENTINEL.as_slice());
+            child_ok && sentinel_ok
         };
         if valid {
             headers.push(found);
@@ -253,13 +274,14 @@ fn post_order_tree_nodes(payload: &[u8]) -> Option<Vec<TreeNodeInfo>> {
         if index > 0 && stack.is_empty() {
             return None;
         }
-        let id = View::u32_le_at(payload, offset + 2)?;
+        let id = View::u32_le_at(payload, offset.checked_add(2)?)?;
         let kind_offset = if is_root {
             TREE_ROOT_KIND_OFFSET
         } else {
             TREE_CHILD_KIND_OFFSET
         };
-        let kind = View::u32_le_at(payload, offset + kind_offset)?;
+        let kind_at = offset.checked_add(kind_offset)?;
+        let kind = View::u32_le_at(payload, kind_at)?;
         if !matches!(
             kind,
             TREE_KIND_CONTAINER | TREE_KIND_LEAF | TREE_KIND_FEATURE
@@ -267,13 +289,13 @@ fn post_order_tree_nodes(payload: &[u8]) -> Option<Vec<TreeNodeInfo>> {
             return None;
         }
         let (is_part, child_count) = if kind == TREE_KIND_LEAF {
-            if View::u32_le_at(payload, offset + kind_offset + 4) != Some(u32::MAX) {
+            if View::u32_le_at(payload, kind_at.checked_add(4)?) != Some(u32::MAX) {
                 return None;
             }
             (false, 0)
         } else {
-            let flag = View::u32_le_at(payload, offset + kind_offset + 12)?;
-            let count = View::u32_le_at(payload, offset + kind_offset + 16)?;
+            let flag = View::u32_le_at(payload, kind_at.checked_add(12)?)?;
+            let count = View::u32_le_at(payload, kind_at.checked_add(16)?)?;
             (flag == 1, count)
         };
         if stack.len() >= MAX_TREE_DEPTH {
@@ -329,10 +351,16 @@ fn record_name(payload: &[u8], at: usize) -> Option<(String, usize)> {
 
 fn object_markers(payload: &[u8]) -> Vec<(usize, u32)> {
     let mut out = Vec::new();
-    let mut at = 0;
+    let mut at = 0_usize;
     while let Some(found) = find_from(payload, &OBJECT_MARKER, at) {
-        at = found + 1;
-        if let Some(id) = View::u32_le_at(payload, found + OBJECT_MARKER.len()) {
+        let Some(next_at) = found.checked_add(1) else {
+            break;
+        };
+        at = next_at;
+        if let Some(id) = found
+            .checked_add(OBJECT_MARKER.len())
+            .and_then(|off| View::u32_le_at(payload, off))
+        {
             out.push((found, id));
         }
     }
@@ -351,17 +379,38 @@ fn copy_paths(bytes: &[u8]) -> Vec<Vec<u32>> {
     let mut out = Vec::new();
     let mut at = PATH_LEAD;
     while at < bytes.len() && out.len() < MAX_PATHS {
-        let open = bytes[at - PATH_LEAD..at].iter().all(|byte| *byte == 0)
+        let Some(lead_start) = at.checked_sub(PATH_LEAD) else {
+            break;
+        };
+        let open = bytes
+            .get(lead_start..at)
+            .is_some_and(|lead| lead.iter().all(|byte| *byte == 0))
             && View::u32_le_at(bytes, at) == Some(PATH_OPEN);
         if !open {
-            at += 1;
+            let Some(next_at) = at.checked_add(1) else {
+                break;
+            };
+            at = next_at;
             continue;
         }
         let path: Vec<u32> = (1..=MAX_PATH_DEPTH)
-            .map_while(|index| View::u32_le_at(bytes, at + 4 * index))
+            .map_while(|index| {
+                index
+                    .checked_mul(4)
+                    .and_then(|off| at.checked_add(off))
+                    .and_then(|pos| View::u32_le_at(bytes, pos))
+            })
             .take_while(|id| *id > PATH_OPEN)
             .collect();
-        at += 4 * (path.len() + 1);
+        let Some(step) = path
+            .len()
+            .checked_add(1)
+            .and_then(|words| words.checked_mul(4))
+            .and_then(|bytes_len| at.checked_add(bytes_len))
+        else {
+            break;
+        };
+        at = step;
         if !path.is_empty() {
             out.push(path);
         }
@@ -370,12 +419,13 @@ fn copy_paths(bytes: &[u8]) -> Vec<Vec<u32>> {
 }
 
 fn object_header(payload: &[u8], at: usize) -> Option<(u32, u32)> {
-    let tail = at + scene_object_header::CLASS_TAIL;
-    let tail_matches = payload.get(tail..tail + CLASS_TAIL.len()) == Some(CLASS_TAIL.as_slice());
+    let tail = at.checked_add(scene_object_header::CLASS_TAIL)?;
+    let tail_end = tail.checked_add(CLASS_TAIL.len())?;
+    let tail_matches = payload.get(tail..tail_end) == Some(CLASS_TAIL.as_slice());
     tail_matches.then_some(())?;
     Some((
-        View::u32_le_at(payload, at + scene_object_header::VERSION)?,
-        View::u32_le_at(payload, at + scene_object_header::CLASS)?,
+        View::u32_le_at(payload, at.checked_add(scene_object_header::VERSION)?)?,
+        View::u32_le_at(payload, at.checked_add(scene_object_header::CLASS)?)?,
     ))
 }
 
@@ -419,11 +469,11 @@ fn scene_record(name: String, role: Role, class: u32, record: &[u8]) -> SceneRec
 /// after its class GUID.
 fn embedded_set(bytes: &[u8]) -> Option<(u32, &[u8])> {
     let tail = find_from(bytes, &CLASS_TAIL, scene_object_header::CLASS_TAIL)?;
-    let class = View::u32_le_at(
-        bytes,
-        tail - scene_object_header::CLASS_TAIL + scene_object_header::CLASS,
-    )?;
-    Some((class, bytes.get(tail + CLASS_TAIL.len()..)?))
+    let class_at = tail
+        .checked_sub(scene_object_header::CLASS_TAIL)?
+        .checked_add(scene_object_header::CLASS)?;
+    let class = View::u32_le_at(bytes, class_at)?;
+    Some((class, bytes.get(tail.checked_add(CLASS_TAIL.len())?..)?))
 }
 
 fn kept(parsed: Vec<Property>) -> Vec<(String, PropertyValue)> {
@@ -436,14 +486,16 @@ fn kept(parsed: Vec<Property>) -> Vec<(String, PropertyValue)> {
 }
 
 fn locate_matrix(record: &[u8], guid_end: usize) -> Option<(usize, Transform, bool)> {
-    let flag = |offset: usize, value: u8| record.get(guid_end + offset) == Some(&value);
+    let flag = |offset: usize, value: u8| {
+        guid_end.checked_add(offset).and_then(|pos| record.get(pos)) == Some(&value)
+    };
     let fixed = if flag(
         scene_record_matrix_short::FLAG,
         scene_record_matrix_short::FLAG_VALUE,
     ) {
-        Some(guid_end + scene_record_matrix_short::MATRIX)
+        guid_end.checked_add(scene_record_matrix_short::MATRIX)
     } else if flag(scene_record_matrix::FLAG, scene_record_matrix::FLAG_VALUE) {
-        Some(guid_end + scene_record_matrix::MATRIX)
+        guid_end.checked_add(scene_record_matrix::MATRIX)
     } else {
         None
     };
@@ -453,8 +505,12 @@ fn locate_matrix(record: &[u8], guid_end: usize) -> Option<(usize, Transform, bo
         return Some(found);
     }
     let last = record.len().checked_sub(MATRIX_BYTES)?;
-    (guid_end + 1..=last)
-        .filter(|&at| record[at - 1] == scene_record_matrix::FLAG_VALUE)
+    let search_start = guid_end.checked_add(1)?;
+    (search_start..=last)
+        .filter(|&at| {
+            at.checked_sub(1).and_then(|prev| record.get(prev))
+                == Some(&scene_record_matrix::FLAG_VALUE)
+        })
         .find_map(|at| {
             let transform = matrix(record, at)?;
             (transform.rigid_deviation() <= ORTHONORMAL_TOLERANCE).then_some((at, transform, true))
@@ -467,7 +523,7 @@ fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
         if record_name(payload, found).is_some() {
             return Some(found);
         }
-        from = found + NAME_MARKER.len();
+        from = found.checked_add(NAME_MARKER.len())?;
     }
 }
 
@@ -478,8 +534,9 @@ pub(crate) fn marked_text(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     if bytes.get(at..count_at)? != NAME_MARKER {
         return None;
     }
-    let start = count_at + 1;
-    let end = start + 2 * usize::from(*bytes.get(count_at)?);
+    let start = count_at.checked_add(1)?;
+    let byte_len = usize::from(*bytes.get(count_at)?).checked_mul(2)?;
+    let end = start.checked_add(byte_len)?;
     Some((printable(bytes.get(start..end)?)?, end))
 }
 
@@ -496,56 +553,79 @@ struct Property {
 fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
     let mut out = Vec::new();
     let mut unread = None;
-    let mut at = 0;
+    let mut at = 0_usize;
     while let Some(found) = find_from(record, &PROPERTY_MARKER, at) {
-        at = found + PROPERTY_MARKER.len();
+        let Some(next_at) = found.checked_add(PROPERTY_MARKER.len()) else {
+            break;
+        };
+        at = next_at;
         let Some(length) = View::u32_le_at(record, at)
             .filter(|length| *length >= 2 && *length <= MAX_PROPERTY_NAME && length % 2 == 0)
         else {
             continue;
         };
-        let Some(name) = utf16(record, at + 4, length) else {
+        let Some(name_at) = at.checked_add(4) else {
+            break;
+        };
+        let Some(name) = utf16(record, name_at, length) else {
             continue;
         };
         let Ok(name_bytes) = usize::try_from(length) else {
             continue;
         };
-        let value_at = at + 4 + name_bytes;
+        let Some(value_at) = name_at.checked_add(name_bytes) else {
+            break;
+        };
         let Some(kind) = View::u16_le_at(record, value_at) else {
+            break;
+        };
+        let Some(body_at) = value_at.checked_add(2) else {
             break;
         };
         let (value, end) = match kind {
             REAL_PROPERTY => {
-                let Some(value) = View::f64_le_at(record, value_at + 2) else {
+                let Some(value) = View::f64_le_at(record, body_at) else {
                     break;
                 };
-                (PropertyValue::Real(value), value_at + 10)
+                let Some(end) = body_at.checked_add(8) else {
+                    break;
+                };
+                (PropertyValue::Real(value), end)
             }
             STRING_PROPERTY => {
-                let Some(length) = View::u32_le_at(record, value_at + 2) else {
+                let Some(length) = View::u32_le_at(record, body_at) else {
                     break;
                 };
-                let Some(text) = utf16(record, value_at + 6, length) else {
+                let Some(text_at) = body_at.checked_add(4) else {
+                    break;
+                };
+                let Some(text) = utf16(record, text_at, length) else {
                     break;
                 };
                 let Ok(text_bytes) = usize::try_from(length) else {
                     break;
                 };
-                (PropertyValue::Text(text), value_at + 6 + text_bytes)
-            }
-            INTEGER_PROPERTY => {
-                let Some(value) = View::i32_le_at(record, value_at + 2) else {
+                let Some(end) = text_at.checked_add(text_bytes) else {
                     break;
                 };
-                (PropertyValue::Integer(value), value_at + 6)
+                (PropertyValue::Text(text), end)
+            }
+            INTEGER_PROPERTY => {
+                let Some(value) = View::i32_le_at(record, body_at) else {
+                    break;
+                };
+                let Some(end) = body_at.checked_add(4) else {
+                    break;
+                };
+                (PropertyValue::Integer(value), end)
             }
             EMPTY_PROPERTY => {
-                at = value_at + 2;
+                at = body_at;
                 continue;
             }
             _ => {
                 unread.get_or_insert(name);
-                at = value_at + 2;
+                at = body_at;
                 continue;
             }
         };
@@ -566,9 +646,12 @@ fn utf16(bytes: &[u8], at: usize, length: u32) -> Option<String> {
 
 fn matrix(payload: &[u8], at: usize) -> Option<Transform> {
     let m = View::finite_f64s_le_at::<16>(payload, at)?;
-    Transform::from_matrix(std::array::from_fn(|row| {
-        [m[row], m[4 + row], m[8 + row], m[12 + row]]
-    }))?
+    Transform::from_matrix([
+        [m[0], m[4], m[8], m[12]],
+        [m[1], m[5], m[9], m[13]],
+        [m[2], m[6], m[10], m[14]],
+        [m[3], m[7], m[11], m[15]],
+    ])?
     .scaled_translation(Magnification::MILLIMETERS_PER_METER.into())
 }
 

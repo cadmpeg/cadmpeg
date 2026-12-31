@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plane curves of a view: polylines, circles, ellipses, their arcs, and NURBS
 //! curves.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -24,7 +25,7 @@ use super::area;
 const ON_CONIC_RELATIVE_TOLERANCE: f64 = 1.0e-6;
 
 pub(super) fn atan2(y: f64, x: f64) -> f64 {
-    y.portable_atan2(x)
+    cadmpeg_ir::numeric::planar::planar_angle(x, y)
 }
 
 pub(super) fn stroke(
@@ -178,7 +179,7 @@ fn nurbs(
 
 fn directed_sweep(ahead: f64) -> f64 {
     let turn = std::f64::consts::TAU;
-    let sweep = ahead.rem_euclid(turn);
+    let sweep = f64::rem_euclid(ahead, turn);
     if sweep <= turn * FULL_TURN_RELATIVE_TOLERANCE || near_turn(sweep, turn) {
         turn
     } else {

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded ISO 14739-1 PRC binary header, file-structure table, section
 //! framing, and `ModelFileData` bitstream metadata reader.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, ParseError, View};
 use cadmpeg_core::CodecError;
+
+use crate::bitstream::BitReader;
 
 /// Three-byte ASCII signature at the start of every PRC stream and
 /// `FileStructureHeader`.
@@ -42,14 +45,6 @@ const MAX_MODEL_FILE_ATTRIBUTES: usize = 256;
 /// Maximum key-value pairs read from one `ModelFileData` attribute group.
 // resource-cap: MAX_MODEL_FILE_PAIRS = 2
 const MAX_MODEL_FILE_PAIRS: usize = 256;
-
-/// Maximum byte length of a single string decoded from a PRC bitstream.
-// resource-cap: MAX_BITSTREAM_STRING_BYTES = 2
-const MAX_BITSTREAM_STRING_BYTES: usize = 4_096;
-
-/// Maximum schema entries skipped before `PRC_TYPE_ASM_ModelFile`.
-// resource-cap: MAX_SCHEMA_ENTRIES = 2
-const MAX_SCHEMA_ENTRIES: usize = 256;
 
 /// Local parse error converted into [`CodecError`].
 struct PrcParseError(String);
@@ -157,21 +152,41 @@ pub(crate) struct SectionSpan {
     pub(crate) kind: SectionKind,
     pub(crate) start: usize,
     pub(crate) end: usize,
+    len: usize,
 }
 
 impl SectionSpan {
     pub(crate) const fn len(self) -> usize {
-        self.end - self.start
+        self.len
     }
 }
 
+/// Real-valued attribute pair extracted from `ModelFileData` (`pair_type == 2`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ModelFileRealAttribute {
+    pub(crate) attr_title: Option<String>,
+    pub(crate) pair_title: Option<String>,
+    pub(crate) value: f64,
+}
+
+/// Root `FileStructure` product occurrence reference from `ModelFileData`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ModelFileRootOccurrence {
+    pub(crate) file_structure_uuid: [u32; 4],
+    pub(crate) occurrence_index: u32,
+}
+
 /// Metadata extracted from the compressed `ModelFileData` bitstream.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct ModelFileMetadata {
     pub(crate) schema_entry_count: u32,
     pub(crate) entity_type: u32,
     pub(crate) internal_version: Option<i32>,
     pub(crate) model_name: Option<String>,
+    pub(crate) real_attributes: Vec<ModelFileRealAttribute>,
+    pub(crate) unit_from_cad_file: Option<bool>,
+    pub(crate) unit_mm: Option<f64>,
+    pub(crate) root_occurrences: Vec<ModelFileRootOccurrence>,
 }
 
 /// Returns whether `bytes` begins with a structurally valid ISO 14739-1 PRC
@@ -236,7 +251,10 @@ pub(crate) fn looks_like_prc_header(bytes: &[u8]) -> bool {
         }
         let mut prev_offset = None;
         for slot in 0..n_sec {
-            let Some(pos) = after_n_sec.checked_add(slot * 4) else {
+            let Some(slot_offset) = slot.checked_mul(4) else {
+                return false;
+            };
+            let Some(pos) = after_n_sec.checked_add(slot_offset) else {
                 return false;
             };
             let Some(offset) = View::u32_le_at(bytes, pos) else {
@@ -264,7 +282,10 @@ pub(crate) fn looks_like_prc_header(bytes: &[u8]) -> bool {
         let Some(model_file_offset) = View::u32_le_at(bytes, cursor) else {
             return false;
         };
-        let Some(file_size) = View::u32_le_at(bytes, cursor + 4) else {
+        let Some(file_size_offset) = cursor.checked_add(4) else {
+            return false;
+        };
+        let Some(file_size) = View::u32_le_at(bytes, file_size_offset) else {
             return false;
         };
         if file_size == 0 || model_file_offset >= file_size {
@@ -432,7 +453,10 @@ pub(crate) fn structure_section_spans(
     let effective_limit = usize::try_from(header.file_size)
         .unwrap_or(stream_len)
         .min(stream_len);
-    let structure_end = if let Some(next) = header.file_structures.get(index + 1) {
+    let structure_end = if let Some(next) = index
+        .checked_add(1)
+        .and_then(|next_idx| header.file_structures.get(next_idx))
+    {
         let next_start = next.section_offsets.first().copied().ok_or_else(|| {
             CodecError::Malformed("next PRC file structure has no sections".into())
         })?;
@@ -451,13 +475,21 @@ pub(crate) fn structure_section_spans(
     for (slot, &raw_start) in info.section_offsets.iter().enumerate() {
         let start = usize::try_from(raw_start)
             .map_err(|_| CodecError::Malformed("PRC section offset overflows usize".into()))?;
-        let end = if let Some(&raw_next) = info.section_offsets.get(slot + 1) {
+        let end = if let Some(&raw_next) = slot
+            .checked_add(1)
+            .and_then(|next_slot| info.section_offsets.get(next_slot))
+        {
             usize::try_from(raw_next)
                 .map_err(|_| CodecError::Malformed("PRC section offset overflows usize".into()))?
         } else {
             structure_end
         };
-        if start < header.header_end || end < start || end > effective_limit {
+        let Some(len) = end.checked_sub(start) else {
+            return Err(CodecError::Malformed(format!(
+                "PRC file structure {index} section {slot} span {start}..{end} is invalid for stream length {effective_limit}"
+            )));
+        };
+        if start < header.header_end || end > effective_limit {
             return Err(CodecError::Malformed(format!(
                 "PRC file structure {index} section {slot} span {start}..{end} is invalid for stream length {effective_limit}"
             )));
@@ -466,6 +498,7 @@ pub(crate) fn structure_section_spans(
             kind: SectionKind::from_index(slot),
             start,
             end,
+            len,
         });
     }
     Ok(spans)
@@ -497,30 +530,14 @@ pub(crate) fn format_uuid(uuid: [u32; 4]) -> String {
     )
 }
 
-/// Reads the header, internal version attribute, and model name from an
-/// inflated `ModelFileData` bitstream (ISO 14739-1 §6.3 / §7.1).
+/// Reads the header, attributes (including compressed IEEE-754 double pairs),
+/// model name, unit scalar, and root occurrence references from an inflated
+/// `ModelFileData` bitstream (ISO 14739-1 §6.3 / §7.1).
 pub(crate) fn read_model_file_metadata(bytes: &[u8]) -> Result<ModelFileMetadata, CodecError> {
     let mut reader = BitReader::new(bytes);
     let schema_entry_count = reader.read_u32()?;
-    let Ok(schema_count) = usize::try_from(schema_entry_count) else {
-        return Err(CodecError::Malformed(
-            "PRC ModelFileData schema count overflows usize".into(),
-        ));
-    };
-    if schema_count > MAX_SCHEMA_ENTRIES {
-        return Err(CodecError::Malformed(format!(
-            "PRC ModelFileData declares {schema_entry_count} schema entries"
-        )));
-    }
     if schema_entry_count > 0 {
-        // Schema patching precedes the entity stream when non-empty; record
-        // the schema count without speculating past unknown schema tokens.
-        return Ok(ModelFileMetadata {
-            schema_entry_count,
-            entity_type: 0,
-            internal_version: None,
-            model_name: None,
-        });
+        reader.skip_schema_entries(schema_entry_count)?;
     }
 
     let entity_type = reader.read_u32()?;
@@ -540,7 +557,7 @@ pub(crate) fn read_model_file_metadata(bytes: &[u8]) -> Result<ModelFileMetadata
     }
 
     let mut internal_version = None;
-    let mut skipped_unknown_pair = false;
+    let mut real_attributes = Vec::new();
     for _ in 0..attr_count {
         let attr_type = reader.read_u32()?;
         if attr_type != PRC_TYPE_MISC_ATTRIBUTE {
@@ -566,11 +583,17 @@ pub(crate) fn read_model_file_metadata(bytes: &[u8]) -> Result<ModelFileMetadata
         }
         for _ in 0..pair_count {
             let pair_title_is_int = reader.read_bit()?;
-            if pair_title_is_int {
+            let pair_title = if pair_title_is_int {
                 reader.skip_u32()?;
+                None
             } else {
-                reader.skip_string()?;
-            }
+                let text = reader.read_string()?;
+                if text.is_empty() {
+                    None
+                } else {
+                    Some(text)
+                }
+            };
             let pair_type = reader.read_u32()?;
             match pair_type {
                 1 => {
@@ -581,47 +604,81 @@ pub(crate) fn read_model_file_metadata(bytes: &[u8]) -> Result<ModelFileMetadata
                         internal_version = Some(value);
                     }
                 }
+                2 => {
+                    let value = reader.read_double()?;
+                    real_attributes.push(ModelFileRealAttribute {
+                        attr_title: attr_title.clone(),
+                        pair_title,
+                        value,
+                    });
+                }
                 3 => {
                     reader.skip_u32()?;
                 }
                 4 => {
                     reader.skip_string()?;
                 }
-                _ => {
-                    // Pair type 2 (ISO 14739-1 compressed IEEE double) or an
-                    // unrecognized pair type requires full float bitstream
-                    // decoding; stop before reading the model name.
-                    skipped_unknown_pair = true;
-                    break;
+                other => {
+                    return Err(CodecError::Malformed(format!(
+                        "unsupported PRC ModelFileData attribute pair type {other}"
+                    )));
                 }
             }
         }
-        if skipped_unknown_pair {
-            break;
-        }
     }
 
-    let model_name = if skipped_unknown_pair {
+    let mut current_name = String::new();
+    let model_name_raw = reader.read_string_cached(&mut current_name)?;
+    let model_name = if model_name_raw.is_empty() {
         None
     } else {
-        let same_as_current = reader.read_bit()?;
-        if same_as_current {
-            None
-        } else {
-            let text = reader.read_string()?;
-            if text.is_empty() {
-                None
-            } else {
-                Some(text)
+        Some(model_name_raw)
+    };
+
+    let mut unit_from_cad_file = None;
+    let mut unit_mm = None;
+    let mut root_occurrences = Vec::new();
+    if !reader.is_only_zero_padding() {
+        unit_from_cad_file = Some(reader.read_bit()?);
+        let unit = reader.read_double()?;
+        if !unit.is_finite() || unit <= 0.0 {
+            return Err(CodecError::Malformed(format!(
+                "PRC ModelFileData unit scalar {unit} must be finite and positive"
+            )));
+        }
+        unit_mm = Some(unit);
+
+        if !reader.is_only_zero_padding() {
+            let root_count_u32 = reader.read_u32()?;
+            let root_count = usize::try_from(root_count_u32).map_err(|_| {
+                CodecError::Malformed("PRC root occurrence count overflows usize".into())
+            })?;
+            if root_count > MAX_FILE_STRUCTURES {
+                return Err(CodecError::Malformed(format!(
+                    "PRC ModelFileData declares {root_count} root occurrences, exceeding {MAX_FILE_STRUCTURES}"
+                )));
+            }
+            root_occurrences.reserve(root_count);
+            for _ in 0..root_count {
+                let file_structure_uuid = reader.read_uuid()?;
+                let occurrence_index = reader.read_u32()?;
+                root_occurrences.push(ModelFileRootOccurrence {
+                    file_structure_uuid,
+                    occurrence_index,
+                });
             }
         }
-    };
+    }
 
     Ok(ModelFileMetadata {
         schema_entry_count,
         entity_type,
         internal_version,
         model_name,
+        real_attributes,
+        unit_from_cad_file,
+        unit_mm,
+        root_occurrences,
     })
 }
 
@@ -656,112 +713,6 @@ fn read_uncompressed_blocks(view: &mut View<'_>) -> Result<Vec<UncompressedBlock
         blocks.push(UncompressedBlock { offset, size });
     }
     Ok(blocks)
-}
-
-/// MSB-first ISO 14739-1 bitstream reader over an in-memory buffer.
-struct BitReader<'a> {
-    bytes: &'a [u8],
-    bit_pos: usize,
-}
-
-impl<'a> BitReader<'a> {
-    const fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, bit_pos: 0 }
-    }
-
-    fn read_bit(&mut self) -> Result<bool, CodecError> {
-        let byte_index = self.bit_pos >> 3;
-        let bit_offset = 7 - (self.bit_pos & 7);
-        let byte = *self
-            .bytes
-            .get(byte_index)
-            .ok_or_else(|| CodecError::Malformed("truncated PRC bitstream".into()))?;
-        self.bit_pos = self
-            .bit_pos
-            .checked_add(1)
-            .ok_or_else(|| CodecError::Malformed("PRC bitstream position overflow".into()))?;
-        Ok(((byte >> bit_offset) & 1) != 0)
-    }
-
-    fn read_byte(&mut self) -> Result<u8, CodecError> {
-        let mut value = 0_u8;
-        for _ in 0..8 {
-            value <<= 1;
-            if self.read_bit()? {
-                value |= 1;
-            }
-        }
-        Ok(value)
-    }
-
-    fn read_u32(&mut self) -> Result<u32, CodecError> {
-        let mut value = 0_u32;
-        let mut shift = 0_u32;
-        while self.read_bit()? {
-            if shift >= 32 {
-                return Err(CodecError::Malformed(
-                    "PRC unsigned integer exceeds 32 bits".into(),
-                ));
-            }
-            let byte = self.read_byte()?;
-            value |= u32::from(byte) << shift;
-            shift += 8;
-        }
-        Ok(value)
-    }
-
-    fn skip_u32(&mut self) -> Result<(), CodecError> {
-        self.read_u32().map(|_| ())
-    }
-
-    fn read_i32(&mut self) -> Result<i32, CodecError> {
-        let mut raw = 0_u32;
-        let mut shift = 0_u32;
-        let mut last = 0_u8;
-        while self.read_bit()? {
-            if shift >= 32 {
-                return Err(CodecError::Malformed(
-                    "PRC signed integer exceeds 32 bits".into(),
-                ));
-            }
-            last = self.read_byte()?;
-            raw |= u32::from(last) << shift;
-            shift += 8;
-        }
-        if shift > 0 && shift < 32 && (last & 0x80) != 0 {
-            raw |= !0_u32 << shift;
-        }
-        let signed = if (raw & 0x8000_0000) != 0 {
-            i64::from(raw) - (1_i64 << 32)
-        } else {
-            i64::from(raw)
-        };
-        i32::try_from(signed)
-            .map_err(|_| CodecError::Malformed("PRC signed integer out of i32 range".into()))
-    }
-
-    fn skip_string(&mut self) -> Result<(), CodecError> {
-        self.read_string().map(|_| ())
-    }
-
-    fn read_string(&mut self) -> Result<String, CodecError> {
-        if !self.read_bit()? {
-            return Ok(String::new());
-        }
-        let length_u32 = self.read_u32()?;
-        let length = usize::try_from(length_u32)
-            .map_err(|_| CodecError::Malformed("PRC string length overflows usize".into()))?;
-        if length > MAX_BITSTREAM_STRING_BYTES {
-            return Err(CodecError::Malformed(format!(
-                "PRC string length {length} exceeds {MAX_BITSTREAM_STRING_BYTES}"
-            )));
-        }
-        let mut buf = Vec::with_capacity(length);
-        for _ in 0..length {
-            buf.push(self.read_byte()?);
-        }
-        Ok(String::from_utf8_lossy(&buf).into_owned())
-    }
 }
 
 #[cfg(test)]

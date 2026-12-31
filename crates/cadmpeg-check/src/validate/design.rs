@@ -71,9 +71,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::report::Severity;
 
-use super::record_finding;
 use index::DesignIndex;
 use matching::Matchers;
 use walk::{BoundDimension, Collect, SelectionView};
@@ -168,7 +166,7 @@ pub(super) fn check_design<'a>(
     let _depth = ctx.enter_nested("IR design validation")?;
     let (held, dangling) = collect(ctx, ir, &index)?;
     caches::check_caches(ctx, &index.records, &held, findings)?;
-    dimensions::check_dimensions(&index.records, &held, findings);
+    dimensions::check_dimensions(&index.records, &held, findings)?;
     index.add_dependencies(&held);
     sheet_metal::check(&index, findings);
     selections::check_dependency_cycles(&index, findings);
@@ -183,7 +181,7 @@ pub(super) fn check_design<'a>(
     ops::check_unread(&index.records, &held, findings);
     ops::check_native_keys(&held, findings);
     folds::check(&index, matchers, &held, findings);
-    picked::check(&index, matchers, findings);
+    picked::check(&index, matchers, findings)?;
     sheets::check(&index, findings);
     materials::check(&index, matchers, findings);
     references::report(dangling, findings);
@@ -455,21 +453,14 @@ fn definitions(overrides: &Overrides) -> impl Iterator<Item = (&str, &FeatureDef
 }
 
 pub(super) fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    record_finding(
-        findings,
-        Check::Design,
-        Severity::Error,
-        Some(entity),
-        message,
-    );
+    crate::validate::record_error(findings, Check::Design, entity, message);
+}
+
+/// Records that `entity` names `target`, which is not where the design needs it.
+fn missing_record(findings: &mut Vec<Finding>, entity: &str, target: &str, message: Ruled<'_>) {
+    crate::validate::record_missing(findings, Check::Design, entity, target, message);
 }
 
 fn warning(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::record_finding(
-        findings,
-        Check::Design,
-        Severity::Warning,
-        Some(entity),
-        message,
-    );
+    crate::validate::record_warning(findings, Check::Design, entity, message);
 }

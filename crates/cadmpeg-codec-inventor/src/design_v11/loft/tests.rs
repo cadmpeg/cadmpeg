@@ -51,12 +51,17 @@ fn partial_projection_keeps_options_and_other_native_families() {
         let mut inventory = FeatureInventory::default();
         inventory.features.push(source);
         inventory.properties.extend(properties);
+        let index = FinishIndex::new(
+            &inventory,
+            &[],
+            reads.parameters,
+            crate::design_v11::operations::selections::SketchData::default(),
+        );
         project(
             &ctx,
             &mut ir,
             &inventory,
-            &[],
-            reads,
+            &index,
             &std::collections::BTreeMap::new(),
             &mut losses,
         )

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded `MessagePack` value decoder for `Shapr3D` `SQLite` binary payloads.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::convert::{f64_from_i64, f64_from_u64};
 use cadmpeg_core::decode::{index_from_u32, View};
@@ -110,11 +111,11 @@ fn decode_value(
         0xc2 => MsgPackValue::Bool(false),
         0xc3 => MsgPackValue::Bool(true),
         0xc4..=0xc6 => {
-            let len = read_len(view, marker - 0xc4)?;
+            let len = read_len(view, whole(marker.checked_sub(0xc4))?)?;
             MsgPackValue::Bin(whole(view.take(len))?.to_vec())
         }
         0xc7..=0xc9 => {
-            let len = read_len(view, marker - 0xc7)?;
+            let len = read_len(view, whole(marker.checked_sub(0xc7))?)?;
             read_ext(view, len)?
         }
         0xca => MsgPackValue::Float(f64::from(whole(view.f32_be())?)),
@@ -130,17 +131,21 @@ fn decode_value(
         0xd2 => MsgPackValue::Int(i64::from(i32::from_be_bytes(whole(view.array())?))),
         // endian-exception: reconstructed-scalar
         0xd3 => MsgPackValue::Int(i64::from_be_bytes(whole(view.array())?)),
-        0xd4..=0xd8 => read_ext(view, 1 << (marker - 0xd4))?,
+        0xd4..=0xd8 => {
+            let shift = whole(marker.checked_sub(0xd4))?;
+            let len = whole(1_usize.checked_shl(u32::from(shift)))?;
+            read_ext(view, len)?
+        }
         0xd9..=0xdb => {
-            let len = read_len(view, marker - 0xd9)?;
+            let len = read_len(view, whole(marker.checked_sub(0xd9))?)?;
             read_str(view, len)?
         }
         0xdc | 0xdd => {
-            let len = read_len(view, marker - 0xdb)?;
+            let len = read_len(view, whole(marker.checked_sub(0xdb))?)?;
             read_array(view, len, depth, budget)?
         }
         0xde | 0xdf => {
-            let len = read_len(view, marker - 0xdd)?;
+            let len = read_len(view, whole(marker.checked_sub(0xdd))?)?;
             read_map(view, len, depth, budget)?
         }
         // endian-exception: reconstructed-scalar
@@ -170,14 +175,18 @@ fn read_items<T>(
     budget: &mut usize,
     read: impl Fn(&mut View<'_>, usize, &mut usize) -> Result<T, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
-    if len > view.remaining() / min_bytes || len > *budget {
+    let max_len = whole(view.remaining().checked_div(min_bytes))?;
+    if len > max_len || len > *budget {
         return Err(CodecError::malformed(
             "MessagePack collection length exceeds remaining input or budget",
         ));
     }
+    let next_depth = depth
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("MessagePack nesting exceeds limit"))?;
     let mut items = Vec::with_capacity(len);
     for _ in 0..len {
-        items.push(read(view, depth + 1, budget)?);
+        items.push(read(view, next_depth, budget)?);
     }
     Ok(items)
 }

@@ -153,6 +153,7 @@ pub(in crate::design::ops) fn joint_kind_samples() -> Vec<JointKind> {
             joints: None,
         },
         JointKind::Native(text("codec:native")),
+        JointKind::ConcentricLocked,
     ]
 }
 

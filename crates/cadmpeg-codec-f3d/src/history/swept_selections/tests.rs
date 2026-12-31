@@ -10,6 +10,9 @@ use crate::history::extrude_target::Target;
 use crate::test_support::extrusion::{group, new_body, prologue};
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
 use cadmpeg_f3d_native::records::feature::scope::DesignExtrudeScope;
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperandDraft, DesignBodyRecipeReference, DesignOperandOwner,
+};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
 use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
@@ -174,6 +177,27 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
     let id = DesignSelectedProfile::Sketch(sketch(1).id);
     assert_eq!(limited.profile, Some(id));
     assert_eq!(bound(whole, None, sketch(1), &[]).group, None);
+}
+
+/// An inferred face profile gives one face to each member in member order, so
+/// each face is the pick of its member.
+#[test]
+fn an_inferred_face_is_the_face_of_its_member() {
+    let faces = |slots| PlanarProfileRef::historical_faces(4, slots, vec![GROUP.into()]).unwrap();
+    let members = |inferred, slots| {
+        let profiled = bound_under(inferred, faces(slots), None, sketch(1), &[]);
+        profiled.group.unwrap().member_slots
+    };
+    assert_eq!(members(true, vec![7]), [Some(7)]);
+    assert_eq!(members(false, vec![7]), [None]);
+    assert_eq!(members(true, vec![7, 9]), [None]);
+}
+
+#[test]
+fn an_inferred_face_set_does_not_replace_the_face_that_a_member_states() {
+    let assigned = |own: &[Option<i64>]| assigned_slots(own.to_vec(), &[7, 9]);
+    assert_eq!(assigned(&[None, Some(9)]), [Some(7), Some(9)]);
+    assert_eq!(assigned(&[Some(9), None]), [Some(9), None]);
 }
 
 #[test]
@@ -528,6 +552,78 @@ fn leaf_loop_sketch_profiles_resolve_without_exterior_flags_while_enclosing_loop
         profiles: vec![0].try_into().unwrap(),
     };
     assert_eq!(bound(enclosing, None, sk, &entities).profile, None);
+}
+
+/// The faces of a body that limits an extrusion are no set beside its member
+/// where they are several.
+#[test]
+fn a_limit_of_a_body_states_no_member_slots_where_it_has_several_faces() {
+    for (faces, member_slots) in [(vec![7], vec![None]), (vec![7, 8], Vec::new())] {
+        let mut scopes = [scope()];
+        let role = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
+        let mut groups = [group(80, 90, &[91], role)];
+        let body = DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+            id: "f3d:Design/BulkStream.dat:design-body-recipe-operand#91".to_owned(),
+            scope_record_index: 80,
+            owner: DesignOperandOwner::Group {
+                group_record_index: 90,
+                group_member_ordinal: 0,
+            },
+            record_index: 91,
+            byte_offset: 0,
+            class_tag: "312".to_owned().try_into().unwrap(),
+            asset_id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            asset_id_offset: 56,
+            context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            context_id_offset: 132,
+            selector_tail: None,
+            references: vec![DesignBodyRecipeReference {
+                design_reference: 301,
+                design_reference_offset: 25,
+                form: 33,
+                form_offset: 33,
+                candidate_faces: Vec::new(),
+                preceding_candidate_faces: Vec::new(),
+                preceding_body_slots: vec![1],
+            }],
+            nested_record_index: 94,
+            nested_record_index_offset: 38,
+            recipe_id: "f3d:Design/BulkStream.dat:recipe#91".to_owned(),
+            resolved_face_slot: None,
+            resolved_body_state_id: Some(4),
+            resolved_body_slot: Some(1),
+            resolved_body_face_slots: faces.clone(),
+            next_record_index: 95,
+            next_byte_offset: 300,
+        })
+        .unwrap();
+        let profile = PlanarProfileRef::Sketch(sketch(1).id);
+        let extrusion = new_body(&scopes[0], ProfileRef::Planar(profile));
+        let sources = Sources {
+            scopes: &scopes,
+            groups: &groups,
+            faces: &[],
+            bodies: &[body],
+            sketches: &[sketch(1)],
+            spatial_sketches: &[],
+            entities: &[],
+            trimmed: &TrimmedRegions::within(1.0e-6),
+            linear_tolerance: 1.0e-6,
+            work: &ProfileGeometryWork::new(),
+        };
+        let selected = read((&[extrusion], &Targets::default()), &[], &sources);
+        selected.state(&mut scopes, &mut groups);
+        let [group] = groups;
+        let selected = group.selected.expect("the faces of the body");
+        assert_eq!(selected.slots, faces);
+        assert_eq!(selected.member_slots, member_slots);
+    }
 }
 
 #[test]

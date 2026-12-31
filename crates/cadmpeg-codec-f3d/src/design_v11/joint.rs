@@ -7,6 +7,8 @@
 //! row), its connectors are the joint's solved frames, and the limits and
 //! rest are the motion record's lanes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -57,7 +59,7 @@ mod geometric_relationship;
 
 pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 const UNRESOLVED_MEMBER_OPTION: &str = "f3d:unresolved_member.";
 
 #[derive(Clone, Copy, Default)]
@@ -320,13 +322,14 @@ impl<'a> Places<'a> {
         if let Some(stated) = stated {
             if stated == owner {
                 placements.push(Transform::identity());
-            }
-            for occurrence in self
-                .occurrences
-                .iter()
-                .filter(|occurrence| &occurrence.prototype == stated)
-            {
-                placements.push(self.reached(&occurrence.id, owner)?.placement?);
+            } else {
+                for occurrence in self
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| &occurrence.prototype == stated)
+                {
+                    placements.push(self.reached(&occurrence.id, owner)?.placement?);
+                }
             }
         }
         (!placements.is_empty()).then_some(placements)
@@ -1296,6 +1299,9 @@ impl<'a> Site<'_, 'a> {
                     Ok(path) => self.through(path),
                     Err(()) => Some(PickContext::Definition(DefinitionRef::new(home.clone()))),
                 };
+                if datum.is_none() && context.is_none() && connector.names_origin() {
+                    return Some(JointConnector::on_component(None, Anchor::Current, *frame));
+                }
                 (pick(target, context, native), Vec::new(), true)
             }
             (OperandContainer::Occurrence { .. }, None) => {
@@ -1344,6 +1350,9 @@ impl<'a> Site<'_, 'a> {
         let source = self.inputs.source(joint);
         insert_state(&source, &mut native_options);
         let additional = source.additional_members;
+        let member_end = 2_usize
+            .checked_add(additional.len())
+            .ok_or("too many rigid-group members")?;
         let mut seen = BTreeSet::new();
         for (index, (member_joint, connector)) in connectors.into_iter().enumerate() {
             let ordinal = if index < 2 || additional.is_empty() {
@@ -1351,7 +1360,7 @@ impl<'a> Site<'_, 'a> {
             } else {
                 let Some(ordinal) =
                     cadmpeg_f3d_native::ids::assembly_group_member(&joint.id, &member_joint.id)
-                        .filter(|ordinal| (2..2 + additional.len()).contains(ordinal))
+                        .filter(|ordinal| (2..member_end).contains(ordinal))
                 else {
                     continue;
                 };
@@ -1393,7 +1402,9 @@ impl<'a> Site<'_, 'a> {
             return Err("no rigid-group members resolve; locators stay native");
         }
         for (index, locator) in additional.iter().enumerate() {
-            let ordinal = index + 2;
+            let ordinal = index
+                .checked_add(2)
+                .ok_or("rigid-group member ordinal overflows usize")?;
             if seen.contains(&ordinal) {
                 continue;
             }

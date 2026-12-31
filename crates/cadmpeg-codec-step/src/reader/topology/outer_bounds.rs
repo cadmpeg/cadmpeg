@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The outer loop of a face that declares several `FACE_OUTER_BOUND`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -131,10 +132,17 @@ fn enclosing_loop(
     for id in loops {
         let points = polygon(index, id, plane, tolerance)?;
         let area = polygon_area_twice(&points)?.get().abs();
+        let len = points.len();
+        let has_repeated = (0..len).any(|i| {
+            let Some(next) = i.checked_add(1).and_then(|n| n.checked_rem(len)) else {
+                return true;
+            };
+            points.get(i) == points.get(next)
+        });
         if !area.is_finite()
             || area <= 0.0
-            || (0..points.len()).any(|i| points[i] == points[(i + 1) % points.len()])
-            || !work.charge_by(points.len().checked_mul(points.len())?)
+            || has_repeated
+            || !work.charge_by(len.checked_mul(len)?)
         {
             return None;
         }
@@ -151,7 +159,10 @@ fn enclosing_loop(
         .map(|(position, _)| position)?;
     let mut pair_work = 0_usize;
     for (i, p) in polygons.iter().enumerate() {
-        for q in &polygons[i + 1..] {
+        let Some(rest) = i.checked_add(1).and_then(|start| polygons.get(start..)) else {
+            break;
+        };
+        for q in rest {
             pair_work = pair_work.checked_add(p.len().checked_mul(q.len())?)?;
         }
     }

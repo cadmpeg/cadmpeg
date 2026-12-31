@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Radial-ring, child-list, wire ownership and shell connectivity checks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{index_from_u32, insert_unique};
@@ -30,6 +32,16 @@ const STATUS_CLOSED_TWO: u8 = 4;
 
 const PARALLEL_THRESHOLD: usize = 8192;
 
+fn ceil_div(num: usize, den: usize) -> usize {
+    if num == 0 || den == 0 {
+        return 0;
+    }
+    num.checked_sub(1_usize)
+        .and_then(|n| n.checked_div(den))
+        .and_then(|q| q.checked_add(1_usize))
+        .map_or(num, |q| q)
+}
+
 fn run_indexed_chunks<T: Send>(
     total: usize,
     chunk_size: usize,
@@ -39,9 +51,14 @@ fn run_indexed_chunks<T: Send>(
     if workers <= 1 || total <= chunk_size {
         return vec![f(0, total)];
     }
-    Schedule::at_once(workers).map(total.div_ceil(chunk_size), |at| {
-        let start = at * chunk_size;
-        f(start, (start + chunk_size).min(total))
+    Schedule::at_once(workers).map(ceil_div(total, chunk_size), |at| {
+        let Some(start) = at.checked_mul(chunk_size) else {
+            return f(total, total);
+        };
+        let end = start
+            .checked_add(chunk_size)
+            .map_or(total, |e| e.min(total));
+        f(start.min(total), end)
     })
 }
 
@@ -101,8 +118,9 @@ pub(in crate::validate) fn check_coedge_pairing(
     let (radial_next, same_edge): (Vec<u32>, Vec<bool>) = if n >= PARALLEL_THRESHOLD && workers > 1
     {
         let chunks = run_indexed_chunks(n, 4096, workers, |start, end| {
-            let mut nexts = Vec::with_capacity(end - start);
-            let mut same = Vec::with_capacity(end - start);
+            let cap = end.checked_sub(start).map_or(0_usize, |len| len);
+            let mut nexts = Vec::with_capacity(cap);
+            let mut same = Vec::with_capacity(cap);
             for coedge in &coedges[start..end] {
                 match by_id.get(coedge.radial_next.as_str()).copied() {
                     Some(next_idx) => {
@@ -156,8 +174,8 @@ pub(in crate::validate) fn check_coedge_pairing(
         if epoch == u32::MAX {
             pos_stamp.fill((0, 0));
             epoch = 1;
-        } else {
-            epoch += 1;
+        } else if let Some(next) = epoch.checked_add(1_u32) {
+            epoch = next;
         }
         path.clear();
         let Ok(mut current) = u32::try_from(start) else {
@@ -179,7 +197,9 @@ pub(in crate::validate) fn check_coedge_pairing(
             }
             if pos_stamp[cur_idx].0 == epoch {
                 let cycle_start = index_from_u32(pos_stamp[cur_idx].1);
-                let cycle_len = path.len() - cycle_start;
+                let Some(cycle_len) = path.len().checked_sub(cycle_start) else {
+                    return Err(CodecError::malformed("coedge cycle start out of bounds"));
+                };
                 let cycle_status = if cycle_len == 2 {
                     STATUS_CLOSED_TWO
                 } else {
@@ -304,8 +324,14 @@ pub(in crate::validate) fn check_wire_topology(
     for coedge in &ir.geometry.coedges {
         coedge_edges.insert(coedge.edge.as_str());
     }
+    let edge_cap = ir
+        .geometry
+        .edges
+        .len()
+        .checked_mul(2_usize)
+        .map_or(ir.geometry.edges.len(), |n| n);
     let mut edge_vertices: FastSet<&str> =
-        HashSet::with_capacity_and_hasher(ir.geometry.edges.len() * 2, FastBuildHasher::default());
+        HashSet::with_capacity_and_hasher(edge_cap, FastBuildHasher::default());
     for edge in &ir.geometry.edges {
         for vertex in edge.vertices() {
             edge_vertices.insert(vertex.as_str());
@@ -806,23 +832,27 @@ pub(in crate::validate) fn check_child_list_reciprocity(
         (parent_out, child_out)
     };
 
-    let total = ir.geometry.coedges.len() + ir.geometry.loops.len() + ir.geometry.faces.len();
+    let total = ir
+        .geometry
+        .coedges
+        .len()
+        .checked_add(ir.geometry.loops.len())
+        .and_then(|n| n.checked_add(ir.geometry.faces.len()));
     let workers = workers.unwrap_or_else(cadmpeg_core::parallelism);
     let checks: [&(dyn Fn() -> (Vec<Finding>, Vec<Finding>) + Sync); 3] =
         [&run_regions_shells, &run_faces_loops, &run_loops_coedges];
     let found = Schedule::at_once(workers)
-        .when(total >= 4096)
+        .when(total.is_none_or(|n| n >= 4096))
         .map(checks.len(), |at| checks[at]());
     let (parents, children): (Vec<_>, Vec<_>) = found.into_iter().unzip();
     findings.extend(parents.into_iter().chain(children).flatten());
 }
 
 fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child: &str) {
-    record_finding(
+    crate::validate::record_error(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(owner),
+        owner,
         cadmpeg_ir::rule!(
             "topology.lists-parent-another-record",
             "lists {kind} `{child}`, whose parent is another record"
@@ -831,11 +861,10 @@ fn reciprocity_error(findings: &mut Vec<Finding>, owner: &str, kind: &str, child
 }
 
 fn unlisted_error(findings: &mut Vec<Finding>, child: &str, kind: &str, parent: &str) {
-    record_finding(
+    crate::validate::record_error(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(child),
+        child,
         cadmpeg_ir::rule!(
             "topology.not-listed",
             "is not listed by its {kind} `{parent}`"
@@ -1073,7 +1102,7 @@ pub(in crate::validate) fn check_loopless_faces(
                     cadmpeg_ir::rule!(
                         "topology.loopless-face-shares-shell",
                         "a face with no loops shares its shell with {} other face(s); it is the only face of its shell",
-                        faces.len() - 1
+                        faces.len().checked_sub(1_usize).map_or(0_usize, |n| n)
                     ),
                 );
             }

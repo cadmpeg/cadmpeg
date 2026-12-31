@@ -28,6 +28,8 @@
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
 //! column vector, so its linear rows are the columns of `R`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod attachments;
 mod mirror;
 mod pattern;
@@ -38,10 +40,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId, ProductDefinitionId};
@@ -238,6 +238,7 @@ struct Tail {
     rotation: usize,
     translation: usize,
     unit: usize,
+    shift: usize,
 }
 
 /// The tails that precede the one of [`assembly_reference`], in reading order.
@@ -247,12 +248,14 @@ const SHIFTED_TAILS: [Tail; 2] = [
         rotation: assembly_reference_middle_tail::ROTATION,
         translation: assembly_reference_middle_tail::TRANSLATION,
         unit: assembly_reference_middle_tail::UNIT,
+        shift: assembly_reference::SITE - assembly_reference_middle_tail::SITE,
     },
     Tail {
         site: assembly_reference_early_tail::SITE,
         rotation: assembly_reference_early_tail::ROTATION,
         translation: assembly_reference_early_tail::TRANSLATION,
         unit: assembly_reference_early_tail::UNIT,
+        shift: assembly_reference::SITE - assembly_reference_early_tail::SITE,
     },
 ];
 
@@ -306,8 +309,9 @@ fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<
                 let site = View::u32_le_at(bytes, tail.site)?;
                 site_check(site).ok()?;
                 let transform = placement(bytes, tail.rotation, tail.translation, tail.unit);
-                let shift = assembly_reference::SITE - tail.site;
-                transform.is_ok().then_some((site, transform, Some(shift)))
+                transform
+                    .is_ok()
+                    .then_some((site, transform, Some(tail.shift)))
             })
             .ok_or(reason)?,
     };
@@ -442,16 +446,12 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
         base.checked_add(file_moniker_extension::SIZE)?,
     )?)
     .ok()?;
-    let (raw, end) = crate::counted_rows(
-        bytes,
-        base.checked_add(file_moniker_extension::PATH_BYTES)?,
-        base.checked_add(file_moniker_extension::LEN)?,
-        1,
-    )?;
-    if size != raw.len().checked_add(EXTENSION_FIXED)? {
+    let count_at = base.checked_add(file_moniker_extension::PATH_BYTES)?;
+    let start = base.checked_add(file_moniker_extension::LEN)?;
+    let (text, end) = crate::counted_utf16_bytes(bytes, count_at, start)?;
+    if size != end.checked_sub(start)?.checked_add(EXTENSION_FIXED)? {
         return None;
     }
-    let text = cadmpeg_core::decode::utf16le(raw)?;
     let text = text.trim_end_matches('\0');
     if text.contains('\0') {
         return None;
@@ -493,20 +493,7 @@ pub(super) fn push_timeline_container(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
         key,
     ));
-    ir.design.containers.push(Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-        folders: Vec::new(),
-        rollback: None,
-        placement: None,
-    });
-    ir.scope_entry(root).roots.push(id);
-    ir.design.features.extend(features);
+    ir.add_scope_timeline(root, id, features, Vec::new(), None);
 }
 
 /// The offset after the words and the placement block that follow the head of
@@ -590,7 +577,7 @@ fn structure_item(
     let room = bytes
         .len()
         .checked_sub(next)
-        .map(|rest| rest / occurrence_structure_head::LEN);
+        .and_then(|rest| rest.checked_div(occurrence_structure_head::LEN));
     if room.is_none_or(|room| members > room) {
         return Ok(None);
     }
@@ -620,7 +607,7 @@ fn structure_flags(
     let room = bytes
         .len()
         .checked_sub(at)
-        .map(|rest| rest / occurrence_structure_head::LEN);
+        .and_then(|rest| rest.checked_div(occurrence_structure_head::LEN));
     if room.is_none_or(|room| count > room) {
         return Ok(None);
     }
@@ -886,6 +873,19 @@ pub(crate) fn project(
         .into_iter()
         .map(|(_, occurrence)| occurrence)
         .collect();
+    let external_docs: BTreeSet<&ProductDefinitionId> = occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let occurrence_count = occurrences.len();
+    losses.push(
+        SolidEdgeLossCode::AssemblyComponentsExternal
+            .note(format!(
+                "{occurrence_count} occurrence(s) reference {} external document(s) that are not opened",
+                external_docs.len()
+            ))
+            .with_count(cadmpeg_core::decode::u64_from_index(occurrence_count)),
+    );
     if let Some(owner) = ir
         .model
         .product_definitions

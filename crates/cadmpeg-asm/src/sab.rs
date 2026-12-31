@@ -12,6 +12,8 @@
 //! preserves byte synchronization and record extents without requiring semantic
 //! decoding of each payload.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::kernel_header::{BinaryHeader, KernelFamily, RefWidth};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use crate::units::tolerance_length;
@@ -121,7 +123,7 @@ pub(crate) fn walk_record_headers(
                     if let Some(slot) = words.get_mut(word_count) {
                         *slot = part.as_bytes();
                     }
-                    word_count += 1;
+                    word_count = word_count.checked_add(1)?;
                     if last_word {
                         name_done = true;
                         let chain = words.get(..word_count).unwrap_or_default();
@@ -136,7 +138,7 @@ pub(crate) fn walk_record_headers(
                     }
                 }
                 Lexed::Terminator if depth == 0 => {
-                    prev_terminator = Some(next - 1);
+                    prev_terminator = next.checked_sub(1);
                     break;
                 }
                 Lexed::Terminator => return None,
@@ -832,15 +834,7 @@ impl Record {
     #[inline]
     #[must_use]
     pub fn head(&self) -> &str {
-        let bytes = self.name.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'-' {
-                return &self.name[..i];
-            }
-            i += 1;
-        }
-        &self.name
+        self.name.split('-').next().unwrap_or(&self.name)
     }
 
     /// Whether the record is an attribute.
@@ -1037,9 +1031,9 @@ pub fn payload_subtype_range(
     while pos < limit {
         let (nested, next) = lex(bytes, pos, ref_width).ok()?;
         match nested {
-            Lexed::Value(Token::SubtypeOpen) => depth += 1,
+            Lexed::Value(Token::SubtypeOpen) => depth = depth.checked_add(1)?,
             Lexed::Value(Token::SubtypeClose) => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     return Some(start..pos);
                 }
@@ -1076,14 +1070,14 @@ pub fn payload_token(
                 if payload_index == token_index {
                     return Some((token_offset, token));
                 }
-                payload_index += 1;
+                payload_index = payload_index.checked_add(1)?;
             }
             Lexed::Str(value) => {
                 name_done = true;
                 if payload_index == token_index {
                     return Some((token_offset, Token::Str(value.into_owned())));
                 }
-                payload_index += 1;
+                payload_index = payload_index.checked_add(1)?;
             }
             Lexed::Terminator => return None,
             Lexed::Ident(_) | Lexed::SubIdent(_) => {}
@@ -1161,7 +1155,10 @@ impl<'a> RawIdent<'a> {
     fn utf8(&self, bytes: &'a [u8]) -> Result<&'a str, StreamError> {
         std::str::from_utf8(bytes).map_err(|error| StreamError {
             format: StreamFormat::Binary,
-            offset: self.offset + error.valid_up_to(),
+            offset: match self.offset.checked_add(error.valid_up_to()) {
+                Some(offset) => offset,
+                None => usize::MAX,
+            },
             reason: format!("payload for tag {:#04x} is not valid UTF-8", self.tag),
         })
     }
@@ -1177,7 +1174,10 @@ impl<'a> RawIdent<'a> {
         if self.bytes[split] != b'%' {
             return Ok(None);
         }
-        let Some(index) = View::u32_le_at(self.bytes, split + 1) else {
+        let Some(index) = split
+            .checked_add(1)
+            .and_then(|at| View::u32_le_at(self.bytes, at))
+        else {
             return Ok(None);
         };
         Ok(Some((self.utf8(&self.bytes[..split])?, index)))
@@ -1186,24 +1186,21 @@ impl<'a> RawIdent<'a> {
 
 /// One byte of Windows-1252 as a char (0x80-0x9F the code page's own letters, the rest Latin-1).
 fn windows_1252(byte: u8) -> char {
-    const HIGH: [char; 32] = [
-        '\u{20AC}', '\u{81}', '\u{201A}', '\u{192}', '\u{201E}', '\u{2026}', '\u{2020}',
-        '\u{2021}', '\u{2C6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8D}', '\u{17D}',
-        '\u{8F}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}',
-        '\u{2014}', '\u{2DC}', '\u{2122}', '\u{161}', '\u{203A}', '\u{153}', '\u{9D}', '\u{17E}',
-        '\u{178}',
-    ];
-    match byte {
-        0x80..=0x9f => HIGH[usize::from(byte - 0x80)],
-        _ => char::from(byte),
-    }
+    cadmpeg_core::text::windows_1252_defined(byte).unwrap_or(char::from(byte))
 }
 
 pub(crate) const TERMINATOR_TAG: u8 = 0x11;
 
 /// The offset after the record terminator at `at`, or `at` where there is none.
 pub(crate) fn past_terminator(bytes: &[u8], at: usize) -> usize {
-    at + usize::from(bytes.get(at) == Some(&TERMINATOR_TAG))
+    if bytes.get(at) == Some(&TERMINATOR_TAG) {
+        match at.checked_add(1) {
+            Some(next) => next,
+            None => at,
+        }
+    } else {
+        at
+    }
 }
 
 /// The chunks that can hold the tolerance of a `tvertex` or `tedge` record.
@@ -1248,8 +1245,11 @@ fn untagged_naming_block_at(bytes: &[u8], pos: usize) -> bool {
 #[cold]
 #[inline(never)]
 fn skip_untagged_naming_block(bytes: &[u8], pos: usize) -> Option<usize> {
-    untagged_naming_block_at(bytes, pos)
-        .then_some(pos + crate::layout::acis_untagged_naming_block::LEN)
+    if untagged_naming_block_at(bytes, pos) {
+        pos.checked_add(crate::layout::acis_untagged_naming_block::LEN)
+    } else {
+        None
+    }
 }
 
 /// Read the token at `pos`. An untagged naming block (asm.md §2.5) at `pos`
@@ -1266,164 +1266,345 @@ pub(crate) fn lex(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn lex_eof_err(offset: usize) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: "end of stream".to_string(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_overflow_err(offset: usize) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: "token offset overflow".to_string(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_truncated_err(offset: usize, tag: u8) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: format!("truncated payload for tag {tag:#04x}"),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_reason_err(offset: usize, reason: &str) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: reason.to_string(),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_unknown_tag_err(offset: usize, tag: u8) -> StreamError {
+    StreamError {
+        format: StreamFormat::Binary,
+        offset,
+        reason: format!("unrecognized tag {tag:#04x}"),
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lex_windows_1252_string(slice: &[u8]) -> Cow<'_, str> {
+    Cow::Owned(slice.iter().map(|byte| windows_1252(*byte)).collect())
+}
+
+#[inline]
+fn lex_payload_str(
+    bytes: &[u8],
+    pos: usize,
+    tag: u8,
+    start: usize,
+    len: usize,
+) -> Result<Cow<'_, str>, StreamError> {
+    let Some(end) = start.checked_add(len) else {
+        return Err(lex_truncated_err(pos, tag));
+    };
+    let Some(slice) = bytes.get(start..end) else {
+        return Err(lex_truncated_err(pos, tag));
+    };
+    // payload strings: UTF-8, else Windows-1252 - one appearance name ("Grün - poliert", "Türkis") written in the
+    // Windows code page dropped the whole Inventor part; identifiers stay strict
+    if let Ok(text) = std::str::from_utf8(slice) {
+        return Ok(Cow::Borrowed(text));
+    }
+    Ok(lex_windows_1252_string(slice))
+}
+
+#[inline]
+fn read_int_rest<const WIDE: bool>(rest: &[u8]) -> Option<(i64, usize)> {
+    if WIDE {
+        let (chunk, _) = rest.split_first_chunk::<8>()?;
+        Some((View::i64_le_at(chunk.as_slice(), 0)?, 8))
+    } else {
+        let (chunk, _) = rest.split_first_chunk::<4>()?;
+        Some((i64::from(View::i32_le_at(chunk.as_slice(), 0)?), 4))
+    }
+}
+
+#[inline]
+fn read_f64_rest(rest: &[u8]) -> Option<f64> {
+    let (chunk, _) = rest.split_first_chunk::<8>()?;
+    View::f64_le_at(chunk.as_slice(), 0)
+}
+
+#[inline]
+fn read_f64s_le_from(chunk: &[u8; 24]) -> Option<[f64; 3]> {
+    View::f64s_le_at(chunk.as_slice(), 0)
+}
+
 #[inline]
 pub(crate) fn lex_fast<const WIDE: bool>(
     bytes: &[u8],
-    mut pos: usize,
+    pos: usize,
 ) -> Result<(Lexed<'_>, usize), StreamError> {
-    const fn ref_width_const<const WIDE: bool>() -> RefWidth {
-        if WIDE {
-            RefWidth::Eight
-        } else {
-            RefWidth::Four
-        }
-    }
-    const fn int_bytes_const<const WIDE: bool>() -> usize {
-        if WIDE {
-            8
-        } else {
-            4
-        }
-    }
-    let ref_width = ref_width_const::<WIDE>();
-    let int_bytes = int_bytes_const::<WIDE>();
-    let mut tag = *bytes.get(pos).ok_or_else(|| StreamError {
-        format: StreamFormat::Binary,
-        offset: pos,
-        reason: "end of stream".to_string(),
-    })?;
-    if tag == 0x00 {
+    let Some(&[first, ref first_rest @ ..]) = bytes.get(pos..) else {
+        return Err(lex_eof_err(pos));
+    };
+    let (tag, rest, pos) = if first == 0x00 {
         if let Some(next_pos) = skip_untagged_naming_block(bytes, pos) {
-            pos = next_pos;
-            tag = *bytes.get(pos).ok_or_else(|| StreamError {
-                format: StreamFormat::Binary,
-                offset: pos,
-                reason: "end of stream".to_string(),
-            })?;
+            let Some(&[next_tag, ref next_rest @ ..]) = bytes.get(next_pos..) else {
+                return Err(lex_eof_err(next_pos));
+            };
+            (next_tag, next_rest, next_pos)
+        } else {
+            (first, first_rest, pos)
         }
+    } else {
+        (first, first_rest, pos)
+    };
+    let Some(p) = pos.checked_add(1) else {
+        return Err(lex_overflow_err(pos));
+    };
+    // Hoist the four dominant SAB tags to avoid building error closures or
+    // touching the wide switch on the hottest tokens.
+    match tag {
+        TERMINATOR_TAG => Ok((Lexed::Terminator, p)),
+        0x0c => {
+            let Some((v, n)) = read_int_rest::<WIDE>(rest) else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let Some(end) = p.checked_add(n) else {
+                return Err(lex_overflow_err(pos));
+            };
+            Ok((Lexed::Value(Token::Ref(v)), end))
+        }
+        0x04 => {
+            let Some((v, n)) = read_int_rest::<WIDE>(rest) else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let Some(end) = p.checked_add(n) else {
+                return Err(lex_overflow_err(pos));
+            };
+            Ok((Lexed::Value(Token::Long(v)), end))
+        }
+        0x06 => {
+            let Some(v) = read_f64_rest(rest) else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let Some(end) = p.checked_add(8) else {
+                return Err(lex_overflow_err(pos));
+            };
+            Ok((Lexed::Value(Token::Double(v)), end))
+        }
+        _ => lex_fast_rest::<WIDE>(bytes, pos, p, tag, rest),
     }
-    let err = |reason: &str| StreamError {
-        format: StreamFormat::Binary,
-        offset: pos,
-        reason: reason.to_string(),
-    };
-    let p = pos + 1;
-    let truncated = || StreamError {
-        format: StreamFormat::Binary,
-        offset: pos,
-        reason: format!("truncated payload for tag {tag:#04x}"),
-    };
-    let identifier = |start: usize, len: usize| {
-        let end = start.checked_add(len).ok_or_else(truncated)?;
-        let slice = bytes.get(start..end).ok_or_else(truncated)?;
-        Ok::<_, StreamError>(RawIdent {
+}
+
+fn lex_fast_rest<'a, const WIDE: bool>(
+    bytes: &'a [u8],
+    pos: usize,
+    p: usize,
+    tag: u8,
+    rest: &'a [u8],
+) -> Result<(Lexed<'a>, usize), StreamError> {
+    let identifier = |start: usize, len: usize| -> Result<RawIdent<'_>, StreamError> {
+        let end = start
+            .checked_add(len)
+            .ok_or_else(|| lex_truncated_err(pos, tag))?;
+        let slice = bytes
+            .get(start..end)
+            .ok_or_else(|| lex_truncated_err(pos, tag))?;
+        Ok(RawIdent {
             bytes: slice,
             offset: start,
             tag,
         })
     };
-    // payload strings: UTF-8, else Windows-1252 - one appearance name ("Grün - poliert", "Türkis") written in the
-    // Windows code page dropped the whole Inventor part; identifiers stay strict
-    let payload = |start: usize, len: usize| -> Result<Cow<'_, str>, StreamError> {
-        let end = start.checked_add(len).ok_or_else(truncated)?;
-        let slice = bytes.get(start..end).ok_or_else(truncated)?;
-        Ok(match std::str::from_utf8(slice) {
-            Ok(text) => Cow::Borrowed(text),
-            Err(_) => Cow::Owned(slice.iter().map(|byte| windows_1252(*byte)).collect()),
-        })
-    };
     let out = match tag {
-        0x02 => (
-            Lexed::Value(Token::Char(*bytes.get(p).ok_or_else(truncated)?)),
-            p + 1,
-        ),
-        0x03 => (
-            Lexed::Value(Token::Short(
-                View::i16_le_at(bytes, p).ok_or_else(truncated)?,
-            )),
-            p + 2,
-        ),
-        0x04 => {
-            let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Long(v)), p + int_bytes)
+        0x02 => {
+            let Some((&b, _)) = rest.split_first() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            (
+                Lexed::Value(Token::Char(b)),
+                p.checked_add(1).ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
-        0x05 => (
-            Lexed::Value(Token::Float(
-                View::f32_le_at(bytes, p).ok_or_else(truncated)?,
-            )),
-            p + 4,
-        ),
-        0x06 => (
-            Lexed::Value(Token::Double(
-                View::f64_le_at(bytes, p).ok_or_else(truncated)?,
-            )),
-            p + 8,
-        ),
+        0x03 => {
+            let Some((chunk, _)) = rest.split_first_chunk::<2>() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let v =
+                View::i16_le_at(chunk.as_slice(), 0).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Short(v)),
+                p.checked_add(2).ok_or_else(|| lex_overflow_err(pos))?,
+            )
+        }
+        0x05 => {
+            let Some((chunk, _)) = rest.split_first_chunk::<4>() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let v =
+                View::f32_le_at(chunk.as_slice(), 0).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Float(v)),
+                p.checked_add(4).ok_or_else(|| lex_overflow_err(pos))?,
+            )
+        }
         0x07 => {
-            let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            (Lexed::Str(payload(p + 1, len)?), p + 1 + len)
+            let Some((&len_b, _)) = rest.split_first() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let len = usize::from(len_b);
+            let start = p.checked_add(1).ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::Str(lex_payload_str(bytes, pos, tag, start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x08 => {
-            let len = usize::from(View::u16_le_at(bytes, p).ok_or_else(truncated)?);
-            (Lexed::Str(payload(p + 2, len)?), p + 2 + len)
+            let Some((chunk, _)) = rest.split_first_chunk::<2>() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let len = usize::from(
+                View::u16_le_at(chunk.as_slice(), 0).ok_or_else(|| lex_truncated_err(pos, tag))?,
+            );
+            let start = p.checked_add(2).ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::Str(lex_payload_str(bytes, pos, tag, start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x09 | 0x12 => {
-            let len = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            let len = usize::try_from(len).map_err(|_| err("negative string length"))?;
+            let Some((len, int_bytes)) = read_int_rest::<WIDE>(rest) else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let len =
+                usize::try_from(len).map_err(|_| lex_reason_err(pos, "negative string length"))?;
+            let start = p
+                .checked_add(int_bytes)
+                .ok_or_else(|| lex_overflow_err(pos))?;
             (
-                Lexed::Str(payload(p + int_bytes, len)?),
-                p + int_bytes + len,
+                Lexed::Str(lex_payload_str(bytes, pos, tag, start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
             )
         }
         0x0a => (Lexed::Value(Token::True), p),
         0x0b => (Lexed::Value(Token::False), p),
-        0x0c => {
-            let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Ref(v)), p + int_bytes)
-        }
         0x0d => {
-            let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            (Lexed::Ident(identifier(p + 1, len)?), p + 1 + len)
+            let Some((&len_b, _)) = rest.split_first() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let len = usize::from(len_b);
+            let start = p.checked_add(1).ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::Ident(identifier(start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x0e => {
-            let len = usize::from(*bytes.get(p).ok_or_else(truncated)?);
-            (Lexed::SubIdent(identifier(p + 1, len)?), p + 1 + len)
+            let Some((&len_b, _)) = rest.split_first() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let len = usize::from(len_b);
+            let start = p.checked_add(1).ok_or_else(|| lex_overflow_err(pos))?;
+            (
+                Lexed::SubIdent(identifier(start, len)?),
+                start
+                    .checked_add(len)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x0f => (Lexed::Value(Token::SubtypeOpen), p),
         0x10 => (Lexed::Value(Token::SubtypeClose), p),
-        TERMINATOR_TAG => (Lexed::Terminator, p),
-        0x13 => (
-            Lexed::Value(Token::Position(
-                View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
-            )),
-            p + 24,
-        ),
-        0x14 => (
-            Lexed::Value(Token::Vector3(
-                View::f64s_le_at(bytes, p).ok_or_else(truncated)?,
-            )),
-            p + 24,
-        ),
+        0x13 => {
+            let Some((chunk, _)) = rest.split_first_chunk::<24>() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let v = read_f64s_le_from(chunk).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Position(v)),
+                p.checked_add(24).ok_or_else(|| lex_overflow_err(pos))?,
+            )
+        }
+        0x14 => {
+            let Some((chunk, _)) = rest.split_first_chunk::<24>() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let v = read_f64s_le_from(chunk).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Vector3(v)),
+                p.checked_add(24).ok_or_else(|| lex_overflow_err(pos))?,
+            )
+        }
         0x15 => {
-            let v = int_le_at(bytes, p, ref_width).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Enum(v)), p + int_bytes)
+            let Some((v, int_bytes)) = read_int_rest::<WIDE>(rest) else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            (
+                Lexed::Value(Token::Enum(v)),
+                p.checked_add(int_bytes)
+                    .ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x16 => {
-            let u = View::f64_le_at(bytes, p).ok_or_else(truncated)?;
-            let v = View::f64_le_at(bytes, p + 8).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Vector2([u, v])), p + 16)
+            let Some((chunk, _)) = rest.split_first_chunk::<16>() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let u =
+                View::f64_le_at(chunk.as_slice(), 0).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            let v =
+                View::f64_le_at(chunk.as_slice(), 8).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Vector2([u, v])),
+                p.checked_add(16).ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
         0x17 => {
-            let v = int_le_at(bytes, p, RefWidth::Eight).ok_or_else(truncated)?;
-            (Lexed::Value(Token::Int64(v)), p + 8)
+            let Some((chunk, _)) = rest.split_first_chunk::<8>() else {
+                return Err(lex_truncated_err(pos, tag));
+            };
+            let v =
+                View::i64_le_at(chunk.as_slice(), 0).ok_or_else(|| lex_truncated_err(pos, tag))?;
+            (
+                Lexed::Value(Token::Int64(v)),
+                p.checked_add(8).ok_or_else(|| lex_overflow_err(pos))?,
+            )
         }
-        other => {
-            return Err(StreamError {
-                format: StreamFormat::Binary,
-                offset: pos,
-                reason: format!("unrecognized tag {other:#04x}"),
-            })
-        }
+        other => return Err(lex_unknown_tag_err(pos, other)),
     };
     Ok(out)
 }
@@ -1458,18 +1639,26 @@ impl ExtendedBaseRemoval {
     /// Record a stripped extended base integer and count any deviation from
     /// [`EXTENDED_BASE_INTEGER`].
     pub(crate) fn record_base(&mut self, value: i64) {
-        self.base_integers += 1;
+        if let Some(next) = self.base_integers.checked_add(1) {
+            self.base_integers = next;
+        }
         if value != EXTENDED_BASE_INTEGER {
-            self.base_deviations += 1;
+            if let Some(next) = self.base_deviations.checked_add(1) {
+                self.base_deviations = next;
+            }
         }
     }
 
     /// Record a stripped extended `body` integer and count any deviation from
     /// [`EXTENDED_BODY_INTEGER`].
     pub(crate) fn record_body(&mut self, value: i64) {
-        self.body_integers += 1;
+        if let Some(next) = self.body_integers.checked_add(1) {
+            self.body_integers = next;
+        }
         if value != EXTENDED_BODY_INTEGER {
-            self.body_deviations += 1;
+            if let Some(next) = self.body_deviations.checked_add(1) {
+                self.body_deviations = next;
+            }
         }
     }
 
@@ -1592,7 +1781,9 @@ fn draw_entity_quota(remaining: &AtomicUsize) -> usize {
             return 0;
         }
         let take = current.min(PARALLEL_ENTITY_BATCH);
-        let next = current - take;
+        let Some(next) = current.checked_sub(take) else {
+            return 0;
+        };
         match remaining.compare_exchange_weak(
             current,
             next,
@@ -1960,6 +2151,299 @@ impl<'b> RecordScanner<'b> {
         }
     }
 
+    /// Read a record directly into `tokens`, resolving non-negative `Ref`
+    /// tokens via `resolve_ref` and accumulating [`TokenSlice::flags_of`] bits
+    /// without constructing intermediate [`Lexed`] or [`ScanToken`] wrappers.
+    /// Returns `(scan, raw_flags, unplaced_ref)`.
+    pub(crate) fn scan_slot_refs<F>(
+        &mut self,
+        start: usize,
+        header: usize,
+        tokens: &mut Vec<Token>,
+        mut resolve_ref: F,
+    ) -> Result<(RecordScan, u8, bool), StreamError>
+    where
+        F: FnMut(i64) -> Option<i64>,
+    {
+        match self.ref_width {
+            RefWidth::Four => {
+                self.scan_slot_refs_wide::<false, F>(start, header, tokens, &mut resolve_ref)
+            }
+            RefWidth::Eight => {
+                self.scan_slot_refs_wide::<true, F>(start, header, tokens, &mut resolve_ref)
+            }
+        }
+    }
+
+    fn scan_slot_refs_wide<const WIDE: bool, F: FnMut(i64) -> Option<i64>>(
+        &mut self,
+        start: usize,
+        header: usize,
+        tokens: &mut Vec<Token>,
+        resolve_ref: &mut F,
+    ) -> Result<(RecordScan, u8, bool), StreamError> {
+        let bytes = self.bytes;
+        self.parts.clear();
+        self.embedded.clear();
+        self.name.clear();
+        self.header_len = 0;
+        let mut pos = start.checked_add(header).ok_or_else(|| StreamError {
+            format: StreamFormat::Binary,
+            offset: start,
+            reason: "record header offset overflows".to_string(),
+        })?;
+        let mut depth = 0_usize;
+        let mut name_done = header > 0;
+        let mut is_history_section = false;
+        let mut payload_start = true;
+        let mut embedded_len = None;
+        let mut flags = 0_u8;
+        let mut unplaced = false;
+        loop {
+            if self.extent != Extent::Exact
+                && pos == bytes.len()
+                && depth == 0
+                && (header > 0 || !self.parts.is_empty())
+            {
+                break;
+            }
+            let token_offset = pos;
+            if name_done {
+                let Some(&[first, ref first_rest @ ..]) = bytes.get(pos..) else {
+                    return Err(lex_eof_err(pos));
+                };
+                let (tag, rest, tok_pos) = if first == 0x00 {
+                    if let Some(next_pos) = skip_untagged_naming_block(bytes, pos) {
+                        let Some(&[next_tag, ref next_rest @ ..]) = bytes.get(next_pos..) else {
+                            return Err(lex_eof_err(next_pos));
+                        };
+                        (next_tag, next_rest, next_pos)
+                    } else {
+                        (first, first_rest, pos)
+                    }
+                } else {
+                    (first, first_rest, pos)
+                };
+                let Some(p) = tok_pos.checked_add(1) else {
+                    return Err(lex_overflow_err(tok_pos));
+                };
+                match tag {
+                    TERMINATOR_TAG => {
+                        if depth == 0 {
+                            pos = p;
+                            break;
+                        }
+                        return Err(StreamError {
+                            format: StreamFormat::Binary,
+                            offset: token_offset,
+                            reason: "record terminates inside a subtype scope".to_string(),
+                        });
+                    }
+                    0x0c => {
+                        let Some((mut v, n)) = read_int_rest::<WIDE>(rest) else {
+                            return Err(lex_truncated_err(tok_pos, tag));
+                        };
+                        let Some(end) = p.checked_add(n) else {
+                            return Err(lex_overflow_err(tok_pos));
+                        };
+                        pos = end;
+                        payload_start = false;
+                        if v >= 0 {
+                            match resolve_ref(v) {
+                                Some(slot) => v = slot,
+                                None => unplaced = true,
+                            }
+                        }
+                        if v >= 0 {
+                            flags |= TokenSlice::FLAG_HAS_REF;
+                        }
+                        tokens.push(Token::Ref(v));
+                        continue;
+                    }
+                    0x04 => {
+                        let Some((v, n)) = read_int_rest::<WIDE>(rest) else {
+                            return Err(lex_truncated_err(tok_pos, tag));
+                        };
+                        let Some(end) = p.checked_add(n) else {
+                            return Err(lex_overflow_err(tok_pos));
+                        };
+                        pos = end;
+                        payload_start = false;
+                        tokens.push(Token::Long(v));
+                        continue;
+                    }
+                    0x06 => {
+                        let Some(v) = read_f64_rest(rest) else {
+                            return Err(lex_truncated_err(tok_pos, tag));
+                        };
+                        let Some(end) = p.checked_add(8) else {
+                            return Err(lex_overflow_err(tok_pos));
+                        };
+                        pos = end;
+                        payload_start = false;
+                        tokens.push(Token::Double(v));
+                        continue;
+                    }
+                    _ => {
+                        let (lexed, next) = lex_fast_rest::<WIDE>(bytes, tok_pos, p, tag, rest)?;
+                        pos = next;
+                        match lexed {
+                            Lexed::Ident(raw) => {
+                                let identifier = self.names.resolve(raw, token_offset)?;
+                                if payload_start && is_history_section {
+                                    self.embedded.push(identifier);
+                                    embedded_len = Some(self.embedded.len());
+                                }
+                                payload_start = false;
+                                let token = Token::Ident(SymStr::intern(identifier));
+                                flags |= TokenSlice::flags_of(&token);
+                                tokens.push(token);
+                            }
+                            Lexed::SubIdent(raw) => {
+                                let identifier = self.names.resolve(raw, token_offset)?;
+                                if payload_start && is_history_section {
+                                    self.embedded.push(identifier);
+                                } else {
+                                    payload_start = false;
+                                }
+                                flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
+                                tokens.push(Token::SubIdent(SymStr::intern(identifier)));
+                            }
+                            Lexed::Str(value) => {
+                                payload_start = false;
+                                tokens.push(Token::Str(value.into_owned()));
+                            }
+                            Lexed::Value(Token::SubtypeOpen) => {
+                                payload_start = false;
+                                depth = depth.checked_add(1).ok_or_else(|| StreamError {
+                                    format: StreamFormat::Binary,
+                                    offset: token_offset,
+                                    reason: "subtype nesting depth overflow".to_string(),
+                                })?;
+                                flags |= TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
+                                tokens.push(Token::SubtypeOpen);
+                            }
+                            Lexed::Value(Token::SubtypeClose) => {
+                                payload_start = false;
+                                let Some(next_depth) = depth.checked_sub(1) else {
+                                    return Err(StreamError {
+                                        format: StreamFormat::Binary,
+                                        offset: token_offset,
+                                        reason: "record closes an unopened subtype scope"
+                                            .to_string(),
+                                    });
+                                };
+                                depth = next_depth;
+                                tokens.push(Token::SubtypeClose);
+                            }
+                            Lexed::Value(value) => {
+                                payload_start = false;
+                                tokens.push(value);
+                            }
+                            Lexed::Terminator => {
+                                if depth == 0 {
+                                    break;
+                                }
+                                return Err(StreamError {
+                                    format: StreamFormat::Binary,
+                                    offset: token_offset,
+                                    reason: "record terminates inside a subtype scope".to_string(),
+                                });
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+            let (lexed, next) = lex_fast::<WIDE>(bytes, pos)?;
+            pos = next;
+            let token = match lexed {
+                Lexed::Terminator if depth == 0 => break,
+                Lexed::Terminator => {
+                    return Err(StreamError {
+                        format: StreamFormat::Binary,
+                        offset: token_offset,
+                        reason: "record terminates inside a subtype scope".to_string(),
+                    });
+                }
+                Lexed::SubIdent(raw) => {
+                    self.parts.push(self.names.resolve(raw, token_offset)?);
+                    continue;
+                }
+                Lexed::Ident(raw) => {
+                    self.parts.push(self.names.resolve(raw, token_offset)?);
+                    name_done = true;
+                    is_history_section = history_section_chain(&self.parts);
+                    if let Some(boundary) = self.extent.boundary(&self.parts) {
+                        let next = match boundary {
+                            Boundary::History | Boundary::Unread => start,
+                            Boundary::End => past_terminator(bytes, pos),
+                        };
+                        return Ok((RecordScan::Boundary { boundary, next }, flags, unplaced));
+                    }
+                    if let Some(len) = pos
+                        .checked_sub(start)
+                        .and_then(|len| u16::try_from(len).ok())
+                    {
+                        self.header_len = len;
+                    }
+                    continue;
+                }
+                Lexed::Str(value) => {
+                    payload_start = false;
+                    name_done = true;
+                    Token::Str(value.into_owned())
+                }
+                Lexed::Value(Token::SubtypeOpen) => {
+                    payload_start = false;
+                    depth = depth.checked_add(1).ok_or_else(|| StreamError {
+                        format: StreamFormat::Binary,
+                        offset: token_offset,
+                        reason: "subtype nesting depth overflow".to_string(),
+                    })?;
+                    name_done = true;
+                    Token::SubtypeOpen
+                }
+                Lexed::Value(Token::SubtypeClose) => {
+                    payload_start = false;
+                    let Some(next_depth) = depth.checked_sub(1) else {
+                        return Err(StreamError {
+                            format: StreamFormat::Binary,
+                            offset: token_offset,
+                            reason: "record closes an unopened subtype scope".to_string(),
+                        });
+                    };
+                    depth = next_depth;
+                    name_done = true;
+                    Token::SubtypeClose
+                }
+                Lexed::Value(Token::Ref(mut v)) => {
+                    payload_start = false;
+                    name_done = true;
+                    if v >= 0 {
+                        match resolve_ref(v) {
+                            Some(slot) => v = slot,
+                            None => unplaced = true,
+                        }
+                    }
+                    Token::Ref(v)
+                }
+                Lexed::Value(value) => {
+                    payload_start = false;
+                    name_done = true;
+                    value
+                }
+            };
+            flags |= TokenSlice::flags_of(&token);
+            tokens.push(token);
+        }
+        match embedded_len {
+            Some(len) => join_parts(&mut self.name, self.embedded.get(..len).unwrap_or_default()),
+            None => join_parts(&mut self.name, &self.parts),
+        }
+        Ok((RecordScan::Record { end: pos }, flags, unplaced))
+    }
+
     fn scan_wide<const WIDE: bool, S: RecordSink<'b>>(
         &mut self,
         start: usize,
@@ -1971,9 +2455,16 @@ impl<'b> RecordScanner<'b> {
         self.embedded.clear();
         self.name.clear();
         self.header_len = 0;
-        let mut pos = start + header;
+        let mut pos = start.checked_add(header).ok_or_else(|| {
+            S::Refusal::from(StreamError {
+                format: StreamFormat::Binary,
+                offset: start,
+                reason: "record header offset overflows".to_string(),
+            })
+        })?;
         let mut depth = 0usize;
         let mut name_done = header > 0;
+        let mut is_history_section = false;
         let mut payload_start = true;
         let mut began = false;
         let mut embedded_len = None;
@@ -2005,6 +2496,7 @@ impl<'b> RecordScanner<'b> {
                 Lexed::Ident(raw) if !name_done => {
                     self.parts.push(self.names.resolve(raw, token_offset)?);
                     name_done = true;
+                    is_history_section = history_section_chain(&self.parts);
                     if let Some(boundary) = self.extent.boundary(&self.parts) {
                         let next = match boundary {
                             Boundary::History | Boundary::Unread => start,
@@ -2012,14 +2504,17 @@ impl<'b> RecordScanner<'b> {
                         };
                         return Ok(RecordScan::Boundary { boundary, next });
                     }
-                    if let Ok(len) = u16::try_from(pos - start) {
+                    if let Some(len) = pos
+                        .checked_sub(start)
+                        .and_then(|len| u16::try_from(len).ok())
+                    {
                         self.header_len = len;
                     }
                     continue;
                 }
                 Lexed::Ident(raw) => {
                     let identifier = self.names.resolve(raw, token_offset)?;
-                    if payload_start && history_section_chain(&self.parts) {
+                    if payload_start && is_history_section {
                         self.embedded.push(identifier);
                         embedded_len = Some(self.embedded.len());
                     }
@@ -2028,7 +2523,7 @@ impl<'b> RecordScanner<'b> {
                 }
                 Lexed::SubIdent(raw) => {
                     let identifier = self.names.resolve(raw, token_offset)?;
-                    if payload_start && history_section_chain(&self.parts) {
+                    if payload_start && is_history_section {
                         self.embedded.push(identifier);
                     } else {
                         payload_start = false;
@@ -2042,7 +2537,13 @@ impl<'b> RecordScanner<'b> {
                 }
                 Lexed::Value(Token::SubtypeOpen) => {
                     payload_start = false;
-                    depth += 1;
+                    depth = depth.checked_add(1).ok_or_else(|| {
+                        S::Refusal::from(StreamError {
+                            format: StreamFormat::Binary,
+                            offset: token_offset,
+                            reason: "subtype nesting depth overflow".to_string(),
+                        })
+                    })?;
                     sink.subtype_depth(depth)?;
                     name_done = true;
                     ScanToken::Value(Token::SubtypeOpen)
@@ -2166,7 +2667,10 @@ fn probe_three_records(bytes: &[u8], start: usize, limit: usize, ref_width: RefW
                     if !saw_name {
                         return false;
                     }
-                    depth += 1;
+                    let Some(next_depth) = depth.checked_add(1) else {
+                        return false;
+                    };
+                    depth = next_depth;
                     if depth > 64 {
                         return false;
                     }
@@ -2199,20 +2703,26 @@ fn find_candidate_record_start(
         .checked_add(PARALLEL_CANDIDATE_SCAN_BYTES)
         .map_or(limit, |end| end.min(limit));
     let mut pos = scan_start;
-    while pos + 2 < scan_end {
-        if bytes[pos - 1] == TERMINATOR_TAG && matches!(bytes[pos], 0x0d | 0x0e) {
-            let len = usize::from(bytes[pos + 1]);
-            if (1..=64).contains(&len) {
-                let word_end = pos + 2 + len;
-                if word_end <= limit
-                    && is_asm_record_head(&bytes[pos + 2..word_end])
-                    && probe_three_records(bytes, pos, limit, ref_width)
-                {
-                    return Some(pos);
+    while let Some(probe_end) = pos.checked_add(2) {
+        if probe_end >= scan_end {
+            break;
+        }
+        if let Some(prev) = pos.checked_sub(1) {
+            if bytes[prev] == TERMINATOR_TAG && matches!(bytes[pos], 0x0d | 0x0e) {
+                let len = usize::from(bytes[pos.checked_add(1)?]);
+                if (1..=64).contains(&len) {
+                    if let Some(word_end) = probe_end.checked_add(len) {
+                        if word_end <= limit
+                            && is_asm_record_head(&bytes[probe_end..word_end])
+                            && probe_three_records(bytes, pos, limit, ref_width)
+                        {
+                            return Some(pos);
+                        }
+                    }
                 }
             }
         }
-        pos += 1;
+        pos = pos.checked_add(1)?;
     }
     None
 }
@@ -2361,10 +2871,33 @@ impl<'b, G: FrameGate> RecordSink<'b> for SlabSink<'_, G> {
 impl<G: FrameGate> SlabSink<'_, G> {
     /// Close the record `name` whose tokens were read last.
     fn end_record(&mut self, name: &str, span: Range<usize>) -> Result<(), G::Refusal> {
-        let index = self.records.len() + self.pending.len();
-        self.gate.admit(index + 1)?;
+        let index = self
+            .records
+            .len()
+            .checked_add(self.pending.len())
+            .ok_or_else(|| {
+                G::Refusal::from(StreamError {
+                    format: StreamFormat::Binary,
+                    offset: span.start,
+                    reason: "record count overflow".to_string(),
+                })
+            })?;
+        let admitted = index.checked_add(1).ok_or_else(|| {
+            G::Refusal::from(StreamError {
+                format: StreamFormat::Binary,
+                offset: span.start,
+                reason: "record count overflow".to_string(),
+            })
+        })?;
+        self.gate.admit(admitted)?;
         let name = name.to_owned();
-        let count = self.tokens.len() - self.first;
+        let count = self.tokens.len().checked_sub(self.first).ok_or_else(|| {
+            G::Refusal::from(StreamError {
+                format: StreamFormat::Binary,
+                offset: span.start,
+                reason: "record token slab index overflow".to_string(),
+            })
+        })?;
         let shares_slab = (1..SLAB_CHUNK_TOKENS).contains(&count);
         if !shares_slab || self.first > 0 && self.tokens.len() > SLAB_CHUNK_TOKENS {
             let own: Vec<Token> = self.tokens.drain(self.first..).collect();
@@ -2516,15 +3049,19 @@ fn frame_chunks(
     // A record holds at least one byte, so the span bounds the record count.
     let entity_cap = usize::try_from(ctx.policy().limits.max_entities).unwrap_or(span.len());
     let k = workers.min(8);
-    if entity_cap < k * PARALLEL_ENTITY_BATCH {
+    if entity_cap < k.checked_mul(PARALLEL_ENTITY_BATCH)? {
         return None;
     }
     let mut starts = vec![span.start];
     for i in 1..k {
-        let target = span.start + span.len().checked_mul(i)? / k;
+        let offset = span.len().checked_mul(i)?.checked_div(k)?;
+        let target = span.start.checked_add(offset)?;
         starts.extend(
-            find_candidate_record_start(bytes, target, limit, ref_width)
-                .filter(|candidate| (span.start + 1..limit).contains(candidate)),
+            find_candidate_record_start(bytes, target, limit, ref_width).filter(|candidate| {
+                span.start
+                    .checked_add(1)
+                    .is_some_and(|after_start| (after_start..limit).contains(candidate))
+            }),
         );
     }
     starts.sort_unstable();
@@ -2552,7 +3089,11 @@ fn frame_chunks(
         } else {
             headroom
         };
-        let end = starts.get(index + 1).copied().unwrap_or(limit);
+        let end = index
+            .checked_add(1)
+            .and_then(|next| starts.get(next))
+            .copied()
+            .unwrap_or(limit);
         frame_chunk(starts[index]..end, depth_cap, &remaining)
     });
 
@@ -2563,9 +3104,9 @@ fn frame_chunks(
         .sum();
     let mut chunks = starts.iter().copied().zip(chunks).peekable();
     let (mut framed, mut max_depth) = chunks.next()?.1?;
-    framed
-        .records
-        .reserve(total.min(entity_cap) - framed.records.len());
+    if let Some(extra) = total.min(entity_cap).checked_sub(framed.records.len()) {
+        framed.records.reserve(extra);
+    }
     while framed.boundary.is_none() && framed.limit < limit {
         let at = framed.limit;
         while chunks.next_if(|(start, _)| *start < at).is_some() {}
@@ -2582,12 +3123,15 @@ fn frame_chunks(
         if offset.checked_add(chunk.records.len())? > entity_cap {
             return None;
         }
-        framed
+        let reindexed = chunk
             .records
-            .extend(chunk.records.into_iter().map(|mut record| {
-                record.index += offset;
-                record
-            }));
+            .into_iter()
+            .map(|mut record| {
+                record.index = record.index.checked_add(offset)?;
+                Some(record)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        framed.records.extend(reindexed);
         max_depth = max_depth.max(depth);
         framed.boundary = chunk.boundary;
         framed.limit = chunk.limit;

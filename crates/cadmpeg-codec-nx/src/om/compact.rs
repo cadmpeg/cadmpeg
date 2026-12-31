@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact non-null compact indices and bounded counted-lane members.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
     Direct(u8),
@@ -106,21 +108,32 @@ pub(crate) fn try_resolve_array<U, const N: usize>(
     out.try_into().ok()
 }
 
-pub(crate) fn positioned_compact_stream<
-    'a,
-    Item: 'a,
-    Out: 'a,
-    O: Copy + std::ops::Add<Output = O> + From<u16> + 'a,
->(
+pub(crate) trait CheckedOffset: Copy {
+    fn checked_add_u16(self, n: u16) -> Option<Self>;
+}
+
+impl CheckedOffset for usize {
+    fn checked_add_u16(self, n: u16) -> Option<Self> {
+        self.checked_add(usize::from(n))
+    }
+}
+
+impl CheckedOffset for u64 {
+    fn checked_add_u16(self, n: u16) -> Option<Self> {
+        self.checked_add(u64::from(n))
+    }
+}
+
+pub(crate) fn positioned_compact_stream<'a, Item: 'a, Out: 'a, O: CheckedOffset + 'a>(
     items: &'a [Item],
-    mut offset: O,
+    offset: O,
     width: fn(&Item) -> u8,
     build: fn(&'a Item, O) -> Out,
 ) -> impl Iterator<Item = Out> + Clone + 'a {
-    items.iter().map(move |item| {
-        let out = build(item, offset);
-        offset = offset + O::from(u16::from(width(item)));
-        out
+    items.iter().scan(offset, move |cursor, item| {
+        let current = *cursor;
+        *cursor = cursor.checked_add_u16(u16::from(width(item)))?;
+        Some(build(item, current))
     })
 }
 
@@ -158,7 +171,7 @@ impl ExtendedCompactIndex {
     }
 
     pub(crate) fn value(self) -> u32 {
-        u32::from(self.0[0] - 0x80) * 256 + u32::from(self.0[1])
+        (u32::from(self.0[0] & 0x7f) << 8) | u32::from(self.0[1])
     }
 
     pub(crate) fn raw(&self) -> &[u8; 2] {
@@ -265,11 +278,17 @@ pub(crate) struct CountedIndexMembers<T, const RESERVED: u8 = 2>(Vec<T>, u8);
 
 impl<T, const RESERVED: u8> CountedIndexMembers<T, RESERVED> {
     pub(crate) fn new(members: Vec<T>) -> Result<Self, &'static str> {
-        if !(1..=usize::from(u8::MAX - RESERVED)).contains(&members.len()) {
+        let max_len = u8::MAX
+            .checked_sub(RESERVED)
+            .ok_or("members: must be nonempty and fit the declared byte count")?;
+        if !(1..=usize::from(max_len)).contains(&members.len()) {
             return Err("members: must be nonempty and fit the declared byte count");
         }
-        let count = u8::try_from(members.len() + usize::from(RESERVED))
-            .map_err(|_| "members: must be nonempty and fit the declared byte count")?;
+        let count = members
+            .len()
+            .checked_add(usize::from(RESERVED))
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or("members: must be nonempty and fit the declared byte count")?;
         Ok(Self(members, count))
     }
 
@@ -283,6 +302,20 @@ impl<T, const RESERVED: u8> CountedIndexMembers<T, RESERVED> {
 
     pub(crate) fn map<U>(self, f: impl FnMut(T) -> U) -> CountedIndexMembers<U, RESERVED> {
         CountedIndexMembers(self.0.into_iter().map(f).collect(), self.1)
+    }
+
+    pub(super) fn map_indexed<U>(
+        self,
+        mut f: impl FnMut(usize, T) -> U,
+    ) -> CountedIndexMembers<U, RESERVED> {
+        CountedIndexMembers(
+            self.0
+                .into_iter()
+                .enumerate()
+                .map(|(i, item)| f(i, item))
+                .collect(),
+            self.1,
+        )
     }
 
     pub(super) fn try_map<U>(

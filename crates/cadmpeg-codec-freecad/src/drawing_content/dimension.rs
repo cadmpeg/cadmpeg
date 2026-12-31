@@ -255,13 +255,13 @@ fn measure_views(
         }
         let rotation = property(properties, object, "Rotation")
             .and_then(|property| attribute(property, "Float"))
-            .and_then(|text| text.parse::<f64>().ok());
+            .and_then(crate::native::parse_finite);
         views.insert(
             object.to_owned(),
             MeasureView {
                 direction,
                 x_direction,
-                rotation: rotation.filter(|rotation| rotation.is_finite()),
+                rotation,
             },
         );
     }
@@ -532,16 +532,17 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
     let Some(property) = property(properties, owner, name) else {
         return false;
     };
-    let [value] = property.values() else {
+    if property.type_name != "App::PropertyBool" {
+        return false;
+    }
+    let Some(value) = property.sole_value("Bool") else {
         return false;
     };
-    property.type_name == "App::PropertyBool"
-        && value.tag == "Bool"
-        && value.attributes.len() == 1
+    value.attributes.len() == 1
         && value
             .attributes
             .get("value")
-            .and_then(|value| crate::native::parse_bool(value))
+            .and_then(|value| crate::native::property_bool_word(value))
             == Some(false)
         && value
             .text

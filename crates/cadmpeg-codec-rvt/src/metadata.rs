@@ -2,8 +2,10 @@
 //! Bounded parsers for Revit `PartAtom`, `ProjectInformation`, and
 //! `TransmissionData` metadata streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::ArchiveSnapshot;
-use cadmpeg_core::decode::{utf16le_lossy, DecodeContext, View};
+use cadmpeg_core::decode::{utf16le_checked, DecodeContext, View};
 use cadmpeg_core::roxmltree::Node;
 use cadmpeg_core::CodecError;
 
@@ -43,6 +45,7 @@ pub(crate) struct TransmissionMetadata {
     pub(crate) version: Option<String>,
     pub(crate) is_transmitted: Option<String>,
     pub(crate) references: Vec<ExternalFileReference>,
+    pub(crate) encoding_replaced: bool,
 }
 
 pub(crate) fn parse_project_information(
@@ -218,7 +221,7 @@ pub(crate) fn parse_transmission_data(
             "`TransmissionData` UTF-16LE payload is truncated".to_owned()
         ));
     };
-    let text = utf16le_lossy(raw);
+    let (text, encoding_replaced) = utf16le_checked(raw);
     let doc = match ctx.parse_xml(&text, "Revit TransmissionData XML") {
         Ok(doc) => doc,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -243,6 +246,7 @@ pub(crate) fn parse_transmission_data(
             .attribute("isTransmitted")
             .and_then(|value| trimmed_text(Some(value))),
         references: Vec::new(),
+        encoding_replaced,
     };
     for node in root
         .children()
@@ -333,5 +337,26 @@ mod tests {
             parsed.references[0].last_saved_path.as_deref(),
             Some("linked.rvt")
         );
+        assert!(!parsed.encoding_replaced);
+    }
+
+    #[test]
+    fn malformed_utf16_transmission_data_sets_encoding_replaced() {
+        let mut units: Vec<u16> = "<TransmissionData version=\"5\" isTransmitted=\"false\"><ExternalFileReference><ElementId>1"
+            .encode_utf16()
+            .collect();
+        units.push(0xD800);
+        units.extend("</ElementId></ExternalFileReference></TransmissionData>".encode_utf16());
+        let mut bytes = u32::try_from(units.len()).unwrap().to_le_bytes().to_vec();
+        for unit in units {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let parsed = parse_transmission_data(&ctx, root)
+            .expect("no fatal error")
+            .expect("transmission data parses");
+        assert!(parsed.encoding_replaced);
     }
 }

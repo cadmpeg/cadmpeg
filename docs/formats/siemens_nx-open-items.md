@@ -218,11 +218,11 @@ or assign its semantic role.
 
 ### OM-02. `SKETCH` constraints, dimensions, and rational splines
 
-**Question.** How are sketch constraints, driving dimensions, construction/reference flags, rational B-splines with non-unit weights, and the `feature_history` scalar-pair fallback records serialized and linked to solved sketch entities?
+**Question.** How are the remaining sketch constraints (vertex-level relations and alternate dimension framings), driving-dimension expression links, construction/reference flags, rational B-splines with non-unit weights, and the `feature_history` scalar-pair fallback records serialized and linked to solved sketch entities?
 
-**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, `Arc` (including included curves), `Ellipse`, and open or periodic unit-weight `Nurbs` entities, and distinguishes genuinely empty sketches from unprojected sketches. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded.
+**Known.** `siemens_nx.md` §7.1 defines the cross-section `feature_history` -> `model` join (`UGS::SKETCH_tol_csys` -> `UGS::SKETCH_new_sketch`) that projects sketch name, orthonormal plane frame (`SketchOrigin::Stored`), and solved planar `Point`, `Line`, `Circle`, `Arc` (including included curves), `Ellipse`, and open or periodic unit-weight `Nurbs` entities, and distinguishes genuinely empty sketches from unprojected sketches. `siemens_nx.md` §7.1 also defines the `feature_history` scalar-pair fallback lanes retained when no `model` sketch entities are decoded, the 3D world-coordinate vertex header `(03|04) 01 c0 (40|43|45) (00|04) 00, schema:compact_u15, 01, x:om_scalar, y:om_scalar, z:om_scalar` projected onto the sketch plane, and the decoded `UGS::CS2_constraint` (`Coincident`, `Concentric`, `Horizontal`, `Vertical`, `Parallel`, `Perpendicular`, `Collinear`, `Tangent`, `Equal`, `EqualDistance` for `(0x15, 0x10)` and `(0x16, 0x08)`, `Symmetric` for `(0x0c, 0x1d)` and zero-pitch entity-list-free `(0x27, 0x2a)` mirror records with all-zero member flags, `Fixed` on geometry entities and resolved vertices, plus internal endpoint, arc-center, and three-vertex single-curve bindings, direct bidirectional `Point` -> `CS2_vertex` bindings via `cc 01 17 21` / `e0 2c 01 17 21`, internal `(0x13, 0x01)` records on single-owner `CS2_vertex` objects linked to a reference entity via `e0 2c 01 17 21`, and fixed reference axes, including `04 00 80 d8` framings) and `UGS::CS2_dim_constraint` (`Distance` aligned/horizontal/vertical, `Radial` radius/diameter, and `Angle`) records under `00 00 80 d8 01` (accepting signed inline `Distance` scalars verified by magnitude against solved geometry) and under alternate prefixes (`00 00 03 01`, `00 00 65 01`, `04 00 65`) whose active scalar is read from the linked dimension object's unique `01 01 00 00 01 01 01 00 00 00` field. A separate `0x60`-prefixed 9-byte scalar encoding has been observed inside a `UGS::MATRIX` record referenced by solved sketch arcs; its decoding rule is not yet established.
 
-**Need.** We must identify the `model`-section encoding of sketch constraints, driving dimensions, construction/reference flags, and non-unit-weight rational spline sketch entities, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
+**Need.** We must identify the remaining `UGS::CS2_constraint` codes (such as non-reference `(0x13, 0x02)` records, unbound `(0x13, 0x01)` point records, `(0x1c, 0x01)`, `(0x24, 0x27)`, `(0x2d, 0x2e)`, non-zero-pitch `(0x27, 0x2a)` pattern records, and `(0x27, 0x2a)` mirror records with non-zero member flags), driving-dimension expression links, construction/reference flags, non-unit-weight rational spline sketch entities, and the `0x60`-prefixed 9-byte scalar encoding in `UGS::MATRIX`, as well as the coordinate space and owner roles of the `feature_history` scalar-pair lanes.
 
 ### OM-03. `DATUM_PLANE` parametric inputs and matrix-free planes
 
@@ -675,16 +675,6 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Conflict.** The operation label and body-write relation identify the family, but the admitted object-index and payload lanes do not assign unique source-face, mirror-plane, or copy-or-replace roles.
 
-### OM-68. `Mirror Feature` construction roles
-
-**Question.** Which serialized fields define the seed features of a `Mirror Feature` operation?
-
-**Known.** `siemens_nx.md` §7.1 defines the `Mirror Feature` label as a mirror of features about a plane. The decoder resolves the mirror plane from a unique linked `DatumPlane` object or from the inline 3×4 Householder reflection matrix (`ff 06 ff ff ff ff 01 ff 00 00 01 02 <matrix_cls>`). The seed feature selection remains an unread input, so the operation still carries the construction-incomplete loss.
-
-**Need.** We must identify the seed features to construct a complete neutral feature-mirror operation.
-
-**Conflict.** The operation label and reflection matrix identify the family and mirror plane, but no admitted object-index or payload lane assigns the seed-feature role.
-
 ### OM-58. `SUBDIVISION_BODY` construction roles
 
 **Question.** Which serialized fields define the source body and subdivision roles of a body-writing `SUBDIVISION_BODY` operation?
@@ -801,7 +791,7 @@ these records by one.
 
 **Question.** Which serialized relations bind the compact selectors in `IDENTICAL INSTANCE OUTPUT` to the seed geometry, transform rows, and result bodies?
 
-**Known.** `siemens_nx.md` §7.1 defines the counted selector lane of `IDENTICAL INSTANCE OUTPUT` (`row[count-1]`, ordinals `2..count`) and the relation of an `Instance Feature` to its pattern, its place and the features that it owns. An `IDENTICAL INSTANCE OUTPUT`, and an `Instance Feature` whose pattern states no members, stay unresolved pattern definitions under `nx/feature.family-construction-unresolved`.
+**Known.** `siemens_nx.md` §7.1 defines the counted selector lane of `IDENTICAL INSTANCE OUTPUT` (`row[count-1]`, ordinals `2..count`) and the relation of an `Instance Feature` to its pattern, its place and the features that it owns. When every member of a resolved `Pattern Feature` or `Mirror Feature` has a valid instance index, non-empty `Instance Feature` entries, and exactly one unique `IDENTICAL INSTANCE OUTPUT` per seed (with no other owned feature), the decoder absorbs those `Instance Feature` and `IDENTICAL INSTANCE OUTPUT` records into the owning pattern or mirror while keeping its instances implicit with its exact seeds and layout. Any other `IDENTICAL INSTANCE OUTPUT`, and an `Instance Feature` whose pattern states no members, stays an unresolved pattern definition under `nx/feature.family-construction-unresolved`.
 
 **Need.** Save a linear pattern producing identical instances, then change the count and suppress one instance. Compare the `IDENTICAL INSTANCE OUTPUT` selector lane with the owning `Instance Feature` and the result bodies.
 

@@ -79,13 +79,13 @@ fn placement_value_components(
     if property.type_name != "App::PropertyPlacement" {
         return Err(PlacementIssue::RuntimeType);
     }
-    if property.values().len() != 1 {
-        return Err(PlacementIssue::ValueCount);
-    }
-    let value = &property.values()[0];
-    if value.tag != "PropertyPlacement" {
-        return Err(PlacementIssue::ValueTag);
-    }
+    let Some(value) = property.sole_value("PropertyPlacement") else {
+        return Err(if property.values().len() == 1 {
+            PlacementIssue::ValueTag
+        } else {
+            PlacementIssue::ValueCount
+        });
+    };
     let number = |name: &str| {
         value
             .attributes
@@ -128,6 +128,15 @@ pub(crate) fn placement_matrix_unreported(property: &PropertyRecord) -> Option<F
     placement_matrix_value(property).ok()
 }
 
+pub(crate) fn placement_transform_or_identity(
+    property: Option<&PropertyRecord>,
+) -> Option<Transform> {
+    match property {
+        Some(property) => placement_matrix_unreported(property).map(FiniteFrame::transform),
+        None => Some(Transform::identity()),
+    }
+}
+
 pub(crate) fn placement_components(values: &[f64]) -> Option<FiniteFrame> {
     let [px, py, pz, x, y, z, w] = *<&[f64; 7]>::try_from(values).ok()?;
     placement_components_admitted(FiniteVector::new([px, py, pz, x, y, z, w])?)
@@ -143,9 +152,7 @@ fn placement_components_admitted(values: FiniteVector<7>) -> Option<FiniteFrame>
 const EPS_PITCH_POLE: f64 = 16.0 * f64::EPSILON;
 
 pub(crate) fn placement_axis_angle(property: &PropertyRecord) -> Option<([f64; 3], f64)> {
-    let [value] = property.values() else {
-        return None;
-    };
+    let value = property.sole_value("PropertyPlacement")?;
     let number = |name: &str| parse_finite(value.attributes.get(name)?);
     Some(([number("Ox")?, number("Oy")?, number("Oz")?], number("A")?))
 }

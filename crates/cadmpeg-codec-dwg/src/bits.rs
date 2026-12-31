@@ -2,6 +2,8 @@
 //! Bounds-checked MSB-first bit-stream reader for `AutoCAD` `.dwg` records
 //! (R13 through R2018+).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::dialect::DwgVersion;
 
 /// Maximum single string length (in characters or UTF-16 code units) admitted
@@ -167,17 +169,25 @@ pub(crate) struct BitReader<'a> {
     codepage: u16,
 }
 
+fn checked_bit_len(byte_len: usize) -> Result<usize, BitError> {
+    byte_len.checked_mul(8).ok_or(BitError::LengthOverflow)
+}
+
 impl<'a> BitReader<'a> {
     /// Creates a reader covering `[0, data.len() * 8)` bits.
-    pub(crate) fn new(data: &'a [u8], version: DwgVersion, codepage: u16) -> Self {
-        let bit_end = data.len().checked_mul(8).unwrap_or(0);
-        Self {
+    pub(crate) fn new(
+        data: &'a [u8],
+        version: DwgVersion,
+        codepage: u16,
+    ) -> Result<Self, BitError> {
+        let bit_end = checked_bit_len(data.len())?;
+        Ok(Self {
             data,
             bit_pos: 0,
             bit_end,
             version,
             codepage,
-        }
+        })
     }
 
     /// Creates a reader restricted to `[bit_start, bit_end)`.
@@ -188,7 +198,7 @@ impl<'a> BitReader<'a> {
         version: DwgVersion,
         codepage: u16,
     ) -> Result<Self, BitError> {
-        let max_bits = data.len().checked_mul(8).ok_or(BitError::LengthOverflow)?;
+        let max_bits = checked_bit_len(data.len())?;
         if bit_start > bit_end || bit_end > max_bits {
             return Err(BitError::Eof);
         }
@@ -252,7 +262,8 @@ impl<'a> BitReader<'a> {
     pub(crate) fn align_byte(&mut self) -> Result<(), BitError> {
         let rem = self.bit_pos & 7;
         if rem != 0 {
-            self.skip_bits(8 - rem)?;
+            let pad = 8_usize.checked_sub(rem).ok_or(BitError::LengthOverflow)?;
+            self.skip_bits(pad)?;
         }
         Ok(())
     }
@@ -276,19 +287,31 @@ impl<'a> BitReader<'a> {
         while left > 0 {
             let byte_idx = pos >> 3;
             let bit_off = pos & 7;
-            let take = (8 - bit_off).min(left);
+            let take = 8_usize
+                .checked_sub(bit_off)
+                .ok_or(BitError::LengthOverflow)?
+                .min(left);
             let byte = *self.data.get(byte_idx).ok_or(BitError::Eof)?;
             let take_u8 = u8::try_from(take).map_err(|_| BitError::LengthOverflow)?;
-            let shift = u8::try_from(8 - bit_off - take).map_err(|_| BitError::LengthOverflow)?;
+            let shift_usize = 8_usize
+                .checked_sub(bit_off)
+                .and_then(|v| v.checked_sub(take))
+                .ok_or(BitError::LengthOverflow)?;
+            let shift = u32::try_from(shift_usize).map_err(|_| BitError::LengthOverflow)?;
             let mask = if take_u8 == 8 {
                 0xFF_u8
             } else {
-                (1_u8 << take_u8) - 1
+                1_u8.checked_shl(u32::from(take_u8))
+                    .and_then(|v| v.checked_sub(1))
+                    .ok_or(BitError::LengthOverflow)?
             };
-            let chunk = u64::from((byte >> shift) & mask);
-            out = (out << u32::from(take_u8)) | chunk;
-            pos += take;
-            left -= take;
+            let chunk = u64::from(byte.checked_shr(shift).ok_or(BitError::LengthOverflow)? & mask);
+            out = out
+                .checked_shl(u32::from(take_u8))
+                .ok_or(BitError::LengthOverflow)?
+                | chunk;
+            pos = pos.checked_add(take).ok_or(BitError::LengthOverflow)?;
+            left = left.checked_sub(take).ok_or(BitError::LengthOverflow)?;
         }
         self.bit_pos = end;
         Ok(out)
@@ -337,11 +360,12 @@ impl<'a> BitReader<'a> {
             return Err(BitError::Eof);
         }
         if self.bit_pos.trailing_zeros() >= 3 {
-            let start_byte = self.bit_pos >> 3;
-            let end_byte = start_byte
-                .checked_add(len)
-                .ok_or(BitError::LengthOverflow)?;
-            let slice = self.data.get(start_byte..end_byte).ok_or(BitError::Eof)?;
+            let mut start_byte = self.bit_pos >> 3;
+            let slice = cadmpeg_core::bytes::take_at_checked(self.data, &mut start_byte, len)
+                .map_err(|error| match error {
+                    cadmpeg_core::bytes::RangeError::Truncated => BitError::Eof,
+                    _ => BitError::LengthOverflow,
+                })?;
             self.bit_pos = end;
             return Ok(slice.to_vec());
         }
@@ -364,9 +388,13 @@ impl<'a> BitReader<'a> {
             return Err(BitError::Eof);
         }
         if self.bit_pos.trailing_zeros() >= 3 {
-            let start = self.bit_pos >> 3;
-            let stop = start.checked_add(N).ok_or(BitError::LengthOverflow)?;
-            let slice = self.data.get(start..stop).ok_or(BitError::Eof)?;
+            let mut start = self.bit_pos >> 3;
+            let slice = cadmpeg_core::bytes::take_at_checked(self.data, &mut start, N).map_err(
+                |error| match error {
+                    cadmpeg_core::bytes::RangeError::Truncated => BitError::Eof,
+                    _ => BitError::LengthOverflow,
+                },
+            )?;
             out.copy_from_slice(slice);
             self.bit_pos = end;
             return Ok(out);
@@ -454,7 +482,7 @@ impl<'a> BitReader<'a> {
             let b = u64::from(self.read_rc()?);
             let bit_shift = idx.checked_mul(8).ok_or(BitError::LengthOverflow)?;
             let shift = u32::try_from(bit_shift).map_err(|_| BitError::LengthOverflow)?;
-            out |= b << shift;
+            out |= b.checked_shl(shift).ok_or(BitError::LengthOverflow)?;
         }
         Ok(out)
     }
@@ -548,25 +576,34 @@ impl<'a> BitReader<'a> {
 
     /// Reads a signed modular char (`MC`, up to 5 bytes).
     pub(crate) fn read_mc(&mut self) -> Result<i32, BitError> {
+        const MC_MAX_POS: u64 = 0x7FFF_FFFF;
+        const MC_MIN_MAG: u64 = 0x8000_0000;
         let mut acc: u64 = 0;
         let mut shift: u32 = 0;
         for _ in 0..5 {
             let b = self.read_rc()?;
             if (b & 0x80) == 0 {
                 let negative = (b & 0x40) != 0;
-                acc |= u64::from(b & 0x3F) << shift;
-                let max_pos = u64::from(u32::try_from(i32::MAX).unwrap_or(0));
-                if negative && acc == max_pos + 1 {
+                acc |= u64::from(b & 0x3F)
+                    .checked_shl(shift)
+                    .ok_or(BitError::InvalidModular)?;
+                if negative && acc == MC_MIN_MAG {
                     return Ok(i32::MIN);
                 }
-                if acc > max_pos {
+                if acc > MC_MAX_POS {
                     return Err(BitError::InvalidModular);
                 }
                 let mag = i32::try_from(acc).map_err(|_| BitError::InvalidModular)?;
-                return Ok(if negative { -mag } else { mag });
+                return if negative {
+                    mag.checked_neg().ok_or(BitError::InvalidModular)
+                } else {
+                    Ok(mag)
+                };
             }
-            acc |= u64::from(b & 0x7F) << shift;
-            shift += 7;
+            acc |= u64::from(b & 0x7F)
+                .checked_shl(shift)
+                .ok_or(BitError::InvalidModular)?;
+            shift = shift.checked_add(7).ok_or(BitError::InvalidModular)?;
         }
         Err(BitError::InvalidModular)
     }
@@ -580,11 +617,13 @@ impl<'a> BitReader<'a> {
             if shift == 63 && b > 1 {
                 return Err(BitError::InvalidModular);
             }
-            acc |= u64::from(b & 0x7F) << shift;
+            acc |= u64::from(b & 0x7F)
+                .checked_shl(shift)
+                .ok_or(BitError::InvalidModular)?;
             if (b & 0x80) == 0 {
                 return Ok(acc);
             }
-            shift += 7;
+            shift = shift.checked_add(7).ok_or(BitError::InvalidModular)?;
         }
         Err(BitError::InvalidModular)
     }
@@ -595,11 +634,13 @@ impl<'a> BitReader<'a> {
         let mut shift: u32 = 0;
         for _ in 0..2 {
             let word = self.read_rs()?;
-            acc |= u32::from(word & 0x7FFF) << shift;
+            acc |= u32::from(word & 0x7FFF)
+                .checked_shl(shift)
+                .ok_or(BitError::InvalidModular)?;
             if (word & 0x8000) == 0 {
                 return Ok(acc);
             }
-            shift += 15;
+            shift = shift.checked_add(15).ok_or(BitError::InvalidModular)?;
         }
         Err(BitError::InvalidModular)
     }
@@ -608,7 +649,9 @@ impl<'a> BitReader<'a> {
     pub(crate) fn read_bot(&mut self) -> Result<u16, BitError> {
         match self.read_bb()? {
             0 => Ok(u16::from(self.read_rc()?)),
-            1 => Ok(u16::from(self.read_rc()?) + 0x1F0),
+            1 => u16::from(self.read_rc()?)
+                .checked_add(0x1F0)
+                .ok_or(BitError::LengthOverflow),
             _ => self.read_rs(),
         }
     }
@@ -1076,7 +1119,7 @@ mod tests {
         w.write_t("tval");
         let buf = w.finish();
 
-        let mut r = BitReader::new(&buf, DwgVersion::Ac1032, 30);
+        let mut r = BitReader::new(&buf, DwgVersion::Ac1032, 30).unwrap();
         assert_eq!(r.end(), buf.len() * 8);
         assert_eq!(r.bytes().len(), buf.len());
         assert!(r.read_b().unwrap());
@@ -1158,7 +1201,9 @@ mod tests {
         bad_bd.write_bb(3);
         let bytes = bad_bd.finish();
         assert_eq!(
-            BitReader::new(&bytes, DwgVersion::Ac1015, 30).read_bd(),
+            BitReader::new(&bytes, DwgVersion::Ac1015, 30)
+                .unwrap()
+                .read_bd(),
             Err(BitError::InvalidCode)
         );
     }
@@ -1172,7 +1217,7 @@ mod tests {
         w.write_bb(1);
         w.write_bytes(&[0x11, 0x22, 0x33, 0x44]);
         let bytes = w.finish();
-        let mut r = BitReader::new(&bytes, DwgVersion::Ac1018, 30);
+        let mut r = BitReader::new(&bytes, DwgVersion::Ac1018, 30).unwrap();
         assert_eq!(r.read_dd(default).unwrap(), default);
         let mut expected = b;
         expected[..4].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
@@ -1200,7 +1245,7 @@ mod tests {
         w.write_rd(3.0); // 3RD
         let bytes = w.finish();
 
-        let mut r = BitReader::new(&bytes, DwgVersion::Ac1024, 30);
+        let mut r = BitReader::new(&bytes, DwgVersion::Ac1024, 30).unwrap();
         let _ = r.read_b().unwrap();
         assert_eq!(r.read_4bits().unwrap(), 0b1010);
         r.align_byte().unwrap();
@@ -1225,11 +1270,22 @@ mod tests {
         w.write_rc(0x03); // name + book flags set
         w.write_rc(0xAB); // sentinel byte in data stream immediately after CMC
         let bytes = w.finish();
-        let mut r = BitReader::new(&bytes, DwgVersion::Ac1021, 30);
+        let mut r = BitReader::new(&bytes, DwgVersion::Ac1021, 30).unwrap();
         let c = r.read_cmc(None).unwrap();
         assert_eq!(c.index, 5);
         assert!(c.name.is_none());
         assert!(c.book_name.is_none());
         assert_eq!(r.read_rc().unwrap(), 0xAB);
+    }
+
+    #[test]
+    fn checked_bit_len_rejects_overflow() {
+        let max_bytes = usize::MAX / 8;
+        assert_eq!(checked_bit_len(max_bytes), Ok(max_bytes * 8));
+        assert_eq!(
+            checked_bit_len(max_bytes + 1),
+            Err(BitError::LengthOverflow)
+        );
+        assert_eq!(checked_bit_len(usize::MAX), Err(BitError::LengthOverflow));
     }
 }

@@ -440,9 +440,7 @@ impl IntersectionIncidenceIndex {
 
     pub(crate) fn complete_from_model(&mut self, ir: &mut CadIr) {
         *self = Self::default();
-        let affected_curves = self.index_stream(ir, IntersectionEntityStarts::default());
-        self.complete_supports(ir, &affected_curves);
-        self.complete_pcurves(ir, &affected_curves);
+        self.complete_from_stream(ir, IntersectionEntityStarts::default());
     }
 
     pub(crate) fn complete_new_pcurves_from_stream(&mut self, ir: &CadIr, start: usize) {
@@ -512,14 +510,12 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     if serialized.is_empty() {
         return Ok(());
     }
-    let mut loop_faces = FastMap::default();
-    for loop_ in &ir.geometry.loops {
-        loop_faces.insert(&loop_.id, &loop_.face);
-    }
     let mut face_surfaces = FastMap::default();
     for face in &ir.geometry.faces {
         face_surfaces.insert(&face.id, &face.surface);
     }
+    let loop_surfaces =
+        cadmpeg_ir::topology::owners::loops_from_faces(&face_surfaces, &ir.geometry.loops);
     let mut edge_curves = FastMap::default();
     for edge in &ir.geometry.edges {
         let Some(curve) = edge.curve() else {
@@ -533,10 +529,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         let Some(&curve) = edge_curves.get(&coedge.edge) else {
             continue;
         };
-        let Some(&surface) = loop_faces
-            .get(&coedge.owner_loop)
-            .and_then(|face| face_surfaces.get(face))
-        else {
+        let Some(&surface) = loop_surfaces.get(&coedge.owner_loop) else {
             continue;
         };
         for use_ in &coedge.pcurves {
@@ -1664,6 +1657,7 @@ pub(super) fn repeat_cache_checks(
     ir: &mut CadIr,
     checks: &mut [CacheCheck],
     blends: &BTreeSet<&SurfaceId>,
+    solves: Option<&crate::xt::emitted::replay_solves::ReplaySolves>,
 ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
     if checks.is_empty() || blends.is_empty() {
         return Ok(());
@@ -1671,10 +1665,6 @@ pub(super) fn repeat_cache_checks(
     let mut changed = BTreeMap::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let workers = cadmpeg_core::parallelism();
-        if workers > 1 && checks.len() >= 2 {
-            index.warm_procedural();
-        }
         let owners = ir.geometry.procedural_curve_owners();
         let mut jobs = Vec::new();
         for (slot, check) in checks.iter().enumerate() {
@@ -1701,6 +1691,17 @@ pub(super) fn repeat_cache_checks(
             };
             jobs.push((slot, owner, context, (check.held, check.bound), before));
         }
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = (jobs.len() >= 2 && max_workers > 1)
+            .then(|| solves.map(|shared| shared.fit_workers(max_workers)))
+            .flatten();
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, cadmpeg_core::parallelism::WorkerLease::count)
+            .max(1);
+        if workers > 1 && jobs.len() >= 2 {
+            index.warm_procedural();
+        }
         let results = ctx.try_map_ordered_with(
             cadmpeg_core::parallelism::Schedule::at_once(workers).when(jobs.len() >= 2),
             &jobs,
@@ -1710,6 +1711,7 @@ pub(super) fn repeat_cache_checks(
                 check_cache_raise_lane(&index, owner, context, (held, bound), &budget)
             },
         )?;
+        drop(permit);
         for ((slot, _, _, _, before), found) in jobs.into_iter().zip(results) {
             let check = &mut checks[slot];
             check.found = found;
@@ -2006,12 +2008,13 @@ fn opposite_chart_transfer_priority<'a>(
         Some(SolvedSurfaceGeometry::Torus(_)) => 0,
         Some(SolvedSurfaceGeometry::Nurbs(_)) => 0,
         Some(SolvedSurfaceGeometry::Transformed(_)) => 1,
-        None if blend_boundary_transfer_available(index, source_surface, target_surface)?
-            && blend_transfer_contact(index, source_surface, target_surface, ctx)?.is_some() =>
-        {
-            1
+        None if blend_boundary_transfer_available(index, source_surface, target_surface)? => {
+            if blend_transfer_contact(index, source_surface, target_surface, ctx)?.is_some() {
+                1
+            } else {
+                2
+            }
         }
-        None if blend_boundary_transfer_available(index, source_surface, target_surface)? => 2,
         None => 3,
         Some(SolvedSurfaceGeometry::Polygonal(_) | SolvedSurfaceGeometry::Unknown { .. }) => 4,
     })
@@ -5161,23 +5164,14 @@ pub(crate) enum PcurveEndpointCheck {
     Unevaluated,
 }
 
-pub(crate) fn pcurve_endpoint_check_with_index_and_budget(
+fn classify_pcurve_endpoints(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     edge_id: &EdgeId,
     surface_id: &SurfaceId,
-    geometry: &PcurveGeometry,
-    parameter_range: Option<[f64; 2]>,
+    endpoints: Option<[Point3; 2]>,
     fit_tolerance: Option<f64>,
-    geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<PcurveEndpointCheck, cadmpeg_core::decode::ResourceLimit> {
-    let Some(coincident_surface) = pcurve_surface_endpoints_with_index_and_budget(
-        index,
-        surface_id,
-        geometry,
-        parameter_range,
-        geometry_budget,
-    )?
-    else {
+    let Some(coincident_surface) = endpoints else {
         return Ok(PcurveEndpointCheck::Unevaluated);
     };
     let allowance = blend_spine_cache_fit_tolerance_with_index(
@@ -5199,6 +5193,25 @@ pub(crate) fn pcurve_endpoint_check_with_index_and_budget(
             PcurveEndpointCheck::Mismatched(coincident_surface)
         },
     )
+}
+
+pub(crate) fn pcurve_endpoint_check_with_index_and_budget(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    edge_id: &EdgeId,
+    surface_id: &SurfaceId,
+    geometry: &PcurveGeometry,
+    parameter_range: Option<[f64; 2]>,
+    fit_tolerance: Option<f64>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<PcurveEndpointCheck, cadmpeg_core::decode::ResourceLimit> {
+    let endpoints = pcurve_surface_endpoints_with_index_and_budget(
+        index,
+        surface_id,
+        geometry,
+        parameter_range,
+        geometry_budget,
+    )?;
+    classify_pcurve_endpoints(index, edge_id, surface_id, endpoints, fit_tolerance)
 }
 
 /// Whether a pcurve with these two ends on the surface closes on the curve of
@@ -5366,30 +5379,15 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                     if let Some(super::super::emitted::replay_solves::MemoHit(endpoints)) =
                         solves.lookup_fin_endpoint(geometry_budget.ctx, key)
                     {
-                        let check = match endpoints {
-                            None => PcurveEndpointCheck::Unevaluated,
-                            Some(coincident_surface) => {
-                                let allowance = blend_spine_cache_fit_tolerance_with_index(
-                                    &index,
-                                    &candidate.support,
-                                    carrier
-                                        .fit_tolerance()
-                                        .map_or(LINEAR_RESOLUTION_MM, |tolerance| {
-                                            tolerance.get().max(LINEAR_RESOLUTION_MM)
-                                        }),
-                                );
-                                if pcurve_matches_edge_endpoints_with_index(
-                                    &index,
-                                    &candidate.edge,
-                                    coincident_surface,
-                                    Some(allowance),
-                                )? {
-                                    PcurveEndpointCheck::Matched(coincident_surface)
-                                } else {
-                                    PcurveEndpointCheck::Mismatched(coincident_surface)
-                                }
-                            }
-                        };
+                        let check = classify_pcurve_endpoints(
+                            &index,
+                            &candidate.edge,
+                            &candidate.support,
+                            endpoints,
+                            carrier
+                                .fit_tolerance()
+                                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                        )?;
                         results[slot] = Some(check);
                         continue;
                     }
@@ -5456,30 +5454,15 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                             )?;
                             (endpoints, None)
                         };
-                        let check = match endpoints {
-                            None => PcurveEndpointCheck::Unevaluated,
-                            Some(coincident_surface) => {
-                                let allowance = blend_spine_cache_fit_tolerance_with_index(
-                                    &index,
-                                    support,
-                                    carrier
-                                        .fit_tolerance()
-                                        .map_or(LINEAR_RESOLUTION_MM, |tolerance| {
-                                            tolerance.get().max(LINEAR_RESOLUTION_MM)
-                                        }),
-                                );
-                                if pcurve_matches_edge_endpoints_with_index(
-                                    &index,
-                                    edge,
-                                    coincident_surface,
-                                    Some(allowance),
-                                )? {
-                                    PcurveEndpointCheck::Matched(coincident_surface)
-                                } else {
-                                    PcurveEndpointCheck::Mismatched(coincident_surface)
-                                }
-                            }
-                        };
+                        let check = classify_pcurve_endpoints(
+                            &index,
+                            edge,
+                            support,
+                            endpoints,
+                            carrier
+                                .fit_tolerance()
+                                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                        )?;
                         Ok((check, pending))
                     },
                     |miss_checks, &(slot, _, _, _, _, _), (check, pending)| {

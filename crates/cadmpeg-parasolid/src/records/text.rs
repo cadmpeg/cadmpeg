@@ -7,6 +7,8 @@
 //! each token as its binary encoding, so the node framing, field access, and
 //! decode of the binary form apply to the result unchanged.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::transcode::{
     self, transcode, write_index, Encoding, StringKind, TransmitStop, TransmitStopReason,
 };
@@ -168,7 +170,10 @@ impl<'v> Tokens<'v> {
                 .get_mut(token.len)
                 .ok_or(TransmitStopReason::InvalidToken)?;
             *slot = byte;
-            token.len += 1;
+            token.len = token
+                .len
+                .checked_add(1)
+                .ok_or(TransmitStopReason::InvalidToken)?;
         }
         if token.len == 0 {
             return Err(if self.view.is_empty() {
@@ -195,7 +200,10 @@ impl<'v> Tokens<'v> {
         }
         let (value, used_comma) = self.number()?.real()?;
         if used_comma {
-            self.comma_decimals += 1;
+            self.comma_decimals = self
+                .comma_decimals
+                .checked_add(1)
+                .ok_or(TransmitStopReason::InvalidToken)?;
         }
         Ok(value.to_be_bytes())
     }
@@ -253,7 +261,10 @@ impl<'v> Tokens<'v> {
                     _ => 3,
                 };
                 if self.reals(count, out)? {
-                    self.null_composites += 1;
+                    self.null_composites = self
+                        .null_composites
+                        .checked_add(1)
+                        .ok_or(TransmitStopReason::InvalidToken)?;
                 }
             }
             DataType::Unestablished(_) => return Err(TransmitStopReason::UnsupportedField),
@@ -365,9 +376,8 @@ impl NumberToken {
             .ok_or(TransmitStopReason::InvalidToken)?;
         if let Some(comma) = raw.iter().position(|byte| *byte == b',') {
             let mut normalized = [0_u8; MAX_NUMBER_TOKEN_BYTES];
-            let slice = normalized
-                .get_mut(..self.len)
-                .ok_or(TransmitStopReason::InvalidToken)?;
+            let slice = cadmpeg_core::bytes::slot_mut(&mut normalized, 0, self.len)
+                .map_err(|_| TransmitStopReason::InvalidToken)?;
             slice.copy_from_slice(raw);
             if let Some(slot) = slice.get_mut(comma) {
                 *slot = b'.';

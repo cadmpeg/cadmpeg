@@ -136,9 +136,8 @@ fn face_normal(
     Ok(partials.du.cross(partials.dv).unit())
 }
 
-fn unique<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
-    let first = values.next()?;
-    values.all(|value| value == first).then_some(first)
+fn unique<T: PartialEq>(values: impl Iterator<Item = T>) -> Option<T> {
+    cadmpeg_core::agreement::unanimous(values)
 }
 
 #[cfg(test)]

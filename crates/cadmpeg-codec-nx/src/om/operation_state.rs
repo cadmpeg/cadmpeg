@@ -126,7 +126,7 @@ fn read_state_body(tokens: &mut Tokens<'_>, two_objects: bool) -> Option<Operati
 
 fn read_tail_seven(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut tokens = Tokens(bytes);
-    let [first, second, third, fourth, fifth, zero, groups] = tokens.array::<7>()?;
+    let [first, second, third, fourth, fifth, sixth, groups] = tokens.array::<7>()?;
     let first_ord = tokens.feature_reference_value()?;
     let second_ord = tokens.feature_reference_value()?;
     ([first, second, fifth, groups]
@@ -134,7 +134,7 @@ fn read_tail_seven(bytes: &[u8]) -> Option<(u32, u32)> {
         .all(|value| value <= SMALL_MAX)
         && third <= 1
         && fourth <= 1
-        && zero == 0)
+        && sixth <= 1)
         .then_some((first_ord, second_ord))
 }
 

@@ -3,6 +3,8 @@
 //! with connect points the definitions of Type 320 and the instances of Type
 //! 420.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -23,7 +25,7 @@ use super::super::{
     retained_note,
 };
 use super::{
-    entry_transform, placement_affine, subfigure_definition_directory_fields,
+    placement_affine, subfigure_definition_directory_fields,
     subfigure_definition_label_display_valid, PlacementFailure, PlacementRejection,
     SubfigureDirectoryFields,
 };
@@ -153,18 +155,28 @@ impl<'a> Sources<'a> {
                 connect_points: Some(Vec::new()),
             };
         }
-        let display_valid = record.integer_or(start + 2, 0).is_some_and(|value| {
+        let (Some(i1), Some(i2), Some(i3)) = (
+            start.checked_add(1_usize),
+            start.checked_add(2_usize),
+            start.checked_add(3_usize),
+        ) else {
+            return NetworkFields {
+                valid: false,
+                connect_points: None,
+            };
+        };
+        let display_valid = record.integer_or(i2, 0).is_some_and(|value| {
             value == 0
                 || stated_target(value, self.entries)
                     .is_some_and(|target| target.entity_type == 312)
         });
         NetworkFields {
             valid: flag.is_some_and(|value| matches!(value, 0..=2))
-                && record.string_or_empty(start + 1).is_some()
+                && record.string_or_empty(i1).is_some()
                 && display_valid,
             connect_points: network_connect_points(
                 record,
-                start + 3,
+                i3,
                 self.entries,
                 self.global.global_table(),
             ),
@@ -191,26 +203,22 @@ impl<'a> Sources<'a> {
                 Subfigure::Network => "network definition header or member list is invalid",
             }));
         };
-        let start = 4 + count;
+        let Some(start) = count.checked_add(4_usize) else {
+            return Ok(Err("network definition header or member list is invalid"));
+        };
         let network = self.network_fields(kind, record, start, record.integer(start));
         let Some(connect_points) = network.connect_points else {
             return Ok(Err("network definition connect-point count is invalid"));
         };
         let directory_fields =
             subfigure_definition_directory_fields(entry, self.global.global_table());
-        let transform = match entry_transform(
+        let transform = super::super::try_entry_transform(
             entry,
             self.entries,
             self.records,
             self.global.matrix_context(),
             ctx,
-        ) {
-            Ok(transform) => Some(transform),
-            Err(error) => {
-                error.non_resource()?;
-                None
-            }
-        };
+        )?;
         let raw_name = record.string(2);
         let name = raw_name
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
@@ -396,12 +404,32 @@ pub(super) fn project(
             }
         }
     }
-    let (projected_instances, root_occurrences) = if ctx.container_only() {
-        (BTreeSet::new(), Vec::new())
+    let projection = if ctx.container_only() {
+        NeutralSubfigureProjection::default()
     } else {
         let acyclic = decoded.difference(&looped).copied().collect();
         project_neutral_subfigures(ir, sources, &definitions, &instances, &acyclic, losses, ctx)?
     };
+    let (projected_defs, projected_instances, root_occurrences) = (
+        projection.defs,
+        projection.instances,
+        projection.root_occurrences,
+    );
+    if !ctx.container_only() {
+        for kind in Subfigure::ALL {
+            for sequence in definitions
+                .iter()
+                .filter(|(_, row)| row.kind == kind)
+                .map(|(sequence, _)| *sequence)
+            {
+                if decoded.contains(&sequence) && !projected_defs.contains(&sequence) {
+                    if let Some(entry) = entries.get(sequence).copied() {
+                        losses.push(retained_note(entry));
+                    }
+                }
+            }
+        }
+    }
     for kind in Subfigure::ALL {
         for (sequence, instance) in instances.iter().filter(|(_, row)| row.kind == kind) {
             let Some(entry) = entries.get(*sequence).copied() else {
@@ -467,6 +495,13 @@ pub(super) fn project(
     Ok((rejections, root_occurrences))
 }
 
+#[derive(Default)]
+struct NeutralSubfigureProjection {
+    defs: BTreeSet<u32>,
+    instances: BTreeSet<u32>,
+    root_occurrences: Vec<OccurrenceId>,
+}
+
 /// Projects decoded, acyclic Type 308/408 subfigures whose definitions hold
 /// bodies directly (Type 186), via sewn faces (Type 143/144), or transitively
 /// through nested projected occurrences into neutral `ProductDefinition` and
@@ -479,7 +514,7 @@ fn project_neutral_subfigures(
     acyclic: &BTreeSet<u32>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
-) -> Result<(BTreeSet<u32>, Vec<OccurrenceId>), CodecError> {
+) -> Result<NeutralSubfigureProjection, CodecError> {
     let entries = sources.entries;
     let sequences = sources.sequences;
     let plain_decoded = |sequence: u32| {
@@ -622,7 +657,7 @@ fn project_neutral_subfigures(
         }
     }
     if projected_defs.is_empty() {
-        return Ok((BTreeSet::new(), Vec::new()));
+        return Ok(NeutralSubfigureProjection::default());
     }
 
     let mut projected_instances = BTreeSet::new();
@@ -693,7 +728,11 @@ fn project_neutral_subfigures(
         ir.model.occurrences.push(occurrence);
     }
 
-    Ok((projected_instances, root_occurrences))
+    Ok(NeutralSubfigureProjection {
+        defs: projected_defs,
+        instances: projected_instances,
+        root_occurrences,
+    })
 }
 
 fn network_connect_points(
@@ -703,13 +742,14 @@ fn network_connect_points(
     global_table: GlobalTable,
 ) -> Option<Vec<Option<u32>>> {
     let count = record.count(count_index)?;
-    let first_pointer_index = count_index + 1;
+    let first_pointer_index = count_index.checked_add(1_usize)?;
+    let end = first_pointer_index.checked_add(count)?;
     let mut points = Vec::new();
-    for index in 0..count {
+    for field in first_pointer_index..end {
         let value = if matches!(global_table, GlobalTable::V4_0) {
-            record.integer(first_pointer_index + index)
+            record.integer(field)
         } else {
-            record.integer_or(first_pointer_index + index, 0)
+            record.integer_or(field, 0)
         };
         let value = value?;
         let point = if value == 0 {
@@ -856,7 +896,11 @@ pub(crate) fn definition_member_pointers(
     record: &ParameterRecord,
     count: usize,
 ) -> impl Iterator<Item = Option<u32>> + '_ {
-    (0..count).map(|index| pointer(record, 4 + index))
+    (0..count).map(|index| {
+        index
+            .checked_add(4_usize)
+            .and_then(|field| pointer(record, field))
+    })
 }
 
 fn definition_members(record: &ParameterRecord, count: usize) -> Option<Vec<u32>> {

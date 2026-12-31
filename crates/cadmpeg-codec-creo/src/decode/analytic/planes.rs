@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Carrier point tests, plane reconciliation, and placed planes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::feature::schema::SchemaClass;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
@@ -140,10 +142,11 @@ pub(super) fn solve_carriers_with_diagnostics(
 ) -> Result<(Option<[f64; 3]>, CarrierSolveDiagnostics), cadmpeg_core::CodecError> {
     let mut candidates = Vec::new();
     let mut diagnostics = CarrierSolveDiagnostics::default();
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
+    let mut rest_first = carriers;
+    while let Some((&first_carrier, tail_first)) = rest_first.split_first() {
+        for &second_carrier in tail_first {
             let candidate_start = candidates.len();
-            match (carriers[first], carriers[second]) {
+            match (first_carrier, second_carrier) {
                 (CarrierEquation::Plane(plane), CarrierEquation::Sphere(sphere))
                 | (CarrierEquation::Sphere(sphere), CarrierEquation::Plane(plane)) => {
                     if let Some(point) = tangent_plane_sphere_point(plane, sphere) {
@@ -157,14 +160,30 @@ pub(super) fn solve_carriers_with_diagnostics(
                 }
                 _ => {}
             }
-            diagnostics.pair_intersections += candidates.len() - candidate_start;
+            let added = candidates
+                .len()
+                .checked_sub(candidate_start)
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("Creo carrier candidate count inverted")
+                })?;
+            diagnostics.pair_intersections = diagnostics
+                .pair_intersections
+                .checked_add(added)
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "Creo carrier pair intersection count overflow",
+                    )
+                })?;
         }
+        rest_first = tail_first;
     }
-    for first in 0..carriers.len() {
-        for second in first + 1..carriers.len() {
-            for third in second + 1..carriers.len() {
+    let mut r1 = carriers;
+    while let Some((&first_carrier, t1)) = r1.split_first() {
+        let mut r2 = t1;
+        while let Some((&second_carrier, t2)) = r2.split_first() {
+            for &third_carrier in t2 {
                 let candidate_start = candidates.len();
-                let triple = [carriers[first], carriers[second], carriers[third]];
+                let triple = [first_carrier, second_carrier, third_carrier];
                 let mut planes = Vec::new();
                 let mut cylinders = Vec::new();
                 let mut cones = Vec::new();
@@ -195,7 +214,11 @@ pub(super) fn solve_carriers_with_diagnostics(
                     }
                 } else if planes.len() == 1
                     && tori.is_empty()
-                    && cylinders.len() + cones.len() + spheres.len() == 2
+                    && cylinders
+                        .len()
+                        .checked_add(cones.len())
+                        .and_then(|count| count.checked_add(spheres.len()))
+                        == Some(2_usize)
                 {
                     let reduced = if let [first, second] = cones.as_slice() {
                         intersect_plane_with_carrier_components(
@@ -310,9 +333,24 @@ pub(super) fn solve_carriers_with_diagnostics(
                         candidates.extend(intersections);
                     }
                 }
-                diagnostics.triple_intersections += candidates.len() - candidate_start;
+                let added = candidates
+                    .len()
+                    .checked_sub(candidate_start)
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("Creo carrier candidate count inverted")
+                    })?;
+                diagnostics.triple_intersections = diagnostics
+                    .triple_intersections
+                    .checked_add(added)
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "Creo carrier triple intersection count overflow",
+                        )
+                    })?;
             }
+            r2 = t2;
         }
+        r1 = t1;
     }
     candidates.retain(|point| {
         carriers
@@ -396,7 +434,18 @@ pub(in crate::decode) fn reconciled_model_plane(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     surface_id: u32,
 ) -> Option<PlaneEquation> {
-    let model_plane = match source_carriers.visible_surface(ir, surface_id) {
+    reconciled_plane(
+        local_planes.get(&surface_id).copied(),
+        source_carriers.visible_surface(ir, surface_id),
+    )
+}
+
+/// The plane that the local reading and the model surface agree on.
+pub(in crate::decode) fn reconciled_plane(
+    local_plane: Option<PlaneEquation>,
+    model_surface: Option<NamedSurfaces<&SurfaceGeometry>>,
+) -> Option<PlaneEquation> {
+    let model_plane = match model_surface {
         None
         | Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             ..
@@ -406,7 +455,7 @@ pub(in crate::decode) fn reconciled_model_plane(
         )))) => Some(PlaneEquation::of(plane_surface)),
         Some(_) => return None,
     };
-    match (local_planes.get(&surface_id).copied(), model_plane) {
+    match (local_plane, model_plane) {
         (Some(local), Some(model)) => agreed_plane(&[local, model]),
         (Some(local), None) => Some(local),
         (None, Some(model)) => Some(model),
@@ -486,25 +535,43 @@ fn stored_parameter_normal_candidate(
 }
 
 fn stored_parameter_origin_sign_candidates(base: PlaneCandidate) -> ([PlaneCandidate; 8], usize) {
-    let mut nonzero_axes = [0; 3];
-    let mut axis_count = 0;
+    let mut nonzero_axes = [0_usize; 3];
+    let mut axis_count = 0_usize;
     for (axis, value) in base.equation.origin.into_iter().enumerate() {
         if value.abs() > EPS_STORED_FRAME_NONZERO
             && base.equation.normal[axis].abs() > EPS_STORED_FRAME_NONZERO
         {
-            nonzero_axes[axis_count] = axis;
-            axis_count += 1;
+            if let Some(slot) = nonzero_axes.get_mut(axis_count) {
+                *slot = axis;
+                let Some(next) = axis_count.checked_add(1_usize) else {
+                    return ([base; 8], 1_usize);
+                };
+                axis_count = next;
+            }
         }
     }
     let mut candidates = [base; 8];
     if axis_count == 0 {
-        return (candidates, 1);
+        return (candidates, 1_usize);
     }
-    let mut count = 0;
-    for mask in 0..(1usize << axis_count) {
+    let Some(limit) = (axis_count <= 3)
+        .then_some(axis_count)
+        .and_then(|count| u32::try_from(count).ok())
+        .and_then(|shift| 1_usize.checked_shl(shift))
+    else {
+        return (candidates, 1_usize);
+    };
+    let mut count = 0_usize;
+    for mask in 0..limit {
         let mut candidate = base;
         for (bit, axis) in nonzero_axes[..axis_count].iter().copied().enumerate() {
-            if mask & (1usize << bit) == 0 {
+            let Some(flag) = u32::try_from(bit)
+                .ok()
+                .and_then(|shift| 1_usize.checked_shl(shift))
+            else {
+                continue;
+            };
+            if mask & flag == 0 {
                 continue;
             }
             candidate.equation.origin[axis] = -candidate.equation.origin[axis];
@@ -518,8 +585,13 @@ fn stored_parameter_origin_sign_candidates(base: PlaneCandidate) -> ([PlaneCandi
             .iter()
             .all(|value| value.is_finite())
         {
-            candidates[count] = candidate;
-            count += 1;
+            if let Some(slot) = candidates.get_mut(count) {
+                *slot = candidate;
+                let Some(next) = count.checked_add(1_usize) else {
+                    return (candidates, count);
+                };
+                count = next;
+            }
         }
     }
     (candidates, count)
@@ -540,7 +612,7 @@ fn stored_parameter_normal_candidates_with_origin_branches(
     }
     let first = stored_parameter_normal_candidate(frame, false, false)?;
     let mut candidates = [first; 4];
-    let mut count = 0;
+    let mut count = 0_usize;
     let origin_branches: &[bool] = if include_origin_z_branches {
         &[false, true]
     } else {
@@ -553,8 +625,13 @@ fn stored_parameter_normal_candidates_with_origin_branches(
                 .iter()
                 .any(|known| plane_candidates_equivalent(*known, candidate))
             {
-                candidates[count] = candidate;
-                count += 1;
+                if let Some(slot) = candidates.get_mut(count) {
+                    *slot = candidate;
+                    let Some(next) = count.checked_add(1_usize) else {
+                        return Some((candidates, count));
+                    };
+                    count = next;
+                }
             }
         }
     }
@@ -841,7 +918,9 @@ fn choose_fc05_cylinder(
     let mut scores = [0usize; 2];
     for &face in plane_ids {
         for (score, cylinder) in scores.iter_mut().zip([legacy, reference]) {
-            *score += usize::from(is_tangent(face, cylinder));
+            if is_tangent(face, cylinder) {
+                *score = score.checked_add(1_usize)?;
+            }
         }
     }
     match scores[1].cmp(&scores[0]) {
@@ -1091,17 +1170,23 @@ fn select_stored_frame_carrier_pcurve_branches(
             let Some(options) = variable_domains.get(&plane_id) else {
                 continue;
             };
-            let Some(carrier) = carriers.get(&faces[1 - face_index]).copied() else {
+            let Some(other_index) = 1_usize.checked_sub(face_index) else {
                 continue;
             };
-            let mut retained = options.iter().copied().filter(|candidate| {
+            let Some(&other_face) = faces.get(other_index) else {
+                continue;
+            };
+            let Some(carrier) = carriers.get(&other_face).copied() else {
+                continue;
+            };
+            let retained = options.iter().copied().filter(|candidate| {
                 plane_candidate_pcurve_lies_on_carrier(
                     *candidate,
                     endpoint_sets[face_index],
                     carrier,
                 )
             });
-            if let (Some(candidate), None) = (retained.next(), retained.next()) {
+            if let Some(candidate) = cadmpeg_core::decode::exactly_one(retained) {
                 let selected = vec![candidate];
                 domains.insert(plane_id, selected);
             }
@@ -1118,16 +1203,13 @@ fn unique_tangent_candidate(
     options: &[PlaneCandidate],
     witnesses: &[super::equations::CylinderEquation],
 ) -> Option<PlaneCandidate> {
-    let mut retained = options.iter().copied().filter(|candidate| {
+    let retained = options.iter().copied().filter(|candidate| {
         witnesses
             .iter()
             .copied()
             .any(|cylinder| plane_candidate_is_fc05_tangent(*candidate, cylinder))
     });
-    match (retained.next(), retained.next()) {
-        (Some(candidate), None) => Some(candidate),
-        _ => None,
-    }
+    cadmpeg_core::decode::exactly_one(retained)
 }
 
 fn retain_arc_consistent_side(
@@ -2000,7 +2082,10 @@ pub(in crate::decode) fn valid_positive_nurbs_curve(nurbs: &NurbsCurve) -> Optio
 fn topology_bound_line_plane(lines: &[BoundaryLine]) -> Option<PlaneEquation> {
     let mut candidate = None;
     'pairs: for first in 0..lines.len() {
-        for second in first + 1..lines.len() {
+        let Some(second_start) = first.checked_add(1_usize) else {
+            continue;
+        };
+        for second in second_start..lines.len() {
             let direction_cross = <[f64; 3]>::from(
                 cadmpeg_ir::math::Vector3::from(lines[first].direction)
                     .cross(cadmpeg_ir::math::Vector3::from(lines[second].direction)),

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature plane equations and generated cylinder and cap extents.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::container::ContainerScan;
 use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
@@ -11,8 +13,8 @@ use crate::surface::{
     PlaneEnvelope, PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceKind,
     SurfaceParameterRecord, SurfaceRow,
 };
-use crate::uniqueness::exactly_one;
 use crate::vecmath::{cross, dot, normalize, unit_length};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -123,21 +125,20 @@ pub(in super::super) fn feature_outline_plane(
         return None;
     }
     let agrees = |left: &crate::surface::OutlinePlane, right: &crate::surface::OutlinePlane| {
-        left.origin
+        let Some((_, offset)) = cadmpeg_ir::topology::parallel::planes(
+            (cadmpeg_ir::math::Point3::from(left.origin), left.normal),
+            (cadmpeg_ir::math::Point3::from(right.origin), right.normal),
+            EPS_GEOMETRY_AGREEMENT,
+        ) else {
+            return false;
+        };
+        let scale = left
+            .origin
             .into_iter()
-            .zip(right.origin)
-            .all(|(left, right)| {
-                (left - right).abs()
-                    <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0)
-            })
-            && left
-                .normal()
-                .into_iter()
-                .zip(right.normal())
-                .all(|(left, right)| {
-                    (left - right).abs()
-                        <= EPS_GEOMETRY_AGREEMENT * left.abs().max(right.abs()).max(1.0)
-                })
+            .chain(right.origin)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        offset.abs() <= EPS_GEOMETRY_AGREEMENT * scale
     };
     let plane = match (outline, positional) {
         (None, None) => return None,
@@ -239,39 +240,9 @@ fn cylinder_frame_agrees_with_model(
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
         );
     };
-    let origin = cylinder_surface.origin().get();
-    let radius = cylinder_surface.radius().get();
-    let frame_axis = unit_length(*frame.frame().orthonormal_frame().axis());
-    let model_axis = unit_length(*cylinder_surface.frame().axis());
-    let frame_ref = unit_length(*frame.frame().orthonormal_frame().reference());
-    let model_ref = unit_length(*cylinder_surface.frame().reference());
-    let close = |left: f64, right: f64| {
-        (left - right).abs() <= EPS_CYLINDER_CARRIER * left.abs().max(right.abs()).max(1.0)
-    };
-    if !frame_axis
-        .into_iter()
-        .zip(model_axis)
-        .all(|(left, right)| close(left, right))
-        || !frame_ref
-            .into_iter()
-            .zip(model_ref)
-            .all(|(left, right)| close(left, right))
-        || !close(frame.radius().get(), radius)
-    {
-        return false;
-    }
-    let model_origin = [origin.x, origin.y, origin.z];
-    let relative = std::array::from_fn(|index| model_origin[index] - frame.frame().origin()[index]);
-    let axial = dot(relative, frame_axis);
-    let radial = std::array::from_fn(|index| relative[index] - axial * frame_axis[index]);
-    let scale = frame
-        .frame()
-        .origin()
-        .into_iter()
-        .chain(model_origin)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    dot(radial, radial).sqrt() <= EPS_CYLINDER_CARRIER * scale
+    let frame_eq = crate::decode::analytic::equations::CylinderEquation::from(frame);
+    let model_eq = crate::decode::analytic::equations::CylinderEquation::from(cylinder_surface);
+    frame_eq.same_oriented_frame(&model_eq, EPS_CYLINDER_CARRIER)
 }
 
 pub(in crate::decode) fn plane_travel(
@@ -655,12 +626,19 @@ fn cap_pair_travel(
                 })
                 .collect::<Vec<_>>();
             planes.iter().enumerate().any(|(index, left)| {
-                planes[index + 1..].iter().any(|right| {
-                    let distinct = left.0 != right.0
-                        || (left.1 - right.1).abs()
-                            > EPS_GEOMETRY_AGREEMENT * left.1.abs().max(right.1.abs()).max(1.0);
-                    distinct && left.3.min(right.3) - left.2.max(right.2) > EPS_SIGNED_LENGTH
-                })
+                index
+                    .checked_add(1)
+                    .and_then(|next| planes.get(next..))
+                    .is_some_and(|rest| {
+                        rest.iter().any(|right| {
+                            let distinct = left.0 != right.0
+                                || (left.1 - right.1).abs()
+                                    > EPS_GEOMETRY_AGREEMENT
+                                        * left.1.abs().max(right.1.abs()).max(1.0);
+                            distinct
+                                && left.3.min(right.3) - left.2.max(right.2) > EPS_SIGNED_LENGTH
+                        })
+                    })
             })
         };
         let proved = exactly_one(linked().filter(cylinder_joins_caps)).is_some()
@@ -772,7 +750,7 @@ pub(in super::super) fn generated_cap_plane_extent(
             match (entry.class_id(), entry.source_entity_id()) {
                 (204, None) if start_id.replace(entry.entity_id).is_none() => {}
                 (203, None) if end_id.replace(entry.entity_id).is_none() => {}
-                (200, Some(_)) => side_count += 1,
+                (200, Some(_)) => side_count = side_count.checked_add(1)?,
                 _ => return None,
             }
         }

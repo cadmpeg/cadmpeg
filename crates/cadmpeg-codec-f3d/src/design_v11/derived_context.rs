@@ -3,6 +3,8 @@
 //! decoder reads from a `DerivedContext` record (f3d.md §1.5) or from versions `0`
 //! to `3` of an `ExternalDerived` record (f3d-open-items.md, DR-4548 and DR-4764).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -197,7 +199,7 @@ pub(crate) fn source_selection(
             definition.clone(),
         )))
     };
-    let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
+    let mut picks = Vec::with_capacity(bodies.len().checked_add(sketches.len())?);
     let mut seen_bodies = BTreeSet::new();
     for target in bodies {
         if !seen_bodies.insert(target) {
@@ -398,16 +400,13 @@ pub(super) fn link_items(
                 source_settings: source_settings.clone(),
             };
             incomplete.insert(feature.id.clone());
-            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {}: the design operation does not state {}.",
-                feature.id,
+            losses.push(super::omitted_operands_loss(
+                &feature.id,
                 link.unread
                     .into_iter()
                     .chain(frame)
-                    .chain([UNREAD_ASSOCIATIVITY])
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+                    .chain([UNREAD_ASSOCIATIVITY]),
+            ));
             let no_body = if frame.is_none() {
                 " Its empty Body container is read as a derive without a result body (DR-4509)."
             } else {

@@ -125,11 +125,11 @@ impl<'ir, 'idx> Arenas<'ir, 'idx> {
 }
 
 fn missing(findings: &mut Vec<Finding>, owner: &str, (kind, target): (&'static str, String)) {
-    record_finding(
+    crate::validate::record_missing(
         findings,
         Check::ReferentialIntegrity,
-        Severity::Error,
-        Some(owner),
+        owner,
+        &target,
         cadmpeg_ir::rule!(
             "physics.references-missing",
             "references missing {kind} `{target}`"
@@ -250,7 +250,11 @@ pub(super) fn check_physics(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
         }
     }
     for record in &model.articulations {
-        if let Some(gap) = arenas.missing(&record.root.entity) {
+        let joint = record
+            .joint
+            .clone()
+            .and_then(|joint| arenas.missing_solver_target(&SolverTarget::Joint { joint }));
+        for gap in arenas.missing(&record.root.entity).into_iter().chain(joint) {
             missing(findings, record.id.as_str(), gap);
         }
     }

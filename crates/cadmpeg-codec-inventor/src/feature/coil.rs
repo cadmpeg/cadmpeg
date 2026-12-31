@@ -74,14 +74,14 @@ pub(crate) fn admission<'a>(
             && record.identity.type_id.as_str() == crate::pmdc::type_id_string(expected))
         .then_some(record)
     };
-    if slot(0, super::PART_OPERATION_TYPE)
+    if slot(0, crate::pmdc::class_offsets::PART_OPERATION_TYPE)
         .and_then(PmDcFeatureProperty::part_operation)
         .and_then(super::operation::BodyBoolean::from_code)
         .is_none()
     {
         return Err(NativeReason::Operation);
     }
-    if !slot(1, super::BOUNDARY_PATCH_TYPE).is_some_and(|record| {
+    if !slot(1, crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE).is_some_and(|record| {
         matches!(
             &record.kind,
             PmDcFeaturePropertyKind::References {
@@ -92,7 +92,7 @@ pub(crate) fn admission<'a>(
     }) {
         return Err(NativeReason::Profile);
     }
-    if !slot(2, crate::sketch::spatial::WORK_AXIS_TYPE).is_some_and(|record| {
+    if !slot(2, crate::pmdc::class_offsets::WORK_AXIS_TYPE).is_some_and(|record| {
         matches!(
             &record.kind,
             PmDcFeaturePropertyKind::WorkAxis {
@@ -174,19 +174,6 @@ pub(super) const EXTENT_TYPE: [u8; 16] = [
     0xb8, 0x0c, 0xb1, 0x4f, 0xd2, 0x11, 0x58, 0xd6, 0x60, 0x00, 0x13, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
 
-pub(super) fn parse_extent(
-    _: &cadmpeg_core::decode::DecodeContext<'_>,
-    source: cadmpeg_core::decode::View<'_>,
-    version: u8,
-) -> Result<super::PmDcFeaturePropertyPayload, cadmpeg_core::CodecError> {
-    super::parse_terminated_enumeration(
-        source,
-        version,
-        "coil extent",
-        PmDcFeatureEnumFamily::Auxiliary,
-    )
-}
-
 pub(super) fn project(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: &PmDcFeature,
@@ -201,10 +188,7 @@ pub(super) fn project(
         return None;
     }
     let property = |slot| super::slot_property(source, slot, index);
-    let boolean = |slot| match property(slot)?.kind {
-        PmDcFeaturePropertyKind::Boolean { value, .. } => Some(value),
-        _ => None,
-    };
+    let boolean = |slot| index.slot_boolean(source, slot);
     let op = super::operation::BodyBoolean::from_code(property(0)?.part_operation()?)?;
     let PmDcFeaturePropertyKind::Enumeration {
         family: PmDcFeatureEnumFamily::Auxiliary,
@@ -234,7 +218,7 @@ pub(super) fn project(
     };
     let placement = axis_frame(*origin, *span, boolean(3)?)?;
     let options = end_options(boolean, |slot| super::angle_parameter(source, slot, index))?;
-    let boundary = super::BoundaryProfile::new(source, label, 1, index)?;
+    let boundary = super::BoundaryProfile::new(source, label, 1, index, false)?;
     let result = match super::feature_result(ctx, source, 19, index)? {
         Ok(result) => result,
         Err(error) => return Some(Err(error)),
@@ -388,9 +372,10 @@ fn end_options(
 mod tests {
     use super::*;
     use crate::feature::tests::{reference_list, test_feature, test_property};
-    use crate::feature::{PmDcFeatureEnumFamily, BOUNDARY_PATCH_TYPE, PART_OPERATION_TYPE};
+    use crate::feature::PmDcFeatureEnumFamily;
+    use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
+    use crate::pmdc::class_offsets::{BOUNDARY_PATCH_TYPE, PART_OPERATION_TYPE};
     use crate::record_identity::RecordTypeId;
-    use crate::sketch::spatial::WORK_AXIS_TYPE;
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn typed_property(

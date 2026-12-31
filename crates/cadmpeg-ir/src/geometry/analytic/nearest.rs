@@ -19,9 +19,12 @@ const EPS_APEX: f64 = 2.0 * f64::EPSILON;
 /// rounding of the coordinates, so that the point is on the axis.
 const EPS_ON_AXIS: f64 = 8.0 * f64::EPSILON;
 
+/// Which nappe of a cone holds a foot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Nappe {
+pub enum Nappe {
+    /// The nappe where the section radius is nonnegative.
     Positive,
+    /// The nappe where the section radius is negative.
     Negative,
 }
 
@@ -74,7 +77,9 @@ impl SolvedSurfaceGeometry {
         self.foot(point, None)
     }
 
-    pub(crate) fn nappe_at(&self, point: Point3) -> Option<Nappe> {
+    /// The nappe of a cone containing `point`, or `None` for other surfaces.
+    #[must_use]
+    pub fn nappe_at(&self, point: Point3) -> Option<Nappe> {
         match self {
             Self::Cone(cone) => {
                 let form = RevolvedForm::from(cone);
@@ -96,7 +101,8 @@ impl SolvedSurfaceGeometry {
     /// plane that the axis and the point bound. That ruling continues past the
     /// apex, and [`Self::nappe_at`] tells whether the foot does. On an elliptic
     /// cone, only the nearest nappe has a foot.
-    pub(crate) fn foot(&self, point: Point3, nappe: Option<Nappe>) -> Option<FinitePoint3> {
+    #[must_use]
+    pub fn foot(&self, point: Point3, nappe: Option<Nappe>) -> Option<FinitePoint3> {
         match self {
             Self::Plane(plane) => {
                 let normal = *plane.frame().axis().as_raw();
@@ -189,7 +195,7 @@ impl RevolvedForm {
                 );
             }
         }
-        let radial = radial - self.z.scale(radial.dot(self.z));
+        let radial = UnitVector3::new(self.z)?.perpendicular_part(radial);
         let largest = [point, self.origin]
             .iter()
             .flat_map(|at| [at.x, at.y, at.z])

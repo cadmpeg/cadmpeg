@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mesh records: texture tables, scene state and nodes, mesh bodies, collections and mesh features.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -282,8 +283,11 @@ impl DesignMeshTextureFile {
         self.archive_entry_name.as_deref()
     }
     fn filename_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_filename_prefix::LEN)
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_texture_filename_prefix::LEN,
+        ))
+        .unwrap_or(base)
     }
 }
 
@@ -349,10 +353,14 @@ impl DesignMeshTextureTable {
     ) -> Result<Self, String> {
         let count =
             u32::try_from(resources.len()).map_err(|_| "textures exceeds the u32 map count")?;
-        let expected = u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
-            + 4
-            + u64::from(count)
-                * (MESH_TEXTURE_FLAGS_ENTRY_BYTES + MESH_TEXTURE_FILENAME_ENTRY_BYTES);
+        let expected = u64::from(count)
+            .checked_mul(MESH_TEXTURE_FLAGS_ENTRY_BYTES + MESH_TEXTURE_FILENAME_ENTRY_BYTES)
+            .and_then(|entries| {
+                u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
+                    .checked_add(4)
+                    .and_then(|header| header.checked_add(entries))
+            })
+            .ok_or("texture_table_record.frame_length overflows")?;
         if record.frame_length() != expected {
             return Err(
                 "texture_table_record.frame_length must contain exactly both texture maps".into(),
@@ -393,13 +401,22 @@ impl DesignMeshTextureTable {
         resources
     }
     fn flags_count_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_table_prefix::FLAGS_MAP_COUNT)
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_texture_table_prefix::FLAGS_MAP_COUNT,
+        ))
+        .unwrap_or(base)
     }
     fn filename_count_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
-            + MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64_from_index(self.resources.len())
+        let base = self.record.byte_offset();
+        u64_from_index(self.resources.len())
+            .checked_mul(MESH_TEXTURE_FLAGS_ENTRY_BYTES)
+            .and_then(|entries| {
+                u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
+                    .checked_add(entries)
+            })
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     fn from_wire(
         record: DesignMeshRecordIdentity,
@@ -412,7 +429,10 @@ impl DesignMeshTextureTable {
             crate::layout::paramesh_texture_table_prefix::LEN,
         ));
         let filenames_start = flags_start.and_then(|start| {
-            start.checked_add(MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64::from(count) + 4)
+            u64::from(count)
+                .checked_mul(MESH_TEXTURE_FLAGS_ENTRY_BYTES)
+                .and_then(|entries| entries.checked_add(4))
+                .and_then(|delta| start.checked_add(delta))
         });
         let mut resources = {
             let mut storage = Vec::new();
@@ -421,12 +441,16 @@ impl DesignMeshTextureTable {
         .map_err(|error| error.to_string())?;
         for row in rows {
             let flags_guid = flags_start.and_then(|start| {
-                start.checked_add(MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64::from(row.ordinal) + 4)
+                u64::from(row.ordinal)
+                    .checked_mul(MESH_TEXTURE_FLAGS_ENTRY_BYTES)
+                    .and_then(|offset| offset.checked_add(4))
+                    .and_then(|delta| start.checked_add(delta))
             });
             let filename_guid = filenames_start.and_then(|start| {
-                start.checked_add(
-                    MESH_TEXTURE_FILENAME_ENTRY_BYTES * u64::from(row.filename_ordinal) + 4,
-                )
+                u64::from(row.filename_ordinal)
+                    .checked_mul(MESH_TEXTURE_FILENAME_ENTRY_BYTES)
+                    .and_then(|offset| offset.checked_add(4))
+                    .and_then(|delta| start.checked_add(delta))
             });
             if flags_guid != Some(row.flags_guid_offset)
                 || flags_guid.and_then(|offset| offset.checked_add(36)) != Some(row.flags_offset)
@@ -540,9 +564,13 @@ impl DesignMeshSceneState {
         &self.record
     }
     fn bounds_offsets(&self) -> [u64; 2] {
-        let start = self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_scene_state::FOOTER_MASK);
-        [start, start + 24]
+        let base = self.record.byte_offset();
+        let start = base
+            .checked_add(u64_from_index(
+                crate::layout::paramesh_scene_state::FOOTER_MASK,
+            ))
+            .unwrap_or(base);
+        [start, start.checked_add(24).unwrap_or(start)]
     }
     fn from_wire(
         record: DesignMeshRecordIdentity,
@@ -609,26 +637,39 @@ impl DesignMeshSceneNode {
                 crate::layout::paramesh_scene_node_placed::FOOTER_MASK
             }
         };
-        let start = self.byte_offset() + u64_from_index(relative);
-        [start, start + 24]
+        let base = self.byte_offset();
+        let start = base.checked_add(u64_from_index(relative)).unwrap_or(base);
+        [start, start.checked_add(24).unwrap_or(start)]
     }
     pub fn transform(&self) -> Option<Located<MeshAffineTransform>> {
         match &self.form {
             DesignMeshSceneNodeForm::Compact(_) => None,
-            DesignMeshSceneNodeForm::Placed { record, transform } => Some(Located {
-                value: *transform,
-                offset: record.byte_offset()
-                    + u64_from_index(crate::layout::paramesh_scene_node_placed::TRANSFORM),
-            }),
+            DesignMeshSceneNodeForm::Placed { record, transform } => {
+                let base = record.byte_offset();
+                Some(Located {
+                    value: *transform,
+                    offset: base
+                        .checked_add(u64_from_index(
+                            crate::layout::paramesh_scene_node_placed::TRANSFORM,
+                        ))
+                        .unwrap_or(base),
+                })
+            }
         }
     }
     fn state_reference_offset(&self) -> u64 {
-        self.byte_offset()
-            + u64_from_index(crate::layout::paramesh_scene_node::SCENE_STATE_REFERENCE)
+        let base = self.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_scene_node::SCENE_STATE_REFERENCE,
+        ))
+        .unwrap_or(base)
     }
     fn auxiliary_reference_offset(&self) -> u64 {
-        self.byte_offset()
-            + u64_from_index(crate::layout::paramesh_scene_node::AUXILIARY_RECORD_REFERENCE)
+        let base = self.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_scene_node::AUXILIARY_RECORD_REFERENCE,
+        ))
+        .unwrap_or(base)
     }
     fn from_wire(
         record: DesignMeshRecordIdentity,
@@ -722,13 +763,18 @@ impl DesignMeshGuid {
         self.opaque_run.as_ref()
     }
     fn value_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_guid_join_prefix::FUSION_UUID)
-            + 4
+        let base = self.record.byte_offset();
+        u64_from_index(crate::layout::paramesh_guid_join_prefix::FUSION_UUID)
+            .checked_add(4)
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     fn entry_reference_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_guid_join_prefix::ENTRY_NAME_BACKLINK)
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_guid_join_prefix::ENTRY_NAME_BACKLINK,
+        ))
+        .unwrap_or(base)
     }
 }
 
@@ -745,8 +791,9 @@ impl DesignMeshEntryName {
             .ok()
             .and_then(|units| units.checked_mul(2))
             .and_then(|bytes| {
-                bytes
-                    .checked_add(u64_from_index(crate::layout::paramesh_entry_name_prefix::LEN) + 4)
+                u64_from_index(crate::layout::paramesh_entry_name_prefix::LEN)
+                    .checked_add(4)
+                    .and_then(|header| bytes.checked_add(header))
             });
         if name.is_empty() || expected != Some(record.frame_length()) {
             return Err(
@@ -763,13 +810,18 @@ impl DesignMeshEntryName {
         &self.name
     }
     fn name_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_entry_name_prefix::LEN)
-            + 4
+        let base = self.record.byte_offset();
+        u64_from_index(crate::layout::paramesh_entry_name_prefix::LEN)
+            .checked_add(4)
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     fn guid_reference_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_entry_name_prefix::GUID_RECORD_REFERENCE)
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_entry_name_prefix::GUID_RECORD_REFERENCE,
+        ))
+        .unwrap_or(base)
     }
 }
 
@@ -837,7 +889,10 @@ impl DesignMeshPlacement {
         transform: MeshAffineTransform,
         flagged: bool,
     ) -> Result<Self, String> {
-        if record.frame_length() < u64_from_index(MeshBodyLayout::of(flagged).len) + 11 {
+        let min_len = u64_from_index(MeshBodyLayout::of(flagged).len)
+            .checked_add(11)
+            .ok_or("body layout length overflows")?;
+        if record.frame_length() < min_len {
             return Err("body_record.frame_length must contain the join prefix and final collection reference".into());
         }
         Ok(Self {
@@ -865,7 +920,11 @@ impl DesignMeshPlacement {
             0..=native_frame.len(),
         )
         .ok_or("native mesh-body frame must contain a body name")?;
-        if stored_name != body_name || end > native_frame.len() - 11 {
+        let name_end_limit = native_frame
+            .len()
+            .checked_sub(11)
+            .ok_or("native mesh-body frame is truncated")?;
+        if stored_name != body_name || end > name_end_limit {
             return Err("body_name must match the native mesh-body frame".into());
         }
         self.body_name = Some(body_name);
@@ -880,6 +939,7 @@ impl DesignMeshPlacement {
         native_frame: NativeBytes,
         layout: VariableMeshBodyLayout,
     ) -> Result<Self, String> {
+        const MATRIX_ENTRY_BYTES: usize = 1 + 16 * 8;
         if u64::try_from(native_frame.len()).ok() != Some(record.frame_length()) {
             return Err("native mesh-body frame must match its record extent".into());
         }
@@ -906,22 +966,29 @@ impl DesignMeshPlacement {
                 Some(0) => {
                     let mut cells = [0.0; 16];
                     for (index, cell) in cells.iter_mut().enumerate() {
-                        *cell = cadmpeg_core::decode::View::f64_le_at(
-                            native_frame.as_ref(),
-                            next + 1 + index * 8,
-                        )
-                        .ok_or("matrix payload is truncated")?;
+                        let cell_at = index
+                            .checked_mul(8)
+                            .and_then(|step| step.checked_add(1))
+                            .and_then(|delta| next.checked_add(delta))
+                            .ok_or("matrix payload offset overflows")?;
+                        *cell =
+                            cadmpeg_core::decode::View::f64_le_at(native_frame.as_ref(), cell_at)
+                                .ok_or("matrix payload is truncated")?;
                     }
                     if MeshAffineTransform::new(cells)? != transform {
                         return Err("stored matrices must match the transform".into());
                     }
-                    next += 1 + 16 * 8;
+                    next = next
+                        .checked_add(MATRIX_ENTRY_BYTES)
+                        .ok_or("matrix payload offset overflows")?;
                 }
                 Some(1) => {
                     if MeshAffineTransform::identity() != transform {
                         return Err("compact matrix must use the identity reading".into());
                     }
-                    next += 1;
+                    next = next
+                        .checked_add(1)
+                        .ok_or("matrix payload offset overflows")?;
                 }
                 _ => return Err("matrix presence byte is invalid".into()),
             }
@@ -994,7 +1061,9 @@ impl DesignMeshPlacement {
         self.transform
     }
     fn offset(&self, field: impl Fn(MeshBodyLayout) -> usize) -> u64 {
-        self.record.byte_offset() + u64_from_index(field(MeshBodyLayout::of(self.flagged)))
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(field(MeshBodyLayout::of(self.flagged))))
+            .unwrap_or(base)
     }
     fn transform_offsets(&self) -> Option<[u64; 2]> {
         if let (Some(layout), Some(frame)) = (&self.variable_layout, &self.native_frame) {
@@ -1004,7 +1073,11 @@ impl DesignMeshPlacement {
             }) {
                 return None;
             }
-            return Some(offsets.map(|offset| self.record.byte_offset() + offset + 1));
+            let base = self.record.byte_offset();
+            return Some([
+                base.checked_add(offsets[0])?.checked_add(1)?,
+                base.checked_add(offsets[1])?.checked_add(1)?,
+            ]);
         }
         Some([
             self.offset(|layout| layout.first_transform),
@@ -1014,7 +1087,11 @@ impl DesignMeshPlacement {
     fn reference_offset(&self, index: usize, field: impl Fn(MeshBodyLayout) -> usize) -> u64 {
         self.variable_layout.as_ref().map_or_else(
             || self.offset(field),
-            |layout| self.record.byte_offset() + layout.reference_offsets[index],
+            |layout| {
+                let base = self.record.byte_offset();
+                base.checked_add(layout.reference_offsets[index])
+                    .unwrap_or(base)
+            },
         )
     }
     fn scope_reference_offset(&self) -> u64 {
@@ -1033,7 +1110,10 @@ impl DesignMeshPlacement {
         self.reference_offset(4, |layout| layout.scene_node_reference)
     }
     fn collection_reference_offset(&self) -> u64 {
-        self.record.byte_offset() + self.record.frame_length() - 11
+        let base = self.record.byte_offset();
+        base.checked_add(self.record.frame_length())
+            .and_then(|end| end.checked_sub(11))
+            .unwrap_or(base)
     }
 }
 
@@ -1296,8 +1376,11 @@ impl TryFrom<DesignMeshBodyWire> for DesignMeshBody {
 
 impl DesignMeshBody {
     fn wrapper_body_reference_offset(&self) -> u64 {
-        self.wrapper_record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_body_wrapper::BODY_REFERENCE)
+        let base = self.wrapper_record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_body_wrapper::BODY_REFERENCE,
+        ))
+        .unwrap_or(base)
     }
     fn from_wire(value: DesignMeshBodyWire) -> Result<Self, String> {
         let wrapper_record = value.wrapper_record;
@@ -1312,9 +1395,9 @@ impl DesignMeshBody {
         if !tail_matches {
             return Err("wrapper_opaque_tail must match the wrapper record extent".into());
         }
-        if wrapper_record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_body_wrapper::BODY_REFERENCE)
-            != value.wrapper_body_reference_offset
+        if wrapper_record.byte_offset().checked_add(u64_from_index(
+            crate::layout::paramesh_body_wrapper::BODY_REFERENCE,
+        )) != Some(value.wrapper_body_reference_offset)
         {
             return Err("wrapper_body_reference_offset must match wrapper_record layout".into());
         }
@@ -1382,9 +1465,11 @@ impl DesignMeshBody {
         let flagged = value.body_variable_layout.as_ref().map_or_else(
             || {
                 value.transform_offsets.is_some_and(|offsets| {
-                    offsets[0]
-                        == value.body_record.byte_offset()
-                            + u64_from_index(MeshBodyLayout::of(true).first_transform)
+                    value
+                        .body_record
+                        .byte_offset()
+                        .checked_add(u64_from_index(MeshBodyLayout::of(true).first_transform))
+                        == Some(offsets[0])
                 })
             },
             |layout| {
@@ -1401,9 +1486,9 @@ impl DesignMeshBody {
             }
             None => flagged,
         };
-        if value.body_words_offset
-            != value.body_record.byte_offset()
-                + u64_from_index(crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD)
+        if value.body_record.byte_offset().checked_add(u64_from_index(
+            crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD,
+        )) != Some(value.body_words_offset)
             || !matches!(
                 (&value.body_words, flag_byte_set),
                 (
@@ -1500,14 +1585,14 @@ impl MeshAffineTransform {
     }
 
     pub fn new(cells: [f64; 16]) -> Result<Self, String> {
-        let rows: [[f64; 4]; 4] = std::array::from_fn(|row| {
-            [
-                cells[4 * row],
-                cells[4 * row + 1],
-                cells[4 * row + 2],
-                cells[4 * row + 3],
-            ]
-        });
+        let [c00, c01, c02, c03, c10, c11, c12, c13, c20, c21, c22, c23, c30, c31, c32, c33] =
+            cells;
+        let rows: [[f64; 4]; 4] = [
+            [c00, c01, c02, c03],
+            [c10, c11, c12, c13],
+            [c20, c21, c22, c23],
+            [c30, c31, c32, c33],
+        ];
         let (_, affine) = DesignAffineTransform::with_map(rows)?;
         Ok(Self {
             affine,
@@ -1528,7 +1613,11 @@ impl MeshAffineTransform {
 impl TryFrom<[[f64; 4]; 4]> for MeshAffineTransform {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        Self::new(std::array::from_fn(|i| rows[i / 4][i % 4]))
+        let [[r00, r01, r02, r03], [r10, r11, r12, r13], [r20, r21, r22, r23], [r30, r31, r32, r33]] =
+            rows;
+        Self::new([
+            r00, r01, r02, r03, r10, r11, r12, r13, r20, r21, r22, r23, r30, r31, r32, r33,
+        ])
     }
 }
 
@@ -1565,8 +1654,12 @@ impl DesignMeshCollectionOwner {
             .checked_sub(record.byte_offset())
             .ok_or("collection_owner_backlink_offset precedes its record")?;
         let backlink = if let Some(count) = name_count {
-            if relative != Self::after_name_backlink(count) || record.frame_length() < relative + 11
-            {
+            let expected =
+                Self::after_name_backlink(count).ok_or("collection_owner_name_count overflows")?;
+            let end = relative
+                .checked_add(11)
+                .ok_or("collection_owner_backlink_offset overflows")?;
+            if relative != expected || record.frame_length() < end {
                 return Err("collection_owner_backlink_offset must follow the collection_owner_name_count name".into());
             }
             DesignMeshCollectionBacklink::AfterName { count }
@@ -1584,7 +1677,7 @@ impl DesignMeshCollectionOwner {
                 >= u64_from_index(crate::layout::paramesh_collection_owner_backlink_prefix::LEN)
         {
             DesignMeshCollectionBacklink::Fixed262
-        } else if relative == record.frame_length() - 11 {
+        } else if record.frame_length().checked_sub(11) == Some(relative) {
             DesignMeshCollectionBacklink::Terminal
         } else {
             return Err("collection_owner_backlink_offset must identify a complete fixed-prefix or terminal reference".into());
@@ -1604,7 +1697,12 @@ impl DesignMeshCollectionOwner {
         if u64::try_from(frame.len()).ok() != Some(record.frame_length()) {
             return Err("collection owner frame length must match its record".into());
         }
-        let name_bytes = MESH_COLLECTION_ENTRY_NAME.encode_utf16().count() * 2 + 4;
+        let name_bytes = MESH_COLLECTION_ENTRY_NAME
+            .encode_utf16()
+            .count()
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(4))
+            .ok_or("collection entry name length overflows")?;
         let name_at = reference
             .checked_sub(name_bytes)
             .ok_or("collection entry name is truncated")?;
@@ -1617,7 +1715,7 @@ impl DesignMeshCollectionOwner {
         let target = crate::bytes::take_reference(frame.as_ref(), &mut cursor)
             .and_then(|value| value.local().map(|target| target.0))
             .ok_or("collection owner reference must be local")?;
-        if target == 0 || cursor != reference + 11 {
+        if target == 0 || reference.checked_add(11) != Some(cursor) {
             return Err("collection owner reference must be a complete local reference".into());
         }
         Ok(Self {
@@ -1635,6 +1733,7 @@ impl DesignMeshCollectionOwner {
         &self.record
     }
     pub fn backlink_offset(&self) -> u64 {
+        let base = self.record.byte_offset();
         let relative = match &self.backlink {
             DesignMeshCollectionBacklink::Fixed241 => {
                 u64_from_index(crate::layout::paramesh_collection_owner_v17::COLLECTION_BACKLINK)
@@ -1642,11 +1741,20 @@ impl DesignMeshCollectionOwner {
             DesignMeshCollectionBacklink::Fixed262 => u64_from_index(
                 crate::layout::paramesh_collection_owner_backlink_prefix::COLLECTION_BACKLINK,
             ),
-            DesignMeshCollectionBacklink::Terminal => self.record.frame_length() - 11,
-            DesignMeshCollectionBacklink::AfterName { count } => Self::after_name_backlink(*count),
+            DesignMeshCollectionBacklink::Terminal => {
+                let len = self.record.frame_length();
+                if len >= 11 {
+                    len.abs_diff(11)
+                } else {
+                    0
+                }
+            }
+            DesignMeshCollectionBacklink::AfterName { count } => {
+                Self::after_name_backlink(*count).unwrap_or(0)
+            }
             DesignMeshCollectionBacklink::NamedEntry { relative, .. } => *relative,
         };
-        self.record.byte_offset() + relative
+        base.checked_add(relative).unwrap_or(base)
     }
     pub fn name_count(&self) -> Option<u32> {
         match &self.backlink {
@@ -1654,12 +1762,14 @@ impl DesignMeshCollectionOwner {
             _ => None,
         }
     }
-    fn after_name_backlink(count: u32) -> u64 {
-        u64_from_index(
+    fn after_name_backlink(count: u32) -> Option<u64> {
+        const BASE: usize =
             crate::layout::paramesh_collection_owner_backlink_prefix::COLLECTION_BACKLINK
                 + crate::layout::paramesh_collection_owner_v21::LEN
-                - crate::layout::paramesh_collection_owner_v21::NAME_COUNT,
-        ) + 2 * u64::from(count)
+                - crate::layout::paramesh_collection_owner_v21::NAME_COUNT;
+        u64::from(count)
+            .checked_mul(2)
+            .and_then(|bytes| u64_from_index(BASE).checked_add(bytes))
     }
 }
 
@@ -1685,15 +1795,22 @@ impl DesignMeshScope {
         } else {
             crate::layout::paramesh_feature_scope_prefix::LEN
         };
-        if record.frame_length() < u64_from_index(prefix_len) + base_length {
+        let min_len = u64_from_index(prefix_len)
+            .checked_add(base_length)
+            .ok_or("scope prefix length overflows")?;
+        if record.frame_length() < min_len {
             return Err(
                 "scope_record.frame_length() must contain the prefix and closing base".into(),
             );
         }
+        let expected_base_offset = record
+            .byte_offset()
+            .checked_add(record.frame_length())
+            .and_then(|end| end.checked_sub(base_length))
+            .ok_or("scope_base_record offset overflows")?;
         if base_record.record_index() != record.record_index()
             || base_record.frame_length() != base_length
-            || base_record.byte_offset()
-                != record.byte_offset() + record.frame_length() - base_length
+            || base_record.byte_offset() != expected_base_offset
         {
             return Err(
                 "scope_base_record must be the same-index closing base of scope_record".into(),
@@ -1713,12 +1830,13 @@ impl DesignMeshScope {
         self.flagged_word
     }
     pub fn body_count_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(if self.flagged_word.is_some() {
-                crate::layout::paramesh_flagged_feature_scope_prefix::BODY_COUNT
-            } else {
-                crate::layout::paramesh_feature_scope_prefix::BODY_COUNT
-            })
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(if self.flagged_word.is_some() {
+            crate::layout::paramesh_flagged_feature_scope_prefix::BODY_COUNT
+        } else {
+            crate::layout::paramesh_feature_scope_prefix::BODY_COUNT
+        }))
+        .unwrap_or(base)
     }
     fn prefix_len(&self) -> u64 {
         u64_from_index(if self.flagged_word.is_some() {
@@ -1732,10 +1850,14 @@ impl DesignMeshScope {
     }
     pub fn base_record(&self) -> DesignMeshRecordIdentity {
         let frame_length = u64_from_index(crate::layout::paramesh_feature_scope_base::LEN);
+        let base = self.record.byte_offset();
         DesignMeshRecordIdentity {
             class_tag: self.base_class_tag.clone(),
             record_index: self.record.record_index,
-            byte_offset: self.record.byte_offset() + self.record.frame_length() - frame_length,
+            byte_offset: base
+                .checked_add(self.record.frame_length())
+                .and_then(|end| end.checked_sub(frame_length))
+                .unwrap_or(base),
             frame_length,
         }
     }
@@ -1743,9 +1865,19 @@ impl DesignMeshScope {
         self.owner_record_index.get()
     }
     fn owner_reference_offset(&self) -> u64 {
-        self.record.byte_offset() + self.record.frame_length()
-            - u64_from_index(crate::layout::paramesh_feature_scope_base::LEN)
-            + u64_from_index(crate::layout::paramesh_feature_scope_base::SCOPE_OWNER_REFERENCE)
+        let base = self.record.byte_offset();
+        base.checked_add(self.record.frame_length())
+            .and_then(|end| {
+                end.checked_sub(u64_from_index(
+                    crate::layout::paramesh_feature_scope_base::LEN,
+                ))
+            })
+            .and_then(|start| {
+                start.checked_add(u64_from_index(
+                    crate::layout::paramesh_feature_scope_base::SCOPE_OWNER_REFERENCE,
+                ))
+            })
+            .unwrap_or(base)
     }
 }
 
@@ -1795,51 +1927,76 @@ impl DesignMeshCollection {
         if flagged != flagged_data.is_some() {
             return Err("flagged collection data must match the collection layout".into());
         }
+        let body_bytes = u64::from(body_count)
+            .checked_mul(11)
+            .ok_or("collection body reference run overflows")?;
         if let Some(data) = &flagged_data {
-            let word_offset = record.byte_offset()
-                + u64_from_index(
+            let word_offset = record
+                .byte_offset()
+                .checked_add(u64_from_index(
                     crate::layout::paramesh_flagged_mesh_collection_prefix::FLAGGED_WORD,
-                );
-            let entry_start = record.byte_offset()
-                + prefix
-                + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::LEN)
-                + u64::from(body_count) * 11
-                + 4;
-            if data.word_offset != word_offset
-                || (!data.entries.is_empty()
-                    && data.entries.len()
-                        != usize::try_from(body_count).map_err(|_| "body count exceeds usize")?)
-                || data.entries.iter().enumerate().any(|(ordinal, entry)| {
-                    entry.reference_offset != entry_start + u64_from_index(ordinal) * 15
-                        || entry.value_offset != entry.reference_offset + 11
-                        || entry.value != 1
+                ))
+                .ok_or("flagged collection word_offset overflows")?;
+            let entry_start = record
+                .byte_offset()
+                .checked_add(prefix)
+                .and_then(|offset| {
+                    offset.checked_add(u64_from_index(
+                        crate::layout::paramesh_mesh_collection_base_prefix::LEN,
+                    ))
                 })
+                .and_then(|offset| offset.checked_add(body_bytes))
+                .and_then(|offset| offset.checked_add(4))
+                .ok_or("flagged collection entry offset overflows")?;
+            let expected_count =
+                usize::try_from(body_count).map_err(|_| "body count exceeds usize")?;
+            let entries_valid = data.entries.iter().enumerate().all(|(ordinal, entry)| {
+                let reference_offset = u64_from_index(ordinal)
+                    .checked_mul(15)
+                    .and_then(|step| entry_start.checked_add(step));
+                let value_offset = reference_offset.and_then(|offset| offset.checked_add(11));
+                reference_offset == Some(entry.reference_offset)
+                    && value_offset == Some(entry.value_offset)
+                    && entry.value == 1
+            });
+            if data.word_offset != word_offset
+                || (!data.entries.is_empty() && data.entries.len() != expected_count)
+                || !entries_valid
             {
                 return Err("flagged collection fields must match the collection layout".into());
             }
         }
-        let fixed_length =
-            prefix + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::LEN) + 11;
-        let body_bytes = u64::from(body_count) * 11;
-        let length = fixed_length + body_bytes;
+        let fixed_length = prefix
+            .checked_add(u64_from_index(
+                crate::layout::paramesh_mesh_collection_base_prefix::LEN,
+            ))
+            .and_then(|len| len.checked_add(11))
+            .ok_or("collection fixed length overflows")?;
+        let length = fixed_length
+            .checked_add(body_bytes)
+            .ok_or("collection length overflows")?;
+        let length_with_word = length.checked_add(4);
+        let flagged_entries_len = u64::from(body_count)
+            .checked_mul(15)
+            .and_then(|bytes| length_with_word?.checked_add(bytes));
         let valid_length = if flagged && body_count != 0 {
             if flagged_data
                 .as_ref()
                 .is_some_and(|data| data.entries.is_empty())
             {
-                record.frame_length() == length || record.frame_length() == length + 4
+                record.frame_length() == length || Some(record.frame_length()) == length_with_word
             } else {
-                record.frame_length() == length + 4 + u64::from(body_count) * 15
+                Some(record.frame_length()) == flagged_entries_len
             }
         } else {
             record.frame_length() == length
-                || (body_count != 0 && record.frame_length() == length + 4)
+                || (body_count != 0 && Some(record.frame_length()) == length_with_word)
         };
         if !valid_length {
             return Err("bodies count must match collection record length and entries".into());
         }
         if base_record.record_index() != record.record_index()
-            || base_record.frame_length() != record.frame_length() - prefix
+            || record.frame_length().checked_sub(prefix) != Some(base_record.frame_length())
         {
             return Err(
                 "collection_base_record must be the same-index nested base of collection_record"
@@ -1881,10 +2038,16 @@ impl DesignMeshCollection {
         u64::from(self.body_count)
     }
     fn texture_table_reference_offset(&self) -> u64 {
-        self.record.byte_offset() + self.prefix_len() - 11
+        let base = self.record.byte_offset();
+        base.checked_add(self.prefix_len())
+            .and_then(|end| end.checked_sub(11))
+            .unwrap_or(base)
     }
     fn owner_reference_offset(&self) -> u64 {
-        self.record.byte_offset() + self.record.frame_length() - 11
+        let base = self.record.byte_offset();
+        base.checked_add(self.record.frame_length())
+            .and_then(|end| end.checked_sub(11))
+            .unwrap_or(base)
     }
 }
 
@@ -1955,8 +2118,11 @@ impl DesignMeshFeature {
         bodies: Vec<DesignMeshBody>,
         unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     ) -> Result<Self, String> {
-        let body_count = u32::try_from(bodies.len() + unjoined_bodies.len())
-            .map_err(|_| "bodies count must fit u32")?;
+        let body_count = bodies
+            .len()
+            .checked_add(unjoined_bodies.len())
+            .and_then(|count| u32::try_from(count).ok())
+            .ok_or("bodies count must fit u32")?;
         if collection.body_count() != u64::from(body_count) {
             return Err("bodies count must match collection_record.frame_length".into());
         }
@@ -2004,12 +2170,22 @@ impl DesignMeshFeature {
             if ordinals.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err("scope body ordinals must be unique".into());
             }
-            let body_bytes = ordinals
-                .last()
-                .map_or(0, |last| (u64::from(*last) + 1) * 11);
+            let body_bytes = match ordinals.last() {
+                None => 0_u64,
+                Some(last) => u64::from(*last)
+                    .checked_add(1)
+                    .and_then(|count| count.checked_mul(11))
+                    .ok_or("bodies reference run overflows")?,
+            };
             let scope_prefix = owner.prefix_len();
             let scope_base_length = u64_from_index(crate::layout::paramesh_feature_scope_base::LEN);
-            if body_bytes > owner.record().frame_length() - scope_prefix - scope_base_length {
+            let available = owner
+                .record()
+                .frame_length()
+                .checked_sub(scope_prefix)
+                .and_then(|rem| rem.checked_sub(scope_base_length))
+                .ok_or("scope_record.frame_length() precedes prefix and closing base")?;
+            if body_bytes > available {
                 return Err("bodies reference run must end before scope_base_record".into());
             }
         }
@@ -2078,17 +2254,24 @@ impl DesignMeshFeature {
             self.bodies.get_mut(ordinal)
         } else {
             self.operation_bodies
-                .get_mut(ordinal - self.bodies.len())
+                .get_mut(ordinal.checked_sub(self.bodies.len())?)
                 .map(|operation| &mut operation.body)
         }
     }
     fn body_count_offsets(&self) -> [u64; 2] {
+        let base = self.collection.record().byte_offset();
         [
-            self.collection.record().byte_offset()
-                + u64_from_index(crate::layout::paramesh_mesh_collection_prefix::BODY_COUNT),
-            self.collection.record().byte_offset()
-                + self.collection.prefix_len()
-                + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::BODY_COUNT),
+            base.checked_add(u64_from_index(
+                crate::layout::paramesh_mesh_collection_prefix::BODY_COUNT,
+            ))
+            .unwrap_or(base),
+            base.checked_add(self.collection.prefix_len())
+                .and_then(|offset| {
+                    offset.checked_add(u64_from_index(
+                        crate::layout::paramesh_mesh_collection_base_prefix::BODY_COUNT,
+                    ))
+                })
+                .unwrap_or(base),
         ]
     }
     fn scope_body_reference_offsets(&self) -> impl Iterator<Item = u64> + '_ {
@@ -2096,18 +2279,29 @@ impl DesignMeshFeature {
             let owner = self
                 .scopes()
                 .find(|scope| Some(scope.record().record_index()) == body.scope_record_index)?;
-            Some(
-                owner.record().byte_offset()
-                    + owner.prefix_len()
-                    + 11 * u64::from(body.scope_body_ordinal?),
-            )
+            let step = u64::from(body.scope_body_ordinal?).checked_mul(11)?;
+            owner
+                .record()
+                .byte_offset()
+                .checked_add(owner.prefix_len())?
+                .checked_add(step)
         })
     }
     fn collection_body_reference_offsets(&self) -> impl Iterator<Item = u64> + '_ {
-        let start = self.collection.record().byte_offset()
-            + self.collection.prefix_len()
-            + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::LEN);
-        (0..self.collection.body_count()).map(move |ordinal| start + 11 * ordinal)
+        let start = self
+            .collection
+            .record()
+            .byte_offset()
+            .checked_add(self.collection.prefix_len())
+            .and_then(|offset| {
+                offset.checked_add(u64_from_index(
+                    crate::layout::paramesh_mesh_collection_base_prefix::LEN,
+                ))
+            });
+        (0..self.collection.body_count()).filter_map(move |ordinal| {
+            let step = ordinal.checked_mul(11)?;
+            start?.checked_add(step)
+        })
     }
 }
 
@@ -2276,8 +2470,8 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
         {
             return Err("scope_body_reference_offsets must match the scoped bodies".into());
         }
-        if wire.collection_body_reference_offsets.len()
-            != wire.bodies.len() + wire.unjoined_bodies.len()
+        if wire.bodies.len().checked_add(wire.unjoined_bodies.len())
+            != Some(wire.collection_body_reference_offsets.len())
         {
             return Err("collection_body_reference_offsets must match bodies".into());
         }
@@ -2300,11 +2494,15 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
         for body in wire.bodies {
             bodies.push(DesignMeshBody::from_wire(body)?);
         }
+        let body_count = bodies
+            .len()
+            .checked_add(wire.unjoined_bodies.len())
+            .and_then(|count| u32::try_from(count).ok())
+            .ok_or("bodies count must fit u32")?;
         let collection = DesignMeshCollection::new(
             wire.collection_record,
             wire.collection_base_record,
-            u32::try_from(bodies.len() + wire.unjoined_bodies.len())
-                .map_err(|_| "bodies count must fit u32")?,
+            body_count,
             wire.collection_flagged_data,
         )?;
         let collection = match wire.collection_received_count {

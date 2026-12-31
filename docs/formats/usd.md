@@ -1157,7 +1157,7 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 
 ### 16.2 Rigid bodies and articulations
 
-`PhysicsRigidBodyAPI` makes a xformable prim and its descendants one rigid body.
+`PhysicsRigidBodyAPI` makes a xformable prim and its descendants one rigid body. A descendant with the schema of its own is a separate body, and its `xformOpOrder` starts with `!resetXformStack!`. The writer gives such a prim its transform to the stage.
 
 | Attribute | Type | Unauthored value | Meaning |
 | --- | --- | --- | --- |
@@ -1167,7 +1167,9 @@ The layer metadata `kilogramsPerUnit` (double, unauthored value `1`, a positive 
 | `physics:simulationOwner` | rel | no target | the `PhysicsScene` prims that simulate the body |
 | `physics:startsAsleep` | uniform bool | `false` | the body starts at rest |
 
-`PhysicsArticulationRootAPI` marks the root of an articulation: the tree of rigid bodies that the joints under the prim connect, which the simulation solves as one system. The prim is a rigid body of the tree or an ancestor of its bodies.
+`PhysicsArticulationRootAPI` marks the root of an articulation: the tree of rigid bodies that the joints under the prim connect, which the simulation solves as one system. The prim is a rigid body of the tree, an ancestor of its bodies, or the joint that connects the root body to the world. On a joint, the joint is part of the tree and the root does not move freely.
+
+CADIR decision: an articulation whose root API is on a joint has that joint as `Articulation.joint` and the body that the joint connects to the world as its root. The API on a joint that connects two bodies is reported as a joint property that is not read.
 
 ### 16.3 Mass and collision
 
@@ -1214,6 +1216,32 @@ A joint prim relates two bodies through `rel physics:body0` and `rel physics:bod
 | `PhysxPhysicsRackAndPinionJoint` | couples the revolute joint `physics:hinge` to the prismatic joint `physics:prismatic`: ω = `physics:ratio` · v, with ω the angular velocity of the revolute joint about its axis in degrees per second and v the linear velocity of the prismatic joint along its axis |
 
 CADIR decision: a joint is written with two frames that coincide where its free coordinates are zero. The first frame is the frame of the first connector, moved by the x, y and z offset that the motion locks. The second frame is the frame of the second connector, turned back by the offset angle that the motion locks, and by a half turn about x where the z axes of the connectors oppose. A joint that states no sense takes it from the placed frames, and a joint that leaves no rotation and states no angle also takes the half turn about z from them. A side is written on the component that its connector names, with the frame that the connector states in that component: the frame of its steps for a whole component, and the resolved frame for an element of it. A joint is not written where a side states no such frame, or where a parameter holds an offset that the motion locks. An offset on a free coordinate is not written.
+
+CADIR decision: in a document with an articulation, `physics:body0` of a joint is the body nearer to the root and `physics:body1` is the body that the joint holds, as Newton requires. Where the source names the bodies in the other order, both frames also take a half turn about x, and the coordinate, the limits, and the drives of the joint keep their values. A joint with a motion of its first frame, or with a limit or a drive on an axis other than its free axis, keeps the order of the source. It is in the tree only where its first body is the one nearer to the root. A joint that the source excludes is not in the tree. A coupling, a distance joint, and each joint that closes a loop of the tree states `physics:excludeFromArticulation = 1`. Each other joint states the value of the source.
+
+CADIR decision: PhysX locks each translation of a `PhysicsJoint` in an articulation. A cylindrical, planar or pin-slot joint in the tree of an articulation is thus a chain: one `PhysicsPrismaticJoint` for each translation, then a `PhysicsRevoluteJoint` unless limits hold the turn of a planar joint at zero, each with the limits, the coordinate, and the drive of its freedom. The first joint names the first body with its frame, and the last joint names the second body with its frame. Between two joints of the chain is a link: an `Xform` with `PhysicsRigidBodyAPI`, `PhysicsMassAPI`, and `CadmpegJointLinkAPI`, with a mass of one milligram and no shape. It stands where the joints before it place it. `physics:axis` of each joint is an axis of the frames that all joints of the chain share. The second body names the first in `physics:filteredPairs` of `PhysicsFilteredPairsAPI`, because no joint keeps the two from colliding. The reader reads a chain as one joint at the path of its first prim, and reads no component for a link. Two slides with no turn are a planar joint whose turn is held at zero. A chain that states what one such joint does not, for example a break force, a disabled joint, a start position away from where the bodies stand, or a link with another mass, a shape, or a velocity, is read as its joints and bodies. A joint is one `PhysicsJoint` where it is outside an articulation, where it holds the root of one, where the document does not place its bodies, where the source states solver settings or options of USD for it, and where the source is a `PhysicsJoint`.
+
+CADIR decision: a `PhysicsJoint` applies `PhysicsLimitAPI` for each degree of freedom of a known motion, without a limit for one that is free. Newton locks a degree of freedom with no such schema.
+
+CADIR decision: the prims stand where the document places them, and the limits of a joint count from the place where its frames coincide. A joint that is not at zero in the document states its coordinate there: `PhysicsJointStateAPI:<instance>` with `state:<instance>:physics:position`, with the instance `angular` for a revolute joint, `linear` for a prismatic joint, and the name of the axis for another joint (§16.8). A joint that leaves more than one rotation states no angle. A joint whose source states a position keeps that one. Newton reads the position through its PhysX resolver only (`schema_resolvers=[SchemaResolverNewton(), SchemaResolverPhysx()]`); without it, each joint starts at zero.
+
+CADIR decision: a coupling is written once for each engine, because no form works in both. PhysX reads the gear prim or the rack-and-pinion prim. Newton ignores these prims.
+
+| Coupling | PhysX | Newton |
+| --- | --- | --- |
+| two rotations: a gear, a belt, a linear relation | `PhysxPhysicsGearJoint` | `NewtonMimicAPI` on the joint that follows, or a prim `MjcTendon` (§16.9) |
+| a rotation and a translation: a rack and pinion, a screw, a linear relation | `PhysxPhysicsRackAndPinionJoint` | a prim `MjcTendon` |
+| two translations: a linear relation | `NewtonMimicAPI` on the joint that follows, where that joint has two limits | `NewtonMimicAPI`, or a prim `MjcTendon` |
+
+Each body of a gear prim or a rack-and-pinion prim is on the joint of its side, that of the hinge or the pinion first. PhysX refuses a rack-and-pinion prim whose first body is not on the hinge. Where the source couples a part that is fixed to the one on the joint, the prim names the one on the joint.
+
+PhysX turns the ratio of a rack-and-pinion joint around where (a × (s − h)) · d < 0. There a is the axis of the hinge, d is the axis of the prismatic joint, and h and s are the origins of their frames. That is where the pinion, at the place of the slide, moves against the axis of the slide. The reader turns such a ratio around, and the writer turns it back. Where the value is near zero because the slide is on the axis of the pinion, the writer moves both frames of the prismatic joint 1 mm to the side, which does not change its motion. Where the two axes are parallel, as for a screw, the value is zero and PhysX keeps the ratio.
+
+Each joint that follows names a leader that follows no other joint, because Newton refuses a chain. Couplings that connect joints in a row thus name one leader: a joint with a drive, or else the first joint. A tendon takes the place of a mimic where Newton refuses the mimic: where the two joints are in different articulations, or where a mimic schema of the source makes a chain. A joint for which the source states a mimic schema keeps that one.
+
+A coupling is not written, and is reported, where it names no joints and not exactly one pair of joints holds its components to one part, where it is a cam or states no ratio, and where one of its joints is not a revolute or a prismatic joint in USD. A relation of two translations that only Newton holds is written and is reported, too.
+
+The gear prim and the rack-and-pinion prim hold positions without an offset: both joints are at zero together. A joint that follows is thus written with its zero at the place that it has where its leader is at zero. Its first frame is moved there, and its limits, its drive targets, and its stated coordinate count from there. The bodies stand where the document places them. A joint for which the source states a coordinate, and a joint that a mimic schema of the source names as its leader, keep their zero. Their offset is in the tendon, because PhysX reads a mimic, too, and a mimic with an offset opposes the gear prim.
 
 The frames of a coupling joint do not change the coupling. Each relationship of a coupling joint targets exactly one joint of its type. `physics:axis` is `X` (unauthored value), `Y`, or `Z`. `physics:lowerLimit` and `physics:upperLimit` (float, unauthored values `-inf` and `inf`) bound the motion: degrees for a revolute joint and lengths for a prismatic joint.
 
@@ -1283,6 +1311,8 @@ The unit of an attribute of a joint can depend on the degree of freedom it acts 
 
 A relationship of a PhysX schema, such as `physxMimicJoint:*:referenceJoint`, targets a joint or a rigid body.
 
+CADIR decision: `PhysxMimicJointAPI` is written only where the source states it. PhysX replaces it with `NewtonMimicAPI`, which it reads when the Newton schemas are registered and the joint that follows has finite limits.
+
 ### 16.9 Newton and MuJoCo schemas
 
 The Newton API schemas state the parameters of the Newton solver, in the namespace `newton:`. The MuJoCo API schemas state the parameters of the MuJoCo solver, in the namespace `mjc:`. A prim can apply more than one schema of a namespace. A property in the namespace belongs to the applied schema that defines it. `NewtonArticulationRootAPI` applies `PhysicsArticulationRootAPI` as a built-in schema, `MjcJointAPI` applies `NewtonJointAPI`, and `MjcEqualityJointAPI` applies `NewtonMimicAPI`: a prim that applies one of these schemas also applies its built-in schema and has the properties of both.
@@ -1295,6 +1325,10 @@ The Newton API schemas state the parameters of the Newton solver, in the namespa
 | `NewtonMimicAPI` | a joint | `newton:mimicEnabled` (bool), `newton:mimicJoint` (relationship), `newton:mimicCoef0`, `newton:mimicCoef1` (float) |
 | `MjcEqualityJointAPI` | a joint | `mjc:solref`, `mjc:solimp` (uniform double[]) |
 | `MjcJointAPI` | a joint | `mjc:armature`, `mjc:frictionloss` (uniform double) |
+
+A prim `MjcTendon` with `uniform token mjc:type = "fixed"` states a length: the sum over the joints of `rel mjc:path` of each joint position times its coefficient in `uniform double[] mjc:path:coef`. A rotation is in radians. `uniform double mjc:range:min` and `mjc:range:max` bound the length where `uniform token mjc:limited` is `true`. Newton reads the prim after `SolverMuJoCo.register_custom_attributes(builder)`.
+
+CADIR decision: a tendon holds a rotation and a translation at `follower − rate · leader = offset`, within 10⁻⁶ on each side, because MuJoCo refuses a range without width. Tendons couple joints of different articulations, too. A tendon is not read. A `NewtonMimicAPI` between a rotation and a translation is not written: Newton applies `newton:mimicCoef1` to radians and PhysX applies it to degrees.
 
 Units are in layer units (§16.1). The joint type names the degree of freedom as in §16.8. An angle of a Newton attribute is in degrees.
 

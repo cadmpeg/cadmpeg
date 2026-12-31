@@ -127,13 +127,38 @@ pub fn encloses(
     inside
 }
 
+/// The angle from the positive axis to `(along, across)`, using portable `atan2`.
+#[inline]
+#[must_use]
+pub fn planar_angle(along: f64, across: f64) -> f64 {
+    across.portable_atan2(along)
+}
+
+/// Wraps a negative angle in `[-2π, 0)` into `[0, 2π)`.
+#[inline]
+#[must_use]
+pub fn wrap_angle_tau(turn: f64) -> f64 {
+    if turn < 0.0 {
+        turn + std::f64::consts::TAU
+    } else {
+        turn
+    }
+}
+
+/// The angle from the positive axis to `(along, across)`, wrapped into `[0, 2π)`.
+#[inline]
+#[must_use]
+pub fn planar_angle_turn(along: f64, across: f64) -> f64 {
+    wrap_angle_tau(planar_angle(along, across))
+}
+
 /// The range of the arc about `center` that runs counterclockwise from the
 /// direction of `from` to the direction of `to`: the end lies above the start
 /// by at most one turn. Two points in one direction span the full turn.
 /// `None` for a direction that is not finite.
 pub fn ccw_range(center: Point2, from: Point2, to: Point2) -> Option<[Angle; 2]> {
     let [start, mut end] =
-        [from, to].map(|point| (point.v - center.v).portable_atan2(point.u - center.u));
+        [from, to].map(|point| planar_angle(point.u - center.u, point.v - center.v));
     while end <= start {
         end += std::f64::consts::TAU;
     }
@@ -582,6 +607,39 @@ pub fn line_crossing(
         along.mul_add(ab[0], a.u),
         along.mul_add(ab[1], a.v),
     ))
+}
+
+/// Contact points of an infinite line through two endpoints with a circle,
+/// testing [`line_circle_touch`] before [`line_circle_intersections`] so
+/// grazing tangencies within `contact` always yield a single contact.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LineCircleContacts {
+    /// Neither a tangency within `contact` nor a real intersection exists.
+    None,
+    /// The line passes within `contact` of being tangent at `(parameter, point)`.
+    Touch(FiniteReal, FinitePoint2),
+    /// Two distinct crossings with the circle.
+    Crossings([(FiniteReal, FinitePoint2); 2]),
+}
+
+/// Find the contact(s) of the infinite line through `start` and `end` with the
+/// circle `(center, radius)`, classifying any line within `contact` of tangency
+/// as [`LineCircleContacts::Touch`] before falling back to
+/// [`line_circle_intersections`].
+pub fn line_circle_contacts(
+    start: Point2,
+    end: Point2,
+    center: Point2,
+    radius: f64,
+    contact: f64,
+) -> LineCircleContacts {
+    if let Some((parameter, point)) = line_circle_touch(start, end, center, radius, contact) {
+        return LineCircleContacts::Touch(parameter, point);
+    }
+    match line_circle_intersections(start, end, center, radius) {
+        Some(crossings) => LineCircleContacts::Crossings(crossings),
+        None => LineCircleContacts::None,
+    }
 }
 
 /// Where the infinite line through `start` and `end` touches a circle: the
@@ -1546,5 +1604,41 @@ mod tests {
                 false
             });
         assert_eq!(result, Err(crate::math::period::LiftError::Exhausted));
+    }
+
+    #[test]
+    fn line_circle_contacts_checks_touch_before_crossings() {
+        let center = Point2::new(0.0, 0.0);
+        let radius = 1.0;
+        let contact = 1.0e-9;
+        for y in [radius + 1.0e-12, radius - 1.0e-12] {
+            let found = super::line_circle_contacts(
+                Point2::new(-2.0, y),
+                Point2::new(2.0, y),
+                center,
+                radius,
+                contact,
+            );
+            assert!(
+                matches!(found, super::LineCircleContacts::Touch(_, _)),
+                "expected Touch at y={y}, got {found:?}"
+            );
+        }
+        let secant = super::line_circle_contacts(
+            Point2::new(-2.0, radius - 1.0e-6),
+            Point2::new(2.0, radius - 1.0e-6),
+            center,
+            radius,
+            contact,
+        );
+        assert!(matches!(secant, super::LineCircleContacts::Crossings(_)));
+        let miss = super::line_circle_contacts(
+            Point2::new(-2.0, radius + 1.0e-6),
+            Point2::new(2.0, radius + 1.0e-6),
+            center,
+            radius,
+            contact,
+        );
+        assert_eq!(miss, super::LineCircleContacts::None);
     }
 }

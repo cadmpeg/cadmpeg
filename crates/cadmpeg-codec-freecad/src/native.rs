@@ -138,6 +138,23 @@ pub(crate) fn property<'a>(
         .find(|property| property.name == name)
 }
 
+pub(crate) fn sole_named_property<'a>(
+    owner: &str,
+    properties: impl IntoIterator<Item = &'a PropertyRecord>,
+    name: &str,
+) -> Result<Option<&'a PropertyRecord>, CodecError> {
+    let mut matching = properties
+        .into_iter()
+        .filter(|property| property.name == name);
+    let first = matching.next();
+    if matching.next().is_some() {
+        return Err(CodecError::malformed(format_args!(
+            "{owner} property {name} occurs more than once"
+        )));
+    }
+    Ok(first)
+}
+
 pub(crate) fn body_membership_property<'a>(
     properties: &[&'a PropertyRecord],
 ) -> Option<&'a PropertyRecord> {
@@ -582,7 +599,8 @@ impl TryFrom<GuiDocumentRecordWire> for GuiDocumentRecord {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub(crate) enum AnnotationRuntimeType {
     Annotation,
     AnnotationLabel,
@@ -666,14 +684,11 @@ impl Serialize for AnnotationRuntimeType {
     }
 }
 
-impl<'de> Deserialize<'de> for AnnotationRuntimeType {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let label = String::deserialize(deserializer)?;
-        Self::from_label(&label).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "semantic annotation kind: unsupported runtime type {label}"
-            ))
-        })
+impl TryFrom<String> for AnnotationRuntimeType {
+    type Error = String;
+    fn try_from(label: String) -> Result<Self, Self::Error> {
+        Self::from_label(&label)
+            .ok_or_else(|| format!("semantic annotation kind: unsupported runtime type {label}"))
     }
 }
 
@@ -873,11 +888,9 @@ pub(crate) struct ContainerNode {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LinkOccurrence {
-    pub(crate) members: Vec<String>,
+    pub(crate) container: ContainerNode,
     pub(crate) prototype: Option<String>,
     pub(crate) external_document: Option<ExternalDocument>,
-    pub(crate) local_transform: Option<FiniteFrame>,
-    pub(crate) placement_property: Option<String>,
     pub(crate) array: LinkArray,
     pub(crate) link_transform: Option<bool>,
     pub(crate) linked_subelements: Vec<String>,
@@ -995,39 +1008,27 @@ impl ProductNodeRecord {
         }
     }
 
-    pub(crate) fn members(&self) -> &[String] {
+    fn container(&self) -> &ContainerNode {
         match &self.node {
             ProductNode::Group(node)
             | ProductNode::Part(node)
             | ProductNode::LinkGroup {
                 container: node, ..
-            } => &node.members,
-            ProductNode::Occurrence(node) | ProductNode::Array(node) => &node.members,
+            } => node,
+            ProductNode::Occurrence(node) | ProductNode::Array(node) => &node.container,
         }
+    }
+
+    pub(crate) fn members(&self) -> &[String] {
+        &self.container().members
     }
 
     pub(crate) fn local_transform(&self) -> Option<FiniteFrame> {
-        match &self.node {
-            ProductNode::Group(node)
-            | ProductNode::Part(node)
-            | ProductNode::LinkGroup {
-                container: node, ..
-            } => node.local_transform,
-            ProductNode::Occurrence(node) | ProductNode::Array(node) => node.local_transform,
-        }
+        self.container().local_transform
     }
 
     pub(crate) fn placement_property(&self) -> Option<&str> {
-        match &self.node {
-            ProductNode::Group(node)
-            | ProductNode::Part(node)
-            | ProductNode::LinkGroup {
-                container: node, ..
-            } => node.placement_property.as_deref(),
-            ProductNode::Occurrence(node) | ProductNode::Array(node) => {
-                node.placement_property.as_deref()
-            }
-        }
+        self.container().placement_property.as_deref()
     }
 
     pub(crate) fn occurrence(&self) -> Option<&LinkOccurrence> {
@@ -1253,40 +1254,30 @@ impl TryFrom<ProductNodeRecordWire> for ProductNodeRecord {
         if matches!(wire.kind.as_str(), "group" | "part") && !wire.element_objects.is_empty() {
             return Err("non-link container product node carries element_objects".to_owned());
         }
+        let container = ContainerNode {
+            members: wire.members,
+            local_transform: wire
+                .local_transform
+                .map(FiniteFrame::try_from)
+                .transpose()
+                .map_err(|error| format!("local_transform: {error}"))?,
+            placement_property: wire.placement_property,
+        };
         let node = match wire.kind.as_str() {
-            "group" | "part" | "link_group" => {
-                let container = ContainerNode {
-                    members: wire.members,
-                    local_transform: wire
-                        .local_transform
-                        .map(FiniteFrame::try_from)
-                        .transpose()
-                        .map_err(|error| format!("local_transform: {error}"))?,
-                    placement_property: wire.placement_property,
-                };
-                match wire.kind.as_str() {
-                    "group" => ProductNode::Group(container),
-                    "part" => ProductNode::Part(container),
-                    _ => ProductNode::LinkGroup {
-                        container,
-                        element_objects: wire.element_objects,
-                    },
-                }
-            }
+            "group" => ProductNode::Group(container),
+            "part" => ProductNode::Part(container),
+            "link_group" => ProductNode::LinkGroup {
+                container,
+                element_objects: wire.element_objects,
+            },
             "occurrence" | "array" => {
                 let link = Box::new(LinkOccurrence {
-                    members: wire.members,
+                    container,
                     prototype: wire.prototype,
                     external_document: ExternalDocument::from_wire(
                         wire.external_document,
                         wire.external_document_attribute.as_deref(),
                     )?,
-                    local_transform: wire
-                        .local_transform
-                        .map(FiniteFrame::try_from)
-                        .transpose()
-                        .map_err(|error| format!("local_transform: {error}"))?,
-                    placement_property: wire.placement_property,
                     array: LinkArray::new(
                         wire.element_count,
                         wire.element_transforms
@@ -2091,22 +2082,82 @@ pub(crate) fn stored_property<'a>(
         .filter(|property| matches!(property.body, PropertyBody::Persisted { .. }))
 }
 
+pub(crate) fn unique_child_element<'a, 'input>(
+    parent: roxmltree::Node<'a, 'input>,
+    tag: &str,
+    duplicate_error: impl std::fmt::Display,
+) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
+    let mut children = parent.children().filter(|node| node.has_tag_name(tag));
+    let first = children.next();
+    if children.next().is_some() {
+        Err(CodecError::malformed(duplicate_error))
+    } else {
+        Ok(first)
+    }
+}
+
 pub(crate) fn malformed(message: impl Into<String>) -> CodecError {
     CodecError::Malformed(message.into())
 }
 
-pub(crate) fn parse_bool(value: &str) -> Option<bool> {
-    if value == "1" || value.eq_ignore_ascii_case("true") {
+/// `App::PropertyBool::Restore` (`src/App/PropertyStandard.cpp`): only
+/// exact `"true"` is true. Other boolean-like tokens (`"false"`, `"0"`, `"1"`,
+/// case variants) read false; non-boolean text yields `None`.
+pub(crate) fn property_bool_word(value: &str) -> Option<bool> {
+    if value == "true" {
         Some(true)
-    } else if value == "0" || value.eq_ignore_ascii_case("false") {
+    } else if value.eq_ignore_ascii_case("true")
+        || value.eq_ignore_ascii_case("false")
+        || value == "0"
+        || value == "1"
+    {
         Some(false)
     } else {
         None
     }
 }
 
+/// An integer flag attribute (`Construction`, `new`, `IsDriving`):
+/// any integer other than zero is true.
+pub(crate) fn parse_int_flag(value: &str) -> Option<bool> {
+    value.parse::<i64>().ok().map(|flag| flag != 0)
+}
+
+/// Whether a sketch geometry XML node is marked as construction geometry,
+/// from a `<Construction value="..."/>` element or `geometryModeFlags`.
+pub(crate) fn is_construction_geometry(node: roxmltree::Node<'_, '_>) -> bool {
+    let mut stated = node
+        .descendants()
+        .filter(|child| child.has_tag_name("Construction"))
+        .peekable();
+    if stated.peek().is_some() {
+        return stated.any(|child| child.attribute("value").and_then(parse_int_flag) == Some(true));
+    }
+    node.descendants().any(|child| {
+        child.has_tag_name("GeoExtension")
+            && child.attribute("type") == Some("Sketcher::SketchGeometryExtension")
+            && child
+                .attribute("geometryModeFlags")
+                .is_some_and(|flags| flags.chars().rev().nth(1) == Some('1'))
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FloatFault {
+    Invalid,
+    NonFinite,
+}
+
+pub(crate) fn parse_finite_checked(text: &str) -> Result<f64, FloatFault> {
+    match text.parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        Ok(_) => Err(FloatFault::NonFinite),
+        Err(_) => Err(FloatFault::Invalid),
+    }
+}
+
 pub(crate) fn parse_finite(text: &str) -> Option<f64> {
-    text.parse::<f64>().ok().filter(|value| value.is_finite())
+    parse_finite_checked(text).ok()
 }
 
 pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
@@ -2204,7 +2255,7 @@ impl PropertyRecord {
     }
 
     pub(crate) fn sole_flag(&self) -> Option<bool> {
-        parse_bool(self.sole_value("Bool")?.attributes.get("value")?)
+        property_bool_word(self.sole_value("Bool")?.attributes.get("value")?)
     }
 
     pub(crate) fn links(&self) -> &[Option<LinkTarget>] {

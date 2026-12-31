@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP semantic product-manufacturing information.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -238,7 +239,11 @@ pub(super) fn decode(
         let mut datum_references = Vec::new();
         let mut incomplete = None;
         for (index, constituent) in constituents.iter().enumerate() {
-            let Some(precedence) = u32::try_from(index + 1).ok().and_then(NonZeroU32::new) else {
+            let Some(precedence) = index
+                .checked_add(1)
+                .and_then(|value| u32::try_from(value).ok())
+                .and_then(NonZeroU32::new)
+            else {
                 continue;
             };
             match datum_references_for_compartment(
@@ -1658,28 +1663,15 @@ fn hidden_presentation_annotation_ids(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<BTreeSet<u64>, CodecError> {
-    let mut hidden = BTreeSet::new();
-    for record in exchange.records().values() {
-        let Some(items) = record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "INVISIBILITY")
-            .and_then(|partial| partial.parameters.first())
-        else {
-            continue;
-        };
-        for target in references(items, ctx) {
-            let target = target?;
-            if exchange
+    Ok(super::presentation::hidden_entity_ids(exchange, ctx)?
+        .into_iter()
+        .filter(|target| {
+            exchange
                 .records()
-                .get(target)
+                .get(*target)
                 .is_some_and(is_supported_invisibility_target)
-            {
-                hidden.insert(target);
-            }
-        }
-    }
-    Ok(hidden)
+        })
+        .collect())
 }
 
 fn introduced<'a>(
@@ -1689,7 +1681,7 @@ fn introduced<'a>(
     index: usize,
 ) -> Option<&'a Value> {
     if record.simple_name() == Some(entity) {
-        record.parameter(inherited + index)
+        record.parameter(inherited.checked_add(index)?)
     } else {
         named_parameter(record, entity, index)
     }

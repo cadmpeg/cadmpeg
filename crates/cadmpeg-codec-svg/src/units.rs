@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! W3C SVG physical length units, `viewBox`, and `preserveAspectRatio` parsing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 /// Millimeters per international inch.
 pub(crate) const MM_PER_INCH: f64 = 25.4;
 /// W3C CSS reference pixels per inch (96 DPI).
@@ -12,7 +14,7 @@ pub(crate) const MM_PER_PT: f64 = MM_PER_INCH / 72.0;
 /// Millimeters per typographic pica (`25.4 / 6.0`).
 pub(crate) const MM_PER_PC: f64 = MM_PER_INCH / 6.0;
 /// Millimeters per centimeter.
-pub(crate) const MM_PER_CM: f64 = 10.0;
+pub(crate) const MM_PER_CM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 /// Millimeters per CSS quarter-millimeter (`Q`).
 pub(crate) const MM_PER_Q: f64 = 0.25;
 

@@ -378,9 +378,9 @@ fn build_extent_extrusion(
             PmDcFeaturePropertyKind::References {
                 family: PmDcFeatureReferenceFamily::BoundaryPatch,
                 ..
-            } => Some(crate::feature::BOUNDARY_PATCH_TYPE),
+            } => Some(crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE),
             PmDcFeaturePropertyKind::ProfileSelection { .. } => {
-                Some(crate::feature::PROFILE_SELECTION_TYPE)
+                Some(crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE)
             }
             _ => None,
         };
@@ -446,8 +446,9 @@ fn build_extent_extrusion(
                 value: 1,
             },
         );
-        operation.identity.type_id =
-            crate::record_identity::RecordTypeId::from_bytes(crate::feature::PART_OPERATION_TYPE);
+        operation.identity.type_id = crate::record_identity::RecordTypeId::from_bytes(
+            crate::pmdc::class_offsets::PART_OPERATION_TYPE,
+        );
         properties.push(operation);
         properties.push(test_property(
             81,
@@ -613,7 +614,7 @@ fn build_extent_extrusion(
             .filter(|note| note.code.local_code()
                 == crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code())
             .count(),
-        usize::from(plane_side_assumed)
+        usize::from(plane_side_assumed && projected.is_some())
     );
     losses.retain(|note| {
         note.code.local_code()

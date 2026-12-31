@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section geometry conversion from live and saved section entities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 use crate::vecmath::points_agree_within;
@@ -19,8 +20,8 @@ use super::super::sketch_ids::sketch_entity_id;
 use super::radii::trim_segment_id;
 use super::skamp::section_line_entity_fixed_coordinate;
 use crate::decode::sketch_transfer::identity::{
-    saved_section_internal_id_is_unique, saved_section_ordinary_geometry_allowed,
-    semantic_saved_section_entities,
+    saved_section_entities, saved_section_internal_id_is_unique,
+    saved_section_ordinary_geometry_allowed,
 };
 use crate::decode::sketch_transfer::loci::section_saved_entity;
 use crate::decode::sketch_transfer::profiles::chain_uses;
@@ -175,9 +176,16 @@ pub(in crate::decode) fn saved_section_line_geometry(
     .then_some(())?;
     saved_section_ordinary_geometry_allowed(definition, segment).then_some(())?;
     let order_table = definition.order_table.as_ref()?;
+    let ordered = |external_id: u32| {
+        order_table
+            .rows
+            .iter()
+            .any(|row| row.external_id == external_id)
+    };
     let internal_id = order_table
         .internal_id(segment.external_id)
         .or_else(|| {
+            (!ordered(segment.external_id)).then_some(())?;
             let segment_table = definition.segments.as_ref()?;
             segment_table.is_complete().then_some(())?;
             let position = segment_table
@@ -193,11 +201,11 @@ pub(in crate::decode) fn saved_section_line_geometry(
             let next = segment_table
                 .rows
                 .ordinary()
-                .skip(position + 1)
+                .skip(position.checked_add(1_usize)?)
                 .find_map(|candidate| order_table.internal_id(candidate.external_id))?;
             let internal_id = previous.checked_add(1)?;
             (next == internal_id.checked_add(1)?
-                && semantic_saved_section_entities(definition).any(|entity| {
+                && saved_section_entities(definition).any(|entity| {
                     matches!(entity, crate::feature::definitions::FeatureSavedEntity::Line(line) if line.entity_id == internal_id)
                 }))
             .then_some(internal_id)
@@ -209,15 +217,15 @@ pub(in crate::decode) fn saved_section_line_geometry(
                 .then_some(())?;
             let segment_table = definition.segments.as_ref()?;
             segment_table.is_complete().then_some(())?;
-            let external_id = crate::uniqueness::exactly_one(segment_table.rows.ordinary()
+            let external_id = cadmpeg_core::decode::exactly_one(segment_table.rows.ordinary()
                 .filter(|candidate| {
                     matches!(candidate.kind, crate::feature::definitions::FeatureSegmentKind::Line(_))
                         && trimmed.rows.iter().filter_map(|row| trim_segment_id(definition, row))
                             .any(|id| id == candidate.external_id)
-                        && !order_table.rows.iter().any(|row| row.external_id == candidate.external_id)
+                        && !ordered(candidate.external_id)
                 })
                 .map(|candidate| candidate.external_id))?;
-            let internal_id = crate::uniqueness::exactly_one(semantic_saved_section_entities(definition)
+            let internal_id = cadmpeg_core::decode::exactly_one(saved_section_entities(definition)
                 .filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Line(line)
                         if !order_table.rows.iter().any(|row| row.internal_id == line.entity_id) =>
@@ -230,7 +238,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
         });
     let internal_id = internal_id?;
     saved_section_internal_id_is_unique(definition, internal_id).then_some(())?;
-    let line = semantic_saved_section_entities(definition).find_map(|entity| match entity {
+    let line = saved_section_entities(definition).find_map(|entity| match entity {
         crate::feature::definitions::FeatureSavedEntity::Line(line)
             if line.entity_id == internal_id =>
         {
@@ -263,7 +271,7 @@ pub(super) fn saved_section_arc_record<'a>(
         .as_ref()?
         .internal_id(segment.external_id)?;
     saved_section_internal_id_is_unique(definition, internal_id).then_some(())?;
-    semantic_saved_section_entities(definition).find_map(|entity| match entity {
+    saved_section_entities(definition).find_map(|entity| match entity {
         crate::feature::definitions::FeatureSavedEntity::Arc(arc)
             if arc.entity_id == internal_id =>
         {
@@ -385,12 +393,12 @@ fn saved_arc_parameters_agree(
                 return true;
             };
             let angle = (v - center[1]).atan2(u - center[0]);
-            let turn = (parameter - angle).rem_euclid(std::f64::consts::TAU);
+            let turn = f64::rem_euclid(parameter - angle, std::f64::consts::TAU);
             turn.min(std::f64::consts::TAU - turn) <= EPS_ARC_PARAMETER_ANGLE
         })
 }
 
-fn saved_arc_carrier(
+pub(in crate::decode) fn saved_arc_carrier(
     arc: &crate::feature::definitions::FeatureSavedArc,
 ) -> Option<SectionArcCarrier> {
     let [center_u, center_v, _] = arc.center;
@@ -693,19 +701,23 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
     {
         trimmed_external_ids.insert(id);
     }
-    let missing = crate::uniqueness::exactly_one(segments.rows.ordinary().filter(|candidate| {
-        matches!(
-            candidate.kind,
-            crate::feature::definitions::FeatureSegmentKind::Line(_)
-        ) && order.internal_id(candidate.external_id).is_none()
-            && trimmed_external_ids.contains(&candidate.external_id)
-    }))?;
+    let missing =
+        cadmpeg_core::decode::exactly_one(segments.rows.ordinary().filter(|candidate| {
+            matches!(
+                candidate.kind,
+                crate::feature::definitions::FeatureSegmentKind::Line(_)
+            ) && !order
+                .rows
+                .iter()
+                .any(|row| row.external_id == candidate.external_id)
+                && trimmed_external_ids.contains(&candidate.external_id)
+        }))?;
     let fixed_coordinate = missing
         .vertical_horizontal
         .and_then(SectionAxis::from_selector)?;
 
     let mut geometries = Vec::new();
-    for entity in semantic_saved_section_entities(definition) {
+    for entity in saved_section_entities(definition) {
         let Some(geometry) = saved_section_entity_geometry(entity) else {
             continue;
         };
@@ -735,11 +747,11 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
             endpoints.extend(pair);
         }
     }
-    if endpoints.len() != geometries.len() * 2 {
+    if geometries.len().checked_mul(2_usize) != Some(endpoints.len()) {
         return None;
     }
     let mut open = [None, None];
-    let mut open_count = 0;
+    let mut open_count = 0_usize;
     let ends = saved_end_grid(&endpoints);
     for (index, endpoint) in endpoints.iter().enumerate() {
         let mate_count = coincident_ends(&ends, index)
@@ -752,8 +764,8 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
             if open_count == 2 {
                 return None;
             }
-            open[open_count] = Some(*endpoint);
-            open_count += 1;
+            *open.get_mut(open_count)? = Some(*endpoint);
+            open_count = open_count.checked_add(1_usize)?;
         }
     }
     let [Some(start), Some(end)] = open else {
@@ -818,9 +830,16 @@ pub(in crate::decode) fn saved_profile_chains(
     let ends = rows.iter().flat_map(|(_, ends)| *ends).collect::<Vec<_>>();
     let ends = saved_end_grid(&ends);
     let joint = |end: usize| coincident_ends(&ends, end).min().unwrap_or(end);
-    let joints = (0..rows.len())
-        .map(|row| [joint(2 * row), joint(2 * row + 1)])
-        .collect::<Vec<_>>();
+    let mut joints = Vec::with_capacity(rows.len());
+    for row in 0..rows.len() {
+        let Some(first) = row.checked_mul(2_usize) else {
+            return Vec::new();
+        };
+        let Some(second) = first.checked_add(1_usize) else {
+            return Vec::new();
+        };
+        joints.push([joint(first), joint(second)]);
+    }
     let loops = chains(&joints).into_iter().filter_map(|chain| {
         let Chain::Closed(links) = chain else {
             return None;

@@ -91,10 +91,12 @@ pub(crate) enum SolidEdgeLossCode {
     SketchStandaloneAssumed,
     SketchRelationsUnread,
     SketchRelationDisagrees,
+    SketchFixedPointAssumed,
     SketchDimensionDrivingAssumed,
     SketchDimensionFormulaUnread,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
+    SketchArcFieldAssumed,
     SketchEllipticalArcAssumed,
     SketchDeletedMemberAssumed,
     SketchPatternProfileAssumed,
@@ -174,6 +176,7 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyOccurrenceOrderAssumed,
     AssemblyCollectionFormAssumed,
     AssemblyReferenceUnread,
+    AssemblyComponentsExternal,
     AssemblyInstanceBodyAssumed,
     AssemblyEmbeddedBodyUnlinked,
     AssemblyVisibilityUnread,
@@ -250,6 +253,7 @@ pub(crate) enum SolidEdgeLossCode {
     SurfaceUnresolved,
     CurveUnresolved,
     TopologyFaceBoundaryUnstated,
+    TopologyFinLinkUnpairedAssumed,
     ChainTruncated,
     VertexUnresolved,
     CurveConstructionDropped,
@@ -258,6 +262,9 @@ pub(crate) enum SolidEdgeLossCode {
     BodyConstruction,
     FeatureHoleExtentAssumed,
     FeatureHoleSideAssumed,
+    FeatureHolePositionsResolved,
+    FeatureSecondExtentAssumed,
+    FeatureHoleThreadAssumed,
     ScaleBodyUnread,
     ScaleOriginUnread,
     ScaleFactorInvalid,
@@ -530,6 +537,9 @@ impl SolidEdgeLossCode {
             Self::SketchRelationDisagrees => {
                 ("sketch.relation-disagrees", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::SketchFixedPointAssumed => {
+                ("sketch.fixed-point-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::SketchDimensionDrivingAssumed => (
                 "sketch.dimension-driving-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -656,6 +666,18 @@ impl SolidEdgeLossCode {
             Self::FeatureThreadAssumed => {
                 ("feature.thread-assumed", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureHolePositionsResolved => (
+                "feature.hole-positions-resolved",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureSecondExtentAssumed => (
+                "feature.second-extent-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureHoleThreadAssumed => (
+                "feature.hole-thread-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureHoleSideAssumed => {
                 ("feature.hole-side-assumed", LossTaxonomy::DecodeDiagnostic)
             }
@@ -793,6 +815,10 @@ impl SolidEdgeLossCode {
             Self::AssemblyReferenceUnread => {
                 ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::AssemblyComponentsExternal => (
+                "assembly.components-external",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
             Self::AssemblyInstanceBodyAssumed => (
                 "assembly.instance-body-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -940,6 +966,9 @@ impl SolidEdgeLossCode {
                 "sketch.arc-direction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchArcFieldAssumed => {
+                ("sketch.arc-field-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::SketchEllipticalArcAssumed => (
                 "sketch.elliptical-arc-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -1114,6 +1143,10 @@ impl SolidEdgeLossCode {
                 "topology.face-boundary-unstated",
                 LossTaxonomy::TopologyNotTransferred,
             ),
+            Self::TopologyFinLinkUnpairedAssumed => (
+                "topology.fin-link-unpaired-assumed",
+                LossTaxonomy::TopologyGaugeSubstituted,
+            ),
             Self::ChainTruncated => (
                 "topology.chain-truncated",
                 LossTaxonomy::TopologyNotTransferred,
@@ -1234,6 +1267,7 @@ mod tests {
             SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::ParameterDiameterAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
+            SolidEdgeLossCode::SketchFixedPointAssumed,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
             SolidEdgeLossCode::FeatureHelixCutoutAssumed,
@@ -1352,6 +1386,13 @@ mod tests {
                 .code
                 .local_code(),
             "sketch.relation-disagrees"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::SketchFixedPointAssumed
+                .note("")
+                .code
+                .local_code(),
+            "sketch.fixed-point-assumed"
         );
         assert_eq!(
             SolidEdgeLossCode::FeatureBodyPatternAssumed

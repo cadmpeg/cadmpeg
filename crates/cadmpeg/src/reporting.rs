@@ -216,8 +216,9 @@ pub(crate) enum Outputs<'a> {
 #[derive(Debug, Serialize)]
 pub(crate) struct WrittenOutput {
     path: String,
-    /// `cad` for an output of the encode, `decode_sidecar` for the decode
-    /// sidecar beside a CADIR output.
+    /// `cad` for an output of the encode, `companion` for a file that such an
+    /// output names, `decode_sidecar` for the decode sidecar beside a CADIR
+    /// output.
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     sha256: Option<String>,
@@ -234,9 +235,9 @@ impl WrittenOutput {
             .iter()
             .map(|file| Self {
                 path: file.path.display().to_string(),
-                kind: "cad",
+                kind: if file.companion { "companion" } else { "cad" },
                 sha256: Some(file.sha256.to_string()),
-                entities: Some(file.entities),
+                entities: (!file.companion).then_some(file.entities),
             })
             .collect::<Vec<_>>();
         if let SidecarPersistOutcome::Wrote(path) = sidecar {
@@ -319,6 +320,7 @@ impl CommandReportBody<'_> {
                             decode_report: reports.decode,
                             read_report: None,
                             sidecar_stale: None,
+                            simulation: None,
                         }),
                         check_report: reports.check,
                         export: reports.export,
@@ -336,6 +338,7 @@ impl CommandReportBody<'_> {
                         decode_report: None,
                         read_report: None,
                         sidecar_stale: None,
+                        simulation: None,
                     },
                     check_report: None,
                     export: None,
@@ -409,7 +412,7 @@ pub(crate) fn print_export_emission(
                 }
                 SidecarPersistOutcome::Absent => {}
             }
-            for file in written {
+            for file in written.iter().filter(|file| !file.companion) {
                 writeln!(
                     writer,
                     "wrote {} ({} entities, sha256 {})",
@@ -417,6 +420,14 @@ pub(crate) fn print_export_emission(
                     file.entities,
                     file.sha256
                 )?;
+            }
+            let companions = written.iter().filter(|file| file.companion);
+            let mut folders = std::collections::BTreeMap::new();
+            for folder in companions.filter_map(|file| file.path.parent()) {
+                *folders.entry(folder).or_insert(0_usize) += 1;
+            }
+            for (folder, count) in folders {
+                writeln!(writer, "wrote {count} file(s) in {}", folder.display())?;
             }
         }
         EmittedArtifact::StdoutWithoutSidecar => {
@@ -1052,7 +1063,7 @@ mod tests {
             (): (),
         ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
             let root = input
-                .ir
+                .ir()
                 .model
                 .product_definitions
                 .iter()
@@ -1062,7 +1073,7 @@ mod tests {
             }
             Ok(cadmpeg_ir::codec::write::ExportBody::synthesized(
                 b"part".to_vec(),
-                input.ir,
+                input.ir(),
                 cadmpeg_ir::codec::write::ArenaCoverage::Complete,
                 cadmpeg_ir::codec::write::NativeDispositions::written(),
             ))

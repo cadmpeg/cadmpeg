@@ -3,11 +3,13 @@
 //! detection, strict ZIP/OLE2 disambiguation, archive/CFB/stream opening, and
 //! member classification.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
 use cadmpeg_core::bytes;
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -17,10 +19,6 @@ use crate::loss::TopSolidLossCode;
 use crate::metadata;
 use crate::parasolid;
 
-const ZIP_LOCAL_SIG: &[u8; 4] = b"PK\x03\x04";
-const ZIP_LOCAL_HEADER_LEN: usize = 30;
-const ZIP_FLAG_ENCRYPTED: u16 = 0x0001;
-const ZIP_FLAG_DESCRIPTOR: u16 = 0x0008;
 const CFB_MAGIC: &[u8; 8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
 pub(crate) const SUMMARY_INFO_STREAM: &str = "\x05SummaryInformation";
@@ -612,90 +610,25 @@ fn open_v6_cfb<'a>(
 }
 
 fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {
-    let mut rest = bytes;
     let mut saw_exclusive_name = false;
-
-    for _ in 0..MAX_PREFIX_LOCAL_MEMBERS {
-        if rest.len() < ZIP_LOCAL_HEADER_LEN || !rest.starts_with(ZIP_LOCAL_SIG) {
-            break;
-        }
-        let Some(flags) = View::u16_le_at(rest, 6) else {
-            break;
-        };
-        let Some(method) = View::u16_le_at(rest, 8) else {
-            break;
-        };
-        let Some(compressed_u32) = View::u32_le_at(rest, 18) else {
-            break;
-        };
-        let Some(name_len_u16) = View::u16_le_at(rest, 26) else {
-            break;
-        };
-        let Some(extra_len_u16) = View::u16_le_at(rest, 28) else {
-            break;
-        };
-        let name_len = usize::from(name_len_u16);
-        let extra_len = usize::from(extra_len_u16);
-        let Some(name_end) = ZIP_LOCAL_HEADER_LEN.checked_add(name_len) else {
-            break;
-        };
-        let Some(name_bytes) = rest.get(ZIP_LOCAL_HEADER_LEN..name_end) else {
-            break;
-        };
-        let name = String::from_utf8_lossy(name_bytes);
-
-        if is_foreign_zip_member(&name) {
+    for member in
+        cadmpeg_container::PackageEvidence::local_members(bytes).take(MAX_PREFIX_LOCAL_MEMBERS)
+    {
+        let name = member.name();
+        if is_foreign_zip_member(name) {
             return Ok(Confidence::No);
         }
-        if is_exclusive_topsolid_member(&name) {
+        if is_exclusive_topsolid_member(name) {
             saw_exclusive_name = true;
         }
-
-        let Some(header_len) = name_end.checked_add(extra_len) else {
-            break;
-        };
-        let data = rest.get(header_len..).unwrap_or_default();
-        let has_descriptor = (flags & ZIP_FLAG_DESCRIPTOR) != 0;
-        let has_wide_sizes = compressed_u32 == u32::MAX;
-        let has_size = !(has_wide_sizes || (has_descriptor && compressed_u32 == 0));
-        let compressed_size = if has_size {
-            index_from_u32(compressed_u32)
-        } else {
-            0
-        };
-        let payload = data
-            .get(..compressed_size)
-            .filter(|_| has_size)
-            .unwrap_or(data);
-        let encrypted = (flags & ZIP_FLAG_ENCRYPTED) != 0;
-
-        if !encrypted && is_probeable_member_name(&name) {
-            if method == 0 {
-                if is_package_member(&name, Some(payload)) {
+        if is_probeable_member_name(name) {
+            if let Some(probe) = member.probe(ctx, MAX_PROBE_BYTES)? {
+                if is_package_member(name, Some(&probe)) {
                     return Ok(Confidence::High);
-                }
-            } else if method == 8 {
-                let cap = payload.len().min(MAX_PROBE_BYTES);
-                if let Some(inflated) =
-                    ctx.inflate_probe(View::over_retained(&payload[..cap]), MAX_PROBE_BYTES, false)?
-                {
-                    if is_package_member(&name, Some(&inflated)) {
-                        return Ok(Confidence::High);
-                    }
                 }
             }
         }
-
-        let after = data.get(compressed_size..).unwrap_or_default();
-        let Some(next) = bytes::find(after, ZIP_LOCAL_SIG) else {
-            break;
-        };
-        let Some(next_rest) = after.get(next..) else {
-            break;
-        };
-        rest = next_rest;
     }
-
     if saw_exclusive_name {
         return Ok(Confidence::Medium);
     }
@@ -1057,11 +990,10 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize, bool) {
 
     // Check for `\n` first; otherwise handle NUL-delimited header blocks like `TopSolid\0V7.18\0TopPrt\0`.
     if let Some(nl) = bytes::find_byte(window, b'\n') {
-        let end = if nl > 0 && window[nl - 1] == b'\r' {
-            nl - 1
-        } else {
-            nl
-        };
+        let end = window
+            .get(..nl)
+            .and_then(|s| s.strip_suffix(b"\r"))
+            .map_or(nl, <[u8]>::len);
         let next = nl.checked_add(1).unwrap_or(window.len());
         return (&window[..end], next, true);
     }
@@ -1089,7 +1021,10 @@ fn extract_header_line(bytes: &[u8]) -> (&[u8], usize, bool) {
                 break;
             };
             cursor = next_cursor;
-            count += 1;
+            let Some(next_count) = count.checked_add(1) else {
+                break;
+            };
+            count = next_count;
         }
         return (&window[..cursor], cursor, true);
     }

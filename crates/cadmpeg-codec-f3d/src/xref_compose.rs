@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! External occurrence and operation-pose composition over `design`, `tree`, and `xref`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceDimension, ResourceLimit};
@@ -225,7 +227,10 @@ pub(crate) fn project_occurrences(
         }
         for parent in parents {
             let used = cadmpeg_core::decode::u64_from_index(local.len())
-                + cadmpeg_core::decode::u64_from_index(projection.occurrences.len());
+                .checked_add(cadmpeg_core::decode::u64_from_index(
+                    projection.occurrences.len(),
+                ))
+                .ok_or_else(|| CodecError::malformed("F3D external occurrence count overflow"))?;
             if used >= sources.limits.max_entities {
                 return Err(ResourceLimit::budget_exceeded(
                     ResourceDimension::Entities,
@@ -652,7 +657,7 @@ pub(crate) mod operation_pose {
             records: &BTreeMap<String, Transform>,
             settled: impl Fn(&str) -> bool,
         ) -> Result<usize, CodecError> {
-            let mut moved = 0;
+            let mut moved = 0_usize;
             for key in &self.followed_chains {
                 let (stream, chain) = key;
                 if self.instances.get(key).is_none_or(|(id, _)| settled(id)) {
@@ -672,7 +677,9 @@ pub(crate) mod operation_pose {
                             *world,
                         )
                     {
-                        moved += 1;
+                        moved = moved.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("F3D moved occurrence count overflow")
+                        })?;
                     }
                     break;
                 }
@@ -1580,14 +1587,16 @@ pub(crate) mod operation_pose {
             })
             .count();
         let identity = Transform::identity().rows();
-        let mut left_identity = 0;
+        let mut left_identity = 0_usize;
         for (i, transform) in placed {
             if let Some(o) = ir.model.occurrences.get_mut(i) {
                 if crate::xref::is_document_definition(&o.prototype)
                     && o.transform.unwrap_or_default().rows() == identity
                     && transform.rows() != identity
                 {
-                    left_identity += 1;
+                    left_identity = left_identity.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("F3D posed occurrence count overflow")
+                    })?;
                 }
                 projection.occurrences.insert(o.id.clone());
                 o.transform = Some(transform);

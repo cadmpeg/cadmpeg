@@ -40,6 +40,7 @@ mod mirror_origin_plane;
 pub(in crate::design_v11) mod mirror_plane_placement;
 mod named_delete_face;
 mod operand_places;
+mod operand_sets;
 mod path_patterns;
 mod pattern_seed_scopes;
 mod pipe;
@@ -302,7 +303,7 @@ impl Document {
     }
 
     /// The same document as a member of an archive, whose features state no
-    /// component.
+    /// component. [`Self::stating_component`] states it.
     pub(in crate::design_v11) fn in_archive(mut self) -> Self {
         let records = &mut self.records;
         let ids = records
@@ -338,6 +339,12 @@ impl Document {
         }
         self.member = true;
         self.member_owner = self.component.take();
+        self
+    }
+
+    /// The same member with its model owner as the stated component.
+    pub(in crate::design_v11) fn stating_component(mut self) -> Self {
+        self.component = self.member_owner.clone();
         self
     }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Analytic pcurve carrier transfer and native pcurve helpers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -326,6 +328,13 @@ enum TwoChartMapping {
     },
 }
 
+fn add_pcurve_count(counter: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
+    *counter = counter.checked_add(delta).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo pcurve diagnostic counter overflow")
+    })?;
+    Ok(())
+}
+
 fn map_two_chart_endpoint_sets(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -346,7 +355,11 @@ fn map_two_chart_endpoint_sets(
             .flatten()
     });
     let mut mapped = surfaces.map(|surface| surface.is_some());
-    let missing_surface_paths = usize::from(!mapped[0]) + usize::from(!mapped[1]);
+    let missing_surface_paths = usize::from(!mapped[0])
+        .checked_add(usize::from(!mapped[1]))
+        .ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo two-chart missing surface count overflow")
+        })?;
     let mut unevaluable_paths = 0;
     let mut mismatch = false;
     for sample in &pcurve.samples {
@@ -371,7 +384,7 @@ fn map_two_chart_endpoint_sets(
             };
             if points[face_index].is_none() {
                 mapped[face_index] = false;
-                unevaluable_paths += 1;
+                add_pcurve_count(&mut unevaluable_paths, 1_usize)?;
             }
         }
         if let [Some(first), Some(second)] = &points {
@@ -409,7 +422,8 @@ fn map_two_chart_endpoint_sets(
             ctx,
             scan,
             pcurve,
-            model_surfaces.surfaces,
+            model_surfaces,
+            unresolved,
             source_carriers,
             None,
         )?
@@ -534,19 +548,34 @@ pub(in crate::decode) struct PcurveEndpointDiagnostics {
 
 impl PcurveEndpointDiagnostics {
     pub(in crate::decode) fn paths(&self) -> usize {
-        self.mapped_paths + self.missing_surfaces + self.unevaluable_paths
+        [
+            self.mapped_paths,
+            self.missing_surfaces,
+            self.unevaluable_paths,
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(in crate::decode) fn two_chart_mapped_records(&self) -> usize {
-        self.two_chart_complete_records + self.two_chart_partial_records
+        [
+            self.two_chart_complete_records,
+            self.two_chart_partial_records,
+        ]
+        .into_iter()
+        .sum()
     }
 
     pub(in crate::decode) fn carrier_unknown_paths(&self) -> usize {
-        self.carrier_unknown_missing_surface_paths
-            + self.carrier_unknown_missing_carrier_paths
-            + self.carrier_unknown_unsupported_pair_paths
-            + self.carrier_unknown_parallel_plane_paths
-            + self.carrier_unknown_unsupported_path_paths
+        [
+            self.carrier_unknown_missing_surface_paths,
+            self.carrier_unknown_missing_carrier_paths,
+            self.carrier_unknown_unsupported_pair_paths,
+            self.carrier_unknown_parallel_plane_paths,
+            self.carrier_unknown_unsupported_path_paths,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
@@ -697,8 +726,15 @@ fn pcurve_face_carriers<'a>(
     faces: [Option<NonZeroU32>; 2],
     face_index: usize,
 ) -> Result<(&'a Surface, CarrierEquation, CarrierEquation), PcurveCarrierUnknownReason> {
-    let face_id = faces[face_index];
-    let other_id = faces[1 - face_index];
+    let face_id = *faces
+        .get(face_index)
+        .ok_or(PcurveCarrierUnknownReason::UnsupportedPath)?;
+    let other_index = 1_usize
+        .checked_sub(face_index)
+        .ok_or(PcurveCarrierUnknownReason::UnsupportedPath)?;
+    let other_id = *faces
+        .get(other_index)
+        .ok_or(PcurveCarrierUnknownReason::UnsupportedPath)?;
     let surface = face_id
         .and_then(|id| model_surfaces.unique(id.get()))
         .ok_or(PcurveCarrierUnknownReason::MissingSurface)?;
@@ -764,12 +800,12 @@ fn map_pcurve_paths(
     };
     for (face_id, endpoints) in paths {
         let Some(face_id) = face_id else {
-            result.missing_surfaces += 1;
+            add_pcurve_count(&mut result.missing_surfaces, 1_usize)?;
             continue;
         };
         let face_id = face_id.get();
         let Some(surface) = model_surfaces.unique(face_id) else {
-            result.missing_surfaces += 1;
+            add_pcurve_count(&mut result.missing_surfaces, 1_usize)?;
             continue;
         };
         let [first, second] = endpoints.map(|uv| -> Result<_, cadmpeg_core::CodecError> {
@@ -790,7 +826,7 @@ fn map_pcurve_paths(
             Ok(Some([point.x, point.y, point.z]))
         });
         let [Some(first), Some(second)] = [first?, second?] else {
-            result.unevaluable_paths += 1;
+            add_pcurve_count(&mut result.unevaluable_paths, 1_usize)?;
             continue;
         };
         result.mapped.push(MappedPcurvePath {
@@ -917,7 +953,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                              endpoint_tolerance: f64|
      -> Result<(), cadmpeg_core::CodecError> {
         if scan.surfaces.withholds_curve_charts(curve_id) {
-            diagnostics.unmapped_records += 1;
+            add_pcurve_count(&mut diagnostics.unmapped_records, 1_usize)?;
             return Ok(());
         }
         let mut mapped_paths = Vec::new();
@@ -930,9 +966,9 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                 [(face_id, endpoints)],
                 source_carriers,
             )?;
-            diagnostics.missing_surfaces += mapped.missing_surfaces;
-            diagnostics.unevaluable_paths += mapped.unevaluable_paths;
-            diagnostics.mapped_paths += mapped.mapped.len();
+            add_pcurve_count(&mut diagnostics.missing_surfaces, mapped.missing_surfaces)?;
+            add_pcurve_count(&mut diagnostics.unevaluable_paths, mapped.unevaluable_paths)?;
+            add_pcurve_count(&mut diagnostics.mapped_paths, mapped.mapped.len())?;
             mapped_paths.extend(mapped.mapped.iter().copied());
             let carrier_status = pcurve_carrier_status(
                 ctx,
@@ -946,28 +982,43 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
             match carrier_status {
                 PcurveCarrierStatus::Validated => {
                     carrier_proof_available = true;
-                    diagnostics.carrier_validated_paths += 1;
+                    add_pcurve_count(&mut diagnostics.carrier_validated_paths, 1_usize)?;
                     carrier_mapped_paths.extend(mapped.mapped);
                 }
                 PcurveCarrierStatus::Rejected => {
                     carrier_proof_available = true;
-                    diagnostics.carrier_rejected_paths += 1;
+                    add_pcurve_count(&mut diagnostics.carrier_rejected_paths, 1_usize)?;
                 }
                 PcurveCarrierStatus::Unknown(reason) => match reason {
                     PcurveCarrierUnknownReason::MissingSurface => {
-                        diagnostics.carrier_unknown_missing_surface_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_missing_surface_paths,
+                            1_usize,
+                        )?;
                     }
                     PcurveCarrierUnknownReason::MissingCarrier => {
-                        diagnostics.carrier_unknown_missing_carrier_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_missing_carrier_paths,
+                            1_usize,
+                        )?;
                     }
                     PcurveCarrierUnknownReason::UnsupportedPair => {
-                        diagnostics.carrier_unknown_unsupported_pair_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_unsupported_pair_paths,
+                            1_usize,
+                        )?;
                     }
                     PcurveCarrierUnknownReason::ParallelPlanePair => {
-                        diagnostics.carrier_unknown_parallel_plane_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_parallel_plane_paths,
+                            1_usize,
+                        )?;
                     }
                     PcurveCarrierUnknownReason::UnsupportedPath => {
-                        diagnostics.carrier_unknown_unsupported_path_paths += 1;
+                        add_pcurve_count(
+                            &mut diagnostics.carrier_unknown_unsupported_path_paths,
+                            1_usize,
+                        )?;
                     }
                 },
             }
@@ -978,7 +1029,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
             mapped_paths
         };
         if carrier_proof_available && selected_paths.is_empty() {
-            diagnostics.carrier_rejected_records += 1;
+            add_pcurve_count(&mut diagnostics.carrier_rejected_records, 1_usize)?;
         }
         match pcurve_endpoint_evidence_from_mapped_with_tolerance(
             &selected_paths,
@@ -986,8 +1037,11 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
             endpoint_tolerance,
         ) {
             Some(evidence) => {
-                diagnostics.accepted_records += 1;
-                diagnostics.complete_records += usize::from(evidence.complete);
+                add_pcurve_count(&mut diagnostics.accepted_records, 1_usize)?;
+                add_pcurve_count(
+                    &mut diagnostics.complete_records,
+                    usize::from(evidence.complete),
+                )?;
                 match candidates.entry(curve_id) {
                     std::collections::btree_map::Entry::Occupied(mut entry) => {
                         entry.get_mut().push(evidence);
@@ -999,10 +1053,10 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                 }
             }
             None if selected_paths.is_empty() && !carrier_proof_available => {
-                diagnostics.unmapped_records += 1;
+                add_pcurve_count(&mut diagnostics.unmapped_records, 1_usize)?;
             }
             None => {
-                diagnostics.inconsistent_records += 1;
+                add_pcurve_count(&mut diagnostics.inconsistent_records, 1_usize)?;
                 if diagnostics.mismatch_samples.len() < PCURVE_MISMATCH_SAMPLE_LIMIT {
                     if let Some(detail) = pcurve_mismatch_detail(curve_id, &selected_paths) {
                         diagnostics.mismatch_samples.push(detail);
@@ -1035,17 +1089,20 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
             (pcurve.curve_id, pcurve.faces, first, second, true)
         }))
     {
-        diagnostics.records += 1;
+        add_pcurve_count(&mut diagnostics.records, 1_usize)?;
         if let Some(active) = path_activity.selected_paths(curve_id, faces, prototype) {
             let active_count = active.into_iter().filter(|is_active| *is_active).count();
-            diagnostics.inactive_paths += 2 - active_count;
+            let inactive = 2_usize.checked_sub(active_count).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo pcurve active path count exceeds 2")
+            })?;
+            add_pcurve_count(&mut diagnostics.inactive_paths, inactive)?;
             match active_count {
-                0 => diagnostics.inactive_records += 1,
-                1 => diagnostics.partial_records += 1,
+                0 => add_pcurve_count(&mut diagnostics.inactive_records, 1_usize)?,
+                1 => add_pcurve_count(&mut diagnostics.partial_records, 1_usize)?,
                 _ => {}
             }
         } else {
-            diagnostics.topology_mismatch_records += 1;
+            add_pcurve_count(&mut diagnostics.topology_mismatch_records, 1_usize)?;
         }
         let mut paths = Vec::new();
         for path in
@@ -1063,8 +1120,8 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
     }
     for pcurve in &scan.curves.two_chart_pcurves {
         let faces = pcurve.faces.map(NonZeroU32::new);
-        diagnostics.records += 1;
-        diagnostics.two_chart_records += 1;
+        add_pcurve_count(&mut diagnostics.records, 1_usize)?;
+        add_pcurve_count(&mut diagnostics.two_chart_records, 1_usize)?;
         let mapping = map_two_chart_endpoint_sets(
             ctx,
             scan,
@@ -1076,7 +1133,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         let (endpoint_sets, surface_mismatch) = match mapping {
             TwoChartMapping::Withheld => (None, false),
             TwoChartMapping::NoSamples => {
-                diagnostics.two_chart_no_sample_records += 1;
+                add_pcurve_count(&mut diagnostics.two_chart_no_sample_records, 1_usize)?;
                 (None, false)
             }
             TwoChartMapping::Mapped {
@@ -1085,32 +1142,44 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                 unevaluable_paths,
                 surface_mismatch,
             } => {
-                diagnostics.two_chart_missing_surface_paths += missing_surface_paths;
-                diagnostics.two_chart_unevaluable_paths += unevaluable_paths;
-                diagnostics.two_chart_surface_mismatch_records += usize::from(surface_mismatch);
+                add_pcurve_count(
+                    &mut diagnostics.two_chart_missing_surface_paths,
+                    missing_surface_paths,
+                )?;
+                add_pcurve_count(
+                    &mut diagnostics.two_chart_unevaluable_paths,
+                    unevaluable_paths,
+                )?;
+                add_pcurve_count(
+                    &mut diagnostics.two_chart_surface_mismatch_records,
+                    usize::from(surface_mismatch),
+                )?;
                 (endpoint_sets, surface_mismatch)
             }
         };
         let Some(endpoint_sets) = endpoint_sets else {
-            diagnostics.two_chart_unmapped_records += 1;
+            add_pcurve_count(&mut diagnostics.two_chart_unmapped_records, 1_usize)?;
             process_paths(pcurve.curve_id, faces, Vec::new(), true, false, EPS_AGREE)?;
             continue;
         };
         if endpoint_sets.complete() {
-            diagnostics.two_chart_complete_records += 1;
+            add_pcurve_count(&mut diagnostics.two_chart_complete_records, 1_usize)?;
         } else {
-            diagnostics.two_chart_partial_records += 1;
+            add_pcurve_count(&mut diagnostics.two_chart_partial_records, 1_usize)?;
         }
         if let Some(active) = path_activity.selected_paths(pcurve.curve_id, faces, false) {
             let active_count = active.into_iter().filter(|is_active| *is_active).count();
-            diagnostics.inactive_paths += 2 - active_count;
+            let inactive = 2_usize.checked_sub(active_count).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo pcurve active path count exceeds 2")
+            })?;
+            add_pcurve_count(&mut diagnostics.inactive_paths, inactive)?;
             match active_count {
-                0 => diagnostics.inactive_records += 1,
-                1 => diagnostics.partial_records += 1,
+                0 => add_pcurve_count(&mut diagnostics.inactive_records, 1_usize)?,
+                1 => add_pcurve_count(&mut diagnostics.partial_records, 1_usize)?,
                 _ => {}
             }
         } else {
-            diagnostics.topology_mismatch_records += 1;
+            add_pcurve_count(&mut diagnostics.topology_mismatch_records, 1_usize)?;
         }
         let mut paths = Vec::new();
         for path in faces
@@ -1148,12 +1217,12 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
     );
     for pcurve in short_pcurves {
         let faces = pcurve.faces.map(NonZeroU32::new);
-        diagnostics.records += 1;
+        add_pcurve_count(&mut diagnostics.records, 1_usize)?;
         if let Some(active) = path_activity.selected_paths(pcurve.curve_id, faces, false) {
-            diagnostics.inactive_paths += usize::from(!active[0]);
-            diagnostics.inactive_records += usize::from(!active[0]);
+            add_pcurve_count(&mut diagnostics.inactive_paths, usize::from(!active[0]))?;
+            add_pcurve_count(&mut diagnostics.inactive_records, usize::from(!active[0]))?;
         } else {
-            diagnostics.topology_mismatch_records += 1;
+            add_pcurve_count(&mut diagnostics.topology_mismatch_records, 1_usize)?;
         }
         let [face_0_endpoints, _] = canonicalized_pcurve_endpoints(
             scan,
@@ -1192,7 +1261,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
                 },
             );
         } else {
-            diagnostics.conflicting_curves += 1;
+            add_pcurve_count(&mut diagnostics.conflicting_curves, 1_usize)?;
         }
     }
     diagnostics.evidence = evidence.len();
@@ -1277,7 +1346,8 @@ fn sampled_surface_intersection_carrier(
     samples: &crate::curve::TwoChartPcurveSamples,
     face_index: usize,
 ) -> Option<CurveGeometry> {
-    let other_surface = model_surfaces.unique(samples.faces[1 - face_index])?;
+    let other_surface =
+        model_surfaces.unique(*samples.faces.get(1_usize.checked_sub(face_index)?)?)?;
     let other_geometry = source_carriers.surface_geometry(other_surface);
     let face_carrier = surface_carrier(geometry)?;
     let other_carrier = surface_carrier(other_geometry)?;
@@ -1313,7 +1383,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
         return None;
     };
     let isoline = Isoline::of(surface, fixed, start[coordinate])?;
-    let curve = isoline.curve(start[1 - coordinate])?;
+    let curve = isoline.curve(*start.get(1_usize.checked_sub(coordinate)?)?)?;
     Some(CurveGeometry::Solved(curve.geometry))
 }
 
@@ -1447,7 +1517,13 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
         &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
     let chart_paths = crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves);
+    let unresolved = crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind();
+    let open = cadmpeg_ir::report::loss::subjects(losses, &unresolved);
+    let mut settled = BTreeSet::new();
     for curve_id in chart_paths.curve_ids() {
+        if !open.contains(&curve_id.to_string()) {
+            continue;
+        }
         let Some(curve_pos) = model_curves.unique(curve_id) else {
             continue;
         };
@@ -1496,13 +1572,10 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
             }
         }
         if checked && all_agree {
-            cadmpeg_ir::report::loss::withdraw(
-                losses,
-                &crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved.kind(),
-                curve_id,
-            );
+            settled.insert(curve_id.to_string());
         }
     }
+    cadmpeg_ir::report::loss::withdraw_all(losses, &unresolved, &settled);
     Ok(())
 }
 
@@ -1528,7 +1601,7 @@ fn candidate_agrees_with_geometry(
             cadmpeg_ir::eval::edge_range::conic_angle(conic, Point3::from(end)),
         ) {
             (Some(t0), Some(t1)) => {
-                let mut delta = (t1 - t0).rem_euclid(std::f64::consts::TAU);
+                let mut delta = f64::rem_euclid(t1 - t0, std::f64::consts::TAU);
                 if delta > std::f64::consts::PI {
                     delta -= std::f64::consts::TAU;
                 }
@@ -1582,6 +1655,8 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<BTreeSet<CurveId>, cadmpeg_core::CodecError> {
+    let unresolved_plane_charts = unresolved_plane_chart_ids(scan, source_carriers);
+    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     for pcurve in &scan.curves.two_chart_pcurves {
         if scan
             .curves
@@ -1592,14 +1667,14 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 ctx,
                 scan,
                 pcurve,
-                &ir.geometry.surfaces,
+                &model_surfaces,
+                &unresolved_plane_charts,
                 source_carriers,
                 Some(losses),
             )?;
         }
     }
     let reconciled_endpoints = pcurve_edge_endpoints(ctx, scan, ir, source_carriers)?;
-    let unresolved_plane_charts = unresolved_plane_chart_ids(scan, source_carriers);
     let ignored_surface_ids = topology_ignored_surface_ids_from(&unresolved_plane_charts, scan);
     let mut candidates = BTreeMap::<u32, Vec<PathCarrier>>::new();
     let mut evaluable_path_counts = BTreeMap::<u32, usize>::new();
@@ -1647,7 +1722,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             if evaluable {
                 match evaluable_path_counts.entry(curve_id) {
                     std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        *entry.get_mut() += 1;
+                        add_pcurve_count(entry.get_mut(), 1_usize)?;
                     }
                     std::collections::btree_map::Entry::Vacant(entry) => {
                         entry.insert(1);
@@ -2346,7 +2421,14 @@ pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
     if record.samples.len() < 3 {
         return Ok(None);
     }
-    let sample = record.samples[record.samples.len() / 2];
+    let Some(&sample) = record
+        .samples
+        .len()
+        .checked_div(2_usize)
+        .and_then(|mid| record.samples.get(mid))
+    else {
+        return Ok(None);
+    };
     let charts = record.faces.map(|face| {
         positions
             .unique(surfaces, face)

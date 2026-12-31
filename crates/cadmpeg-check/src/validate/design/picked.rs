@@ -25,7 +25,7 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     BendSet, Convert, ConvertBend, ConvertFrom, FlangeWidth, SheetMetalKind, StampForm,
     StampOutline,
 };
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Selection};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::VertexId;
@@ -45,7 +45,7 @@ pub(super) fn check<'a>(
     index: &DesignIndex<'a>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
-) {
+) -> Result<(), cadmpeg_core::CodecError> {
     let ir = index.records.ir;
     let reverse = OnceCell::new();
     let mut overrides_by_feature: HashMap<&'a str, Vec<&'a FeatureDefinition>> = HashMap::new();
@@ -87,7 +87,7 @@ pub(super) fn check<'a>(
         for definition in std::iter::once(&feature.definition).chain(overrides.iter().copied()) {
             probe.definition = definition;
             probe.operation(&definition.operation);
-            probe.chain_operation(&definition.operation);
+            probe.chain_operation(&definition.operation)?;
         }
         for finding in probe.findings {
             if seen.insert(finding.clone()) {
@@ -95,6 +95,7 @@ pub(super) fn check<'a>(
             }
         }
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +108,13 @@ enum Entity<'a> {
 }
 
 impl<'a> Entity<'a> {
+    fn id(self) -> Option<&'a str> {
+        match self {
+            Self::Body(id) | Self::Face(id) | Self::Edge(id) | Self::Vertex(id) => Some(id),
+            Self::Other => None,
+        }
+    }
+
     /// The entity `id` where the state holds it.
     fn of_id(topology: &StateTopology<'a>, id: &'a str) -> Option<Self> {
         if topology.bodies.contains_key(id) {
@@ -135,10 +143,7 @@ struct InState<'a> {
 }
 
 fn picks<O: MemberOrder>(selection: &Selection<O>) -> &[Picked] {
-    match &selection.picks {
-        Picks::Named(members) => members.as_slice(),
-        Picks::Unread | Picks::Rule { .. } => &[],
-    }
+    super::ops::picks::named(selection).unwrap_or(&[])
 }
 
 fn is_resolvable_pick(pick: &Picked) -> bool {
@@ -213,6 +218,28 @@ fn all_from<'a>(
         found.extend(entities_from(topology, group.as_deref())?);
     }
     Some(found)
+}
+
+fn all_of_kind<'a>(
+    topology: &StateTopology<'a>,
+    groups: &[Option<Vec<&'a str>>],
+    extract: impl Fn(Entity<'a>) -> Option<&'a str>,
+) -> Option<Vec<&'a str>> {
+    all_from(topology, groups)?
+        .into_iter()
+        .map(extract)
+        .collect()
+}
+
+fn sole_of_kind<'a>(
+    topology: &StateTopology<'a>,
+    groups: &[Option<Vec<&'a str>>],
+    extract: impl Fn(Entity<'a>) -> Option<&'a str>,
+) -> Option<&'a str> {
+    match all_of_kind(topology, groups, extract)?.as_slice() {
+        [only] => Some(only),
+        _ => None,
+    }
 }
 
 fn surface_shape<'a>(
@@ -458,28 +485,54 @@ impl<'a> Probe<'_, 'a> {
         }
     }
 
+    fn collect_across_states<O: MemberOrder, R: Default>(
+        &self,
+        selection: &'a Selection<O>,
+        require_all: bool,
+        include_loops: bool,
+        mut collect: impl FnMut(&InState<'a>, &StateTopology<'a>, &[Option<Vec<&'a str>>], &mut R),
+    ) -> R {
+        let ready = if require_all {
+            all_resolvable_picks(selection)
+        } else {
+            has_resolvable_picks(selection)
+        };
+        let mut found = R::default();
+        if !ready {
+            return found;
+        }
+        for state in self.states(&selection.at) {
+            let groups = resolve_selection_ids(&state.matcher, selection);
+            if require_all && groups.iter().any(Option::is_none) {
+                continue;
+            }
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, include_loops) else {
+                continue;
+            };
+            collect(&state, &topology, &groups, &mut found);
+        }
+        found
+    }
+
     /// `Unfold.fixed`, `FlatPattern.fixed`, `ExtrudedHole.entry`, and
     /// `Stamp.entry` select a planar face (§6.6).
     fn planar_faces<O: MemberOrder>(&mut self, selection: &'a Selection<O>, field: &str) {
-        if !has_resolvable_picks(selection) {
-            return;
-        }
-        let mut curved = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let groups = resolve_selection_ids(&state.matcher, selection);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for entity in resolved_from(&topology, &groups) {
-                if let Entity::Face(face) = entity {
-                    if planar(&topology, face) == Some(false) {
-                        curved.insert(face);
+        let curved: BTreeSet<_> = self.collect_across_states(
+            selection,
+            false,
+            false,
+            |_, topology, groups, curved: &mut BTreeSet<_>| {
+                for entity in resolved_from(topology, groups) {
+                    if let Entity::Face(face) = entity {
+                        if planar(topology, face) == Some(false) {
+                            curved.insert(face);
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
         for face in curved {
             self.error(cadmpeg_ir::rule!(
                 "design.picked-face-not-planar",
@@ -491,25 +544,20 @@ impl<'a> Probe<'_, 'a> {
     /// `BendSet::Selected` and `StiffeningRib.bend` select bend faces, which
     /// are not planar (§6.6).
     fn bend_faces<O: MemberOrder>(&mut self, selection: &'a Selection<O>, field: &str) {
-        if !has_resolvable_picks(selection) {
-            return;
-        }
-        let mut flat = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let groups = resolve_selection_ids(&state.matcher, selection);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for entity in resolved_from(&topology, &groups) {
-                if let Entity::Face(face) = entity {
-                    if planar(&topology, face) == Some(true) {
-                        flat.insert(face);
+        let flat: BTreeSet<_> = self.collect_across_states(
+            selection,
+            false,
+            false,
+            |_, topology, groups, flat: &mut BTreeSet<_>| {
+                for entity in resolved_from(topology, groups) {
+                    if let Entity::Face(face) = entity {
+                        if planar(topology, face) == Some(true) {
+                            flat.insert(face);
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
         for face in flat {
             self.error(cadmpeg_ir::rule!(
                 "design.bend-pick-planar-face",
@@ -519,13 +567,13 @@ impl<'a> Probe<'_, 'a> {
     }
 
     fn one_face(topology: &StateTopology<'a>, groups: &[Option<Vec<&'a str>>]) -> Option<&'a str> {
-        match all_from(topology, groups)?.as_slice() {
-            [Entity::Face(face)] => Some(face),
+        sole_of_kind(topology, groups, |entity| match entity {
+            Entity::Face(face) => Some(face),
             _ => None,
-        }
+        })
     }
 
-    /// A `Circle` outline's `center` lies on the entry face's plane (§6.6,
+    /// `Circle` outline's `center` lies on the entry face's plane (§6.6,
     /// Warning).
     fn circle_center<O: MemberOrder>(
         &mut self,
@@ -535,32 +583,28 @@ impl<'a> Probe<'_, 'a> {
         let StampOutline::Circle { center, .. } = outline else {
             return;
         };
-        if !all_resolvable_picks(entry) {
-            return;
-        }
-        let mut off = BTreeSet::new();
-        for state in self.states(&entry.at) {
-            let Some(point) = self.point_in(center, state.configuration) else {
-                continue;
-            };
-            let groups = resolve_selection_ids(&state.matcher, entry);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            let Some(face) = Self::one_face(&topology, &groups) else {
-                continue;
-            };
-            if planar(&topology, face) != Some(true) {
-                continue;
-            }
-            let tolerance = self.face_tolerance(&topology, face);
-            if surface_distance(&topology, face, point).is_some_and(|distance| distance > tolerance)
-            {
-                off.insert(face);
-            }
-        }
+        let off: BTreeSet<_> = self.collect_across_states(
+            entry,
+            true,
+            false,
+            |state, topology, groups, off: &mut BTreeSet<_>| {
+                let Some(point) = self.point_in(center, state.configuration) else {
+                    return;
+                };
+                let Some(face) = Self::one_face(topology, groups) else {
+                    return;
+                };
+                if planar(topology, face) != Some(true) {
+                    return;
+                }
+                let tolerance = self.face_tolerance(topology, face);
+                if surface_distance(topology, face, point)
+                    .is_some_and(|distance| distance > tolerance)
+                {
+                    off.insert(face);
+                }
+            },
+        );
         for face in off {
             self.warning(cadmpeg_ir::rule!(
                 "design.circle-outline-center-off-entry-plane",
@@ -575,29 +619,25 @@ impl<'a> Probe<'_, 'a> {
         bend: &'a Selection<O>,
         at: &'a Construction<kinds::Point>,
     ) {
-        if !all_resolvable_picks(bend) {
-            return;
-        }
-        let mut off = BTreeSet::new();
-        for state in self.states(&bend.at) {
-            let Some(point) = self.point_in(at, state.configuration) else {
-                continue;
-            };
-            let groups = resolve_selection_ids(&state.matcher, bend);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            let Some(face) = Self::one_face(&topology, &groups) else {
-                continue;
-            };
-            let tolerance = self.face_tolerance(&topology, face);
-            if surface_distance(&topology, face, point).is_some_and(|distance| distance > tolerance)
-            {
-                off.insert(face);
-            }
-        }
+        let off: BTreeSet<_> = self.collect_across_states(
+            bend,
+            true,
+            false,
+            |state, topology, groups, off: &mut BTreeSet<_>| {
+                let Some(point) = self.point_in(at, state.configuration) else {
+                    return;
+                };
+                let Some(face) = Self::one_face(topology, groups) else {
+                    return;
+                };
+                let tolerance = self.face_tolerance(topology, face);
+                if surface_distance(topology, face, point)
+                    .is_some_and(|distance| distance > tolerance)
+                {
+                    off.insert(face);
+                }
+            },
+        );
         for face in off {
             self.warning(cadmpeg_ir::rule!(
                 "design.stiffening-rib-point-off-bend",
@@ -660,17 +700,13 @@ impl<'a> Probe<'_, 'a> {
                 let Some(topology) = self.topology_for(&state, &seeds, false) else {
                     continue;
                 };
-                let Some(entities) = all_from(&topology, &body_groups) else {
+                let Some(bodies) = all_of_kind(&topology, &body_groups, |entity| match entity {
+                    Entity::Body(body) => Some(body),
+                    _ => None,
+                })
+                .map(BTreeSet::from_iter) else {
                     continue;
                 };
-                let bodies: Option<BTreeSet<&str>> = entities
-                    .iter()
-                    .map(|entity| match entity {
-                        Entity::Body(body) => Some(*body),
-                        _ => None,
-                    })
-                    .collect();
-                let Some(bodies) = bodies else { continue };
                 let face_outside = |face: &str| {
                     topology
                         .face_body(face)
@@ -708,24 +744,20 @@ impl<'a> Probe<'_, 'a> {
             let ConvertBend::Face { face } = bend else {
                 continue;
             };
-            if !has_resolvable_picks(face) {
-                continue;
-            }
-            for state in self.states(&face.at) {
-                let groups = resolve_selection_ids(&state.matcher, face);
-                let mut seeds = Vec::new();
-                push_ids(&groups, &mut seeds);
-                let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                    continue;
-                };
-                for entity in resolved_from(&topology, &groups) {
-                    if let Entity::Face(id) = entity {
-                        if cylindrical(&topology, id) == Some(false) {
-                            flat.insert(id);
+            flat.extend(self.collect_across_states(
+                face,
+                false,
+                false,
+                |_, topology, groups, flat: &mut BTreeSet<_>| {
+                    for entity in resolved_from(topology, groups) {
+                        if let Entity::Face(id) = entity {
+                            if cylindrical(topology, id) == Some(false) {
+                                flat.insert(id);
+                            }
                         }
                     }
-                }
-            }
+                },
+            ));
         }
         for face in flat {
             self.error(cadmpeg_ir::rule!(
@@ -744,29 +776,24 @@ impl<'a> Probe<'_, 'a> {
         wanted: &str,
         refused: impl Fn(&BodyKind) -> bool,
     ) {
-        if !has_resolvable_picks(selection) {
-            return;
-        }
-        let mut wrong = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let groups = resolve_selection_ids(&state.matcher, selection);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for entity in resolved_from(&topology, &groups) {
-                if let Entity::Body(id) = entity {
-                    if topology
-                        .bodies
-                        .get(id)
-                        .is_some_and(|body| refused(&body.kind))
-                    {
-                        wrong.insert(id);
+        let wrong: BTreeSet<_> = self.collect_across_states(
+            selection,
+            false,
+            false,
+            |_, topology, groups, wrong: &mut BTreeSet<_>| {
+                for entity in resolved_from(topology, groups) {
+                    if let Entity::Body(id) = entity {
+                        if topology
+                            .bodies
+                            .get(id)
+                            .is_some_and(|body| refused(&body.kind))
+                        {
+                            wrong.insert(id);
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
         for body in wrong {
             self.error(cadmpeg_ir::rule!(
                 "design.graft-pick-body-wrong-kind",
@@ -939,9 +966,11 @@ impl<'a> Probe<'_, 'a> {
             };
             let edges: Option<Vec<&str>> = edge_groups
                 .iter()
-                .map(|groups| match all_from(&topology, groups)?.as_slice() {
-                    [Entity::Edge(edge)] => Some(*edge),
-                    _ => None,
+                .map(|groups| {
+                    sole_of_kind(&topology, groups, |entity| match entity {
+                        Entity::Edge(edge) => Some(edge),
+                        _ => None,
+                    })
                 })
                 .collect();
             let Some(edges) = edges else { continue };
@@ -981,29 +1010,24 @@ impl<'a> Probe<'_, 'a> {
         let (Some(first), Some(second)) = (first, second) else {
             return;
         };
-        if !has_resolvable_picks(edges) {
-            return;
-        }
         let setback = first.get() + second.get();
-        let mut short = BTreeMap::new();
-        for state in self.states(&edges.at) {
-            let groups = resolve_selection_ids(&state.matcher, edges);
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for entity in resolved_from(&topology, &groups) {
-                let Entity::Edge(edge) = entity else {
-                    continue;
-                };
-                if let Some(length) = straight_length(&topology, edge) {
-                    if setback > length + self.linear {
-                        short.insert(edge, length);
+        let short: BTreeMap<_, _> = self.collect_across_states(
+            edges,
+            false,
+            false,
+            |_, topology, groups, short: &mut BTreeMap<_, _>| {
+                for entity in resolved_from(topology, groups) {
+                    let Entity::Edge(edge) = entity else {
+                        continue;
+                    };
+                    if let Some(length) = straight_length(topology, edge) {
+                        if setback > length + self.linear {
+                            short.insert(edge, length);
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
         for (edge, length) in short {
             self.warning(cadmpeg_ir::rule!(
                 "design.from-ends-setbacks-exceed-edge",

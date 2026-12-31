@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of edge operands, face boundaries, and edge treatment groups.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::operand_groups::recipe_reference_frames_match;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
+use crate::design::scope_histories::HistoryDraft;
 use crate::{design, history};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -14,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 pub(super) fn validate_edge_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -295,7 +297,7 @@ pub(super) fn validate_face_boundaries<'a>(
 pub(super) fn validate_edge_treatment_vertex_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let mut expected = match ctx.ir.native.own(ctx.token) {

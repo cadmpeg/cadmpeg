@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datum-CSYS descriptor identities and bounded source positions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -42,22 +44,25 @@ pub(crate) struct CsysDescriptor {
 
 impl CsysDescriptor {
     fn identity_bounds(bytes: &[u8]) -> Option<(usize, usize)> {
-        let mut at = 0;
+        let mut at = 0_usize;
         super::unique_candidate(
             std::iter::from_fn(|| {
-                while at < bytes.len() && !is_identity_byte(bytes[at]) {
-                    at += 1;
-                }
-                if at >= bytes.len() {
-                    return None;
-                }
-                let start = at;
-                while at < bytes.len() && is_identity_byte(bytes[at]) {
-                    at += 1;
-                }
-                Some((start, at))
+                let tail = bytes.get(at..)?;
+                let rel_start = tail.iter().position(|&b| is_identity_byte(b))?;
+                let start = at.checked_add(rel_start)?;
+                let run_len = tail
+                    .get(rel_start..)?
+                    .iter()
+                    .take_while(|&&b| is_identity_byte(b))
+                    .count();
+                let end = start.checked_add(run_len)?;
+                at = end;
+                Some((start, end))
             })
-            .filter(|(start, end)| (30..=32).contains(&(end - start))),
+            .filter(|(start, end)| {
+                end.checked_sub(*start)
+                    .is_some_and(|len| (30..=32).contains(&len))
+            }),
         )
     }
 
@@ -101,6 +106,7 @@ impl CsysDescriptor {
 pub(crate) struct LocatedCsysDescriptor {
     descriptor: CsysDescriptor,
     source_offset: u64,
+    identity_source_offset: u64,
 }
 
 impl LocatedCsysDescriptor {
@@ -108,7 +114,7 @@ impl LocatedCsysDescriptor {
         descriptor: CsysDescriptor,
         source_offset: u64,
     ) -> Result<Self, &'static str> {
-        source_offset
+        let identity_source_offset = source_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(
                 descriptor.prefix.len(),
             ))
@@ -116,6 +122,7 @@ impl LocatedCsysDescriptor {
         Ok(Self {
             descriptor,
             source_offset,
+            identity_source_offset,
         })
     }
     pub(crate) fn descriptor(&self) -> &CsysDescriptor {
@@ -125,7 +132,7 @@ impl LocatedCsysDescriptor {
         self.source_offset
     }
     pub(crate) fn identity_source_offset(&self) -> u64 {
-        self.source_offset + cadmpeg_core::decode::u64_from_index(self.descriptor.prefix.len())
+        self.identity_source_offset
     }
 }
 

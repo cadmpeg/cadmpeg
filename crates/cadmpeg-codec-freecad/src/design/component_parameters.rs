@@ -41,23 +41,16 @@ pub(super) fn component<'a>(
         }
     );
     let (value, text) = match path {
-        [_] if source.type_name == "App::PropertyBool" => {
-            let value = source.sole_flag()?;
-            let text = if value { "True" } else { "False" };
-            (StoredValue::Boolean(value), text.to_owned())
-        }
-        [_] if dynamic => dynamic_component(source)?,
-        [_] if array
-            && matches!(
-                source.type_name.as_str(),
-                "App::PropertyInteger" | "App::PropertyAngle"
-            ) =>
+        [_] if source.type_name == "App::PropertyBool"
+            || ((bound || link_label) && source.type_name == "App::PropertyString")
+            || dynamic
+            || (array
+                && matches!(
+                    source.type_name.as_str(),
+                    "App::PropertyInteger" | "App::PropertyAngle"
+                )) =>
         {
             dynamic_component(source)?
-        }
-        [_] if (bound || link_label) && source.type_name == "App::PropertyString" => {
-            let text = crate::facts::attribute(source, "String")?;
-            (StoredValue::String(text.to_owned()), text.to_owned())
         }
         [_, axis @ ("x" | "y" | "z")]
             if matches!(
@@ -65,13 +58,12 @@ pub(super) fn component<'a>(
                 "App::PropertyVectorDistance" | "App::PropertyPosition" | "App::PropertyVector"
             ) =>
         {
-            let attr = match *axis {
-                "x" => "valueX",
-                "y" => "valueY",
-                _ => "valueZ",
-            };
-            let text = source.sole_value("PropertyVector")?.attributes.get(attr)?;
-            let number: f64 = text.parse().ok()?;
+            let text = crate::facts::axis_text(
+                source.sole_value("PropertyVector")?,
+                axis,
+                ["valueX", "valueY", "valueZ"],
+            )?;
+            let number = crate::native::parse_finite(text)?;
             let value = match source.type_name.as_str() {
                 "App::PropertyVectorDistance" | "App::PropertyPosition" => {
                     StoredValue::Length(Length::new(number)?)
@@ -109,26 +101,27 @@ pub(super) fn component<'a>(
 }
 
 pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
+    let tag = crate::property_type::property_type(&source.type_name)?.root?;
     match source.type_name.as_str() {
         "App::PropertyLength" | "App::PropertyDistance" => {
-            let text = crate::facts::attribute(source, "Float")?;
-            let value = Length::new(text.parse().ok()?)?;
+            let text = crate::facts::attribute(source, tag)?;
+            let value = Length::new(crate::native::parse_finite(text)?)?;
             Some((StoredValue::Length(value), text.to_owned()))
         }
         "App::PropertyAngle" => {
-            let text = crate::facts::attribute(source, "Float")?;
-            let degrees: f64 = text.parse().ok()?;
+            let text = crate::facts::attribute(source, tag)?;
+            let degrees = crate::native::parse_finite(text)?;
             let value = Angle::new(degrees.to_radians())?;
             Some((StoredValue::Angle(value), text.to_owned()))
         }
         "App::PropertyFloat" | "App::PropertyFloatConstraint" | "App::PropertyPrecision" => {
-            let text = crate::facts::attribute(source, "Float")?;
-            let value = FiniteReal::new(text.parse().ok()?)?;
+            let text = crate::facts::attribute(source, tag)?;
+            let value = FiniteReal::new(crate::native::parse_finite(text)?)?;
             Some((StoredValue::Real(value), text.to_owned()))
         }
         "App::PropertyArea" | "App::PropertyVolume" => {
-            let text = crate::facts::attribute(source, "Float")?;
-            let value = FiniteReal::new(text.parse().ok()?)?;
+            let text = crate::facts::attribute(source, tag)?;
+            let value = FiniteReal::new(crate::native::parse_finite(text)?)?;
             let quantity = if source.type_name == "App::PropertyArea" {
                 Quantity::of(2, 0, 0, 0)
             } else {
@@ -137,7 +130,7 @@ pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue,
             Some((StoredValue::Quantity { quantity, value }, text.to_owned()))
         }
         "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
-            let text = crate::facts::attribute(source, "Integer")?;
+            let text = crate::facts::attribute(source, tag)?;
             let value = text.parse::<i64>().ok()?;
             Some((StoredValue::Integer(value), text.to_owned()))
         }
@@ -147,7 +140,7 @@ pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue,
             Some((StoredValue::Boolean(flag), text.to_owned()))
         }
         "App::PropertyString" => {
-            let text = crate::facts::attribute(source, "String")?;
+            let text = crate::facts::attribute(source, tag)?;
             Some((StoredValue::String(text.to_owned()), text.to_owned()))
         }
         _ => None,
@@ -293,40 +286,100 @@ impl<'a> Wanted<'a> {
                 .then(|| feature_id(need.object))
                 .transpose()?;
             let name = path.join(".");
-            let id = parameter_id(need.object, ParameterPlace::Property(&name))?;
-            if !existing.insert(id.clone()) {
-                continue;
-            }
-            if let Some(ref owner_id) = owner {
-                if !existing_owned.insert((owner_id.clone(), name.clone())) {
-                    continue;
-                }
-            }
-            let position = u32::try_from(component.source.order)
-                .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
-            let mut properties = BTreeMap::new();
-            if let Some((engine, _)) = need.binding {
-                properties.insert(
-                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                    engine.to_owned(),
-                );
-            }
-            out.push(StoredParameter {
-                id,
+            push_bound_parameter(
+                out,
+                (existing, existing_owned),
+                need.object,
                 owner,
-                position,
-                name,
-                expression: match need.binding {
-                    Some((_, expression)) => expression.to_owned(),
-                    None => component.text,
-                },
-                value: Some(component.value),
-                properties,
-                native_ref: Some(component.source.id.clone()),
-            });
+                &name,
+                component,
+                need.binding,
+            )?;
         }
         Ok(())
     }
+}
+
+pub(in crate::design) fn build_stored_parameter(
+    object: &ObjectRecord,
+    owner: Option<FeatureId>,
+    property: &PropertyRecord,
+    name: &str,
+    value: Option<StoredValue>,
+    expression: String,
+    engine: Option<&str>,
+) -> Result<StoredParameter, CodecError> {
+    let position = u32::try_from(property.order).map_err(|_| {
+        CodecError::malformed(format_args!(
+            "FreeCAD ordinal {} exceeds u32",
+            property.order
+        ))
+    })?;
+    let mut properties = BTreeMap::new();
+    if let Some(engine) = engine {
+        properties.insert(
+            cadmpeg_core::nonblank_literal!("expression_native_ref"),
+            engine.to_owned(),
+        );
+    }
+    Ok(StoredParameter {
+        id: parameter_id(object, ParameterPlace::Property(name))?,
+        owner,
+        position,
+        name: name.to_owned(),
+        expression,
+        value,
+        properties,
+        native_ref: Some(property.id.clone()),
+    })
+}
+
+pub(in crate::design) fn push_bound_parameter(
+    out: &mut Vec<StoredParameter>,
+    (existing, existing_owned): (&mut HashSet<ParameterId>, &mut HashSet<(FeatureId, String)>),
+    object: &ObjectRecord,
+    owner: Option<FeatureId>,
+    name: &str,
+    component: Component<'_>,
+    binding: Option<(&str, &str)>,
+) -> Result<(), CodecError> {
+    let id = parameter_id(object, ParameterPlace::Property(name))?;
+    if !existing.insert(id) {
+        return Ok(());
+    }
+    if let Some(ref owner_id) = owner {
+        if !existing_owned.insert((owner_id.clone(), name.to_owned())) {
+            return Ok(());
+        }
+    }
+    let (engine, expression) = match binding {
+        Some((engine, expression)) => (Some(engine), expression.to_owned()),
+        None => (None, component.text),
+    };
+    out.push(build_stored_parameter(
+        object,
+        owner,
+        component.source,
+        name,
+        Some(component.value),
+        expression,
+        engine,
+    )?);
+    Ok(())
+}
+
+pub(in crate::design) fn seed_existing<'a>(
+    reads: impl IntoIterator<Item = &'a StoredParameter>,
+) -> (HashSet<ParameterId>, HashSet<(FeatureId, String)>) {
+    let mut existing = HashSet::new();
+    let mut existing_owned = HashSet::new();
+    for parameter in reads {
+        existing.insert(parameter.id.clone());
+        if let Some(owner) = parameter.owner.as_ref() {
+            existing_owned.insert((owner.clone(), parameter.name.clone()));
+        }
+    }
+    (existing, existing_owned)
 }
 
 pub(super) fn append<'a>(
@@ -350,14 +403,7 @@ pub(super) fn append<'a>(
         crate::native::is_python_proxy(object, owned, &["Part::FeaturePython"], "Draft", "_Array")
             || crate::product::copies::is_draft_path_array(object, owned)
     };
-    let mut existing = HashSet::new();
-    let mut existing_owned = HashSet::new();
-    for parameter in reads.iter() {
-        existing.insert(parameter.id.clone());
-        if let Some(owner) = parameter.owner.as_ref() {
-            existing_owned.insert((owner.clone(), parameter.name.clone()));
-        }
-    }
+    let (mut existing, mut existing_owned) = seed_existing(reads.iter());
     let mut wanted = Wanted::default();
     let is_target = |object: &ObjectRecord| is_feature(object) || is_draft_array(object);
     wanted.collect(

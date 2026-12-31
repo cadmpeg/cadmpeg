@@ -86,13 +86,10 @@ fn frame_axis(frame: &Frame) -> V3 {
 }
 
 fn angle(offset: V3, reference: V3, transverse: V3, radii: [f64; 2]) -> f64 {
-    let turn =
-        (dot(offset, transverse) / radii[1]).portable_atan2(dot(offset, reference) / radii[0]);
-    if turn < 0.0 {
-        turn + TAU
-    } else {
-        turn
-    }
+    cadmpeg_ir::numeric::planar::planar_angle_turn(
+        dot(offset, reference) / radii[0],
+        dot(offset, transverse) / radii[1],
+    )
 }
 
 fn projected([x, y, z, weight]: [f64; 4]) -> Option<V3> {
@@ -190,9 +187,10 @@ fn nurbs_curve(curve: &Curve) -> Result<SolvedCurveGeometry, Refusal> {
         }
         _ => return Err("the curve is not a spline"),
     };
-    let degree = knots
+    let degree = points
         .len()
-        .checked_sub(points.len() + 1)
+        .checked_add(1)
+        .and_then(|min_knots| knots.len().checked_sub(min_knots))
         .and_then(|degree| u32::try_from(degree).ok())
         .ok_or("a spline has more control points than its knots allow")?;
     let poles =
@@ -337,12 +335,9 @@ impl Turn {
         let axis = unit(self.axis)?;
         let transverse = cross(axis, self.reference);
         let relative = |p: V3| {
-            let turn = angle(sub(p, self.centre), self.reference, transverse, self.radii) - start;
-            if turn < 0.0 {
-                turn + TAU
-            } else {
-                turn
-            }
+            cadmpeg_ir::numeric::planar::wrap_angle_tau(
+                angle(sub(p, self.centre), self.reference, transverse, self.radii) - start,
+            )
         };
         let middle_turn = relative(middle);
         let mut end_turn = relative(end);
@@ -426,9 +421,9 @@ fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
     };
     let columns = rows.first().map_or(0, Vec::len);
     let degree = |knots: &[f64], count: usize| {
-        knots
-            .len()
-            .checked_sub(count + 1)
+        count
+            .checked_add(1)
+            .and_then(|min_knots| knots.len().checked_sub(min_knots))
             .and_then(|degree| u32::try_from(degree).ok())
             .ok_or("a spline surface has more control points than its knots allow")
     };
@@ -487,9 +482,9 @@ fn form_agrees(
         };
         let agreement = dot(normal, analytic);
         if agreement > 0.0 {
-            votes += 1;
+            votes = votes.checked_add(1)?;
         } else if agreement < 0.0 {
-            votes -= 1;
+            votes = votes.checked_sub(1)?;
         }
     }
     (votes != 0).then_some(votes > 0)
@@ -609,12 +604,12 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
 
 fn snap_seam_endpoints(polar: &PolarPcurveNurbs) -> Option<PolarPcurveNurbs> {
     let mut poles = polar.poles();
-    let len = poles.len();
-    if len < 2 {
+    let last = poles.len().checked_sub(1)?;
+    if last == 0 {
         return None;
     }
     let mut changed = false;
-    for index in [0, len - 1] {
+    for index in [0, last] {
         let p = poles[index].radial.get();
         if p.u < 0.0 && p.v.abs() <= SEAM_SNAP_TOLERANCE && p.v != 0.0 {
             poles[index].radial = FinitePoint2::new(Point2::new(p.u, 0.0))?;
@@ -669,7 +664,7 @@ fn find_seam_splits(
         let [s0, s1] = [span[0], span[1]];
         for step in 0..SUB_STEPS {
             let a = s0 + (f64::from(step) / f64::from(SUB_STEPS)) * (s1 - s0);
-            let b = s0 + (f64::from(step + 1) / f64::from(SUB_STEPS)) * (s1 - s0);
+            let b = s0 + ((f64::from(step) + 1.0) / f64::from(SUB_STEPS)) * (s1 - s0);
             let (Some((ax, ay)), Some((_, by))) = (radial_xy(a), radial_xy(b)) else {
                 continue;
             };
@@ -973,7 +968,7 @@ pub(super) fn analytic_pcurves(
                 trans_axis,
             );
             let mut stack: Vec<[f64; 2]> = Vec::new();
-            let mut bounds = Vec::with_capacity(splits.len() + 2);
+            let mut bounds = Vec::with_capacity(splits.len().checked_add(2)?);
             bounds.push(t0);
             bounds.extend(splits);
             bounds.push(t1);
@@ -990,8 +985,8 @@ pub(super) fn analytic_pcurves(
                 let piece_polar = snap_seam_endpoints(&raw_polar)?;
                 if piece_polar.meets_half_turn() {
                     let mid = 0.5 * (lo + hi);
-                    if !(lo < mid && mid < hi) || pieces.len() + stack.len() + 2 > MAX_POLAR_PIECES
-                    {
+                    let projected = pieces.len().checked_add(stack.len())?.checked_add(2)?;
+                    if !(lo < mid && mid < hi) || projected > MAX_POLAR_PIECES {
                         return None;
                     }
                     stack.push([mid, hi]);
@@ -1042,9 +1037,10 @@ pub(super) fn pcurve(
             (knots.clone(), points, Some(weights))
         }
     };
-    let degree = knots
+    let degree = points
         .len()
-        .checked_sub(points.len() + 1)
+        .checked_add(1)
+        .and_then(|min_knots| knots.len().checked_sub(min_knots))
         .and_then(|degree| u32::try_from(degree).ok())
         .ok_or("a pcurve has more control points than its knots allow")?;
     let poles = PcurveNurbsPoles::from_lanes(points, weights)

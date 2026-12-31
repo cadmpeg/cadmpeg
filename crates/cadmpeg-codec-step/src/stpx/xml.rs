@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded XML helpers for AP242 BO-Model and Domain Model documents.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 use cadmpeg_ir::transform::Transform;
 use roxmltree::Node;
 
 /// XML Schema Instance namespace URI.
-pub(super) const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
+pub(crate) const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 /// Number of entries in a 3x3 rotation matrix.
 const MATRIX_COORDS: usize = 9;
@@ -21,13 +23,13 @@ pub(super) fn local_name<'a>(node: Node<'a, 'a>) -> &'a str {
 }
 
 /// Returns the first direct child element with the given local name.
-pub(super) fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+pub(crate) fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
     node.children()
         .find(|child| child.is_element() && child.tag_name().name() == name)
 }
 
 /// Iterates direct child elements with the given local name.
-pub(super) fn children<'a, 'input>(
+pub(crate) fn children<'a, 'input>(
     node: Node<'a, 'input>,
     name: &'a str,
 ) -> impl Iterator<Item = Node<'a, 'input>> + 'a {
@@ -56,7 +58,7 @@ pub(super) struct ForeignXsiType<'a> {
 }
 
 /// Namespace URI of the root `<Uos>` element when present.
-pub(super) fn root_ap242_namespace<'a>(root_el: Node<'a, '_>) -> Option<&'a str> {
+pub(crate) fn root_ap242_namespace<'a>(root_el: Node<'a, '_>) -> Option<&'a str> {
     root_el.tag_name().namespace()
 }
 
@@ -191,7 +193,7 @@ pub(super) fn parse_floats(text: &str, expected: usize) -> Option<[f64; MATRIX_C
             return None;
         }
         out[count] = value;
-        count += 1;
+        count = count.checked_add(1_usize)?;
     }
     (count == expected).then_some(out)
 }
@@ -378,13 +380,14 @@ fn axis_placement_frame(
     let raw_x = match placement.ref_direction {
         Some(dir) => vec_normalize(dir)
             .ok_or_else(|| AxisPlacementError::new("RefDirection", "zero or degenerate vector"))?,
-        None => {
-            if z[0].abs() < 0.9 {
-                [1.0, 0.0, 0.0]
-            } else {
-                [0.0, 1.0, 0.0]
-            }
-        }
+        None => cadmpeg_ir::scalar::UnitVector3::normalized(z.into())
+            .map(|unit| {
+                *cadmpeg_ir::scalar::reference::ReferenceRule::STEP_STPX
+                    .direction(unit)
+                    .as_raw()
+            })
+            .map(|v| [v.x, v.y, v.z])
+            .ok_or_else(|| AxisPlacementError::new("Axis", "zero or degenerate vector"))?,
     };
     let proj = vec_dot(raw_x, z);
     let ortho_x = [

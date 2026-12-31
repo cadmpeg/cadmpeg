@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete owner frames, occurrence coordinates, and byte-consistent fields.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -111,8 +112,13 @@ pub(super) fn valid_owner_packet(packet: &CatiaConsolidatedOwnerPacket) -> bool 
             if references.is_empty()
                 || references.len() > 127
                 || references.len() != reference_encodings.len()
-                || payload.first().copied().map(usize::from) != Some(128 + references.len())
             {
+                return false;
+            }
+            let Some(expected_lead) = 128_usize.checked_add(references.len()) else {
+                return false;
+            };
+            if payload.first().copied().map(usize::from) != Some(expected_lead) {
                 return false;
             }
             let mut at = 1;
@@ -135,7 +141,19 @@ pub(super) fn valid_owner_packet(packet: &CatiaConsolidatedOwnerPacket) -> bool 
             let Some(length) = node.frame.byte_len() else {
                 return false;
             };
-            let dialect = match &packet.payload {
+            let names_next = |compact: bool| {
+                packet.payload.final_reference().is_some_and(|last| {
+                    crate::families::b2::records::names_following_owner(
+                        node.terminal.as_slice(),
+                        node.target,
+                        last,
+                        compact,
+                    )
+                })
+            };
+            let adjacent_length =
+                node.source_offset.checked_add(length) == Some(packet.source_offset);
+            let matched_owner = match &packet.payload {
                 CatiaOwnerPacketPayload::Counted {
                     references,
                     reference_encodings,
@@ -143,14 +161,18 @@ pub(super) fn valid_owner_packet(packet: &CatiaConsolidatedOwnerPacket) -> bool 
                 } => {
                     references.len() >= 5
                         && references.len() % 2 == 1
-                        && (node.terminal.as_slice() == [0x03, 0x05]
-                            || node.terminal.as_slice() == [0x03, 0x03]
-                                && node.target_encoding == CatiaFaceNodeTargetEncoding::Compact
-                                && reference_encodings.last()
-                                    == Some(&super::CatiaAllocationReferenceEncoding::WidthCoded)
+                        && (adjacent_length
+                            && names_next(
+                                node.target_encoding == CatiaFaceNodeTargetEncoding::Compact
+                                    && reference_encodings.last()
+                                        == Some(
+                                            &super::CatiaAllocationReferenceEncoding::WidthCoded,
+                                        ),
+                            )
                             || node.target_encoding == CatiaFaceNodeTargetEncoding::OwnedChild
                                 && node.terminal[0] % 4 == 3
                                 && node.terminal[1] == 0x03
+                                && node.source_offset < packet.source_offset
                                 && node.target.checked_add(1)
                                     == Some(u32::from(node.terminal[0] >> 2))
                                 && references.last() == Some(&1)
@@ -162,18 +184,13 @@ pub(super) fn valid_owner_packet(packet: &CatiaConsolidatedOwnerPacket) -> bool 
                 CatiaOwnerPacketPayload::FixedNine {
                     reference_encoding, ..
                 } => {
-                    node.terminal.as_slice() == [0x03, 0x05]
-                        || node.terminal.as_slice() == [0x03, 0x03]
-                            && *reference_encoding == super::CatiaOwnerReferenceEncoding::AllCompact
+                    adjacent_length
+                        && names_next(
+                            *reference_encoding == super::CatiaOwnerReferenceEncoding::AllCompact,
+                        )
                 }
             };
-            let adjacent = node.source_offset.checked_add(length) == Some(packet.source_offset)
-                && node.target.checked_add(1) == packet.payload.final_reference();
-            let owned = node.target_encoding == CatiaFaceNodeTargetEncoding::OwnedChild
-                && node.terminal[0] % 4 == 3
-                && node.terminal[1] == 0x03
-                && node.source_offset < packet.source_offset;
-            valid_face_node(node) && dialect && (adjacent || owned)
+            valid_face_node(node) && matched_owner
         })
 }
 
