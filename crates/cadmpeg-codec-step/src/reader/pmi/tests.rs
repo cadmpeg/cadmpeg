@@ -1964,3 +1964,30 @@ fn missing_and_broken_pmi_unit_report_distinct_causes() {
         "missing unit '$' and broken unit '#31' should report distinct messages"
     );
 }
+
+#[test]
+fn a_common_datum_list_resolves_members_and_bases_in_select_wrappers() {
+    use cadmpeg_ir::pmi::PmiDefinition;
+
+    let result = decode_inline(
+        "#4=DATUM_SYSTEM('system','',#5,.F.,(#24));
+#5=PRODUCT_DEFINITION_SHAPE('PMI shape','',#99);
+#6=(DATUM('A') SHAPE_ASPECT('','',#5,.F.));
+#7=(DATUM('B') SHAPE_ASPECT('','',#5,.F.));
+#21=DATUM_REFERENCE_ELEMENT('',$,#5,.F.,DATUM(#6),());
+#22=DATUM_REFERENCE_ELEMENT('',$,#5,.F.,#7,());
+#24=DATUM_REFERENCE_COMPARTMENT('',$,#5,.F.,COMMON_DATUM_LIST((DATUM_REFERENCE_ELEMENT_SELECT(#21),#22)),());
+#99=UNRESOLVED_PRODUCT();",
+    );
+    let system = result
+        .ir()
+        .model
+        .pmi
+        .iter()
+        .find_map(|annotation| match &annotation.definition {
+            PmiDefinition::DatumSystem { references } => Some(references.as_slice()),
+            _ => None,
+        })
+        .expect("datum system");
+    assert_eq!(system.len(), 2);
+}

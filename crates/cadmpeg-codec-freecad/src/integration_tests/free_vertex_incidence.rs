@@ -132,3 +132,33 @@ fn repeated_free_endpoint_uses_each_charge_a_loss() {
         2,
     );
 }
+
+#[test]
+fn a_free_vertex_states_that_its_point_stands_alone() {
+    let decoded = decode(&SHAPE.replace("Co 1001000 +5 0", "Co 1001000 +3 0"));
+    let geometry = &decoded.ir().geometry;
+    let free = geometry
+        .shells
+        .iter()
+        .flat_map(cadmpeg_ir::topology::Shell::free_vertices)
+        .next()
+        .expect("free vertex");
+    let point = geometry
+        .vertices
+        .iter()
+        .find(|vertex| vertex.id == *free)
+        .and_then(|vertex| {
+            geometry
+                .points
+                .iter()
+                .find(|point| point.id == vertex.point)
+        })
+        .expect("point of the free vertex");
+    assert_eq!(
+        point
+            .source_object
+            .as_ref()
+            .and_then(|source| source.geometry_role),
+        Some(cadmpeg_ir::SourceGeometryRole::Independent)
+    );
+}

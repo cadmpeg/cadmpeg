@@ -1550,3 +1550,32 @@ fn unplaced_occurrence_charges_loss_naming_its_id() {
         report.losses
     );
 }
+
+#[test]
+fn a_rootless_assembly_writes_the_occurrences_of_its_top_definition() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = vec![body_id];
+    let top_id = ProductDefinitionId::mint("cadir:model:product#top").expect("id");
+    let occurrence = OccurrenceId::mint("cadir:model:occurrence#placed").expect("id");
+    let mut top = ProductDefinition::new(top_id, Storage::Embedded);
+    top.occurrences = vec![occurrence.clone()];
+    ir.model.product_definitions = vec![part, top];
+    ir.model.occurrences = vec![Occurrence::new(occurrence.clone(), part_id, None)];
+    ir.finalize();
+
+    let (_, report) = encode(&ir);
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(occurrence.as_str())),
+        "{:?}",
+        report.losses
+    );
+}

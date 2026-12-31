@@ -641,3 +641,36 @@ fn conflicting_carrier_placements_report_ambiguity_even_with_annotation_plane() 
     );
     assert_eq!(presentation(&result, 54).placement, None);
 }
+
+#[test]
+fn annotation_planes_that_differ_state_no_placement() {
+    let result = decode(
+        "#50=AXIS2_PLACEMENT_3D('',#12,#5,#6);
+#51=PLANE('',#50);
+#52=ANNOTATION_PLANE('',(),#30,(#24));
+#53=ANNOTATION_PLANE('',(),#51,(#24));
+#54=DRAUGHTING_MODEL('',(#24,#52,#53),#2);",
+    );
+    assert!(charged(
+        &result,
+        StepLossCode::PresentationAnnotationPlacementAmbiguous
+    ));
+    assert_eq!(presentation(&result, 24).placement, None);
+}
+
+#[test]
+fn an_annotation_plane_lists_an_occurrence_in_a_select_wrapper() {
+    let result = decode(
+        "#50=ANNOTATION_PLANE('',(),#30,(DRAUGHTING_CALLOUT_ELEMENT(#24)));
+#51=DRAUGHTING_MODEL('',(#24,#50),#2);",
+    );
+    assert_eq!(
+        origin(
+            presentation(&result, 24)
+                .placement
+                .as_ref()
+                .expect("placement")
+        ),
+        ([10., 20., 35.], Some([3., 4.]))
+    );
+}

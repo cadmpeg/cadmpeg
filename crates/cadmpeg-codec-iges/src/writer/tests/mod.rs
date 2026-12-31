@@ -1364,3 +1364,27 @@ fn unsupported_curves_are_refused_with_reason() {
         assert_curve_refused(&ctx, &geometry, Some(&curve_span), reason);
     }
 }
+
+#[test]
+fn field_20_covers_the_lists_of_transformed_point_entities() {
+    let one = |value| FiniteReal::new(value).expect("finite");
+    let placement = super::Placement {
+        rows: [
+            [one(1.0), one(0.0), one(0.0), one(0.0)],
+            [one(0.0), one(1.0), one(0.0), one(0.0)],
+            [one(0.0), one(0.0), one(1.0), one(0.0)],
+        ],
+        reflected: false,
+    };
+    let entity = super::Entity {
+        type_code: 116,
+        form: 0,
+        label: "POINT",
+        status: super::EntityStatus::Independent,
+        parameter_body: b"2500.,1.,1.,0;".to_vec(),
+        transform: Some(placement),
+        restates: Vec::new(),
+        spline_claims: None,
+    };
+    assert_eq!(super::generated_maximum_coordinate(&[entity]), 2500.0);
+}

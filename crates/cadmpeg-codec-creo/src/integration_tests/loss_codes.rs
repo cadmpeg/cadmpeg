@@ -193,6 +193,39 @@ fn tolerances(result: &EditableDecodeResult) -> Vec<&cadmpeg_ir::pmi::GeometricT
 }
 
 #[test]
+fn conflicting_binary_length_units_are_named_for_tolerance_and_dimension_values() {
+    let mut neutral = b"\xe0\x00attributes\0\xf4\x05\xf8".to_vec();
+    let rows = composite_rows();
+    neutral.push(u8::try_from(rows.len() + 1).expect("few rows"));
+    neutral.extend_from_slice(b"\xf7\x1b\xfb");
+    neutral.extend_from_slice(PROTOTYPE_ROW);
+    for row in &rows {
+        neutral.extend_from_slice(row);
+    }
+    let result = decode(build_prt(
+        "tolerance",
+        &[
+            ("AuxiliaryA", b"_principal_sys_units_id\0\x33".to_vec()),
+            ("AuxiliaryB", b"_principal_sys_units_id\0\x36".to_vec()),
+            ("NeuPrtSld", neutral),
+            ("BasFullData", ANNOTATION_ELEMENTS.to_vec()),
+        ],
+    ));
+    let notes: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == CreoLossCode::PmiLengthUnitAssumed.kind())
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert!(!notes.is_empty());
+    assert!(
+        notes.iter().all(|note| note.contains("conflict")),
+        "{notes:?}"
+    );
+}
+
+#[test]
 fn a_composite_tolerance_states_each_assumption_it_makes() {
     let result = tolerance_part(&composite_rows());
     assert_eq!(tolerances(&result).len(), 2);

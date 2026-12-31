@@ -358,6 +358,56 @@ fn converts_massprops_si_units_and_records_extra_config_loss() {
         .any(|l| l.code == EdrawingsLossCode::MassPropertiesConfigDropped.kind()));
 }
 
+fn massprops(options: &str) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut s = Stream::new();
+    s.header(2)
+        .open("config0")
+        .open("massprops")
+        .user_option(options)
+        .close()
+        .close()
+        .trailer_and_end();
+    run_annotations(s, true)
+}
+
+#[test]
+fn turned_principal_axes_turn_the_local_axes_onto_the_stated_vectors() {
+    let (ir, _) = massprops(
+        "lx_x=0.8660254037844387,lx_y=0.5,lx_z=0,ly_x=-0.5,ly_y=0.8660254037844387,ly_z=0,\
+         lz_x=0,lz_y=0,lz_z=1,px=1,py=2,pz=3",
+    );
+    let axes = ir.model.mass_properties[0]
+        .inertia
+        .as_ref()
+        .and_then(|inertia| inertia.axes)
+        .expect("axes");
+    let x = axes
+        .apply_vector(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
+        .expect("finite")
+        .get();
+    assert!(
+        (x.x - 0.866_025_403_784_438_7).abs() < 1e-12 && (x.y - 0.5).abs() < 1e-12,
+        "{x:?}"
+    );
+}
+
+#[test]
+fn a_mass_property_value_past_the_range_of_the_document_is_reported() {
+    for options in [
+        "mass=1,grav_center_x=1e307,grav_center_y=0,grav_center_z=0",
+        "mass=1,px=1e307,py=1,pz=1",
+        "mass=1,volume=1e307",
+    ] {
+        let (_, losses) = massprops(options);
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code == EdrawingsLossCode::PropertyNotTransferred.kind()),
+            "{options}: {losses:?}"
+        );
+    }
+}
+
 #[test]
 fn emits_stream_properties_and_sketch_bitmap_asset_without_bodies() {
     let mut s = Stream::new();

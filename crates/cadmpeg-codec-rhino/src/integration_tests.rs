@@ -1301,3 +1301,23 @@ fn opennurbs_object_walk_and_transfer_floor() {
         assert_eq!(decode_counts(&path), Some((version, 1, 1)));
     }
 }
+
+#[test]
+fn a_standalone_curve_and_point_state_that_their_carriers_stand_alone() {
+    let point = support::object_record(1, POINT_CLASS, &support::point_payload([1.0, 2.0, 3.0]));
+    let line = support::object_record(
+        4,
+        support::LINE_CLASS,
+        &support::line_payload([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0]),
+    );
+    let result = decode(support::archive_version("50", &[point, line]));
+    let geometry = &result.ir().geometry;
+    let independent = Some(cadmpeg_ir::SourceGeometryRole::Independent);
+    let role = |source: &Option<cadmpeg_ir::SourceObjectAssociation>| {
+        source.as_ref().and_then(|source| source.geometry_role)
+    };
+    assert_eq!(geometry.curves.len(), 1);
+    assert_eq!(role(&geometry.curves[0].source_object), independent);
+    assert_eq!(geometry.points.len(), 1);
+    assert_eq!(role(&geometry.points[0].source_object), independent);
+}

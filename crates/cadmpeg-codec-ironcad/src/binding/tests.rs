@@ -189,3 +189,31 @@ fn tree_path_binding_resolves_duplicate_part_names_in_distinct_assemblies_struct
         ]
     );
 }
+
+#[test]
+fn a_repeat_record_that_gets_no_place_is_reported() {
+    let objects = [
+        object(0x49, "Knob", 100, ObjectKind::Body),
+        object(0x47, "Door", 200, ObjectKind::Body),
+        object(0x4f, "Drawers", 200, ObjectKind::Assembly),
+    ];
+    let records = [
+        record("", Role::Part, Some(0x4f)),
+        record("", Role::Part, Some(0x47)),
+        copy("", Some(0x47), &[]),
+    ];
+    let results = [span(10, 100, Some(0)), span(110, 200, Some(0))];
+    let assemblies = [Assembly {
+        parent: None,
+        end: 200,
+    }];
+    let mut losses = Vec::new();
+    crate::decode::identity_binding(&records, &objects, &results, &assemblies, &mut losses);
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::IronCadLossCode::PlacementUnbound.kind())
+            .count(),
+        1
+    );
+}

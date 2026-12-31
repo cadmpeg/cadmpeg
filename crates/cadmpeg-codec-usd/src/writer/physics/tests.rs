@@ -193,3 +193,45 @@ fn overflowed_scaled_physics_values_are_not_written_as_inf() {
         report.losses
     );
 }
+
+#[test]
+fn overflowed_angular_velocity_and_collider_sizes_are_not_written_as_inf() {
+    use cadmpeg_ir::codec::write::SceneOptions;
+    use cadmpeg_ir::ids::{ColliderId, RigidBodyId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::physics::{Collider, ColliderShape, PhysicsTarget, RigidBody};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, PositiveReal};
+
+    let source = crate::test_support::decode(
+        "#usda 1.0\n\
+         def Xform \"A\"\n{\n    def Cube \"A\" {}\n}\n",
+    );
+    let mut ir = source.ir().clone();
+    let occurrence = ir.model.occurrences[0].id.clone();
+    let target = PhysicsTarget::Occurrence { occurrence };
+    ir.model.rigid_bodies.push(RigidBody {
+        angular_velocity: Some(FiniteVector3::new(Vector3::new(1e307, 0.0, 0.0)).unwrap()),
+        ..RigidBody::new(
+            RigidBodyId::mint("test:model:rb#0").unwrap(),
+            target.clone().into(),
+            false,
+            true,
+            false,
+        )
+    });
+    ir.model.colliders.push(Collider::new(
+        ColliderId::mint("test:model:collider#0").unwrap(),
+        target.into(),
+        ColliderShape::Sphere {
+            center: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            radius: PositiveReal::new(1e305).unwrap(),
+        },
+        true,
+    ));
+    let scene = SceneOptions {
+        meters_per_unit: Some(PositiveReal::new(1e-9).expect("positive")),
+        ..SceneOptions::DEFAULT
+    };
+    let (text, _) = crate::test_support::encode_with(&ir, scene);
+    assert!(!text.contains("inf"), "wrote literal inf:\n{text}");
+}

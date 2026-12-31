@@ -1340,7 +1340,7 @@ fn rank_binding(
     Some(places)
 }
 
-fn identity_binding(
+pub(crate) fn identity_binding(
     scene: &[SceneRecord],
     objects: &[SceneObject],
     spans: &[ResultSpan],
