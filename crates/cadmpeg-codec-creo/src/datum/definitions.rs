@@ -92,21 +92,17 @@ impl<'a> Cursor<'a> {
         }
     }
     pub(crate) fn class(&mut self) -> Option<()> {
-        if self.peek() == Some(0xf7) {
-            self.0.skip(1)?;
-            self.number()?;
-        }
-        Some(())
+        psb::skip_class_ref(&mut self.0, psb::compact)
     }
     pub(crate) fn scalars<const N: usize>(&mut self) -> Option<[f64; N]> {
         let mut values = Vec::new();
         while values.len() < N {
+            let stored = self.0.unread();
             let head = self.0.u8()?;
             let (value, count) = match head {
-                0xe4..=0xe6 => (*values.last()?, usize::from(head.checked_sub(0xe3)?)),
-                0xe7 => {
-                    let count = usize::try_from(self.number()?).ok()?;
-                    (count > 0).then_some(())?;
+                0xe4..=0xe7 => {
+                    let (count, end) = psb::repeat_run(stored, 0, psb::packed_repeat_count)?;
+                    self.0.skip(end.checked_sub(1)?)?;
                     (*values.last()?, count)
                 }
                 _ => (definition_scalar(head, &mut self.0)?, 1),
@@ -118,8 +114,7 @@ impl<'a> Cursor<'a> {
         values.try_into().ok()
     }
     fn array(&mut self) -> Option<(usize, u32)> {
-        self.expect(b"\xf8")?;
-        let n = self.number()?;
+        let n = psb::array_count(&mut self.0, psb::compact)?;
         let n = self.0.counted(u64::from(n), 1)?.get();
         self.expect(b"\xf7")?;
         Some((n, self.number()?))
@@ -129,13 +124,11 @@ impl<'a> Cursor<'a> {
         let mut read = 0_usize;
         while read < n {
             let count = match self.peek()? {
-                h @ 0xe4..=0xe6 if read > 0 => {
-                    self.0.skip(1)?;
-                    usize::from(h.checked_sub(0xe3)?)
-                }
-                0xe7 if read > 0 => {
-                    self.0.skip(1)?;
-                    usize::try_from(self.number()?).ok().filter(|n| *n > 0)?
+                0xe4..=0xe7 if read > 0 => {
+                    let (count, end) =
+                        psb::repeat_run(self.0.unread(), 0, psb::packed_repeat_count)?;
+                    self.0.skip(end)?;
+                    count
                 }
                 0xea => {
                     self.0.skip(4)?;

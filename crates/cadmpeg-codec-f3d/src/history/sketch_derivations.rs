@@ -41,7 +41,7 @@ use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_unambiguous_design_primary_frames, unique_typed_frame_where,
 };
 use crate::design::decode::operands::construction_groups::{
-    parse_construction_operand_group, ConstructionOperandGroupParse, RecordFrame,
+    parse_construction_operand_group_with_offsets, ConstructionOperandGroupParse, RecordFrame,
 };
 use crate::design::decode::operands::face_operand_frames::{
     parse_face_operand_with_index, FaceOperandFrame, RecipeIndex,
@@ -460,9 +460,10 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
+        let offsets = scan.design_record_offsets(&entry.name)?;
         let frame = RecordFrame::from(source_header);
         let ConstructionOperandGroupParse::Complete(group) =
-            parse_construction_operand_group(bytes, scope, 0, &frame)
+            parse_construction_operand_group_with_offsets(bytes, scope, 0, &frame, &offsets)
         else {
             continue;
         };

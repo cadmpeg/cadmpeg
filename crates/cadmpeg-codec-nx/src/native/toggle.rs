@@ -381,14 +381,10 @@ fn parse_saved_toggle_stream(bytes: &[u8], source_offset: u64) -> Option<ParsedT
     const PREFIX: &str = "nx:saved-toggle:entry#";
     let (members, trailer_at, trailer) = read_saved_toggle_stream(bytes)?;
     let entry_count = u32::try_from(members.len()).ok()?;
-    let end_offset = u64::try_from(bytes.len())
-        .ok()
-        .and_then(|len| source_offset.checked_add(len))?;
+    let end_offset = crate::om::checked_relocate(source_offset, bytes.len())?;
     let mut entries = Vec::with_capacity(members.len());
     for (ordinal, (member_offset, toggle_id, state)) in members.into_iter().enumerate() {
-        let member_offset = u64::try_from(member_offset)
-            .ok()
-            .and_then(|off| source_offset.checked_add(off))?;
+        let member_offset = crate::om::checked_relocate(source_offset, member_offset)?;
         entries.push(SavedToggleEntry {
             id: format!("{PREFIX}{ordinal}"),
             ordinal: u32::try_from(ordinal).ok()?,
@@ -399,9 +395,7 @@ fn parse_saved_toggle_stream(bytes: &[u8], source_offset: u64) -> Option<ParsedT
         });
     }
     assign_stable_toggle_identities(&mut entries);
-    let trailer_source_offset = u64::try_from(trailer_at)
-        .ok()
-        .and_then(|off| source_offset.checked_add(off))?;
+    let trailer_source_offset = crate::om::checked_relocate(source_offset, trailer_at)?;
     if trailer_source_offset > end_offset {
         return None;
     }

@@ -77,12 +77,10 @@ pub(crate) fn decode_hidden_occurrences(
             &mut unread,
         ));
     }
-    if !unread.is_empty() {
-        losses.push(F3dLossCode::OccurrenceVisibilityNative.note_records(
-            &unread.iter().map(String::as_str).collect(),
-            "hidden-occurrence record(s) state no path that the decoder reads; the occurrences they hide stay shown.",
-        ));
-    }
+    losses.extend(F3dLossCode::OccurrenceVisibilityNative.note_records_if_any(
+        &unread.iter().map(String::as_str).collect(),
+        "hidden-occurrence record(s) state no path that the decoder reads; the occurrences they hide stay shown.",
+    ));
     Ok(out)
 }
 
@@ -245,7 +243,7 @@ pub(crate) struct HiddenBinding {
 impl HiddenBinding {
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let note = |records: &NamedRecords, code: F3dLossCode, message: &str| {
-            (!records.is_empty()).then(|| code.note_records(records, message))
+            code.note_records_if_any(records, message)
         };
         [
             note(

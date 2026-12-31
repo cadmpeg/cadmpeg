@@ -2645,12 +2645,15 @@ pub(in crate::design::decode) enum ItemForm {
 impl ItemForm {
     pub(in crate::design::decode) fn of(meta: &crate::metastream::MetaStream) -> Option<Self> {
         let version = |guid: &str| {
-            let mut rows = meta.types.iter().filter(|row| {
-                row.module == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && row.is_type(guid)
-            });
-            let version = rows.next()?.version;
-            rows.next().is_none().then_some(version)
+            crate::metastream::sole_type_version(
+                meta.types
+                    .iter()
+                    .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+                (
+                    guid,
+                    Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION),
+                ),
+            )
         };
         match (
             version(super::position::OPERATION_BASE_TYPE_GUID)?,

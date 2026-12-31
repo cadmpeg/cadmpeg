@@ -36,13 +36,7 @@ pub(crate) fn attach_body_contexts(
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
-        let entities = |guid: &str| -> HashSet<u64> {
-            meta.types
-                .iter()
-                .filter(|data| data.is_type(guid))
-                .flat_map(|data| data.entities.values().copied())
-                .collect()
-        };
+        let entities = |guid: &str| -> HashSet<u64> { meta.entities_for_guid(guid).collect() };
         let anchors = entities(BODY_CONTEXT_TYPE_GUID);
         if anchors.is_empty() {
             continue;

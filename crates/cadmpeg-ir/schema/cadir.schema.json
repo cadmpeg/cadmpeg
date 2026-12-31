@@ -27414,7 +27414,7 @@
     "IrVersion": {
       "description": "The current IR wire version.",
       "type": "string",
-      "const": "12"
+      "const": "11"
     },
     "JetCut": {
       "description": "How a jet operation cuts.",

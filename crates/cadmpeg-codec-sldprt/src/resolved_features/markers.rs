@@ -30,6 +30,7 @@ use super::sketch_lists::{
     CurveForm, FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SELECTOR_OPEN_BIT,
     SPATIAL_POINT_MASKS,
 };
+use super::sweeps::paths::{same_line, same_point};
 use crate::sole::{sole, unanimous_by};
 use crate::stored::{self, triple};
 
@@ -191,10 +192,11 @@ pub(crate) fn spatial_sketches(
         if let Some(&(lane_index, lane, objects, ref points)) =
             point_candidates.first().filter(|(_, _, _, points)| {
                 point_candidates.iter().all(|(_, _, _, candidate)| {
-                    candidate
-                        .iter()
-                        .map(|(_, point, _)| point)
-                        .eq(points.iter().map(|(_, point, _)| point))
+                    candidate.len() == points.len()
+                        && candidate
+                            .iter()
+                            .zip(points)
+                            .all(|((_, left, _), (_, right, _))| same_point(*left, *right))
                 })
             })
         {
@@ -236,10 +238,10 @@ pub(crate) fn spatial_sketches(
                                     .as_ref()
                                     .and_then(|lists| lists.get(other_index))
                                     .is_some_and(|other_lists| {
-                                        spatial_framed_lines(other, native_ref, other_lists)
-                                            .iter()
-                                            .map(|line| &line.geometry)
-                                            .eq(framed.iter().map(|line| &line.geometry))
+                                        same_framed_lines(
+                                            &spatial_framed_lines(other, native_ref, other_lists),
+                                            &framed,
+                                        )
                                     })
                         });
                     if framed_agrees {
@@ -270,10 +272,12 @@ pub(crate) fn spatial_sketches(
                     .iter()
                     .all(|&(other_index, other, other_objects, _)| {
                         other_index == lane_index
-                            || spatial_line_vertices(record, other, other_objects)
-                                .unwrap_or_default()
-                                .2
-                                == lines.2
+                            || same_vertices(
+                                &spatial_line_vertices(record, other, other_objects)
+                                    .unwrap_or_default()
+                                    .2,
+                                &lines.2,
+                            )
                     });
             let mut projected_lines = Vec::new();
             let mut valid_lines = true;
@@ -402,7 +406,9 @@ pub(crate) fn spatial_sketches(
                 candidates.push((lane, vertices));
             }
         }
-        let agreeing = unanimous_by(&candidates, |(_, left), (_, right)| left == right);
+        let agreeing = unanimous_by(&candidates, |(_, left), (_, right)| {
+            same_vertices(left, right)
+        });
         if let Some((lane, vertices)) = agreeing {
             if vertices
                 .chunks_exact(2)
@@ -468,12 +474,9 @@ pub(crate) fn spatial_sketches(
             })
             .collect::<Vec<_>>();
         let Some((lane, framed_lines)) = framed_candidates.first().filter(|(_, first)| {
-            framed_candidates.iter().all(|(_, candidate)| {
-                candidate
-                    .iter()
-                    .map(|line| &line.geometry)
-                    .eq(first.iter().map(|line| &line.geometry))
-            })
+            framed_candidates
+                .iter()
+                .all(|(_, candidate)| same_framed_lines(candidate, first))
         }) else {
             if !framed_candidates.is_empty() {
                 losses.push(
@@ -545,6 +548,22 @@ fn spatial_line_vertices(
             .chunks_exact(2)
             .all(|vertices| vertices[0] != vertices[1]))
     .then_some(SpatialLineVertices(start, offsets, vertices))
+}
+
+fn same_vertices(left: &[FinitePoint3], right: &[FinitePoint3]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| same_point(left.get(), right.get()))
+}
+
+fn same_framed_lines(left: &[FramedSpatialLine], right: &[FramedSpatialLine]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| same_line(&left.geometry, &right.geometry))
 }
 
 struct ProjectedSpatialEntity {
@@ -1124,14 +1143,10 @@ pub(crate) fn admit_sketch_input_entities(
     parent: &str,
 ) -> Result<Vec<SketchInputEntity>, cadmpeg_core::CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
-    let Some(last_start) = payload.len().checked_sub(const { SKETCH_MARKER.len() - 1 }) else {
-        return Ok(Vec::new());
-    };
     let record_lists = SketchRecordLists::new(payload);
-    (0..last_start)
-        .filter(|offset| sketch_marker_at(payload, *offset))
-        .enumerate()
-        .try_fold(Vec::new(), |mut entities, (ordinal, offset)| {
+    sketch_marker_positions(payload).enumerate().try_fold(
+        Vec::new(),
+        |mut entities, (ordinal, offset)| {
             let Some(code) = marker_native_code(payload, offset) else {
                 return Err(CodecError::malformed(format_args!(
                     "SolidWorks feature-input marker at byte {offset} has no native code"
@@ -1261,7 +1276,8 @@ pub(crate) fn admit_sketch_input_entities(
             entity.listed_curve = listed_curve;
             entities.push(entity);
             Ok(entities)
-        })
+        },
+    )
 }
 
 #[cfg(test)]
@@ -1274,6 +1290,11 @@ fn current_geometry_locus_profile_line(payload: &[u8], offset: usize, code: u32)
         && has_prefix(payload, offset, SKETCH_MARKER)
         && marker_locus(payload, offset) == Some(Locus::Geometry)
         && marker_profile_curve_role(payload, offset) == Some(1)
+}
+
+/// Every offset of the payload where a sketch marker record starts, in order.
+pub(crate) fn sketch_marker_positions(payload: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    (0..payload.len()).filter(|offset| sketch_marker_at(payload, *offset))
 }
 
 pub(crate) fn sketch_marker_at(payload: &[u8], offset: usize) -> bool {
