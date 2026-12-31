@@ -112,7 +112,7 @@ pub(super) fn validate_legacy_entity_runs(
     let mut previous_end = None;
     for (index, run) in runs.iter().enumerate() {
         let run_end = run.byte_offset.checked_add(run.byte_len);
-        let valid = run.id == format!("catia:legacy:entity-run#{index:08}")
+        let valid = run.id == crate::native::offset_id("legacy:entity-run", run.byte_offset)
             && run_end == Some(run.catalog_offset)
             && run.schema_program.as_ref().is_none_or(|program| {
                 !program.data.is_empty()

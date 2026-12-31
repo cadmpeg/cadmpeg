@@ -542,10 +542,12 @@ pub(super) fn transfer_section_entities(
                 )
             {
                 losses.push(
-                    crate::loss::CreoLossCode::SectionSegmentGeometryUnresolved.note(format!(
-                        "Sketch {sketch_id} retains an unread saved arc at offset {}",
-                        crate::feature::definitions::saved_entity_offset(saved)
-                    )),
+                    crate::loss::CreoLossCode::SectionSegmentGeometryUnresolved
+                        .note(format!(
+                            "Sketch {sketch_id} retains an unread saved arc at offset {}",
+                            crate::feature::definitions::saved_entity_offset(saved)
+                        ))
+                        .with_entity(sketch_id.as_str()),
                 );
             }
             continue;
@@ -836,7 +838,7 @@ pub(super) fn transfer_section_entities(
     {
         losses.push(crate::loss::CreoLossCode::SectionSegmentGeometryUnresolved.note(format!(
             "Sketch {sketch_id} has no resolved section placement; its local geometry remains in the sketch and its model-space section curves are unresolved"
-        )));
+        )).with_entity(sketch_id.as_str()));
     }
     let usable = entities
         .iter()

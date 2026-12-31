@@ -237,6 +237,48 @@ impl<T: Clone> Records<T> for SharedArena<T> {
     }
 }
 
+/// `base` without the records `removed` names and with `incoming` written over the records of
+/// the same identity, new ones last: what [`remove_from_arena`] and [`upsert_arena`] make of it,
+/// in one pass over borrowed records.
+fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
+    base: &[T],
+    removed: &HashSet<&str, FastBuildHasher>,
+    incoming: &[T],
+    hashed: &mut usize,
+) -> Vec<T> {
+    let written: HashSet<&str, FastBuildHasher> =
+        incoming.iter().map(ArenaRecord::record_identity).collect();
+    bump_count(hashed, incoming.len());
+    let mut at: HashMap<Arc<str>, usize, FastBuildHasher> = HashMap::default();
+    let mut cap = base.len();
+    bump_count(&mut cap, incoming.len());
+    let mut out = Vec::with_capacity(cap);
+    for record in base {
+        let id = record.record_identity();
+        if !removed.is_empty() {
+            bump_count(hashed, 1_usize);
+            if removed.contains(id) {
+                continue;
+            }
+        }
+        if !written.is_empty() {
+            bump_count(hashed, 1_usize);
+            // Of several records under one identity the last one is replaced.
+            if written.contains(id) {
+                at.insert(Arc::from(id), out.len());
+            }
+        }
+        out.push(record.clone());
+    }
+    bump_count(hashed, incoming.len());
+    let incoming = incoming.iter().map(Cow::Borrowed);
+    upsert_records(&mut out, &mut at, incoming, &(), |record, ()| {
+        record.record_identity()
+    });
+    out.shrink_to_fit();
+    out
+}
+
 macro_rules! shared_topology_impl {
     ($($field:ident $arm:ident),*) => {
         #[derive(Debug, Clone, Default)]
@@ -261,6 +303,21 @@ macro_rules! shared_topology_impl {
         #[derive(Debug, Default)]
         struct ArenaIndexes {
             $($field: ArenaIndex,)*
+        }
+
+        /// The records of `base` with `delta` applied, without sharing any of them.
+        fn composed_topology(base: &Topology, delta: &StateDelta, hashed: &mut usize) -> Topology {
+            let removed: HashSet<&str, FastBuildHasher> =
+                delta.removed.iter().map(RecordRef::id).collect();
+            bump_count(hashed, delta.removed.len());
+            Topology {
+                $($field: composed_arena(
+                    &base.$field,
+                    &removed,
+                    &delta.records.$field,
+                    hashed,
+                ),)*
+            }
         }
 
         impl SharedTopology {
@@ -383,6 +440,28 @@ impl SharedState {
                 .unwrap_or_else(|shared| (*shared).clone()),
             poses: Arc::try_unwrap(self.poses).unwrap_or_else(|shared| (*shared).clone()),
         }
+    }
+}
+
+/// `parent` with `delta` applied, for a session that keeps no state: with nobody to share the
+/// records with, the parent's are copied once and no arena is indexed.
+fn composed_state(parent: &ResolvedState, delta: &StateDelta, stats: &mut ResolverStats) -> State {
+    fn mapped<K: Ord + Clone, V: Clone>(
+        base: &BTreeMap<K, V>,
+        delta: &BTreeMap<K, Option<V>>,
+    ) -> BTreeMap<K, V> {
+        let mut out = base.clone();
+        apply_map(&mut out, delta);
+        out
+    }
+    bump_count(&mut stats.applied_deltas, 1_usize);
+    State {
+        records: composed_topology(parent.records(), delta, &mut stats.hashed_identities),
+        names: mapped(&parent.state.names, &delta.names),
+        owners: mapped(&parent.state.owners, &delta.owners),
+        members: mapped(&parent.state.members, &delta.members),
+        instance_bodies: mapped(&parent.state.instance_bodies, &delta.instance_bodies),
+        poses: mapped(&parent.state.poses, &delta.poses),
     }
 }
 
@@ -1105,6 +1184,17 @@ impl<'a> EvaluationResolver<'a> {
             }
             cur = chain.base;
         };
+
+        if let (StartSource::ParentHint(parent), [(eval_idx, _)], 0) =
+            (&source, suffix.as_slice(), self.cache.max_states)
+        {
+            let evaluation = &self.ir.design.evaluations[*eval_idx];
+            let Some(content) = &evaluation.content else {
+                return Err(StateResolutionError::MissingContent(evaluation.id.clone()));
+            };
+            let state = composed_state(parent, &content.delta, &mut self.stats);
+            return Ok((target_idx, state));
+        }
 
         let mut working = match source {
             StartSource::Cursor(working) => *working,

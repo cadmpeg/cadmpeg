@@ -150,6 +150,7 @@ pub(crate) fn decode(
         &mut source_fidelity,
         &mut body.losses,
     )?;
+    crate::loss::name_held_records(&ir, &mut body.losses);
     Ok(Decoded {
         ir,
         body,
