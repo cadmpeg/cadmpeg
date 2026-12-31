@@ -521,7 +521,13 @@ fn an_occurrence_placed_after_the_rollback_is_not_written() {
         ir.model.product_definitions = vec![part, root];
         ir.model.occurrences = placed
             .iter()
-            .map(|id| Occurrence::new(id.clone(), part_id.clone(), None))
+            .map(|id| {
+                Occurrence::new(
+                    id.clone(),
+                    part_id.clone(),
+                    Some(cadmpeg_ir::transform::Transform::identity()),
+                )
+            })
             .collect();
         cadmpeg_test_support::assembly::push_placing_timeline(&mut ir, &placed[1], built);
         ir.finalize();
@@ -1139,5 +1145,76 @@ fn refused_mesh_does_not_charge_normal_precision_loss() {
             .any(|l| l.code == crate::loss::RhinoLossCode::MeshNormalPrecisionReduced.kind()),
         "refused empty mesh must not charge MeshNormalPrecisionReduced: {:?}",
         plan.report().losses
+    );
+}
+
+#[test]
+fn precedence_library_id_and_unplaced_occurrence_charge_accurate_losses() {
+    use cadmpeg_ir::design::configuration::AppearancePrecedence;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut ir);
+    let body_id = ir.geometry.bodies[0].id.clone();
+
+    let app_id = AppearanceId::mint("cadir:model:appearance#meta").expect("id");
+    ir.model.appearances.push(Appearance {
+        base_color: Some(Color::new(0.2, 0.4, 0.6, 1.0).expect("color")),
+        library_id: Some("lib".to_owned()),
+        ..Appearance::new(app_id.clone())
+    });
+    let binding_id = AppearanceBindingId::mint("cadir:model:binding#prec").expect("id");
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        precedence: Some(AppearancePrecedence::Outer),
+        ..AppearanceBinding::new(
+            binding_id.clone(),
+            AppearanceTarget::Body(body_id.clone()),
+            app_id,
+        )
+    });
+
+    let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+    let mut part = empty_definition(part_id.clone(), "Part");
+    part.bodies = vec![body_id];
+    let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+    let occ_id = OccurrenceId::mint("cadir:model:occurrence#unplaced").expect("id");
+    let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
+    root.occurrences = vec![occ_id.clone()];
+    ir.model.product_definitions = vec![part, root];
+    ir.model.occurrences = vec![Occurrence::new(occ_id.clone(), part_id, None)];
+    ir.finalize();
+
+    let plan = RhinoCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
+        )
+        .expect("plan");
+    let losses = &plan.report().losses;
+    assert!(
+        losses.iter().any(|l| {
+            l.code == crate::loss::RhinoLossCode::WriterValueOmitted.kind()
+                && l.message.contains("library_id")
+        }),
+        "library_id must charge WriterValueOmitted: {losses:?}"
+    );
+    assert!(
+        losses.iter().any(|l| {
+            l.code == crate::loss::RhinoLossCode::WriterValueOmitted.kind()
+                && l.message.contains(binding_id.as_str())
+                && l.message.contains("precedence")
+        }),
+        "binding precedence must charge WriterValueOmitted: {losses:?}"
+    );
+    assert!(
+        !losses.iter().any(|l| {
+            l.code == crate::loss::RhinoLossCode::WriterRecordOmitted.kind()
+                && l.message.contains(binding_id.as_str())
+        }),
+        "applied binding with precedence must not charge WriterRecordOmitted: {losses:?}"
+    );
+    assert!(
+        losses.iter().any(|l| l.message.contains(occ_id.as_str())),
+        "unplaced occurrence must charge loss naming its id: {losses:?}"
     );
 }

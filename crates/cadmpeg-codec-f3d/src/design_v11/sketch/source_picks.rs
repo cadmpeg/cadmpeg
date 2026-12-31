@@ -126,7 +126,8 @@ impl<'a> SourcePicks<'a> {
         });
         let sources = held.flatten().filter_map(|(sketch, (scope, derivation))| {
             let stream = native_stream(&derivation.id)?;
-            // A feature of an archive member states no component.
+            // The model owner of a feature of an archive member that states no
+            // component is not used here.
             let component = components
                 .get(sketch)
                 .copied()
@@ -265,11 +266,16 @@ mod tests {
     use crate::design_v11::body::tests::mirror_plane_placement::{placed_at, with_part};
     use crate::design_v11::body::tests::{scope_at, Document, SCOPE, STREAM};
     use crate::design_v11::extrude::tests::profile_place::place;
+    use crate::design_v11::unstated_member_owners;
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     use cadmpeg_f3d_native::records::sketch_geometry::{
         SketchDerivationAssumedSource, SketchDerivationEntityKind, SketchDerivationPlaces,
         SketchDerivationResolvedSource,
     };
+    use cadmpeg_ir::design::feature::{
+        Feature, FeatureDefinition, FeatureOperation, OperationFamily,
+    };
+    use cadmpeg_ir::design::selection::DefinitionRef;
     use cadmpeg_ir::transform::Transform;
 
     const GROUP: u32 = 200;
@@ -415,6 +421,54 @@ mod tests {
             assert_eq!(member, Place::Here);
             let plain = context_in(&stored(), 17.0, |document| Some(part(document)));
             assert!(plain.is_some());
+        }
+    }
+
+    /// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its
+    /// context names another one. The Sketch lies in occurrence 1 of an archive
+    /// member, and its source in the root component of the member.
+    #[test]
+    fn a_sketch_of_an_archive_member_that_states_its_component_places_its_source_from_there() {
+        for assumed in [true, false] {
+            for states_component in [true, false] {
+                let mut derivation = derivation(assumed, &[], &[]);
+                derivation.source_places = Some(SketchDerivationPlaces {
+                    own: place(&["1"], 1.7),
+                    source: place(&[], 0.0),
+                    assumed: false,
+                });
+                let mut assembly = None;
+                let stated = stated_in(&derivation, 17.0, |document| {
+                    let part = document.definitions[1].id.clone();
+                    let feature = Feature {
+                        component: states_component.then(|| part.clone()),
+                        native_ref: cadmpeg_ir::native::native_record_id(
+                            "f3d:member.f3d@Design/BulkStream.dat:design-parameter-scope#10",
+                        ),
+                        ..Feature::new(
+                            document.id(),
+                            FeatureDefinition::new(FeatureOperation::unresolved(
+                                OperationFamily::Sketch,
+                            )),
+                        )
+                    };
+                    let owners = HashMap::from([(document.id(), part.clone())]);
+                    document.member_owner =
+                        unstated_member_owners(&[feature], &owners).remove(&document.id());
+                    assembly = Some(document.definitions[0].id.clone());
+                    Some(part)
+                });
+                let expected = if states_component {
+                    Place::Of(PickContext::InContext {
+                        assembly: DefinitionRef::new(assembly.unwrap()),
+                        own: Some(placed_at("1")),
+                        target: None,
+                    })
+                } else {
+                    Place::Here
+                };
+                assert_eq!(stated, expected, "{assumed} {states_component}");
+            }
         }
     }
 

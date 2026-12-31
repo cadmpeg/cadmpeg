@@ -19,6 +19,7 @@ use super::read::{held_entity, unheld_face_edges};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::ScopeGroups;
 use crate::history::brep_source::{entity_brep_source, entity_slot, historical_brep_source};
 use crate::loss::F3dLossCode;
@@ -90,7 +91,7 @@ mod topo;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) body_tails: &'a [TailBodyNodes],
     pub(crate) bound_move_faces: &'a BTreeSet<FeatureId>,
 }
@@ -557,7 +558,7 @@ fn walk_feature_in_scope(
     let brep_source = env
         .inputs
         .scope_histories
-        .get(native_ref)
+        .of(native_ref)
         .and_then(|history| historical_brep_source(history));
     let mut walker = FeatureWalker {
         states: &env.states,
@@ -634,7 +635,7 @@ fn walk_feature_in_scope(
         losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
             "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
             feature.id, walker.unstored
-        )));
+        )).about(&feature.id));
     }
     if walker.assumed_tail.get() {
         losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
@@ -1562,7 +1563,7 @@ struct OperandSlots<'a> {
 impl<'a> OperandSlots<'a> {
     fn new(
         records: &'a Records,
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
         losses: &mut Vec<LossNote>,
     ) -> Self {
         let mut bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
@@ -2587,12 +2588,10 @@ impl ScopeMeta {
             .iter()
             .find(|scope| &scope.definition == scope_def)?;
 
-        let containers_by_id: FastMap<&ContainerId, &Container> = ir
-            .design
-            .containers
-            .iter()
-            .map(|container| (container.id(), container))
-            .collect();
+        let mut containers_by_id: FastMap<&ContainerId, &Container> = FastMap::default();
+        for container in &ir.design.containers {
+            containers_by_id.entry(container.id()).or_insert(container);
+        }
         let mut owned_features = FastSet::default();
         let mut entering = FastMap::default();
         let mut rollbacks = FastMap::default();
@@ -4529,14 +4528,23 @@ impl FeatureWalker<'_, '_> {
                 self.scope_record_index,
                 u32::try_from(value).ok()?,
             ))?;
-            let after = tail.after.as_ref()?;
+            if tail.after.is_none() && tail.assumed {
+                return None;
+            }
+            let after = &tail.creator;
             if !self.states.precedes(after, self.feature) {
                 return None;
             }
             if creator.is_some_and(|creator| creator != after) {
                 return None;
             }
-            self.resolve_tail(&[], tail)?;
+            let stored = self
+                .states
+                .of_feature(self.feature)
+                .anchored(&Anchor::Pinned(Position::After(Member::Feature(
+                    after.clone(),
+                ))));
+            self.resolve_tail(&stored, tail)?;
             creator = Some(after);
         }
         creator.cloned()

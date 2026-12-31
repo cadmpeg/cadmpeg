@@ -735,6 +735,7 @@ pub(crate) fn project(
         &brep,
         &edge_flange::Inputs {
             edge_flanges: &edge_flanges,
+            edges: &typed.flange_edges,
             rules: &sheet_metal_rules,
             templates: &templates,
             parameters: &parameters,
@@ -992,6 +993,11 @@ pub(crate) fn project(
                     .collect(),
                 configuration: configurations.active.as_ref(),
                 current: (&at, &bodies),
+                current_status: if stale {
+                    cadmpeg_ir::design::evaluation::EvaluationStatus::Stale
+                } else {
+                    cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                },
                 faces: &ir.geometry.faces,
                 alone,
             };

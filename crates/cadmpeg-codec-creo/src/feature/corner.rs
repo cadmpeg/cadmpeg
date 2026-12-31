@@ -5,7 +5,7 @@
 
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::{
-    circle_touch, line_circle_intersections, line_crossing, point_segment_distance,
+    circle_touch, line_circle_contacts, line_crossing, point_segment_distance, LineCircleContacts,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 
@@ -87,11 +87,14 @@ fn crossing(first: &Carrier, second: &Carrier) -> Option<FinitePoint2> {
 }
 
 fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64) -> Option<FinitePoint2> {
-    crate::uniqueness::all_equal(
-        line_circle_intersections(start, end, center, radius)?
-            .into_iter()
-            .map(|(_, point)| point),
-    )
+    let contact = EPS_CORNER * radius;
+    match line_circle_contacts(start, end, center, radius, contact) {
+        LineCircleContacts::None => None,
+        LineCircleContacts::Touch(_, point) => Some(point),
+        LineCircleContacts::Crossings(crossings) => {
+            crate::uniqueness::all_equal(crossings.into_iter().map(|(_, point)| point))
+        }
+    }
 }
 
 fn segment_circle(
@@ -99,12 +102,19 @@ fn segment_circle(
     center: Point2,
     radius: f64,
 ) -> Option<FinitePoint2> {
-    crate::uniqueness::all_equal(
-        line_circle_intersections(start.get(), end.get(), center, radius)?
-            .into_iter()
-            .map(|(_, point)| point)
-            .filter(|point| point_segment_distance(*point, start, end) <= EPS_CORNER * radius),
-    )
+    let contact = EPS_CORNER * radius;
+    match line_circle_contacts(start.get(), end.get(), center, radius, contact) {
+        LineCircleContacts::None => None,
+        LineCircleContacts::Touch(_, point) => {
+            (point_segment_distance(point, start, end) <= contact).then_some(point)
+        }
+        LineCircleContacts::Crossings(crossings) => crate::uniqueness::all_equal(
+            crossings
+                .into_iter()
+                .map(|(_, point)| point)
+                .filter(|point| point_segment_distance(*point, start, end) <= contact),
+        ),
+    }
 }
 
 fn tangent_circles(
@@ -190,6 +200,32 @@ mod tests {
         assert_eq!(corner(&[circle(0.0, 2.0), circle(3.0 + 1e-8, 1.0)]), None);
         assert_eq!(
             corner(&[circle(0.0, 1.0), circle(1e-3 + 1e-10, 1.0 - 1e-3)]),
+            None
+        );
+    }
+
+    #[test]
+    fn segment_touches_circle_past_the_rounding_of_stored_coordinates() {
+        for miss in [1e-10, -1e-10] {
+            let found = corner(&[
+                segment([-1.0, 2.0 + miss], [1.0, 2.0 + miss]),
+                circle(0.0, 2.0),
+            ])
+            .expect("corner");
+            assert!(found.u.abs() <= 1e-10 && (found.v - 2.0).abs() <= 2e-10);
+        }
+        assert_eq!(
+            corner(&[
+                segment([-1.0, 2.0 + 1e-8], [1.0, 2.0 + 1e-8]),
+                circle(0.0, 2.0)
+            ]),
+            None
+        );
+        assert_eq!(
+            corner(&[
+                segment([-1.0, 2.0 - 1e-8], [1.0, 2.0 - 1e-8]),
+                circle(0.0, 2.0)
+            ]),
             None
         );
     }

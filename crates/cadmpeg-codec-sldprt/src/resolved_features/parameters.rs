@@ -1,8 +1,7 @@
 //! Design parameter enrichment and scalar synchronisation.
 
-use super::scalars::{stating, value_only_value_offset, FeatureObjects};
+use super::scalars::{stating, value_only_header_end_at, value_only_value_offset, FeatureObjects};
 use super::stream_votes::{Reading, StreamVotes};
-use super::VALUE_ONLY_SCALAR_HEADER;
 use crate::classification::FeatureInputRelationFamily;
 use crate::records::{
     indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputScalar,
@@ -12,7 +11,7 @@ use cadmpeg_core::decode::u64_from_index;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ScalarUnit {
+pub(crate) enum ScalarUnit {
     Native,
     Length,
     Angle,
@@ -165,6 +164,134 @@ impl<'a> ScalarUnits<'a> {
     }
 }
 
+pub(crate) struct LaneScalars<'l, 'f> {
+    lane: &'l FeatureInputLane,
+    padded: bool,
+    names_by_id: HashMap<&'l str, &'l FeatureInputName>,
+    owners: ScalarOwners<'l>,
+    objects: FeatureObjects<'l, 'f>,
+    units: ScalarUnits<'l>,
+}
+
+impl<'l, 'f> LaneScalars<'l, 'f> {
+    pub(crate) fn new(lane: &'l FeatureInputLane, objects: FeatureObjects<'l, 'f>) -> Self {
+        let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
+        let names_by_id = lane
+            .names
+            .iter()
+            .map(|name| (name.id.as_str(), name))
+            .collect::<HashMap<_, _>>();
+        let owners = ScalarOwners::new(&lane.scalars);
+        let units = ScalarUnits::new(lane, &names_by_id);
+        Self {
+            lane,
+            padded,
+            names_by_id,
+            owners,
+            objects,
+            units,
+        }
+    }
+
+    pub(super) fn padded(&self) -> bool {
+        self.padded
+    }
+
+    pub(crate) fn name(&self, scalar: &FeatureInputScalar) -> Option<&'l FeatureInputName> {
+        self.names_by_id.get(scalar.name.as_str()).copied()
+    }
+
+    pub(crate) fn is_value_only(&self, scalar: &FeatureInputScalar) -> bool {
+        self.name(scalar).is_some_and(|name| {
+            value_only_scalar_offset(&self.lane.native_payload, name, self.padded)
+                == usize::try_from(scalar.offset).ok()
+        })
+    }
+
+    pub(crate) fn resolved_unit(
+        &self,
+        scalar_id: &str,
+        feature: &crate::records::Feature,
+        name: &str,
+    ) -> Option<ScalarUnit> {
+        self.unit(scalar_id)
+            .or_else(|| scalar_unit_from_feature_parameter(feature, name))
+    }
+
+    pub(crate) fn keeps_value_only(
+        &self,
+        scalar: &FeatureInputScalar,
+        feature: &crate::records::Feature,
+        name: &str,
+        is_count: bool,
+    ) -> bool {
+        if is_count {
+            return true;
+        }
+        let Some(thin_unit) = thin_revolve_scalar_unit(feature, name) else {
+            return false;
+        };
+        if let Some(unit) = self.resolved_unit(scalar.id.as_str(), feature, name) {
+            return unit == thin_unit;
+        }
+        match scalar.archive_class {
+            None => true,
+            Some(crate::records::ArchiveParameterClass::Length) => thin_unit == ScalarUnit::Length,
+            Some(crate::records::ArchiveParameterClass::Angle) => thin_unit == ScalarUnit::Angle,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn owner_id<'a>(&'a self, scalar: &'a FeatureInputScalar) -> Option<&'a str> {
+        if let Some(feature) = scalar.feature_ref.as_deref() {
+            return Some(feature);
+        }
+        let (_, feature) = self
+            .objects
+            .before(usize::try_from(scalar.offset).ok()?)
+            .last()?;
+        Some(feature.id.as_str())
+    }
+
+    pub(crate) fn unit(&self, scalar: &str) -> Option<ScalarUnit> {
+        self.units.of(scalar)
+    }
+
+    pub(super) fn class_unit(&self, scalar: &str) -> Option<ScalarUnit> {
+        self.units.of_class(scalar)
+    }
+
+    pub(super) fn owned(
+        &self,
+        feature: &crate::records::Feature,
+        require_interval: bool,
+    ) -> Option<Vec<&'l FeatureInputScalar>> {
+        let interval = self.objects.interval(feature);
+        if require_interval && interval.is_none() {
+            return None;
+        }
+        let (start, end) = match interval {
+            Some((start, end)) => (Some(u64_from_index(start)), end.map(u64_from_index)),
+            None => (None, None),
+        };
+        let indices = match start {
+            Some(start) => self.owners.owned(&feature.id, start, end),
+            None => self
+                .owners
+                .referenced
+                .get(feature.id.as_str())
+                .cloned()
+                .unwrap_or_default(),
+        };
+        Some(
+            indices
+                .into_iter()
+                .filter_map(|index| self.lane.scalars.get(index))
+                .collect(),
+        )
+    }
+}
+
 pub(crate) fn enrich_history_parameters<'a>(
     histories: &mut [crate::records::FeatureHistory],
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
@@ -186,9 +313,12 @@ pub(crate) fn enrich_parameters<'a>(
     let mut unread = BTreeMap::<(usize, usize, String), bool>::new();
     for lane in lanes {
         let active = votes.is_active(lane);
-        let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
-        let short_classes =
-            super::scalars::short_header_witnesses(&lane.native_payload, &lane.names, padded);
+        let lane_scalars = LaneScalars::new(lane, FeatureObjects::new(histories, lane));
+        let short_classes = super::scalars::short_header_witnesses(
+            &lane.native_payload,
+            &lane.names,
+            lane_scalars.padded(),
+        );
         let self_contained = crate::archive::resolved_count(&lane.native_payload).is_none();
         let has_unread = lane.scalars.iter().any(|scalar| scalar.value.is_none());
         let stated = if has_unread {
@@ -201,26 +331,13 @@ pub(crate) fn enrich_parameters<'a>(
         } else {
             HashMap::new()
         };
-        let names_by_id = lane
-            .names
-            .iter()
-            .map(|name| (name.id.as_str(), name))
-            .collect::<HashMap<_, _>>();
-        let scalar_units = ScalarUnits::new(lane, &names_by_id);
-        let objects = FeatureObjects::new(histories, lane);
-        let owners = ScalarOwners::new(&lane.scalars);
         for ((history_index, feature_index), feature) in indexed_features(histories) {
-            let Some((start, end)) = objects.interval(feature) else {
+            let Some(feature_scalars) = lane_scalars.owned(feature, true) else {
                 continue;
             };
-            let (start, end) = (u64_from_index(start), end.map(u64_from_index));
             let mut owned = BTreeMap::<&str, Vec<&FeatureInputScalar>>::new();
-            for scalar in owners
-                .owned(&feature.id, start, end)
-                .into_iter()
-                .filter_map(|index| lane.scalars.get(index))
-            {
-                let Some(name) = names_by_id.get(scalar.name.as_str()) else {
+            for scalar in feature_scalars {
+                let Some(name) = lane_scalars.name(scalar) else {
                     continue;
                 };
                 owned.entry(name.value.as_str()).or_default().push(scalar);
@@ -243,20 +360,17 @@ pub(crate) fn enrich_parameters<'a>(
                             .or_default() |= active;
                         continue;
                     };
-                    let value_only = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
-                        value_only_scalar_offset(&lane.native_payload, name, padded)
-                            == usize::try_from(scalar.offset).ok()
-                    });
+                    let value_only = lane_scalars.is_value_only(scalar);
                     let unit = if count.is_some() {
                         ScalarUnit::Count
                     } else {
-                        scalar_units
-                            .of(scalar.id.as_str())
-                            .or_else(|| scalar_unit_from_feature_parameter(feature, name))
+                        lane_scalars
+                            .resolved_unit(scalar.id.as_str(), feature, name)
                             .unwrap_or(ScalarUnit::Native)
                     };
-                    let thin_revolve_value = thin_revolve_scalar_unit(feature, name) == Some(unit);
-                    if value_only && count.is_none() && !thin_revolve_value {
+                    if value_only
+                        && !lane_scalars.keeps_value_only(scalar, feature, name, count.is_some())
+                    {
                         let previously_recovered = self_contained
                             && matches!(
                                 stated
@@ -268,7 +382,7 @@ pub(crate) fn enrich_parameters<'a>(
                                         | super::parameter_classes::StatedParameter::Scaler(_)
                                 ))
                             );
-                        if names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
+                        if lane_scalars.name(scalar).is_some_and(|name| {
                             super::scalars::dimension_class_token(&lane.native_payload, name)
                                 .is_some_and(|token| short_classes.contains(&token))
                         }) && usize::try_from(scalar.offset).ok().is_some_and(|offset| {
@@ -377,7 +491,7 @@ pub(crate) fn enrich_parameters<'a>(
     }
 }
 
-fn scalar_unit_from_feature_parameter(
+pub(crate) fn scalar_unit_from_feature_parameter(
     feature: &crate::records::Feature,
     name: &str,
 ) -> Option<ScalarUnit> {
@@ -450,10 +564,8 @@ pub(super) fn value_only_scalar_offset(
     name: &FeatureInputName,
     padded: bool,
 ) -> Option<usize> {
-    let header_offset = name.end()?;
-    let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
-    (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER))
-        .then(|| value_only_value_offset(payload, header_end, padded))
+    let header_end = value_only_header_end_at(payload, name.end()?)?;
+    Some(value_only_value_offset(payload, header_end, padded))
 }
 
 fn native_scalar_matches_discrete_parameter(

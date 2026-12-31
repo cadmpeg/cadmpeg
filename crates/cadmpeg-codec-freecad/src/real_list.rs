@@ -115,5 +115,35 @@ pub(crate) fn read<const N: usize>(
     Ok(groups)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryReadFault<'p> {
+    Multiple,
+    Missing(&'p str),
+    Payload(RealListFault),
+}
+
+/// The sole side entry in `side_entries`, `None` when empty, or `Multiple`
+/// when more than one entry is named.
+pub(crate) fn sole_side_entry(side_entries: &[String]) -> Result<Option<&str>, EntryReadFault<'_>> {
+    match side_entries {
+        [] => Ok(None),
+        [entry] => Ok(Some(entry.as_str())),
+        _ => Err(EntryReadFault::Multiple),
+    }
+}
+
+/// The groups of `N` reals from a property's sole side entry, or an empty
+/// vector when the property stores no side entry.
+pub(crate) fn read_property_list<'p, 'a, const N: usize>(
+    property: &'p crate::native::PropertyRecord,
+    lookup: impl FnOnce(&str) -> Option<View<'a>>,
+) -> Result<Vec<FiniteVector<N>>, EntryReadFault<'p>> {
+    let Some(entry) = sole_side_entry(property.side_entries())? else {
+        return Ok(Vec::new());
+    };
+    let view = lookup(entry).ok_or(EntryReadFault::Missing(entry))?;
+    read(view).map_err(EntryReadFault::Payload)
+}
+
 #[cfg(test)]
 mod tests;

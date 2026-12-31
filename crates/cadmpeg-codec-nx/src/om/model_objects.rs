@@ -59,7 +59,7 @@ const COMMON_FRAME_OUTPUT_MARKER: [u8; 3] = [0xc0, 0x1f, 0xff];
 const ORTHONORMAL_TOLERANCE: f64 = 1.0e-4;
 const ARC_NORMAL_TOLERANCE: f64 = 1.0e-3;
 const FULL_CIRCLE_SWEEP_TOLERANCE: f64 = 1.0e-4;
-const PLANARITY_FLOOR: f64 = 1.0e-2;
+pub(super) const PLANARITY_FLOOR: f64 = 1.0e-2;
 
 /// One framed `OM` section located inside a part payload stream.
 #[derive(Debug, Clone, Copy)]
@@ -1194,6 +1194,7 @@ fn parse_sketch_new_sketch(
         &SketchConstraintInput {
             sketch_index: index,
             sketch_bytes: bytes,
+            origin,
             basis: [u, v, w],
             ref_entities: &reference_entities,
             geom_entities: &geom_entries,
@@ -1215,7 +1216,7 @@ fn parse_sketch_new_sketch(
     })
 }
 
-fn project_point(
+pub(super) fn project_point(
     point: Point3,
     origin: Point3,
     [u, v, w]: [Vector3; 3],

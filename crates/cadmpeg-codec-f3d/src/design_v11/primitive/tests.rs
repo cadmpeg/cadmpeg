@@ -88,6 +88,7 @@ fn cylinder_document(
             diameter_offset: 0,
             construction,
             transform: transform.map(|value| Located { value, offset: 72 }),
+            support_selection: None,
             operation: DesignExtrudeOperation::Cut,
             operation_offset: 22,
         });
@@ -466,3 +467,5 @@ fn a_torus_beside_its_measured_circle_charges_the_parameter_of_that_circle() {
         assert_eq!(radii, &[expected, diameter(10.0)]);
     }
 }
+
+mod support;

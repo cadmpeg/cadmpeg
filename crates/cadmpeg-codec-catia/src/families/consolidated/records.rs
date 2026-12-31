@@ -2420,8 +2420,7 @@ mod tests {
 
     #[test]
     fn nurbs_pair_search_matches_the_exhaustive_search() {
-        let offset =
-            |point: [f64; 3], by: [f64; 3]| [point[0] + by[0], point[1] + by[1], point[2] + by[2]];
+        let offset = cadmpeg_ir::math::array::add;
         let (p0, p1) = ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
         let along_u = [
             p0,

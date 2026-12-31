@@ -337,3 +337,50 @@ fn after_state_cap_rejects_a_region_that_encloses_an_island() {
     .unwrap();
     assert!(selected.is_none());
 }
+
+/// A line that starts at the top of a circle and rises less than the cut
+/// tolerance over its length touches the circle beside its own end. The ring of
+/// the line and the circle states one point there.
+#[test]
+fn a_circle_fragment_ends_at_the_end_of_the_line_that_touches_it() {
+    use std::f64::consts::FRAC_PI_2;
+
+    let sketch = xy_sketch();
+    for (side, round, reversed) in [
+        (-6.0, [FRAC_PI_2, 3.0 * FRAC_PI_2], true),
+        (6.0, [-FRAC_PI_2, FRAC_PI_2], false),
+    ] {
+        let entities = vec![
+            line("top", (0.0, 2.0), (side, 2.000_008)),
+            line("side", (side, 2.000_008), (side, -2.0)),
+            line("bottom", (side, -2.0), (0.0, -2.0)),
+            circle("round", (0.0, 0.0), 2.0),
+        ];
+        let usage = |index: usize, range: [f64; 2], reversed: bool| SketchProfileBoundaryUse {
+            entity: entities[index].id().clone(),
+            parameter_range: DirectedParameterRange::new(range).unwrap(),
+            reversed,
+        };
+        let outer = [
+            usage(0, [0.0, 1.0], false),
+            usage(1, [0.0, 1.0], false),
+            usage(2, [0.0, 1.0], false),
+            usage(3, round, reversed),
+        ];
+        let no_holes: &[Vec<_>] = &[];
+        let region = crate::design::trimmed_regions::TrimmedRegions::within(TOLERANCE)
+            .region(&entities, &sketch.id, &outer, no_holes)
+            .unwrap();
+        let ends = region
+            .outer
+            .iter()
+            .find_map(|usage| usage.fragment.and_then(|fragment| fragment.ends))
+            .expect("the circle use is a fragment with ends");
+        assert!(
+            ends.iter()
+                .map(|end| end.get())
+                .any(|end| end.u.abs() <= 1e-9 && (end.v - 2.0).abs() <= 1e-9),
+            "{ends:?}"
+        );
+    }
+}

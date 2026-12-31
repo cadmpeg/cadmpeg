@@ -1,5 +1,54 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Text written into an XML 1.0 document.
+//! Text written into an XML 1.0 document, and the root of one that is read.
+
+/// The name of the root element of an XML document and its attributes, as the
+/// text states them. `None` where `bytes` do not hold its whole start tag.
+#[must_use]
+pub fn root_tag(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut rest = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let tag = loop {
+        let tag = rest.trim_ascii_start().strip_prefix(b"<")?;
+        let marks: [(&[u8], &[u8]); 3] = [(b"?", b"?>"), (b"!--", b"-->"), (b"!", b">")];
+        let mut marked = marks.into_iter();
+        // The mark that ends a comment does not share its hyphens with the
+        // mark that starts it.
+        let Some((body, end)) =
+            marked.find_map(|(start, end)| Some((tag.strip_prefix(start)?, end)))
+        else {
+            break tag;
+        };
+        let at = body.windows(end.len()).position(|window| window == end)?;
+        rest = body.get(at..)?.strip_prefix(end)?;
+    };
+    let mut quote = None;
+    let end = tag.iter().position(|byte| match quote {
+        Some(delimiter) => {
+            if *byte == delimiter {
+                quote = None;
+            }
+            false
+        }
+        None => {
+            if matches!(byte, b'\'' | b'"') {
+                quote = Some(*byte);
+            }
+            *byte == b'>'
+        }
+    })?;
+    let tag = tag.get(..end)?;
+    let name = tag
+        .iter()
+        .position(|byte| byte.is_ascii_whitespace() || *byte == b'/')
+        .unwrap_or(end);
+    let (name, attributes) = tag.split_at_checked(name)?;
+    (!name.is_empty()).then_some((name, attributes))
+}
+
+/// The part of an XML name after its prefix.
+#[must_use]
+pub fn local_name(name: &[u8]) -> &[u8] {
+    name.rsplit(|byte| *byte == b':').next().unwrap_or(name)
+}
 
 /// Where a text stands in an XML document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +103,7 @@ pub fn push_xml(output: &mut String, value: &str, place: XmlPlace) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{local_name, root_tag};
     use super::{push_xml, XmlPlace};
 
     fn written(value: &str, place: XmlPlace) -> (String, bool) {
@@ -94,5 +144,44 @@ mod tests {
                 ("ab".to_owned(), true)
             );
         }
+    }
+
+    #[test]
+    fn the_root_tag_is_the_first_element() {
+        for (text, name, attributes) in [
+            ("<a>", "a", ""),
+            ("<a/>", "a", "/"),
+            (
+                "\u{feff} <?xml version='1.0'?>\n<!-- <b> --> <a b='>' c=\"'\">",
+                "a",
+                " b='>' c=\"'\"",
+            ),
+            ("<!--> <b> --><a>", "a", ""),
+            ("<?> <b> ?><a>", "a", ""),
+            ("<!DOCTYPE a><x:a\tb='1'/><c>", "x:a", "\tb='1'/"),
+        ] {
+            let found = root_tag(text.as_bytes());
+            assert_eq!(
+                found,
+                Some((name.as_bytes(), attributes.as_bytes())),
+                "{text}"
+            );
+        }
+        for text in [
+            "",
+            "a",
+            "<",
+            "<>",
+            "< a>",
+            "<a",
+            "<a b='>'",
+            "<?xml",
+            "<!-- <a> ",
+            "x<a>",
+        ] {
+            assert_eq!(root_tag(text.as_bytes()), None, "{text}");
+        }
+        assert_eq!(local_name(b"x:a"), b"a");
+        assert_eq!(local_name(b"a"), b"a");
     }
 }

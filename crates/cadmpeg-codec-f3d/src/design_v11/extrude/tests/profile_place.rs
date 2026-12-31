@@ -232,6 +232,21 @@ fn a_profile_that_also_selects_in_the_component_of_the_feature_states_no_placeme
     }
 }
 
+#[test]
+fn a_placement_of_the_file_itself_does_not_move_its_root_component() {
+    for (z, charged) in [(10.0, false), (30.0, true)] {
+        let mut document = of_root_sketch(z);
+        places(&mut document, place(&["1"], 1.0), place(&["3"], 0.0));
+        let mut assembly = ProductDefinition::new(component("assembly"), Storage::Embedded);
+        assembly.occurrences = vec![occurrence("9")];
+        let mut placed = Occurrence::new(occurrence("9"), crate::tree::file_root_id(), None);
+        placed.transform = raised(50.0);
+        document.occurrences.push(placed);
+        document.definitions.push(assembly);
+        assert_charged_alone(&document.stated(), charged);
+    }
+}
+
 type Change = fn(&mut Document);
 
 #[test]
@@ -285,6 +300,53 @@ fn a_profile_of_an_archive_member_states_the_placement_whether_or_not_it_moved()
         assert_eq!(context(&stated), None, "{z}");
         assert!(noted_with(&stated, OMITTED, PLACEMENT), "{z}");
         assert!(!noted_with(&stated, OMITTED, HOLDER), "{z}");
+    }
+}
+
+#[test]
+fn a_member_that_states_its_component_follows_the_rules_of_the_root_document() {
+    let stands = of_member(10.0).stating_component().stated();
+    assert!(silent(&stands), "{:?}", stands.losses);
+    let moved = of_member(30.0).stating_component().stated();
+    assert_eq!(height(&moved), Some(-10.0));
+    assert!(reaches_root(&moved, &["1"]), "{:?}", context(&moved));
+    assert!(noted_with(&moved, OMITTED, PLACEMENT));
+    assert!(!noted_with(&moved, OMITTED, HOLDER));
+}
+
+#[test]
+fn a_member_whose_sketch_states_no_component_keeps_the_rules_of_a_member() {
+    let mut unread = of_member(10.0).stating_component();
+    unread.sketch_components.clear();
+    let stated = unread.stated();
+    assert_eq!(height(&stated), Some(-10.0));
+    assert_eq!(context(&stated), None);
+    assert!(noted_with(&stated, OMITTED, PLACEMENT));
+    assert!(noted_with(&stated, OMITTED, HOLDER), "{:?}", stated.losses);
+
+    let mut outside = of_member(10.0).stating_component();
+    for held in outside.sketch_components.values_mut() {
+        *held = component("outside");
+    }
+    assert_charged_alone(&outside.stated(), true);
+}
+
+#[test]
+fn a_member_profile_of_a_spatial_sketch_is_charged_where_the_component_is_stated() {
+    for z in [10.0, 30.0] {
+        let member = of_member(z).stating_component();
+        let (mut document, edge) = super::spatial_profile::with_spatial_point(member, 0.0);
+        document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+            profile: Some(DesignSelectedProfile::SpatialEntities(vec![edge])),
+            ..DesignSweptSelection::default()
+        });
+        let stated = document.stated();
+        assert!(
+            noted_with(&stated, OMITTED, HOLDER),
+            "{z}: {:?}",
+            stated.losses
+        );
+        assert_charged_alone(&stated, true);
     }
 }
 

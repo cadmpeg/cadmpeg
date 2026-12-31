@@ -221,7 +221,7 @@ mod tests {
                 namespaces
                     .active_datum(id)
                     .map(|datum| datum.offset_in_payload),
-                crate::uniqueness::exactly_one(
+                cadmpeg_core::decode::exactly_one(
                     scan.planes
                         .datum_cylinders
                         .iter()

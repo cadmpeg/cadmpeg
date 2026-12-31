@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Removed faces of a `Shell` feature, from the faces that its transition walls.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
@@ -17,7 +18,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::parallel;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
@@ -141,7 +142,7 @@ pub(super) struct ShellWallPlan {
 pub(super) fn prepare_shell_wall_selections(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     histories: &[AsmHistory],
 ) -> (ShellWallPlan, Vec<(usize, usize, ShellWallJob)>) {
     let mut jobs = Vec::new();
@@ -168,7 +169,7 @@ pub(super) fn prepare_shell_wall_selections(
         };
         let Some(found) = super::face_selections::scope_selection_state(
             scope,
-            scope_histories,
+            scope_histories.of(&scope.id),
             histories,
             |_, _| false,
         ) else {
@@ -276,7 +277,7 @@ pub(super) fn finish_shell_wall_selections(
 fn find_shell_wall_selection(
     scope: &DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     histories: &[AsmHistory],
 ) -> Option<ShellWallSelection> {
     let (plan, jobs) = prepare_shell_wall_selections(
@@ -318,7 +319,7 @@ pub(crate) fn bind_shell_wall_selections(
     scopes: &[DesignParameterScope],
     groups: &mut [DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     histories: &[AsmHistory],
 ) -> Vec<ShellWallSelection> {
     let (plan, jobs) = prepare_shell_wall_selections(scopes, groups, scope_histories, histories);
@@ -375,7 +376,7 @@ pub(crate) fn losses(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     histories: &[AsmHistory],
 ) -> Vec<LossNote> {
     let selections: Vec<_> = scopes

@@ -1,7 +1,5 @@
 //! The items whose linked scopes store history states.
 
-use std::collections::HashMap;
-
 use super::super::{linking_items, part_items};
 use super::*;
 
@@ -122,7 +120,14 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
         ]);
         let mut entry = entry(bound(0, 1, None));
         entry.kind = own;
-        linked(&tails, &entry, &items, &HashMap::new(), &histories).unwrap_or_default()
+        linked(
+            &tails,
+            &entry,
+            &items,
+            &std::collections::HashMap::new(),
+            &histories,
+        )
+        .unwrap_or_default()
     };
     let states = |changed| states_of(Kind::NoState, changed);
     let first = (100, bound(0, 3, Some(2)));

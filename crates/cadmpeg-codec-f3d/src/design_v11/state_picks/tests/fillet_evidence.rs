@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 
 fn make_fillet_candidate_ir(
     seed_records: &[u32],
@@ -133,7 +134,7 @@ fn make_fillet_candidate_ir(
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -468,7 +469,8 @@ fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
         )],
     });
     records.design_construction_operand_groups.push(conflict);
-    let slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
+    let slots =
+        super::super::OperandSlots::new(&records, &ScopeHistories::default(), &mut Vec::new());
     let resolved = slots.resolve((STREAM, SCOPE, 501), super::super::ExpectedKind::Edge);
     assert!(matches!(
         resolved,
@@ -605,7 +607,8 @@ fn operand_slots_marks_side_neighbor_inferred_and_charges_once() {
     records.design_edge_operands.push(side_neighbor_operand());
     let mut losses = Vec::new();
     for _ in 0..2 {
-        let slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut losses);
+        let slots =
+            super::super::OperandSlots::new(&records, &ScopeHistories::default(), &mut losses);
         assert!(
             matches!(slots.resolve((STREAM, SCOPE, 501), super::super::ExpectedKind::Edge),
             Some((super::super::EntityKind::Edge, s, true)) if s == [10])

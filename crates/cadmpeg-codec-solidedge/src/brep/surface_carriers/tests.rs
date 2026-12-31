@@ -591,3 +591,47 @@ fn a_chart_that_only_a_face_surface_names_keeps_its_construction() {
         }
     }
 }
+
+#[test]
+fn blend_surf_signed_radius_follows_stated_support_offset() {
+    let mut builder = XtNodes::new();
+    builder
+        .plane(20, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+        .plane(21, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
+        .line(22, [0.0, 2.0, 2.0], [1.0, 0.0, 0.0])
+        .blend_surface(23, [20, 21], 22, 2.0);
+    let mut bytes = crate::test_support::carrier_partition(builder.stream_body());
+    let thumb0 = {
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let blend = records.nodes().find(|n| n.index() == 23).unwrap();
+        blend.field_range("thumb_weight").unwrap().start
+    };
+    bytes[thumb0..thumb0 + 8].copy_from_slice(&(-1.0_f64).to_be_bytes());
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let nodes: Nodes<'_> = records.nodes().map(|n| (n.index(), n)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut ir = CadIr::empty();
+    let mut emitted = Emitted::default();
+    assert!(construct(
+        &ctx,
+        &nodes,
+        &mut ir,
+        &mut emitted,
+        &mut Vec::new(),
+        23
+    ));
+    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Blend(payload) =
+        ir.geometry.procedural_surfaces[0].definition()
+    else {
+        panic!("expected blend surface");
+    };
+    assert!(payload.supports()[0].as_ref().unwrap().reversed);
+    assert!(!payload.supports()[1].as_ref().unwrap().reversed);
+    let cadmpeg_ir::geometry::blends::BlendRadiusLaw::Constant { signed_radius } = payload.radius()
+    else {
+        panic!("expected constant radius law");
+    };
+    assert!((signed_radius.get() + 2.0 * super::MM_PER_M).abs() < 1.0e-9);
+}

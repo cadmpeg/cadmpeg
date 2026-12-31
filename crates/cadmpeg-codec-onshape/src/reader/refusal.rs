@@ -24,6 +24,11 @@ pub(crate) enum Cause {
     BooleanBodies,
     PathBudget,
     NegativeAngle,
+    /// A row of a hole of a later version, which the V2 definition does not
+    /// state.
+    HoleVersion,
+    /// A pattern that is centered on its seed.
+    CenteredPattern,
     Form,
     Other,
 }

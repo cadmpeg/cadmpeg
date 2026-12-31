@@ -8,6 +8,7 @@ use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ops::joint::turn_within;
+use cadmpeg_ir::design::ops::shared as design;
 use cadmpeg_ir::design::ops::shared::{
     AxisLimits, Bounds, DriveAxis, DriveMode, JointDrive, JointKind, JointMotion,
 };
@@ -64,6 +65,22 @@ pub struct Freedom {
     pub along: [f64; 3],
     /// What drives the coordinate.
     pub drives: Vec<Drive>,
+}
+
+/// The least range of a freedom. Simulators take a range without a length for
+/// no range.
+const LEAST_RANGE: f64 = 1e-6;
+
+impl Freedom {
+    /// The least and the greatest coordinate, with `unreached` where a side has
+    /// no limit. `None` for a freedom without a limit.
+    #[must_use]
+    pub fn range(&self, unreached: f64) -> Option<[f64; 2]> {
+        let [least, most] = self.limits;
+        let low = least.unwrap_or(-unreached);
+        let high = most.unwrap_or(unreached).max(low + LEAST_RANGE);
+        (self.limits != [None; 2]).then_some([low, high])
+    }
 }
 
 /// A motor or a spring. Its force is `stiffness · (position − coordinate) +
@@ -213,15 +230,23 @@ fn turns(turned: Transform, bounds: [[Option<f64>; 2]; 3]) -> [f64; 3] {
     }
 }
 
+/// A joint of the design with its frames in the document.
+pub(super) struct Placed<'ir> {
+    joint: &'ir design::Joint,
+    limits: &'ir [AxisLimits],
+    drives: &'ir [JointDrive],
+    /// The freedoms that its motion leaves, translations first.
+    free: Vec<DriveAxis>,
+    /// The frame of each side.
+    frames: [Transform; 2],
+    /// The place of the link of each side.
+    places: [Transform; 2],
+}
+
 impl<'ir> Builder<'ir> {
-    /// The joint of `feature`, which holds the component of its connector at
-    /// `child_side`, and the freedom of the design that each of its own is.
-    /// `None` where its frames are not placed or its motion is not read.
-    pub(super) fn joint(
-        &mut self,
-        feature: &'ir Feature,
-        child_side: usize,
-    ) -> Option<(Joint, Vec<DriveAxis>)> {
+    /// The motion of `feature` in the document. `None` where its frames are not
+    /// placed or its motion is not read.
+    pub(super) fn placed(&self, feature: &'ir Feature) -> Option<Placed<'ir>> {
         let (joint, motion) = applied_motion(feature)?;
         let JointKind::Motion {
             axes: None,
@@ -232,7 +257,7 @@ impl<'ir> Builder<'ir> {
         else {
             return None;
         };
-        let mut free = left(motion, limits)?;
+        let free = left(motion, limits)?;
         let meeting = self.sides.meeting(joint)?;
         let sides = self.sides.of(feature, joint)?;
         let steps = [meeting.first, meeting.second];
@@ -246,6 +271,32 @@ impl<'ir> Builder<'ir> {
                 places[side] = self.place(Some(*self.of.get(component)?));
             }
         }
+        Some(Placed {
+            joint,
+            limits,
+            drives,
+            free,
+            frames,
+            places,
+        })
+    }
+
+    /// The joint of `feature`, which holds the component of its connector at
+    /// `child_side`, and the freedom of the design that each of its own is.
+    /// `None` where [`Self::placed`] is.
+    pub(super) fn joint(
+        &mut self,
+        feature: &'ir Feature,
+        child_side: usize,
+    ) -> Option<(Joint, Vec<DriveAxis>)> {
+        let Placed {
+            joint,
+            limits,
+            drives,
+            mut free,
+            frames,
+            places,
+        } = self.placed(feature)?;
         let [first, mut second] = frames;
         let mut apart = first.try_inverse_affine().ok()?.compose(second).ok()?;
 

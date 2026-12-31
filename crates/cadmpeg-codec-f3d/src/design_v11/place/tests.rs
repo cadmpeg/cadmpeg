@@ -35,6 +35,54 @@ fn set(operation: FeatureOperation) -> (Vec<OccurrenceId>, NativeOptions) {
 }
 
 #[test]
+fn a_copy_that_joins_no_occurrence_is_a_placement_with_its_stored_operands() {
+    let mut scope = scope(DesignFeatureKind::CopyPaste);
+    scope.occurrence_transfer_intent = Some(DesignOccurrenceTransferIntent {
+        mode: DesignOccurrenceTransferMode::Copy,
+        relation_record_index: Some(10),
+        occurrence_record_index: Some(11),
+        component_record_index: Some(12),
+        source_owner_component_record_index: None,
+        target_owner_collection_record_index: None,
+        target_owner_component_record_index: Some(13),
+        source_transform: Some(SketchPlacementMatrix::IDENTITY),
+        target_transform: None,
+    });
+    let mut placed = scope.clone();
+    let intent = placed.occurrence_transfer_intent.as_mut().unwrap();
+    intent.target_transform = Some(SketchPlacementMatrix::IDENTITY);
+    let placed = Document::new([placed]).occurrences(&["a"]).stated();
+    assert!(placed.lost("the copied occurrence") && !placed.lost("the pasted placement"));
+
+    let stated = Document::new([scope]).occurrences(&["a"]).stated();
+    assert!(stated.lost("the copied occurrence") && stated.lost("the pasted placement"));
+    assert!(stated.operation.places_occurrences());
+    let FeatureOperation::Unresolved {
+        family,
+        native_options,
+        source_settings,
+    } = stated.operation
+    else {
+        panic!("expected an unresolved placement")
+    };
+    assert_eq!(family, OperationFamily::Place);
+    assert!(source_settings.is_empty());
+    for (key, value) in [
+        (cadmpeg_ir::codec_name!("f3d:relation"), 10),
+        (cadmpeg_ir::codec_name!("f3d:occurrence"), 11),
+        (cadmpeg_ir::codec_name!("f3d:component"), 12),
+        (cadmpeg_ir::codec_name!("f3d:target_owner"), 13),
+    ] {
+        assert_eq!(
+            native_options.get(&key),
+            Some(&NativeOption::Integer(Dimension::Literal(value)))
+        );
+    }
+    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:source_transform_cm")));
+    assert_eq!(native_options.len(), 5);
+}
+
+#[test]
 fn a_transfer_joins_its_carrier_independently_of_creation_order() {
     use crate::tree::operand_keys::OperandKeys;
     use cadmpeg_f3d_native::records::feature::assembly_features::{
