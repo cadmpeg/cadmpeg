@@ -299,8 +299,7 @@ impl ProfileIndex<'_> {
         let free = (0..count)
             .filter(|loop_| {
                 !context.selected_loops.contains(loop_)
-                    && context.curves[*loop_].iter().any(|curve| {
-                        let point = curve.middle();
+                    && clear_points(outer_ring, &context.curves[*loop_]).any(|point| {
                         split_encloses(outer_ring, point)
                             && !hole_idxs
                                 .iter()
@@ -399,7 +398,7 @@ impl ProfileIndex<'_> {
                 .set(self.split_limit_hits.get().checked_add(1)?);
             return None;
         }
-        let curves = table
+        let rings = table
             .iter()
             .map(|profile| {
                 profile
@@ -410,7 +409,25 @@ impl ProfileIndex<'_> {
                     })
                     .collect::<Option<Vec<_>>>()
             })
-            .collect::<Option<Vec<_>>>()?;
+            .collect::<Vec<_>>();
+        if rings.iter().any(Option::is_none) {
+            let covers_unselected = selected.iter().any(|outer| {
+                rings[*outer].as_deref().is_some_and(|outer| {
+                    rings.iter().enumerate().any(|(index, ring)| {
+                        !selected_loops.contains(&index)
+                            && ring.as_deref().is_some_and(|ring| {
+                                clear_points(outer, ring).any(|point| split_encloses(outer, point))
+                            })
+                    })
+                })
+            });
+            if covers_unselected {
+                self.split_refused_hits
+                    .set(self.split_refused_hits.get().checked_add(1)?);
+            }
+            return None;
+        }
+        let curves = rings.into_iter().flatten().collect::<Vec<_>>();
         let used = table
             .iter()
             .flatten()
@@ -447,6 +464,16 @@ impl ProfileIndex<'_> {
         }
         split.then_some(regions)
     }
+}
+
+/// Points of `ring` that no curve of `outer` passes through.
+fn clear_points<'a>(
+    outer: &'a [SplitCurve],
+    ring: &'a [SplitCurve],
+) -> impl Iterator<Item = Point2> + 'a {
+    ring.iter()
+        .flat_map(|curve| [0.0, 0.25, 0.5, 0.75, 1.0].map(|t| curve.sample(t)))
+        .filter(|point| !outer.iter().any(|curve| curve.touches(*point)))
 }
 
 fn faces_of(
