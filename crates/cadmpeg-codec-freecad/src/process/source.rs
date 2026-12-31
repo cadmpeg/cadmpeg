@@ -179,12 +179,8 @@ impl<'a> Graph<'a> {
     }
 }
 
-/// The first value element of a property, where no later element repeats it.
 fn first_value(property: &PropertyRecord) -> Option<&ValueRecord> {
-    let (first, rest) = property.values().split_first()?;
-    rest.iter()
-        .all(|value| value.tag != first.tag)
-        .then_some(first)
+    crate::facts::unrepeated(property, &property.values().first()?.tag)
 }
 
 pub(super) fn value(property: &PropertyRecord) -> Option<&str> {
@@ -227,18 +223,15 @@ fn elements<'p>(property: &'p PropertyRecord, tag: &str, attribute: &str) -> Vec
 }
 
 pub(super) fn component(property: &PropertyRecord, axis: &str) -> Option<f64> {
-    axis_coordinate(property, axis, ["valueX", "valueY", "valueZ"])
+    let index = ["x", "y", "z"].iter().position(|name| *name == axis)?;
+    vector(property)?.get(index).copied()
 }
 
 pub(super) fn base(property: &PropertyRecord, axis: &str) -> Option<f64> {
-    axis_coordinate(property, axis, ["Px", "Py", "Pz"])
-}
-
-fn axis_coordinate(property: &PropertyRecord, axis: &str, attrs: [&str; 3]) -> Option<f64> {
     parse_finite(crate::facts::axis_text(
         first_value(property)?,
         axis,
-        attrs,
+        ["Px", "Py", "Pz"],
     )?)
 }
 

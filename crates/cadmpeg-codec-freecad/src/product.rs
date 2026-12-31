@@ -2353,12 +2353,7 @@ fn require_root(
         )));
     }
     if property.values().first().map(|value| value.tag.as_str()) != Some(root)
-        || property
-            .values()
-            .iter()
-            .filter(|value| value.tag == root)
-            .count()
-            != 1
+        || crate::facts::unrepeated(property, root).is_none()
     {
         return Err(CodecError::malformed(format_args!(
             "product property {} requires one {root} value for {name}",

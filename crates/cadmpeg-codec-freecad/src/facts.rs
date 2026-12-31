@@ -324,13 +324,15 @@ pub(crate) fn axis_text<'a>(
     value.attributes.get(attrs[index]).map(String::as_str)
 }
 
-pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
+/// The value element `tag`, where no second element has that tag.
+pub(crate) fn unrepeated<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a ValueRecord> {
     let mut matches = property.values().iter().filter(|value| value.tag == tag);
     let value = matches.next()?;
-    matches
-        .next()
-        .is_none()
-        .then_some(value)?
+    matches.next().is_none().then_some(value)
+}
+
+pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
+    unrepeated(property, tag)?
         .attributes
         .get("value")
         .map(String::as_str)
