@@ -1776,6 +1776,10 @@ impl<'a> DecodeContext<'a> {
         let budget = &mut self.expansion_budget;
         let mut links = Vec::new();
         let mut derived_ids = Vec::new();
+        let mut derived_fields: Vec<(
+            cadmpeg_ir::annotations::AnnotationKey,
+            cadmpeg_ir::annotations::FieldName,
+        )> = Vec::new();
         let bodies = before
             .added_mut::<Body>(ir)
             .ok_or_else(|| "instance decode removed existing bodies".to_string())?;
@@ -1827,7 +1831,9 @@ impl<'a> DecodeContext<'a> {
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&curve.id));
         }
         if !splined_circles.is_empty() {
-            restate_circle_ranges(ir, before, &splined_circles)?;
+            for edge in restate_circle_ranges(ir, before, &splined_circles)? {
+                derived_fields.push((edge.into(), cadmpeg_ir::field_name!("carrier.param_range")));
+            }
         }
         let procedural_owners: std::collections::HashMap<String, cadmpeg_ir::ids::SurfaceId> =
             ir.geometry.surfaces[before.arena_len::<Surface>()..]
@@ -1869,7 +1875,11 @@ impl<'a> DecodeContext<'a> {
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&surface.id));
         }
         if !charts.is_empty() {
-            transform_pcurves(ir, before, &charts)?;
+            derived_ids.extend(
+                transform_pcurves(ir, before, &charts)?
+                    .into_iter()
+                    .map(cadmpeg_ir::annotations::AnnotationKey::from),
+            );
         }
         if transform.orientation().is_some_and(|sign| sign < 0.0) {
             turn_faces_over(ir, before);
@@ -1880,33 +1890,42 @@ impl<'a> DecodeContext<'a> {
             .added_mut::<Edge>(ir)
             .ok_or_else(|| "instance decode removed existing edges".to_string())?
         {
+            let stored = edge.tolerance;
             if !cadmpeg_ir::queries::body_placement::stretch_tolerance(
                 &mut edge.tolerance,
                 stretch_factor,
             ) {
                 lost_tolerances.push(edge.id.as_str().to_owned());
+            } else if edge.tolerance != stored {
+                derived_fields.push(((&edge.id).into(), cadmpeg_ir::field_name!("tolerance")));
             }
         }
         for vertex in before
             .added_mut::<Vertex>(ir)
             .ok_or_else(|| "instance decode removed existing vertices".to_string())?
         {
+            let stored = vertex.tolerance;
             if !cadmpeg_ir::queries::body_placement::stretch_tolerance(
                 &mut vertex.tolerance,
                 stretch_factor,
             ) {
                 lost_tolerances.push(vertex.id.as_str().to_owned());
+            } else if vertex.tolerance != stored {
+                derived_fields.push(((&vertex.id).into(), cadmpeg_ir::field_name!("tolerance")));
             }
         }
         for face in before
             .added_mut::<Face>(ir)
             .ok_or_else(|| "instance decode removed existing faces".to_string())?
         {
+            let stored = face.tolerance;
             if !cadmpeg_ir::queries::body_placement::stretch_tolerance(
                 &mut face.tolerance,
                 stretch_factor,
             ) {
                 lost_tolerances.push(face.id.as_str().to_owned());
+            } else if face.tolerance != stored {
+                derived_fields.push(((&face.id).into(), cadmpeg_ir::field_name!("tolerance")));
             }
         }
         if !lost_tolerances.is_empty() {
@@ -1997,9 +2016,12 @@ impl<'a> DecodeContext<'a> {
             let mut admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
             for (owner, moved) in kept {
                 let id = moved.id.as_str().to_owned();
+                let key = cadmpeg_ir::annotations::AnnotationKey::from(&moved.id);
                 if admission.add(&mut ir.geometry, &owner, moved)?.is_err() {
                     annotations.remove_entity(&id);
                     omitted.insert(id);
+                } else {
+                    derived_ids.push(key);
                 }
             }
             self.annotations = annotations.build();
@@ -2012,6 +2034,11 @@ impl<'a> DecodeContext<'a> {
         for id in derived_ids {
             annotate_derived(&mut self.annotations, id);
         }
+        let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
+        for (id, field) in derived_fields {
+            annotations.derived_field(id, field);
+        }
+        self.annotations = annotations.build();
         Ok(links)
     }
 
@@ -5734,12 +5761,14 @@ fn placed_finite_point(transform: Transform, point: FinitePoint3) -> Result<Fini
 }
 
 /// Moves the range of each new edge on one of `circles` from the angle of the
-/// circle to the parameter of the spline that the circle became.
+/// circle to the parameter of the spline that the circle became, and returns
+/// the edges it moved.
 fn restate_circle_ranges(
     ir: &mut CadIr,
     before: &ModelCheckpoint,
     circles: &HashSet<cadmpeg_ir::ids::CurveId>,
-) -> Result<(), ReferenceFailure> {
+) -> Result<Vec<cadmpeg_ir::ids::EdgeId>, ReferenceFailure> {
+    let mut moved = Vec::new();
     let turn = crate::nurbs_join::full_turn(0)
         .map_err(|error| ReferenceFailure::Semantic(error.to_string()))?;
     let edges = before
@@ -5754,9 +5783,10 @@ fn restate_circle_ranges(
             let range =
                 cadmpeg_ir::scalar::ParameterInterval::new(range).map_err(ToString::to_string)?;
             edge.set_param_range(Some(range));
+            moved.push(edge.id.clone());
         }
     }
-    Ok(())
+    Ok(moved)
 }
 
 /// Places a curve, and states whether a circle became a spline.
@@ -5880,11 +5910,14 @@ fn transform_surface(
     Ok(chart)
 }
 
+/// Places each new pcurve on one of the surfaces of `charts`, and returns the
+/// pcurves it placed.
 fn transform_pcurves(
     ir: &mut CadIr,
     before: &ModelCheckpoint,
     charts: &HashMap<cadmpeg_ir::ids::SurfaceId, Transform2>,
-) -> Result<(), ReferenceFailure> {
+) -> Result<Vec<cadmpeg_ir::ids::PcurveId>, ReferenceFailure> {
+    let mut placed = Vec::new();
     let loops: HashMap<_, _> = ir.geometry.faces[before.arena_len::<Face>()..]
         .iter()
         .filter_map(|face| Some((charts.get(&face.surface)?, face)))
@@ -5907,9 +5940,10 @@ fn transform_pcurves(
         if let Some(chart) = pcurves.get(&pcurve.id) {
             pcurve.geometry = placed_pcurve(*chart, &pcurve.geometry)
                 .ok_or_else(|| ReferenceFailure::Semantic(NON_FINITE_PLACEMENT.to_owned()))?;
+            placed.push(pcurve.id.clone());
         }
     }
-    Ok(())
+    Ok(placed)
 }
 
 fn turn_faces_over(ir: &mut CadIr, before: &ModelCheckpoint) {

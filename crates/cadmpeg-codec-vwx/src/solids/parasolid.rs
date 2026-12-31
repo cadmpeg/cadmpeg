@@ -36,7 +36,7 @@ use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceMeta;
-use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
+use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceFidelity, StreamName};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream;
 use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
@@ -438,14 +438,31 @@ pub(crate) fn decode_xt_stream(
     }
 
     if let Some(transform) = placement.filter(|t| *t != Transform::identity()) {
-        if let Err(reason) = apply_placement(&mut decoded.ir.geometry, transform) {
-            losses.push(
-                VwxLossCode::SolidBodyUnreadable
-                    .note(format!("{label}: failed to place body: {reason}")),
-            );
-            return Ok(DecodedXtBody {
-                body_ids: Vec::new(),
-            });
+        match apply_placement(&mut decoded.ir.geometry, transform) {
+            Ok(PlacedOn::Geometry) => {
+                let geometry = &decoded.ir.geometry;
+                let mut annotations = AnnotationBuilder::resume(decoded.annotations);
+                for point in &geometry.points {
+                    annotations.exactness(&point.id, Exactness::Derived);
+                }
+                for surface in &geometry.surfaces {
+                    annotations.exactness(&surface.id, Exactness::Derived);
+                }
+                for curve in &geometry.curves {
+                    annotations.exactness(&curve.id, Exactness::Derived);
+                }
+                decoded.annotations = annotations.build();
+            }
+            Ok(PlacedOn::Bodies) => {}
+            Err(reason) => {
+                losses.push(
+                    VwxLossCode::SolidBodyUnreadable
+                        .note(format!("{label}: failed to place body: {reason}")),
+                );
+                return Ok(DecodedXtBody {
+                    body_ids: Vec::new(),
+                });
+            }
         }
     }
 
@@ -875,7 +892,19 @@ fn curve_parameter_scale(
     })
 }
 
-pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> Result<(), String> {
+/// Where [`apply_placement`] put a placement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PlacedOn {
+    /// Each point, surface and curve is moved.
+    Geometry,
+    /// Each body states the transform, and the geometry is as read.
+    Bodies,
+}
+
+pub(super) fn apply_placement(
+    geometry: &mut Topology,
+    transform: Transform,
+) -> Result<PlacedOn, String> {
     let can_bake = transform.is_proper_rigid()
         && geometry.procedural_surfaces.is_empty()
         && geometry.procedural_curves.is_empty()
@@ -897,7 +926,7 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> 
         for (body, next) in geometry.bodies.iter_mut().zip(next_transforms) {
             body.transform = Some(next);
         }
-        return Ok(());
+        return Ok(PlacedOn::Bodies);
     }
 
     let mut all_ok = true;
@@ -962,7 +991,7 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> 
         for (body, next) in geometry.bodies.iter_mut().zip(next_transforms) {
             body.transform = Some(next);
         }
-        return Ok(());
+        return Ok(PlacedOn::Bodies);
     }
 
     for (point, placed) in geometry.points.iter_mut().zip(new_points) {
@@ -977,5 +1006,5 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> 
     for body in &mut geometry.bodies {
         body.transform = None;
     }
-    Ok(())
+    Ok(PlacedOn::Geometry)
 }
