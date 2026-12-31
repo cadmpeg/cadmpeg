@@ -1924,17 +1924,24 @@ fn derived_guide(
 ) -> Option<NurbsCurveRecord<2>> {
     let count = cadmpeg_core::convert::f64_from_index(GUIDE_SAMPLES)?;
     let mut points: Vec<[f64; 2]> = Vec::new();
-    for index in 0..=GUIDE_SAMPLES {
+    let sample = |index: usize| {
         let fraction = cadmpeg_core::convert::f64_from_index(index)? / count;
         let t = if forward {
             range[0] + (range[1] - range[0]) * fraction
         } else {
             range[1] - (range[1] - range[0]) * fraction
         };
-        let point = evaluate(curve, t)?;
+        evaluate(curve, t)
+    };
+    for index in 0..=GUIDE_SAMPLES {
+        let point = sample(index)?;
         let start = match points.last() {
             Some(previous) => *previous,
-            None => grid_nearest(surface, point)?,
+            // A start on a seam takes the side that the walk leaves it on.
+            None => {
+                let inward = sample(1)?;
+                project(surface, inward, grid_nearest(surface, inward)?)?
+            }
         };
         points.push(project(surface, point, start)?);
     }
