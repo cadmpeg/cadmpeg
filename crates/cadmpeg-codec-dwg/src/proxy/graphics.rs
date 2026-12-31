@@ -2127,6 +2127,23 @@ mod tests {
     }
 
     #[test]
+    fn a_face_with_more_corners_than_the_ear_clipper_takes_keeps_its_triangles() {
+        let count = MAX_EAR_CLIP_VERTS + 1;
+        let verts: Vec<Point3> = (0..count)
+            .map(|i| {
+                let ang = 2.0 * core::f64::consts::PI * f64::from(u32::try_from(i).expect("idx"))
+                    / f64::from(u32::try_from(count).expect("len"));
+                Point3::new(libm::cos(ang), libm::sin(ang), 0.0)
+            })
+            .collect();
+        let outer: Vec<u32> = (0..count).map(|i| u32::try_from(i).unwrap()).collect();
+        let mut tris = Vec::new();
+        let work = cadmpeg_core::decode::WorkBudget::new(1_000_000);
+        triangulate_face_with_holes(&verts, &outer, &[], &work, &mut tris, &mut 0);
+        assert_eq!(tris.len(), count - 2);
+    }
+
+    #[test]
     fn shell_face_list_flags_malformed_on_i32_min_or_truncated_counts() {
         for face_counts in [
             vec![i32::MIN],

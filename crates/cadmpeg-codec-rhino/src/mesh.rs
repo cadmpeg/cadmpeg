@@ -1630,6 +1630,27 @@ mod tests {
     }
 
     #[test]
+    fn a_concave_quad_is_cut_inside_its_outline() {
+        use cadmpeg_ir::math::Point3;
+        let vertices = [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 10.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(1.0, 20.0, 0.0),
+        ];
+        let (triangles, _) =
+            super::triangulate_faces(&[[0, 1, 2, 3]], &vertices, |point| point).expect("faces");
+        let area: f64 = triangles
+            .iter()
+            .map(|corners| {
+                let [a, b, c] = corners.map(|at| vertices[usize::try_from(at).expect("index")]);
+                (b - a).cross(c - a).norm() / 2.0
+            })
+            .sum();
+        assert!((area - 10.0).abs() < 1e-9, "area={area}");
+    }
+
+    #[test]
     fn numerical_audit_quad_uses_shorter_large_diagonal() {
         let vertices = [
             Point3::new(0.0, 0.0, 0.0),
