@@ -59,8 +59,7 @@ use std::sync::Arc;
 pub(super) mod measure;
 
 use measure::{
-    angle_matches, angle_tolerance, length_tolerance, linear_measurement_matches, parallel,
-    separated_by, separation,
+    angle_matches, angle_tolerance, linear_measurement_matches, parallel, separated_by, separation,
 };
 
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
