@@ -90,7 +90,9 @@ fn quad_face_vda(
     s
 }
 
-fn unit_box_vda(size: f64, flip_one_normal: bool) -> Vec<u8> {
+/// A box of six faces and twelve `TOP` records, whose top face stands `lift`
+/// above the upper ends of the side faces.
+fn unit_box_vda(size: f64, flip_one_normal: bool, lift: f64) -> Vec<u8> {
     let s = size;
     let mut body = String::new();
     // Bottom (z=0, normal -z): o=(0,0,0), du=(0,s,0), dv=(s,0,0) -> du x dv = -z
@@ -109,7 +111,7 @@ fn unit_box_vda(size: f64, flip_one_normal: bool) -> Vec<u8> {
             "FTOP",
             "STOP",
             "T",
-            [0.0, 0.0, s],
+            [0.0, 0.0, s + lift],
             [0.0, s, 0.0],
             [s, 0.0, 0.0],
         ));
@@ -118,7 +120,7 @@ fn unit_box_vda(size: f64, flip_one_normal: bool) -> Vec<u8> {
             "FTOP",
             "STOP",
             "T",
-            [0.0, 0.0, s],
+            [0.0, 0.0, s + lift],
             [s, 0.0, 0.0],
             [0.0, s, 0.0],
         ));
@@ -570,7 +572,7 @@ fn stitches_two_face_open_sheet_shell_with_shared_edge_and_twins() {
 #[test]
 fn stitches_six_face_closed_box_into_watertight_solid_with_exact_volume() {
     for flip_one in [false, true] {
-        let bytes = unit_box_vda(10.0, flip_one);
+        let bytes = unit_box_vda(10.0, flip_one, 0.0);
         let decoded = decode(&bytes);
         let ir = decoded.ir();
         assert_clean_neutral(ir);
@@ -613,6 +615,36 @@ fn stitches_six_face_closed_box_into_watertight_solid_with_exact_volume() {
             "flip_one={flip_one}: expected volume 1000.0, got {vol}"
         );
     }
+}
+
+#[test]
+fn a_joined_vertex_lies_at_the_mean_of_its_corners_and_states_their_spread() {
+    // Two side faces end at z = 10 and the top face at z = 10.006, within the
+    // stitch tolerance, at each of the four upper corners.
+    let decoded = decode(&unit_box_vda(10.0, false, 0.006));
+    let ir = decoded.ir();
+    assert_clean_neutral(ir);
+    assert_eq!(ir.geometry.vertices.len(), 8);
+    let mut upper = 0;
+    for vertex in &ir.geometry.vertices {
+        let point = ir
+            .geometry
+            .points
+            .iter()
+            .find(|point| point.id == vertex.point)
+            .expect("point")
+            .position()
+            .get();
+        if point.z < 5.0 {
+            assert_eq!(vertex.tolerance, None);
+            continue;
+        }
+        upper += 1;
+        assert!((point.z - 10.002).abs() <= 1.0e-9, "{point:?}");
+        let tolerance = vertex.tolerance.expect("a widened tolerance").get();
+        assert!((tolerance - 0.004).abs() <= 1.0e-9, "{tolerance}");
+    }
+    assert_eq!(upper, 4);
 }
 
 #[test]

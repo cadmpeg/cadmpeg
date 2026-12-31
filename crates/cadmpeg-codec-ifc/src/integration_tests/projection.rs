@@ -615,3 +615,25 @@ fn a_surface_style_value_outside_the_unit_range_is_reported() {
         .iter()
         .any(|loss| IfcLossCode::MaterialValueClamped.matches(loss)));
 }
+
+#[test]
+fn a_file_with_meshes_states_transferred_geometry() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'MeshProject',$,$,$,$,$,#2);\n\
+        #100=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(100.,0.,0.),(0.,100.,0.)));\n\
+        #101=IFCTRIANGULATEDFACESET(#100,$,.F.,((1,2,3)),$);\n\
+        #102=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#101));\n\
+        #103=IFCPRODUCTDEFINITIONSHAPE($,$,(#102));\n\
+        #104=IFCWALL('w1',$,'TriWall',$,$,$,#103,$);\n\
+        #700=IFCRELAGGREGATES('r',$,$,$,#10,(#104));\n";
+    let decoded = IfcCodec
+        .decode(
+            &mut Cursor::new(synthetic_ifc("IFC4X3_ADD2", "2;1", body)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode IFC");
+    assert!(!decoded.ir().model.tessellations.is_empty());
+    assert!(decoded.report().geometry_transferred());
+}

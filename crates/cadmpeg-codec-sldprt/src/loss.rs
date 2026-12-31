@@ -525,6 +525,8 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeDraftSenseUnread => ("design.extrude-draft-sense-unread", Warning, DecodeDiagnostic),
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread => ("design.extrude-offset-sense-unread", Warning, DecodeDiagnostic),
+    /// Extrude face offsets whose side is that of the points of an earlier value.
+    DesignExtrudeOffsetSenseAssumed => ("design.extrude-offset-sense-assumed", Warning, DecodeDiagnostic),
     DesignBodySelectionAssumed => ("design.body-selection-assumed", Warning, DecodeDiagnostic),
     /// Unread targets taken to be the one solid before the feature.
     DesignBodyTargetAssumed => ("design.body-target-assumed", Warning, DecodeDiagnostic),
@@ -1149,6 +1151,7 @@ mod tests {
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
+                "design.extrude-offset-sense-assumed",
                 "design.body-selection-assumed",
                 "design.body-target-assumed",
                 "design.hole-body-identifiers-native",

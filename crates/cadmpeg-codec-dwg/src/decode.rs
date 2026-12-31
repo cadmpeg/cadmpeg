@@ -213,7 +213,6 @@ pub(crate) fn decode(
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     let declared = container::declared_entries(&opened.header);
     let mut ir = CadIr::empty();
-    let mut transferred_geometry = false;
 
     attributes.insert(
         cadmpeg_core::nonblank_const!("dwg.version_tag"),
@@ -438,7 +437,7 @@ pub(crate) fn decode(
             let preview_ref = preview_image
                 .as_ref()
                 .map(|(name, media, bytes)| (*name, *media, bytes.as_slice()));
-            transferred_geometry = map_database_to_ir(
+            map_database_to_ir(
                 MapDbInput {
                     ctx,
                     token,
@@ -476,7 +475,10 @@ pub(crate) fn decode(
     ));
     ir.finalize();
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred_geometry));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,
@@ -515,7 +517,6 @@ fn decode_legacy(
         ),
     ];
     let mut ir = CadIr::empty();
-    let mut transferred_geometry = false;
 
     attributes.insert(
         cadmpeg_core::nonblank_const!("dwg.version_tag"),
@@ -575,7 +576,7 @@ fn decode_legacy(
         }
 
         let doc_props = DocumentProperties::default();
-        transferred_geometry = map_database_to_ir(
+        map_database_to_ir(
             MapDbInput {
                 ctx,
                 token,
@@ -596,7 +597,10 @@ fn decode_legacy(
     ));
     ir.finalize();
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred_geometry));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,
@@ -621,7 +625,7 @@ fn map_database_to_ir(
     attributes: &mut BTreeMap<NonBlankString, String>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let MapDbInput {
         ctx,
         token,
@@ -927,10 +931,7 @@ fn map_database_to_ir(
         .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
     ir.model.saved_views.dedup_by(|a, b| a.id == b.id);
 
-    Ok(!ir.geometry.bodies.is_empty()
-        || !ir.model.tessellations.is_empty()
-        || !ir.model.pmi.is_empty()
-        || !ir.model.drawings.is_empty())
+    Ok(())
 }
 
 #[cfg(test)]

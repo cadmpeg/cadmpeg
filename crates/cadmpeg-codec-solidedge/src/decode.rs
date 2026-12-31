@@ -454,7 +454,7 @@ pub(crate) fn decode(
     )?;
     body.losses
         .extend(container::deviation_losses(&snapshot, &unopened));
-    body.transfer = DecodeTransfer::at(ctx.depth(), !ir.geometry.bodies.is_empty());
+    body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_geometry_besides_display_meshes());
     Ok(Decoded {
         ir,
         body,

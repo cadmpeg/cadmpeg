@@ -1318,7 +1318,7 @@ fn decode_container<'a>(
             }
         })
         .collect::<HashMap<_, _>>();
-    colour_faces(&mut ir.geometry, &mut decoded_states, &face_colors);
+    colour_state_faces(&ir.geometry.faces, &mut decoded_states, &face_colors);
     let carrier_read_no_geometry = geometry_failure.is_some();
     if let Some((part, cause, error)) = history_chain {
         let part = if carrier_read_no_geometry {
@@ -3258,15 +3258,20 @@ fn sheets_of_current(
     )
 }
 
-fn colour_faces(
-    geometry: &mut Topology,
+/// A binding colours a face by its identity, so a state holds such a face as
+/// the current geometry does, without a colour of its own. A face that only a
+/// state holds has no current record to show, and holds the colour itself.
+pub(crate) fn colour_state_faces(
+    current: &[cadmpeg_ir::topology::Face],
     states: &mut BTreeMap<u32, crate::feature::history_bodies::StateRecords>,
     colours: &HashMap<cadmpeg_ir::ids::FaceId, cadmpeg_ir::topology::Color>,
 ) {
-    let state_faces = states
+    let current = current.iter().map(|face| &face.id).collect::<HashSet<_>>();
+    let faces = states
         .values_mut()
-        .flat_map(|state| state.geometry.faces.iter_mut());
-    for face in geometry.faces.iter_mut().chain(state_faces) {
+        .flat_map(|state| state.geometry.faces.iter_mut())
+        .filter(|face| !current.contains(&face.id));
+    for face in faces {
         if face.color.is_none() {
             face.color = colours.get(&face.id).copied();
         }
