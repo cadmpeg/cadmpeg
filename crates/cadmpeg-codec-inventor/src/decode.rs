@@ -1376,12 +1376,11 @@ fn decode_container<'a>(
         DocumentKind::Drawing | DocumentKind::Presentation
     ) {
         referenced_companion_models = collect_companion_referenced_models(
-            ctx,
-            container,
+            &container.reference_models,
             external_references,
             &database_references,
             &drawing_inventory.records,
-        )?;
+        );
         let drawing_segments = container
             .rse
             .segments
@@ -4217,12 +4216,11 @@ impl MetadataProjection {
 }
 
 fn collect_companion_referenced_models(
-    ctx: &DecodeContext<'_>,
-    container: &InventorContainer<'_>,
+    reference_models: &[String],
     external_references: &[ExternalReferenceRecord],
     database_references: &[DatabaseReferenceRecord],
     drawing_records: &[crate::drawing::Record],
-) -> Result<Vec<String>, CodecError> {
+) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
     let mut models = Vec::new();
     let mut push = |candidate: &str| {
@@ -4250,10 +4248,10 @@ fn collect_companion_referenced_models(
             push(path);
         }
     }
-    for path in container.referenced_stream_models(ctx)? {
-        push(&path);
+    for path in reference_models {
+        push(path);
     }
-    Ok(models)
+    models
 }
 
 fn path_basename(path: &str) -> &str {

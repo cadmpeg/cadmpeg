@@ -948,14 +948,15 @@ fn assign_feature_components(
     if spanned.len() < 2 {
         return;
     }
-    let mut body_owners: BTreeMap<BodyId, cadmpeg_ir::ids::ProductDefinitionId> = BTreeMap::new();
-    for definition in &ir.model.product_definitions {
-        if spanned.contains(definition.id.as_str()) {
-            for body in &definition.bodies {
-                body_owners.insert(body.clone(), definition.id.clone());
-            }
-        }
-    }
+    let listed: std::collections::HashMap<_, _> = cadmpeg_ir::products::first_listing(
+        (ir.model.product_definitions.iter())
+            .filter(|definition| spanned.contains(definition.id.as_str())),
+        |definition| &definition.bodies,
+    );
+    let body_owners: BTreeMap<BodyId, cadmpeg_ir::ids::ProductDefinitionId> = listed
+        .into_iter()
+        .map(|(body, definition)| (body.clone(), definition.id.clone()))
+        .collect();
     for (source, feature) in sources.features.iter().zip(&mut ir.design.features) {
         let mut owners = source
             .outputs

@@ -13,6 +13,7 @@ use crate::word::{
     self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
 };
 use cadmpeg_core::text::lower_hex;
+use cadmpeg_ir::scalar::Angle;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -598,10 +599,23 @@ pub(crate) enum WalkedSweepCurve {
     Class(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct WalkedSweepOptions {
     pub(crate) thin: Option<u32>,
     pub(crate) diameter_m: Option<f64>,
+    pub(crate) twist: SweepTwist,
+}
+
+/// What the options of a sweep state about the turn of its section along the path.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) enum SweepTwist {
+    /// The options do not have the form that holds a twist.
+    #[default]
+    Unstated,
+    /// The whole turn, right-handed about the direction of the path.
+    Angle(Angle),
+    /// The options have the form that holds a twist, and their values differ or are negative.
+    Conflicting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -787,6 +801,8 @@ pub(crate) enum WalkedEntity {
     },
     /// The sketch or the curve whose feature has this number.
     Curve(u32),
+    /// One contour of a sketch.
+    Contour(GuideContour),
     /// The members of an entity group.
     Group(Vec<WalkedEntity>),
 }
@@ -1064,6 +1080,29 @@ pub(crate) struct GuideContour {
     pub(crate) curves: Vec<u32>,
 }
 
+/// The fixed face of an object of a flat pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixedFace {
+    pub(crate) list: Vec<u32>,
+    /// Whether the second component of the object names another face.
+    pub(crate) differs: bool,
+}
+
+impl FixedFace {
+    /// The face that the two components of the object name: that of the first one.
+    pub(crate) fn of(first: Option<WalkedEntity>, second: Option<&WalkedEntity>) -> Option<Self> {
+        let Some(WalkedEntity::Face(list)) = first else {
+            return None;
+        };
+        let differs = match second {
+            None => false,
+            Some(WalkedEntity::Face(other)) => *other != list,
+            Some(_) => return None,
+        };
+        Some(Self { list, differs })
+    }
+}
+
 impl WalkedEntity {
     /// Whether the entity is a body of this part.
     pub(crate) fn is_body(&self) -> bool {
@@ -1144,6 +1183,11 @@ impl WalkedEntity {
         }
     }
 
+    /// Whether it names an edge with a reference that has no list.
+    pub(crate) fn is_unlisted_edge(&self) -> bool {
+        self.is_edge() && !matches!(self, Self::Edge(_))
+    }
+
     /// Whether it names an edge.
     pub(crate) fn names_edge(&self) -> bool {
         match self {
@@ -1193,7 +1237,7 @@ const CURVE_CLASSES: &[&str] = &[
     "moCompReferenceCurve_c",
 ];
 /// The class of a component that names a group of entities.
-const GROUP_CLASS: &str = "moCompEntGroup_c";
+pub(super) const GROUP_CLASS: &str = "moCompEntGroup_c";
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
 /// The tables of the mesh of a macro feature: the offset of the first record of each and the
@@ -1202,6 +1246,28 @@ const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 pub(crate) struct MacroMesh {
     pub(crate) vertices: (usize, u32),
     pub(crate) faces: (usize, u32),
+}
+
+/// What a reference of a macro feature names.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MacroReference {
+    Entity(WalkedEntity),
+    /// The point or curve at `slot` of the sketch `sketch`.
+    InSketch {
+        sketch: u32,
+        slot: u16,
+    },
+}
+
+/// What a part of a macro feature (`moMacroFeature_c`) holds.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct WalkedMacro {
+    /// What each reference that the user selected names, in stream order.
+    pub(crate) references: Vec<Option<MacroReference>>,
+    /// The selection mark of each reference.
+    pub(crate) marks: Vec<u32>,
+    /// The name, the type word and the text of each setting.
+    pub(crate) settings: Vec<(String, u32, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1462,11 +1528,14 @@ pub(crate) struct Reader<'b> {
     pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
     edge_identities: Vec<(usize, WalkedFaceHop)>,
     edge_sides: Vec<(usize, Vec<WalkedFaceHop>)>,
+    /// The edges with a reference that has no list, such as an identity of the edge itself, each
+    /// with the lists of the two faces that bound it.
+    pub(crate) unlisted_edges: Vec<(WalkedEntity, [Vec<u32>; 2])>,
     pub(crate) end_specs: Vec<WalkedEndSpec>,
     pub(crate) end_direction: Option<[f64; 3]>,
     pub(crate) threads: Vec<WalkedThread>,
     /// The fixed face of each flat pattern object read, with its name, in stream order.
-    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    pub(crate) flat_faces: Vec<(String, Option<FixedFace>)>,
     /// The edge of each edge record of an edge flange, with the name of the flange, in stream order.
     pub(crate) flange_edges: Vec<(String, Option<WalkedEntity>)>,
     pub(crate) lines: Vec<WalkedLine>,
@@ -1487,6 +1556,10 @@ pub(crate) struct Reader<'b> {
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) chamfers: Vec<WalkedChamfer>,
     pub(crate) mesh_sources: Vec<(u32, MeshSource)>,
+    pub(crate) macros: Vec<(u32, WalkedMacro)>,
+    /// The sketch and the slot that each sketch entity component names, with the place of the
+    /// component.
+    pub(crate) sketch_slots: Vec<(usize, u32, u16)>,
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
     pub(crate) handle_value: Option<f64>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
@@ -1766,6 +1839,8 @@ snapshot_fields! {
         profile_names,
         member_parts,
         plain_domes,
+        sketch_slots,
+        macros,
         slots,
         selections,
         contour_holders,
@@ -1785,6 +1860,7 @@ snapshot_fields! {
         edge_refs,
         edge_identities,
         edge_sides,
+        unlisted_edges,
         threads,
         flat_faces,
         flange_edges,
@@ -1888,6 +1964,7 @@ impl<'b> Reader<'b> {
             edge_refs: Vec::new(),
             edge_identities: Vec::new(),
             edge_sides: Vec::new(),
+            unlisted_edges: Vec::new(),
             threads: Vec::new(),
             flat_faces: Vec::new(),
             flange_edges: Vec::new(),
@@ -1902,6 +1979,8 @@ impl<'b> Reader<'b> {
             surface_turns: Vec::new(),
             chamfers: Vec::new(),
             mesh_sources: Vec::new(),
+            macros: Vec::new(),
+            sketch_slots: Vec::new(),
             displayed: Vec::new(),
             handle_value: None,
             feature_children: Vec::new(),
@@ -2881,6 +2960,7 @@ impl<'b> Reader<'b> {
             || &*class == SPLIT_PROJECTION_CLASS
             || ENTITY_CLASSES.contains(&&*class)
             || CURVE_CLASSES.contains(&&*class)
+            || &*class == GROUP_CLASS
             || class.ends_with(WRAPPER_SUFFIX)
         {
             self.ends.insert(at, self.p);
@@ -2912,6 +2992,10 @@ impl<'b> Reader<'b> {
                     .contains(&&*class)
                     .then(|| self.numbered_body())
             });
+            let unlisted = entity.as_ref().filter(|entity| entity.is_unlisted_edge());
+            if let Some((edge, faces)) = unlisted.zip(self.edge_faces_in(at..self.p)) {
+                self.unlisted_edges.push((edge.clone(), faces));
+            }
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
         }
@@ -2959,7 +3043,10 @@ impl<'b> Reader<'b> {
     /// The sketch or the curve feature that the component `value`, read from `at` on, names.
     fn curve_feature(&self, at: usize, value: &V) -> Option<WalkedEntity> {
         let feature = u32::try_from(value.get("fid").as_int()?).ok()?;
-        (!self.in_context(at)).then_some(WalkedEntity::Curve(feature))
+        if self.in_context(at) {
+            return None;
+        }
+        self.curve(at, feature)
     }
 
     fn entity(&self, class: &str, at: usize, value: &V) -> Option<WalkedEntity> {
@@ -3057,6 +3144,23 @@ impl<'b> Reader<'b> {
     pub(crate) fn referred(&self, at: usize) -> Option<WalkedEntity> {
         let mut read = self.trace.iter().rev();
         self.component(read.find(|object| object.at == at)?.body)
+    }
+
+    /// What the component of the sketch or the curve `feature`, whose tag stands at `at`, names:
+    /// one contour where it holds a contour chooser.
+    fn curve(&self, at: usize, feature: u32) -> Option<WalkedEntity> {
+        let mut contours = self.contours.iter().rev();
+        let Some((_, contour)) = contours.next().filter(|(end, _)| *end > at) else {
+            return Some(WalkedEntity::Curve(feature));
+        };
+        let chains = self.sketch_chains.iter().filter(|chain| chain.end > at);
+        let chain = crate::sole::sole(chains.filter(|chain| chain.contour == *contour))?;
+        (!chain.curves.is_empty()).then(|| {
+            WalkedEntity::Contour(GuideContour {
+                sketch: feature,
+                curves: chain.curves.clone(),
+            })
+        })
     }
 
     /// The members of the entity group whose tag stands at `at`: what each component in it names
@@ -3877,6 +3981,17 @@ impl<'b> Reader<'b> {
 
     pub(crate) fn edge_ref_in(&self, span: std::ops::Range<usize>) -> Option<Vec<Vec<u32>>> {
         only_in(&self.edge_refs, &span).cloned()
+    }
+
+    /// The lists of the two faces that bound the one edge that the bytes `span` refer to.
+    pub(crate) fn edge_faces_in(&self, span: std::ops::Range<usize>) -> Option<[Vec<u32>; 2]> {
+        if let Some([first, second, ..]) = only_in(&self.edge_refs, &span).map(Vec::as_slice) {
+            return Some([first.clone(), second.clone()]);
+        }
+        let [first, second, ..] = only_in(&self.edge_sides, &span)?.as_slice() else {
+            return None;
+        };
+        Some([first.list()?, second.list()?])
     }
 
     pub(crate) fn note_edge_identity(&mut self, marker: usize, before: usize) {

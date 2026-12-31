@@ -764,6 +764,7 @@ fn component(
             build
                 .losses
                 .extend(merged.losses.into_iter().map(|mut loss| {
+                    // message-text: the text gets the file name after its first word
                     loss.message = match loss.message.strip_prefix("component ") {
                         Some(inner) => format!("component {file}/{inner}"),
                         None => format!("component {file}: {}", loss.message),

@@ -25,6 +25,7 @@ use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+use cadmpeg_ir::design::state_chain::ArenaChains;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -180,36 +181,6 @@ fn current_feature(evaluation: &Evaluation) -> Option<&FeatureId> {
     };
     matches!(&evaluation.content.as_ref()?.base, StateBase::Current(current) if current == at)
         .then_some(feature)
-}
-
-/// The indices of `evaluations` with each base before the evaluations that
-/// build on it.
-fn base_first(evaluations: &[Evaluation]) -> Vec<usize> {
-    let index = evaluations
-        .iter()
-        .enumerate()
-        .map(|(at, evaluation)| (&evaluation.id, at))
-        .collect::<BTreeMap<_, _>>();
-    let mut placed = vec![false; evaluations.len()];
-    let mut order = Vec::with_capacity(evaluations.len());
-    for start in 0..evaluations.len() {
-        let mut chain = Vec::new();
-        let mut next = Some(start);
-        while let Some(at) = next.filter(|at| !placed[*at]) {
-            placed[at] = true;
-            chain.push(at);
-            next = match evaluations[at]
-                .content
-                .as_ref()
-                .map(|content| &content.base)
-            {
-                Some(StateBase::Evaluation(base)) => index.get(base).copied(),
-                _ => None,
-            };
-        }
-        order.extend(chain.into_iter().rev());
-    }
-    order
 }
 
 impl StatePoses {
@@ -441,7 +412,8 @@ impl StatePoses {
             return;
         }
         let mut stated = BTreeMap::<EvaluationId, BTreeMap<OccurrencePath, Transform>>::new();
-        for index in base_first(evaluations) {
+        let order = ArenaChains::of_evaluations(evaluations).bases_first();
+        for index in order {
             let evaluation = &mut evaluations[index];
             let Evaluated::State(at) = &evaluation.of else {
                 continue;

@@ -12,6 +12,8 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use std::fmt::Display;
+
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, NamespacedLossKind},
@@ -334,6 +336,9 @@ pub(crate) enum SldprtLossCode {
     GeometryImportedBodiesNotTransferred => ("geometry.imported-bodies-not-transferred", Error, GeometryNotTransferred),
     /// Stored face-bearing BODY identities have no transferred body.
     GeometryBodiesNotTransferred => ("geometry.bodies-not-transferred", Error, GeometryNotTransferred),
+    /// The active configuration's body section reads to its end and holds no
+    /// body (`sldprt.md` §3.3).
+    GeometryNoBodyStated => ("geometry.no-body-stated", Info, DecodeDiagnostic),
     /// A body's stored `res_linear` states no linear precision
     /// (`parasolid.md` §4).
     BodyResolutionInvalid => ("body.resolution-invalid", Warning, SourceTopologyInvalid),
@@ -431,6 +436,8 @@ pub(crate) enum SldprtLossCode {
     DesignFeatureUnresolved => ("design.feature-unresolved", Warning, RecordNotTyped),
     DesignNativeValueOmitted => ("design.native-value-omitted", Warning, ParametricRecordOmitted),
     DesignFlatPatternFixedUnread => ("design.flat-pattern-fixed-unread", Info, ParametricRecordOmitted),
+    /// An object of a flat pattern names two faces, and the first is taken as the fixed one.
+    DesignFlatPatternFixedAssumed => ("design.flat-pattern-fixed-assumed", Info, ParametricRecordOmitted),
     DesignSheetAllowanceUnread => ("design.sheet-allowance-unread", Info, ParametricRecordOmitted),
     DesignSheetTemplateFieldsUnread => ("design.sheet-template-fields-unread", Info, ParametricRecordOmitted),
     DesignSheetWallUnread => ("design.sheet-wall-unread", Info, ParametricRecordOmitted),
@@ -487,7 +494,8 @@ pub(crate) enum SldprtLossCode {
     /// flag the archive walk does not read, or the flag is other than
     /// `0` or `1` (DI-110). The feature keeps the base
     /// suppression there: the active configuration's lane flag, else the
-    /// feature tree's (spec §5.11).
+    /// feature tree's (spec §5.11). Where no active configuration is known,
+    /// each feature keeps the feature tree's suppression.
     DesignConfigurationSuppressionUnread => ("design.configuration-suppression-unread", Warning, ParametricRecordOmitted),
     DesignSuppressionLaneDisagreement => ("design.suppression-lane-disagreement", Warning, ParametricRecordOmitted),
     DesignConfigurationDefinitionUnstated => ("design.configuration-definition-unstated", Warning, ParametricRecordOmitted),
@@ -550,6 +558,8 @@ pub(crate) enum SldprtLossCode {
     DesignMoldOperandNative => ("design.mold-operand-native", Warning, DecodeDiagnostic),
     /// A gusset keeps the dimensions of its shape as native options.
     DesignGussetShapeNative => ("design.gusset-shape-native", Warning, DecodeDiagnostic),
+    /// A macro feature keeps its references, settings and dimensions as native options.
+    DesignMacroOperandNative => ("design.macro-operand-native", Warning, DecodeDiagnostic),
 
     DesignExtrudeProfileUnresolved => ("design.extrude-profile-unresolved", Warning, DecodeDiagnostic),
     DesignOperandNative => ("design.operand-native", Warning, DecodeDiagnostic),
@@ -719,9 +729,27 @@ impl SldprtLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
+
+    /// A note about one record of the document, which a report reader finds by `entity`.
+    #[must_use]
+    pub(crate) fn note_about(self, record: &impl Display, text: impl Display) -> LossNote {
+        let record = record.to_string();
+        self.note(format!("{record}: {text}")).with_entity(record)
+    }
+
+    /// One note about each of `records`.
+    pub(crate) fn notes_about<'a, R: Display + 'a, I: IntoIterator<Item = &'a R>>(
+        self,
+        records: I,
+        text: &'a str,
+    ) -> impl Iterator<Item = LossNote> + use<'a, R, I> {
+        records
+            .into_iter()
+            .map(move |record| self.note_about(record, text))
+    }
 }
 
-pub(crate) fn spline_lane_refusal(record: impl std::fmt::Display) -> LossNote {
+pub(crate) fn spline_lane_refusal(record: impl Display) -> LossNote {
     let message = format!(
         "{record}; the carrier is not emitted and the entities that reference it fall back \
      to an untyped support."
@@ -987,6 +1015,7 @@ mod tests {
                 "geometry.mesh-body-not-transferred",
                 "geometry.imported-bodies-not-transferred",
                 "geometry.bodies-not-transferred",
+                "geometry.no-body-stated",
                 "body.resolution-invalid",
                 "body.resolution-unread",
                 "topology.graph-not-transferred",
@@ -1069,6 +1098,7 @@ mod tests {
                 "design.feature-unresolved",
                 "design.native-value-omitted",
                 "design.flat-pattern-fixed-unread",
+                "design.flat-pattern-fixed-assumed",
                 "design.sheet-allowance-unread",
                 "design.sheet-template-fields-unread",
                 "design.sheet-wall-unread",
@@ -1143,6 +1173,7 @@ mod tests {
                 "design.weld-bead-native",
                 "design.mold-operand-native",
                 "design.gusset-shape-native",
+                "design.macro-operand-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",

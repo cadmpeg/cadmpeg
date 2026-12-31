@@ -98,9 +98,9 @@ fn assert_apex_trimmed(label: &str, ir: &CadIr) {
         ir,
         RhinoLossCode::WriterApexTrimAdded,
         &[
-            "face test:band:face#band of ",
-            "is written with the singular trim test:band:edge#band.apex at its apex vertex \
-             test:band:vertex#apex",
+            "face test:model:face#band of ",
+            "is written with the singular trim test:model:edge#band.apex at its apex vertex \
+             test:model:vertex#apex",
         ],
     );
 }
@@ -283,7 +283,7 @@ fn a_loop_that_meets_at_the_apex_twice_keeps_its_loss() {
     assert_apex_kept_out(
         "two apex meetings",
         &ir,
-        "coedge test:band:coedge#climb starts",
+        "coedge test:model:coedge#climb starts",
     );
 }
 

@@ -136,7 +136,7 @@ pub enum AttributeFieldValue {
     Direction(Vec<[f64; 3]>),
     /// A type-87 axis lane; each axis is a consecutive vector pair.
     Axis(Vec<[[f64; 3]; 2]>),
-    /// A type-88 tag lane.
+    /// A type-88 tag lane; each value is the encoded index of a node.
     Tag(Vec<u32>),
     /// The declared field assigns no value: a null reference, an ignored code-0
     /// field, or a pointer code-9 field.

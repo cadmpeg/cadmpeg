@@ -80,6 +80,7 @@ pub(super) struct Out {
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
     split_line_lengths: Vec<FeatureId>,
+    split_pieces_unread: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
     body_move_angles: Vec<FeatureId>,
     /// The body moves whose mates do not tell the connector on a moved body.
@@ -133,6 +134,7 @@ pub(super) struct Out {
     copied_seeds: Vec<FeatureId>,
     /// The fill patterns.
     fill_patterns: Vec<FeatureId>,
+    macros: Vec<FeatureId>,
     named_bodies: Vec<FeatureId>,
     partly_named_seeds: Vec<FeatureId>,
     contradicted_axes: Vec<FeatureId>,
@@ -180,13 +182,13 @@ impl Out {
             .collect()
     }
 
-    pub(super) fn passed_over_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+    pub(super) fn passed_over_contours(&self) -> Vec<FeatureId> {
         let extrudes = self.extrudes.profiles.passed_over.iter();
         let revolves = self.revolves.profiles.passed_over.iter();
         extrudes.chain(revolves).cloned().collect()
     }
 
-    pub(super) fn unmatched_contours(&self) -> Vec<(FeatureId, Option<String>)> {
+    pub(super) fn unmatched_contours(&self) -> Vec<FeatureId> {
         let extrudes = self.extrudes.profiles.unmatched.iter();
         let revolves = self.revolves.profiles.unmatched.iter();
         extrudes.chain(revolves).cloned().collect()
@@ -221,516 +223,333 @@ impl Out {
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
         notes.extend(self.lofts.notes());
-        for feature in &self.unmeasured_hole_starts {
-            notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
-                "{feature}: the decoder cannot measure the face that a face reference of the \
+        notes.extend(SldprtLossCode::DesignHoleStartAssumed.notes_about(
+            &self.unmeasured_hole_starts,
+            "the decoder cannot measure the face that a face reference of the \
                  placement sketch names against the placement, so that face supplies the hole \
-                 start face"
-            )));
-        }
-        for feature in &self.datum_hole_starts {
-            notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
-                "{feature}: the datum plane that the placement sketch names supplies the hole \
-                 start face"
-            )));
-        }
-        for feature in &self.plane_starts {
-            notes.push(SldprtLossCode::DesignHoleStartPlaneFace.note(format!(
-                "{feature}: the placement sketch states no surface selection and no walked face, so \
+                 start face",
+        ));
+        notes.extend(SldprtLossCode::DesignHoleStartAssumed.notes_about(
+            &self.datum_hole_starts,
+            "the datum plane that the placement sketch names supplies the hole \
+                 start face",
+        ));
+        notes.extend(SldprtLossCode::DesignHoleStartPlaneFace.notes_about(
+            &self.plane_starts,
+            "the placement sketch states no surface selection and no walked face, so \
                  the one face of the stored body on the plane of that sketch, which no feature \
-                 after the hole made, supplies the start"
-            )));
-        }
-        for feature in &self.point_starts {
-            notes.push(SldprtLossCode::DesignHoleStartPointFace.note(format!(
-                "{feature}: the 3D position sketch of the hole states no placement plane, so the \
+                 after the hole made, supplies the start",
+        ));
+        notes.extend(SldprtLossCode::DesignHoleStartPointFace.notes_about(
+            &self.point_starts,
+            "the 3D position sketch of the hole states no placement plane, so the \
                  one planar face of the stored body that holds every point of that sketch supplies \
-                 the start"
-            )));
-        }
-        for feature in &self.hole_chains {
-            notes.push(SldprtLossCode::DesignHoleBodyChainAssumed.note(format!(
-                "{feature}: the scope of the hole names its bodies by identifiers alone, which are \
+                 the start",
+        ));
+        notes.extend(SldprtLossCode::DesignHoleBodyChainAssumed.notes_about(
+            &self.hole_chains,
+            "the scope of the hole names its bodies by identifiers alone, which are \
                  kept as native text. Assumed: they run from the last feature that changed each \
                  body back to the one that made it, that one names the body, and a mirror of \
-                 bodies between them joins its result to the body"
-            )));
-        }
-        for feature in &self.hole_body_ids {
-            notes.push(
-                SldprtLossCode::DesignHoleBodyIdentifiersNative.note(format!(
-                "{feature}: the object names the bodies that the hole cuts, and these are stated; \
+                 bodies between them joins its result to the body",
+        ));
+        notes.extend(SldprtLossCode::DesignHoleBodyIdentifiersNative.notes_about(
+            &self.hole_body_ids,
+            "the object names the bodies that the hole cuts, and these are stated; \
                  the feature-local body identifiers after them are kept as the native text of the \
-                 selection, and the bodies that they name are unread"
-            )),
-            );
-        }
-        for feature in &self.hole_positions {
-            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
-                "{feature}: no face that the hole made passes through some points of its \
-                 position sketch; every point stays a position (EV-252)"
-            )));
-        }
-        for feature in &self.referenced_positions {
-            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
-                "{feature}: no face that the hole made passes through some points of its \
+                 selection, and the bodies that they name are unread",
+        ));
+        notes.extend(SldprtLossCode::DesignHolePositionsWitnessed.notes_about(
+            &self.hole_positions,
+            "no face that the hole made passes through some points of its \
+                 position sketch; every point stays a position (EV-252)",
+        ));
+        notes.extend(SldprtLossCode::DesignHolePositionsWitnessed.notes_about(
+            &self.referenced_positions,
+            "no face that the hole made passes through some points of its \
                  position sketch, but the references of the file name its faces at as many \
-                 points as the sketch has. Assumed: every point is a position (EV-252)"
-            )));
-        }
-        for feature in &self.free_positions {
-            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
-                "{feature}: the faces that the hole made pass through each point of its position \
+                 points as the sketch has. Assumed: every point is a position (EV-252)",
+        ));
+        notes.extend(SldprtLossCode::DesignHolePositionsWitnessed.notes_about(
+            &self.free_positions,
+            "the faces that the hole made pass through each point of its position \
                  sketch that no curve uses, and through no other point. Assumed: those points are \
-                 its positions (EV-252)"
-            )));
-        }
-        if !self.fillet_radii.is_empty() {
-            notes.push(
-                SldprtLossCode::DesignFilletRadiusFromRemaining.note(format!(
-                    "fillets that name no `D1` among their dimensions: the one dimension that is \
-                     not the conic ratio states the radius: {}",
-                    NamedCount::of(&self.fillet_radii)
-                )),
-            );
-        }
-        for feature in &self.face_named_seeds {
-            notes.push(
-                SldprtLossCode::DesignPatternSeedsFromCopyFaces.note(format!(
-                    "{feature}: no seed list and no seed of the record names the seeds, so the \
+                 its positions (EV-252)",
+        ));
+        notes.extend(SldprtLossCode::DesignFilletRadiusFromRemaining.notes_about(
+            &self.fillet_radii,
+            "the fillet names no `D1` among its dimensions, so the one dimension that is not the \
+             conic ratio states the radius",
+        ));
+        notes.extend(SldprtLossCode::DesignPatternSeedsFromCopyFaces.notes_about(
+            &self.face_named_seeds,
+            "no seed list and no seed of the record names the seeds, so the \
                  producers of the copy faces name them; a copy face can name a feature that is \
-                 not a seed (DI-41)"
-                )),
-            );
-        }
-        for feature in &self.copied_seeds {
-            notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
-                "{feature}: no copy face names a seed, so the copy identities name the seeds; \
-                 the roster can lack seeds and can name features that are not seeds (DI-41)"
-            )));
-        }
-        for feature in &self.raised_wraps {
-            notes.push(SldprtLossCode::DesignWrapKindAssumed.note(format!(
-                "{feature}: the kind byte of the wrap is 0. Assumed: the wrap raises its sketch, \
-                 the one kind that the bytes 1 and 2 do not state"
-            )));
-        }
-        for feature in &self.named_bodies {
-            notes.push(SldprtLossCode::DesignBodySelectionAssumed.note(format!(
-                "{feature}: the object names the bodies by faces of them, and these are stated; the \
+                 not a seed (DI-41)",
+        ));
+        notes.extend(SldprtLossCode::DesignPatternSeedsFromCopies.notes_about(
+            &self.copied_seeds,
+            "no copy face names a seed, so the copy identities name the seeds; \
+                 the roster can lack seeds and can name features that are not seeds (DI-41)",
+        ));
+        notes.extend(SldprtLossCode::DesignWrapKindAssumed.notes_about(
+            &self.raised_wraps,
+            "the kind byte of the wrap is 0. Assumed: the wrap raises its sketch, \
+                 the one kind that the bytes 1 and 2 do not state",
+        ));
+        notes.extend(SldprtLossCode::DesignBodySelectionAssumed.notes_about(
+            &self.named_bodies,
+            "the object names the bodies by faces of them, and these are stated; the \
                  feature-local body identifiers or paths that it also stores are taken to name the \
-                 same bodies, and are kept as the native text of the selection"
-            )));
-        }
-        for feature in &self.partly_named_seeds {
-            notes.push(SldprtLossCode::DesignPatternSeedsPartlyNamed.note(format!(
-                "{feature}: a copy face names a producer that no single earlier history record \
-                 carries; the roster omits that entry (DI-41)"
-            )));
-        }
-        for feature in &self.unstated_axes {
-            notes.push(SldprtLossCode::DesignPatternAxisFromCopies.note(format!(
-                "{feature}: the objects of the circular pattern state no axis; the axis runs \
+                 same bodies, and are kept as the native text of the selection",
+        ));
+        notes.extend(SldprtLossCode::DesignPatternSeedsPartlyNamed.notes_about(
+            &self.partly_named_seeds,
+            "a copy face names a producer that no single earlier history record \
+                 carries; the roster omits that entry (DI-41)",
+        ));
+        notes.extend(SldprtLossCode::DesignPatternAxisFromCopies.notes_about(
+            &self.unstated_axes,
+            "the objects of the circular pattern state no axis; the axis runs \
                  through the centre about which the copies in the stored solid stand, directed \
-                 so that a right-hand turn carries the seed towards its first copy"
-            )));
-        }
-        for feature in &self.placed_axes {
-            notes.push(SldprtLossCode::DesignPatternAxisFromCopies.note(format!(
-                "{feature}: the copies in the stored solid do not stand about the axis that the \
+                 so that a right-hand turn carries the seed towards its first copy",
+        ));
+        notes.extend(SldprtLossCode::DesignPatternAxisFromCopies.notes_about(
+            &self.placed_axes,
+            "the copies in the stored solid do not stand about the axis that the \
                  objects of the circular pattern state; the axis keeps its reference and its \
                  direction and runs through the centre about which the copies stand, and the \
-                 stored point and direction stay native options"
-            )));
-        }
-        for feature in &self.contradicted_axes {
-            notes.push(SldprtLossCode::DesignPatternAxisContradicted.note(format!(
-                "{feature}: the copies in the stored solid do not stand about the axis that the \
+                 stored point and direction stay native options",
+        ));
+        notes.extend(SldprtLossCode::DesignPatternAxisContradicted.notes_about(
+            &self.contradicted_axes,
+            "the copies in the stored solid do not stand about the axis that the \
                  objects of the circular pattern state; the axis keeps its reference, and the \
-                 stored point and direction stay native options"
-            )));
-        }
-        if !self.helix_frames.is_empty() {
-            let features = self.helix_frames.iter();
-            notes.push(SldprtLossCode::DesignHelixFrameAssumed.note(format!(
-                "{} helices have no curve in the solid: {}. Their turn words and their circle \
-                 give the axis, the radius and the hand. Assumed: the start angle turns from the \
-                 x axis of the sketch about its normal.",
-                self.helix_frames.len(),
-                NamedCount::of(features),
-            )));
-        }
-        if !self.thicken_words.is_empty() {
-            let features = self.thicken_words.iter();
-            notes.push(SldprtLossCode::DesignThickenWordsAssumed.note(format!(
-                "the word after the thickness of a thicken is read as its side, `1` against the \
-                 normal of the surface, as the plates of a stored solid lie, and `0` along it, and \
-                 the next word as the merge of the result; {} thickens rest on it: {}",
-                self.thicken_words.len(),
-                NamedCount::of(features),
-            )));
-        }
-        if !self.extension_methods.is_empty() {
-            notes.push(SldprtLossCode::DesignExtensionMethodAssumed.note(format!(
-                "{} surface extensions store no method that the decoder reads: {}. Assumed: one \
-                 that makes no face of its own continues the surface of each edge, and one that \
-                 does runs on tangent to it.",
-                self.extension_methods.len(),
-                NamedCount::of(&self.extension_methods),
-            )));
-        }
-        if !self.fillet_distances.is_empty() {
-            notes.push(
-                SldprtLossCode::DesignFilletDistanceSideAssumed.note(format!(
-                    "{} fillets have two distances and do not tell which face each lies on: {}. \
-                 Assumed: the first distance lies on the face whose loop runs with the edge, or on \
-                 the first faces of a face fillet.",
-                    self.fillet_distances.len(),
-                    NamedCount::of(&self.fillet_distances),
-                )),
-            );
-        }
-        if !self.plain_domes.is_empty() {
-            notes.push(SldprtLossCode::DesignDomeFormAssumed.note(format!(
-                "{} domes set none of the option bytes that close their object: {}. Assumed: a \
-                 convex cap of the default form.",
-                self.plain_domes.len(),
-                NamedCount::of(&self.plain_domes),
-            )));
-        }
-        for feature in &self.planar_boundaries {
-            notes.push(
-                SldprtLossCode::DesignPlanarBoundaryDefiningPaths.note(format!(
-                    "{feature}: the interval stores no edge selection, so its two defining \
+                 stored point and direction stay native options",
+        ));
+        notes.extend(SldprtLossCode::DesignHelixFrameAssumed.notes_about(
+            &self.helix_frames,
+            "the helix has no curve in the solid. Its turn words and its circle give the axis, the \
+             radius and the hand. Assumed: the start angle turns from the x axis of the sketch \
+             about its normal",
+        ));
+        notes.extend(SldprtLossCode::DesignThickenWordsAssumed.notes_about(
+            &self.thicken_words,
+            "the word after the thickness is read as the side of the thicken, `1` against the \
+             normal of the surface, as the plates of a stored solid lie, and `0` along it, and the \
+             next word as the merge of the result",
+        ));
+        notes.extend(SldprtLossCode::DesignExtensionMethodAssumed.notes_about(
+            &self.extension_methods,
+            "the surface extension stores no method that the decoder reads. Assumed: one that \
+             makes no face of its own continues the surface of each edge, and one that does runs \
+             on tangent to it",
+        ));
+        notes.extend(SldprtLossCode::DesignFilletDistanceSideAssumed.notes_about(
+            &self.fillet_distances,
+            "the fillet has two distances and does not tell which face each lies on. Assumed: the \
+             first distance lies on the face whose loop runs with the edge, or on the first faces \
+             of a face fillet",
+        ));
+        notes.extend(SldprtLossCode::DesignDomeFormAssumed.notes_about(
+            &self.plain_domes,
+            "the dome sets none of the option bytes that close its object. Assumed: a convex cap \
+             of the default form",
+        ));
+        notes.extend(
+            SldprtLossCode::DesignPlanarBoundaryDefiningPaths.notes_about(
+                &self.planar_boundaries,
+                "the interval stores no edge selection, so its two defining \
                      component paths supply the boundary of the planar surface; no stored result \
-                     tests that pair"
-                )),
-            );
-        }
-        for feature in &self.composite_lists {
-            notes.push(
-                SldprtLossCode::DesignCompositeCurveListAssumed.note(format!(
-                "{feature}: the composite curve stores two lists of references that differ, and \
-                 the decoder takes its members from the first; the reading of the second as \
-                 references to earlier curves is assumed (DI-6306)"
-            )),
-            );
-        }
-        if !self.centroid_centers.is_empty() {
-            let features = self.centroid_centers.iter();
-            notes.push(SldprtLossCode::DesignScaleCenterAssumed.note(format!(
-                "{} scales store center word 0, which is read as the centroid of the scaled \
-                 bodies; the reading is assumed until stored parts settle it (EV-249): {}",
-                self.centroid_centers.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.origin_centers.is_empty() {
-            let features = self.origin_centers.iter();
-            notes.push(SldprtLossCode::DesignScaleCenterAssumed.note(format!(
-                "{} scales store center word 1, which is read as the model origin; the reading \
-                 is assumed until stored parts settle it (EV-249): {}",
-                self.origin_centers.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.flex_trims.is_empty() {
-            let features = self.flex_trims.iter();
-            notes.push(SldprtLossCode::DesignFlexTrimNative.note(format!(
-                "{} flexes have a trim plane outside their bodies, whose distance is a native \
-                 option: {}",
-                self.flex_trims.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.split_line_ways.is_empty() {
-            notes.push(
-                SldprtLossCode::DesignSplitLineDirectionAssumed.note(format!(
-                "{} split lines state the direction of their projection by one byte: {}. Assumed: \
-                 the sketch is projected both ways along its normal where the byte is 0, and one \
-                 way where it is 1.",
-                self.split_line_ways.len(),
-                NamedCount::of(&self.split_line_ways),
-            )),
-            );
-        }
-        if !self.body_move_angles.is_empty() {
-            let features = self.body_move_angles.iter();
-            notes.push(SldprtLossCode::DesignBodyMoveAnglesDiffer.note(format!(
-                "the angles that {} body moves store do not make the transform that they store, \
-                 which the design states in place of turns: {}",
-                self.body_move_angles.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.body_mate_sides.is_empty() {
-            let features = self.body_mate_sides.iter();
-            notes.push(SldprtLossCode::DesignBodyMateSideAssumed.note(format!(
-                "{} body moves have a mate of which not exactly one entity is known to be on a \
-                 moved body. Assumed: the first entity of such a mate is on a moved body: {}",
-                self.body_mate_sides.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.split_line_lengths.is_empty() {
-            let features = self.split_line_lengths.iter();
-            notes.push(SldprtLossCode::DesignSplitLineLengthRetained.note(format!(
-                "{} split lines have a dimension of their own, which is read as the length of the \
-                 projection and kept as the native option `sldprt:projection_length` (DI-5040): {}",
-                self.split_line_lengths.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.split_pieces.is_empty() {
-            let features = self.split_pieces.iter();
-            notes.push(SldprtLossCode::DesignSplitPiecesAssumed.note(format!(
-                "no field that states whether a body split consumes a piece is known; {} body \
-                 splits are taken to keep every piece: {}",
-                self.split_pieces.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.thin_corners.is_empty() {
-            let features = self.thin_corners.iter();
-            notes.push(
-                SldprtLossCode::FeatureThinCornerRadiusRetained.note(format!(
-                "no byte is known that turns on the rounding of the corners of a thin wall, or that \
-                 `D7` is its radius; {} thin extrusions keep that length as the native option \
-                 `sldprt:thin_fillet_radius` (CADIR open item 49): {}",
-                self.thin_corners.len(),
-                NamedCount::of(features)
-            )),
-            );
-        }
+                     tests that pair",
+            ),
+        );
+        notes.extend(SldprtLossCode::DesignScaleCenterAssumed.notes_about(
+            &self.centroid_centers,
+            "the scale stores center word 0, which is read as the centroid of the scaled bodies; \
+             the reading is assumed until stored parts settle it (EV-249)",
+        ));
+        notes.extend(SldprtLossCode::DesignScaleCenterAssumed.notes_about(
+            &self.origin_centers,
+            "the scale stores center word 1, which is read as the model origin; the reading is \
+             assumed until stored parts settle it (EV-249)",
+        ));
+        notes.extend(SldprtLossCode::DesignFlexTrimNative.notes_about(
+            &self.flex_trims,
+            "the flex has a trim plane outside its bodies, whose distance is a native option",
+        ));
+        notes.extend(SldprtLossCode::DesignSplitLineDirectionAssumed.notes_about(
+            &self.split_line_ways,
+            "the split line states the direction of its projection by one byte. Assumed: the \
+             sketch is projected both ways along its normal where the byte is 0, and one way where \
+             it is 1",
+        ));
+        notes.extend(SldprtLossCode::DesignBodyMoveAnglesDiffer.notes_about(
+            &self.body_move_angles,
+            "the angles that the body move stores do not make the transform that it stores, which \
+             the design states in place of turns",
+        ));
+        notes.extend(SldprtLossCode::DesignBodyMateSideAssumed.notes_about(
+            &self.body_mate_sides,
+            "the body move has a mate of which not exactly one entity is known to be on a moved \
+             body. Assumed: the first entity of such a mate is on a moved body",
+        ));
+        notes.extend(SldprtLossCode::DesignCompositeCurveListAssumed.notes_about(
+            &self.composite_lists,
+            "the composite curve stores two lists of references that differ, and the decoder takes \
+             its members from the first; the reading of the second as references to earlier curves \
+             is assumed (DI-6306)",
+        ));
         for (place, (feature, clause)) in self.retained_paths.iter().enumerate() {
-            let earlier = self.retained_paths.iter().take(place);
-            if !earlier
-                .clone()
-                .any(|(other, held)| other == feature && held == clause)
-            {
-                let text = format!("{feature} retains {clause}.");
-                notes.push(SldprtLossCode::FeatureSweepPathRetained.note(text));
+            let mut earlier = self.retained_paths.iter().take(place);
+            if !earlier.any(|(other, held)| other == feature && held == clause) {
+                notes.push(
+                    SldprtLossCode::FeatureSweepPathRetained
+                        .note_about(feature, format_args!("the sweep retains {clause}")),
+                );
             }
         }
-        if !self.piece_paths.is_empty() {
-            notes.push(SldprtLossCode::FeatureSweepPathPieceAssumed.note(format!(
-                "{} sweeps name a path sketch that holds a chain of curves and a chain of pieces of \
-                 their carriers, and no record names one chain; the path is taken as the chain that \
-                 ends on the plane of the section: {}",
-                self.piece_paths.len(),
-                NamedCount::of(&self.piece_paths)
-            )));
-        }
-        if !self.sweep_paths.is_empty() {
-            let features = self.sweep_paths.iter();
-            notes.push(
-                SldprtLossCode::FeatureSweepPathOrientationAssumed.note(format!(
-                "{} sweeps read a path of a sketch whose curves do not all run one way, or close; the \
-                 path runs the way of most of them, and a closed path starts at its first curve: {}",
-                self.sweep_paths.len(),
-                NamedCount::of(features)
-            )),
-            );
-        }
-        if !self.shell_sides.is_empty() {
-            let features = self.shell_sides.iter();
-            notes.push(SldprtLossCode::DesignShellSideAssumed.note(format!(
-                "{} shells have zero bytes after their thickness and are taken to have their \
-                 walls inside the body, as the stored solids of such shells show; no field that \
-                 states the side is known: {}",
-                self.shell_sides.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.offset_sides.is_empty() {
-            let features = self.offset_sides.iter();
-            notes.push(SldprtLossCode::DesignOffsetSideAssumed.note(format!(
-                "{} offsets of faces are taken along the normals of their faces, or against them \
-                 where the object states a reversal; the normal that this flag refers to is \
-                 not established (DI-126): {}",
-                self.offset_sides.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.surface_words.is_empty() {
-            let features = self.surface_words.iter();
-            notes.push(SldprtLossCode::DesignSurfaceWordsAssumed.note(format!(
-                "the closing words of a surface feature are read as its solid, its merge, its \
-                 closed gap or the kind of its ruled lines, the flag of a cut by a surface as \
-                 the side that it keeps, and the boxes of a trim as the pieces that it \
-                 keeps, because the features that follow agree with this reading; {} features \
-                 rest on it: {}",
-                self.surface_words.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.rib_words.is_empty() {
-            let features = self.rib_words.iter();
-            notes.push(SldprtLossCode::DesignRibWordsAssumed.note(format!(
-                "the flags 0x1, 0x2 and 0x10 of a rib are read as growth along the sketch normal, \
-                 thickness on both sides and growth to the other side of the curves, as the walls \
-                 of ribs in a stored solid lie; the end at which a draft states the thickness is \
-                 not read; {} ribs rest on it: {}",
-                self.rib_words.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.sweep_options.is_empty() {
-            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
-                "Sweep guide curves, path alignment and cap settings remain in native records: {}",
-                NamedCount::of(&self.sweep_options)
-            )));
-        }
-        if !self.body_deletions.is_empty() {
-            let features = self.body_deletions.iter();
-            notes.push(SldprtLossCode::DesignBodyRetentionAssumed.note(format!(
-                "{} body deletions store no compact mode field, and no other field that states \
-                 whether they delete or keep their selected bodies is known; they are taken to \
-                 delete them: {}",
-                self.body_deletions.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.sweep_walls.is_empty() {
-            notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
-                "Sweep options that state a thin wall were not read and remain in native records: {}",
-                NamedCount::of(&self.sweep_walls)
-            )));
-        }
-        if !self.sweep_laws.is_empty() {
-            let features = self.sweep_laws.iter();
-            notes.push(SldprtLossCode::DesignSweepLawAssumed.note(format!(
-                "the options of {} sweeps refer to no curve but the path, and no field that states \
-                 the law of the section is known; the section is taken to follow the path without a twist, as in each \
-                 sweep whose solid shows its law: {}",
-                self.sweep_laws.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.sweep_merges.is_empty() {
-            let features = self.sweep_merges.iter();
-            notes.push(SldprtLossCode::FeatureSweepMergeAssumed.note(format!(
-                "{} sweeps of a generated circle join the bodies, though no record states that \
-                 they merge: {}",
-                self.sweep_merges.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.draft_pulls.is_empty() {
-            notes.push(SldprtLossCode::DesignDraftPullSenseAssumed.note(format!(
-                "{} drafts state the plane that gives their pull and no sense that the decoder \
-                 reads: {}. Assumed: the pull runs along the normal of the plane.",
-                self.draft_pulls.len(),
-                NamedCount::of(&self.draft_pulls),
-            )));
-        }
-        if !self.draft_edges.is_empty() {
-            let features = self.draft_edges.iter();
-            notes.push(SldprtLossCode::DesignDraftSideNative.note(format!(
-                "{} drafts take the faces beside their parting edges; the word of each edge, which \
-                 can state the side, is a native option: {}",
-                self.draft_edges.len(),
-                NamedCount::of(features),
-            )));
-        }
-        if !self.draft_roles.is_empty() {
-            let features = self.draft_roles.iter();
-            notes.push(
-                SldprtLossCode::FeatureDraftAddressedRolesAssumed.note(format!(
-                "{} Drafts store addressed face-reference wrappers, whose fields do not tell a \
-                 neutral-plane Draft from a step or parting-line Draft; the first wrapper is \
-                 read as the neutral plane and the rest as the drafted faces: {}",
-                self.draft_roles.len(),
-                NamedCount::of(features)
-            )),
-            );
-        }
-        if !self.chamfer_orders.is_empty() {
-            let features = self.chamfer_orders.iter();
-            notes.push(
-                SldprtLossCode::FeatureChamferDistanceOrderAssumed.note(format!(
-                    "{} chamfers of two distances whose dimension names give no order take the \
-                 record order as the first and the second distance: {}",
-                    self.chamfer_orders.len(),
-                    NamedCount::of(features)
-                )),
-            );
-        }
-        if !self.chamfer_flags.is_empty() {
-            let features = self.chamfer_flags.iter();
-            notes.push(SldprtLossCode::FeatureChamferReferenceAssumed.note(format!(
-                "{} chamfers take their reference face by the flag byte before their edge, \
-                 which no stored point of their dimension confirms: {}",
-                self.chamfer_flags.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.chamfer_references.is_empty() {
-            let features = self.chamfer_references.iter();
-            notes.push(SldprtLossCode::FeatureChamferReferenceAssumed.note(format!(
-                "{} chamfers of several edges state the reference face of one edge; every other \
-                 edge is taken to have its reference face on the same side of the selected or \
-                 shared face: {}",
-                self.chamfer_references.len(),
-                NamedCount::of(features)
-            )));
-        }
-        if !self.chamfer_record_edges.is_empty() {
-            let features = self.chamfer_record_edges.iter();
-            notes.push(
-                SldprtLossCode::FeatureChamferRecordEdgesAssumed.note(format!(
-                    "{} chamfers hold one edge vector outside their mark records, which \
-                 repeats a reference of the records; the edge references of the records \
-                 are taken as the edges that the chamfer blends, and can name further \
-                 edges that it does not blend: {}",
-                    self.chamfer_record_edges.len(),
-                    NamedCount::of(features)
-                )),
-            );
-        }
-        let mut foreign = |code: SldprtLossCode, features: &[FeatureId], what: &str| {
-            if !features.is_empty() {
-                notes.push(code.note(format!(
-                    "{} operands are entities of another document of the assembly that the part \
-                     is edited in; {what}: {}",
-                    features.len(),
-                    NamedCount::of(features)
-                )));
-            }
-        };
-        foreign(
-            SldprtLossCode::DesignInContextCopyUnread,
+        notes.extend(SldprtLossCode::FeatureSweepPathPieceAssumed.notes_about(
+            &self.piece_paths,
+            "the sweep names a path sketch that holds a chain of curves and a chain of pieces of \
+             their carriers, and no record names one chain; the path is taken as the chain that \
+             ends on the plane of the section",
+        ));
+        notes.extend(SldprtLossCode::DesignRibWordsAssumed.notes_about(
+            &self.rib_words,
+            "the flags 0x1, 0x2 and 0x10 of the rib are read as growth along the sketch normal, \
+             thickness on both sides and growth to the other side of the curves, as the walls of \
+             ribs in a stored solid lie; the end at which a draft states the thickness is not read",
+        ));
+        notes.extend(SldprtLossCode::DesignSplitLineLengthRetained.notes_about(
+            &self.split_line_lengths,
+            "the split line has a dimension of its own, which is read as the length of the \
+             projection and kept as the native option `sldprt:projection_length` (DI-5040)",
+        ));
+        notes.extend(SldprtLossCode::FeatureSplitOperandsUnread.notes_about(
+            &self.split_pieces_unread,
+            "the decoder does not read a piece, a face of a piece or a surface that the body split \
+             names before its tools",
+        ));
+        notes.extend(SldprtLossCode::DesignSplitPiecesAssumed.notes_about(
+            &self.split_pieces,
+            "no field that states whether a body split consumes a piece is known. Assumed: the \
+             split keeps every piece",
+        ));
+        notes.extend(SldprtLossCode::FeatureThinCornerRadiusRetained.notes_about(
+            &self.thin_corners,
+            "no byte is known that turns on the rounding of the corners of a thin wall, or that \
+             `D7` is its radius; the extrusion keeps that length as the native option \
+             `sldprt:thin_fillet_radius` (CADIR open item 49)",
+        ));
+        notes.extend(SldprtLossCode::FeatureSweepPathOrientationAssumed.notes_about(
+            &self.sweep_paths,
+            "the sweep reads a path of a sketch whose curves do not all run one way, or close; the \
+             path runs the way of most of them, and a closed path starts at its first curve",
+        ));
+        notes.extend(SldprtLossCode::DesignShellSideAssumed.notes_about(
+            &self.shell_sides,
+            "the shell has zero bytes after its thickness and is taken to have its walls inside \
+             the body, as the stored solids of such shells show; no field that states the side is \
+             known",
+        ));
+        notes.extend(SldprtLossCode::DesignOffsetSideAssumed.notes_about(
+            &self.offset_sides,
+            "the offset is taken along the normals of its faces, or against them where the object \
+             states a reversal; the normal that this flag refers to is not established (DI-126)",
+        ));
+        notes.extend(SldprtLossCode::DesignSurfaceWordsAssumed.notes_about(
+            &self.surface_words,
+            "the closing words of a surface feature are read as its solid, its merge, its closed \
+             gap or the kind of its ruled lines, the flag of a cut by a surface as the side that \
+             it keeps, and the boxes of a trim as the pieces that it keeps, because the features \
+             that follow agree with this reading",
+        ));
+        notes.extend(SldprtLossCode::FeatureSweepOptionsRetained.notes_about(
+            &self.sweep_options,
+            "the guide curves, the path alignment and the cap settings of the sweep remain in \
+             native records",
+        ));
+        notes.extend(SldprtLossCode::DesignBodyRetentionAssumed.notes_about(
+            &self.body_deletions,
+            "the body deletion stores no compact mode field, and no other field that states \
+             whether it deletes or keeps its selected bodies is known; it is taken to delete \
+             them",
+        ));
+        notes.extend(SldprtLossCode::FeatureSweepOptionsRetained.notes_about(
+            &self.sweep_walls,
+            "the sweep options that state a thin wall were not read and remain in native records",
+        ));
+        notes.extend(SldprtLossCode::DesignSweepLawAssumed.notes_about(
+            &self.sweep_laws,
+            "the options of the sweep refer to no curve but the path and do not have the form that \
+             holds a twist, and no other field that states the law of the section is known; the \
+             section is taken to follow the path without a twist, as in each sweep whose solid \
+             shows its law",
+        ));
+        notes.extend(SldprtLossCode::FeatureSweepMergeAssumed.notes_about(
+            &self.sweep_merges,
+            "the sweep of a generated circle joins the bodies, though no record states that it \
+             merges",
+        ));
+        notes.extend(SldprtLossCode::DesignDraftPullSenseAssumed.notes_about(
+            &self.draft_pulls,
+            "the draft states the plane that gives its pull and no sense that the decoder reads. \
+             Assumed: the pull runs along the normal of the plane",
+        ));
+        notes.extend(SldprtLossCode::DesignDraftSideNative.notes_about(
+            &self.draft_edges,
+            "the draft takes the faces beside its parting edges; the word of each edge, which can \
+             state the side, is a native option",
+        ));
+        notes.extend(
+            SldprtLossCode::FeatureDraftAddressedRolesAssumed.notes_about(
+                &self.draft_roles,
+                "the draft stores addressed face-reference wrappers, whose fields do not tell a \
+             neutral-plane draft from a step or parting-line draft; the first wrapper is read as \
+             the neutral plane and the rest as the drafted faces",
+            ),
+        );
+        notes.extend(SldprtLossCode::FeatureChamferDistanceOrderAssumed.notes_about(
+            &self.chamfer_orders,
+            "the dimension names of the chamfer give no order of its two distances, so the record \
+             order gives the first and the second distance",
+        ));
+        notes.extend(SldprtLossCode::FeatureChamferReferenceAssumed.notes_about(
+            &self.chamfer_flags,
+            "the chamfer takes its reference face by the flag byte before its edge, which no \
+             stored point of its dimension confirms",
+        ));
+        notes.extend(SldprtLossCode::FeatureChamferReferenceAssumed.notes_about(
+            &self.chamfer_references,
+            "the chamfer of several edges states the reference face of one edge; every other edge \
+             is taken to have its reference face on the same side of the selected or shared face",
+        ));
+        notes.extend(SldprtLossCode::FeatureChamferRecordEdgesAssumed.notes_about(
+            &self.chamfer_record_edges,
+            "the chamfer holds one edge vector outside its mark records, which repeats a reference \
+             of the records; the edge references of the records are taken as the edges that the \
+             chamfer blends, and can name further edges that it does not blend",
+        ));
+        notes.extend(SldprtLossCode::DesignInContextCopyUnread.notes_about(
             &self.foreign.picked,
-            "the geometry that the part backs up with the reference stays in the native stream",
-        );
-        foreign(
-            SldprtLossCode::DesignInContextConfigurationAssumed,
+            "an operand is an entity of another document of the assembly that the part is edited \
+             in; of the geometry that the part backs up with the reference, only the plane of a \
+             flat face that an extrude ends at is read; the rest stays in the native stream",
+        ));
+        notes.extend(SldprtLossCode::DesignInContextConfigurationAssumed.notes_about(
             &self.foreign.configured,
-            "the configuration that the reference names is taken as that of the assembly",
-        );
-        if !self.native.is_empty() {
-            let features = self.native.iter();
-            notes.push(SldprtLossCode::DesignOperandNative.note(format!(
-                "{} features pick an operand that the decoder does not resolve, by its native \
-                 name alone: {}",
-                self.native.len(),
-                NamedCount::of(features)
-            )));
-        }
-        let profiles = self
-            .unread
-            .iter()
-            .filter(|(_, operand)| *operand == EXTRUDE_PROFILE)
-            .map(|(feature, _)| feature.as_str().to_owned())
-            .collect::<Vec<_>>();
-        if !profiles.is_empty() {
-            notes.push(SldprtLossCode::DesignExtrudeProfileUnresolved.note(format!(
-                "extrudes without a resolved profile sketch or region selection: {}",
-                NamedCount::of(profiles)
-            )));
-        }
-        for (operand, features) in &by_group(self.unread.iter().map(|(f, o)| (*o, f))) {
+            "an operand is an entity of another document of the assembly that the part is edited \
+             in; the configuration that the reference names is taken as that of the assembly",
+        ));
+        notes.extend(SldprtLossCode::DesignOperandNative.notes_about(
+            &self.native,
+            "the feature picks an operand that the decoder does not resolve, by its native name \
+             alone",
+        ));
+        for (feature, operand) in &self.unread {
             let code = match *operand {
+                EXTRUDE_PROFILE => SldprtLossCode::DesignExtrudeProfileUnresolved,
                 PATTERN_SEEDS => SldprtLossCode::DesignPatternSeedsUnread,
                 PATTERN_AXIS => SldprtLossCode::DesignPatternAxisUnread,
                 PATTERN_COUNT => SldprtLossCode::DesignPatternCountUnread,
@@ -738,72 +557,49 @@ impl Out {
                 PATTERN_SPACING => SldprtLossCode::DesignPatternSpacingNative,
                 _ => continue,
             };
-            notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
+            notes.push(code.note_about(
+                feature,
+                format_args!("the decoder does not resolve {operand}"),
+            ));
         }
-        if !self.fill_patterns.is_empty() {
-            let features = self.fill_patterns.iter();
-            notes.push(SldprtLossCode::DesignPatternLayoutNative.note(format!(
-                "{} fill patterns keep their layout, and the seed that a pattern makes itself, as \
-                 native options: {}",
-                self.fill_patterns.len(),
-                NamedCount::of(features),
-            )));
-        }
-        if !self.pattern_centers.is_empty() {
-            let features = self.pattern_centers.iter();
-            notes.push(
-                SldprtLossCode::DesignSketchPatternCenterAssumed.note(format!(
-                "{} circular patterns of sketches name no center point that stands where their \
-                 copies turn about; each is assumed to turn about the point of its sketch, or its \
-                 origin, that stands there: {}",
-                self.pattern_centers.len(),
-                NamedCount::of(features),
-            )),
-            );
-        }
-        if !self.deformations.is_empty() {
-            let features = self.deformations.iter();
-            notes.push(SldprtLossCode::DesignDeformationNative.note(format!(
-                "{} deforms and freeforms name the faces that they shape; the curves, points and \
-                 control values that state the new shape stay in the native records: {}",
-                self.deformations.len(),
-                NamedCount::of(features),
-            )));
-        }
-        if !self.gussets.is_empty() {
-            let features = self.gussets.iter();
-            notes.push(SldprtLossCode::DesignGussetShapeNative.note(format!(
-                "{} gussets keep the dimensions of their shape as native options: {}",
-                self.gussets.len(),
-                NamedCount::of(features),
-            )));
-        }
-        if !self.molds.is_empty() {
-            let features = self.molds.iter();
-            notes.push(SldprtLossCode::DesignMoldOperandNative.note(format!(
-                "{} mold features keep the operands that CADIR has no form for as native options; \
-                 the loops of a shut-off surface stand in one boundary: {}",
-                self.molds.len(),
-                NamedCount::of(features),
-            )));
-        }
-        if !self.weld_beads.is_empty() {
-            let features = self.weld_beads.iter();
-            notes.push(SldprtLossCode::DesignWeldBeadNative.note(format!(
-                "{} weld beads keep their face sets, sizes and side words as native options: {}",
-                self.weld_beads.len(),
-                NamedCount::of(features),
-            )));
-        }
-        if !self.members.is_empty() {
-            let features = self.members.iter();
-            notes.push(SldprtLossCode::DesignMemberLayoutNative.note(format!(
-                "{} structural members keep the placement of the profile, the words of the segments \
-                 and the trims as native options: {}",
-                self.members.len(),
-                NamedCount::of(features),
-            )));
-        }
+        notes.extend(SldprtLossCode::DesignMacroOperandNative.notes_about(
+            &self.macros,
+            "the macro feature keeps its references, settings and dimensions as native options",
+        ));
+        notes.extend(SldprtLossCode::DesignPatternLayoutNative.notes_about(
+            &self.fill_patterns,
+            "the fill pattern keeps its layout, and the seed that a pattern makes itself, as \
+             native options",
+        ));
+        notes.extend(SldprtLossCode::DesignSketchPatternCenterAssumed.notes_about(
+            &self.pattern_centers,
+            "the circular pattern of a sketch names no center point that stands where its copies \
+             turn about. Assumed: it turns about the point of its sketch, or its origin, that \
+             stands there",
+        ));
+        notes.extend(SldprtLossCode::DesignDeformationNative.notes_about(
+            &self.deformations,
+            "the deform or freeform names the faces that it shapes; the curves, points and control \
+             values that state the new shape stay in the native records",
+        ));
+        notes.extend(SldprtLossCode::DesignGussetShapeNative.notes_about(
+            &self.gussets,
+            "the gusset keeps the dimensions of its shape as native options",
+        ));
+        notes.extend(SldprtLossCode::DesignMoldOperandNative.notes_about(
+            &self.molds,
+            "the mold feature keeps the operands that CADIR has no form for as native options; the \
+             loops of a shut-off surface stand in one boundary",
+        ));
+        notes.extend(SldprtLossCode::DesignWeldBeadNative.notes_about(
+            &self.weld_beads,
+            "the weld bead keeps its face sets, sizes and side words as native options",
+        ));
+        notes.extend(SldprtLossCode::DesignMemberLayoutNative.notes_about(
+            &self.members,
+            "the structural member keeps the placement of the profile, the words of the segments \
+             and the trims as native options",
+        ));
         notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
     }

@@ -261,3 +261,35 @@ fn a_bare_stream_with_non_utf8_description_tail_reads_its_nodes() {
         assert_eq!(records.nodes().count(), 1);
     });
 }
+
+#[test]
+fn a_bare_tag_list_is_rewritten_with_the_width_of_each_reference() {
+    with_decode_context(|_ctx| {
+        let mut cells = header("SCH_1_13006", None);
+        cells.extend([
+            Cell::U16(88),
+            Cell::U32(2),
+            Cell::I16(4),
+            Cell::I16(7),
+            Cell::I16(-7234),
+            Cell::I16(1),
+            Cell::U16(29),
+            Cell::I16(3),
+        ]);
+        cells.extend(point_fields(7));
+        cells.extend(TERMINATOR);
+        let (bare, neutral) = streams(&cells);
+        assert_eq!(
+            read(&bare).unwrap(),
+            BareStream {
+                binary: neutral.clone(),
+                stop: None,
+                user_field_words: 0,
+                nonzero_user_fields: false,
+            }
+        );
+        let records = PrimaryRecords::read(&neutral).unwrap().unwrap();
+        assert!(records.is_complete());
+        assert_eq!(records.records().len(), 2);
+    });
+}
