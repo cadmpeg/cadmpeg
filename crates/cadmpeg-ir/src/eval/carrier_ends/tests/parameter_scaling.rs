@@ -2,6 +2,7 @@
 
 use super::super::*;
 use crate::geometry::pcurve::PcurveNurbs;
+use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::{Point2, Vector3};
 use crate::{ids::SurfaceId, index::ModelIndex};
 #[test]

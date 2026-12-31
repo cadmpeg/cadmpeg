@@ -5,6 +5,7 @@
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_ir::eval::fraction_agreement::AGREEMENT_FRACTIONS;
 
 use super::SampledRecovery;
 
@@ -23,7 +24,6 @@ impl<'a> TolerantEdges<'a> {
     /// Those whose curve is unknown, or a construction whose stored fit is wider
     /// than the edge tolerance.
     pub fn of(ir: &'a cadmpeg_ir::CadIr) -> Self {
-        use cadmpeg_ir::eval::fraction_agreement::AGREEMENT_FRACTIONS;
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::identity_hash::FastBuildHasher;
         use std::collections::HashSet;

@@ -5,7 +5,7 @@ use cadmpeg_ir::geometry::pcurve::{
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
 
-use super::UseIntervals;
+use super::{line_span_on_nurbs, surface_point, vertex_parameter, UseIntervals};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
@@ -210,10 +210,14 @@ fn a_ring_between_two_vertices_at_one_place_takes_the_sense_in_which_it_turns() 
         let model = uses(&ir);
         let surface = model.face_surface(&coedge).expect("the face surface");
         [-0.05, 0.02].map(|share| {
-            model
-                .surface_point(surface, &circle.geometry, share * RESOLUTION)
-                .expect("the evaluation completes")
-                .expect("a point")
+            surface_point(
+                EvaluationAdmission::Standard,
+                surface,
+                &circle.geometry,
+                share * RESOLUTION,
+            )
+            .expect("the evaluation completes")
+            .expect("a point")
         })
     };
     move_vertex(&mut ir, 0, before);
@@ -296,10 +300,14 @@ fn one_pcurve_of_a_chain_takes_no_interval_from_the_edge_ends() {
     let circle = ir.geometry.pcurves[ir.geometry.pcurves.len() - 1].clone();
     let model = uses(&ir);
     let surface = model.face_surface(&ir.geometry.coedges[0]);
-    let start = model
-        .surface_point(surface.expect("the face surface"), &circle.geometry, 0.0)
-        .expect("the evaluation completes")
-        .expect("a point");
+    let start = surface_point(
+        EvaluationAdmission::Standard,
+        surface.expect("the face surface"),
+        &circle.geometry,
+        0.0,
+    )
+    .expect("the evaluation completes")
+    .expect("a point");
     move_vertex(&mut ir, 0, start);
     let ranged = |ir: &CadIr| {
         uses(ir)
@@ -410,10 +418,14 @@ fn a_vertex_parameter_on_a_plane_takes_no_period_lift() {
     let line = PcurveGeometry::Line(
         LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, slope)).expect("a line pcurve"),
     );
-    let parameter = uses(&ir)
-        .vertex_parameter(&plane, &line, Point3::new(1.0, slope + across, 0.0))
-        .expect("the evaluation completes")
-        .expect("a parameter");
+    let parameter = vertex_parameter(
+        EvaluationAdmission::Standard,
+        &plane,
+        &line,
+        Point3::new(1.0, slope + across, 0.0),
+    )
+    .expect("the evaluation completes")
+    .expect("a parameter");
     assert!(
         (parameter - 1.0).abs() <= EPS_DERIVED_PARAMETER,
         "{parameter}"
@@ -504,17 +516,12 @@ fn a_line_pcurve_on_a_folded_sheet_takes_the_line_parameters_nearest_its_vertice
 
 #[test]
 fn a_line_pcurve_outside_the_knot_rectangle_takes_no_nearest_parameter() {
-    use cadmpeg_ir::math::Point3;
-
     let ir = folded_sheet_line_cube([0.8, 0.95]);
     let face_surface = ir.geometry.surfaces.last().expect("the folded sheet");
     let outside = PcurveGeometry::Line(
         LinePcurve::try_new(Point2::new(2.0, 0.0), Point2::new(0.0, 1.0)).expect("a line pcurve"),
     );
-    let parameter = uses(&ir)
-        .line_parameter_on_nurbs(face_surface, &outside, Point3::new(0.8, 0.09, 0.0))
-        .expect("the evaluation completes");
-    assert_eq!(parameter, None);
+    assert_eq!(line_span_on_nurbs(face_surface, &outside), None);
 }
 
 #[test]
