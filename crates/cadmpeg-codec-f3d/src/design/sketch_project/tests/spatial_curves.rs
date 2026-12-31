@@ -68,7 +68,7 @@ fn curve(
     }
 }
 
-fn relation(state: u64, members: [u32; 2]) -> SketchRelation {
+fn relation<const N: usize>(state: u64, members: [u32; N]) -> SketchRelation {
     SketchRelation::try_new(
         cadmpeg_f3d_native::records::sketch_relations::SketchRelationDraft {
             id: "f3d:Design/BulkStream.dat:relation#205".into(),
@@ -405,4 +405,37 @@ fn spatial_midpoint_accepts_arc() {
             SpatialSketchConstraintDefinition::Midpoint { .. }
         )
     ));
+}
+
+#[test]
+fn a_line_within_the_linear_tolerance_of_a_sketch_axis_is_parallel_to_it() {
+    let placement = placement();
+    let sketch = crate::record_ids::neutral_spatial_sketch_id(&placement);
+    let curves = [curve(201, 1, None)];
+    let entity = SpatialSketchEntity::new(
+        cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, 1, 0),
+        sketch.clone(),
+        SpatialSketchGeometry::line(Point3::new(1.0, 2.0, 3.0), Point3::new(1.0, 12.0, 3.000_01))
+            .unwrap(),
+    )
+    .with_native_ref(Some("f3d:Design/BulkStream.dat:curve#201".to_owned()));
+    let constraints = project_spatial_sketch_constraints(
+        std::slice::from_ref(&placement),
+        &[relation(0x40, [201])],
+        &[],
+        &curves,
+        &[],
+        std::slice::from_ref(&entity),
+        1.0e-4,
+    );
+    assert!(
+        matches!(
+            &constraints[..],
+            [constraint] if matches!(
+                constraint.definition,
+                SpatialSketchConstraintDefinition::ParallelToDirection { .. }
+            )
+        ),
+        "{constraints:?}"
+    );
 }

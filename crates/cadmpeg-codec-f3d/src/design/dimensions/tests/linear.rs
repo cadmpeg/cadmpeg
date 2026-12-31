@@ -940,6 +940,46 @@ fn exact_pair_suppresses_counted_frames_in_its_containing_companion() {
         std::slice::from_ref(&spatial_sketch),
         &symmetry_entities,
     );
+    let mut near_entities = spatial_entities.clone();
+    near_entities.push(
+        crate::design::sketches::SpatialSketchEntity::new(
+            axis_entity.id().clone(),
+            axis_entity.sketch.clone(),
+            SpatialSketchGeometry::line(
+                Point3::new(-1.0, 1.000_005, 0.0),
+                Point3::new(1.0, 1.000_005, 0.0),
+            )
+            .unwrap(),
+        )
+        .with_native_ref(axis_entity.native_ref.clone()),
+    );
+    let near_constraints = crate::design::dimensions::project_spatial_dimension_constraints(
+        &crate::design::dimensions::DimensionConstraintInputs {
+            placements: std::slice::from_ref(&placement),
+            parameters: std::slice::from_ref(&symmetry_parameter),
+            owners: std::slice::from_ref(&owner),
+            pairs: &[],
+            groups: std::slice::from_ref(&symmetry_group),
+            annotation_frames: &[],
+            null_pairs: &[],
+            companions: std::slice::from_ref(&companion),
+            recipe_records: &[],
+            points: &points,
+            curves: std::slice::from_ref(&axis_record),
+            entities: &[],
+        },
+        std::slice::from_ref(&spatial_sketch),
+        &near_entities,
+        1.0e-4,
+    )
+    .constraints;
+    assert!(
+        near_constraints.iter().any(|constraint| matches!(
+            constraint.definition,
+            SpatialSketchConstraintDefinition::Symmetric { .. }
+        )),
+        "a reflection within the linear tolerance: {near_constraints:#?}"
+    );
     assert_eq!(symmetry_constraints.len(), 2, "{symmetry_constraints:#?}");
     assert!(symmetry_constraints.iter().any(|constraint| matches!(
         &constraint.definition,

@@ -457,3 +457,24 @@ fn a_half_circle_with_its_ends_on_the_axis_mirrors_the_other_half_only() {
     assert!(mirrors(&half(0.0, PI), &half(PI, 2.0 * PI)));
     assert!(!mirrors(&half(0.0, PI), &half(0.0, PI)));
 }
+
+#[test]
+fn lines_of_lengths_within_the_linear_tolerance_are_equal() {
+    let lines = [("first", 10.0), ("second", 10.000_01)].map(|(name, length)| {
+        entity(
+            name,
+            SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(length, 0.0)).unwrap(),
+        )
+    });
+    assert_eq!(
+        counted_role_relation_at_tolerance(
+            &[&lines[0], &lines[1]],
+            &[SketchConstraintKind::Equal],
+            1.0e-4,
+        ),
+        Some(SketchConstraintDefinition::Equal {
+            first: lines[0].id().clone(),
+            second: lines[1].id().clone(),
+        })
+    );
+}
