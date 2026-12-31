@@ -6,7 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -19,14 +19,12 @@ use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::index::dangling::Links;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::loop_order::open_joints;
-use cadmpeg_ir::topology::Edge;
+use cadmpeg_ir::topology::{Edge, LoopBoundary};
 use cadmpeg_ir::{Annotations, Exactness};
 use cadmpeg_parasolid::xt::encode::{NoConeRecord, WritableModel};
 
@@ -681,45 +679,103 @@ pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<I
 /// The faces that reach a missing record through their loops, coedges, edges or
 /// vertices, each with the record that is missing.
 fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, String)> {
-    let index = BodyIndex::new(geometry);
-    let records = index.records();
+    let records = TopologyRecords::new(geometry);
+    let loop_faces = geometry
+        .faces
+        .iter()
+        .flat_map(|face| {
+            face.loops
+                .stated()
+                .map(move |loop_| (loop_.as_str(), face.id.as_str()))
+        })
+        .collect::<HashMap<_, _>>();
     let mut dangling = Vec::new();
+    let mut missing = |face, present: bool, role: &str, target: &str| {
+        if !present {
+            dangling.push((face, format!("missing {role} {target}")));
+        }
+        present
+    };
     for face in &geometry.faces {
         let id = face.id.as_str();
-        let mut found = |role: &str, target: &str| {
-            dangling.push((id, format!("missing {role} {target}")));
-        };
-        face.missing_links(records, &mut found);
-        let mut met = HashSet::new();
-        index.walk(UsedRecord::Face(&face.id), |record| {
-            let new = met.insert(record.as_str());
-            if new {
-                match record {
-                    UsedRecord::Loop(id) => {
-                        if let Some(record) = records.loops(id.as_str()) {
-                            record.missing_links(records, &mut found);
-                        }
-                    }
-                    UsedRecord::Coedge(id) => {
-                        if let Some(record) = records.coedges(id.as_str()) {
-                            record.missing_links(records, &mut found);
-                        }
-                    }
-                    UsedRecord::Edge(id) => {
-                        if let Some(record) = records.edges(id.as_str()) {
-                            record.missing_links(records, &mut found);
-                        }
-                    }
-                    UsedRecord::Vertex(id) => {
-                        if let Some(record) = records.vertices(id.as_str()) {
-                            record.missing_links(records, &mut found);
-                        }
-                    }
-                    _ => {}
+        let (shell, surface) = (face.shell.as_str(), face.surface.as_str());
+        missing(id, records.shells(shell).is_some(), "shell", shell);
+        missing(id, records.surfaces(surface).is_some(), "surface", surface);
+        for loop_ in face.loops.stated() {
+            let row = records.loops(loop_.as_str());
+            missing(id, row.is_some(), "loop", loop_.as_str());
+            let Some(row) = row else { continue };
+            let owner = row.face.as_str();
+            missing(id, records.faces(owner).is_some(), "face", owner);
+            for coedge in row.coedges() {
+                let present = records.coedges(coedge.as_str()).is_some();
+                missing(id, present, "coedge", coedge.as_str());
+            }
+            let (vertex, pcurves) = match &row.boundary {
+                LoopBoundary::Vertex { vertex, pcurves } => (Some(vertex), pcurves.as_slice()),
+                LoopBoundary::Ring(_) => (None, [].as_slice()),
+            };
+            let uses = match &row.boundary {
+                LoopBoundary::Ring(ring) => ring.vertex_uses(),
+                LoopBoundary::Vertex { .. } => &[],
+            };
+            for use_ in uses {
+                let after = use_.after.as_str();
+                let present = records.coedges(after).is_some();
+                missing(id, present, "coedge", after);
+            }
+            for vertex in vertex
+                .into_iter()
+                .chain(uses.iter().map(|use_| &use_.vertex))
+            {
+                let row = records.vertices(vertex.as_str());
+                missing(id, row.is_some(), "vertex", vertex.as_str());
+                if let Some(point) = row.map(|row| row.point.as_str()) {
+                    missing(id, records.points(point).is_some(), "point", point);
                 }
             }
-            new
-        });
+            for use_ in pcurves
+                .iter()
+                .chain(uses.iter().flat_map(|use_| &use_.pcurves))
+            {
+                let pcurve = use_.pcurve.as_str();
+                missing(id, records.pcurves(pcurve).is_some(), "pcurve", pcurve);
+            }
+        }
+    }
+    for coedge in &geometry.coedges {
+        let Some(&face) = loop_faces.get(coedge.owner_loop.as_str()) else {
+            continue;
+        };
+        let next = coedge.radial_next.as_str();
+        missing(
+            face,
+            records.coedges(next).is_some(),
+            "radial partner",
+            next,
+        );
+        for use_ in &coedge.pcurves {
+            let pcurve = use_.pcurve.as_str();
+            missing(face, records.pcurves(pcurve).is_some(), "pcurve", pcurve);
+        }
+        if let Some(use_curve) = &coedge.use_curve {
+            let curve = use_curve.curve.as_str();
+            missing(face, records.curves(curve).is_some(), "curve", curve);
+        }
+        let edge = records.edges(coedge.edge.as_str());
+        missing(face, edge.is_some(), "edge", coedge.edge.as_str());
+        let Some(edge) = edge else { continue };
+        if let Some(curve) = edge.curve() {
+            let present = records.curves(curve.as_str()).is_some();
+            missing(face, present, "curve", curve.as_str());
+        }
+        for vertex in edge.vertices() {
+            let row = records.vertices(vertex.as_str());
+            missing(face, row.is_some(), "vertex", vertex.as_str());
+            if let Some(point) = row.map(|row| row.point.as_str()) {
+                missing(face, records.points(point).is_some(), "point", point);
+            }
+        }
     }
     dangling
 }

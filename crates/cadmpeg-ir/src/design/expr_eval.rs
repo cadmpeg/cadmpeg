@@ -970,23 +970,36 @@ pub fn parameter_expression_matches<'a, R>(
 pub fn boolean_parameter_value<'a>(
     chain: &[&'a crate::design::configuration::DesignConfiguration],
     parameter: &crate::design::ids::ParameterId,
+    records: &impl crate::design::configuration::ParameterLookup<'a>,
+) -> Option<bool> {
+    use crate::design::configuration::{nearest_parameter, ParameterCaches, Stated};
+    let over = |target: &crate::design::ids::ParameterId| {
+        nearest_parameter(
+            chain.iter().map(|level| &level.overrides.parameters),
+            target,
+        )
+    };
+    let record = |target: &crate::design::ids::ParameterId| records.parameter(target);
+    let program = |program: &crate::design::ids::ParameterProgramId| records.program(program);
+    let mut caches = ParameterCaches::new(Stated::of(chain), &over, &record, &program);
+    boolean_cache_or_evaluation(&mut caches, &over, &record, parameter)
+}
+
+/// [`boolean_parameter_value`] with the caches of one reading, where `over`
+/// gives the override in force for a parameter.
+pub(crate) fn boolean_cache_or_evaluation<'a>(
+    caches: &mut crate::design::configuration::ParameterCaches<'a, '_>,
+    over: &dyn Fn(
+        &crate::design::ids::ParameterId,
+    ) -> Option<&'a crate::design::configuration::ParameterOverride>,
     record: &dyn Fn(
         &crate::design::ids::ParameterId,
     ) -> Option<&'a crate::design::parameter::DesignParameter>,
-    program: &dyn Fn(
-        &crate::design::ids::ParameterProgramId,
-    ) -> Option<&'a crate::design::program::ParameterProgram>,
+    parameter: &crate::design::ids::ParameterId,
 ) -> Option<bool> {
-    use crate::design::configuration::{ParameterCaches, Stated};
     use crate::design::dimension::RefTarget;
     use crate::design::expr::{Expression, Neutral};
     use crate::design::parameter::ParameterDefinition;
-    let over = |target: &crate::design::ids::ParameterId| {
-        chain
-            .iter()
-            .find_map(|level| level.overrides.parameters.get(target))
-    };
-    let mut caches = ParameterCaches::new(Stated::of(chain), &over, record, program);
     let target = record(parameter)?;
     if let Some(value) = caches.of(target) {
         return match value {

@@ -381,10 +381,16 @@ macro_rules! declare_topology {
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+            }
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("nested topology references")?;
                 let mut local = std::collections::HashSet::new();
-                $(for entity in &self.$field {local.insert(entity.id.as_str());})*
-                $(self.$field.visit_identity_references(ctx, &mut |id| if local.contains(id) {Ok(())} else {visitor(id)})?;)*
+                $(for entity in &self.$field {local.insert((entity.id.as_str(), <$ty as crate::schema::EntitySchema>::KIND));})*
+                $(self.$field.visit_typed_references(ctx, &mut |id, kind| match kind {
+                    crate::schema::rewrite::typed::ReferenceKind::Arena(arena) if local.contains(&(id, arena)) => Ok(()),
+                    _ => visitor(id, kind),
+                })?;)*
                 Ok(())
             }
             fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self,cadmpeg_core::CodecError> {
@@ -532,10 +538,11 @@ macro_rules! declare_topology {
                 SortedTopology { $($field: sorted_model_value!(self, $field),)* }
             }
 
-            pub(crate) fn identities(&self) -> Vec<&str> {
-                let mut ids = Vec::new();
-                $(ids.extend(self.$field.iter().map(crate::schema::ArenaRecord::record_identity));)*
-                ids
+            /// The identity of each record, arena by arena.
+            #[doc(hidden)]
+            pub fn identities(&self) -> impl Iterator<Item = &str> {
+                std::iter::empty()
+                    $(.chain(self.$field.iter().map(crate::schema::ArenaRecord::record_identity)))*
             }
 
             #[doc(hidden)]

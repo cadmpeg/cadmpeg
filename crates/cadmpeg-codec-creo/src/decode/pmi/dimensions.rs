@@ -201,7 +201,7 @@ pub(super) fn transfer(
             continue;
         }
         if fields.duplicate {
-            conflicting.push(record.clone());
+            conflicting.push((record.clone(), String::new()));
         }
         let mut partial = fields.invalid;
         let Some(kind_text) = std::str::from_utf8(kind)
@@ -359,7 +359,7 @@ pub(super) fn transfer(
     }
     push_callouts(ctx, &projected, index, ir, annotations, losses)?;
 
-    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_naming(
+    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_about(
         "Transferred dimensions have an invalid attribute value or an unresolved tolerance mode",
         &unresolved,
     ));
@@ -381,20 +381,16 @@ pub(super) fn transfer(
             super::pmi_record(format_args!("{}:{}", dimension.owner_type, dimension.owner))
         })
         .collect::<Vec<_>>();
-    for (code, text, names) in [
-        (
-            CreoLossCode::PmiFirstAttributeAssumed,
-            "Dimensions use the first value of conflicting attributes",
-            conflicting,
-        ),
-        (
-            CreoLossCode::PmiAssociationsUnresolved,
-            "Dimensional annotations have unresolved geometric targets",
-            untargeted,
-        ),
-    ] {
-        losses.extend(code.notes_naming(text, &names));
-    }
+    losses.extend(super::annotation_notes(
+        ir,
+        CreoLossCode::PmiFirstAttributeAssumed,
+        "The dimension uses the first value of conflicting attributes",
+        &conflicting,
+    ));
+    losses.extend(CreoLossCode::PmiAssociationsUnresolved.notes_about(
+        "Dimensional annotations have unresolved geometric targets",
+        &untargeted,
+    ));
     if !projected.is_empty() {
         losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
             "{} dimensional annotation(s) have unresolved display state.",
@@ -440,7 +436,7 @@ pub(super) fn transfer(
             assumed_angular_units,
         ),
     ] {
-        losses.extend(code.notes_naming(text, &names));
+        losses.extend(code.notes_about(text, &names));
     }
     if length_dimensions != 0 {
         if let Some(conflict) = &source.length_unit_conflict {

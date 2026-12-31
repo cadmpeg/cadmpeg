@@ -336,7 +336,7 @@ pub(in crate::validate) struct States<'a> {
     extent: Option<ExtentIndex<'a>>,
     pub(super) extents: Vec<Arc<Extent<'a>>>,
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
-    extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
+    extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), Option<usize>>,
     pub(super) instances: Vec<Instance<'a>>,
     unproduced: FastMap<&'a str, FastSet<&'a str>>,
     /// Why the records that some bodies reach could not be read.
@@ -344,7 +344,8 @@ pub(in crate::validate) struct States<'a> {
 }
 
 pub(super) struct Chain<'s, 'a> {
-    pub(super) layers: Vec<(&'a Topology, &'s FastMap<&'a str, u16>)>,
+    /// Each delta, newest first, with the arenas it removes each id from.
+    pub(super) layers: Vec<(&'a StateDelta, &'s FastMap<&'a str, u16>)>,
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
@@ -527,13 +528,15 @@ impl<'a> States<'a> {
         }
         let mut extents_by_scope: FastMap<&'a str, Vec<usize>> =
             FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
-        let mut extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize> =
+        let mut extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), Option<usize>> =
             FastMap::with_capacity_and_hasher(extents.len(), FastBuildHasher::default());
         for (i, extent) in extents.iter().enumerate() {
             extents_by_scope.entry(extent.scope).or_default().push(i);
-            extent_by_scope_position
-                .entry((extent.scope, PositionKey::of(&extent.state.at)))
-                .or_insert(i);
+            cadmpeg_core::decode::insert_unique(
+                &mut extent_by_scope_position,
+                (extent.scope, PositionKey::of(&extent.state.at)),
+                i,
+            );
         }
         let chains = StateChains::new(
             evaluations,
@@ -586,7 +589,9 @@ impl<'a> States<'a> {
     pub(super) fn extent(&self, scope: &str, at: PositionKey<'_>) -> Option<Arc<Extent<'a>>> {
         self.extent_by_scope_position
             .get(&(scope, at))
-            .map(|&i| self.extents[i].clone())
+            .copied()
+            .flatten()
+            .map(|i| self.extents[i].clone())
     }
 
     pub(super) fn extents_for_scope(&self, scope: &str) -> Vec<Arc<Extent<'a>>> {
@@ -1029,7 +1034,9 @@ impl<'a> States<'a> {
                 Bottom::Current(scope, position) => self
                     .extent_by_scope_position
                     .get(&(scope, position))
-                    .map(|&extent| &self.extents[extent].state.poses),
+                    .copied()
+                    .flatten()
+                    .map(|extent| &self.extents[extent].state.poses),
             };
             let base_mark = walk.3.len();
             if let Some(root_poses) = root_poses {
@@ -1123,7 +1130,7 @@ impl<'a> States<'a> {
             last = index;
             let at = self.layers[index].as_ref()?;
             let content = at.evaluation.content.as_ref()?;
-            layers.push((&content.delta.records, &at.removed));
+            layers.push((&content.delta, &at.removed));
         }
         Some(Chain {
             layers,

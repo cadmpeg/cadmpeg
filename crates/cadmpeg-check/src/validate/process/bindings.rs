@@ -20,6 +20,7 @@ pub(super) fn check_bindings(
     for record in walked {
         let id = record.id;
         for choice in &record.found.choices {
+            let at = &choice.at;
             for parameter in &choice.parameters {
                 if !records.parameters.contains_key(parameter.as_str()) {
                     super::error(
@@ -27,8 +28,7 @@ pub(super) fn check_bindings(
                         id,
                         cadmpeg_ir::rule!(
                             "process.choice-names-no-process-parameter",
-                            "`Choice` at {} names {parameter}, which is no process parameter",
-                            choice.at
+                            "`Choice` at {at} names {parameter}, which is no process parameter"
                         ),
                     );
                 }
@@ -39,8 +39,7 @@ pub(super) fn check_bindings(
                     id,
                     cadmpeg_ir::rule!(
                         "process.choice-names-no-parameter-states-no",
-                        "`Choice` at {} names no parameter and states no value",
-                        choice.at
+                        "`Choice` at {at} names no parameter and states no value"
                     ),
                 );
             }
