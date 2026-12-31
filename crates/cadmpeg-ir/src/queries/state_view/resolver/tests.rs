@@ -14,8 +14,10 @@ use crate::design::names::{NativeName, NativeNameValue};
 use crate::design::refs::{Evaluated, RecordRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{PathStep, StepRef};
+use crate::math::Point3;
 use crate::products::{InstanceBodies, ProductDefinition, Storage};
 use crate::queries::entities::upsert;
+use crate::scalar::FinitePoint3;
 use crate::topology::{Body, BodyKind, Region};
 use crate::transform::Transform;
 
@@ -794,6 +796,200 @@ fn resolve_with_parent_advances_incrementally_and_preserves_scope_and_limits() {
         ir.resolved_evaluation_state(&id("evaluation", 20), &limits)
             .unwrap()
     );
+}
+
+/// A session that keeps nothing composes a state straight from its parent. It must give what
+/// the session that shares records gives: the same records in the same order.
+#[test]
+fn composing_from_the_parent_alone_equals_the_shared_session() {
+    let delta = |removed: Vec<RecordRef>, bodies: Vec<Body>, regions: Vec<Region>| StateDelta {
+        removed,
+        records: crate::brep::Topology {
+            bodies,
+            regions,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let deltas = [
+        // More records than a scan without an index covers, one of them stated twice.
+        delta(
+            Vec::new(),
+            (1..=40)
+                .chain([7])
+                .map(|key| body(key, Some(&format!("first {key}"))))
+                .collect(),
+            (1..=5).map(|key| region(key, key)).collect(),
+        ),
+        // One record removed, one replaced, one new.
+        delta(
+            vec![RecordRef::Body(id("body", 3))],
+            vec![body(9, Some("replaced")), body(41, None)],
+            Vec::new(),
+        ),
+        // Removed and stated again: it moves to the end. An unknown removal does nothing.
+        delta(
+            vec![
+                RecordRef::Body(id("body", 1)),
+                RecordRef::Body(id("body", 20)),
+                RecordRef::Body(id("body", 999)),
+                RecordRef::Region(id("region", 2)),
+            ],
+            vec![
+                body(20, Some("again")),
+                body(42, None),
+                body(42, Some("twice")),
+            ],
+            vec![region(6, 20)],
+        ),
+        // Every record of one kind goes.
+        delta(
+            [1, 3, 4, 5, 6]
+                .map(|key| RecordRef::Region(id("region", key)))
+                .to_vec(),
+            Vec::new(),
+            Vec::new(),
+        ),
+        delta(Vec::new(), Vec::new(), Vec::new()),
+        delta(Vec::new(), Vec::new(), vec![region(8, 9)]),
+    ];
+    let mut ir = chain_document(1, false, 1);
+    ir.design.evaluations.clear();
+    for (at, delta) in (1_u32..).zip(deltas) {
+        let base = if at == 1 {
+            StateBase::Empty
+        } else {
+            StateBase::Evaluation(id("evaluation", at - 1))
+        };
+        ir.design.evaluations.push(eval_record(at, 1, base, delta));
+    }
+    let limits = ResourceLimits::default();
+    let mut alone = ir.evaluation_resolver().with_max_cached_states(0);
+    let mut sharing = ir.evaluation_resolver();
+    let mut parent_id = id("evaluation", 1);
+    let mut parent = alone.resolve(&parent_id, &limits).unwrap();
+    for at in 2..=6 {
+        let next = id("evaluation", at);
+        let state = alone
+            .resolve_with_parent(&parent_id, &parent, &next, &limits)
+            .unwrap();
+        assert_eq!(state, sharing.resolve(&next, &limits).unwrap(), "{next}");
+        (parent_id, parent) = (next, state);
+    }
+    let bodies = &parent.records().bodies;
+    assert_eq!(bodies.len(), 40);
+    assert_eq!(
+        bodies[bodies.len() - 2..],
+        [body(20, Some("again")), body(42, Some("twice"))]
+    );
+
+    // Only a session that keeps nothing goes the direct way, and the two ways look up a
+    // different number of identities.
+    let first = alone.resolve(&id("evaluation", 1), &limits).unwrap();
+    let hashed = |kept: usize| {
+        let mut session = ir.evaluation_resolver().with_max_cached_states(kept);
+        session
+            .resolve_with_parent(&id("evaluation", 1), &first, &id("evaluation", 2), &limits)
+            .unwrap();
+        session.stats().hashed_identities
+    };
+    assert_ne!(hashed(0), hashed(1));
+}
+
+/// The cases a comparison of states hides or a delta alone does not reach: a restated record
+/// that differs in the sign of a zero only, two records of one identity in the parent, and an
+/// identity removed from an arena other than the one its reference names.
+#[test]
+fn composing_from_the_parent_alone_keeps_equal_records_and_duplicates_alike() {
+    let point = |key: u32, x: f64| {
+        let position = FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap();
+        crate::topology::Point::new(id("point", key), position, None)
+    };
+    let mut ir = chain_document(1, false, 1);
+    ir.design.evaluations.clear();
+    ir.design.evaluations.push(eval_record(
+        1,
+        1,
+        StateBase::Empty,
+        StateDelta {
+            records: crate::brep::Topology {
+                points: vec![point(1, 0.0), point(2, 1.0)],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    ir.design.evaluations.push(eval_record(
+        2,
+        1,
+        StateBase::Evaluation(id("evaluation", 1)),
+        StateDelta {
+            // The reference names a body; the record of that identity is a point.
+            removed: vec![RecordRef::Body(id("point", 2))],
+            records: crate::brep::Topology {
+                points: vec![point(1, -0.0)],
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ));
+    let limits = ResourceLimits::default();
+    let mut alone = ir.evaluation_resolver().with_max_cached_states(0);
+    let parent = alone.resolve(&id("evaluation", 1), &limits).unwrap();
+    let state = alone
+        .resolve_with_parent(&id("evaluation", 1), &parent, &id("evaluation", 2), &limits)
+        .unwrap();
+    let shared = ir
+        .evaluation_resolver()
+        .resolve(&id("evaluation", 2), &limits)
+        .unwrap();
+    // Neither a comparison nor the wire form tells the zeros apart; the debug text does.
+    let text = |points: &[crate::topology::Point]| format!("{points:?}");
+    assert_eq!(state, shared);
+    assert_eq!(
+        text(&state.records().points),
+        text(&shared.records().points)
+    );
+    assert_eq!(text(&state.records().points), text(&[point(1, 0.0)]));
+    assert_ne!(text(&[point(1, 0.0)]), text(&[point(1, -0.0)]));
+    assert_eq!(state.records().points.len(), 1);
+
+    // Of two records that compare equal the first stays, also in an empty arena.
+    let signed = [point(1, 0.0), point(1, -0.0)];
+    let mut hashed = 0;
+    let composed = composed_arena(&[], &HashSet::default(), &signed, &mut hashed);
+    let mut arena = SharedArena::default();
+    upsert_arena(&mut arena, &mut None, &signed, &mut hashed);
+    assert_eq!(text(&composed), text(&arena.to_vec()));
+    assert_eq!(text(&composed), text(&signed[..1]));
+
+    // A composed state holds each identity once, so two of one are given to both ways directly.
+    let twice = [
+        body(1, Some("first")),
+        body(2, None),
+        body(1, Some("second")),
+        body(3, None),
+    ];
+    for (removed, incoming) in [
+        (vec!["test:resolver:body#2"], vec![body(1, Some("new"))]),
+        (vec!["test:resolver:body#1"], vec![body(4, None)]),
+        (
+            vec!["test:resolver:body#1"],
+            vec![body(1, Some("new")), body(3, Some("new"))],
+        ),
+        (Vec::new(), vec![body(1, Some("a")), body(1, Some("b"))]),
+    ] {
+        let mut hashed = 0;
+        let set: HashSet<&str, FastBuildHasher> = removed.iter().copied().collect();
+        let composed = composed_arena(&twice, &set, &incoming, &mut hashed);
+        let mut arena = SharedArena::from_exact(twice.iter().cloned());
+        let mut index = None;
+        if !removed.is_empty() {
+            remove_from_arena(&mut arena, &mut index, &removed, None, &mut hashed);
+        }
+        upsert_arena(&mut arena, &mut index, &incoming, &mut hashed);
+        assert_eq!(composed, arena.to_vec(), "{removed:?}");
+    }
 }
 
 #[test]
