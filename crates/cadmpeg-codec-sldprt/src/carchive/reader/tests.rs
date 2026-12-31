@@ -624,3 +624,26 @@ fn a_flat_pattern_fixes_the_first_of_two_faces() {
     assert_eq!(FixedFace::of(None, Some(&one)), None);
     assert_eq!(FixedFace::of(Some(WalkedEntity::Curve(1)), None), None);
 }
+
+#[test]
+fn an_edge_with_an_identity_of_its_own_keeps_the_two_faces_that_bound_it() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let hop = |class: &str, id: u8| WalkedFaceHop {
+        class: class.to_owned(),
+        fid: 42,
+        ts: 7,
+        own: vec![id, 0, 0, 0],
+        wraps: None,
+    };
+    let [first, second] = [1, 2].map(|id| hop("moFromSktEntSurfIdRep_c", id));
+    let edge = hop("moSimpleEdgeIdRep_c", 3);
+    let lists = [&first, &second].map(|face| face.list().expect("a listed face"));
+    reader.edge_sides = vec![
+        (4, vec![first, second, edge.clone()]),
+        (14, vec![edge.clone(), edge]),
+    ];
+    assert_eq!(reader.edge_faces_in(0..10), Some(lists));
+    assert_eq!(reader.edge_faces_in(10..20), None);
+    assert_eq!(reader.edge_faces_in(20..30), None);
+}

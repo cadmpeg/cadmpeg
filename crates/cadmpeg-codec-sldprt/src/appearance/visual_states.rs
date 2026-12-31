@@ -29,6 +29,8 @@ use crate::sole::sole;
 use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::mfc_string;
 
+use super::{merge, Choice, Layer};
+
 /// The most own words an identity class writes (`sldprt.md` §2.3).
 const IDENTITY_OWN_WORDS: usize = 3;
 
@@ -42,13 +44,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) bodies: &'a [NativeIdentity<BodyId>],
 }
 
-#[derive(Clone)]
-pub(crate) struct Choice {
-    pub(crate) rank: u8,
-    pub(crate) ordinal: usize,
-    pub(crate) definition: Option<AppearanceDefinition>,
-}
-
 #[derive(Default)]
 pub(crate) struct Plan {
     pub(crate) faces: BTreeMap<FaceId, Choice>,
@@ -56,25 +51,6 @@ pub(crate) struct Plan {
     pub(crate) unresolved: usize,
     pub(crate) unresolved_details: Vec<super::UnresolvedAppearanceBinding>,
     pub(crate) assumed: Vec<super::AssumedFaceTarget>,
-}
-
-fn merge(choices: &mut BTreeMap<FaceId, Choice>, face: FaceId, incoming: Choice) {
-    match choices.entry(face) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(incoming);
-        }
-        std::collections::btree_map::Entry::Occupied(mut entry) => {
-            let previous = entry.get_mut();
-            if incoming.rank > previous.rank {
-                *previous = incoming;
-            } else if incoming.rank == previous.rank
-                && previous.definition.as_ref().map(|d| d.color)
-                    != incoming.definition.as_ref().map(|d| d.color)
-            {
-                previous.definition = None;
-            }
-        }
-    }
 }
 
 fn named_configuration<'a>(
@@ -209,29 +185,16 @@ fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
     Some((producer, timestamp))
 }
 
-fn abutting_identity<'a>(
-    bytes: &[u8],
-    at: usize,
-    declared: &BTreeMap<usize, &'a str>,
-) -> Option<(usize, Option<&'a str>)> {
-    let mut unclassified = None;
-    for words in 0..=IDENTITY_OWN_WORDS {
-        let Some(head) = words
+/// Every identity head that ends up to `IDENTITY_OWN_WORDS` words before `at`,
+/// shortest own-word run first.
+fn abutting_heads(bytes: &[u8], at: usize) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    (0..=IDENTITY_OWN_WORDS).filter_map(move |words| {
+        let head = words
             .checked_mul(4_usize)
             .and_then(|word_bytes| hop::LEN.checked_add(word_bytes))
-            .and_then(|total| at.checked_sub(total))
-        else {
-            continue;
-        };
-        if identity_head(bytes, head).is_none() {
-            continue;
-        }
-        if let Some(&name) = declared.get(&head) {
-            return Some((head, Some(name)));
-        }
-        unclassified.get_or_insert(head);
-    }
-    unclassified.map(|head| (head, None))
+            .and_then(|total| at.checked_sub(total))?;
+        identity_head(bytes, head).map(|_| head)
+    })
 }
 
 fn faces_with_list(faces: &[NativeIdentity<FaceId>], list: &[u32]) -> BTreeSet<FaceId> {
@@ -280,19 +243,6 @@ fn faces_with_words(
         .collect()
 }
 
-/// The words of an identity object's own-word run, longest first, at least one
-/// word. The object can end up to two words before the record it targets
-/// (`sldprt.md` §8). A run that compares no word names a face on the producer
-/// and the timestamp alone, which the record does not state.
-fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
-    (1..=own.len() / 4).rev().map(move |words| {
-        match words.checked_mul(4_usize).and_then(|end| own.get(..end)) {
-            Some(slice) => slice,
-            None => own,
-        }
-    })
-}
-
 enum FaceScope {
     Face {
         face: FaceId,
@@ -309,21 +259,43 @@ fn appearance_face(
     inputs: &Inputs<'_>,
     colour: Color,
 ) -> FaceScope {
-    let Some((head, class)) = abutting_identity(bytes, at, declared) else {
+    let declared_head =
+        abutting_heads(bytes, at).find_map(|head| Some((head, *declared.get(&head)?)));
+    let words_match = || {
+        (1..=IDENTITY_OWN_WORDS).rev().find_map(|words| {
+            abutting_heads(bytes, at).rev().find_map(|head| {
+                let (producer, timestamp) = identity_head(bytes, head)?;
+                let run = bytes
+                    .get(head.checked_add(hop::LEN)?..at)?
+                    .get(..words.checked_mul(4_usize)?)?;
+                let faces = faces_with_words(inputs.faces, producer, timestamp, run);
+                (faces.len() == 1).then_some((head, faces))
+            })
+        })
+    };
+    let matched = match declared_head {
+        Some(_) => None,
+        None => words_match(),
+    };
+    let Some(head) = declared_head
+        .map(|(head, _)| head)
+        .or_else(|| matched.as_ref().map(|(head, _)| *head))
+        .or_else(|| abutting_heads(bytes, at).next())
+    else {
         return FaceScope::Unresolved(String::new(), "the record carries no identity object");
     };
     let Some((producer, timestamp)) = identity_head(bytes, head) else {
         return FaceScope::Unresolved(String::new(), "the identity object has no head");
     };
     let identity = format!("{producer}:{timestamp}");
-    let Some(own) = head
-        .checked_add(hop::LEN)
-        .and_then(|start| bytes.get(start..at))
-    else {
-        return FaceScope::Unresolved(identity, "the identity object runs past the record");
-    };
-    let named = match class {
-        Some(name) => {
+    let named = match declared_head {
+        Some((_, name)) => {
+            let Some(own) = head
+                .checked_add(hop::LEN)
+                .and_then(|start| bytes.get(start..at))
+            else {
+                return FaceScope::Unresolved(identity, "the identity object runs past the record");
+            };
             let Some(run) = hops::own_words(name)
                 .and_then(|words| words.checked_mul(4_usize))
                 .and_then(|end| own.get(..end))
@@ -343,12 +315,7 @@ fn appearance_face(
                 }
             }
         }
-        None => own_word_runs(own)
-            .find_map(|run| {
-                let faces = faces_with_words(inputs.faces, producer, timestamp, run);
-                (faces.len() == 1).then_some(faces)
-            })
-            .unwrap_or_default(),
+        None => matched.map(|(_, faces)| faces).unwrap_or_default(),
     };
     let Some(face) = sole(named) else {
         return FaceScope::Unresolved(identity, "the identity object names no single current face");
@@ -579,7 +546,7 @@ pub(crate) fn resolve(
                                 &mut plan.faces,
                                 face.clone(),
                                 Choice {
-                                    rank: 1,
+                                    layer: Layer::Part,
                                     ordinal: section.ordinal(),
                                     definition: Some(definition.clone()),
                                 },
@@ -588,12 +555,12 @@ pub(crate) fn resolve(
                     }
                 }
             }
-            let rank = match class.name.as_str() {
-                "moCompHolder_c" => 1,
-                "moCompSolidBody_c" => 2,
-                "moCompFeature_c" => 3,
-                "moCompFace_c" => 4,
-                name if crate::word::is_surf_id_rep_class(name) => 4,
+            let layer = match class.name.as_str() {
+                "moCompHolder_c" => Layer::Part,
+                "moCompSolidBody_c" => Layer::Body,
+                "moCompFeature_c" => Layer::Feature,
+                "moCompFace_c" => Layer::Face,
+                name if crate::word::is_surf_id_rep_class(name) => Layer::Face,
                 _ => continue,
             };
             let Some(last_record) = class.content.end().checked_sub(record::LEN - 1) else {
@@ -603,7 +570,7 @@ pub(crate) fn resolve(
                 let Some(definition) = record_definition(section, bytes, at) else {
                     continue;
                 };
-                if rank == 4 {
+                if layer == Layer::Face {
                     let resolved = match appearance_face(
                         bytes,
                         at,
@@ -628,7 +595,7 @@ pub(crate) fn resolve(
                                 &mut plan.faces,
                                 face.clone(),
                                 Choice {
-                                    rank: 4,
+                                    layer: Layer::Face,
                                     ordinal: section.ordinal(),
                                     definition: Some(definition),
                                 },
@@ -658,7 +625,7 @@ pub(crate) fn resolve(
                                 &mut plan.faces,
                                 target.clone(),
                                 Choice {
-                                    rank: 4,
+                                    layer: Layer::Face,
                                     ordinal: section.ordinal(),
                                     definition: None,
                                 },
@@ -667,23 +634,25 @@ pub(crate) fn resolve(
                     }
                     continue;
                 }
-                let targets = match rank {
-                    1 => Some(scope.clone()),
-                    2 => body_identity(&bytes[class.content.start()..class.content.end()])
-                        .and_then(|value| {
-                            let candidates: BTreeSet<_> = inputs
-                                .bodies
-                                .iter()
-                                .filter(|identity| {
-                                    identity.values.as_slice() == [value]
-                                        && bodies.contains(&identity.target)
-                                })
-                                .map(|identity| identity.target.clone())
-                                .collect();
-                            (candidates.len() == 1)
-                                .then(|| faces_of_bodies(inputs.geometry, &candidates))
-                        }),
-                    3 => {
+                let targets = match layer {
+                    Layer::Part => Some(scope.clone()),
+                    Layer::Body => body_identity(
+                        &bytes[class.content.start()..class.content.end()],
+                    )
+                    .and_then(|value| {
+                        let candidates: BTreeSet<_> = inputs
+                            .bodies
+                            .iter()
+                            .filter(|identity| {
+                                identity.values.as_slice() == [value]
+                                    && bodies.contains(&identity.target)
+                            })
+                            .map(|identity| identity.target.clone())
+                            .collect();
+                        (candidates.len() == 1)
+                            .then(|| faces_of_bodies(inputs.geometry, &candidates))
+                    }),
+                    Layer::Feature => {
                         let source = at
                             .checked_add(record::FEATURE_SOURCE_ID)
                             .and_then(|off| View::u32_le_at(bytes, off));
@@ -724,7 +693,7 @@ pub(crate) fn resolve(
                                     &mut plan.faces,
                                     face.clone(),
                                     Choice {
-                                        rank: 3,
+                                        layer: Layer::Feature,
                                         ordinal: section.ordinal(),
                                         definition: None,
                                     },
@@ -736,7 +705,7 @@ pub(crate) fn resolve(
                             Some(faces.resolved)
                         })
                     }
-                    _ => None,
+                    Layer::Face => None,
                 };
                 if let Some(targets) = targets {
                     for target in targets.intersection(&scope) {
@@ -744,7 +713,7 @@ pub(crate) fn resolve(
                             &mut plan.faces,
                             target.clone(),
                             Choice {
-                                rank,
+                                layer,
                                 ordinal: section.ordinal(),
                                 definition: Some(definition.clone()),
                             },
@@ -755,9 +724,9 @@ pub(crate) fn resolve(
                     plan.unresolved_details
                         .push(super::UnresolvedAppearanceBinding {
                             owner_class: class.name.clone(),
-                            identity: match rank {
-                                2 => "body".to_owned(),
-                                3 => at
+                            identity: match layer {
+                                Layer::Body => "body".to_owned(),
+                                Layer::Feature => at
                                     .checked_add(record::FEATURE_SOURCE_ID)
                                     .and_then(|off| View::u32_le_at(bytes, off))
                                     .map(|source| source.to_string())
@@ -778,7 +747,7 @@ pub(crate) fn resolve(
                             &mut plan.faces,
                             target.clone(),
                             Choice {
-                                rank,
+                                layer,
                                 ordinal: section.ordinal(),
                                 definition: None,
                             },

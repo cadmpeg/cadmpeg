@@ -357,7 +357,9 @@ fn a_revolve_takes_the_mid_plane_end_of_its_object() {
 fn a_body_split_names_its_tools_and_its_bodies() {
     use crate::carchive::reader::WalkedEntity;
     use crate::carchive::references::ReferenceList;
+    use crate::carchive::surface_words::PieceBox;
     use cadmpeg_ir::design::ops::body::{Kept, PieceForm, SplitMode, SplitTool};
+    use cadmpeg_ir::design::options::NativeOption;
 
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Plane1" id="5"/><Feature Name="Boss1" id="7"/><Feature Name="Split1" id="9"/></Keywords>"#,
@@ -367,26 +369,59 @@ fn a_body_split_names_its_tools_and_its_bodies() {
             ("moSplit_c", "Split1", 9),
         ],
     );
-    let native = crate::test_support::native::load_under(
+    let mut native = crate::test_support::native::load_under(
         ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
     .unwrap();
-    let lane = &native.feature_input_lanes[0];
+    let lane = native.feature_input_lanes[0].clone();
     let name = lane.names.iter().find(|name| name.value == "Split1");
     let at = usize::try_from(name.unwrap().offset).unwrap();
     let body = || Some(WalkedEntity::Body(Some(vec![0, 7, 1, 1])));
     let plane = || Some(WalkedEntity::Datum(5));
     let absent = || Some(WalkedEntity::BodyIds(Vec::new()));
-    for (tools, piece, single, read) in [
-        (Some(vec![plane()]), body(), true, true),
-        (Some(vec![plane()]), absent(), true, true),
-        (Some(vec![plane(), body()]), body(), false, true),
-        (Some(vec![None]), body(), false, false),
-        (None, body(), false, false),
+    let piece_box = |count, faces| PieceBox {
+        at: at + 1,
+        center_m: [0.0, 0.0, 0.002],
+        faces,
+        identities: Vec::new(),
+        number: 3,
+        count,
+    };
+    let face = || vec![vec![74, 7, 1, 0, 2]];
+    // A face that no earlier feature makes.
+    let made = || vec![vec![53, 9_999, 1, 0, 1]];
+    // The last two hold a piece without a face, and no surfaces before the tools.
+    for (tools, piece, single, read, count, faces, prefix) in [
+        (Some(vec![plane()]), body(), true, true, 2, face(), true),
+        (Some(vec![plane()]), absent(), true, true, 3, face(), true),
+        (
+            Some(vec![plane(), body()]),
+            body(),
+            false,
+            true,
+            2,
+            face(),
+            true,
+        ),
+        (Some(vec![None]), body(), false, false, 2, face(), true),
+        (None, body(), false, false, 2, face(), true),
+        (Some(vec![plane()]), body(), true, true, 2, Vec::new(), true),
+        (Some(vec![plane()]), body(), true, true, 2, face(), false),
+        (Some(vec![plane()]), body(), true, true, 2, made(), true),
     ] {
+        let unnamed = faces == made();
         let whole = tools.is_some();
+        let complete = !faces.is_empty() && prefix;
+        let mut records = native.feature_histories[0].features.iter_mut();
+        let record = records.find(|record| record.name == "Split1").unwrap();
+        let count_name = cadmpeg_core::nonblank_literal!("SplitSurfaceReferenceCount");
+        if prefix {
+            record.properties.insert(count_name, "1".to_owned());
+        } else {
+            record.properties.remove("SplitSurfaceReferenceCount");
+        }
         let lists = [tools, Some(vec![body()]), Some(vec![piece])];
         let lists = lists.into_iter().enumerate();
         let lists = lists.map(|(index, items)| ReferenceList {
@@ -394,7 +429,9 @@ fn a_body_split_names_its_tools_and_its_bodies() {
             items,
         });
         let mut exact = ExactProfiles::default();
-        walk_of(&mut exact, &lane.id).reference_lists = lists.collect();
+        let walk = walk_of(&mut exact, &lane.id);
+        walk.reference_lists = lists.collect();
+        walk.surfaces.boxes = vec![piece_box(Some(count), face()), piece_box(None, faces)];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -425,6 +462,35 @@ fn a_body_split_names_its_tools_and_its_bodies() {
                 })
             ),
             whole
+        );
+        let counted = count == 2;
+        let pieces = split.native_options.values().next();
+        let lengths = match pieces {
+            Some(NativeOption::List(pieces)) => pieces
+                .iter()
+                .map(|piece| match piece {
+                    NativeOption::List(values) => values.len(),
+                    _ => 0,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if let Some(NativeOption::List(pieces)) = pieces {
+            let Some(NativeOption::List(second)) = pieces.last() else {
+                panic!("a piece is a list")
+            };
+            let kept = second
+                .iter()
+                .any(|value| matches!(value, NativeOption::List(_)));
+            assert_eq!(kept, unnamed);
+        }
+        let second = if complete || !prefix { 3 } else { 2 };
+        let expected = if counted { vec![3, second] } else { Vec::new() };
+        assert_eq!(lengths, expected);
+        let code = SldprtLossCode::FeatureSplitOperandsUnread.kind();
+        assert_eq!(
+            typed.operations.iter().any(|note| note.code == code),
+            !counted || !complete
         );
         let code = SldprtLossCode::DesignSplitPiecesAssumed.kind();
         assert_eq!(typed.operations.iter().any(|note| note.code == code), whole);
@@ -686,7 +752,11 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
             name: "Sweep1".to_owned(),
             section: None,
             path,
-            options: options.map(|(diameter_m, thin)| WalkedSweepOptions { thin, diameter_m }),
+            options: options.map(|(diameter_m, thin)| WalkedSweepOptions {
+                thin,
+                diameter_m,
+                ..WalkedSweepOptions::default()
+            }),
             curve,
         };
         walk_of(&mut exact, &native.feature_input_lanes[0].id).sweeps = vec![sweep];
@@ -1255,7 +1325,7 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
 
 #[test]
 fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
-    use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedList};
+    use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedFaceHop, WalkedList};
     use crate::resolved_features::profiles::ExactProfiles;
 
     let ir = part_with_history(
@@ -1270,20 +1340,39 @@ fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
     let lane = &native.feature_input_lanes[0];
     let name = lane.names.iter().find(|name| name.value == "Chamfer1");
     let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
-    for (lists, stated) in [
-        (vec![vec![walked.clone()], vec![], vec![]], true),
-        (vec![vec![walked], vec![face], vec![]], false),
-        (vec![], false),
+    let own = |id: u8| WalkedFaceHop {
+        class: "moSimpleEdgeIdRep_c".to_owned(),
+        fid: 42,
+        ts: 7,
+        own: vec![id, 0, 0, 0],
+        wraps: None,
+    };
+    let identity = |id| Some(WalkedEntity::Identity(Box::new(own(id))));
+    let beside = || Some(WalkedEntity::Beside(vec![own(3), own(4)]));
+    let bounding = Some(WalkedEntity::Face(list(1)));
+    let whole = || vec![vec![], vec![bounding.clone()], vec![]];
+    for (lists, selected, side, stated) in [
+        (vec![vec![walked.clone()], vec![], vec![]], None, 1, true),
+        (vec![vec![walked], vec![face], vec![]], None, 1, false),
+        (vec![], None, 1, false),
+        (vec![vec![identity(1)], vec![], vec![]], None, 1, true),
+        (vec![vec![identity(2)], vec![], vec![]], None, 1, false),
+        (vec![vec![beside()], vec![], vec![]], None, 1, true),
+        (whole(), Some(bounding.clone()), 0, true),
+        (whole(), Some(bounding.clone()), 1, false),
     ] {
         let mut exact = ExactProfiles::default();
         let lists = lists.into_iter().map(|members| WalkedList { at, members });
         walk_of(&mut exact, &lane.id).fillet_lists = lists.collect();
         let chamfer = WalkedChamfer {
             name: "Chamfer1".to_owned(),
-            selected: Vec::new(),
+            selected: selected.into_iter().collect(),
             edge: edge.clone(),
-            reference: Some(1),
+            reference: Some(side),
         };
+        let unlisted = [identity(1), beside()].into_iter().flatten();
+        walk_of(&mut exact, &lane.id).unlisted_edges =
+            unlisted.map(|edge| (edge, [list(1), list(2)])).collect();
         walk_of(&mut exact, &lane.id).chamfers = vec![chamfer];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;

@@ -2,6 +2,7 @@
 //! Saved GUI state remains in native records.
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::display::DisplayIndex;
 use std::io::{Cursor, Read};
 
 use crate::native::{GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord};
@@ -30,7 +31,9 @@ fn invalid_width_does_not_discard_other_provider_appearance() {
         .find(|body| body.id.as_str().contains(":B.brp:"))
         .expect("second body");
     assert_eq!(body.visible, Some(false));
-    let color = body.color.expect("second body colour");
+    let color = DisplayIndex::of(decoded.ir())
+        .color(&body.id)
+        .expect("second body colour");
     for (actual, expected) in [
         (color.r(), 204.0 / 255.0),
         (color.g(), 26.0 / 255.0),

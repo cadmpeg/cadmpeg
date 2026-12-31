@@ -18,6 +18,7 @@ use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, Identity};
 use crate::index::identities::BorrowedIdentities;
 use crate::native::unknown::UnknownRecord;
+use crate::pmi::PmiDefinition;
 use crate::presentation::PresentationItem;
 use crate::queries::body_reach::{
     composite_segments, stated_support, BodyIndex, ReachedIds, UsedRecord,
@@ -68,6 +69,13 @@ pub(crate) fn visit_uses<'a>(
             AppearanceTarget::Curve(id) => visit(CarrierUse::Curve(id.as_str())),
             AppearanceTarget::Point(id) => visit(CarrierUse::Point(id.as_str())),
             _ => {}
+        }
+    }
+    for annotation in &ir.model.pmi {
+        if let PmiDefinition::Presentation(presentation) = &annotation.definition {
+            for curve in &presentation.curves {
+                visit(CarrierUse::Curve(curve.as_str()));
+            }
         }
     }
     for layer in &ir.model.presentation_layers {

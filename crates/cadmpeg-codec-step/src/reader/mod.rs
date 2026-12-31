@@ -641,7 +641,7 @@ fn decode_exchange_mode(
         );
         session.body.losses.append(&mut additive.losses);
         session.typed_records.append(additive.claims);
-        if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
+        if session.ir.has_transferred_geometry() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
@@ -2005,9 +2005,26 @@ fn decode_text(
     match string_text(exchange, value, record_id, field) {
         Ok(text) => text,
         Err(message) => {
-            losses.push(code.note(message));
+            let subject = string_subject(exchange, value, record_id, field);
+            losses.push(code.note(message).about(subject));
             None
         }
+    }
+}
+
+/// The one string that `value` is in the record `record_id`, read as `field`.
+/// Two parameters of a record can hold equal text.
+fn string_subject(exchange: &Exchange, value: &Value, record_id: u64, field: &str) -> String {
+    let parameter = exchange.records().get(record_id).and_then(|record| {
+        record
+            .partials
+            .iter()
+            .flat_map(|partial| partial.parameters.iter())
+            .position(|parameter| std::ptr::eq(parameter, value))
+    });
+    match parameter {
+        Some(parameter) => format!("parameter {parameter} of #{record_id} as {field}"),
+        None => format!("#{record_id} as {field}"),
     }
 }
 

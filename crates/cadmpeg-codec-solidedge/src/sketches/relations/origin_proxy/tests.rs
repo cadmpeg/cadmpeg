@@ -781,7 +781,7 @@ fn header_bytes([kind, tag, layout]: super::ProxyHeader, variant: u8) -> [u8; 5]
 }
 
 #[test]
-fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
+fn an_older_variant_gives_only_the_embedded_curve_of_a_known_tag() {
     let headers = [
         super::EDGE_PROXY_HEADER,
         super::EDGE_PROXY_ALT_HEADER,
@@ -830,7 +830,7 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
     for ((header, variant, resolves), id) in cases {
         assert_eq!(
             super::resolve_projected_curve(&cluster, &types, &frame, id).is_some(),
-            resolves,
+            resolves || header != [0x02, 0x42, 0x00],
             "header {header:?}, variant {variant:#04x}"
         );
         if header == super::PROFILE_SET_PROXY_HEADER {
