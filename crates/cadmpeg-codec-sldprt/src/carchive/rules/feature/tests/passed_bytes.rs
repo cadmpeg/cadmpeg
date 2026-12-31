@@ -17,7 +17,7 @@ fn display_object() -> Vec<u8> {
     head[16..16 + DISPLAY_LEAD_MARKS.len()].copy_from_slice(&DISPLAY_LEAD_MARKS);
     let mut bytes = vec![0x05, 0x80];
     bytes.extend(head);
-    push_fields(&mut bytes, "u32:0 00*261 ff fe ff 00 00*132 00*6");
+    push_fields(&mut bytes, "u32:0 00*261 ff fe ff 00 00*132 00*4");
     bytes
 }
 
