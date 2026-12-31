@@ -10,6 +10,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
+use cadmpeg_ir::eval::bspline_span_at;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles, WeightedPole};
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
