@@ -295,7 +295,7 @@ fn complete_row_callers_keep_point_box_coordinates_and_frame_origin_separate() {
     );
     assert_eq!(envelope, before);
     assert_eq!(
-        super::super::frame_bound_outline_plane(&envelope, &[system]),
+        super::super::frame_bound_outline_planes(&[envelope], &[system]).next(),
         None
     );
 }

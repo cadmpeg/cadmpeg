@@ -1575,9 +1575,10 @@ fn plane_candidates_and_contradictions(
         }
     }
     let mut frame_bound_outlines = BTreeMap::<u32, Vec<crate::surface::OutlinePlane>>::new();
-    for outline in scan.planes.envelopes.iter().filter_map(|record| {
-        crate::surface::frame_bound_outline_plane(record, &scan.planes.local_systems)
-    }) {
+    for outline in crate::surface::frame_bound_outline_planes(
+        &scan.planes.envelopes,
+        &scan.planes.local_systems,
+    ) {
         let outlines = match frame_bound_outlines.entry(outline.surface_id) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),

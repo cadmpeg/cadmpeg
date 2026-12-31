@@ -2793,16 +2793,18 @@ fn frames_by_surface_id(frames: &[PlaneLocalSystem]) -> HashMap<u32, Vec<&PlaneL
     index
 }
 
-#[must_use]
-pub(crate) fn frame_bound_outline_plane(
-    record: &PlaneEnvelopeRecord,
-    frames: &[PlaneLocalSystem],
-) -> Option<OutlinePlane> {
-    let matching: Vec<&PlaneLocalSystem> = frames
-        .iter()
-        .filter(|frame| frame.surface_id == record.surface_id)
-        .collect();
-    frame_bound_outline_plane_in(record, &matching)
+/// The plane of each envelope whose local systems place one.
+pub(crate) fn frame_bound_outline_planes<'a>(
+    envelopes: &'a [PlaneEnvelopeRecord],
+    frames: &'a [PlaneLocalSystem],
+) -> impl Iterator<Item = OutlinePlane> + 'a {
+    let frame_index = frames_by_surface_id(frames);
+    envelopes.iter().filter_map(move |record| {
+        let surface_frames = frame_index
+            .get(&record.surface_id)
+            .map_or(&[][..], Vec::as_slice);
+        frame_bound_outline_plane_in(record, surface_frames)
+    })
 }
 
 fn frame_bound_outline_plane_in(
@@ -3008,16 +3010,7 @@ pub(crate) fn placed_outline_planes(
     envelopes: &[PlaneEnvelopeRecord],
     frames: &[PlaneLocalSystem],
 ) -> Vec<OutlinePlane> {
-    let frame_index = frames_by_surface_id(frames);
-    let mut frame_bound = Vec::new();
-    for record in envelopes {
-        let surface_frames = frame_index
-            .get(&record.surface_id)
-            .map_or(&[][..], Vec::as_slice);
-        if let Some(plane) = frame_bound_outline_plane_in(record, surface_frames) {
-            frame_bound.push(plane);
-        }
-    }
+    let mut frame_bound: Vec<_> = frame_bound_outline_planes(envelopes, frames).collect();
     frame_bound.as_mut_slice().sort_by_key(|left| left.offset);
     let mut frame_bound_ids = BTreeSet::new();
     for plane in &frame_bound {
@@ -8634,6 +8627,8 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters_cached(
                 .map_or(payload.len(), |next| next.offset);
             (row, row_end)
         });
+    let unique_parameters =
+        crate::uniqueness::UniqueById::new(parameters, |record| record.surface_id);
     let mut systems = Vec::new();
     for (row, row_end) in headers {
         let Some(envelope_start) = positional_body_start(payload, row) else {
@@ -8643,7 +8638,8 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters_cached(
             systems.push(complete_row_local_system(row, envelope_start, &plane)?);
             continue;
         }
-        let parameter = unique_surface_parameter(parameters, row.id)
+        let parameter = unique_parameters
+            .get(row.id)
             .filter(|parameter| parameter.offset == row.offset);
         let parameter_close = parameter
             .filter(|parameter| parameter.boundary == SurfaceBodyBoundary::CompoundClose)
