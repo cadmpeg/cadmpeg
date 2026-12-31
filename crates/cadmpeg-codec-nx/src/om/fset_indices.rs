@@ -5,7 +5,6 @@
 use super::compact::{CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex};
 use super::operation_record::OperationPayload;
 use crate::layout::fset_parameter_prefix as prefix;
-use cadmpeg_core::CodecError;
 use std::num::NonZeroU8;
 
 const INDEX_START: usize = prefix::LEN + 2;
@@ -72,52 +71,38 @@ impl FsetIndexLane {
         &self.values
     }
 
-    pub(crate) fn read(
-        record: OperationPayload<'_>,
-        entry_offset: u64,
-    ) -> Result<Option<Self>, CodecError> {
+    pub(crate) fn read(record: OperationPayload<'_>, entry_offset: u64) -> Option<Self> {
         if record.name() != "FSET" {
-            return Ok(None);
+            return None;
         }
         let bytes = record.payload();
-        let Some(class) = bytes
+        let class = bytes
             .get(prefix::CLASS_INDEX)
             .copied()
-            .filter(|value| *value != 0)
-        else {
-            return Ok(None);
-        };
+            .filter(|value| *value != 0)?;
         if bytes.get(prefix::FIXED_PREFIX..prefix::ZEROS) != Some(&prefix::FIXED_PREFIX_VALUE)
             || bytes.get(prefix::ZEROS..prefix::LEN) != Some(&prefix::ZEROS_VALUE)
         {
-            return Ok(None);
+            return None;
         }
-        let Some(source_offset) = super::checked_relocate(entry_offset, record.payload_offset())
-        else {
-            return Ok(None);
-        };
+        let source_offset = super::checked_relocate(entry_offset, record.payload_offset())?;
         if bytes.get(prefix::LEN..EMPTY_LANE_LEN) == Some(&[0, 0, 3, 0]) {
-            return Ok(Self::new(class, source_offset, FsetIndexValues::Empty).ok());
+            return Self::new(class, source_offset, FsetIndexValues::Empty).ok();
         }
-        let Some((members, end)) =
-            CountedIndexMembers::read_prefixed(bytes, prefix::LEN, CompactIndexAtom::read_sized)
-        else {
-            return Ok(None);
-        };
+        let (members, end) =
+            CountedIndexMembers::read_prefixed(bytes, prefix::LEN, CompactIndexAtom::read_sized)?;
         if bytes
             .get(end..)
             .is_none_or(|rest| !rest.starts_with(&SUFFIX))
         {
-            return Ok(None);
+            return None;
         }
         let mut at = INDEX_START;
-        let Some(members) = members.try_map(|atom| {
+        let members = members.try_map(|atom| {
             let offset = super::checked_relocate(source_offset, at)?;
             at = at.checked_add(atom.raw().len())?;
             Some(LocatedCompactIndex { atom, offset })
-        }) else {
-            return Ok(None);
-        };
-        Ok(Self::new(class, source_offset, FsetIndexValues::Counted(members)).ok())
+        })?;
+        Self::new(class, source_offset, FsetIndexValues::Counted(members)).ok()
     }
 }
