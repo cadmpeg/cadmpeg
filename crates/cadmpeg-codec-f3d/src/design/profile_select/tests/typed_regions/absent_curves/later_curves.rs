@@ -221,6 +221,49 @@ fn a_later_loop_takes_the_place_of_a_lost_outline_around_a_hole() {
 }
 
 #[test]
+fn a_later_loop_can_run_clockwise() {
+    let clockwise = TRIANGLE.map(|(id, from, to)| (id, to, from));
+    let bound = bind_outline(Form::Nested, &clockwise, &OLD_RING, &ROUND_HOLE);
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. }) = &bound.profile else {
+        panic!("no regions: {:?}", bound.losses);
+    };
+    bound.assert_assumed("later curves {304, 305, 306}", "{301, 302, 303}");
+}
+
+/// The Sketch lost the hole and holds the outline.
+#[test]
+fn a_later_loop_takes_no_place_of_a_lost_hole() {
+    let outline = square([BOTTOM, RIGHT, TOP, LEFT], (-10.0, -10.0), 60.0);
+    let segments = [&outline[..], &TRIANGLE].concat();
+    let bound = bind(Case {
+        segments: &segments,
+        loops: &[(true, &OUTLINE), (false, &OLD_RING)],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    });
+    bound.assert_native();
+}
+
+/// The unread curve can be the later outline too.
+#[test]
+fn an_unread_later_curve_leaves_the_outline_open() {
+    let bound = bind(Case {
+        segments: &TRIANGLE,
+        arcs: &[
+            (BOTTOM, (8.0, 8.0), HOLE_RADIUS, [0.0, PI]),
+            (TOP, (8.0, 8.0), HOLE_RADIUS, [PI, TAU]),
+        ],
+        unread: Some(Y2 + 2),
+        loops: &[(true, &OLD_RING), (false, &ROUND_HOLE)],
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    });
+    bound.assert_native();
+}
+
+#[test]
 fn a_later_loop_that_does_not_fit_the_lost_outline_takes_no_place() {
     let [first, second, third] = TRIANGLE;
     let open = [first, second, (third.0, (0.0, 29.0), (30.0, 0.0))];
@@ -236,7 +279,7 @@ fn a_later_loop_that_does_not_fit_the_lost_outline_takes_no_place() {
     let two = [TRIANGLE, again].concat();
     let square = square([Y, Y2, Y2 + 1, Y2 + 2], (0.0, 0.0), 30.0);
     let part = [OLD_RING[0], OLD_RING[1], (X, true, [1, 2])];
-    let long = [&OLD_RING[..], &[(X + 20, false, [1, 1])]].concat();
+    let long = [&OLD_RING[..], &[(P - 1, false, [1, 1])]].concat();
     for form in [Form::Nested, Form::CurveSelection] {
         for later in [&open[..], &branch, &beside, &two, &square] {
             bind_outline(form, later, &OLD_RING, &ROUND_HOLE).assert_native();
