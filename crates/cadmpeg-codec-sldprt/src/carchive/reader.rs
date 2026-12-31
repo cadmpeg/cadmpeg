@@ -2494,6 +2494,7 @@ impl<'b> Reader<'b> {
             }
             word @ (Word::Small | Word::Data) => {
                 next < FIELD_WORD_CEILING
+                    || word == Word::Small
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
                     || (counted
                         && super::rules::refs::is_id_rep_class(class)
