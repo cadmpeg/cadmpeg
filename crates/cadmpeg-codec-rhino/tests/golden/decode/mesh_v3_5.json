@@ -384,9 +384,10 @@
     "annotations": {
       "exactness": {
         "rhino:object:tessellation#record-000000-offset-177": {
-          "entity": "derived",
-          "fields": {},
-          "kind": "entity"
+          "fields": {
+            "mesh.triangles": "derived"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {}
