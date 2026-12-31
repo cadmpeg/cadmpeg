@@ -426,25 +426,28 @@ fn lowers_text_and_nested_tspan_and_keeps_loss_for_text_path() {
             "</g>",
             "<defs><path id=\"arc\" d=\"M0 0 L50 0\"/></defs>",
             "<text><textPath href=\"#arc\">Along curve</textPath></text>",
+            "<text><textPath href=\"#missing\">Missing curve</textPath></text>",
         ),
     );
     let decoded = decode_bytes(&bytes, DecodeDepth::Design);
     assert_valid_neutral(&decoded);
     let ir = decoded.ir();
 
-    // Find the lowered SketchText entity and its Anchor entity.
+    // Find the lowered "Part A1" SketchText entity and its Anchor entity.
     let (text_ent, sketch_text) = ir
         .design
         .sketch_entities
         .iter()
         .find_map(|ent| match &ent.definition {
             EntityDefinition::Defined { form, .. } => match form.as_ref() {
-                EntityForm::Text(t) => Some((ent, t.as_ref())),
+                EntityForm::Text(t) if t.text.content.as_str() == "Part A1" => {
+                    Some((ent, t.as_ref()))
+                }
                 _ => None,
             },
             EntityDefinition::Free(_) => None,
         })
-        .expect("lowered SketchText entity");
+        .expect("lowered Part A1 SketchText entity");
 
     assert_eq!(sketch_text.text.content.as_str(), "Part A1");
     assert_eq!(
@@ -484,7 +487,7 @@ fn lowers_text_and_nested_tspan_and_keeps_loss_for_text_path() {
     assert!((pt.get().u - 17.0).abs() < EPS, "u={}", pt.get().u);
     assert!((pt.get().v + 28.0).abs() < EPS, "v={}", pt.get().v);
 
-    // `<textPath>` still emits honest TextNotTransferred loss.
+    // Unresolved `<textPath href="#missing">` still emits honest TextNotTransferred loss.
     assert!(decoded
         .report()
         .losses

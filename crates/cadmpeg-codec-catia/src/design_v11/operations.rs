@@ -271,14 +271,7 @@ fn curve(kind: Curve, place: Place<'_>) -> FeatureOperation {
 }
 
 fn fillet(set: FilletSet) -> FeatureOperation {
-    FeatureOperation::Fillet(Box::new(Fillet {
-        sets: vec![set],
-        ..Fillet::new(BlendControls::default())
-    }))
-}
-
-pub(super) const fn blend_controls() -> BlendControls {
-    BlendControls::new()
+    FeatureOperation::Fillet(Box::new(Fillet::single_set(set)))
 }
 fn offset(result: OffsetResult, place: Place<'_>) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {

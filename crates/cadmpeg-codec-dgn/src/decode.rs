@@ -212,6 +212,7 @@ fn decode_v7(
         }
 
         let mut lower_failures = 0usize;
+        let mut pending_notes: Vec<String> = Vec::new();
         if ctx.depth().scope().holds(ArenaClass::Model) && !parsed.elements.is_empty() {
             let lowered = v7_lower::lower_elements(
                 ctx,
@@ -222,10 +223,21 @@ fn decode_v7(
                 &parsed.elements,
             )?;
             lower_failures = lowered.lower_failures;
+            pending_notes = lowered.pending_notes;
             insert_attr(
                 &mut attributes,
                 cadmpeg_core::nonblank_const!("dgn.v7.lowered_bodies"),
                 lowered.lowered_bodies.to_string(),
+            );
+            insert_attr(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("dgn.v7.lowered_point_clouds"),
+                lowered.lowered_point_clouds.to_string(),
+            );
+            insert_attr(
+                &mut attributes,
+                cadmpeg_core::nonblank_const!("dgn.v7.lowered_tessellations"),
+                lowered.lowered_tessellations.to_string(),
             );
             insert_attr(
                 &mut attributes,
@@ -252,6 +264,9 @@ fn decode_v7(
                 "V7 element stream contains {} malformed graphic element(s) that could not be decoded",
                 parsed.malformed_count
             )));
+        }
+        for note in pending_notes {
+            losses.push(DgnLossCode::ElementsPending.note(note));
         }
         if lower_failures > 0 {
             losses.push(DgnLossCode::ElementsPending.note(format!(
