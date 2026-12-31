@@ -458,7 +458,7 @@ fn a_hole_reports_each_part_that_it_leaves_out() {
         hole.series = vec![SeriesStage {
             parts: picked(PickTarget::Feature(feature_id("pad"))),
             hole: StageHole::PartFeature(feature_id("pad")),
-        }]
+        }];
     });
     let threaded = drilled(|hole| hole.thread = Some(ThreadSpec::new()));
     let tapered = drilled(|hole| {
