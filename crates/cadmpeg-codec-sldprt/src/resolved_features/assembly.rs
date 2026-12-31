@@ -545,7 +545,7 @@ fn type_scalars_from_archive(
     )));
     losses.extend(std::mem::take(&mut walk.bend_tables).iter().map(|path| {
         SldprtLossCode::FeatureBendTableNative.note(format!(
-            "a flange of {config_name} takes its bend radius from the bend table {path:?}, whose axes and values stay in the native stream"
+            "a sheet-metal feature or flange of {config_name} takes its bend radius from the bend table {path:?}, whose axes and values stay in the native stream"
         ))
     }));
     losses.extend(helix_range_losses(

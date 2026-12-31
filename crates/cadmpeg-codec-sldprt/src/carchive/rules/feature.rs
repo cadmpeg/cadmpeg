@@ -7401,8 +7401,11 @@ pub(crate) fn sheetmetal(r: &mut Reader<'_>) -> Res<V> {
     let Some(j) = find_within(r, &STRING_MARKER, r.p, 64) else {
         return Err(bad("sheet metal: no bend table"));
     };
-    r.p = j;
+    r.jump(j)?;
     let table = r.cstring()?;
+    if !table.is_empty() {
+        r.bend_tables.push(table.clone());
+    }
     let allowance = [r.u8()?, r.u8()?, r.u8()?, r.u8()?, r.u8()?];
     let mut d2 = Vec::new();
     displays(r, &mut d2)?;
