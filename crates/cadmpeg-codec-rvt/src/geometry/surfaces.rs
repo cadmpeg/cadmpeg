@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decoding and exact CADIR conversion of Revit `Surface` carriers.
 
+use cadmpeg_ir::eval::analytic_surface_parameters_solved;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -171,95 +172,31 @@ impl ParamMap {
     }
 }
 
+/// The parameters of `p_mm` on an analytic surface. A point on the axis of the
+/// surface takes its angle about the axis from `u_hint`.
 fn project_onto_analytic(
     cadir_surf: &SolvedSurfaceGeometry,
     p_mm: Point3,
     u_hint: f64,
 ) -> Option<[f64; 2]> {
-    match cadir_surf {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            let d = p_mm.vector_from(plane.origin().get());
-            let u_axis = plane.frame().reference().as_raw();
-            let normal = plane.frame().axis().as_raw();
-            let v_axis = normal.cross(*u_axis);
-            Some([d.dot(*u_axis), d.dot(v_axis)])
-        }
-        SolvedSurfaceGeometry::Cylinder(cyl) => {
-            let d = p_mm.vector_from(cyl.origin().get());
-            let axis = cyl.frame().axis().as_raw();
-            let ref_dir = cyl.frame().reference().as_raw();
-            let trans = axis.cross(*ref_dir);
-            let v = d.dot(*axis);
-            let u = libm::atan2(d.dot(trans), d.dot(*ref_dir));
-            Some([u, v])
-        }
-        SolvedSurfaceGeometry::Cone(cone) => {
-            let d = p_mm.vector_from(cone.origin().get());
-            let axis = cone.frame().axis().as_raw();
-            let ref_dir = cone.frame().reference().as_raw();
-            let trans = axis.cross(*ref_dir);
-            let v = d.dot(*axis);
-            let local_r = cone.radius().get() + v * cone.half_angle().get().tan();
-            let px = d.dot(*ref_dir);
-            let py = d.dot(trans);
-            let u = if local_r.abs() < POLE_AXIS_EPS {
-                u_hint
-            } else if local_r < 0.0 {
-                libm::atan2(-py, -px)
-            } else {
-                libm::atan2(py, px)
-            };
-            Some([u, v])
-        }
-        SolvedSurfaceGeometry::Sphere(sphere) => {
-            let d = p_mm.vector_from(sphere.center().get());
-            let axis = sphere.frame().axis().as_raw();
-            let ref_dir = sphere.frame().reference().as_raw();
-            let trans = axis.cross(*ref_dir);
-            let r = sphere.radius().get();
-            let v = libm::asin((d.dot(*axis) / r).clamp(-1.0, 1.0));
-            let u = if libm::cos(v).abs() < POLE_AXIS_EPS {
-                u_hint
-            } else {
-                libm::atan2(d.dot(trans), d.dot(*ref_dir))
-            };
-            Some([u, v])
-        }
-        SolvedSurfaceGeometry::Torus(torus) => {
-            let d = p_mm.vector_from(torus.center().get());
-            let axis = torus.frame().axis().as_raw();
-            let ref_dir = torus.frame().reference().as_raw();
-            let trans = axis.cross(*ref_dir);
-            let px = d.dot(*ref_dir);
-            let py = d.dot(trans);
-            let pz = d.dot(*axis);
-            let major = torus.major_radius().get();
-            let minor = torus.minor_radius().get();
-            let cand = |u: f64| {
-                let (us, uc) = libm::sincos(u);
-                let rho_signed = px * uc + py * us;
-                let v = libm::atan2(pz, rho_signed - major);
-                let (vs, vc) = libm::sincos(v);
-                let r = major + minor * vc;
-                let ex = r * uc - px;
-                let ey = r * us - py;
-                let ez = minor * vs - pz;
-                (u, v, ex * ex + ey * ey + ez * ez)
-            };
-            let best = if px * px + py * py <= 1.0e-18 {
-                cand(u_hint)
-            } else {
-                let c_a = cand(libm::atan2(py, px));
-                let c_b = cand(libm::atan2(-py, -px));
-                if c_b.2 < c_a.2 {
-                    c_b
-                } else {
-                    c_a
-                }
-            };
-            Some([best.0, best.1])
-        }
-        _ => None,
+    let (center, axis) = match cadir_surf {
+        SolvedSurfaceGeometry::Plane(plane) => (plane.origin(), None),
+        SolvedSurfaceGeometry::Cylinder(cyl) => (cyl.origin(), Some(cyl.frame().axis())),
+        SolvedSurfaceGeometry::Cone(cone) => (cone.origin(), Some(cone.frame().axis())),
+        SolvedSurfaceGeometry::Sphere(sphere) => (sphere.center(), Some(sphere.frame().axis())),
+        SolvedSurfaceGeometry::Torus(torus) => (torus.center(), Some(torus.frame().axis())),
+        _ => return None,
+    };
+    let from = p_mm.vector_from(center.get());
+    let on_axis = axis.filter(|axis| from.cross(*axis.as_raw()).norm() < POLE_AXIS_EPS);
+    let found = analytic_surface_parameters_solved(cadir_surf, p_mm);
+    match on_axis {
+        // The apex of a cone has no parameters of its own.
+        Some(axis) => Some([
+            u_hint,
+            found.map_or_else(|| from.dot(*axis.as_raw()), |uv| uv.get().v),
+        ]),
+        None => found.map(|uv| [uv.get().u, uv.get().v]),
     }
 }
 
