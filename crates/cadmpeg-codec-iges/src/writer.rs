@@ -7729,9 +7729,12 @@ fn default_range(geometry: &SolvedCurveGeometry) -> Result<FiniteVector<2>, Code
             .ok_or_else(|| CodecError::Malformed("IGES curve parameter range is invalid".into()))
     };
     match geometry {
-        SolvedCurveGeometry::Circle(_) => checked([0.0, TAU]),
-        SolvedCurveGeometry::Ellipse(_) => checked([0.0, TAU]),
-        SolvedCurveGeometry::Nurbs(nurbs) => nurbs_domain(nurbs).map(FiniteVector::from),
+        SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_)
+        | SolvedCurveGeometry::Nurbs(_) => geometry
+            .closed_traversal_range()
+            .ok_or_else(|| CodecError::Malformed("IGES curve parameter range is invalid".into()))
+            .and_then(|domain| checked(domain.endpoints())),
         SolvedCurveGeometry::Polyline(polyline) => {
             let last = polyline.point_count() - 1;
             let ends = [0, last].map(|index| polyline.parameter_at(index));

@@ -32,6 +32,7 @@ use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
     FeatureInputSurfaceSelection, SketchInputKind,
 };
+use crate::stored::marker_header;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_core::CodecError;
@@ -1632,22 +1633,17 @@ pub(crate) fn component_vector_markers(
 /// The cell count and the selector of the component vector whose marker is at
 /// `marker`. The payload can hold that many cells in their shortest form.
 pub(crate) fn component_vector_at(payload: &[u8], marker: usize) -> Option<(usize, [u8; 4])> {
+    let count = marker_header(payload, marker).filter(|count| *count != 0)?;
     let start = marker.checked_sub(vector::COMPONENT_MARKER)?;
     let cells = start.checked_add(vector::LEN)?;
-    let header = payload.get(start..cells)?;
-    if header[vector::COMPONENT_MARKER..vector::MARKER_TAIL] != MARKER_VALUE
-        || header[vector::MARKER_TAIL..] != [0, 0]
-    {
-        return None;
-    }
-    let count = View::u32_le_at(header, vector::CELL_COUNT).filter(|count| *count != 0)?;
     let count = bounded_len(
         u64::from(count),
         size_of::<u16>(),
         payload.len().checked_sub(cells)?,
     )?;
-    let selector = header[vector::SELECTION_ROLE..vector::SELECTOR].try_into();
-    Some((count, selector.ok()?))
+    let selector = payload
+        .get(start.checked_add(vector::SELECTION_ROLE)?..start.checked_add(vector::SELECTOR)?)?;
+    Some((count, selector.try_into().ok()?))
 }
 
 const COMPACT_COMPONENT_PATH_GAPS: &[usize] = &[0, 2, 4, 6, 8, 10, 12];

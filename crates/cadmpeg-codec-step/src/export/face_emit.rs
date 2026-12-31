@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_ir::eval::approximation;
+use cadmpeg_ir::eval::approximation::{self, TrimMiss};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
@@ -1320,6 +1320,7 @@ pub(super) trait EmitStore<'a> {
         &mut self,
         surface_id: &'a str,
     ) -> Option<(&'a str, SolvedSurfaceGeometry)>;
+    fn trim_miss(&self, surface_id: &str, face_id: &str, pcurve_id: &str) -> Option<TrimMiss>;
     fn resolve_unsolved_helix_curve(
         &mut self,
         id: &'a str,
@@ -2123,6 +2124,24 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
         }
         let surface_id = use_.surface;
         let face_id = use_.face;
+        match s.trim_miss(surface_id, face_id, pcurve_id) {
+            Some(TrimMiss::Ends) => {
+                s.loss(
+                    StepLossCode::PcurveCarrierUnwritable,
+                    format!(
+                        "face {face_id} pcurve {pcurve_id} was omitted because its trim did not meet the edge on the fitted surface"
+                    ),
+                );
+                continue;
+            }
+            Some(TrimMiss::Between(deviation)) => s.loss(
+                StepLossCode::PcurveGlobalFidelityUnproved,
+                format!(
+                    "face {face_id} pcurve {pcurve_id} meets its edge at both ends and misses it by {deviation:.4} mm between them on the fitted surface"
+                ),
+            ),
+            None => {}
+        }
         let mark = s.emitter().non_finite_mark();
         let pcurve = emit_pcurve_with(s, use_, edge);
         if s.emitter().take_non_finite_since(mark) {

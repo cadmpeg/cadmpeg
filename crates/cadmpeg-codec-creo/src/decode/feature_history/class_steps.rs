@@ -181,7 +181,7 @@ fn face_part(scan: &ContainerScan, feature: u32) -> Option<(u32, u32)> {
     (source.feature_id != feature).then_some((source.id, entry.entity_id))
 }
 
-fn references(scan: &ContainerScan, feature: u32) -> Vec<Entry> {
+fn references<'a>(scan: &'a ContainerScan<'_>, feature: u32) -> Vec<Entry<'a>> {
     scan.framing
         .sections
         .iter()
@@ -246,7 +246,7 @@ fn makes_no_geometry(scan: &ContainerScan, feature: u32) -> bool {
 fn dividing_sketch(
     scan: &ContainerScan,
     carriers: &SourceUnitCarriers,
-    references: &[Entry],
+    references: &[Entry<'_>],
 ) -> Option<SketchId> {
     let chain = exactly_one(
         references
