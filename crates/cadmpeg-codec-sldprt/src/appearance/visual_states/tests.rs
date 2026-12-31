@@ -137,18 +137,15 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
         ..Default::default()
     };
     let run = |histories: &[FeatureHistory], lanes: &[FeatureInputLane], timestamp| {
-        super::feature_faces(
-            &super::Inputs {
-                geometry: &ir.geometry,
-                read: &read,
-                histories,
-                lanes,
-                faces: &faces,
-                bodies: &[],
-            },
-            47,
-            timestamp,
-        )
+        let inputs = super::Inputs {
+            geometry: &ir.geometry,
+            read: &read,
+            histories,
+            lanes,
+            faces: &faces,
+            bodies: &[],
+        };
+        super::feature_faces(&inputs, &super::lane_objects(&inputs), 47, timestamp)
     };
     let selected = run(&histories, &lanes, 0x6523_4178).unwrap();
     assert_eq!(selected.resolved.len(), 2);
@@ -234,7 +231,8 @@ fn a_face_of_merged_faces_is_a_face_of_each_feature_whose_list_it_carries() {
         bodies: &[],
     };
     let resolved = |source: u32| {
-        super::feature_faces(&inputs, source, 0x6523_4178 + source)
+        let lanes = super::lane_objects(&inputs);
+        super::feature_faces(&inputs, &lanes, source, 0x6523_4178 + source)
             .unwrap()
             .resolved
     };

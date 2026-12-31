@@ -377,7 +377,20 @@ struct FeatureFaces {
     uncertain: BTreeSet<FaceId>,
 }
 
-fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<FeatureFaces> {
+/// The named feature objects of each lane.
+fn lane_objects<'a>(inputs: &Inputs<'a>) -> Vec<(&'a FeatureInputLane, FeatureObjects<'a, 'a>)> {
+    let lanes = inputs.lanes.iter();
+    lanes
+        .map(|lane| (lane, FeatureObjects::new(inputs.histories, lane)))
+        .collect()
+}
+
+fn feature_faces(
+    inputs: &Inputs<'_>,
+    lanes: &[(&FeatureInputLane, FeatureObjects<'_, '_>)],
+    source: u32,
+    timestamp: u32,
+) -> Option<FeatureFaces> {
     let candidates = inputs
         .histories
         .iter()
@@ -391,8 +404,8 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
         .filter(|node| node.native_ref == feature.id);
     sole(nodes)?;
     let mut objects = Vec::new();
-    for lane in inputs.lanes {
-        if let Some(span) = FeatureObjects::new(inputs.histories, lane).span(feature) {
+    for (lane, named) in lanes {
+        if let Some(span) = named.span(feature) {
             objects.push(&lane.native_payload[span]);
         }
     }
@@ -472,6 +485,7 @@ pub(crate) fn resolve(
         .filter_map(|identity| Some((*identity.values.get(1)?, *identity.values.get(2)?)))
         .collect();
     let mut feature_cache = BTreeMap::<(u32, u32), Option<FeatureFaces>>::new();
+    let lanes = lane_objects(&inputs);
     for section in scan.sections().filter(|section| {
         matches!(
             section.name(),
@@ -665,7 +679,7 @@ pub(crate) fn resolve(
                             }
                             let faces = feature_cache
                                 .entry((source, timestamp))
-                                .or_insert_with(|| feature_faces(&inputs, source, timestamp))
+                                .or_insert_with(|| feature_faces(&inputs, &lanes, source, timestamp))
                                 .clone()?;
                             if !faces.uncertain.is_empty() {
                                 bump_unresolved(&mut plan, 1_usize);
