@@ -727,7 +727,7 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Question.** What do OM section header bytes `+4..+8` and `+14..+16` carry?
 
-**Known.** `siemens_nx.md` §7.1 computes `section_end = signature_offset + 16 + payload_size`, names `payload_size` at `+8` and `OM` at `+12..+14`, leaving `+4..+8` and `+14..+16` unassigned.
+**Known.** `siemens_nx.md` §3.4 "A size-framed OM section is one contiguous run" gives the frame. The bytes `+4..+8` are 0, and `+14..+16` are `01 01`.
 
 **Need.** We must assign these bytes a field or confirm them as padding before the header grammar is complete.
 

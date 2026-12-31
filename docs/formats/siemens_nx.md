@@ -1037,7 +1037,7 @@ are derived from the same generic owned fields for their existing consumers.
 
 ### 7.1 NX object model (OM)
 
-UG_PART begins with a 12-byte row table of LE u32 triples pointing at OM sections and Parasolid wrapper headers. An OM section starts at signature `ff ff ff ff`, optionally preceded by `c0 d1 f1 ed`, and stores `payload_size:u32 BE` at `+8` with `section_end = signature_offset + 16 + payload_size`. Bytes `+4..+8` are unassigned. Bytes `+12..+14` are `OM`. Bytes `+14..+16` belong to the 16-byte header and are unassigned. The section decomposes into preamble, type registry, field registry, object-id table, and entity records.
+UG_PART begins with a 12-byte row table of LE u32 triples pointing at OM sections and Parasolid wrapper headers. An OM section starts at signature `ff ff ff ff`, optionally preceded by `c0 d1 f1 ed`, and stores `payload_size:u32 BE` at `+8` with `section_end = signature_offset + 16 + payload_size`, where the last four bytes are the end marker of a segment. §3.4 states the frame of such a section. The section decomposes into preamble, type registry, field registry, object-id table, and entity records.
 
 **Externalized record boundaries.** Every OM section with an id-table carries, immediately before its `object_id_table`, a `(count+1)`-entry monotone `u32 LE` **entity_index** with `index[0] == 0`. OM entity records have no inline length prefix; lengths live in the entity_index:
 
@@ -1048,6 +1048,15 @@ record 0 = bytes[oid_end, base + index[2])
 record i = bytes[base + index[i+1], base + index[i+2])  # 1 <= i < count-1
 object_id(i) = object_id_table[i+1]
 ```
+
+This index is for a reader without the class registry. `index` is the array of places of
+§3.4: `index[0]` is the zero place of the last class, and the other entries are the places
+of the records, counted from byte 12. With the `base` of 14, a bounded record starts two
+bytes behind its object and ends with the first two bytes of the next one. These bytes are
+the save numbers of the objects where both of them take one byte. A `base` of 15 reads the same
+array, and its records start three bytes behind their objects. The object ids belong to the
+records with an id only (§3.4), so the ordinals of both agree up to the first record without
+one.
 
 The product/version preamble begins at `oid_end`. The first indexed boundary
 follows that preamble within record zero. An index without an enclosing
@@ -1378,8 +1387,10 @@ optional additional `00`. Each row is
 `e0, timestamp:u32 BE, tagged_value, schema_id, ordinal, 13`, the entry of one save
 (§3.4). `schema_id` is the last object id and uses the object-index token. The ordinal is
 the save number, and so are the two numbers of a state-counter row. The save numbers of a
-journal rise. An operation's terminal duplicated local ordinal is a save number too, that
-of the save at which the operation was last modified.
+journal rise. The duplicated local ordinal at the end of an operation record is a save
+number too. It belongs to the next object of the section and not to the operation
+(**Externalized record boundaries**), and an equal pair says that this object did not
+change after the save that made it.
 
 The status lane consists of rows
 `status_code, object_index, payload`. A plain payload is `3f`. A linked
@@ -1814,7 +1825,9 @@ only the layout whose two `ordinal` references are equal is accepted.
 
 `object` is `ff`, a payload reference or a feature reference. `feature_number` is
 a compact index. `tagged_value` has the forms of the operation-state tagged
-integers, and `ordinal` those of a canonical feature reference. The sixth and the
+integers. The two `ordinal` are the save numbers of the next object of the section (§3.4),
+in the forms of a canonical feature reference: the bounds of a payload reach into that
+object. The sixth and the
 eighth state byte, the second and the third state byte and `u8[2]` are at most
 `0f`, and the seventh state byte (`m_splitTrackingData` low byte) is `00` or
 `01`. Earlier feature records carry only `state[1..8]` (seven bytes after

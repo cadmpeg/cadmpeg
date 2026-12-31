@@ -26,3 +26,25 @@ fn operation_state_group_table_handles_a_long_adjacent_group_run() {
     assert_eq!(table.end_offset(), map_start);
     assert!(table.trailing_bytes().is_empty());
 }
+
+#[test]
+fn a_journal_goes_on_past_the_last_save_of_one_byte() {
+    let row = |save: &[u8]| {
+        [
+            &[0xe0, 0x60, 0, 0, 0, 0xe0, 0x10, 0, 0, 0, 0x0c][..],
+            save,
+            &[0x13],
+        ]
+        .concat()
+    };
+    let rows = [&[0x7e][..], &[0x7f], &[0x80, 0x7f], &[0x80, 0x80]].map(row);
+    let bytes = [&[0x04, 0x05, 0x03, 0x00][..], &rows.concat()].concat();
+    let groups =
+        crate::om::operation_state_journal_groups_before_boundary(&bytes, 0, bytes.len(), 0)
+            .expect("the save numbers rise");
+    let saves: Vec<_> = groups
+        .iter()
+        .flat_map(|group| group.rows().iter().map(|row| row.save()))
+        .collect();
+    assert_eq!(saves, [125, 126, 127, 128].map(Some));
+}
