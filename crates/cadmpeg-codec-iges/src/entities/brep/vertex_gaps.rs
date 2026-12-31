@@ -34,13 +34,6 @@ pub(super) struct GapCheckpoint {
     gaps: Vec<(VertexKey, Option<f64>)>,
 }
 
-impl GapCheckpoint {
-    /// Takes in what a checkpoint begun after this one recorded.
-    pub(super) fn absorb(&mut self, later: Self) {
-        self.gaps.extend(later.gaps);
-    }
-}
-
 impl VertexGaps {
     pub(super) fn begin_face(&self) -> GapCheckpoint {
         GapCheckpoint {
