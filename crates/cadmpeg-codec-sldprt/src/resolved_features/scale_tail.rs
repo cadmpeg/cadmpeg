@@ -12,7 +12,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::names::object_name;
-use crate::carchive::rules::feature::BODY_SELECTOR_IDS;
+use crate::carchive::rules::feature::{BODY_SELECTOR_IDS, SCALE_BODY_GAP};
 use crate::loss::SldprtLossCode;
 use crate::stored::triple;
 use crate::word::{back_ref_at, class_tag_at};
@@ -41,8 +41,6 @@ const BODY_CLASSES: &[&str] = &[
     "moCompSurfaceBody_c",
     "moCompAtomBody_c",
 ];
-
-const BODY_GAP: usize = 8;
 
 /// Zero bytes after the last i32 `-1` when the list ends the stream.
 const CLOSING_ZEROS: usize = 12;
@@ -105,17 +103,14 @@ pub(crate) fn final_scale(
             .checked_add(4)?
             .checked_add(count.checked_mul(4)?)?;
         let start = payload.len().checked_sub(length)?;
-        let at = |offset: usize| start.checked_add(offset)?.checked_sub(layout::FACTORS);
-        let center = ScaleCenter::from_word(View::u32_le_at(payload, at(layout::CENTER)?)?)?;
-        let fixed = View::u16_le_at(payload, at(layout::ZERO)?) == Some(0)
-            && View::u16_le_at(payload, at(layout::BODY_COUNT)?) == Some(0)
-            && View::u32_le_at(payload, at(layout::LEN)?) == u32::try_from(count).ok();
-        if !fixed {
+        let tail = parse_tail(payload, start.checked_sub(layout::FACTORS)?)?;
+        let ids = View::u32_le_at(payload, tail.at.checked_add(layout::LEN)?);
+        if tail.bodies != 0 || ids != u32::try_from(count).ok() {
             return None;
         }
         Some(Scale {
-            factors: stored_factors(payload, start)?,
-            center,
+            factors: tail.factors,
+            center: tail.center,
             bodies: None,
         })
     });
@@ -533,13 +528,13 @@ fn identifier_list(payload: &[u8], at: usize, end: usize, last: bool) -> Option<
     }
     cursor = cursor.checked_add(4)?;
     if !last {
-        let gap_end = cursor.checked_add(BODY_GAP)?;
-        if gap_end > end || !zeros(payload, cursor, BODY_GAP) {
+        let gap_end = cursor.checked_add(SCALE_BODY_GAP)?;
+        if gap_end > end || !zeros(payload, cursor, SCALE_BODY_GAP) {
             return None;
         }
         return Some(gap_end);
     }
-    if cursor.checked_add(BODY_GAP) == Some(end) && zeros(payload, cursor, BODY_GAP) {
+    if cursor.checked_add(SCALE_BODY_GAP) == Some(end) && zeros(payload, cursor, SCALE_BODY_GAP) {
         return Some(end);
     }
     if cursor.checked_add(CLOSING_ZEROS) == Some(end) && zeros(payload, cursor, CLOSING_ZEROS) {

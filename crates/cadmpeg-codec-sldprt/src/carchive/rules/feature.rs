@@ -3927,7 +3927,7 @@ pub(crate) fn intparameter(r: &mut Reader<'_>) -> Res<V> {
     parameter(r, true)
 }
 
-const SCALE_BODY_GAP: usize = 8;
+pub(crate) const SCALE_BODY_GAP: usize = 8;
 
 pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moScale_c")?;
