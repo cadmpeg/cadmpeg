@@ -58,11 +58,11 @@ pub(crate) fn decode(
     decode_over_routes(ctx, token, root, families::ROUTES, &mut refusal)
 }
 
-type MapId<'a> = dyn FnMut(&str) -> Result<String, CodecError> + 'a;
+pub(crate) type MapId<'a> = dyn FnMut(&str) -> Result<String, CodecError> + 'a;
 
-struct EntityIds<'a, 'b, 'c> {
-    ctx: &'a DecodeContext<'b>,
-    map: &'a mut MapId<'c>,
+pub(crate) struct EntityIds<'a, 'b, 'c> {
+    pub(crate) ctx: &'a DecodeContext<'b>,
+    pub(crate) map: &'a mut MapId<'c>,
 }
 
 impl cadmpeg_ir::arenas::home::EntityRewrite for EntityIds<'_, '_, '_> {
@@ -77,11 +77,11 @@ impl cadmpeg_ir::arenas::home::EntityRewrite for EntityIds<'_, '_, '_> {
 }
 
 /// Passes each id of the records and annotations of `output` through `map`.
-fn map_ids(
+pub(crate) fn map_ids(
     ctx: &DecodeContext<'_>,
     output: &mut families::FamilyOutput,
     map: &mut MapId<'_>,
-) -> Result<(), CodecError> {
+) -> Result<Result<(), cadmpeg_ir::annotations::AnnotationIdentityCollision>, CodecError> {
     let geometry = std::mem::take(&mut output.ir.geometry);
     let model = std::mem::take(&mut output.ir.model);
     let mut entities = EntityIds { ctx, map };
@@ -92,10 +92,7 @@ fn map_ids(
     output.ir.model.extend_rewritten(model, &mut entities)?;
     let unknowns = std::mem::take(&mut output.unknowns);
     output.unknowns = cadmpeg_ir::schema::rewrite::identities(ctx, unknowns, &mut *map)?;
-    output
-        .annotations
-        .map_ids(map)?
-        .map_err(CodecError::malformed)
+    output.annotations.map_ids(map)
 }
 
 fn merge_standard_with_wire(
@@ -109,7 +106,8 @@ fn merge_standard_with_wire(
     map_ids(ctx, &mut standard, &mut |id| {
         occupied.insert(id.to_owned());
         Ok(id.to_owned())
-    })?;
+    })?
+    .map_err(CodecError::malformed)?;
     let mut ids = std::collections::BTreeMap::new();
     fallback.ir.geometry.curves.retain(|curve| {
         if let Some(existing) = standard
@@ -150,7 +148,8 @@ fn merge_standard_with_wire(
         occupied.insert(target.clone());
         ids.insert(id.to_owned(), target.clone());
         Ok(target)
-    })?;
+    })?
+    .map_err(CodecError::malformed)?;
     for loss in &mut fallback.report.losses {
         cadmpeg_ir::unknown::part::rescope_give_up(loss, |id| {
             Ok(ids.get(id).map_or_else(|| id.to_owned(), String::clone))

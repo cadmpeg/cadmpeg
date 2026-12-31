@@ -6,6 +6,8 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash};
 
+use crate::decode::UniqueTable;
+
 /// Keeps `value` for `key` while each insert for the key states an equal
 /// option. Any differing value (including `None` against `Some`, or `Some`
 /// against `None`) leaves the key with `None`.
@@ -23,16 +25,22 @@ pub fn insert_consistent_option<K: Eq + Hash, V: PartialEq, S: BuildHasher>(
         .or_insert(value);
 }
 
-/// Keeps `value` for `key` while each insert for the key states an equal
-/// value. A different value leaves the key with `None`.
-/// [`unique_index`](crate::decode::unique_index) gives an equal repeat `None`
-/// too.
-pub fn insert_consistent<K: Eq + Hash, V: PartialEq, S: BuildHasher>(
-    map: &mut HashMap<K, Option<V>, S>,
+/// Keeps the first value of `key` while each later value agrees with it. A
+/// value that does not agree leaves the key with `None`.
+pub fn insert_agreeing<K, V>(
+    table: &mut impl UniqueTable<K, V>,
     key: K,
     value: V,
+    agrees: impl FnOnce(&V, &V) -> bool,
 ) {
-    insert_consistent_option(map, key, Some(value));
+    table.insert_agreeing_with(key, value, agrees);
+}
+
+/// [`insert_agreeing`] of equal values.
+/// [`unique_index`](crate::decode::unique_index) gives an equal repeat `None`
+/// too.
+pub fn insert_consistent<K, V: PartialEq>(table: &mut impl UniqueTable<K, V>, key: K, value: V) {
+    insert_agreeing(table, key, value, PartialEq::eq);
 }
 
 #[cfg(test)]
@@ -67,6 +75,19 @@ mod tests {
         assert_eq!(map["plain"], Some(7));
         insert_consistent(&mut map, "plain", 8);
         assert_eq!(map["plain"], None);
+    }
+
+    #[test]
+    fn an_agreeing_value_keeps_the_first_one_until_one_disagrees() {
+        let near = |first: &f64, next: &f64| (first - next).abs() < 0.5;
+        let mut map = std::collections::BTreeMap::new();
+        for value in [1.0, 1.2] {
+            insert_agreeing(&mut map, "key", value, near);
+        }
+        assert_eq!(map["key"], Some(1.0));
+        insert_agreeing(&mut map, "key", 2.0, near);
+        insert_agreeing(&mut map, "key", 1.0, near);
+        assert_eq!(map["key"], None);
     }
 }
 

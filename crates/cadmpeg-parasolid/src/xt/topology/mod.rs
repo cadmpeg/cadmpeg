@@ -641,9 +641,9 @@ impl Node {
         skip_sequence_at(&self.bytes, &mut at, 4)?;
         let xyz = vec3_be_at(&self.bytes, at)?;
         FinitePoint3::new(Point3::new(
-            xyz[0] * 1000.0,
-            xyz[1] * 1000.0,
-            xyz[2] * 1000.0,
+            xyz[0] * MM_PER_METRE,
+            xyz[1] * MM_PER_METRE,
+            xyz[2] * MM_PER_METRE,
         ))
     }
 
@@ -1112,7 +1112,7 @@ impl Graph {
                 at += 1;
                 let support = pointer::read_at(&node.bytes, &mut at)?;
                 let distance = View::f64_be_at(&node.bytes, at)?;
-                let distance = distance * 1000.0;
+                let distance = distance * MM_PER_METRE;
                 Some(OffsetSurface {
                     xmt: node.xmt(),
                     discriminator,
@@ -1181,7 +1181,7 @@ impl Graph {
                     direction[2],
                 ))?;
                 let scale = View::f64_be_at(&node.bytes, at + 24)?;
-                (section > 1 && scale.is_finite()).then_some(())?;
+                scale.is_finite().then_some(())?;
                 Some(SweptSurface {
                     xmt: node.xmt(),
                     section,
@@ -1210,7 +1210,7 @@ impl Graph {
                     View::f64_be_at(&node.bytes, at + 104)?,
                 ];
                 let axis = SumSquaresUnitVector3::new(Vector3::new(axis[0], axis[1], axis[2]))?;
-                (profile > 1 && base.iter().all(|value| value.is_finite())).then_some(())?;
+                base.iter().all(|value| value.is_finite()).then_some(())?;
                 Some(SpunSurface {
                     xmt: node.xmt(),
                     profile,
@@ -2705,7 +2705,7 @@ fn candidate_has_valid_family_framing(
             let point = vec3_be_at(bytes, at)?;
             point
                 .iter()
-                .all(|value| (*value * 1000.0).is_finite())
+                .all(|value| (*value * MM_PER_METRE).is_finite())
                 .then_some(())?;
         }
         _ => {}

@@ -1081,8 +1081,7 @@ impl Projector<'_, '_> {
                 return Ok(());
             };
             let world_mm = match node.matrix {
-                None => Some(Transform::identity()),
-                Some(NodeMatrix::NotFinite) => None,
+                None | Some(NodeMatrix::NotFinite) => Some(Transform::identity()),
                 Some(NodeMatrix::Finite(matrix)) => PositiveReal::new(self.unit_scale)
                     .and_then(|scale| matrix.scaled_translation(scale))
                     .map(|stored| {

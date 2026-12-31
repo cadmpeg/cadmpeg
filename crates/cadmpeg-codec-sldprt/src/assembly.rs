@@ -18,6 +18,7 @@
 //! stream ([`listed`]).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
@@ -442,14 +443,7 @@ fn listed_mirrors(
 type NamedPayloads<'a> = BTreeMap<String, Option<&'a [u8]>>;
 
 fn keep_payload<'a>(payloads: &mut NamedPayloads<'a>, name: &str, payload: &'a [u8]) {
-    payloads
-        .entry(name.to_string())
-        .and_modify(|kept| {
-            if *kept != Some(payload) {
-                *kept = None;
-            }
-        })
-        .or_insert(Some(payload));
+    insert_consistent(payloads, name.to_string(), payload);
 }
 
 fn mirror_streams<'a>(payloads: &NamedPayloads<'a>, index: Option<usize>) -> mirror::Streams<'a> {

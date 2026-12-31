@@ -270,21 +270,132 @@ pub enum TessellationMesh<P = Point3, N = Vector3> {
     },
 }
 
+/// The two corners that every second triangle of a strip swaps, so that all
+/// triangles keep the winding of the first one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripSwap {
+    /// The first two: a turned triangle keeps its newest corner last.
+    Leading,
+    /// The last two: a turned triangle keeps its oldest corner first.
+    Trailing,
+}
+
+/// The triangles of one strip over its corners.
+pub fn strip_indices<T: Copy>(
+    corners: impl IntoIterator<Item = T>,
+    swap: StripSwap,
+) -> impl Iterator<Item = [T; 3]> {
+    let mut corners = corners.into_iter();
+    let mut edge = corners.next().zip(corners.next());
+    let mut turned = false;
+    corners.filter_map(move |next| {
+        let (first, second) = edge?;
+        edge = Some((second, next));
+        let triangle = match (turned, swap) {
+            (false, _) => [first, second, next],
+            (true, StripSwap::Leading) => [second, first, next],
+            (true, StripSwap::Trailing) => [first, next, second],
+        };
+        turned = !turned;
+        Some(triangle)
+    })
+}
+
+/// The triangles of one fan: each side of the rim with the first corner.
+pub fn fan_indices<T: Copy>(corners: impl IntoIterator<Item = T>) -> impl Iterator<Item = [T; 3]> {
+    let mut corners = corners.into_iter();
+    let mut spoke = corners.next().zip(corners.next());
+    corners.filter_map(move |next| {
+        let (hub, previous) = spoke?;
+        spoke = Some((hub, next));
+        Some([hub, previous, next])
+    })
+}
+
+/// The rows of a vertex table that a cut mesh names, each with its number in
+/// the cut table.
+#[derive(Debug, Clone, Default)]
+pub struct UsedVertices {
+    numbers: Vec<Option<u32>>,
+    rows: Vec<usize>,
+}
+
+impl UsedVertices {
+    /// A table of `table_rows` rows with no used row. [`Self::number`] numbers
+    /// the rows in the order of first use.
+    #[must_use]
+    pub fn new(table_rows: usize) -> Self {
+        let mut used = Self::default();
+        used.reset(table_rows);
+        used
+    }
+
+    /// The rows that `corners` name, numbered in table order. `None` when a
+    /// corner is outside the table.
+    #[must_use]
+    pub fn in_table_order(
+        table_rows: usize,
+        corners: impl IntoIterator<Item = usize>,
+    ) -> Option<Self> {
+        let mut named = vec![false; table_rows];
+        for corner in corners {
+            *named.get_mut(corner)? = true;
+        }
+        let mut used = Self::new(table_rows);
+        for (row, named) in named.into_iter().enumerate() {
+            if named {
+                used.number(row)?;
+            }
+        }
+        Some(used)
+    }
+
+    /// Start again with a table of `table_rows` rows.
+    pub fn reset(&mut self, table_rows: usize) {
+        self.numbers.clear();
+        self.numbers.resize(table_rows, None);
+        self.rows.clear();
+    }
+
+    /// The number of `row`; the first use gives it the next one. `None` when
+    /// the row is outside the table or no `u32` can number it.
+    pub fn number(&mut self, row: usize) -> Option<u32> {
+        let number = self.numbers.get_mut(row)?;
+        if number.is_none() {
+            *number = Some(u32::try_from(self.rows.len()).ok()?);
+            self.rows.push(row);
+        }
+        *number
+    }
+
+    /// The number of `row`, if the row is used.
+    #[must_use]
+    pub fn get(&self, row: usize) -> Option<u32> {
+        *self.numbers.get(row)?
+    }
+
+    /// The corners of one triangle in the cut table.
+    pub fn triangle(&mut self, [a, b, c]: [usize; 3]) -> Option<[u32; 3]> {
+        Some([self.number(a)?, self.number(b)?, self.number(c)?])
+    }
+
+    /// The table row of each number, in number order.
+    #[must_use]
+    pub fn rows(&self) -> &[usize] {
+        &self.rows
+    }
+}
+
 fn strip_triangles<V>(strips: &Strips<V>) -> Vec<[u32; 3]> {
     let mut triangles = Vec::new();
-    let mut base: u32 = 0;
+    let mut index = 0_u32;
     for strip in strips.as_slice() {
-        let mut index: u32 = 0;
-        for _ in 0..strip.triangle_count() {
-            let a = base + index;
-            triangles.push(if index.is_multiple_of(2) {
-                [a, a + 1, a + 2]
-            } else {
-                [a, a + 2, a + 1]
-            });
+        let corners = strip.vertices().iter().map(|_| {
+            let corner = index;
             index += 1;
-        }
-        base += index + 2;
+            corner
+        });
+        triangles.extend(strip_indices(corners, StripSwap::Trailing));
     }
     triangles
 }

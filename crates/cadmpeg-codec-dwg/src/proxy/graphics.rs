@@ -16,7 +16,7 @@ use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm, TextStyle,
 };
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
@@ -1356,15 +1356,6 @@ fn point_in_triangle_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> b
 
 type HoleEntry = (f64, usize, Vec<u32>, Vec<[f64; 2]>);
 
-fn push_fan(outer: &[u32], out: &mut Vec<[u32; 3]>) {
-    let Some((&first, rest)) = outer.split_first() else {
-        return;
-    };
-    for pair in rest.windows(2) {
-        out.push([first, pair[0], pair[1]]);
-    }
-}
-
 fn triangulate_face_with_holes(
     vertices: &[Point3],
     outer: &[u32],
@@ -1412,11 +1403,11 @@ fn triangulate_face_with_holes(
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     let Some(n) = normalize(normal) else {
-        push_fan(outer, out);
+        out.extend(fan_indices(outer.iter().copied()));
         return;
     };
     let Some(ax_u) = arbitrary_x_axis(n) else {
-        push_fan(outer, out);
+        out.extend(fan_indices(outer.iter().copied()));
         return;
     };
     let ax_v = cross(n, ax_u);
@@ -1503,7 +1494,7 @@ fn triangulate_face_with_holes(
     let start_len = out.len();
     ear_clip_2d(&poly_idx, &poly_2d, work, out);
     if out.len() == start_len {
-        push_fan(outer, out);
+        out.extend(fan_indices(outer.iter().copied()));
     }
 }
 

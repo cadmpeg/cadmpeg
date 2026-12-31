@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
+use cadmpeg_core::collections::insert_agreeing;
 
 use crate::feature::definitions::VariableType;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -570,19 +571,9 @@ pub(super) fn merge_scalar_value_candidate(
     if !value.is_finite() {
         return;
     }
-    match values.entry(variable) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(Some(value));
-        }
-        std::collections::btree_map::Entry::Occupied(mut entry) => {
-            let Some(stored) = *entry.get() else {
-                return;
-            };
-            if !approximately_equal(stored, value) {
-                *entry.get_mut() = None;
-            }
-        }
-    }
+    insert_agreeing(values, variable, value, |&held, &next| {
+        approximately_equal(held, next)
+    });
 }
 
 pub(super) fn section_relation_radius_scalar_values(

@@ -26,6 +26,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -658,12 +659,7 @@ fn fan_triangulate(
     }
     let tri_count = ring.len().checked_sub(2).ok_or("ring underflow")?;
     ctx.charge_entities(u64_from_index(tri_count), "admit vwx mesh triangles")?;
-    let Some(&v0) = ring.first() else {
-        return Ok(());
-    };
-    for pair in ring.get(1..).unwrap_or(&[]).windows(2) {
-        let v1 = pair[0];
-        let v2 = pair[1];
+    for [v0, v1, v2] in fan_indices(ring) {
         if v0 != v1 && v1 != v2 && v2 != v0 {
             if mirrored {
                 out.push([v0, v2, v1]);

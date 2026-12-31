@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked rolling-ball supports and source-admitted offset pairs.
 
+use crate::precision::MM_PER_METRE;
 use crate::xmt::{NonNullXmt, XmtTarget};
-use cadmpeg_ir::scalar::{FiniteReal, Length, Magnification, NonZeroLength, NonZeroReal};
+use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, NonZeroReal};
 use serde::{Deserialize, Serialize};
 
 const EPS_SOURCE_OFFSET_METRES: f64 = 1.0e-9;
-const METRES_TO_MM: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
@@ -31,7 +31,7 @@ impl BlendOffsets {
             return Err(SOURCE);
         }
         let [Some(first), Some(second)] =
-            [first, second].map(|offset| NonZeroLength::new(offset.get() * METRES_TO_MM))
+            [first, second].map(|offset| NonZeroLength::new(offset.get() * MM_PER_METRE))
         else {
             return Err("offsets: model distances must be finite");
         };
@@ -95,7 +95,7 @@ fn source_interval(millimetres: f64) -> Option<(f64, f64)> {
         let mut high = f64::MAX.to_bits() + 1;
         while low < high {
             let middle = low + (high - low) / 2;
-            let scaled = f64::from_bits(middle) * METRES_TO_MM;
+            let scaled = f64::from_bits(middle) * MM_PER_METRE;
             let before = if strict {
                 scaled <= millimetres
             } else {
@@ -110,7 +110,7 @@ fn source_interval(millimetres: f64) -> Option<(f64, f64)> {
         low
     };
     let first = f64::from_bits(lower_bound(false));
-    if first * METRES_TO_MM != millimetres {
+    if first * MM_PER_METRE != millimetres {
         return None;
     }
     let last = f64::from_bits(lower_bound(true) - 1);

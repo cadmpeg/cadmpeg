@@ -5,6 +5,7 @@
 
 mod owner_index;
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -559,14 +560,7 @@ pub(crate) fn scene_feature_classes(scan: &ContainerScan) -> HashMap<u32, String
     let mut candidates = HashMap::<u32, Option<String>>::new();
     for section in scan.sections() {
         for (source, class) in scene_classes(section.payload()) {
-            candidates
-                .entry(source)
-                .and_modify(|existing| {
-                    if existing.as_deref() != Some(class.as_str()) {
-                        *existing = None;
-                    }
-                })
-                .or_insert_with(|| Some(class));
+            insert_consistent(&mut candidates, source, class);
         }
     }
     let mut resolved = HashMap::new();

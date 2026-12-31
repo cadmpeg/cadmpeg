@@ -1186,6 +1186,29 @@ fn decode_reads_a_zero_partner_reference_as_null() {
 }
 
 #[test]
+fn a_swept_or_spun_surface_with_a_null_profile_is_charged() {
+    for (kind, len, axis) in [(67, 53, 21), (68, 165, 45)] {
+        let mut stream = topology_partition_stream();
+        let mut surface = record(kind, len);
+        put_ref(&mut surface, 2, 200);
+        surface[18] = b'+';
+        put_ref(&mut surface, 19, 1);
+        put_vec3(&mut surface, axis, [0.0, 0.0, 1.0]);
+        stream.extend(surface);
+        let result = decode_prt(prt_with_partition(&stream));
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| { loss.code == NxLossCode::CarrierSurfaceProfileUnresolved.kind() }),
+            "node type {kind}: {:?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
 fn a_swept_surface_whose_scale_is_not_finite_is_refused() {
     let mut stream = record(67, 53);
     put_ref(&mut stream, 2, 11);

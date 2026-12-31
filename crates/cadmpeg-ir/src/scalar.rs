@@ -1093,5 +1093,12 @@ impl NonZeroReal {
         Self(-(-2.0 * self.0.abs()).portable_exp_m1())
     }
 }
+
+/// Whether `radians`, of either sign, is one full turn to within `tolerance`.
+#[must_use]
+pub fn is_full_turn(radians: f64, tolerance: f64) -> bool {
+    (radians.abs() - std::f64::consts::TAU).abs() <= tolerance
+}
+
 #[cfg(test)]
 mod tests;

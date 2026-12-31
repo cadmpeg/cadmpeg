@@ -12,6 +12,7 @@ use crate::layout::{
     form_serializer_frame_132,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
@@ -1579,20 +1580,18 @@ impl FormFacts {
     }
     fn coalesce_resource_observations(&mut self) -> Vec<FormObservationIndex> {
         fn record_entry<'a>(
-            by_entry: &mut FastMap<&'a str, Option<(usize, FormResource)>>,
+            by_entry: &mut FastMap<&'a str, Option<(usize, &'a FormResource)>>,
             decoded: usize,
             resource: &'a FormResource,
         ) {
-            by_entry
-                .entry(resource.entry.as_str())
-                .and_modify(|slot| {
-                    if slot.as_ref().is_some_and(|(other, _)| *other != decoded) {
-                        *slot = None;
-                    }
-                })
-                .or_insert_with(|| Some((decoded, resource.clone())));
+            insert_agreeing(
+                by_entry,
+                resource.entry.as_str(),
+                (decoded, resource),
+                |(held, _), (next, _)| held == next,
+            );
         }
-        let mut by_entry = FastMap::<&str, Option<(usize, FormResource)>>::default();
+        let mut by_entry = FastMap::default();
         let mut associations_by_cage = FastMap::<&str, Vec<&FormResource>>::default();
         for association in &self.inputs.resource_associations {
             associations_by_cage
@@ -1635,7 +1634,13 @@ impl FormFacts {
                 continue;
             };
             merged_into[index] = Some(decoded);
-            merges.push((index, decoded, resource.clone(), existing, *availability));
+            merges.push((
+                index,
+                decoded,
+                resource.clone(),
+                existing.clone(),
+                *availability,
+            ));
         }
         drop(by_entry);
         let mut dirty_paths = FastSet::default();

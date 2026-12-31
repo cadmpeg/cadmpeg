@@ -7,6 +7,7 @@
 //! new entity, and a display mesh of the instance.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
@@ -133,14 +134,7 @@ impl<'a> Sections<'a> {
     }
 
     pub(super) fn push_mesh(&mut self, name: &'a str, payload: &'a [u8]) {
-        self.meshes
-            .entry(name)
-            .and_modify(|first| {
-                if first.is_some_and(|first| first != payload) {
-                    *first = None;
-                }
-            })
-            .or_insert(Some(payload));
+        insert_consistent(&mut self.meshes, name, payload);
     }
 
     /// Whether the document holds a reference of a flexible part.

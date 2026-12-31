@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric targets selected by typed tolerance placements.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -514,20 +515,13 @@ fn edge_faces(index: &TargetIndex<'_>, id: u32) -> Option<BTreeSet<FaceId>> {
 pub(super) fn dimension_targets_by_slot(
     targets: &BTreeMap<(&str, u32), DimensionTarget>,
 ) -> BTreeMap<u32, Vec<PmiTarget>> {
-    let mut by_slot = BTreeMap::<u32, Option<Vec<PmiTarget>>>::new();
+    let mut by_slot = BTreeMap::new();
     for ((_, slot), target) in targets {
-        by_slot
-            .entry(*slot)
-            .and_modify(|stored| {
-                if stored.as_ref() != Some(&target.faces) {
-                    *stored = None;
-                }
-            })
-            .or_insert_with(|| Some(target.faces.clone()));
+        insert_consistent(&mut by_slot, *slot, &target.faces);
     }
     by_slot
         .into_iter()
-        .filter_map(|(slot, faces)| Some((slot, faces?)))
+        .filter_map(|(slot, faces)| Some((slot, faces?.clone())))
         .collect()
 }
 

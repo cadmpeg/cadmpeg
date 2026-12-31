@@ -15,7 +15,7 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, TessellationId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{fan_indices, Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
@@ -761,15 +761,8 @@ fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]
     };
     let mut rem = polygon.to_vec();
     let mut tris = Vec::with_capacity(polygon.get(2..).map_or(0, <[usize]>::len));
-    let push_fan = |rem: &[usize], tris: &mut Vec<[usize; 3]>| {
-        if let Some((&first, rest)) = rem.split_first() {
-            for pair in rest.windows(2) {
-                tris.push([first, pair[0], pair[1]]);
-            }
-        }
-    };
     let Some(max_steps) = polygon.len().checked_mul(polygon.len()) else {
-        push_fan(&rem, &mut tris);
+        tris.extend(fan_indices(rem.iter().copied()));
         return tris;
     };
     let mut steps = 0_usize;
@@ -810,7 +803,7 @@ fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]
         }
         if !clipped {
             // Fall back to fan on degenerate near-collinear polygons.
-            push_fan(&rem, &mut tris);
+            tris.extend(fan_indices(rem.iter().copied()));
             return tris;
         }
     }

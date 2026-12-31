@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -1899,11 +1900,12 @@ fn triangulate_indexed_face(
 
     let Some((outer_2d_raw, origin, u_axis, v_axis)) = project_polygon_to_2d(&outer_pts) else {
         // Fallback fan triangulation when normal is degenerate.
-        let i0 = u32::try_from(outer_clean[0]).map_err(|_| "vertex index overflow")?;
-        for pair in outer_clean[1..].windows(2) {
-            let i1 = u32::try_from(pair[0]).map_err(|_| "vertex index overflow")?;
-            let i2 = u32::try_from(pair[1]).map_err(|_| "vertex index overflow")?;
-            out_tris.push([i0, i1, i2]);
+        for [a, b, c] in fan_indices(outer_clean) {
+            out_tris.push([
+                u32::try_from(a).map_err(|_| "vertex index overflow")?,
+                u32::try_from(b).map_err(|_| "vertex index overflow")?,
+                u32::try_from(c).map_err(|_| "vertex index overflow")?,
+            ]);
         }
         return Ok(());
     };

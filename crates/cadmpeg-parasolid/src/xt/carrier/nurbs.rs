@@ -15,6 +15,7 @@
 pub(crate) mod curve_references;
 mod nodes;
 
+use cadmpeg_core::collections::insert_agreeing;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -650,20 +651,12 @@ fn surface_descriptors<'a>(
             continue;
         };
         if let Some(payload) = inline {
-            match inline_payloads.entry(payload.vertices) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(payload));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if entry
-                        .get()
-                        .as_ref()
-                        .is_none_or(|current| current.raw != payload.raw)
-                    {
-                        entry.insert(None);
-                    }
-                }
-            }
+            insert_agreeing(
+                &mut inline_payloads,
+                payload.vertices,
+                payload,
+                |held, next| held.raw == next.raw,
+            );
         }
 
         cadmpeg_core::decode::insert_unique(&mut index, xmt, descriptor);

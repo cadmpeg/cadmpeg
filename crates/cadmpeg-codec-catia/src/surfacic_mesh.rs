@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::tessellation::UsedVertices;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
@@ -538,34 +539,27 @@ fn submesh(
 ) -> Option<Tessellation> {
     let vertices = tessellation.vertices();
     let triangles = tessellation.triangles();
-    let mut slots = BTreeMap::new();
-    let mut positions = Vec::new();
+    let mut used = UsedVertices::new(vertices.len());
     let mut kept = Vec::new();
     let mut groups = Vec::new();
     for &member in members {
         let group = tessellation.triangle_groups().get(member)?;
         let mut ordinals = Vec::new();
         for &ordinal in &group.triangles {
-            let mut triangle = *triangles.get(usize::try_from(ordinal).ok()?)?;
-            for corner in &mut triangle {
-                let stored = *corner;
-                *corner = if let Some(&slot) = slots.get(&stored) {
-                    slot
-                } else {
-                    let slot = u32::try_from(positions.len()).ok()?;
-                    positions.push(vertices.get(usize::try_from(stored).ok()?)?.get());
-                    slots.insert(stored, slot);
-                    slot
-                };
-            }
+            let triangle = *triangles.get(usize::try_from(ordinal).ok()?)?;
             ordinals.push(u32::try_from(kept.len()).ok()?);
-            kept.push(triangle);
+            kept.push(used.triangle(triangle.map(index_from_u32))?);
         }
         groups.push(TessellationTriangleGroup {
             triangles: ordinals,
             ..group.clone()
         });
     }
+    let positions = used
+        .rows()
+        .iter()
+        .map(|&row| vertices.get(row).map(|vertex| vertex.get()))
+        .collect::<Option<Vec<_>>>()?;
     let mesh = TessellationMesh::from_list_lanes(positions, kept, None).ok()?;
     Tessellation::new(id, mesh, Vec::new())
         .ok()?

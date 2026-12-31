@@ -3,6 +3,7 @@
 //! IR-writing attachment of the native object model.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 use crate::loss::NxLossCode;
@@ -3858,19 +3859,11 @@ fn operation_body_group_partition_outputs_by_write<'a>(
 ) -> Result<BTreeMap<&'a str, BodyId>, CodecError> {
     let mut partitions_by_identity = BTreeMap::<u8, Option<u32>>::new();
     for use_ in uses {
-        match partitions_by_identity.entry(use_.body_identity) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(use_.partition_stream_ordinal));
-            }
-            Entry::Occupied(mut entry)
-                if entry
-                    .get()
-                    .is_some_and(|partition| partition != use_.partition_stream_ordinal) =>
-            {
-                entry.insert(None);
-            }
-            Entry::Occupied(_) => {}
-        }
+        insert_consistent(
+            &mut partitions_by_identity,
+            use_.body_identity,
+            use_.partition_stream_ordinal,
+        );
     }
     let mut unique_bodies = BTreeMap::new();
     for (identity, partition) in partitions_by_identity {

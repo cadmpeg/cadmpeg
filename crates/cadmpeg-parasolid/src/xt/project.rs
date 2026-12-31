@@ -9,6 +9,7 @@
 //! reports [`XtProjectIssue`] facts; the host maps each fact to its own loss
 //! code and message.
 
+use crate::precision::MM_PER_METRE;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -2987,7 +2988,7 @@ pub(crate) fn curve_tag(
 /// positive exactly when the metre value is and scaling does not overflow,
 /// and the negative missing-tolerance sentinel is refused by its sign.
 pub(crate) fn decoded_tolerance(value: f64) -> Option<cadmpeg_ir::scalar::PositiveLength> {
-    cadmpeg_ir::scalar::PositiveLength::new(value * 1000.0)
+    cadmpeg_ir::scalar::PositiveLength::new(value * MM_PER_METRE)
 }
 
 pub(crate) struct ClosedEdge<'inputs> {
@@ -3341,7 +3342,7 @@ impl RingTrimPoints {
         if first > last {
             points.reverse();
         }
-        let null = crate::records::fields::NULL_REAL * 1000.0;
+        let null = crate::records::fields::NULL_REAL * MM_PER_METRE;
         if points.as_flattened().contains(&null) {
             return None;
         }
@@ -3410,7 +3411,7 @@ pub(crate) fn canonical_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> O
 fn canonical_trim_range_solved(solved: &SolvedCurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
     match solved {
         SolvedCurveGeometry::Line(_) => {
-            let range = [raw[0] * 1000.0, raw[1] * 1000.0];
+            let range = [raw[0] * MM_PER_METRE, raw[1] * MM_PER_METRE];
             range.into_iter().all(f64::is_finite).then_some(range)
         }
         SolvedCurveGeometry::Nurbs(nurbs) => clamped_to_domain(

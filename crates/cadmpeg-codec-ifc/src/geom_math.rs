@@ -6,6 +6,7 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::tessellation::fan_indices;
 use cadmpeg_ir::transform::Transform;
 
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
@@ -234,14 +235,7 @@ pub(crate) fn ear_clip_2d(pts: &[Vec2]) -> Vec<[usize; 3]> {
             break;
         }
     }
-    if indices.len() == 3 {
-        tris.push([indices[0], indices[1], indices[2]]);
-    } else if indices.len() > 3 {
-        let root = indices[0];
-        for pair in indices[1..].windows(2) {
-            tris.push([root, pair[0], pair[1]]);
-        }
-    }
+    tris.extend(fan_indices(indices));
     tris
 }
 

@@ -46,7 +46,7 @@ fn grow_ring(
 fn grow_carrier(
     geometry: &SolvedSurfaceGeometry,
     vertices: &[Point3],
-    grow: &mut impl FnMut(Point3),
+    grow: &mut dyn FnMut(Point3),
 ) {
     let axial = |origin: Point3, frame: &OrthonormalFrame3| -> [f64; 2] {
         let axis = frame.axis().as_raw();
@@ -126,6 +126,16 @@ fn grow_carrier(
                 grow_ring(shifted(center, frame, h), frame, outer, outer, grow);
             }
         }
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            let transform = placed.transform();
+            // The vertices are in model space, so the basis takes no extent
+            // along its axis from them; they grow the bounds themselves.
+            grow_carrier(placed.basis(), &[], &mut |point| {
+                if let Some(mapped) = transform.apply_point(point) {
+                    grow(mapped.get());
+                }
+            });
+        }
         _ => {}
     }
 }
@@ -177,6 +187,27 @@ fn heights<'p>(
         })
 }
 
+/// Grows the bounds by the whole turn of `profile` and `vertices` about an axis.
+fn grow_revolved(
+    profile: &[Point3],
+    origin: Point3,
+    axis: UnitVector3,
+    vertices: &[Point3],
+    grow: &mut dyn FnMut(Point3),
+) {
+    let Some(frame) = OrthonormalFrame3::from_units(axis, axis.derived_reference()) else {
+        return;
+    };
+    let points = || profile.iter().chain(vertices);
+    let radius = points().fold(0.0_f64, |radius, point| {
+        radius.max(axis.perpendicular_part(point.vector_from(origin)).norm())
+    });
+    for height in heights(points(), origin, axis).into_iter().flatten() {
+        let center = origin.translated(*axis.as_raw(), height);
+        grow_ring(center, &frame, radius, radius, grow);
+    }
+}
+
 /// Grows the bounds by a swept or revolved surface without a solved carrier:
 /// its directrix, moved as far as the vertices of the face reach.
 fn grow_procedural(
@@ -206,26 +237,23 @@ fn grow_procedural(
             (profile(extrusion.directrix()), extrusion.direction().get())
         }
         ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
-            let axis = revolution.axis_direction();
-            let origin = revolution.axis_origin().get();
-            let Some(frame) = OrthonormalFrame3::from_units(axis, axis.derived_reference()) else {
-                return;
-            };
-            let points = profile(revolution.directrix());
-            let radius = points
-                .iter()
-                .chain(vertices)
-                .fold(0.0_f64, |radius, point| {
-                    let across = axis.perpendicular_part(point.vector_from(origin));
-                    radius.max(across.norm())
-                });
-            for height in heights(points.iter().chain(vertices), origin, axis)
-                .into_iter()
-                .flatten()
-            {
-                let center = origin.translated(*axis.as_raw(), height);
-                grow_ring(center, &frame, radius, radius, grow);
-            }
+            grow_revolved(
+                &profile(revolution.directrix()),
+                revolution.axis_origin().get(),
+                revolution.axis_direction(),
+                vertices,
+                grow,
+            );
+            return;
+        }
+        ProceduralSurfaceDefinition::Revolution(revolution) => {
+            grow_revolved(
+                &profile(revolution.directrix()),
+                revolution.axis_origin().get(),
+                revolution.axis_direction(),
+                vertices,
+                grow,
+            );
             return;
         }
         _ => return,

@@ -13,7 +13,7 @@ use cadmpeg_ir::subd::{
     SubdCage, SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdScheme, SubdSurface, SubdVertex,
     SubdVertexTag,
 };
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 
 use crate::entities::curves::map::{
     bump_count, collect_owned_vertex_indices, source_assoc, wrap_next_index, MapContext,
@@ -491,11 +491,7 @@ fn map_subd_mesh(
     bump_count(&mut ctx.counts.mesh_subd_fallback);
     let mut tris = Vec::new();
     for ring in &face_rings {
-        if let Some((&first, rest)) = ring.split_first() {
-            for pair in rest.windows(2) {
-                tris.push([first, pair[0], pair[1]]);
-            }
-        }
+        tris.extend(fan_indices(ring.iter().copied()));
     }
     push_tessellation(ctx, def_idx, key, verts_mm, tris, Vec::new(), Some("mesh"))
 }
