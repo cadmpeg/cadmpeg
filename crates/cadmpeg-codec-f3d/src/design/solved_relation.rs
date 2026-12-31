@@ -10,7 +10,7 @@ use crate::design::sketches::{
 };
 use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation};
-use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Tolerance};
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Straight, Tolerance};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
@@ -35,6 +35,17 @@ impl Tolerance for Positions {
             0.0
         }
     }
+}
+
+/// Whether the segment `line` runs along the unit vector `direction` within
+/// what `linear_tolerance` allows its ends.
+pub(super) fn runs_along(line: Vector3, direction: Vector3, linear_tolerance: f64) -> bool {
+    let origin = Vector3::new(0.0, 0.0, 0.0);
+    let axis = Straight::new(origin, direction);
+    Straight::segment(origin, line).is_some_and(|line| {
+        line.at_angle(axis, 0.0, &Positions(linear_tolerance))
+            .holds()
+    })
 }
 
 /// Whether the solved shapes have `relation` within `linear_tolerance`.

@@ -14,7 +14,7 @@ use crate::design::sketches::{
     polygon_sides, Sketch, SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchConstraint,
     SpatialSketchEntity, SpatialSketchGeometry,
 };
-use crate::design::solved_relation::{spatial_points_close, spatial_relation};
+use crate::design::solved_relation::{runs_along, spatial_points_close, spatial_relation};
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::{
@@ -35,7 +35,6 @@ use std::collections::{HashMap, HashSet};
 const EPS_IN_PLANE_AXIS: f64 = 1.0e-9;
 /// Angle in radians below a whole turn at which an arc is a closed curve.
 use crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE;
-const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E12: f64 = 1.0e-12;
 
 fn is_full_turn(start: f64, end: f64) -> bool {
@@ -1182,13 +1181,8 @@ pub(crate) fn project_spatial_sketch_constraints(
                         placement.transform()[2][column],
                     );
                     let line = end.vector_from(start.get());
-                    let cross = line.cross(direction);
                     if line.norm() <= EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E12
-                        || cross.norm()
-                            > linear_tolerance.max(
-                                EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9
-                                    * line.norm(),
-                            )
+                        || !runs_along(line, direction, linear_tolerance)
                     {
                         return None;
                     }
