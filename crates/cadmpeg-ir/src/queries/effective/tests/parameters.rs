@@ -10,11 +10,14 @@ use super::{
 use crate::design::configuration::{
     ArrangementRef, OccurrenceOverride, Overrides, ParameterOverride,
 };
-use crate::design::parameter::{DesignParameter, ParameterValue};
+use crate::design::dimension::{ParameterRef, RefTarget};
+use crate::design::ids::ParameterId;
+use crate::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::OccurrenceDesign;
 use crate::design::units::{Quantity, ValueKind};
 use crate::scalar::FiniteReal;
+use crate::test_support::changes::neutral;
 use crate::CadIr;
 
 fn width_through(
@@ -133,4 +136,84 @@ fn a_parameter_reads_the_arrangement_that_the_occurrence_names() {
             document.design.arrangements[0].id.clone(),
         ));
     assert_eq!(width_through(&document, 2, &[(21, 1.0)], &[1]), Some(3.0));
+}
+
+/// A length parameter of the scope `scope` with the given expression.
+fn length(
+    document: &mut CadIr,
+    name: &str,
+    scope: u32,
+    text: &str,
+    reads: &[ParameterId],
+) -> ParameterId {
+    let reads: Vec<_> = reads
+        .iter()
+        .map(|id| ParameterRef::new(RefTarget::Parameter(id.clone())))
+        .collect();
+    let record = DesignParameter {
+        scope: definition(scope),
+        definition: ParameterDefinition::Expression(neutral(text, &reads, &[])),
+        ..crate::test_support::design::parameter(name, ValueKind::Quantity(Quantity::LENGTH))
+    };
+    let id = record.id.clone();
+    document.design.parameters.push(record);
+    id
+}
+
+fn held(value: f64) -> ParameterValue {
+    ParameterValue::Number(FiniteReal::new(value).unwrap())
+}
+
+/// The value that the first occurrence holds for `width` after an edit of
+/// `extra`, where the occurrence overrides `width` with `read + extra` and
+/// `read` is 1 in the base and 2 in the configuration `of`.
+fn recomputed(document: &mut CadIr, read_scope: u32, of: u32) -> Option<ParameterValue> {
+    let read = length(document, "read", read_scope, "1[mm]", &[]);
+    let extra = length(document, "extra", 2, "1[mm]", &[]);
+    let width = length(document, "width", 2, "1[mm]", &[]);
+    let two = ParameterOverride {
+        value: Some(held(2.0)),
+        ..ParameterOverride::new()
+    };
+    configured(document, of)
+        .parameters
+        .insert(read.clone(), two);
+    let reads: Vec<_> = [read, extra.clone()]
+        .iter()
+        .map(|id| ParameterRef::new(RefTarget::Parameter(id.clone())))
+        .collect();
+    let own = ParameterOverride {
+        expression: Some(neutral("$0 + $1", &reads, &[])),
+        ..ParameterOverride::new()
+    };
+    document.design.scopes[0]
+        .occurrences
+        .entry(occurrence(1))
+        .or_default()
+        .parameters
+        .insert(width.clone(), own);
+    document
+        .set_parameter_expression(&extra, neutral("0[mm]", &[], &[]))
+        .unwrap();
+    document.design.scopes[0].occurrences[&occurrence(1)].parameters[&width]
+        .value
+        .clone()
+}
+
+#[test]
+fn an_edit_reads_a_parameter_of_another_scope_in_that_scopes_configuration() {
+    assert_eq!(recomputed(&mut assembly(), 1, 11), Some(held(2.0)));
+}
+
+#[test]
+fn an_edit_reads_a_replaced_parts_parameter_in_that_parts_configuration() {
+    let mut document = assembly();
+    configured(&mut document, 11).occurrences.insert(
+        occurrence(1),
+        OccurrenceOverride {
+            prototype: Some(definition(3)),
+            ..OccurrenceOverride::default()
+        },
+    );
+    assert_eq!(recomputed(&mut document, 2, 21), Some(held(2.0)));
 }
