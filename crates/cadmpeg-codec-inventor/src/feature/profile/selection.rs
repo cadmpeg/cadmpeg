@@ -136,10 +136,7 @@ impl ProfileIndex<'_> {
         let mut names = wire
             .edges
             .iter()
-            .map(|edge| {
-                let name = edge.name?;
-                (name.naming_type == i64::from(link.entity_type)).then_some(name.associative_id)
-            })
+            .map(|edge| Self::naming_id(link, edge))
             .collect::<Option<Vec<_>>>()?;
         let count = names.len();
         names.sort_unstable();
@@ -161,10 +158,7 @@ impl ProfileIndex<'_> {
         };
         let mut points = Vec::new();
         for edge in &wire.edges {
-            if edge.name.is_some_and(|name| {
-                name.naming_type == i64::from(link.entity_type)
-                    && name.associative_id == associative_id
-            }) {
+            if Self::naming_id(link, edge) == Some(associative_id) {
                 points.push(edge.start);
                 points.push(edge.end);
                 if let Some(middle) = edge.middle {
@@ -244,24 +238,15 @@ impl ProfileIndex<'_> {
             return None;
         }
         let mut names: Vec<i64> = Vec::new();
-        for name in wire.edges.iter().filter_map(|edge| edge.name) {
-            if name.naming_type != i64::from(link.entity_type) {
-                return None;
-            }
-            if names.last() != Some(&name.associative_id) {
-                names.push(name.associative_id);
+        for edge in wire.edges.iter().filter(|edge| edge.name.is_some()) {
+            let name = Self::naming_id(link, edge)?;
+            if names.last() != Some(&name) {
+                names.push(name);
             }
         }
         let curves = names
             .iter()
-            .map(|name| {
-                let id = self
-                    .curves
-                    .get(&(token, sketch_ordinal, *name))?
-                    .as_deref()?;
-                let entity = *self.by_id.get(id)?;
-                (entity.sketch == sketch.id && !entity.is_construction()).then_some(entity)
-            })
+            .map(|name| self.sketch_curve(token, sketch_ordinal, sketch, *name))
             .collect::<Option<Vec<_>>>()?;
         let distinct = curves
             .iter()
@@ -284,10 +269,7 @@ impl ProfileIndex<'_> {
         let names = wire
             .edges
             .iter()
-            .map(|edge| {
-                let name = edge.name?;
-                (name.naming_type == i64::from(link.entity_type)).then_some(name.associative_id)
-            })
+            .map(|edge| Self::naming_id(link, edge))
             .collect::<Option<Vec<_>>>()?;
         let run = open_run(&wire.edges)?;
         let endpoints = [run.first()?[0], run.last()?[1]];
@@ -308,13 +290,10 @@ impl ProfileIndex<'_> {
                         let piece = self.whole_piece(&frame, sketch, edge)?;
                         return Some((piece.entity.id.clone(), sweep_curve(&frame, &piece, edge)));
                     }
-                    let id = self
-                        .curves
-                        .get(&(token, *sketch_ordinal, *name))?
-                        .as_deref()?;
-                    let entity = self.by_id.get(id)?;
+                    let entity = self.sketch_curve(token, *sketch_ordinal, sketch, *name)?;
                     let piece = Piece::new(&frame, entity, edge)?;
-                    (entity.sketch == sketch.id && !entity.is_construction() && piece.whole)
+                    piece
+                        .whole
                         .then(|| (entity.id.clone(), sweep_curve(&frame, &piece, edge)))
                 })
                 .collect::<Option<Vec<_>>>();
@@ -382,23 +361,13 @@ impl ProfileIndex<'_> {
         let names = wire
             .edges
             .iter()
-            .map(|edge| {
-                let name = edge.name?;
-                (name.naming_type == i64::from(link.entity_type)).then_some(name.associative_id)
-            })
+            .map(|edge| Self::naming_id(link, edge))
             .collect::<Option<Vec<_>>>()?;
         let mut curves: Vec<(i64, SweepCurve)> = Vec::new();
         let mut owners: Vec<(i64, &cadmpeg_ir::design::ids::SketchEntityId)> = Vec::new();
         for (edge, name) in wire.edges.iter().zip(&names) {
-            let id = self
-                .curves
-                .get(&(token, sketch_ordinal, *name))?
-                .as_deref()?;
-            let piece = Piece::new(&frame, self.by_id.get(id)?, edge)?;
-            let entity = piece.entity;
-            if entity.sketch != sketch.id || entity.is_construction() {
-                return None;
-            }
+            let entity = self.sketch_curve(token, sketch_ordinal, sketch, *name)?;
+            let piece = Piece::new(&frame, entity, edge)?;
             match owners.iter().find(|(seen, _)| seen == name) {
                 Some((_, owner)) => {
                     if *owner != &entity.id {
