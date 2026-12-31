@@ -10,7 +10,8 @@ use cadmpeg_ir::scalar::reference::derive_reference_direction;
 
 use super::draft::datum_plane_operation;
 use crate::container::ContainerScan;
-use crate::datum::DatumPlane;
+use crate::datum::plane_frames::StoredPlane;
+use crate::datum::DatumPlaneRecord;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
     Extrude, FillBoundary, MirrorCopy, Operation, PlaneFrame, Profile, Revolve,
@@ -76,10 +77,18 @@ impl Mirror {
         .then_some(Self { normal, origin })
     }
 
-    fn lies_on(self, plane: DatumPlane) -> bool {
-        let normal = plane.normal();
-        (dot(normal, self.normal).abs() - 1.0).abs() <= EPS_REFLECTION
-            && points_agree_within([dot(normal, self.origin)], [plane.offset()], EPS_REFLECTION)
+    fn lies_on(self, datum: &Datum) -> bool {
+        let side = if dot(datum.normal, self.normal) < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        points_agree_within(scale(datum.normal, side), self.normal, EPS_REFLECTION)
+            && points_agree_within(
+                [dot(self.normal, self.origin)],
+                [dot(self.normal, datum.origin)],
+                EPS_REFLECTION,
+            )
     }
 
     /// Whether the reflection maps an axis-aligned box to an axis-aligned box.
@@ -104,14 +113,41 @@ impl Mirror {
     }
 }
 
-/// How the faces of a copy compare with the mirror image of its source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Image {
-    /// All faces are planes, and each image is one face of the copy.
-    Confirmed,
-    /// A face has no box that states its image.
-    Unproven,
-    Contradicted,
+/// A datum plane that a record names by its geometry identifier.
+struct Datum {
+    feature: u32,
+    normal: [f64; 3],
+    origin: [f64; 3],
+    frame: Option<PlaneFrame>,
+}
+
+impl Datum {
+    fn aligned(record: &DatumPlaneRecord) -> Self {
+        let normal = record.plane().normal();
+        Self {
+            feature: record.feature_id,
+            normal,
+            origin: scale(normal, record.plane().offset()),
+            frame: match datum_plane_operation(record) {
+                Operation::DatumPlane(frame) => frame,
+                _ => None,
+            },
+        }
+    }
+
+    fn tilted(stored: &StoredPlane) -> Self {
+        let frame = stored.frame;
+        Self {
+            feature: stored.row.feature_id,
+            normal: frame.axis(),
+            origin: frame.origin(),
+            frame: PlaneFrame::new(
+                Point3::from(frame.origin()),
+                Vector3::from(frame.axis()),
+                Vector3::from(frame.ref_direction()),
+            ),
+        }
+    }
 }
 
 type Corners = [[f64; 3]; 2];
@@ -138,20 +174,21 @@ fn ordered([a, b]: Corners) -> Corners {
     ]
 }
 
-fn image(
+/// Whether the plane faces of the copy are not the image of those of the source.
+/// Faces without a box that states their image contradict nothing.
+fn faces_contradict(
     scan: &ContainerScan<'_>,
     source: &[&SurfaceRow],
     copy: &[&SurfaceRow],
     mirror: Mirror,
-) -> Image {
+) -> bool {
     if !mirror.keeps_boxes() {
-        return Image::Unproven;
+        return false;
     }
     let (Some(expected), Some(mut stated)) = (plane_boxes(scan, source), plane_boxes(scan, copy))
     else {
-        return Image::Unproven;
+        return false;
     };
-    let only_planes = expected.len() == source.len() && stated.len() == copy.len();
     for corners in expected {
         let corners = ordered(corners.map(|corner| mirror.image(corner)));
         let same = stated.iter().position(|other| {
@@ -161,17 +198,11 @@ fn image(
                 .all(|(a, b)| points_agree_within(a, b, EPS_REFLECTION))
         });
         let Some(same) = same else {
-            return Image::Contradicted;
+            return true;
         };
         stated.swap_remove(same);
     }
-    if !stated.is_empty() {
-        Image::Contradicted
-    } else if only_planes {
-        Image::Confirmed
-    } else {
-        Image::Unproven
-    }
+    !stated.is_empty()
 }
 
 /// Whether a step builds geometry that a mirror can repeat.
@@ -268,15 +299,23 @@ impl<'a, 'data> Steps<'a, 'data> {
         }
     }
 
-    /// The mirror step of the copy at `position` and whether its shape is
-    /// assumed, nothing for a copy that is no mirror image, or the reason that
-    /// keeps the step as its own operation.
+    /// The one datum plane with the geometry identifier `plane`.
+    fn datum(&self, plane: u32) -> Option<Datum> {
+        let planes = &self.scan.planes;
+        let aligned = planes.datums.iter().filter(|datum| datum.id == plane);
+        let tilted = planes.datum_frames.iter();
+        let tilted = tilted.filter(|stored| stored.row.id == plane);
+        exactly_one(aligned.map(Datum::aligned).chain(tilted.map(Datum::tilted)))
+    }
+
+    /// The mirror step of the copy at `position`, nothing for a copy that is no
+    /// mirror image, or the reason that keeps the step as its own operation.
     fn mirror(
         &self,
         copy: &FeatureCopy,
         record: &FeatureRecord,
         position: usize,
-    ) -> Result<Option<(MirrorCopy, bool)>, &'static str> {
+    ) -> Result<Option<MirrorCopy>, &'static str> {
         let Some(source_id) = copy.source else {
             return Err("The record of this mirrored copy names no source");
         };
@@ -289,35 +328,29 @@ impl<'a, 'data> Steps<'a, 'data> {
         let Some(source) = self.before(source_id, position) else {
             return Err("No step before this mirrored copy is its source");
         };
-        let datums = self.scan.planes.datums.iter();
-        let datum = copy
-            .plane
-            .and_then(|plane| exactly_one(datums.filter(|datum| datum.id == plane)));
-        if datum.is_some_and(|datum| !mirror.lies_on(datum.plane())) {
+        let datum = copy.plane.and_then(|plane| self.datum(plane));
+        if datum.as_ref().is_some_and(|datum| !mirror.lies_on(datum)) {
             return Err("The named datum plane of this mirrored copy is not its mirror plane");
         }
-        let image = image(
+        if faces_contradict(
             self.scan,
             &self.faces(source_id),
             &self.faces(copy.feature_id),
             mirror,
-        );
-        if image == Image::Contradicted {
+        ) {
             return Err("The faces of this mirrored copy are not the image of its source");
         }
-        let plane = match datum.map(datum_plane_operation) {
-            Some(Operation::DatumPlane(Some(frame))) => Some(frame),
-            _ => mirror.frame(),
-        };
-        let step = MirrorCopy {
+        Ok(Some(MirrorCopy {
             source: source.id.clone(),
             plane_feature: datum
-                .and_then(|datum| self.before(datum.feature_id, position))
+                .as_ref()
+                .and_then(|datum| self.before(datum.feature, position))
                 .map(|datum| datum.id.clone()),
-            plane,
+            plane: datum
+                .and_then(|datum| datum.frame)
+                .or_else(|| mirror.frame()),
             profile: profile(&record.operation),
-        };
-        Ok(Some((step, image == Image::Unproven)))
+        }))
     }
 }
 
@@ -355,14 +388,12 @@ pub(in super::super) fn state_mirror_copies(
         };
         match mirror {
             Ok(None) => {}
-            Ok(Some((step, shape_assumed))) => {
+            Ok(Some(step)) => {
                 let plane_unnamed = step.plane_feature.is_none();
                 let length_scale_mm = source_carriers.length_scale_mm();
                 let (step, dropped) = Operation::read(Operation::MirrorCopy(step), length_scale_mm);
                 if dropped.is_empty() {
-                    if shape_assumed {
-                        assumed.push(record.id.to_string());
-                    }
+                    assumed.push(record.id.to_string());
                     if plane_unnamed {
                         unnamed_planes.push(record.id.to_string());
                     }
@@ -381,7 +412,7 @@ pub(in super::super) fn state_mirror_copies(
         }
     }
     for note in CreoLossCode::FeatureMirrorCopyAssumed.notes_about(
-        "This mirrored copy is assumed to keep the shape of its source",
+        "This mirrored copy is assumed to follow its source and to keep its shape",
         &assumed,
     ) {
         source_carriers.push_loss(note);

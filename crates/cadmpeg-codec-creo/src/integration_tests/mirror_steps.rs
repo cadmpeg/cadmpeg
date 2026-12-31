@@ -3,7 +3,9 @@
 
 use super::{assert_valid, decode};
 use crate::loss::CreoLossCode;
-use crate::test_support::{build_prt, complete_datum_plane_payload, test_design as design};
+use crate::test_support::{
+    build_prt, complete_datum_plane_payload, datum_plane_payload, test_design as design,
+};
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::PatternSeeds;
@@ -47,6 +49,13 @@ fn face(id: u8, feature: u8, y: f64) -> Vec<u8> {
 /// Feature 9 copies feature 7 about datum plane 4 of feature 1, the plane
 /// `y = 0`. `status` lists the steps.
 fn part(status: &[u8]) -> EditableDecodeResult {
+    let reflection = b"\x0f\x18\xe5\x10\x18\xe5\x0f\x18\xe5";
+    copied(status, complete_datum_plane_payload(), reflection)
+}
+
+/// Feature 9 copies feature 7 by `reflection`, and `datums` holds datum plane 4
+/// of feature 1.
+fn copied(status: &[u8], datums: Vec<u8>, reflection: &[u8]) -> EditableDecodeResult {
     let visible = [
         b"srf_array\0\xf8\x02".to_vec(),
         face(11, 7, 3.0),
@@ -54,7 +63,6 @@ fn part(status: &[u8]) -> EditableDecodeResult {
     ]
     .concat();
     let identity = b"\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe5".as_slice();
-    let reflection = b"\x0f\x18\xe5\x10\x18\xe5\x0f\x18\xe5".as_slice();
     let record = [
         b"\xe3\x09\xf6\x02\xe1\xe3".as_slice(),
         reflection,
@@ -70,7 +78,7 @@ fn part(status: &[u8]) -> EditableDecodeResult {
         "c",
         &[
             ("VisibGeom", visible),
-            ("ActDatums", complete_datum_plane_payload()),
+            ("ActDatums", datums),
             ("FeatDefs", record),
             ("MdlStatus", status.to_vec()),
         ],
@@ -85,9 +93,11 @@ fn charged(result: &EditableDecodeResult, code: CreoLossCode) -> Vec<Option<&str
         .collect()
 }
 
-#[test]
-fn a_mirrored_copy_states_its_source_and_its_plane() {
-    let result = part(b"Datum Plane id 1\0Protrusion id 7\0Protrusion id 9\0");
+const STATUS: &[u8] = b"Datum Plane id 1\0Protrusion id 7\0Protrusion id 9\0";
+
+/// Feature 9 mirrors feature 7 about datum feature 1, through the origin and
+/// with `normal` or its opposite. The mirror is an assumption.
+fn assert_mirror(result: &EditableDecodeResult, expected: [f64; 3]) {
     let ir = result.ir();
     let FeatureOperation::Pattern(pattern) = &design::feature(ir, 9).definition.operation else {
         panic!("a pattern: {:#?}", design::feature(ir, 9));
@@ -106,8 +116,15 @@ fn a_mirrored_copy_states_its_source_and_its_plane() {
     let plane = mirror.plane.resolved.as_ref().expect("mirror plane");
     let origin = plane.origin.get();
     let normal = plane.normal.as_raw();
-    assert!(origin.y.abs() <= TOLERANCE, "{origin:?}");
-    assert!((normal.y.abs() - 1.0).abs() <= TOLERANCE, "{normal:?}");
+    let along = |[x, y, z]: [f64; 3]| x * expected[0] + y * expected[1] + z * expected[2];
+    assert!(
+        along([origin.x, origin.y, origin.z]).abs() <= TOLERANCE,
+        "{origin:?}"
+    );
+    assert!(
+        (along([normal.x, normal.y, normal.z]).abs() - 1.0).abs() <= TOLERANCE,
+        "{normal:?}"
+    );
     let [input] = mirror.plane.inputs.as_slice() else {
         panic!("one plane input: {:#?}", mirror.plane.inputs);
     };
@@ -122,8 +139,33 @@ fn a_mirrored_copy_states_its_source_and_its_plane() {
             part: None
         }]
     );
-    assert!(charged(&result, CreoLossCode::FeatureMirrorCopyUnread).is_empty());
-    assert_valid(&result);
+    let copy = design::feature(ir, 9).id.as_str();
+    assert_eq!(
+        charged(result, CreoLossCode::FeatureMirrorCopyAssumed),
+        [Some(copy)]
+    );
+    assert!(charged(result, CreoLossCode::FeatureMirrorCopyUnread).is_empty());
+    assert!(charged(result, CreoLossCode::FeatureMirrorPlaneReferenceUnread).is_empty());
+    assert_valid(result);
+}
+
+#[test]
+fn a_mirrored_copy_states_its_source_and_its_plane() {
+    assert_mirror(&part(STATUS), [0.0, 1.0, 0.0]);
+}
+
+/// The copy swaps x and y, and datum plane 4 is the plane `x = y`.
+#[test]
+fn a_copy_mirrored_about_a_tilted_datum_plane_names_it() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let datums = datum_plane_payload(
+        [-1.0, -1.0, 1.0, 1.0, -half, -half, -1.0, half, half, 1.0],
+        [
+            half, 0.0, half, half, 0.0, -half, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+        ],
+    );
+    let swap = b"\x18\x0f\x18\x0f\x18\x18\x18\x18\x0f\x18\xe5";
+    assert_mirror(&copied(STATUS, datums, swap), [half, -half, 0.0]);
 }
 
 #[test]

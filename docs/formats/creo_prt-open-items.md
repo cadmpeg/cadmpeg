@@ -1542,8 +1542,8 @@ mirror plane. The members and the header of a copied group can have a type-20 ro
 and a null source reference. A record can name a source whose step is later in
 the feature order. Labelled definitions state a type-20 row in `trf_arr`, and
 their source and plane operands are unread. No read field separates a dependent
-copy from an independent one, so the reader assumes that the copy keeps the shape
-of its source where the faces do not confirm it.
+copy from an independent one, so the reader assumes that each mirrored copy
+follows its source and keeps its shape, with `creo/feature.mirror-copy-assumed`.
 
 **Need.** Save a part with one mirrored extrusion, one with a translated copy, and
 one with a rotated copy, each as a dependent and as an independent copy. Change one

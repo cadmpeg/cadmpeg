@@ -27,10 +27,10 @@ that disagrees, and absent, unreadable, and repeated copy rows.
 The reader states a copied feature as a mirror step when its transform relative
 to the source that its record names is a pure reflection. The step names the
 source and the datum plane. Synthetic bytes and records cover the source and
-plane references, a mirrored pattern member, an oblique plane, rotations,
+plane references, a mirrored pattern member, a tilted datum plane, rotations,
 translations, and shifted reflections, a source that is listed later, and a
-datum plane or faces that disagree. `feature.mirror-copy-assumed` marks a copy
-whose faces do not all confirm the shape of the source, and
+datum plane or faces that disagree. `feature.mirror-copy-assumed` marks each
+mirror step, because no read field states that a copy depends on its source, and
 `feature.mirror-copy-unread` marks a mirrored copy that keeps its own operation.
 `feature.mirror-plane-reference-unread` marks a mirror step whose named plane is
 not a datum plane that the step list holds before it.

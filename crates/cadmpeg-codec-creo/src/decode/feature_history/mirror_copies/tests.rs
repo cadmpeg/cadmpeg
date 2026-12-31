@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::axis::Axis;
-use crate::datum::DatumPlaneRecord;
+use crate::datum::DatumPlane;
 use crate::feature::definitions::{FeatureParameterFrame, FeatureParameterFrameKind};
-use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord};
+use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord, PositionalFrame};
 use crate::test_support::{blank_definition, empty_container_scan, surface_row};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -120,6 +120,21 @@ fn assert_refused(scan: &ContainerScan<'_>, order: [u32; 3]) {
     assert_eq!(loss.entity.as_deref(), Some(id(COPY).as_str()));
 }
 
+/// The codes of the losses, which all name the copy.
+fn codes(losses: &[LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
+    for loss in losses {
+        assert_eq!(loss.entity.as_deref(), Some(id(COPY).as_str()));
+    }
+    losses.iter().map(|loss| loss.code.clone()).collect()
+}
+
+fn assert_assumed(losses: &[LossNote]) {
+    assert_eq!(
+        codes(losses),
+        [CreoLossCode::FeatureMirrorCopyAssumed.kind()]
+    );
+}
+
 #[test]
 fn a_copy_whose_faces_are_the_image_of_its_source_is_a_mirror_step() {
     let (operation, losses) = stated(&mirrored_scan(), ORDER, &own());
@@ -132,11 +147,11 @@ fn a_copy_whose_faces_are_the_image_of_its_source_is_a_mirror_step() {
         [0.0, 50.8, 0.0],
         EPS_REFLECTION
     ));
-    assert!(losses.is_empty(), "{losses:#?}");
+    assert_assumed(&losses);
 }
 
 #[test]
-fn a_face_without_a_compared_box_makes_the_shape_an_assumption() {
+fn a_face_without_a_compared_box_does_not_refuse_the_mirror() {
     let mut scan = mirrored_scan();
     for (surface, feature) in [(13, SOURCE), (14, COPY)] {
         scan.surfaces
@@ -145,11 +160,7 @@ fn a_face_without_a_compared_box_makes_the_shape_an_assumption() {
     }
     let (operation, losses) = stated(&scan, ORDER, &own());
     assert_eq!(mirror(&operation).source, id(SOURCE));
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, CreoLossCode::FeatureMirrorCopyAssumed.kind());
-    assert_eq!(loss.entity.as_deref(), Some(id(COPY).as_str()));
+    assert_assumed(&losses);
 }
 
 #[test]
@@ -228,7 +239,7 @@ fn a_mirrored_pattern_member_is_the_mirror_of_the_member_it_names() {
     let (operation, losses) = stated(&scan, ORDER, &own());
     assert_eq!(mirror(&operation).source, id(SOURCE));
     assert_eq!(mirror(&operation).plane_feature, Some(id(DATUM)));
-    assert!(losses.is_empty(), "{losses:#?}");
+    assert_assumed(&losses);
 }
 
 /// The source is turned by a quarter turn about z, `(x, y) -> (-y, x)`, and
@@ -251,7 +262,7 @@ fn the_mirror_of_a_turned_pattern_member_has_the_plane_between_the_two() {
     ];
     let (operation, losses) = stated(&scan, ORDER, &own());
     assert_eq!(mirror(&operation).plane_feature, Some(id(DATUM)));
-    assert!(losses.is_empty(), "{losses:#?}");
+    assert_assumed(&losses);
 }
 
 #[test]
@@ -261,7 +272,7 @@ fn equal_records_of_a_copy_count_once_and_different_ones_are_refused() {
     scan.features.copies.push(repeated.clone());
     let (operation, losses) = stated(&scan, ORDER, &own());
     assert_eq!(mirror(&operation).source, id(SOURCE));
-    assert!(losses.is_empty(), "{losses:#?}");
+    assert_assumed(&losses);
 
     scan.features.copies.push(FeatureCopy {
         source: Some(DATUM),
@@ -270,19 +281,61 @@ fn equal_records_of_a_copy_count_once_and_different_ones_are_refused() {
     assert_refused(&scan, ORDER);
 }
 
+const UNNAMED_PLANE: [CreoLossCode; 2] = [
+    CreoLossCode::FeatureMirrorCopyAssumed,
+    CreoLossCode::FeatureMirrorPlaneReferenceUnread,
+];
+
+/// Feature 9 is a copy of feature 7 about the plane `x - y = 2`, and datum
+/// plane 4 of feature 1 is the plane `x - y = offset`.
+fn tilted_scan(offset: f64) -> ContainerScan<'static> {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let mut scan = mirrored_scan();
+    scan.features.copies = vec![copy_row(
+        COPY,
+        Some(SOURCE),
+        [0., 1., 0., 1., 0., 0., 0., 0., 1., 2., -2., 0.],
+    )];
+    scan.planes.datums.clear();
+    scan.planes.datum_frames.push(StoredPlane {
+        row: surface_row(4, SurfaceKind::Plane, DATUM, 0),
+        frame: PositionalFrame::new([offset, 0.0, 3.0], [-half, half, 0.0], [0.0, 0.0, 1.0])
+            .expect("a frame"),
+    });
+    scan
+}
+
+#[test]
+fn a_tilted_datum_plane_is_named_and_compared() {
+    let (operation, losses) = stated(&tilted_scan(2.0), ORDER, &own());
+    let step = mirror(&operation);
+    assert_eq!(step.plane_feature, Some(id(DATUM)));
+    let origin = step.plane.expect("mirror plane").origin.get();
+    assert!(points_agree_within(
+        [origin.x, origin.y, origin.z],
+        [50.8, 0.0, 76.2],
+        EPS_REFLECTION
+    ));
+    assert_assumed(&losses);
+
+    assert_refused(&tilted_scan(3.0), ORDER);
+}
+
+#[test]
+fn a_geometry_identifier_of_two_datum_planes_names_none() {
+    let mut scan = tilted_scan(2.0);
+    scan.planes.datums = mirrored_scan().planes.datums;
+    let (operation, losses) = stated(&scan, ORDER, &own());
+    assert_eq!(mirror(&operation).plane_feature, None);
+    assert_eq!(codes(&losses), UNNAMED_PLANE.map(CreoLossCode::kind));
+}
+
 #[test]
 fn a_mirror_without_a_read_datum_keeps_the_plane_of_its_transform() {
     let mut scan = mirrored_scan();
     scan.planes.datums.clear();
     let (operation, losses) = stated(&scan, ORDER, &own());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(
-        loss.code,
-        CreoLossCode::FeatureMirrorPlaneReferenceUnread.kind()
-    );
-    assert_eq!(loss.entity.as_deref(), Some(id(COPY).as_str()));
+    assert_eq!(codes(&losses), UNNAMED_PLANE.map(CreoLossCode::kind));
     let step = mirror(&operation);
     assert_eq!(step.plane_feature, None);
     let plane = step.plane.expect("mirror plane");

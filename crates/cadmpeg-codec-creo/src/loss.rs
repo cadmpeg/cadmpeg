@@ -200,7 +200,7 @@ pub(crate) enum CreoLossCode {
     FeatureDatumSourcesDiffer => ("feature.datum-sources-differ", Warning, FeatureHistoryRetained),
     /// The reference names of a feature disagree, so its step has no name.
     FeatureReferenceNamesDiffer => ("feature.reference-names-differ", Warning, FeatureHistoryRetained),
-    /// A mirrored copy is read as the exact image of its source, and not all its faces confirm it.
+    /// A mirrored copy is read as a mirror that follows its source, and no read field states it.
     FeatureMirrorCopyAssumed => ("feature.mirror-copy-assumed", Warning, FeatureHistoryRetained),
     /// A mirrored copy cannot be stated as a mirror, so its step stays as its own operation.
     FeatureMirrorCopyUnread => ("feature.mirror-copy-unread", Warning, FeatureHistoryRetained),

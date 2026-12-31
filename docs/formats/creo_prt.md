@@ -6814,8 +6814,9 @@ normal `n` and goes through half that shift. A rotation, a translation, or a
 reflection with a shift along its plane is no mirror, and the step keeps its own
 operation.
 
-The step of a mirror names the step of the source and the feature of the datum
-plane with the named geometry identifier. These conditions apply:
+The step of a mirror names the step of the source and the feature of the one
+`ActDatums` plane with the named geometry identifier. The plane can be parallel
+to a model plane or tilted. These conditions apply:
 
 - The step of the source is before the step of the copy.
 - The datum plane, where it is read, is the plane of `R`. Without a read datum
@@ -6832,9 +6833,10 @@ unread transform keeps its own operation with `feature.mirror-copy-unread`. A
 copied sketch, a copied datum, and a copy without faces keep their own steps
 without a loss.
 
-No read field states that the copy still has the shape of its source. This is an
-assumption unless all faces of the two features are planes and their boxes agree
-one to one. The assumed path reports `feature.mirror-copy-assumed`.
+No read field states that the copy is dependent on its source. An independent
+copy can have the same faces, so faces that agree do not state it either. Each
+mirror step is therefore an assumption: the copy follows its source and keeps its
+shape. `feature.mirror-copy-assumed` reports it (`SP-4500`).
 
 A section with neither a placement header nor a labelled section location also
 shares the placement of its enclosing feature. When that feature is not a copy,
