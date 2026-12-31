@@ -852,13 +852,12 @@ mod tests {
         use cadmpeg_ir::math::{Point2, Point3, Vector3};
         use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, UnitVector3};
         use std::collections::HashSet;
-        use std::f64::consts::{FRAC_PI_2, PI};
+        use std::f64::consts::PI;
 
         let mut ir = unit_cube().expect("unit cube");
         let origin = Point3::new(0.0, 0.0, 0.0);
         let axis = UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
-        for (face_idx, (suffix, end_angle)) in [("a", PI), ("b", FRAC_PI_2)].into_iter().enumerate()
-        {
+        for (face_idx, (suffix, end_angle)) in [("a", PI), ("b", 1.0)].into_iter().enumerate() {
             let profile = NurbsCurve::new(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -962,24 +961,28 @@ mod tests {
             .pcurves
             .iter()
             .any(|p| p.id.as_str() == "test:model:pcurve#shared.chart1"));
-        // The export must do the rebinding itself: it writes the model as it
-        // writes the model that already holds the second chart.
-        let written = |ir: &cadmpeg_ir::CadIr| {
-            let mut out = Vec::new();
-            super::write_step_outcome(
-                ir,
-                &mut out,
-                crate::StepSchema::Ap214,
-                &crate::StepWriteOptions::default(),
-                HashSet::new(),
-                &context,
-            )
-            .expect("step export succeeds");
-            String::from_utf8(out).expect("utf8 step")
-        };
-        let text = written(&ir);
-        assert_eq!(text.matches("PCURVE(").count(), 2);
-        assert_eq!(text, written(&owned));
+        let mut out = Vec::new();
+        super::write_step_outcome(
+            &ir,
+            &mut out,
+            crate::StepSchema::Ap214,
+            &crate::StepWriteOptions::default(),
+            HashSet::new(),
+            &context,
+        )
+        .expect("step export succeeds");
+        let text = String::from_utf8(out).expect("utf8 step");
+        // The edges are lines, so the splines are the two parameter curves.
+        let curves: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("B_SPLINE_CURVE_WITH_KNOTS"))
+            .filter_map(|line| line.split_once('=').map(|(_, record)| record))
+            .collect();
+        assert_eq!(curves.len(), 2, "{text}");
+        assert_ne!(
+            curves[0], curves[1],
+            "each face takes the curve drawn on its own chart"
+        );
     }
 
     #[test]

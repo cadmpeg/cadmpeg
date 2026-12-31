@@ -1025,7 +1025,6 @@ fn shared_procedural_surface_omits_only_the_failing_faces_pcurve_with_a_loss() {
 
     let (mut ir, face_index) = cube_face_on_a_sum_surface(Some([0.0, 1.0e-9]));
     let bad_face_id = ir.geometry.faces[face_index].id.clone();
-    let shared_surface = ir.geometry.faces[face_index].surface.clone();
     let face0_loop = ir.geometry.faces[face_index]
         .loops
         .stated()
