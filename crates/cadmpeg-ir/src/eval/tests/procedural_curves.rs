@@ -475,6 +475,19 @@ fn parameterized_tolerant_intersection_point_and_differential_agree_with_cache()
         point
     );
     assert!((diff.tangent.unwrap().get() - Vector3::new(1.0, 0.0, 0.0)).norm() < 1.0e-12);
+    assert_eq!(
+        model_curve_parameter_near_point_with_tolerance(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &index,
+            &curve_id,
+            point.get(),
+            0.5,
+            NonNegativeLength::new(1.0e-6).unwrap(),
+        )
+        .unwrap()
+        .map(crate::scalar::FiniteReal::get),
+        Some(1.0)
+    );
 }
 
 fn projection_fixture(

@@ -55,9 +55,9 @@ fn an_instance_target_writes_its_entity_and_only_the_path_and_state_it_states() 
 #[test]
 fn only_a_state_or_a_local_path_configuration_reads_the_design() {
     let mut target = InstanceTarget::new(AttributeTarget::Face(face()));
-    assert!(!target.reads_design());
+    assert!(!target.clone().clear_design());
     target.state = Some(state());
-    assert!(target.reads_design());
+    assert!(target.clone().clear_design());
     target.state = None;
     target.path = Some(
         json::from_value(json!([{
@@ -66,7 +66,7 @@ fn only_a_state_or_a_local_path_configuration_reads_the_design() {
         }]))
         .unwrap(),
     );
-    assert!(!target.reads_design());
+    assert!(!target.clone().clear_design());
     target.path = Some(
         json::from_value(json!([{
             "occurrence": {"kind": "occurrence", "value": "test:model:occurrence#1"},
@@ -74,5 +74,5 @@ fn only_a_state_or_a_local_path_configuration_reads_the_design() {
         }]))
         .unwrap(),
     );
-    assert!(target.reads_design());
+    assert!(target.clone().clear_design());
 }

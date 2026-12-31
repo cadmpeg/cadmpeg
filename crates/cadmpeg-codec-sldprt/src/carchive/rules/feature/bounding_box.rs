@@ -6,8 +6,8 @@ use super::{
     object_after_zeros, ptrs, short_or_long_ref, zrun_object, zrun_to, Reader, Res,
     BODY_SELECTOR_IDS, SPLIT_ITEMS, V,
 };
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::word::tagword;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 const BODY_LIST_WORDS: usize = 4;
 const BODY_LIST_TRAILER: usize = 4 * BODY_LIST_WORDS;
@@ -15,15 +15,8 @@ const BODY_LIST_TRAILER: usize = 4 * BODY_LIST_WORDS;
 /// Where a bounding box's body list identifiers starting at `at` end: a u32 count, that many
 /// u32 identifiers and four u32 words, then the next object or the stream's end.
 fn body_list_end(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let count = r
-        .pu32(at)
-        .ok()
-        .filter(|&count| count <= BODY_SELECTOR_IDS)?;
-    let ids_bytes = usize::try_from(count).ok()?.checked_mul(4)?;
-    let end = at
-        .checked_add(4)?
-        .checked_add(ids_bytes)?
-        .checked_add(BODY_LIST_TRAILER)?;
+    let ids = r.pu32(at).ok().and_then(super::body_id_list_len)?;
+    let end = at.checked_add(ids)?.checked_add(BODY_LIST_TRAILER)?;
     (end == r.len() || objat(r, end)).then_some(end)
 }
 

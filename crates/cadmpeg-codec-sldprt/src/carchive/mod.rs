@@ -26,6 +26,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod boundary;
 pub(crate) mod face_moves;
 pub(crate) mod flex;
 mod layered_map;

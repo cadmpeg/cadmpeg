@@ -42,10 +42,14 @@ pub(super) fn project(
             );
         }
         if surface_import_assumed(record.input_class.as_deref(), &record.kind) {
-            losses.push(SldprtLossCode::FeatureImportedSurfaceAssumed.note(format!(
-                "feature {}: reference surface of type {} is read as an imported surface.",
-                record.id, record.kind
-            )));
+            losses.push(
+                SldprtLossCode::FeatureImportedSurfaceAssumed
+                    .note(format!(
+                        "feature {}: reference surface of type {} is read as an imported surface.",
+                        record.id, record.kind
+                    ))
+                    .with_entity(record.id.as_str()),
+            );
         }
     }
 }

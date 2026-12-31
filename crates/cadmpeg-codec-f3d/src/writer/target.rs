@@ -153,6 +153,7 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
     token: NativeToken,
     ir: &CadIr,
     source: Option<&KeptArchive<'a>>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<CadIr>, CodecError> {
     let (Some(namespace), Some(source)) = (ir.native.own(token), source) else {
         return Ok(None);
@@ -171,8 +172,15 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
             .all(cadmpeg_f3d_native::history_records::AsmHistory::holds_state_headers_only)
     };
     if maybe_compacted {
-        let Some(baseline) = readable(source.decoded(ctx, token))? else {
-            return Ok(None);
+        let baseline = match source.decoded(ctx, token) {
+            Ok(baseline) => baseline,
+            Err(error) if error.is_fatal() => return Err(error),
+            Err(error) => {
+                losses.push(F3dLossCode::WriterSourceRecordsUnread.note(format!(
+                    "the F3D write does not hold the native records that only the source archive states, because the retained source archive does not decode: {error}"
+                )));
+                return Ok(None);
+            }
         };
         let Some(stated) = baseline.ir().native.own(token) else {
             return Ok(None);
@@ -222,7 +230,8 @@ fn synthesized_body<'c: 'a, 'a>(
     source: Option<KeptArchive<'a>>,
     consumption: Consumption,
 ) -> Result<ExportBody, CodecError> {
-    let restored = with_source_native(ctx, token, input.ir(), source.as_ref())?;
+    let mut unread = Vec::new();
+    let restored = with_source_native(ctx, token, input.ir(), source.as_ref(), &mut unread)?;
     drop(source);
     let input = restored
         .as_ref()
@@ -233,6 +242,7 @@ fn synthesized_body<'c: 'a, 'a>(
     let geometry_true = generated.geometry_true;
     let lowering = generated.lowering;
     let mut losses = generated.losses;
+    losses.append(&mut unread);
     let toleranced: Vec<_> = input
         .ir()
         .design

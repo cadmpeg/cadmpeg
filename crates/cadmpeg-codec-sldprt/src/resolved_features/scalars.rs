@@ -12,12 +12,12 @@ use super::{
     SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
 use crate::declaration::schema_one_declarations;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
     FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{HashMap, HashSet};
@@ -534,7 +534,8 @@ pub(crate) struct FeatureObjectNames<'a> {
     /// The names of the numbers that several objects have, by number and name.
     by_both: HashMap<(u32, &'a str), Option<&'a FeatureInputName>>,
     by_value: HashMap<&'a str, Option<&'a FeatureInputName>>,
-    last_repeat: HashMap<u32, &'a FeatureInputName>,
+    /// The last object of each number and name.
+    last: HashMap<(u32, &'a str), &'a FeatureInputName>,
 }
 
 impl<'a> FeatureObjectNames<'a> {
@@ -542,60 +543,35 @@ impl<'a> FeatureObjectNames<'a> {
         let mut by_source = HashMap::new();
         let mut by_both = HashMap::new();
         let mut by_value = HashMap::<&str, Option<&FeatureInputName>>::new();
-        let mut repeats = HashMap::<u32, Option<&FeatureInputName>>::new();
+        let mut last = HashMap::<(u32, &str), &FeatureInputName>::new();
         for name in names {
             if let Some(source) = name.object_id.and_then(ObjectId::value) {
-                repeats
-                    .entry(source)
-                    .and_modify(|kept| {
-                        *kept = kept
-                            .filter(|earlier| earlier.value == name.value)
-                            .map(|earlier| {
-                                if name.offset > earlier.offset {
-                                    name
-                                } else {
-                                    earlier
-                                }
-                            });
-                    })
-                    .or_insert(Some(name));
+                let both = (source, name.value.as_str());
+                let kept = last.entry(both).or_insert(name);
+                if name.offset > kept.offset {
+                    *kept = name;
+                }
                 cadmpeg_core::decode::insert_unique(&mut by_source, source, name);
-                cadmpeg_core::decode::insert_unique(
-                    &mut by_both,
-                    (source, name.value.as_str()),
-                    name,
-                );
+                cadmpeg_core::decode::insert_unique(&mut by_both, both, name);
             }
             cadmpeg_core::decode::insert_unique(&mut by_value, name.value.as_str(), name);
         }
-        let last_repeat = repeats
-            .into_iter()
-            .filter(|(source, _)| matches!(by_source.get(source), Some(None)))
-            .filter_map(|(source, last)| Some((source, last?)))
-            .collect();
         Self {
             by_source,
             by_both,
             by_value,
-            last_repeat,
+            last,
         }
     }
 
-    pub(crate) fn of_flat_sketch(
-        &self,
-        feature: &Feature,
-        flat: &std::collections::HashSet<&str>,
-    ) -> Option<&'a FeatureInputName> {
+    /// The object of `feature`, and that of a sketch which the stream writes once per flat
+    /// pattern: the last one of its number and name.
+    pub(crate) fn of_sketch(&self, feature: &Feature) -> Option<&'a FeatureInputName> {
         self.of(feature).or_else(|| {
-            flat.contains(feature.id.as_str())
-                .then(|| self.last_repeat(feature))
-                .flatten()
+            let both = (feature.source_value()?, feature.name.as_str());
+            let last = self.last.get(&both).copied();
+            last.filter(|_| crate::history::flat_sketches::is_profile_record(feature))
         })
-    }
-
-    fn last_repeat(&self, feature: &Feature) -> Option<&'a FeatureInputName> {
-        let found = self.last_repeat.get(&feature.source_value()?)?;
-        (found.value == feature.name).then_some(*found)
     }
 
     pub(super) fn get(&self, source: Option<u32>, name: &str) -> Option<&'a FeatureInputName> {

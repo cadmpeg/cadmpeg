@@ -8,9 +8,10 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
-use crate::framed_string::{string_at, MARKER as STRING_MARKER};
+use crate::framed_string::string_at;
 use crate::stored::NATIVE_TO_IR;
 use crate::word::CLASS_TAG_BIT;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 use super::{instance_name, placement, Model, Walk};
 
