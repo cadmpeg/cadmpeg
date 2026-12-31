@@ -887,7 +887,10 @@ fn support_closed_axes(
                     if proven[axis].is_none() {
                         continue;
                     }
-                    side_stations(base, other_axis, varying)
+                    let Some(stations) = side_stations(base, other_axis, varying) else {
+                        continue;
+                    };
+                    stations
                 }
                 _ => [0.25, 0.5, 0.75]
                     .map(|fraction| varying[0] + (varying[1] - varying[0]) * fraction)
@@ -923,9 +926,9 @@ fn support_closed_axes(
 /// derivatives across the seam and the derivative along it vanishes, a
 /// numerator of degree at most `6p`, so `6p + 1` places settle it. An analytic
 /// base has one normal on a closed axis.
-fn side_stations(base: &SolvedSurfaceGeometry, axis: usize, range: [f64; 2]) -> Vec<f64> {
+fn side_stations(base: &SolvedSurfaceGeometry, axis: usize, range: [f64; 2]) -> Option<Vec<f64>> {
     let SolvedSurfaceGeometry::Nurbs(nurbs) = base.unplaced() else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let (knots, degree) = if axis == 0 {
         (nurbs.u_knots(), nurbs.u_degree())
@@ -934,8 +937,7 @@ fn side_stations(base: &SolvedSurfaceGeometry, axis: usize, range: [f64; 2]) -> 
     };
     let places = degree
         .checked_mul(6)
-        .and_then(|places| places.checked_add(1))
-        .unwrap_or(u32::MAX);
+        .and_then(|places| places.checked_add(1))?;
     let mut stations = Vec::new();
     for span in knots.as_slice().windows(2) {
         let (low, high) = (span[0].max(range[0]), span[1].min(range[1]));
@@ -945,7 +947,7 @@ fn side_stations(base: &SolvedSurfaceGeometry, axis: usize, range: [f64; 2]) -> 
             );
         }
     }
-    stations
+    Some(stations)
 }
 
 /// Candidate interior seed slightly off the ends of the non-periodic axis of a

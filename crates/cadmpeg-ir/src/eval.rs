@@ -1763,6 +1763,7 @@ fn homogeneous_curve_sum(
 // resource-cap: MAX_NURBS_SEARCH_INTERVALS = 4
 const MAX_NURBS_SEARCH_INTERVALS: usize = 512;
 /// The most Newton steps that one curve parameter search takes from a seed.
+// resource-cap: MAX_CURVE_PARAMETER_NEWTON_ITERATIONS = 4
 pub const MAX_CURVE_PARAMETER_NEWTON_ITERATIONS: usize = 12;
 /// The gap in millimeters that rounding leaves between a point and its place on a
 /// curve.
