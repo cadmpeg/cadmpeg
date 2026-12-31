@@ -10150,7 +10150,7 @@ value = 0
 
 [[record]]
 name = "scale_tail"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/stored.rs"
 kind = "byte"
 section = "Extrusion feature objects"
 anchor = "then its scale tail"
@@ -12178,7 +12178,7 @@ note = "The specification states no field."
 
 [[record]]
 name = "mate_operand_head"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/stored.rs"
 kind = "byte"
 section = "11.3"
 anchor = "The 13-byte operand-list head follows the name tail"
@@ -23663,7 +23663,7 @@ value = 1
 
 [[record]]
 name = "listed_component_placement"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs"
 kind = "byte"
 section = "11.9"
 anchor = "With the rotation flag `0`"
@@ -23694,7 +23694,7 @@ anchor = "the f64 scale `1`"
 
 [[record]]
 name = "listed_component_placement_turned"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs"
 kind = "byte"
 section = "11.9"
 anchor = "With the rotation flag `1`"
@@ -24283,6 +24283,36 @@ offset = 24
 type = "f64[3]"
 source = "spec"
 anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+
+[[record]]
+name = "modeled_thread_method_block"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "28 zero bytes, the thread method as a little-endian u32, and 42 zero bytes"
+size = 74
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs"
+
+[[record.field]]
+name = "zero_lead"
+offset = 0
+type = "bytes[28]"
+source = "spec"
+anchor = "28 zero bytes, the thread method"
+
+[[record.field]]
+name = "method"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "Method `0` cuts the profile out of the body, and method `1` adds the profile to the body"
+
+[[record.field]]
+name = "zero_tail"
+offset = 32
+type = "bytes[42]"
+source = "spec"
+anchor = "and 42 zero bytes"
 
 [[record]]
 name = "loft_group_member_tail"

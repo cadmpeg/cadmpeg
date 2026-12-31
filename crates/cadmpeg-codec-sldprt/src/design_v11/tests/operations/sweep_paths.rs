@@ -331,3 +331,62 @@ fn a_loft_of_listed_sections_reports_the_assumed_form_of_its_guides_alone() {
         assert_eq!(form.is_some(), guide_short_form);
     }
 }
+
+/// The references of a loft whose counts cover them give its guides, and it has no spine.
+#[test]
+fn a_loft_takes_the_guides_that_its_object_lists() {
+    use crate::carchive::lofts::{LoftPart, LoftPartKind};
+    use crate::carchive::reader::WalkedEntity;
+    use crate::carchive::references::ReferenceList;
+    use crate::loss::SldprtLossCode;
+
+    let (ir, read, native, _) = with_chained_sketch("moBlend_c");
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Last");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let part = |kind, before, after| LoftPart {
+        at,
+        kind,
+        before: Some(before),
+        after: Some(after),
+    };
+    // The curve 9 has no feature, so the loft has a guide that is not read.
+    for (count, curve, listed, named) in [(1, 8, 1, 1), (1, 9, 1, 0), (2, 8, 0, 0)] {
+        let guide = LoftPartKind::Reference(Some(WalkedEntity::Curve(curve)));
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        let walk = walk_of(&mut exact, &lane.id);
+        walk.reference_lists = vec![ReferenceList {
+            at,
+            items: Some(vec![Some(WalkedEntity::Curve(8)); 2]),
+        }];
+        walk.surfaces.loft_parts = vec![
+            part(LoftPartKind::Mark, 0, 0),
+            part(LoftPartKind::Reference(None), 2, 0),
+            part(LoftPartKind::Reference(None), 0, 0),
+            part(LoftPartKind::Contact, count, 0),
+            part(guide, 0, 0),
+        ];
+        let mut objects =
+            super::super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) =
+            super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let Operation::Loft(loft) = &timeline_feature(&timeline, "Last").definition.operation
+        else {
+            panic!("loft")
+        };
+        assert_eq!(super::sketch_sections(loft), 2);
+        assert_eq!(loft.guides.len(), listed);
+        let mut guides = loft.guides.iter();
+        let is_named = |guide: &&cadmpeg_ir::design::ops::swept::Guide| {
+            matches!(guide.path.picks, Picks::Named(_))
+        };
+        assert_eq!(guides.by_ref().filter(is_named).count(), named);
+        let noted = |code| super::super::noted(&typed.operations, code);
+        let unread = noted(SldprtLossCode::DesignOperandUnread);
+        let unread = unread.is_some_and(|note| note.message.contains("the spine of a loft"));
+        assert_eq!(unread, listed == 0);
+        let guides = noted(SldprtLossCode::FeatureLoftGuidesUnresolved);
+        assert_eq!(guides.is_some(), listed == 0);
+    }
+}
