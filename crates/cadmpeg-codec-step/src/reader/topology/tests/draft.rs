@@ -573,14 +573,12 @@ fn shared_surface_carrier_is_staged_once() {
 fn a_pcurve_seed_within_the_coincidence_tolerance_is_still_refined() {
     let surface_id = SurfaceId::mint("test:model:surface#plane").expect("valid identity");
     let surface_geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::surface_frame::PlaneSurface::new(
-            cadmpeg_ir::features::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::frame::Frame::from_normalized(
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ),
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
     ));
     let mut ir = CadIr::empty();
     ir.geometry
