@@ -22,6 +22,7 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -756,24 +757,18 @@ fn one_chain(lines: &[AxisTail]) -> bool {
         let here = ends.iter().flatten().filter(|other| meet(end, other));
         here.count() > 2
     });
-    let mut reached = vec![0];
-    let mut next = 0_usize;
-    while let Some(&from) = reached.get(next) {
-        let Some(after) = next.checked_add(1_usize) else {
-            break;
-        };
-        next = after;
-        for (place, line) in ends.iter().enumerate() {
-            let near = || {
-                line.iter()
-                    .any(|end| ends[from].iter().any(|own| meet(own, end)))
-            };
-            if !reached.contains(&place) && near() {
-                reached.push(place);
-            }
-        }
-    }
-    !branched && reached.len() >= ends.len()
+    let near = |one: usize, other: usize| {
+        ends[one]
+            .iter()
+            .any(|end| ends[other].iter().any(|own| meet(own, end)))
+    };
+    let uses = (0..ends.len()).flat_map(|one| {
+        (0..one)
+            .filter(move |&other| near(one, other))
+            .flat_map(move |other| [(one, (one, other)), (other, (one, other))])
+    });
+    let groups = disjoint_set::labels(ends.len(), uses);
+    !branched && groups.iter().all(|&group| group == 0)
 }
 
 /// A structural member: the section of the profile sketch along each segment, a line of a path

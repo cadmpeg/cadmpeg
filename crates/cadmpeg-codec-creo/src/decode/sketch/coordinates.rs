@@ -821,8 +821,7 @@ pub(in crate::decode) fn section_linear_distance_coordinate(
                 return None;
             };
             if let (Some(first), Some(second)) = (first_coordinate, second_coordinate) {
-                let scale = first.abs().max(second.abs()).max(1.0);
-                if (first - second).abs() > EPS_SECTION_COORDINATE * scale {
+                if !approximately_equal(first, second) {
                     return None;
                 }
             }
@@ -867,8 +866,7 @@ pub(in crate::decode) fn section_linear_distance_coordinate(
         let equal_coordinate = |coordinate: SectionAxis| -> Option<bool> {
             let first = point_coordinate(first, coordinate).ok().flatten()?;
             let second = point_coordinate(second, coordinate).ok().flatten()?;
-            let scale = first.abs().max(second.abs()).max(1.0);
-            Some((first - second).abs() <= EPS_SECTION_COORDINATE * scale)
+            Some(approximately_equal(first, second))
         };
         let equal_u = equal_coordinate(SectionAxis::U);
         let equal_v = equal_coordinate(SectionAxis::V);
