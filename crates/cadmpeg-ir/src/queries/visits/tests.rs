@@ -11,6 +11,7 @@ use crate::design::expr::Expression;
 use crate::design::ids::ProcessParameterId;
 use crate::design::ops::body::{TransformStep, Transformation};
 use crate::design::refs::{EntityRef, Evaluated};
+use crate::design::selection::Unordered;
 use crate::design::selection::{Members, Picks, Selection, UnresolvedPick, UnresolvedPickReason};
 use crate::ids::BodyId;
 use crate::process::Choice;
@@ -96,7 +97,7 @@ fn a_deleted_record_clears_resolutions_and_candidates() {
         })),
         ..Picked::new(PickTarget::Feature(feature(2)))
     };
-    let mut selection = Selection {
+    let mut selection = Selection::<Unordered> {
         at: Anchor::Current,
         picks: Picks::Named(Members::new(vec![resolved, unresolved]).unwrap()),
         native: None,
