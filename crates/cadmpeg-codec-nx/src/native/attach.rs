@@ -2334,6 +2334,28 @@ fn attach_feature_operations(
                         SketchConstraintKind::Fixed(id) => {
                             used_vertex_ids.insert(id.clone());
                         }
+                        SketchConstraintKind::Pattern {
+                            seeds,
+                            layout,
+                            instances,
+                        } => {
+                            for id in seeds {
+                                used_vertex_ids.insert(id.clone());
+                            }
+                            if let crate::native::operation::SketchPatternLayoutRecord::Circular {
+                                center:
+                                    crate::native::operation::SketchConstraintOperand::Entity(id),
+                                ..
+                            } = layout
+                            {
+                                used_vertex_ids.insert(id.clone());
+                            }
+                            for inst in instances {
+                                for id in &inst.entities {
+                                    used_vertex_ids.insert(id.clone());
+                                }
+                            }
+                        }
                         _ => {}
                     }
                     annotations.note(

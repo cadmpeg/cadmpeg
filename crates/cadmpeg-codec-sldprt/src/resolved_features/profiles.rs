@@ -4131,8 +4131,8 @@ type CircleReader = fn(&[u8], &SketchInputEntity, &[&SketchInputEntity]) -> Opti
 
 const LINE_OR_CIRCLE_READERS: [CircleReader; 7] = [
     indexed_full_circle,
-    legacy_profile_radial_circle,
     compact_profile_full_circle,
+    legacy_profile_radial_circle,
     compact_legacy_terminal_diameter_circle,
     compact_legacy_profile_full_circle,
     current_long_full_circle,
@@ -4141,8 +4141,8 @@ const LINE_OR_CIRCLE_READERS: [CircleReader; 7] = [
 
 const ARC_READERS: [CircleReader; 5] = [
     indexed_full_circle,
-    extended_dimensioned_full_circle,
     compact_profile_full_circle,
+    extended_dimensioned_full_circle,
     current_long_full_circle,
     wide_coordinate_roster_full_circle,
 ];
@@ -5298,21 +5298,18 @@ fn legacy_config_collinear_sketch(
             return None;
         };
         let negative_offset = usize::try_from(negative_curve.offset()).ok()?;
+        let negative_u =
+            super::markers::tagged_point_body(&lane.native_payload, negative_offset, false)?.get()
+                [0];
         if negative_offset
-            .checked_add(56)
-            .zip(negative_offset.checked_add(58))
+            .checked_add(66)
+            .zip(negative_offset.checked_add(74))
             .and_then(|(s, e)| lane.native_payload.get(s..e))
-            != Some(&[0x1e, 0x00])
-            || negative_offset
-                .checked_add(66)
-                .zip(negative_offset.checked_add(74))
-                .and_then(|(s, e)| lane.native_payload.get(s..e))
-                != Some(&0.0f64.to_le_bytes())
+            != Some(&0.0f64.to_le_bytes())
         {
             return None;
         }
-        let negative_u = View::f64_le_at(&lane.native_payload, negative_offset.checked_add(58)?)?;
-        if !negative_u.is_finite() || negative_u >= 0.0 {
+        if negative_u >= 0.0 {
             return None;
         }
         Some((

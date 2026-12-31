@@ -144,6 +144,8 @@ pub(super) struct Out {
     planar_boundaries: Vec<FeatureId>,
     /// The sweeps whose path is one of two chains of a sketch.
     piece_paths: Vec<FeatureId>,
+    /// The composite curves whose second list holds more references than the first.
+    composite_lists: Vec<FeatureId>,
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
@@ -403,6 +405,15 @@ impl Out {
                      component paths supply the boundary of the planar surface; no stored result \
                      tests that pair"
                 )),
+            );
+        }
+        for feature in &self.composite_lists {
+            notes.push(
+                SldprtLossCode::DesignCompositeCurveListAssumed.note(format!(
+                "{feature}: the composite curve stores two lists of references that differ, and \
+                 the decoder takes its members from the first; the reading of the second as \
+                 references to earlier curves is assumed (DI-6306)"
+            )),
             );
         }
         if !self.centroid_centers.is_empty() {
