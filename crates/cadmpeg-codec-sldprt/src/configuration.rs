@@ -559,9 +559,11 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &mut nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
-            &held_handles.outside_profile,
-            histories,
-            scoped_lanes,
+            &crate::resolved_features::profiles::SketchBlockSources {
+                outside_profile: &held_handles.outside_profile,
+                histories: histories,
+                lanes: scoped_lanes,
+            },
             &mut losses,
         )?;
         bind_unique_sketch_feature(&mut nodes, &read.sketches, histories, |name| {

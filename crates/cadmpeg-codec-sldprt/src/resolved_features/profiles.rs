@@ -4419,16 +4419,26 @@ struct SketchBlockProfileInput<'a> {
     spline_ends: &'a HashMap<SketchEntityId, [Point2; 2]>,
 }
 
+/// What the sketch block profiles are read from.
+pub(crate) struct SketchBlockSources<'a> {
+    pub(crate) outside_profile: &'a HashSet<SketchEntityId>,
+    pub(crate) histories: &'a [crate::records::FeatureHistory],
+    pub(crate) lanes: &'a [FeatureInputLane],
+}
+
 pub(crate) fn project_sketch_block_profiles(
     ctx: &DecodeContext<'_>,
     nodes: &mut [Node],
     sketches: &mut Vec<Sketch>,
     sketch_entities: &mut Vec<SketchEntity>,
-    outside_profile: &HashSet<SketchEntityId>,
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
+    sources: &SketchBlockSources<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), ResourceLimit> {
+    let &SketchBlockSources {
+        outside_profile,
+        histories,
+        lanes,
+    } = sources;
     // Only a sketch without stated profiles has them rebuilt from its curves.
     let unprofiled = sketches
         .iter()
@@ -5714,9 +5724,13 @@ mod detached_legacy_sketch_tests {
         )
         .expect("profile fixture fits service policy");
 
-        let profiles =
-            super::marker_sketch_profiles(&ctx, &entities, |_| true, &Default::default())
-                .expect("profile fixture fits service policy");
+        let profiles = super::marker_sketch_profiles(
+            &ctx,
+            &entities,
+            |_| true,
+            &std::collections::HashSet::new(),
+        )
+        .expect("profile fixture fits service policy");
 
         assert_eq!(profiles.len(), 1);
         let turned = profiles[0]
@@ -6058,7 +6072,7 @@ mod detached_legacy_sketch_tests {
                 sketches: &[source],
                 sketch_entities: &[first, second, third],
                 outside_profile: &std::collections::HashSet::new(),
-                spline_ends: &Default::default(),
+                spline_ends: &HashMap::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -6153,7 +6167,7 @@ mod detached_legacy_sketch_tests {
                 sketches: &sketches,
                 sketch_entities: &entities,
                 outside_profile: &std::collections::HashSet::new(),
-                spline_ends: &Default::default(),
+                spline_ends: &HashMap::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -6266,7 +6280,7 @@ mod detached_legacy_sketch_tests {
                         sketches: &[source],
                         sketch_entities: &[entity],
                         outside_profile: &std::collections::HashSet::new(),
-                        spline_ends: &Default::default(),
+                        spline_ends: &HashMap::new(),
                     },
                     BlockPlane::HOST,
                 )
@@ -6339,7 +6353,7 @@ mod detached_legacy_sketch_tests {
                 sketches: &[source],
                 sketch_entities: &entities,
                 outside_profile: &outside,
-                spline_ends: &Default::default(),
+                spline_ends: &HashMap::new(),
             },
             BlockPlane::HOST,
         )
@@ -6499,9 +6513,11 @@ mod detached_legacy_sketch_tests {
             &mut nodes,
             &mut sketches,
             &mut entities,
-            &std::collections::HashSet::new(),
-            &[history],
-            &[lane],
+            &super::SketchBlockSources {
+                outside_profile: &std::collections::HashSet::new(),
+                histories: &[history],
+                lanes: &[lane],
+            },
             &mut losses,
         )
         .expect("profile fixture fits service policy");

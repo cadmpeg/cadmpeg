@@ -3492,9 +3492,11 @@ fn build_ir(
             &mut read.nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
-            &held_handles.outside_profile,
-            &histories,
-            sketch_lanes,
+            &crate::resolved_features::profiles::SketchBlockSources {
+                outside_profile: &held_handles.outside_profile,
+                histories: &histories,
+                lanes: sketch_lanes,
+            },
             &mut pmi_losses,
         )?;
         crate::history::bind::bind_unique_sketch_feature(
