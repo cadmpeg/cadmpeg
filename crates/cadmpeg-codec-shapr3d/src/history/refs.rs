@@ -350,7 +350,7 @@ pub(crate) struct TopologyResolver<'a> {
     name_tags: BTreeMap<i64, Vec<(i64, i64)>>,
     forward_lineage: BTreeMap<i64, BTreeSet<i64>>,
     extrude_steps: BTreeSet<i64>,
-    generated_face_names: RefCell<BTreeMap<FaceId, TopoName>>,
+    generated_face_names: RefCell<BTreeMap<FaceId, Option<TopoName>>>,
 }
 
 impl<'a> TopologyResolver<'a> {
@@ -478,9 +478,9 @@ impl<'a> TopologyResolver<'a> {
         }
     }
 
-    /// Take all neutral [`TopoName::Generated`] face names assigned while
-    /// resolving uniquely matched `Extrude` `type 1` references.
-    pub(crate) fn take_generated_face_names(&self) -> BTreeMap<FaceId, TopoName> {
+    /// The name of each face that a pick resolves to a generated face; `None`
+    /// where two picks claim different names for one face.
+    pub(crate) fn take_generated_face_names(&self) -> BTreeMap<FaceId, Option<TopoName>> {
         std::mem::take(&mut *self.generated_face_names.borrow_mut())
     }
 
@@ -1378,7 +1378,10 @@ impl<'a> TopologyResolver<'a> {
         self.generated_face_names
             .borrow_mut()
             .entry(face_id.clone())
-            .or_insert_with(|| topo_name.clone());
+            .and_modify(|held| {
+                held.take_if(|held| *held != topo_name);
+            })
+            .or_insert_with(|| Some(topo_name.clone()));
         Some(PickTarget::Entity(topo_name))
     }
 

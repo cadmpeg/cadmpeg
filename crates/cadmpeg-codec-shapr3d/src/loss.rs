@@ -20,6 +20,7 @@ pub(crate) enum Shapr3dLossCode {
     BodyRevisionUncommitted,
     BodyTransformUnreadable,
     BodySourceUnsupported,
+    DesignNameAmbiguous,
     HistoryExpressionPartial,
     HistoryExtrudeOptionPartial,
     HistoryNodeDamaged,
@@ -102,6 +103,10 @@ impl Shapr3dLossCode {
             Self::BodySourceUnsupported => (
                 "body.source-unsupported",
                 LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::DesignNameAmbiguous => (
+                "design.name-ambiguous",
+                LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::HistoryExpressionPartial => (
                 "history.expression-partial",
@@ -268,6 +273,10 @@ mod tests {
             (
                 Shapr3dLossCode::BodySourceUnsupported,
                 "body.source-unsupported",
+            ),
+            (
+                Shapr3dLossCode::DesignNameAmbiguous,
+                "design.name-ambiguous",
             ),
             (
                 Shapr3dLossCode::HistoryExpressionPartial,

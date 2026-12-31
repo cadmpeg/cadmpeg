@@ -237,10 +237,15 @@ pub(crate) fn decode_into(
             .map(|face| face.id.clone())
             .collect();
         let mut names_table = std::mem::take(&mut ir.design.names).into_entries();
+        let mut ambiguous = 0_usize;
         for (face_id, topo_name) in generated_face_names {
             if !live_faces.contains(&face_id) {
                 continue;
             }
+            let Some(topo_name) = topo_name else {
+                ambiguous += 1;
+                continue;
+            };
             let entry = names_table
                 .entry(EntityRef::Face(face_id))
                 .or_insert(NameEntry::new());
@@ -249,6 +254,12 @@ pub(crate) fn decode_into(
             }
         }
         ir.design.names = NameTable::from(names_table);
+        if ambiguous > 0 {
+            losses.push(Shapr3dLossCode::DesignNameAmbiguous.note(format!(
+                "{ambiguous} face(s) that the history claims as the generated face of two \
+                 different extrusions or roles are stated without that name"
+            )));
+        }
     }
 
     if !members.is_empty() || tree.root_id.is_some() {
@@ -270,6 +281,7 @@ pub(crate) fn decode_into(
                 bodies_by_instance,
                 &scope_id,
                 ir,
+                losses,
             );
         }
     }

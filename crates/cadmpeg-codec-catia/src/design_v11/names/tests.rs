@@ -812,7 +812,10 @@ fn a_selection_node_stands_for_its_element() {
     let two = label(40, "2(E(E,1)(E,2))", &[43, PAD, PAD]);
     assert_eq!(
         read_as(swept(), two, NameKind::Edge),
-        Some((between(BTreeSet::from([cap("1"), cap("2")])), true))
+        Some((
+            TopoName::between([cap("1"), cap("2")], BTreeSet::new()),
+            true
+        ))
     );
 }
 

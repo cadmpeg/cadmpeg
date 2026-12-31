@@ -6,9 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
+
+use crate::loss::Shapr3dLossCode;
 
 use crate::names::ReplayResult;
 
@@ -143,6 +146,7 @@ impl StepOutputs {
         bodies_by_instance: &BTreeMap<(i64, i64), BodyId>,
         scope_id: &ProductDefinitionId,
         ir: &mut CadIr,
+        losses: &mut Vec<LossNote>,
     ) {
         let root_bodies: BTreeSet<BodyId> = ir
             .model
@@ -193,8 +197,25 @@ impl StepOutputs {
                 bodies
                     .filter(|body| current_set.contains(*body))
                     .map(move |body| (body.clone(), feature.clone()))
-            });
+            })
+            .collect::<Vec<_>>();
+        let claimed: BTreeSet<BodyId> = claims.iter().map(|(body, _)| body.clone()).collect();
         ir.design.names.name_produced_bodies(claims);
+        let entries = ir.design.names.entries();
+        let ambiguous = claimed
+            .into_iter()
+            .filter(|body| {
+                entries
+                    .get(&EntityRef::Body(body.clone()))
+                    .is_none_or(|entry| entry.name.is_none())
+            })
+            .count();
+        if ambiguous > 0 {
+            losses.push(Shapr3dLossCode::DesignNameAmbiguous.note(format!(
+                "{ambiguous} body(ies) that two history steps create have no name from the \
+                 history"
+            )));
+        }
 
         {
             let scope = ir.scope_entry(scope_id);
@@ -228,7 +249,6 @@ mod tests {
         CallTouched, HistoryNameTable, PlacementOp, TouchState,
     };
     use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, TopoName};
-    use cadmpeg_ir::design::refs::EntityRef;
     use cadmpeg_ir::identity_component;
     use cadmpeg_ir::ids::IdentityNamespace;
 
@@ -394,7 +414,15 @@ mod tests {
             (30, vec![b300.clone(), b100_7.clone()]),
         ]);
         let imports = BTreeSet::from([10]);
-        outputs.attach_outputs(&steps, &step_out_map, &imports, &map, &scope_id, &mut ir);
+        outputs.attach_outputs(
+            &steps,
+            &step_out_map,
+            &imports,
+            &map,
+            &scope_id,
+            &mut ir,
+            &mut Vec::new(),
+        );
 
         assert!(matches!(
             ir.design.names.entries().get(&EntityRef::Body(b200.clone())),
@@ -513,11 +541,42 @@ mod tests {
             &BTreeMap::new(),
             &scope_id,
             &mut ir,
+            &mut Vec::new(),
         );
 
         assert_eq!(
             ir.design.scopes[0].unproduced,
             BTreeSet::from([child_body, instance_body])
         );
+    }
+
+    #[test]
+    fn a_body_that_two_steps_create_has_no_name_and_a_loss() {
+        let body = test_body_id("shared");
+        let mut ir = CadIr::empty();
+        let scope_id = super::super::ensure_root_scope(&mut ir);
+        ir.model.product_definitions[0].bodies = vec![body.clone()];
+        let steps = [mk_step(20, "Extrude"), mk_step(21, "Extrude")];
+        let step_out_map = BTreeMap::from([(20, vec![body.clone()]), (21, vec![body.clone()])]);
+        let mut losses = Vec::new();
+
+        StepOutputs::default().attach_outputs(
+            &steps,
+            &step_out_map,
+            &BTreeSet::new(),
+            &BTreeMap::new(),
+            &scope_id,
+            &mut ir,
+            &mut losses,
+        );
+
+        assert!(!ir
+            .design
+            .names
+            .entries()
+            .contains_key(&EntityRef::Body(body)));
+        assert!(losses
+            .iter()
+            .any(|loss| Shapr3dLossCode::DesignNameAmbiguous.matches(loss)));
     }
 }

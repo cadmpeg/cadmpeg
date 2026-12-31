@@ -398,13 +398,14 @@ fn feature_fedge_selects_edge_kind_and_rejects_three_faces() {
                 &mut room,
             )
             .expect("edge between two faces");
-        let expected = between(
+        let expected = TopoName::between(
             [
                 generated(NameKind::Face, &pad, Some(GenerationRole::Start), None),
                 generated(NameKind::Face, &pad, Some(GenerationRole::End), None),
             ]
             .into_iter()
             .collect(),
+            BTreeSet::new(),
         );
         assert!(matches!(
             two_faces.as_ref(),
