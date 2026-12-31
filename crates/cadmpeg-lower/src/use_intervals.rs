@@ -16,7 +16,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::ResourceLimit;
