@@ -115,7 +115,7 @@ pub(super) struct PatternBlock {
     pub(super) length: usize,
     /// Whether the pattern writes the later form: a block of 197 bytes for a
     /// mirror pattern (192 in the earlier form), 233 for a circular pattern
-    /// (228) and 233 for a linear pattern (192), and a flag byte `01` after the
+    /// (228) and 233 for a linear pattern (192 or 228), and a flag byte `01` after the
     /// eleven zero bytes that follow the fourth `suObList`.
     pub(super) flagged: bool,
     pub(super) body_ids: Option<Vec<V>>,
@@ -131,7 +131,9 @@ pub(super) fn pattern_block(reader: &Reader<'_>, class: &str) -> PatternBlock {
         "moLPattern_c" => (192, 233),
         _ => (192, 197),
     };
-    for length in [earlier, later] {
+    // A linear pattern can write the earlier block of a circular one.
+    let middle = (class == "moLPattern_c").then_some(228);
+    for length in [Some(earlier), middle, Some(later)].into_iter().flatten() {
         if reader
             .p
             .checked_add(length)
@@ -508,7 +510,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             skipped_items.as_ref(),
         );
     } else {
-        let block: usize = if class == "moCirPattern_c" { 228 } else { 192 };
+        let block = pattern_block(reader, class).length;
         let short_limit = reader
             .p
             .checked_add(block)
@@ -968,6 +970,34 @@ mod tests {
     use super::*;
     use cadmpeg_core::decode::test_support::service_decode_context;
     use std::collections::HashMap;
+
+    /// `docs/formats/sldprt.md`, feature patterns: the block before the fourth `suObList`.
+    #[test]
+    fn the_fourth_list_tells_the_length_of_a_pattern_block() {
+        for (class, at, length, flagged) in [
+            ("moLPattern_c", 192, 192, false),
+            ("moLPattern_c", 228, 228, false),
+            ("moLPattern_c", 233, 233, true),
+            ("moLPattern_c", 200, 192, false),
+            ("moCirPattern_c", 228, 228, false),
+            ("moCirPattern_c", 233, 233, true),
+            ("moMirrorPattern_c", 228, 192, false),
+            ("moMirrorPattern_c", 197, 197, true),
+        ] {
+            let mut bytes = vec![0; at];
+            bytes.extend([1, 0x80]);
+            bytes.resize(256, 0);
+            let ctx = service_decode_context();
+            let known = HashMap::from([(1, "suObList".into())]);
+            let reader = Reader::new(&ctx, &bytes, 0, known, 2, None);
+            let block = pattern_block(&reader, class);
+            assert_eq!(
+                (block.length, block.flagged),
+                (length, flagged),
+                "{class} {at}"
+            );
+        }
+    }
 
     #[test]
     fn the_body_list_is_the_seeds_only_where_no_feature_is_a_seed() {
