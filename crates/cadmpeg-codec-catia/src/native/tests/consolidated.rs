@@ -969,3 +969,34 @@ fn width_coded_forward_endpoints_merge_by_class18_record_identity() {
 mod vertex_identity;
 
 mod admission;
+
+#[test]
+fn consolidated_tables_are_charged_to_the_entity_budget() {
+    let bytes = a5_native_edge_run_stream(6, 139, 142);
+    let decoded = crate::test_support::with_entity_limit(0, |ctx| {
+        let streams = crate::legacy_entity::RunStreams::of(&bytes);
+        let runs = streams.runs();
+        let design =
+            crate::legacy_entity::restatement::DesignSource::new(ctx, &bytes, &runs, None)?;
+        let source = crate::wire::records::SourceExtent::within(&bytes, 0, bytes.len())
+            .expect("the whole stream");
+        crate::native::CatiaNative::decode_with_record_sources(
+            ctx,
+            &bytes,
+            &design,
+            &[vec![source]],
+            &runs,
+            (
+                &crate::families::consolidated::records::EdgeBlockCache::default(),
+                None,
+            ),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    });
+    assert!(matches!(
+        decoded,
+        Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
+                && limit.operation == "admit CATIA consolidated record"
+    ));
+}

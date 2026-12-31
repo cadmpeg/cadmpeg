@@ -1660,7 +1660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_construction_that_cannot_be_reversed_refuses_the_transfer() {
+    fn a_construction_that_cannot_be_reversed_leaves_that_curve_unknown() {
         use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
         let turn = [0.0, std::f64::consts::TAU];
         let construction = cadmpeg_ir::ids::ProceduralCurveId::mint("catia:test:construction#5")
@@ -1687,9 +1687,12 @@ mod tests {
             construction,
             ProceduralCurveDefinition::Helix(helix),
         ));
-        let source = ir.clone();
-        assert_eq!(transfer(&mut ir, &runs, &allocation(&runs)), None);
-        assert_eq!(ir.geometry, source.geometry);
+        assert!(transfer(&mut ir, &runs, &allocation(&runs)).is_some());
+        assert_eq!(ir.geometry.faces.len(), 2);
+        assert_eq!(
+            ir.geometry.curves[1].geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None })
+        );
     }
 
     #[test]
