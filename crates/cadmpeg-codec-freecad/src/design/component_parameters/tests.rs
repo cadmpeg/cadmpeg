@@ -333,3 +333,37 @@ fn dynamic_component_uses_pre_parsed_values_without_reparsing_raw_xml() {
     assert_eq!(text, "42.5");
     assert!(matches!(value, crate::design::stored::StoredValue::Length(l) if l.get() == 42.5));
 }
+
+#[test]
+fn a_vector_with_an_unreadable_axis_gives_no_component() {
+    let vector = |name: &str, y: &str| {
+        format!(
+            r#"<Property name="{name}" type="App::PropertyVector"><PropertyVector valueX="7" valueY="{y}" valueZ="1"/></Property>"#
+        )
+    };
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2"><Object name="Sketch" type="Sketcher::SketchObject"/><Object name="Box" type="Part::Box"/></Objects>
+<ObjectData Count="2">
+<Object name="Sketch"><Properties Count="2">{good}{bad}</Properties></Object>
+<Object name="Box"><Properties Count="4">
+<Property name="Length" type="App::PropertyLength"><Float value="7"/></Property>
+<Property name="Width" type="App::PropertyLength"><Float value="7"/></Property>
+<Property name="Height" type="App::PropertyLength"><Float value="4"/></Property>
+<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="2"><Expression path="Length" expression="Sketch.Good.x"/><Expression path="Width" expression="Sketch.Bad.x"/></ExpressionEngine></Property>
+</Properties></Object>
+</ObjectData></Document>"#,
+        good = vector("Good", "2"),
+        bad = vector("Bad", "nan"),
+    );
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(&document)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_valid_document(decoded.ir());
+    let held = |id: &str| parameter(decoded.ir(), id).is_some();
+    assert!(held("fcstd:design:parameter#Sketch:Good.x"));
+    assert!(!held("fcstd:design:parameter#Sketch:Bad.x"));
+}

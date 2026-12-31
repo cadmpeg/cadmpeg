@@ -691,6 +691,6 @@ pub(super) fn vector(property: &PropertyRecord) -> Option<Vector3> {
     if !crate::property_type::is_vector_type(&property.type_name) {
         return None;
     }
-    let [x, y, z] = crate::facts::vector_value(property.sole_value("PropertyVector")?)?.get();
+    let [x, y, z] = crate::facts::sole_vector(property)?.get();
     Some(Vector3::new(x, y, z))
 }

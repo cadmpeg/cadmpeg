@@ -117,7 +117,7 @@ fn repeat_scalar_slots(values: &mut [f64], slot: &mut usize, token: u8) -> Optio
     Some(())
 }
 
-pub(crate) const COMPACT_PLANE_ORIGIN_REFUSAL: &str =
+const COMPACT_PLANE_ORIGIN_REFUSAL: &str =
     "compact plane rotation requires exactly twelve finite slots and no trailing bytes";
 
 struct CompactRotation<const N: usize> {

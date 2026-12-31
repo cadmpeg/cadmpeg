@@ -140,15 +140,42 @@ pub fn terminated_nodes(bytes: &[u8]) -> Option<PrimaryRecords<'_>> {
         .filter(PrimaryRecords::is_terminated)
 }
 
+/// One rule for every reader in this module: take framed records from
+/// `primary` when it frames records or ends at its terminator, then scan
+/// `bytes` from `primary.stop_offset()` when it stopped early.
+fn framed_and_tail<T>(
+    primary: Option<&PrimaryRecords<'_>>,
+    from_framed: impl FnOnce(&PrimaryRecords<'_>) -> T,
+    from_scan: impl FnOnce(usize) -> T,
+    merge: impl FnOnce(&mut T, T),
+) -> T {
+    let Some(primary) = primary.filter(|primary| primary.has_records_or_terminated()) else {
+        return from_scan(0);
+    };
+    let mut records = from_framed(primary);
+    if let Some(stop) = primary.stop_offset() {
+        merge(&mut records, from_scan(stop));
+    }
+    records
+}
+
+/// The node sequence of a stream holding complete framed records or a terminator.
+pub(super) fn framed_nodes(bytes: &[u8]) -> Option<PrimaryRecords<'_>> {
+    PrimaryRecords::read(bytes)
+        .ok()
+        .flatten()
+        .filter(PrimaryRecords::has_records_or_terminated)
+}
+
 /// Decode unique snapshot values.
 pub fn referenced_value_records(
     bytes: &[u8],
 ) -> Result<value_records::EntityValueRecords<'_>, CodecError> {
-    referenced_value_records_in(bytes, terminated_nodes(bytes).as_ref())
+    referenced_value_records_in(bytes, framed_nodes(bytes).as_ref())
 }
 
 /// [`referenced_value_records`] over the stream's already framed node
-/// sequence, when it ends at its terminator.
+/// sequence, plus any records scanned behind an early stop.
 ///
 /// # Errors
 ///
@@ -157,7 +184,7 @@ pub fn referenced_value_records_in<'a>(
     bytes: &'a [u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Result<value_records::EntityValueRecords<'a>, CodecError> {
-    let primary = primary.filter(|primary| primary.is_terminated());
+    let primary = primary.filter(|primary| primary.has_records_or_terminated());
     value_records_of_references(bytes, primary, &referenced_value_xmts(bytes, primary))
 }
 
@@ -167,19 +194,34 @@ pub(super) fn value_records_of_references<'a>(
     references: &BTreeSet<u32>,
 ) -> Result<value_records::EntityValueRecords<'a>, CodecError> {
     let offsets = value_offsets_with_references(bytes, primary, references);
-    match primary {
-        Some(primary) => value_records::entity_value_records_of_nodes(
+    let Some(primary) = primary.filter(|primary| primary.has_records_or_terminated()) else {
+        return value_records::entity_value_records_at(bytes, offsets);
+    };
+    let Some(stop) = primary.stop_offset() else {
+        return value_records::entity_value_records_of_nodes(
             bytes,
             primary,
             &offsets.into_iter().collect(),
-        ),
-        None => value_records::entity_value_records_at(bytes, offsets),
+        );
+    };
+    let mut framed_offsets = BTreeSet::new();
+    let mut tail_offsets = Vec::new();
+    for offset in offsets {
+        if offset < stop {
+            framed_offsets.insert(offset);
+        } else {
+            tail_offsets.push(offset);
+        }
     }
+    let mut records =
+        value_records::entity_value_records_of_nodes(bytes, primary, &framed_offsets)?;
+    value_records::append_value_records_at(bytes, tail_offsets, &mut records)?;
+    Ok(records)
 }
 
 /// Locate the unique value-record offsets that owner references select.
 pub fn referenced_value_record_offsets(bytes: &[u8]) -> Vec<usize> {
-    value_offsets(bytes, terminated_nodes(bytes).as_ref())
+    value_offsets(bytes, framed_nodes(bytes).as_ref())
 }
 
 fn value_offsets(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> Vec<usize> {
@@ -192,31 +234,42 @@ fn value_offsets_with_references(
     primary: Option<&PrimaryRecords<'_>>,
     references: &BTreeSet<u32>,
 ) -> Vec<usize> {
-    let mut candidates = BTreeMap::<(u16, u32), Vec<usize>>::new();
-    match primary {
-        Some(primary) => {
+    let candidates = framed_and_tail(
+        primary,
+        |primary| {
+            let mut framed = BTreeMap::<(u16, u32), Vec<usize>>::new();
             for node in primary.nodes() {
                 if VALUE_NODE_TYPES.contains(&node.kind()) && references.contains(&node.index()) {
-                    candidates
+                    framed
                         .entry((node.kind(), node.index()))
                         .or_default()
                         .push(node.range().start);
                 }
             }
-        }
-        None => {
-            for (xmt, positions) in value_records::value_record_candidates(bytes, references) {
+            framed
+        },
+        |start| {
+            let mut scanned = BTreeMap::<(u16, u32), Vec<usize>>::new();
+            for (xmt, positions) in
+                value_records::value_record_candidates_from(bytes, start, references)
+            {
                 for offset in positions {
                     if let Some(&tag) = offset.checked_add(1).and_then(|at| bytes.get(at)) {
-                        candidates
+                        scanned
                             .entry((u16::from(tag), xmt))
                             .or_default()
                             .push(offset);
                     }
                 }
             }
-        }
-    }
+            scanned
+        },
+        |base, extra| {
+            for (key, positions) in extra {
+                base.entry(key).or_default().extend(positions);
+            }
+        },
+    );
     candidates
         .into_values()
         .filter_map(|positions| {
@@ -244,16 +297,18 @@ const VALUE_NODE_TYPES: [u16; 9] = [
 
 /// Collect the identities that settled owners reference.
 pub fn referenced_value_xmts(bytes: &[u8], primary: Option<&PrimaryRecords<'_>>) -> BTreeSet<u32> {
-    let referenced_lists = match primary.filter(|primary| primary.is_terminated()) {
-        Some(primary) => {
+    let referenced_lists = framed_and_tail(
+        primary,
+        |primary| {
             attribute_nodes::name_lists(&attribute_nodes::declarations(bytes, primary).records)
-        }
-        None => {
+        },
+        |start| {
             let identifiers = attribute_identifiers(bytes);
-            let scan = scanned_definition_prefixes(bytes, &identifiers);
+            let scan = scanned_definition_prefixes_from(bytes, start, &identifiers);
             scanned_name_lists(&scan.prefixes, &identifiers)
-        }
-    };
+        },
+        Extend::extend,
+    );
     referenced_xmts(
         &settled_entities(entity_51_records_in(bytes, primary)).records,
         &settled_field_names(field_names_records_in(bytes, primary)),
@@ -278,21 +333,26 @@ pub(super) fn referenced_xmts(
 
 /// Decode counted type-99 attribute field-name records.
 pub fn field_names_records(bytes: &[u8]) -> Vec<FieldNamesRecord> {
-    field_names_records_in(bytes, terminated_nodes(bytes).as_ref())
+    field_names_records_in(bytes, framed_nodes(bytes).as_ref())
 }
 
 /// [`field_names_records`] over the stream's already framed node sequence,
-/// when it ends at its terminator.
+/// plus any records scanned behind an early stop.
 pub fn field_names_records_in(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Vec<FieldNamesRecord> {
-    let primary = primary.filter(|primary| primary.is_terminated());
-    if let Some(primary) = primary {
-        return attribute_nodes::field_names(primary);
-    }
+    framed_and_tail(
+        primary,
+        attribute_nodes::field_names,
+        |start| scanned_field_names_from(bytes, start),
+        Extend::extend,
+    )
+}
+
+fn scanned_field_names_from(bytes: &[u8], start: usize) -> Vec<FieldNamesRecord> {
     let mut records = Vec::new();
-    let mut offset = 0_usize;
+    let mut offset = start;
     while offset < bytes.len() {
         if let Some(record) = field_names_record_at(bytes, offset) {
             let Some(next) = offset.checked_add(record.byte_len) else {
@@ -335,19 +395,21 @@ pub fn field_names_record_at(bytes: &[u8], offset: usize) -> Option<FieldNamesRe
 
 /// Decode framed type-81 entity/attribute-list records.
 pub fn entity_51_records(bytes: &[u8]) -> Vec<Entity51Record> {
-    entity_51_records_in(bytes, terminated_nodes(bytes).as_ref())
+    entity_51_records_in(bytes, framed_nodes(bytes).as_ref())
 }
 
 /// [`entity_51_records`] over the stream's already framed node sequence,
-/// when it ends at its terminator.
+/// plus any records scanned behind an early stop.
 pub fn entity_51_records_in(
     bytes: &[u8],
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Vec<Entity51Record> {
-    if let Some(primary) = primary.filter(|primary| primary.is_terminated()) {
-        return attribute_nodes::attributes(primary).records;
-    }
-    scanned_entity_51(bytes).records
+    framed_and_tail(
+        primary,
+        |primary| attribute_nodes::attributes(primary).records,
+        |start| scanned_entity_51_from(bytes, start).records,
+        Extend::extend,
+    )
 }
 
 /// The scanned type-81 records of a stream and the headers that frame none.
@@ -358,9 +420,15 @@ pub(super) struct ScannedEntity51 {
 
 /// Scan the framed type-81 records of a payload without a terminator.
 pub(super) fn scanned_entity_51(bytes: &[u8]) -> ScannedEntity51 {
+    scanned_entity_51_from(bytes, 0)
+}
+
+/// Scan the framed type-81 records of `bytes` starting at `start`, keeping the
+/// full buffer so header checks (`names_plain_pointers`) see the transmit header.
+pub(super) fn scanned_entity_51_from(bytes: &[u8], start: usize) -> ScannedEntity51 {
     let mut records = Vec::new();
     let mut refused = Vec::new();
-    let mut offset = 0_usize;
+    let mut offset = start;
     while offset < bytes.len() {
         let Some(header) = entity_51_header_at(bytes, offset) else {
             let Some(next) = offset.checked_add(1) else {
@@ -637,9 +705,18 @@ pub(super) fn scanned_definition_prefixes(
     bytes: &[u8],
     identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'_>>>,
 ) -> ScannedDefinitionPrefixes {
+    scanned_definition_prefixes_from(bytes, 0, identifiers)
+}
+
+/// Scan type-80 declarations in `bytes` starting at `start`.
+pub(super) fn scanned_definition_prefixes_from(
+    bytes: &[u8],
+    start: usize,
+    identifiers: &BTreeMap<u32, Option<AttributeIdentifier<'_>>>,
+) -> ScannedDefinitionPrefixes {
     let mut prefixes = Vec::new();
     let mut refused = Vec::new();
-    for offset in 0..bytes.len() {
+    for offset in start..bytes.len() {
         match definition_prefix_at(bytes, offset, identifiers) {
             Some(Ok(prefix)) => prefixes.push(prefix),
             Some(Err(xmt)) => refused.push((offset, xmt)),

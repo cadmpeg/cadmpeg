@@ -424,6 +424,7 @@ fn emits_explicit_typed_losses_for_non_geometric_svg_features() {
             "</defs>",
             "<rect class=\"c\" x=\"5\" y=\"5\" width=\"20\" height=\"10\" fill=\"url(#g1)\" filter=\"url(#f1)\"/>",
             "<text><textPath href=\"#tp\">Curved label</textPath></text>",
+            "<text><textPath href=\"#missing-tp\">Missing label</textPath></text>",
             "<image x=\"0\" y=\"0\" width=\"10\" height=\"10\" href=\"data:image/png;base64,\"/>",
             "<script>console.log(1);</script>",
             "<path d=\"M0 0 L10 10 BAD_TOKEN\"/>",

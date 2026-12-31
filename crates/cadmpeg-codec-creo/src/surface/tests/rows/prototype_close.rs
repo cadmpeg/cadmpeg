@@ -107,11 +107,11 @@ fn grouped_frame_local_system_with_f2_close_and_e3_mantissa_decodes_in_prototype
     payload.extend_from_slice(&[0x2f, 0x69, 0x00, 0x48, 0x67, 0x20, 0x18]);
     payload.extend_from_slice(&[0xf2, 0xf7, 0x0e, 0xe1]);
     payload.extend_from_slice(b"crv_array\0\xf8\x00");
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let records = with_decode_ctx(&payload, |ctx| {
         crate::surface::named_prototype_records(ctx, &payload, &mut refusals)
     });
-    assert!(refusals.take_records().is_empty());
+    assert!(refusals.is_empty());
     let local_sys = records
         .iter()
         .find(|record| record.family.name() == "tab_cyl")
@@ -136,11 +136,11 @@ fn grouped_frame_local_system_with_f2_close_and_e3_mantissa_decodes_in_prototype
     torus_payload.extend_from_slice(&[0x2d, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe3, 0x00]);
     torus_payload.extend_from_slice(&[0x18, 0x18, 0xe1]);
     torus_payload.extend_from_slice(b"crv_array\0\xf8\x00");
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let records = with_decode_ctx(&torus_payload, |ctx| {
         crate::surface::named_prototype_records(ctx, &torus_payload, &mut refusals)
     });
-    assert!(refusals.take_records().is_empty());
+    assert!(refusals.is_empty());
     let slots = records
         .iter()
         .find(|record| record.family.name() == "torus")
@@ -162,11 +162,11 @@ fn spline_params_decode_zero_before_dict_constant_override_and_block_close() {
     );
     payload.extend_from_slice(b"crv_array\0\xf8\x00");
 
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let records = with_decode_ctx(&payload, |ctx| {
         crate::surface::named_prototype_records(ctx, &payload, &mut refusals)
     });
-    assert!(refusals.take_records().is_empty());
+    assert!(refusals.is_empty());
     let splsrf = records
         .iter()
         .find(|record| record.family.name() == "splsrf")
@@ -205,11 +205,11 @@ fn end_tangts_decodes_grouped_frame_lattice_including_negative_signs() {
     payload.extend_from_slice(&[0x37, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]);
     payload.extend_from_slice(b"\xe3crv_array\0\xf8\x00");
 
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let records = with_decode_ctx(&payload, |ctx| {
         crate::surface::named_prototype_records(ctx, &payload, &mut refusals)
     });
-    assert!(refusals.take_records().is_empty());
+    assert!(refusals.is_empty());
     let values = match &records
         .iter()
         .find(|record| record.family.name() == "ruled_srf")
@@ -254,11 +254,11 @@ fn splsrf_prototype_uses_frame_scalar_signs_and_dict_heads() {
     payload.extend_from_slice(b"\xe0\x02v_params\0\xf8\x02\x18\x0f");
     payload.extend_from_slice(b"crv_array\0\xf8\x00");
 
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let records = with_decode_ctx(&payload, |ctx| {
         crate::surface::named_prototype_records(ctx, &payload, &mut refusals)
     });
-    assert!(refusals.take_records().is_empty());
+    assert!(refusals.is_empty());
     let splsrf = records
         .iter()
         .find(|record| record.family.name() == "splsrf")
@@ -301,11 +301,11 @@ fn prototype_envlp_keeps_e3_mantissa_and_decodes_quarter_constant() {
     plane_payload.extend_from_slice(&[0xd7, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe3]);
     plane_payload.extend_from_slice(b"\xe0\x02next_cntr_ptr\0\xf1crv_array\0\xf8\x00");
 
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let records = with_decode_ctx(&plane_payload, |ctx| {
         crate::surface::named_prototype_records(ctx, &plane_payload, &mut refusals)
     });
-    assert!(refusals.take_records().is_empty());
+    assert!(refusals.is_empty());
     let envlp = match &records
         .iter()
         .find(|record| record.family.name() == "plane")

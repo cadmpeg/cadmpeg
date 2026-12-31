@@ -382,8 +382,8 @@ pub(crate) fn parse_records(
     primary: Option<&PrimaryRecords<'_>>,
 ) -> Parsed {
     let nurbs = layout.nurbs();
-    let primary =
-        primary.filter(|primary| primary.is_terminated() && nodes::has_lane_fields(primary));
+    let primary = primary
+        .filter(|primary| primary.has_records_or_terminated() && nodes::has_lane_fields(primary));
     let source = if primary.is_some() {
         LaneSource::Records
     } else {
@@ -391,7 +391,59 @@ pub(crate) fn parse_records(
     };
     let lanes = primary.map_or_else(
         || scanned_lanes(&nurbs, stream, graph),
-        |primary| nodes::lanes(stream, primary),
+        |primary| {
+            let Some(tail) = primary.stop_offset().and_then(|stop| stream.get(stop..)) else {
+                return nodes::lanes(stream, primary);
+            };
+            let mut raw = nodes::raw_lanes(stream, primary);
+            let extra_arrays = arrays(tail);
+            for (key, value) in extra_arrays.u16s {
+                raw.arrays.u16s.entry(key).or_insert(value);
+            }
+            for (key, value) in extra_arrays.f64s {
+                raw.arrays.f64s.entry(key).or_insert(value);
+            }
+            let (extra_surface_descriptors, inline_surface_payloads) =
+                surface_descriptors(&nurbs, tail);
+            for (key, value) in extra_surface_descriptors {
+                raw.surface_descriptors.entry(key).or_insert(value);
+            }
+            let extra_curve_descriptors = curve_descriptors(&nurbs, tail);
+            for (key, value) in extra_curve_descriptors {
+                raw.curve_descriptors.entry(key).or_insert(value);
+            }
+            let tail_inline_vertices = scan_payloads(tail, 15, inline_vertex_payload_at);
+            let mut raw_surface_payloads = raw.vertices.clone();
+            merge_payloads(
+                &mut raw_surface_payloads,
+                scan_payloads(tail, 96, surface_payload_at),
+            );
+            merge_payloads(&mut raw_surface_payloads, inline_surface_payloads);
+            merge_payloads(&mut raw_surface_payloads, tail_inline_vertices.clone());
+            let mut raw_curve_payloads = raw.vertices;
+            merge_payloads(
+                &mut raw_curve_payloads,
+                scan_payloads(tail, 14, curve_payload_at),
+            );
+            merge_payloads(&mut raw_curve_payloads, tail_inline_vertices);
+            Lanes {
+                arrays: raw.arrays,
+                surface_payloads: referenced_payloads(
+                    graph,
+                    NodeKind::BSurface,
+                    &raw_surface_payloads,
+                    |nurbs| raw.surface_descriptors.get(&nurbs)?.as_ref()?.vertices,
+                ),
+                curve_payloads: referenced_payloads(
+                    graph,
+                    NodeKind::BCurve,
+                    &raw_curve_payloads,
+                    |nurbs| raw.curve_descriptors.get(&nurbs)?.as_ref()?.vertices,
+                ),
+                surface_descriptors: raw.surface_descriptors,
+                curve_descriptors: raw.curve_descriptors,
+            }
+        },
     );
     let mut refusals = Vec::new();
     let surfaces = decode_surfaces(

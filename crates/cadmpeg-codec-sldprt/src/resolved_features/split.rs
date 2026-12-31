@@ -72,10 +72,10 @@ fn identity_words(
     class: Option<&str>,
 ) -> Option<Vec<u32>> {
     let class = class?;
-    let own_count = match class {
-        "moEndFace3IntSurfIdRep_c" => 3,
-        "moSimpleSurfIdRep_c" => 1,
-        _ => return None,
+    let own_count = if matches!(class, "moEndFace3IntSurfIdRep_c" | "moSimpleSurfIdRep_c") {
+        crate::word::identity_own_words(class)?
+    } else {
+        return None;
     };
     let body = class_body(bytes, reference, token, class)?;
     let word = View::u16_le_at(bytes, body.checked_add(identity::WORD)?)?;

@@ -1,0 +1,506 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Faceted, triangulated, polygonal, and surface-model mesh decoding for IFC
+//! (`IFCTRIANGULATEDFACESET`, `IFCPOLYGONALFACESET`, `IFCFACETEDBREP`,
+//! `IFCFACETEDBREPWITHVOIDS`, `IFCSHELLBASEDSURFACEMODEL`,
+//! `IFCFACEBASEDSURFACEMODEL`).
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::collections::BTreeMap;
+
+use cadmpeg_ir::tessellation::fan_indices;
+
+use crate::geom_math::{
+    bridge_holes_2d, cartesian_point_3d, cross, dot, ear_clip_2d, normalize, one_based_index,
+    one_based_usize, project_polygon_to_2d, read_point_list_3d, read_vec3_list, signed_area_2d,
+    sub, to_finite_point, to_finite_vector, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES,
+    MAX_MESH_VERTICES,
+};
+use crate::parse::{EntityGraph, EntityRecord, IfcValue};
+
+/// Decodes `IFCTRIANGULATEDFACESET`.
+pub(crate) fn decode_triangulated_face_set(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+) -> Result<RawMesh, &'static str> {
+    let coords_id = item.ref_arg(0).ok_or("missing Coordinates reference")?;
+    let raw_pts = read_point_list_3d(graph, coords_id, length_to_mm)?;
+    if raw_pts.len() > MAX_MESH_VERTICES {
+        return Err("vertex count exceeds cap");
+    }
+    let vertices = raw_pts
+        .into_iter()
+        .map(to_finite_point)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("non-finite vertex coordinate")?;
+    let vertex_count = vertices.len();
+
+    let normals = match item.list_arg(1) {
+        Some(norm_list) if !norm_list.is_empty() => {
+            let mut decoded = Vec::with_capacity(norm_list.len());
+            for entry in norm_list {
+                let v = read_vec3_list(entry).ok_or("malformed normal entry")?;
+                let n = normalize(v).unwrap_or(v);
+                decoded.push(to_finite_vector(n).ok_or("non-finite normal vector")?);
+            }
+            (decoded.len() == vertex_count).then_some(decoded)
+        }
+        _ => None,
+    };
+
+    let coord_index = item.list_arg(3).ok_or("missing CoordIndex list")?;
+    if coord_index.len() > MAX_MESH_TRIANGLES {
+        return Err("triangle count exceeds cap");
+    }
+    let mut triangles = Vec::with_capacity(coord_index.len());
+    for tri_val in coord_index {
+        let Some(triple) = tri_val.as_list() else {
+            return Err("triangle index entry is not a list");
+        };
+        if triple.len() != 3 {
+            return Err("triangle index entry must have 3 indices");
+        }
+        let i0 = one_based_index(&triple[0], vertex_count)?;
+        let i1 = one_based_index(&triple[1], vertex_count)?;
+        let i2 = one_based_index(&triple[2], vertex_count)?;
+        triangles.push([i0, i1, i2]);
+    }
+    if triangles.is_empty() {
+        return Err("triangulated face set contains no triangles");
+    }
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals,
+    })
+}
+
+/// Decodes `IFCPOLYGONALFACESET` (`IFCINDEXEDPOLYGONALFACE` / `IFCINDEXEDPOLYGONALFACEWITHVOIDS`).
+pub(crate) fn decode_polygonal_face_set(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+) -> Result<RawMesh, &'static str> {
+    let coords_id = item.ref_arg(0).ok_or("missing Coordinates reference")?;
+    let raw_pts = read_point_list_3d(graph, coords_id, length_to_mm)?;
+    if raw_pts.len() > MAX_MESH_VERTICES {
+        return Err("vertex count exceeds cap");
+    }
+    let vertices = raw_pts
+        .iter()
+        .copied()
+        .map(to_finite_point)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("non-finite vertex coordinate")?;
+    let raw_count = raw_pts.len();
+
+    // Optional 1-based PnIndex remapping table.
+    let pn_map: Option<Vec<usize>> = match item.list_arg(3) {
+        Some(list) if !list.is_empty() => {
+            let mut map = Vec::with_capacity(list.len());
+            for entry in list {
+                let idx = one_based_usize(entry, raw_count)?;
+                map.push(idx);
+            }
+            Some(map)
+        }
+        _ => None,
+    };
+
+    let map_idx = |val: &IfcValue| -> Result<usize, &'static str> {
+        match &pn_map {
+            Some(table) => {
+                let pn = one_based_usize(val, table.len())?;
+                table.get(pn).copied().ok_or("PnIndex out of range")
+            }
+            None => one_based_usize(val, raw_count),
+        }
+    };
+
+    let faces = item.list_arg(2).ok_or("missing Faces list")?;
+    let mut triangles = Vec::new();
+    for face_ref in faces {
+        let Some(face_id) = face_ref.as_ref_id() else {
+            continue;
+        };
+        let Some(face) = graph.get(face_id) else {
+            continue;
+        };
+        let outer_vals = match face.type_name.as_str() {
+            "IFCINDEXEDPOLYGONALFACE" | "IFCINDEXEDPOLYGONALFACEWITHVOIDS" => {
+                face.list_arg(0).ok_or("face missing CoordIndex")?
+            }
+            _ => continue,
+        };
+        let mut outer_indices = Vec::with_capacity(outer_vals.len());
+        for v in outer_vals {
+            outer_indices.push(map_idx(v)?);
+        }
+        if outer_indices.len() < 3 {
+            continue;
+        }
+        let mut hole_indices = Vec::new();
+        if face.type_name == "IFCINDEXEDPOLYGONALFACEWITHVOIDS" {
+            if let Some(inner_lists) = face.list_arg(1) {
+                for inner_val in inner_lists {
+                    if let Some(inner_list) = inner_val.as_list() {
+                        let mut hole = Vec::with_capacity(inner_list.len());
+                        for v in inner_list {
+                            hole.push(map_idx(v)?);
+                        }
+                        if hole.len() >= 3 {
+                            hole_indices.push(hole);
+                        }
+                    }
+                }
+            }
+        }
+        triangulate_indexed_face(&raw_pts, &outer_indices, &hole_indices, &mut triangles)?;
+        if triangles.len() > MAX_MESH_TRIANGLES {
+            return Err("triangle count exceeds cap");
+        }
+    }
+    if triangles.is_empty() {
+        return Err("polygonal face set produced no triangles");
+    }
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals: None,
+    })
+}
+
+/// Decodes `IFCFACETEDBREP` and `IFCFACETEDBREPWITHVOIDS` (outer + inward-facing void shells).
+pub(crate) fn decode_faceted_brep(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+) -> Result<RawMesh, &'static str> {
+    let outer_id = item.ref_arg(0).ok_or("missing Outer shell reference")?;
+    let mut raw_pts: Vec<Vec3> = Vec::new();
+    let mut pt_index: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+
+    append_shell_faces(
+        graph,
+        outer_id,
+        length_to_mm,
+        false,
+        &mut raw_pts,
+        &mut pt_index,
+        &mut triangles,
+    )?;
+
+    if item.type_name == "IFCFACETEDBREPWITHVOIDS" {
+        if let Some(void_refs) = item.list_arg(1) {
+            for void_ref in void_refs {
+                let Some(void_id) = void_ref.as_ref_id() else {
+                    continue;
+                };
+                let start_tri = triangles.len();
+                let mut void_pt_index: BTreeMap<u64, usize> = BTreeMap::new();
+                if append_shell_faces(
+                    graph,
+                    void_id,
+                    length_to_mm,
+                    false,
+                    &mut raw_pts,
+                    &mut void_pt_index,
+                    &mut triangles,
+                )
+                .is_ok()
+                {
+                    // Ensure void cavity triangles face inward (negative signed volume).
+                    let void_slice = &mut triangles[start_tri..];
+                    if signed_volume_of_triangles(&raw_pts, void_slice) > 0.0 {
+                        for tri in void_slice {
+                            tri.swap(1, 2);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if triangles.is_empty() {
+        return Err("faceted brep produced no triangles");
+    }
+    let vertices = raw_pts
+        .into_iter()
+        .map(to_finite_point)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("non-finite vertex coordinate")?;
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals: None,
+    })
+}
+
+/// Decodes `IFCSHELLBASEDSURFACEMODEL` and `IFCFACEBASEDSURFACEMODEL`.
+pub(crate) fn decode_surface_model(
+    graph: &EntityGraph,
+    item: &EntityRecord,
+    length_to_mm: f64,
+) -> Result<RawMesh, &'static str> {
+    let shell_refs = item
+        .list_arg(0)
+        .ok_or("missing surface model shells list")?;
+    let mut raw_pts: Vec<Vec3> = Vec::new();
+    let mut pt_index: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::new();
+
+    for shell_ref in shell_refs {
+        let Some(shell_id) = shell_ref.as_ref_id() else {
+            continue;
+        };
+        append_shell_faces(
+            graph,
+            shell_id,
+            length_to_mm,
+            true,
+            &mut raw_pts,
+            &mut pt_index,
+            &mut triangles,
+        )?;
+    }
+
+    if triangles.is_empty() {
+        return Err("surface model produced no triangles");
+    }
+    let vertices = raw_pts
+        .into_iter()
+        .map(to_finite_point)
+        .collect::<Option<Vec<_>>>()
+        .ok_or("non-finite vertex coordinate")?;
+    Ok(RawMesh {
+        vertices,
+        triangles,
+        normals: None,
+    })
+}
+
+fn append_shell_faces(
+    graph: &EntityGraph,
+    shell_id: u64,
+    length_to_mm: f64,
+    allow_connected_face_set: bool,
+    raw_pts: &mut Vec<Vec3>,
+    pt_index: &mut BTreeMap<u64, usize>,
+    triangles: &mut Vec<[u32; 3]>,
+) -> Result<(), &'static str> {
+    let shell = graph.get(shell_id).ok_or("shell entity not found")?;
+    let valid = shell.type_name == "IFCCLOSEDSHELL"
+        || shell.type_name == "IFCOPENSHELL"
+        || (allow_connected_face_set && shell.type_name == "IFCCONNECTEDFACESET");
+    if !valid {
+        return Err("expected IFCCLOSEDSHELL, IFCOPENSHELL, or IFCCONNECTEDFACESET");
+    }
+    let face_refs = shell.list_arg(0).ok_or("shell missing CfsFaces list")?;
+
+    for face_ref in face_refs {
+        let Some(face_id) = face_ref.as_ref_id() else {
+            continue;
+        };
+        let Some(face) = graph.get(face_id) else {
+            continue;
+        };
+        if face.type_name != "IFCFACE" {
+            continue;
+        }
+        let Some(bounds) = face.list_arg(0) else {
+            continue;
+        };
+        let mut outer_loop: Option<Vec<usize>> = None;
+        let mut holes: Vec<Vec<usize>> = Vec::new();
+
+        for bound_ref in bounds {
+            let Some(bound_id) = bound_ref.as_ref_id() else {
+                continue;
+            };
+            let Some(bound) = graph.get(bound_id) else {
+                continue;
+            };
+            let is_outer = bound.type_name == "IFCFACEOUTERBOUND";
+            if !is_outer && bound.type_name != "IFCFACEBOUND" {
+                continue;
+            }
+            let Some(loop_id) = bound.ref_arg(0) else {
+                continue;
+            };
+            let orientation = bound.bool_arg(1).unwrap_or(true);
+            let Some(polyloop) = graph.get(loop_id) else {
+                continue;
+            };
+            if polyloop.type_name != "IFCPOLYLOOP" {
+                continue;
+            }
+            let Some(pt_refs) = polyloop.list_arg(0) else {
+                continue;
+            };
+            let mut ring = Vec::with_capacity(pt_refs.len());
+            for pt_ref in pt_refs {
+                let Some(pt_id) = pt_ref.as_ref_id() else {
+                    continue;
+                };
+                let idx = if let Some(&existing) = pt_index.get(&pt_id) {
+                    existing
+                } else {
+                    let pt = cartesian_point_3d(graph, pt_id, length_to_mm)
+                        .ok_or("IFCPOLYLOOP references missing or invalid point")?;
+                    if raw_pts.len() >= MAX_MESH_VERTICES {
+                        return Err("vertex count exceeds cap");
+                    }
+                    let new_idx = raw_pts.len();
+                    raw_pts.push(pt);
+                    pt_index.insert(pt_id, new_idx);
+                    new_idx
+                };
+                ring.push(idx);
+            }
+            if !orientation {
+                ring.reverse();
+            }
+            if ring.len() < 3 {
+                continue;
+            }
+            if is_outer || outer_loop.is_none() {
+                if let Some(prev) = outer_loop.replace(ring) {
+                    holes.push(prev);
+                }
+            } else {
+                holes.push(ring);
+            }
+        }
+
+        if let Some(outer) = outer_loop {
+            triangulate_indexed_face(raw_pts, &outer, &holes, triangles)?;
+            if triangles.len() > MAX_MESH_TRIANGLES {
+                return Err("triangle count exceeds cap");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn signed_volume_of_triangles(pts: &[Vec3], tris: &[[u32; 3]]) -> f64 {
+    let mut sum = 0.0;
+    for tri in tris {
+        let (Ok(i0), Ok(i1), Ok(i2)) = (
+            usize::try_from(tri[0]),
+            usize::try_from(tri[1]),
+            usize::try_from(tri[2]),
+        ) else {
+            continue;
+        };
+        let (Some(&a), Some(&b), Some(&c)) = (pts.get(i0), pts.get(i1), pts.get(i2)) else {
+            continue;
+        };
+        sum += dot(a, cross(b, c));
+    }
+    sum / 6.0
+}
+
+fn triangulate_indexed_face(
+    raw_pts: &[Vec3],
+    outer_indices: &[usize],
+    hole_indices: &[Vec<usize>],
+    out_tris: &mut Vec<[u32; 3]>,
+) -> Result<(), &'static str> {
+    let mut outer_pts: Vec<Vec3> = Vec::with_capacity(outer_indices.len());
+    let mut outer_clean: Vec<usize> = Vec::with_capacity(outer_indices.len());
+    for &idx in outer_indices {
+        let Some(&pt) = raw_pts.get(idx) else {
+            return Err("face vertex index out of bounds");
+        };
+        if outer_clean.last().is_some_and(|&prev| prev == idx) {
+            continue;
+        }
+        outer_pts.push(pt);
+        outer_clean.push(idx);
+    }
+    if outer_clean.len() > 2 && outer_clean.first() == outer_clean.last() {
+        outer_clean.pop();
+        outer_pts.pop();
+    }
+    if outer_clean.len() < 3 {
+        return Ok(());
+    }
+    if outer_clean.len() == 3 && hole_indices.is_empty() {
+        out_tris.push([
+            u32::try_from(outer_clean[0]).map_err(|_| "vertex index overflow")?,
+            u32::try_from(outer_clean[1]).map_err(|_| "vertex index overflow")?,
+            u32::try_from(outer_clean[2]).map_err(|_| "vertex index overflow")?,
+        ]);
+        return Ok(());
+    }
+
+    let Some((outer_2d_raw, origin, u_axis, v_axis)) = project_polygon_to_2d(&outer_pts) else {
+        // Fallback fan triangulation when normal is degenerate.
+        for [a, b, c] in fan_indices(outer_clean) {
+            out_tris.push([
+                u32::try_from(a).map_err(|_| "vertex index overflow")?,
+                u32::try_from(b).map_err(|_| "vertex index overflow")?,
+                u32::try_from(c).map_err(|_| "vertex index overflow")?,
+            ]);
+        }
+        return Ok(());
+    };
+
+    let mut outer_2d = outer_2d_raw;
+    let mut flip_winding = false;
+    if signed_area_2d(&outer_2d) < 0.0 {
+        outer_2d.reverse();
+        outer_clean.reverse();
+        flip_winding = true;
+    }
+
+    let mut holes_2d: Vec<(Vec<Vec2>, Vec<usize>)> = Vec::new();
+    for hole in hole_indices {
+        let mut h_idx: Vec<usize> = Vec::with_capacity(hole.len());
+        let mut h_2d: Vec<Vec2> = Vec::with_capacity(hole.len());
+        for &idx in hole {
+            let Some(&pt) = raw_pts.get(idx) else {
+                continue;
+            };
+            if h_idx.last().is_some_and(|&prev| prev == idx) {
+                continue;
+            }
+            let rel = sub(pt, origin);
+            h_2d.push([dot(rel, u_axis), dot(rel, v_axis)]);
+            h_idx.push(idx);
+        }
+        if h_idx.len() > 2 && h_idx.first() == h_idx.last() {
+            h_idx.pop();
+            h_2d.pop();
+        }
+        if h_idx.len() >= 3 {
+            // Holes must be CW relative to CCW outer loop.
+            if signed_area_2d(&h_2d) > 0.0 {
+                h_2d.reverse();
+                h_idx.reverse();
+            }
+            holes_2d.push((h_2d, h_idx));
+        }
+    }
+
+    let (merged_2d, merged_idx) = if holes_2d.is_empty() {
+        (outer_2d, outer_clean)
+    } else {
+        bridge_holes_2d(outer_2d, outer_clean, holes_2d)
+    };
+
+    let tris = ear_clip_2d(&merged_2d);
+    for [a, b, c] in tris {
+        let ia = u32::try_from(merged_idx[a]).map_err(|_| "vertex index overflow")?;
+        let ib = u32::try_from(merged_idx[b]).map_err(|_| "vertex index overflow")?;
+        let ic = u32::try_from(merged_idx[c]).map_err(|_| "vertex index overflow")?;
+        if flip_winding {
+            out_tris.push([ia, ic, ib]);
+        } else {
+            out_tris.push([ia, ib, ic]);
+        }
+    }
+    Ok(())
+}

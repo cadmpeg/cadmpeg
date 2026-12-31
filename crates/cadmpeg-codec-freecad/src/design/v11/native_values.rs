@@ -15,10 +15,10 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
 
 use super::{Document, Source};
-use crate::attachment::SUPPORT_NAMES;
 use crate::design::feature::ReadFeature;
 use crate::facts::{codec_name, option};
 use crate::loss::FreecadLossCode;
+use crate::native::SUPPORT_NAMES;
 use crate::native::{PropertyBody, PropertyRecord};
 use crate::placement::placement_matrix_unreported;
 

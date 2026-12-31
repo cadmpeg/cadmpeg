@@ -930,3 +930,46 @@ End-of-ACIS-data\n"
 
     ctx.finish_session().unwrap();
 }
+
+#[test]
+fn text_sat_without_terminator_reports_partial_framing_loss() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let sat = b"400 0 1 0\n\
+5 test 5 test 16 Thu Jan  1 00:00\n\
+10 1e-6 1e-10\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $-1 $1 #\n\
+face $-1 $-1 $-1 $2 $-1 $4 forward single #\n\
+sphere-surface $-1 0 0 0 5 1 0 0 0 0 1 forward_v I I I I #\n"
+        .to_vec();
+
+    let mut db = DwgDatabase::new(DwgVersion::Ac1014, 30);
+    db.header.insunits = Some(4);
+    db.header.block_record_mspace = Some(0x10);
+    db.push_object(
+        &ctx,
+        make_solid_record(
+            0x202,
+            Some(0x10),
+            SolidEntityKind::Solid3d,
+            AcisPayload::SatV1(sat),
+        ),
+    )
+    .unwrap();
+
+    let mut ir = base_ir();
+    let mut losses = Vec::new();
+    let display_only = BTreeSet::new();
+    let stats = map_solids(&ctx, &mut ir, &db, None, &display_only, &mut losses).unwrap();
+    assert_eq!(stats.bodies_emitted, 1);
+    assert!(
+        losses
+            .iter()
+            .any(|note| DwgLossCode::AcisDecodePartial.matches(note)),
+        "losses: {losses:?}"
+    );
+    ctx.finish_session().unwrap();
+}
