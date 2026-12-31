@@ -16,7 +16,7 @@ const FORMAT_INFO_FIELD: &[u8] = b"\xe0\x00format_info\0\xe3\xe0\x01size_flag\0"
 const VIEW_PTRS_FIELD: &[u8] = b"\xe0\x00view_ptrs\0";
 
 /// Exact scale factor from Creo `saved_unit` code to millimetres.
-const MM_PER_INCH: f64 = 25.4;
+const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 const SAVED_UNIT_INCH: u32 = 0x01;
 const SAVED_UNIT_MM: u32 = 0x0b;
 

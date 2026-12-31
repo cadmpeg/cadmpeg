@@ -9,8 +9,6 @@ use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
 
 /// Millimetres per angstrom.
 const MM_PER_ANGSTROM: f64 = 1.0e-7;
-/// Millimetres per nanometre.
-const MM_PER_NANOMETER: f64 = 1.0e-6;
 
 /// Threshold used by the `AutoCAD` arbitrary-axis rule (`1 / 64`).
 const AAA_THRESHOLD: f64 = 1.0 / 64.0;
@@ -113,19 +111,19 @@ impl DrawingUnits {
     /// Exact conversion factor from this drawing unit to millimetres.
     pub(crate) const fn mm_scale(self) -> f64 {
         match self {
-            Self::Unstated | Self::Millimeters => 1.0,
-            Self::Inches => 25.4,
-            Self::Feet => 304.8,
-            Self::Miles => 1_609_344.0,
-            Self::Centimeters => 10.0,
-            Self::Meters => 1_000.0,
-            Self::Kilometers => 1_000_000.0,
+            Self::Unstated | Self::Millimeters => UnitSymbol::Mm.canonical().0,
+            Self::Inches => UnitSymbol::In.canonical().0,
+            Self::Feet => UnitSymbol::Ft.canonical().0,
+            Self::Miles => UnitSymbol::Mi.canonical().0,
+            Self::Centimeters => UnitSymbol::Cm.canonical().0,
+            Self::Meters => UnitSymbol::M.canonical().0,
+            Self::Kilometers => UnitSymbol::Km.canonical().0,
             Self::Microinches => 2.54e-5,
             Self::Mils => 0.0254,
-            Self::Yards => 914.4,
+            Self::Yards => UnitSymbol::Yd.canonical().0,
             Self::Angstroms => MM_PER_ANGSTROM,
-            Self::Nanometers => MM_PER_NANOMETER,
-            Self::Microns => 1.0e-3,
+            Self::Nanometers => UnitSymbol::Nm.canonical().0,
+            Self::Microns => UnitSymbol::Um.canonical().0,
             Self::Decimeters => 100.0,
             Self::Decameters => 10_000.0,
             Self::Hectometers => 100_000.0,

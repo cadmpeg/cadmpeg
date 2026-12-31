@@ -450,7 +450,7 @@ fn the_flange_length_of_an_edge_flange_and_its_bend_child_is_a_length() {
 /// states `template` metres, a base flange after it, and a body sheet-metal
 /// feature whose `D7` scalar states `body` metres (`sldprt.md` §2, sheet
 /// metal).
-fn sheet_lane(template: f64, body: f64) -> Vec<u8> {
+fn sheet_lane(template: f64, body: f64, flanges: &[(&str, u32)]) -> Vec<u8> {
     use crate::test_support::history::resolved_feature_classes_with_ids;
     let mut payload = resolved_feature_classes_with_ids(&[("moTemplateSheetMetal_c", "Rule", 31)]);
     payload.extend_from_slice(b"\xff\xff\x01\x00\x1a\x00ParallelPlaneDistanceDim_c");
@@ -461,10 +461,12 @@ fn sheet_lane(template: f64, body: f64) -> Vec<u8> {
         payload[first + gap..first + gap + 8].copy_from_slice(&template.to_le_bytes());
     }
     payload.extend_from_slice(&[0; 30]);
-    payload.extend(resolved_feature_classes_with_ids(&[
-        ("moSMBaseFlange_c", "Flange", 32),
-        ("moSheetMetal_c", "Body", 33),
-    ]));
+    let mut classes = flanges
+        .iter()
+        .map(|(name, id)| ("moSMBaseFlange_c", *name, *id))
+        .collect::<Vec<_>>();
+    classes.push(("moSheetMetal_c", "Body", 33));
+    payload.extend(resolved_feature_classes_with_ids(&classes));
     payload.extend_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff, 2]);
     for unit in "D7".encode_utf16() {
         payload.extend_from_slice(&unit.to_le_bytes());
@@ -478,19 +480,24 @@ fn sheet_lane(template: f64, body: f64) -> Vec<u8> {
     payload
 }
 
-fn sheet_part(template: f64, body: f64) -> Vec<u8> {
+fn sheet_part(template: f64, body: f64, flanges: &[(&str, u32)]) -> Vec<u8> {
     use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
     use crate::test_support::parasolid::triangle_body;
+    let records = flanges
+        .iter()
+        .map(|(name, id)| format!(r#"<Feature Name="{name}" Type="Base-Flange" id="{id}"/>"#))
+        .collect::<Vec<_>>()
+        .concat();
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
         "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Label B">1.3</Dimension><Dimension Name="D1">R3.7</Dimension></Feature><Feature Name="Flange" Type="Base-Flange" id="32"/><Feature Name="Body" Type="Sheet-Metal" id="33"><Dimension Name="D7">2</Dimension><Dimension Name="D1">R3.7</Dimension></Feature></Keywords>"#,
+        format!(r#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Label B">1.3</Dimension><Dimension Name="D1">R3.7</Dimension></Feature>{records}<Feature Name="Body" Type="Sheet-Metal" id="33"><Dimension Name="D7">2</Dimension><Dimension Name="D1">R3.7</Dimension></Feature></Keywords>"#).as_bytes(),
     ));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
-        &sheet_lane(template, body),
+        &sheet_lane(template, body, flanges),
     ));
     native_envelope_fixture(&source)
 }
@@ -506,23 +513,30 @@ fn wall_messages(decoded: &cadmpeg_test_support::EditableDecodeResult) -> Vec<St
         .collect()
 }
 
+/// The second flange follows no template, so it adds to the sheet of the first.
 #[test]
-fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_unsettled() {
-    let decoded = super::decode(sheet_part(0.0013, 0.002));
-    let flange = decoded
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Flange"))
-        .expect("the base flange is a design feature");
-    assert_eq!(
-        source_kind(&flange.definition.operation),
-        Some("sldprt:base_flange")
-    );
+fn a_flange_that_adds_to_the_sheet_leaves_the_body_thickness_to_the_first() {
+    let flanges = [("Flange", 32), ("Flange B", 34)];
+    let decoded = super::decode(sheet_part(0.0013, 0.002, &flanges));
     let messages = wall_messages(&decoded);
-    assert_eq!(messages.len(), 1);
-    assert!(messages[0].contains("DR-1261"), "{}", messages[0]);
+    assert!(!messages.is_empty());
+    assert!(
+        messages.iter().all(|message| !message.contains("DR-1261")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn a_body_thickness_other_than_the_templates_is_that_of_the_one_base_flange() {
+    let decoded = super::decode(sheet_part(0.0013, 0.002, &[("Flange", 32)]));
+    let messages = wall_messages(&decoded);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].contains("the flange's flag words state no side of its thickness"),
+        "{}",
+        messages[0]
+    );
+    assert!(!messages[0].contains("DR-1261"), "{}", messages[0]);
 }
 
 /// The fixture states no side of the flange's thickness, so the flange keeps
@@ -531,7 +545,7 @@ fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_unsettled() {
 /// sheet metal, open item DR-1261).
 #[test]
 fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
-    let decoded = super::decode(sheet_part(0.0013, 0.0013));
+    let decoded = super::decode(sheet_part(0.0013, 0.0013, &[("Flange", 32)]));
     let flange = decoded
         .ir()
         .design

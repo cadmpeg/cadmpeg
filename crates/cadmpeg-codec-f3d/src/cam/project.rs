@@ -407,8 +407,12 @@ fn project(
             .iter()
             .find(|parameter| parameter.name == "tool.unit");
         let tool_scale = match tool_unit.map(|parameter| parameter.value.as_str()) {
-            Some("inches" | "inch" | "in") => Some(25.4),
-            Some("millimeters" | "millimeter" | "mm") | None => Some(1.0),
+            Some("inches" | "inch" | "in") => {
+                Some(cadmpeg_ir::design::units::UnitSymbol::In.canonical().0)
+            }
+            Some("millimeters" | "millimeter" | "mm") | None => {
+                Some(cadmpeg_ir::design::units::UnitSymbol::Mm.canonical().0)
+            }
             Some(_) => None,
         };
         for (names, field) in [

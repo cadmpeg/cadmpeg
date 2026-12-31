@@ -798,11 +798,17 @@ impl Partitions {
                     assumed.schema, assumed.lists
                 )));
             }
-            if !records.is_terminated() {
-                partition_losses.push(SolidEdgeLossCode::PartitionIncomplete.note(format!(
-                    "partition node framing stopped at {}",
-                    records.stop_offset().unwrap_or(0)
-                )));
+            let unread = records.unread_losses();
+            if let Some(words) = unread.nonzero_user_fields {
+                partition_losses.push(
+                    SolidEdgeLossCode::PartitionIncomplete.note(
+                        cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words),
+                    ),
+                );
+            }
+            if unread.stop_offset.is_some() {
+                partition_losses
+                    .push(SolidEdgeLossCode::PartitionIncomplete.note(unread.stop_clause()));
             }
             let stream = u32::try_from(ordinal)
                 .map_err(|_| Cause::Undecoded.error("too many partition streams"))?;
