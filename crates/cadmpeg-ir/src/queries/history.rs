@@ -291,32 +291,47 @@ impl History {
         Some(Extent::Path(Cow::Owned(path), false))
     }
 
-    fn holds(steps: &[Step], inclusive: bool, own: &[Step]) -> bool {
-        let Some(last) = steps.len().checked_sub(1) else {
-            return false;
-        };
+    fn holds_at(steps: &[Step], inclusive: bool, own: &[Step]) -> Option<usize> {
+        let last = steps.len().checked_sub(1)?;
         for (level, step) in steps.iter().enumerate() {
-            let Some(mine) = own.get(level) else {
-                return false;
-            };
+            let mine = own.get(level)?;
             if mine.container != step.container {
-                return false;
+                return None;
             }
             if mine.index != step.index && step.order == ContainerOrder::Unstated {
-                return true;
+                return Some(level);
             }
             if level == last {
-                return (inclusive && mine.index == step.index)
-                    || (step.order == ContainerOrder::Ordered && mine.index < step.index);
+                return ((inclusive && mine.index == step.index)
+                    || (step.order == ContainerOrder::Ordered && mine.index < step.index))
+                    .then_some(level);
             }
             if mine.index != step.index {
-                return mine.index < step.index
+                return (mine.index < step.index
                     && steps[level..last]
                         .iter()
-                        .all(|up| up.order != ContainerOrder::Unordered);
+                        .all(|up| up.order != ContainerOrder::Unordered))
+                .then_some(level);
             }
         }
-        false
+        None
+    }
+
+    fn is_live_below(&self, own: &[Step], level: usize) -> bool {
+        level
+            .checked_add(1)
+            .and_then(|start| own.get(start..))
+            .is_none_or(|below| {
+                below.iter().all(|step| {
+                    self.rollback_cutoffs
+                        .get(step.container.as_str())
+                        .is_none_or(|&cutoff| step.index < cutoff)
+                })
+            })
+    }
+
+    fn held_by(&self, steps: &[Step], inclusive: bool, own: &[Step]) -> bool {
+        Self::holds_at(steps, inclusive, own).is_some_and(|level| self.is_live_below(own, level))
     }
 
     fn scope_at(&self, anchor: Anchor<'_>) -> Option<&ProductDefinitionId> {
@@ -362,7 +377,7 @@ impl History {
         }
         found.retain(|feature| {
             self.path(&Member::Feature(feature.clone()))
-                .is_some_and(|own| self.is_live(own) && Self::holds(steps, inclusive, own))
+                .is_some_and(|own| self.held_by(steps, inclusive, own))
         });
         found
     }
@@ -382,14 +397,6 @@ impl History {
         self.depends(Anchor::At(at), features)
     }
 
-    fn is_live(&self, own: &[Step]) -> bool {
-        own.iter().all(|step| {
-            self.rollback_cutoffs
-                .get(step.container.as_str())
-                .is_none_or(|&cutoff| step.index < cutoff)
-        })
-    }
-
     fn depends(&self, anchor: Anchor<'_>, features: &BTreeSet<FeatureId>) -> bool {
         match self.extent(anchor) {
             Some(Extent::Root(root)) => self
@@ -398,7 +405,7 @@ impl History {
                 .any(|id| features.contains(id)),
             Some(Extent::Path(steps, inclusive)) => features.iter().any(|id| {
                 self.path(&Member::Feature(id.clone()))
-                    .is_some_and(|own| self.is_live(own) && Self::holds(&steps, inclusive, own))
+                    .is_some_and(|own| self.held_by(&steps, inclusive, own))
             }),
             None => false,
         }
@@ -415,7 +422,15 @@ impl History {
     }
 
     pub(crate) fn features_from(&self, member: &Member) -> Vec<FeatureId> {
-        let mut found = self.features_of(member);
+        let mut found = Vec::new();
+        let mut push_all = |target: &Member| {
+            self.walk_under(target, false, |next| {
+                if let Member::Feature(feature) = next {
+                    found.push(feature);
+                }
+            });
+        };
+        push_all(member);
         let Some(path) = self.path(member) else {
             return found;
         };
@@ -432,7 +447,7 @@ impl History {
                 ContainerOrder::Unstated => Some(members.as_slice()),
             };
             for member in later.into_iter().flatten() {
-                found.extend(self.features_of(member));
+                push_all(member);
             }
         }
         found
@@ -872,22 +887,25 @@ impl Graph {
                     }
                 }
                 let mut prefix = 0usize;
-                for step in history.path(&Member::Feature(id)).unwrap_or_default() {
-                    if let Some(readers) = paths.get_mut(&(prefix, step.container.clone())) {
-                        if let Some(ids) = readers.equal.remove(&step.index) {
-                            fire(&ids);
-                        }
-                        while let Some(bucket) = readers.earlier.last_entry() {
-                            if *bucket.key() <= step.index {
-                                break;
+                let own = history.path(&Member::Feature(id)).unwrap_or_default();
+                for (level, step) in own.iter().enumerate() {
+                    if history.is_live_below(own, level) {
+                        if let Some(readers) = paths.get_mut(&(prefix, step.container.clone())) {
+                            if let Some(ids) = readers.equal.remove(&step.index) {
+                                fire(&ids);
                             }
-                            fire(&bucket.remove());
-                        }
-                        while let Some(bucket) = readers.later.first_entry() {
-                            if *bucket.key() >= step.index {
-                                break;
+                            while let Some(bucket) = readers.earlier.last_entry() {
+                                if *bucket.key() <= step.index {
+                                    break;
+                                }
+                                fire(&bucket.remove());
                             }
-                            fire(&bucket.remove());
+                            while let Some(bucket) = readers.later.first_entry() {
+                                if *bucket.key() >= step.index {
+                                    break;
+                                }
+                                fire(&bucket.remove());
+                            }
                         }
                     }
                     let Some(&next) = prefixes.get(&(prefix, step.container.clone(), step.index))
@@ -1093,7 +1111,62 @@ mod rollback_tests {
             !history.state_depends(&after_root, &BTreeSet::from([f3.clone()])),
             "After(root) must stop at the root's own rollback bar"
         );
-        let live = history.features_of(&Member::Container(root));
-        assert_eq!(live, vec![f1]);
+        let live = history.features_of(&Member::Container(root.clone()));
+        assert_eq!(live, vec![f1.clone()]);
+        assert_eq!(
+            history.features_from(&Member::Container(inner)),
+            vec![f1.clone(), f2.clone(), f3.clone()],
+            "features_from must include members behind inner and outer rollback bars"
+        );
+        // Verify Graph::dependents agrees with state_depends on After(root).
+        let currents = Currents::default();
+        let reader_id = FeatureId::mint("test:s:feature#reader").unwrap();
+        let entries = vec![
+            Entry {
+                node: DependencyNode::Feature(f1.clone()),
+                context: Context::feature(&history, &f1),
+                mentions: BTreeSet::new(),
+                states: vec![],
+            },
+            Entry {
+                node: DependencyNode::Feature(f2.clone()),
+                context: Context::feature(&history, &f2),
+                mentions: BTreeSet::new(),
+                states: vec![],
+            },
+            Entry {
+                node: DependencyNode::Feature(f3.clone()),
+                context: Context::feature(&history, &f3),
+                mentions: BTreeSet::new(),
+                states: vec![],
+            },
+            Entry {
+                node: DependencyNode::Feature(reader_id.clone()),
+                context: Context::feature(&history, &reader_id),
+                mentions: BTreeSet::new(),
+                states: vec![StateRead::At(after_root)],
+            },
+        ];
+        let graph = Graph {
+            index: entries
+                .iter()
+                .enumerate()
+                .map(|(i, e)| (e.node.clone(), i))
+                .collect(),
+            reverse: vec![vec![]; entries.len()],
+            entries,
+        };
+        assert!(graph
+            .dependents(&history, &currents, [DependencyNode::Feature(f1)])
+            .features
+            .contains(&reader_id));
+        assert!(!graph
+            .dependents(&history, &currents, [DependencyNode::Feature(f2)])
+            .features
+            .contains(&reader_id));
+        assert!(!graph
+            .dependents(&history, &currents, [DependencyNode::Feature(f3)])
+            .features
+            .contains(&reader_id));
     }
 }

@@ -119,7 +119,7 @@ pub fn suppressed_in<E>(
         return Ok(Some(own));
     }
     let Some(dimension) = &feature.suppressed else {
-        return Ok(None);
+        return Ok(Some(false));
     };
     let Some((parameter, negated)) = dimension.binding() else {
         return Ok(dimension.literal());

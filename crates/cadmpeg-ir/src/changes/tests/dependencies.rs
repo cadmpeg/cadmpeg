@@ -738,6 +738,38 @@ fn input_and_pinned_reads_at_the_start_of_a_nested_container_include_earlier_out
 }
 
 #[test]
+fn flat_rollback_keeps_input_dependencies_in_direct_edges_and_dependents() {
+    let mut document = timeline();
+    document.design.containers = vec![ordered(
+        1,
+        vec![member(1), member(2), member(3)],
+        Some(Rollback::Before(member(2))),
+    )];
+    document.design.parameters.push(DesignParameter {
+        owner: Some(ParameterOwner::Feature(feature(3))),
+        ..measured(9, Anchor::Input)
+    });
+    let index = document.design_dependencies().unwrap();
+    assert!(
+        index.direct_edges(&p(9)).contains(&edge(f(2), StateRead)),
+        "Input(f3) must keep dependency on f2 behind root rollback bar"
+    );
+    assert!(
+        index
+            .dependents([f(2)])
+            .parameters
+            .contains(&parameter_id(9)),
+        "dependents(f2) must agree with direct_edges for Input(f3)"
+    );
+    let history = crate::queries::history::History::new(&document.design);
+    assert_eq!(
+        history.features_from(&member(1)),
+        vec![feature(1), feature(2), feature(3)],
+        "features_from must walk past rollback bars"
+    );
+}
+
+#[test]
 fn empty_design_and_unknown_seeds_preserve_only_the_seeds() {
     let index = CadIr::empty().design_dependencies().unwrap();
     assert_eq!(index.dependents([]), DependencyImpact::default());

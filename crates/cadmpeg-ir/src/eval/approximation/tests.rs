@@ -1702,7 +1702,20 @@ fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
         approximator.surface(shared_surface.as_str()).is_some(),
         "valid second face must keep the shared procedural surface fitted"
     );
+    assert!(
+        approximator.face_trim_failed(
+            shared_surface.as_str(),
+            ir.geometry.faces[face_index].id.as_str()
+        ),
+        "bad trim face must be marked as failed"
+    );
+    assert!(
+        !approximator.face_trim_failed(shared_surface.as_str(), "test:model:face#extra"),
+        "valid second face must not be marked as failed"
+    );
 }
+
+mod trims;
 
 #[test]
 fn curve_domain_uses_closed_traversal_range_for_circle_and_ellipse() {

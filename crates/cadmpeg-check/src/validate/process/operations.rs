@@ -242,14 +242,7 @@ fn number<T: Copy>(
     let Some((reference, negated)) = dimension.binding() else {
         return dimension.literal().map(get);
     };
-    Dimension::<f64>::from_cache(parameter_cache(records, reference)?, negated)
-        .ok()
-        .filter(|_| {
-            matches!(
-                parameter_cache(records, reference),
-                Some(ParameterValue::Number(_))
-            )
-        })
+    Dimension::<f64>::from_cache(parameter_cache(records, reference)?, negated).ok()
 }
 
 fn parameter_cache<'a>(

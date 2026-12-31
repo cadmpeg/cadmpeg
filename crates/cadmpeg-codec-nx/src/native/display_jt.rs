@@ -4080,11 +4080,7 @@ fn first_by_key<'a, T, K: Eq + Hash>(
     records: &'a [T],
     key: impl Fn(&'a T) -> K,
 ) -> HashMap<K, &'a T> {
-    let mut map = HashMap::new();
-    for record in records {
-        map.entry(key(record)).or_insert(record);
-    }
-    map
+    cadmpeg_ir::queries::design::first_by(records, key, |_, record| record)
 }
 
 // Vertex arrays follow each other: coordinates, normals (binding 0x8), colors (0x30).

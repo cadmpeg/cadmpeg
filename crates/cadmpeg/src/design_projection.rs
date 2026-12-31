@@ -299,11 +299,7 @@ fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
     records: &'a [T],
     id: impl Fn(&'a T) -> &'a I,
 ) -> HashMap<&'a I, &'a T> {
-    let mut index = HashMap::with_capacity(records.len());
-    for record in records {
-        index.entry(id(record)).or_insert(record);
-    }
-    index
+    cadmpeg_ir::queries::design::first_by(records, id, |_, record| record)
 }
 
 /// The position as `start:<container>` or `after:<member>`.

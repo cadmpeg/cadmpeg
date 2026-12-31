@@ -536,13 +536,11 @@ impl CadIr {
 
     fn scope_features(&self, scope: &ProductDefinitionId) -> BTreeMap<&FeatureId, &Feature> {
         let history = History::new(&self.design);
-        let mut features = BTreeMap::new();
-        for feature in &self.design.features {
-            if history.scope_of(&Member::Feature(feature.id.clone())) == Some(scope) {
-                features.entry(&feature.id).or_insert(feature);
-            }
-        }
-        features
+        super::design::by_id(&self.design.features, |f| f.id.as_str())
+            .into_values()
+            .filter(|feature| history.scope_of(&Member::Feature(feature.id.clone())) == Some(scope))
+            .map(|feature| (&feature.id, feature))
+            .collect()
     }
 
     fn spanned_occurrences<'a>(

@@ -22,7 +22,9 @@ pub fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap
     index
 }
 
-pub(crate) fn first_by<'a, K: Eq + std::hash::Hash, T, V>(
+/// Indexes `records` by the first occurrence of each key returned by `id`,
+/// mapping each entry with `value`.
+pub fn first_by<'a, K: Eq + std::hash::Hash, T, V>(
     records: &'a [T],
     id: impl Fn(&'a T) -> K,
     value: impl Fn(usize, &'a T) -> V,

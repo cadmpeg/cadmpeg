@@ -5987,6 +5987,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         Some((procedural, surface))
     }
 
+    fn face_trim_failed(&self, surface_id: &str, face_id: &str) -> bool {
+        self.approximations.face_trim_failed(surface_id, face_id)
+    }
+
     fn resolve_unsolved_helix_curve(
         &mut self,
         id: &'a str,

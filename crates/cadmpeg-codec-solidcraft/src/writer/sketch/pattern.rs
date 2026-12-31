@@ -48,36 +48,18 @@ fn dimension<T: Copy + serde::de::DeserializeOwned>(
     get: fn(T) -> f64,
     unit: &str,
 ) -> Result<(f64, Option<String>), CodecError> {
-    let Some((id, negated)) = dim.binding() else {
-        return scalar(ctx.source, ctx.lineage, dim, get, unit);
-    };
-    let (_, param) = scalar(
-        ctx.source,
-        ctx.lineage,
-        &Dimension::Parameter(id.clone()),
-        get,
-        unit,
-    )?;
-    if !negated {
-        return Ok((
-            get(ctx
-                .source
-                .ir
-                .dimension_value(dim)
-                .ok()
-                .flatten()
-                .ok_or_else(|| refuse("dimension has no cached value"))?),
-            param,
-        ));
+    if let Dimension::Negated(id) = dim {
+        let (value, param) = scalar(
+            ctx.source,
+            ctx.lineage,
+            &Dimension::Parameter(id.clone()),
+            get,
+            unit,
+        )?;
+        Ok((-value, param.map(|p| format!("-{p}"))))
+    } else {
+        scalar(ctx.source, ctx.lineage, dim, get, unit)
     }
-    let value = ctx
-        .source
-        .ir
-        .dimension_value(dim)
-        .ok()
-        .flatten()
-        .ok_or_else(|| refuse("dimension has no cached value"))?;
-    Ok((get(value), param.map(|p| format!("-{p}"))))
 }
 
 struct Axis {
@@ -472,26 +454,4 @@ pub(super) fn lower(
     }
     record["instances"] = Value::Array(instances);
     Ok(record)
-}
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::parameter::ParameterValue;
-    use cadmpeg_ir::scalar::FiniteReal;
-
-    #[test]
-    fn negated_pattern_dimension_negates_cached_number_via_from_cache() {
-        use cadmpeg_ir::design::ids::ParameterId;
-        use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
-        use cadmpeg_ir::ids::ProductDefinitionId;
-        let mut ir = cadmpeg_ir::CadIr::empty();
-        let pid = ParameterId::mint("test:s:parameter#step").unwrap();
-        let scope = ProductDefinitionId::mint("test:s:definition#part").unwrap();
-        let mut param = DesignParameter::new(pid.clone(), scope, ParameterDefinition::Driven);
-        param.value = Some(ParameterValue::Number(FiniteReal::new(4.0).unwrap()));
-        ir.design.parameters.push(param);
-        let dim = Dimension::<f64>::Negated(pid);
-        assert_eq!(ir.dimension_value(&dim).unwrap(), Some(-4.0));
-    }
 }

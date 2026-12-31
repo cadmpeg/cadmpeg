@@ -855,6 +855,232 @@ fn a_parabola_pcurve_under_an_unequal_scale_is_written_as_a_spline() {
 }
 
 #[test]
+fn shared_procedural_surface_omits_only_the_failing_faces_pcurve_with_a_loss() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, PcurveId, ProceduralSurfaceId};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
+    use cadmpeg_ir::topology::{FaceLoops, PcurveUse};
+
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let face_index = ir
+        .geometry
+        .faces
+        .iter()
+        .position(|face| {
+            let Some(loop_id) = face.loops.stated().next() else {
+                return false;
+            };
+            let Some(lp) = ir.geometry.loops.iter().find(|l| &l.id == loop_id) else {
+                return false;
+            };
+            lp.coedges().iter().all(|cid| {
+                let Some(c) = ir.geometry.coedges.iter().find(|c| &c.id == cid) else {
+                    return false;
+                };
+                let Some(e) = ir.geometry.edges.iter().find(|e| e.id == c.edge) else {
+                    return false;
+                };
+                e.vertices().all(|vid| {
+                    let Some(v) = ir.geometry.vertices.iter().find(|v| &v.id == vid) else {
+                        return false;
+                    };
+                    ir.geometry
+                        .points
+                        .iter()
+                        .find(|p| p.id == v.point)
+                        .is_some_and(|p| p.position().get().z == 0.0)
+                })
+            })
+        })
+        .expect("unit cube has a z=0 face");
+    let shared_surface = ir.geometry.faces[face_index].surface.clone();
+    let bad_face_id = ir.geometry.faces[face_index].id.clone();
+    let directrix = CurveId::mint("test:model:curve#directrix").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+    ));
+    let construction = ProceduralSurfaceId::mint("test:model:construction#plane").unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Extrusion(
+            ExtrusionSurfaceConstruction::try_new(
+                directrix,
+                None,
+                Vector3::new(0.0, 1.0, 0.0),
+                None,
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id == shared_surface)
+        .unwrap()
+        .geometry = SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let point_of_vertex = |vid: &cadmpeg_ir::ids::VertexId| {
+        let v = ir.geometry.vertices.iter().find(|v| &v.id == vid).unwrap();
+        ir.geometry
+            .points
+            .iter()
+            .find(|p| p.id == v.point)
+            .unwrap()
+            .position()
+            .get()
+    };
+    let face0_loop = ir.geometry.faces[face_index]
+        .loops
+        .stated()
+        .next()
+        .unwrap()
+        .clone();
+    let face0_coedges: Vec<_> = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .coedges()
+        .to_vec();
+    let mut face0_first = None;
+    let mut bad_pcurve_id = None;
+    for (idx, cid) in face0_coedges.iter().enumerate() {
+        let coedge = ir
+            .geometry
+            .coedges
+            .iter()
+            .find(|c| &c.id == cid)
+            .unwrap()
+            .clone();
+        let edge = ir
+            .geometry
+            .edges
+            .iter()
+            .find(|e| e.id == coedge.edge)
+            .unwrap();
+        let ends = edge.ends.as_ref().unwrap();
+        let p0 = point_of_vertex(&ends.start);
+        let p1 = point_of_vertex(&ends.end);
+        let dir = p1.vector_from(p0);
+        let len = dir.norm();
+        let pid = PcurveId::mint(format!("test:model:pcurve#side{idx}")).unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pid.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(
+                    Point2::new(p0.x, p0.y),
+                    Point2::new(dir.x / len, dir.y / len),
+                )
+                .unwrap(),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        let range = if idx == 0 {
+            face0_first = Some(coedge.clone());
+            bad_pcurve_id = Some(pid.clone());
+            [0.0, 1.0e-9]
+        } else {
+            [0.0, len]
+        };
+        ir.geometry
+            .coedges
+            .iter_mut()
+            .find(|c| &c.id == cid)
+            .unwrap()
+            .pcurves = vec![PcurveUse {
+            parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+            ..PcurveUse::new(pid)
+        }];
+    }
+    let bad_pcurve_id = bad_pcurve_id.unwrap();
+    let face0_coedge = face0_first.unwrap();
+    let edge0 = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|e| e.id == face0_coedge.edge)
+        .unwrap();
+    let ends0 = edge0.ends.as_ref().unwrap();
+    let len0 = point_of_vertex(&ends0.end).distance(point_of_vertex(&ends0.start));
+    let mut face1 = ir.geometry.faces[face_index].clone();
+    face1.id = FaceId::mint("test:model:face#good").unwrap();
+    let loop1_id = LoopId::mint("test:model:loop#good").unwrap();
+    let coedge1_id = CoedgeId::mint("test:model:coedge#good").unwrap();
+    let mut loop1 = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|l| l.id == face0_loop)
+        .unwrap()
+        .clone();
+    loop1.id = loop1_id.clone();
+    loop1.face = face1.id.clone();
+    loop1
+        .replace_ring(vec![coedge1_id.clone()], Vec::new())
+        .unwrap();
+    let good_pcurve_id = PcurveId::mint("test:model:pcurve#good").unwrap();
+    let p0 = point_of_vertex(&ends0.start);
+    let p1 = point_of_vertex(&ends0.end);
+    let dir = p1.vector_from(p0);
+    ir.geometry.pcurves.push(Pcurve {
+        id: good_pcurve_id.clone(),
+        geometry: PcurveGeometry::Line(
+            LinePcurve::try_new(
+                Point2::new(p0.x, p0.y),
+                Point2::new(dir.x / len0, dir.y / len0),
+            )
+            .unwrap(),
+        ),
+        metadata: PcurveMetadata::default(),
+    });
+    let mut coedge1 = face0_coedge;
+    coedge1.id = coedge1_id;
+    coedge1.owner_loop = loop1_id.clone();
+    coedge1.pcurves = vec![PcurveUse {
+        parameter_range: Some(DirectedParameterRange::new([0.0, len0]).unwrap()),
+        ..PcurveUse::new(good_pcurve_id)
+    }];
+    face1.loops = FaceLoops::unspecified(vec![loop1_id]);
+    ir.geometry.faces.push(face1);
+    ir.geometry.loops.push(loop1);
+    ir.geometry.coedges.push(coedge1);
+
+    let (output, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(
+        output.contains("B_SPLINE_SURFACE"),
+        "shared procedural surface must remain fitted when one face passes"
+    );
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == StepLossCode::PcurveCarrierUnwritable.kind()
+                && loss.message.contains(bad_face_id.as_str())
+                && loss.message.contains(bad_pcurve_id.as_str())
+        }),
+        "bad face's pcurve omission must be reported naming face {} and pcurve {}: {:?}",
+        bad_face_id.as_str(),
+        bad_pcurve_id.as_str(),
+        report.losses
+    );
+    assert!(
+        !output.contains(bad_pcurve_id.as_str()),
+        "omitted pcurve id must not appear in STEP output"
+    );
+}
+
+#[test]
 fn ap203e1_does_not_emit_invisibility_entities() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.bodies[0].visible = Some(false);

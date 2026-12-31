@@ -322,60 +322,7 @@ fn a_dialect_free_encoder_refuses_an_explicit_target() {
     assert!(refusal.available().is_empty());
 }
 
-/// Declares a test [`EncoderBackend`] that synthesizes an empty body without
-/// reusing the source.
-macro_rules! synthesized_backend {
-    (
-        $(#[$meta:meta])*
-        $name:ident $(($field:ty))? ;
-        $($rest:tt)*
-    ) => {
-        $(#[$meta])*
-        struct $name$(($field))?;
-        crate::codec::write::tests::synthesized_backend!(@impl $name; $($rest)*);
-    };
-    (
-        $(#[$meta:meta])*
-        $name:ident { $($fname:ident: $fty:ty),* $(,)? } ;
-        $($rest:tt)*
-    ) => {
-        $(#[$meta])*
-        struct $name { $($fname: $fty,)* }
-        crate::codec::write::tests::synthesized_backend!(@impl $name; $($rest)*);
-    };
-    (
-        @impl $name:ident;
-        format = $format:literal,
-        name = $display:literal,
-        demand = $demand:expr,
-        edit = $edit:expr,
-        per_file = $per_file:expr,
-        body = |$self_:ident, $input:ident| $body:expr
-    ) => {
-        impl EncoderBackend for $name {
-            const FORMAT: FormatId = $crate::format_id!($format);
-            const NAME: &'static str = $display;
-            const DEMAND: DecodeDemand = $demand;
-            const REUSES_SOURCE: bool = false;
-            const EDIT_SUPPORT: EditSupport = $edit;
-            const DEFINITION_PER_FILE: bool = $per_file;
-            type Target = DialectFree;
-            const TARGET: DialectFree = DialectFree;
-
-            fn plan_resolved(
-                &$self_,
-                _: &DecodeContext<'_>,
-                _token: $crate::native::NativeToken,
-                $input: EncodeInput<'_>,
-                (): (),
-            ) -> Result<ExportBody, CodecError> {
-                $body
-            }
-        }
-    };
-}
-
-pub(super) use synthesized_backend;
+pub(super) use crate::synthesized_backend;
 
 pub(super) struct CadirBackend<const PER_FILE: bool, F>(F);
 

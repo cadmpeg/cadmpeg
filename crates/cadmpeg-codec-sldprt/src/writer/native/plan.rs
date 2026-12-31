@@ -442,9 +442,6 @@ impl<'a> Step<'a> {
     }
 
     fn suppressed(&self, ir: &CadIr) -> Option<bool> {
-        if self.state.suppressed.is_none() && self.feature.suppressed.is_none() {
-            return Some(false);
-        }
         cadmpeg_ir::design::configuration::suppressed_in(
             self.feature,
             self.state.suppressed,

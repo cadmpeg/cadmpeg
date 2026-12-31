@@ -80,9 +80,6 @@ impl<'a> Reading<'a> {
             .feature_overrides(&feature.id, self.configuration, self.arrangement)?
             .into_iter()
             .find_map(|stated| stated.suppressed);
-        if own.is_none() && feature.suppressed.is_none() {
-            return Some(false);
-        }
         cadmpeg_ir::design::configuration::suppressed_in::<std::convert::Infallible>(
             feature,
             own,

@@ -174,6 +174,7 @@ struct SurfaceFit {
     surface: NurbsSurface,
     free_form_blend: bool,
     analytic_blend: bool,
+    failed_trim_faces: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -510,6 +511,7 @@ pub struct Approximator<'a> {
     budget: FitBudget,
     curves: HashMap<String, Option<SolvedCurveGeometry>>,
     failed_surfaces: HashSet<String>,
+    failed_trim_faces: HashMap<String, Vec<String>>,
     ahead: HashMap<String, Forked<Option<AheadFit<Option<SurfaceFit>>>>>,
     exact_ahead: HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
     sampled_ahead: HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
@@ -545,6 +547,7 @@ impl<'a> Approximator<'a> {
             budget: FitBudget::new(MAX_SAMPLES, MAX_POLES),
             curves: HashMap::new(),
             failed_surfaces: HashSet::new(),
+            failed_trim_faces: HashMap::new(),
             ahead: HashMap::new(),
             exact_ahead: HashMap::new(),
             sampled_ahead: HashMap::new(),
@@ -630,9 +633,20 @@ impl<'a> Approximator<'a> {
             self.failed_surfaces.insert(surface.to_owned());
             return None;
         };
+        if !fit.failed_trim_faces.is_empty() {
+            self.failed_trim_faces
+                .insert(surface.to_owned(), fit.failed_trim_faces);
+        }
         self.free_form_blends += usize::from(fit.free_form_blend);
         self.analytic_blends += usize::from(fit.analytic_blend);
         Some(SolvedSurfaceGeometry::Nurbs(fit.surface))
+    }
+
+    /// Whether `face` failed trim validation on the fitted carrier of `surface`.
+    pub fn face_trim_failed(&self, surface: &str, face: &str) -> bool {
+        self.failed_trim_faces
+            .get(surface)
+            .is_some_and(|faces| faces.iter().any(|id| id == face))
     }
 
     /// Fits `surfaces`, in the order they are expected to be asked for, on forks of the
@@ -1003,19 +1017,26 @@ fn fit_surface(
         point.map(crate::scalar::FinitePoint3::get)
     };
     let owner_faces = faces.get(owner);
-    if !owner_faces.is_empty()
-        && !owner_faces.iter().any(|face| {
-            trims_meet_vertices(
-                ir,
-                index,
-                &[*face],
-                ranges,
-                tolerance,
-                evaluation,
-                &mut evaluate,
-            )
-        })
-    {
+    let trimmed_faces: Vec<&Face> = owner_faces
+        .iter()
+        .copied()
+        .filter(|face| face_has_trim(index, face))
+        .collect();
+    let mut failed_trim_faces = Vec::new();
+    for face in &trimmed_faces {
+        if !trims_meet_vertices(
+            ir,
+            index,
+            &[*face],
+            ranges,
+            tolerance,
+            evaluation,
+            &mut evaluate,
+        ) {
+            failed_trim_faces.push(face.id.as_str().to_owned());
+        }
+    }
+    if !trimmed_faces.is_empty() && failed_trim_faces.len() == trimmed_faces.len() {
         return None;
     }
     let breaks = keep_refusal(
@@ -1036,6 +1057,7 @@ fn fit_surface(
             surface,
             free_form_blend,
             analytic_blend,
+            failed_trim_faces,
         });
     }
     if let Some(surface) = exact_ruled(index, procedural.definition(), ranges) {
@@ -1044,6 +1066,7 @@ fn fit_surface(
             surface,
             free_form_blend,
             analytic_blend,
+            failed_trim_faces,
         });
     }
     let Grid {
@@ -1073,6 +1096,7 @@ fn fit_surface(
         surface,
         free_form_blend,
         analytic_blend,
+        failed_trim_faces,
     })
 }
 
@@ -1130,6 +1154,7 @@ pub struct ApproximatorView<'view, 'ir> {
     edges: &'view CurveEdges<'ir>,
     surface_work_spent: bool,
     failed_surfaces: &'view HashSet<String>,
+    failed_trim_faces: &'view HashMap<String, Vec<String>>,
     ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<SurfaceFit>>>>>,
     exact_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
     sampled_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
@@ -1138,6 +1163,18 @@ pub struct ApproximatorView<'view, 'ir> {
 }
 
 impl<'view> ApproximatorView<'view, '_> {
+    /// Read-only check for whether `face` failed trim validation on `surface`.
+    pub fn face_trim_failed(&self, surface: &str, face: &str) -> bool {
+        if let Some(faces) = self.failed_trim_faces.get(surface) {
+            return faces.iter().any(|id| id == face);
+        }
+        self.ahead
+            .get(surface)
+            .and_then(|fork| fork.value.as_ref())
+            .and_then(|ahead| ahead.fit.as_ref())
+            .is_some_and(|fit| fit.failed_trim_faces.iter().any(|id| id == face))
+    }
+
     /// Read-only check for a precomputed surface approximation.
     pub fn peek_surface(&self, surface: &str) -> SurfacePeek<'view> {
         if self.surface_work_spent || self.failed_surfaces.contains(surface) {
@@ -1202,12 +1239,25 @@ impl<'ir> Approximator<'ir> {
             surface_work_spent: self.evaluation.work.exhausted()
                 && self.evaluation.context.resource_refusal().is_none(),
             failed_surfaces: &self.failed_surfaces,
+            failed_trim_faces: &self.failed_trim_faces,
             ahead: &self.ahead,
             exact_ahead: &self.exact_ahead,
             sampled_ahead: &self.sampled_ahead,
             exact_intersections: &self.exact_intersections,
             curves: &self.curves,
         }
+    }
+
+    /// Read-only check for whether `face` failed trim validation on `surface`.
+    pub fn face_trim_failed(&self, surface: &str, face: &str) -> bool {
+        if let Some(faces) = self.failed_trim_faces.get(surface) {
+            return faces.iter().any(|id| id == face);
+        }
+        self.ahead
+            .get(surface)
+            .and_then(|fork| fork.value.as_ref())
+            .and_then(|ahead| ahead.fit.as_ref())
+            .is_some_and(|fit| fit.failed_trim_faces.iter().any(|id| id == face))
     }
 
     /// Read-only check for a precomputed surface approximation.
@@ -1892,6 +1942,17 @@ fn keep_refusal<T, R>(
     }
 }
 
+fn face_has_trim(index: &ModelIndex<'_>, face: &Face) -> bool {
+    face.loops
+        .boundary()
+        .into_iter()
+        .flatten()
+        .filter_map(|loop_id| index.loops(loop_id.as_str(), StandardIndex))
+        .flat_map(crate::topology::Loop::coedges)
+        .filter_map(|coedge_id| index.coedges(coedge_id.as_str(), StandardIndex))
+        .any(|coedge| !coedge.pcurves.is_empty())
+}
+
 fn trims_meet_vertices(
     ir: &CadIr,
     index: &ModelIndex<'_>,
@@ -2079,49 +2140,64 @@ fn trims_meet_vertices(
                             .map(|(i, s)| (i, point.distance(*s)))
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .unwrap_or((0, f64::INFINITY));
-                        let (mut a, mut b) = (
-                            if let Some(prev) = best_idx.checked_sub(1) {
-                                curve_params[prev]
-                            } else {
-                                curve_params[0]
-                            },
-                            curve_params[(best_idx + 1).min(curve_params.len() - 1)],
-                        );
+                        let last = curve_params.len() - 1;
                         let phi = 0.618_033_988_749_894_9_f64;
-                        let probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
-                            let dist = point.distance(eval_edge(t)?);
-                            if dist < best.0 {
-                                *best = (dist, t);
+                        let mut refine = |lo: f64, hi: f64| -> (f64, f64) {
+                            let (mut a, mut b) = (lo, hi);
+                            let mut best = (init_dist, curve_params[best_idx]);
+                            let probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
+                                let dist = point.distance(eval_edge(t)?);
+                                if dist < best.0 {
+                                    *best = (dist, t);
+                                }
+                                Some(dist)
+                            };
+                            let (mut c, mut d) = (b - phi * (b - a), a + phi * (b - a));
+                            if let (Some(mut fc), Some(mut fd)) =
+                                (probe(c, &mut best), probe(d, &mut best))
+                            {
+                                for _ in 0..40 {
+                                    if (b - a).abs() <= min_step || best.0 <= allowance * 0.25 {
+                                        break;
+                                    }
+                                    if fc < fd {
+                                        (b, d, fd) = (d, c, fc);
+                                        c = b - phi * (b - a);
+                                        let Some(dist) = probe(c, &mut best) else {
+                                            break;
+                                        };
+                                        fc = dist;
+                                    } else {
+                                        (a, c, fc) = (c, d, fd);
+                                        d = a + phi * (b - a);
+                                        let Some(dist) = probe(d, &mut best) else {
+                                            break;
+                                        };
+                                        fd = dist;
+                                    }
+                                }
                             }
-                            Some(dist)
+                            best
                         };
-                        let mut best = (init_dist, curve_params[best_idx]);
-                        let (mut c, mut d) = (b - phi * (b - a), a + phi * (b - a));
-                        if let (Some(mut fc), Some(mut fd)) =
-                            (probe(c, &mut best), probe(d, &mut best))
-                        {
-                            for _ in 0..40 {
-                                if (b - a).abs() <= min_step || best.0 <= allowance * 0.25 {
-                                    break;
-                                }
-                                if fc < fd {
-                                    (b, d, fd) = (d, c, fc);
-                                    c = b - phi * (b - a);
-                                    let Some(dist) = probe(c, &mut best) else {
-                                        break;
-                                    };
-                                    fc = dist;
+                        // On a closed edge both seam endpoints coincide, so check both
+                        // seam-adjacent segments when the closest sample lands at the seam.
+                        let (best_dist, best_t) =
+                            if start == end && (best_idx == 0 || best_idx == last) {
+                                let r0 = refine(curve_params[0], curve_params[1]);
+                                let r1 = refine(curve_params[last - 1], curve_params[last]);
+                                if r0.0 <= r1.0 {
+                                    r0
                                 } else {
-                                    (a, c, fc) = (c, d, fd);
-                                    d = a + phi * (b - a);
-                                    let Some(dist) = probe(d, &mut best) else {
-                                        break;
-                                    };
-                                    fd = dist;
+                                    r1
                                 }
-                            }
-                        }
-                        let (best_dist, best_t) = best;
+                            } else {
+                                let lo = if let Some(prev) = best_idx.checked_sub(1) {
+                                    curve_params[prev]
+                                } else {
+                                    curve_params[0]
+                                };
+                                refine(lo, curve_params[(best_idx + 1).min(last)])
+                            };
                         let best_arc = arc_at(best_t);
                         if !best_dist.is_finite()
                             || best_dist > allowance

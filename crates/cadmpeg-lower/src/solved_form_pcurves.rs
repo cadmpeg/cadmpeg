@@ -105,11 +105,28 @@ impl RedrawnPcurves {
             extra.sort_by(|left, right| left.id.cmp(&right.id));
             ir.geometry.pcurves.extend(extra);
         }
+        let (coedge_index, loop_index) =
+            if !self.rebound.is_empty() || !self.removed_uses.is_empty() {
+                (
+                    cadmpeg_ir::queries::design::first_by(
+                        &ir.geometry.coedges,
+                        |c| c.id.clone(),
+                        |at, _| at,
+                    ),
+                    cadmpeg_ir::queries::design::first_by(
+                        &ir.geometry.loops,
+                        |l| l.id.clone(),
+                        |at, _| at,
+                    ),
+                )
+            } else {
+                (HashMap::new(), HashMap::new())
+            };
         for rebind in self.rebound {
             match rebind.owner {
                 ReboundOwner::Coedge(id) => {
-                    if let Some(coedge) = ir.geometry.coedges.iter_mut().find(|c| c.id == id) {
-                        if let Some(use_) = coedge.pcurves.get_mut(rebind.index) {
+                    if let Some(&at) = coedge_index.get(&id) {
+                        if let Some(use_) = ir.geometry.coedges[at].pcurves.get_mut(rebind.index) {
                             if use_.pcurve == rebind.from {
                                 use_.pcurve = rebind.to;
                             }
@@ -117,8 +134,11 @@ impl RedrawnPcurves {
                     }
                 }
                 ReboundOwner::Loop(id) => {
-                    if let Some(boundary) = ir.geometry.loops.iter_mut().find(|l| l.id == id) {
-                        if let Some(use_) = boundary.boundary.vertex_pcurves_mut().nth(rebind.index)
+                    if let Some(&at) = loop_index.get(&id) {
+                        if let Some(use_) = ir.geometry.loops[at]
+                            .boundary
+                            .vertex_pcurves_mut()
+                            .nth(rebind.index)
                         {
                             if use_.pcurve == rebind.from {
                                 use_.pcurve = rebind.to;
@@ -145,19 +165,20 @@ impl RedrawnPcurves {
         for (owner, index, from) in removed_uses {
             match owner {
                 ReboundOwner::Coedge(id) => {
-                    if let Some(coedge) = ir.geometry.coedges.iter_mut().find(|c| c.id == id) {
+                    if let Some(&at) = coedge_index.get(&id) {
+                        let coedge = &mut ir.geometry.coedges[at];
                         if coedge.pcurves.get(index).is_some_and(|u| u.pcurve == from) {
                             coedge.pcurves.remove(index);
                         }
                     }
                 }
                 ReboundOwner::Loop(id) => {
-                    if let Some(boundary) = ir.geometry.loops.iter_mut().find(|l| l.id == id) {
-                        let mut at = 0_usize;
-                        boundary.retain_vertex_pcurves(|use_| {
-                            let drop_this = at == index && use_.pcurve == from;
-                            if let Some(next) = at.checked_add(1) {
-                                at = next;
+                    if let Some(&at) = loop_index.get(&id) {
+                        let mut pos = 0_usize;
+                        ir.geometry.loops[at].retain_vertex_pcurves(|use_| {
+                            let drop_this = pos == index && use_.pcurve == from;
+                            if let Some(next) = pos.checked_add(1) {
+                                pos = next;
                             }
                             !drop_this
                         });

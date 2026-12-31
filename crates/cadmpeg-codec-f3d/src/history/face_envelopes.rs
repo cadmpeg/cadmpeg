@@ -159,13 +159,7 @@ fn edge_envelope(
                 circle.center().get(),
                 u,
                 v,
-                range
-                    .or_else(|| {
-                        geometry
-                            .closed_traversal_range()
-                            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
-                    })
-                    .unwrap_or([0.0, TAU]),
+                range.unwrap_or([0.0, TAU]),
                 false,
             )
         }
@@ -182,13 +176,7 @@ fn edge_envelope(
                 ellipse.center().get(),
                 u,
                 v,
-                range
-                    .or_else(|| {
-                        geometry
-                            .closed_traversal_range()
-                            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
-                    })
-                    .unwrap_or([0.0, TAU]),
+                range.unwrap_or([0.0, TAU]),
                 false,
             )
         }

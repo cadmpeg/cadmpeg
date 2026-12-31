@@ -1041,27 +1041,14 @@ mod tests {
     use cadmpeg_core::decode::ArenaClass;
     use cadmpeg_core::serde_erase::json;
 
-    struct RootRefused;
-
-    impl cadmpeg_ir::codec::write::EncoderBackend for RootRefused {
-        const FORMAT: cadmpeg_ir::ids::FormatId = cadmpeg_ir::format_id!("cadir");
-        const NAME: &'static str = "CADIR";
-        const DEMAND: cadmpeg_core::decode::DecodeDemand =
-            cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
-        const REUSES_SOURCE: bool = false;
-        const EDIT_SUPPORT: cadmpeg_ir::codec::write::EditSupport =
-            cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly;
-        const DEFINITION_PER_FILE: bool = true;
-        type Target = cadmpeg_ir::codec::write::target::DialectFree;
-        const TARGET: Self::Target = cadmpeg_ir::codec::write::target::DialectFree;
-
-        fn plan_resolved(
-            &self,
-            _: &cadmpeg_core::decode::DecodeContext<'_>,
-            _token: cadmpeg_ir::native::NativeToken,
-            input: cadmpeg_ir::codec::write::EncodeInput<'_>,
-            (): (),
-        ) -> Result<cadmpeg_ir::codec::write::ExportBody, cadmpeg_core::CodecError> {
+    cadmpeg_ir::test_support::synthesized_backend!(
+        RootRefused;
+        format = "cadir",
+        name = "CADIR",
+        demand = cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design),
+        edit = cadmpeg_ir::codec::write::EditSupport::EvaluatedOnly,
+        per_file = true,
+        body = |self, input| {
             let root = input
                 .ir
                 .model
@@ -1078,7 +1065,7 @@ mod tests {
                 cadmpeg_ir::codec::write::NativeDispositions::written(),
             ))
         }
-    }
+    );
 
     #[test]
     fn an_output_that_is_not_written_is_not_reported_as_written() {

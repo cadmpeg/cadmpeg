@@ -689,8 +689,6 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                 None if feature.suppressed.is_none() => false,
                 None => return Err(refuse(format!("feature {id} has unresolved suppression"))),
             }
-        } else if feature.suppressed.is_none() {
-            false
         } else {
             cadmpeg_ir::design::configuration::suppressed_in(&feature, None, |param_id| {
                 match ir
