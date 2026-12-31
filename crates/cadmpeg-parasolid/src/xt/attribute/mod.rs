@@ -30,7 +30,7 @@ pub use facts::{
     AttributeInstance, AttributeUnresolved,
 };
 pub use name_references::NameReferences;
-pub(crate) use readers::attribute_record_end;
+pub(crate) use readers::{attribute_record_end, tag_values_start};
 pub use readers::{
     entity_51_records, entity_51_records_in, field_names_record_at, field_names_records,
     field_names_records_in, referenced_value_record_offsets, referenced_value_records,

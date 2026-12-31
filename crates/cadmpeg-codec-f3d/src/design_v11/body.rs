@@ -585,7 +585,7 @@ impl<'a> Source<'a> {
                         Quantity::ANGLE | Quantity::REAL => 1.0,
                         _ => return Some(Dimension::Parameter(parameter.id.clone())),
                     };
-                    crate::design::constraints::scalar_close(number.get(), value * scale)
+                    cadmpeg_ir::scalar::scalar_close(number.get(), value * scale)
                 }
                 _ => true,
             };
@@ -751,12 +751,12 @@ fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Di
     };
     match &parameter.value {
         Some(ParameterValue::Number(number))
-            if crate::design::constraints::scalar_close(number.get(), value) =>
+            if cadmpeg_ir::scalar::scalar_close(number.get(), value) =>
         {
             Dimension::Parameter(parameter.id.clone())
         }
         Some(ParameterValue::Number(number))
-            if crate::design::constraints::scalar_close(number.get(), -value) =>
+            if cadmpeg_ir::scalar::scalar_close(number.get(), -value) =>
         {
             Dimension::Negated(parameter.id.clone())
         }
@@ -911,8 +911,7 @@ fn project_feature<'s>(
                 severed
                     .iter()
                     .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             )).with_entity(feature.id.as_str()));
         }
         if !selected.native.is_empty() {

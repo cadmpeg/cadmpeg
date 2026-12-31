@@ -343,16 +343,26 @@ pub(crate) fn sweeps<'map>(
         if sweep_class {
             let forms = source_forms(record, &lanes);
             if forms.short {
-                losses.push(SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
-                    "{} names its section or path sketch through a short component source placement.",
-                    node.id
-                )));
+                losses.push(
+                    SldprtLossCode::FeatureComponentSourceFormAssumed
+                        .note(format!(
+                            "{} names its section or path sketch through a short component source \
+                     placement.",
+                            node.id
+                        ))
+                        .with_entity(node.id.as_str()),
+                );
             }
             if forms.section_header {
-                losses.push(SldprtLossCode::FeatureComponentSourceFormAssumed.note(format!(
-                    "{} names its section sketch through a component source after a u32 header word.",
+                losses.push(
+                    SldprtLossCode::FeatureComponentSourceFormAssumed
+                        .note(format!(
+                    "{} names its section sketch through a component source after a u32 header \
+                     word.",
                     node.id
-                )));
+                ))
+                        .with_entity(node.id.as_str()),
+                );
             }
         }
         if has_path {
@@ -410,10 +420,15 @@ pub(crate) fn sweeps<'map>(
             )
         });
         if resolved.is_some() && contact_assumed {
-            losses.push(SldprtLossCode::FeatureSweepPathContactAssumed.note(format!(
-                "{} reads its path from the wire-contact body that its object stores without a class name.",
+            losses.push(
+                SldprtLossCode::FeatureSweepPathContactAssumed
+                    .note(format!(
+                "{} reads its path from the wire-contact body that its object stores without a \
+                 class name.",
                 node.id
-            )));
+            ))
+                    .with_entity(node.id.as_str()),
+            );
         }
         let (path, assumed) = resolved.unwrap_or_else(|| {
             let clause = format!("its path record {native}");
@@ -422,23 +437,26 @@ pub(crate) fn sweeps<'map>(
         result.insert(record.id.clone(), path);
         for assumption in assumed {
             losses.push(match assumption {
-                paths::Assumption::Roster => {
-                    SldprtLossCode::FeatureSweepPathRosterAssumed.note(format!(
+                paths::Assumption::Roster => SldprtLossCode::FeatureSweepPathRosterAssumed
+                    .note(format!(
                         "{} reads path-line endpoints as positions in its sketch point roster.",
                         node.id
                     ))
-                }
+                    .with_entity(node.id.as_str()),
                 paths::Assumption::PointBasis => SldprtLossCode::FeatureSweepPathPointBasisAssumed
                     .note(format!(
                         "{} reads the endpoints of a curve record of a spatial path sketch as \
                          point-record positions.",
                         node.id
-                    )),
-                paths::Assumption::Orientation => {
-                    SldprtLossCode::FeatureSweepPathOrientationAssumed.note(format!(
-                        "{} reads a path whose stored curve directions are not one open chain.",
-                        node.id
                     ))
+                    .with_entity(node.id.as_str()),
+                paths::Assumption::Orientation => {
+                    SldprtLossCode::FeatureSweepPathOrientationAssumed
+                        .note(format!(
+                            "{} reads a path whose stored curve directions are not one open chain.",
+                            node.id
+                        ))
+                        .with_entity(node.id.as_str())
                 }
             });
         }
@@ -447,10 +465,14 @@ pub(crate) fn sweeps<'map>(
             .filter_map(|(_, read)| read.operand())
             .any(|operand| operand.header_assumed)
         {
-            losses.push(SldprtLossCode::FeatureSweepPathHeaderAssumed.note(format!(
-                "{} reads its path component source after a u32 header word.",
-                node.id
-            )));
+            losses.push(
+                SldprtLossCode::FeatureSweepPathHeaderAssumed
+                    .note(format!(
+                        "{} reads its path component source after a u32 header word.",
+                        node.id
+                    ))
+                    .with_entity(node.id.as_str()),
+            );
         }
     }
     result

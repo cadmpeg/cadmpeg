@@ -23,10 +23,20 @@ pub(crate) struct ScopeOrder<'a> {
     pub(crate) leaders: HashMap<(&'a str, u32), u32>,
     /// The item of each linked scope that states the operation of that item.
     pub(crate) operations: HashMap<(&'a str, u32), u32>,
+    /// The positions that `linked_items::release_parts` took from linked
+    /// scopes.
+    pub(crate) released: HashMap<(&'a str, u32), u64>,
     pub(crate) unread_streams: Vec<(&'a str, String)>,
 }
 
-impl ScopeOrder<'_> {
+impl<'a> ScopeOrder<'a> {
+    /// The positions that the timelines give, before a release.
+    pub(crate) fn authored_positions(&self) -> HashMap<(&'a str, u32), u64> {
+        let mut positions = self.positions.clone();
+        positions.extend(&self.released);
+        positions
+    }
+
     pub(crate) fn item_position(&self, stream: &str, record: u32) -> Option<u64> {
         let own = *self.positions.get(&(stream, record))?;
         let item = self.items.get(&(stream, u64::from(record))).copied();
@@ -215,6 +225,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             datum_envelopes,
             leaders: HashMap::new(),
             operations: HashMap::new(),
+            released: HashMap::new(),
             items: HashMap::new(),
             unread_streams: Vec::new(),
         });
@@ -319,6 +330,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             .into_iter()
             .map(|(record, item)| ((stream, record), item))
             .collect(),
+        released: HashMap::new(),
         items: item_positions
             .into_iter()
             .map(|(record, position)| ((stream, record), position))

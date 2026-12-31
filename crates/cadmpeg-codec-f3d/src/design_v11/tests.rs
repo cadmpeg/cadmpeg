@@ -1284,7 +1284,11 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
         unscoped.code,
         F3dLossCode::ConfigurationReferencedDesignUnscoped.kind()
     );
-    let named = unscoped.message.split_whitespace().collect::<Vec<_>>();
+    let named = unscoped
+        .message
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(','))
+        .collect::<Vec<_>>();
     assert_eq!(named[0], "3", "{}", unscoped.message);
     for row in &legacy[2..5] {
         assert!(named.contains(&row.id.as_str()), "{}", unscoped.message);

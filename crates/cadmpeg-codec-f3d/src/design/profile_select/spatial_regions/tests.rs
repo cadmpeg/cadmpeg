@@ -408,7 +408,7 @@ fn bound_in(
                 members: selected.1,
                 sketches: &[],
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],

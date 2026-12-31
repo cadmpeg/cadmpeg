@@ -15,9 +15,12 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, FinitePoint3, Length, UnitVector3};
+use cadmpeg_ir::scalar::{
+    Angle, FinitePoint2, FinitePoint3, Length, PositiveLength, UnitVector2, UnitVector3,
+};
 
 const TOLERANCE: f64 = 1.0e-6;
 const ALONG: Vector3 = Vector3 {
@@ -386,6 +389,35 @@ const WALL: &[&str] = &["divider", "inner", "outer", "rim"];
 fn the_faces_of_a_full_turn_show_the_regions_that_sweep_them() {
     assert_eq!(shown(&CUP, cup()), Some(regions(&[FLOOR, WALL])));
     assert_eq!(shown(&DISC, cup()), Some(regions(&[FLOOR])));
+}
+
+/// An elliptical arc on the axis divides the profile, and no face shows it.
+#[test]
+fn an_elliptical_arc_inside_the_profile_leaves_its_outline() {
+    let dome = SketchGeometry::Curve(PlanarCurve::Ellipse {
+        center: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+        major: UnitVector2::new([1.0, 0.0]).unwrap(),
+        radii: [0.5, 1.0].map(|radius| PositiveLength::new(radius).unwrap()),
+        range: Some([Angle::ZERO, Angle::new(std::f64::consts::PI).unwrap()]),
+    });
+    let curves = vec![
+        line("axis", (0.0, 0.0), (2.0, 0.0)),
+        line("floor", (2.0, 0.0), (2.0, 4.0)),
+        line("outer", (2.0, 4.0), (0.0, 4.0)),
+        line("back", (0.0, 4.0), (0.0, 0.0)),
+        ("dome", dome),
+    ];
+    let shown = shown(&DISC, curves).expect("the regions of the disc");
+    let outline = shown
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .filter(|name| *name != "dome")
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        outline,
+        std::collections::BTreeSet::from(["axis", "back", "floor", "outer"])
+    );
 }
 
 #[test]
