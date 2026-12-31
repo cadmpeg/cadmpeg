@@ -68,10 +68,10 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::closed_cylinder_body;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::sphere_patch_body;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::parasolid::{
     parasolid_with_body, triangle_body, BODY_SCHEMA, PARTITION_DESCRIPTION,
 };
-use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::pmi::pmi_semantic_payload;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
 use crate::test_support::tessellation::{face_table, UNIT_TRIANGLE};
