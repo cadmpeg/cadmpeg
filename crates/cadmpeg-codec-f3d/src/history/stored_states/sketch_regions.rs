@@ -753,17 +753,12 @@ impl<K: Ord + Copy> SketchRegionState<K> {
             &mut self.graph,
             key,
             next,
-            |graph, r, c| apply_attribute(graph, r, c),
+            apply_attribute,
         )
     }
 
     pub(crate) fn remove_attribute(&mut self, key: K) -> Result<(), CodecError> {
-        remove_entry(
-            &mut self.attributes,
-            &mut self.graph,
-            &key,
-            |graph, r, c| apply_attribute(graph, r, c),
-        )
+        remove_entry(&mut self.attributes, &mut self.graph, &key, apply_attribute)
     }
 
     /// Whether `body` holds at least one region and every one passes.

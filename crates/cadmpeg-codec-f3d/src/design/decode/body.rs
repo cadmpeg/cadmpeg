@@ -2866,12 +2866,11 @@ mod tests {
         duplicate_later.extend_from_slice(&[0; 5]);
         for (record_index, copies) in [(8, 1), (9, 2), (10, 1)] {
             indexed_header(&mut duplicate_later, *b"257", record_index);
-            for _ in 0..copies {
-                duplicate_later.push(1);
-                for value in [4.0_f64, 6.0, 1.5, -1.0, 0.0, -0.25] {
-                    duplicate_later.extend_from_slice(&value.to_le_bytes());
-                }
+            let mut copy = vec![1];
+            for value in [4.0_f64, 6.0, 1.5, -1.0, 0.0, -0.25] {
+                copy.extend_from_slice(&value.to_le_bytes());
             }
+            duplicate_later.extend_from_slice(&copy.repeat(copies));
         }
         for bulk in [bulk, repeated, duplicate_later] {
             let entity = body_entity(ENTRY, 0, "0_7");
