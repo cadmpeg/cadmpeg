@@ -1102,6 +1102,46 @@ fn origin_role_cache_reflects_unsampled_changes_at_the_same_address() {
 }
 
 #[test]
+fn a_cached_type_table_follows_a_row_whose_entity_is_listed_twice() {
+    let make = |entity: u64| {
+        (0..16_u64)
+            .map(|i| {
+                let entities = if i == 1 {
+                    vec![entity, entity]
+                } else {
+                    vec![200 + i]
+                };
+                crate::design::test_support::segment_type(
+                    format!("f3d:Design/MetaStream.dat:design-type#{i}"),
+                    i,
+                    super::ORIGIN_AXIS_TYPE_GUID,
+                    1,
+                    entities,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut rows = make(101);
+    let stream = "f3d:Design/BulkStream.dat";
+    let bulk = "Design/BulkStream.dat";
+    assert_ne!(
+        super::classify_origin_entity(&rows, stream, 101),
+        super::OriginClassification::NotOrigin
+    );
+    assert!(super::stream_types_by_entity(&rows, bulk)
+        .get(101)
+        .is_some());
+    rows[1] = make(102)[1].clone();
+    assert_eq!(
+        super::classify_origin_entity(&rows, stream, 101),
+        super::OriginClassification::NotOrigin
+    );
+    assert!(super::stream_types_by_entity(&rows, bulk)
+        .get(101)
+        .is_none());
+}
+
+#[test]
 fn stream_types_fingerprint_hashes_module_and_base_type_guid() {
     let make = |module: &str, base: Option<&str>| {
         vec![SegmentType::try_new(

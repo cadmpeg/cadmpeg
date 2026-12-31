@@ -30,9 +30,8 @@ fn a_resize_moves_outer_and_nested_index_offsets_after_the_expression() {
     );
     let end = u64::try_from(frame.len()).unwrap();
     crate::test_support::indexed_header(&mut frame, *b"257", 19);
-    let record = decode_parameter_frame(&frame[..usize::try_from(end).unwrap()], STREAM, 0)
-        .unwrap()
-        .unwrap();
+    let record =
+        decode_parameter_frame(&frame[..usize::try_from(end).unwrap()], STREAM, 0).unwrap();
     let id = neutral_parameter_id(&record);
     let changed = Change {
         parameter: stated("143 mm"),
@@ -88,9 +87,8 @@ fn overlapping_parameter_edits_reach_splice_and_fail_loudly() {
     );
     let end = u64::try_from(frame.len()).unwrap();
     crate::test_support::indexed_header(&mut frame, *b"257", 19);
-    let record_a = decode_parameter_frame(&frame[..usize::try_from(end).unwrap()], STREAM, 0)
-        .unwrap()
-        .unwrap();
+    let record_a =
+        decode_parameter_frame(&frame[..usize::try_from(end).unwrap()], STREAM, 0).unwrap();
     let mut record_b = record_a.clone();
     record_b.record_index = record_a.record_index + 1;
     let id_a = neutral_parameter_id(&record_a);

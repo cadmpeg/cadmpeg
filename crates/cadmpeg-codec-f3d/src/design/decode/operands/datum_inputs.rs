@@ -5,10 +5,11 @@
 use super::entity_selections::parse_work_point_sketch_point_frame;
 use super::face_sources::{indexed_operand_headers, OperandHeaderIndex};
 use super::limit_places::LimitPlaces;
-use super::recipe_operands::{parse_recipe_operand, RecipeOperandTerminator};
+use super::recipe_operands::{parse_recipe_operand, ParsedRecipeOperand, RecipeOperandTerminator};
 use super::work_constructions::{recipe_envelope_end, resolve_sketch_point_selection};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypesIndex;
+use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::scopes::point_data::exact_point_data_construction;
 use crate::design::decode::scopes::point_direction::indexed_single_input_carrier;
 use crate::design::extrude_travel::LimitGroups;
@@ -34,8 +35,10 @@ use cadmpeg_f3d_native::records::sketch_geometry::SketchPoint;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::unknown::part::Cause;
 use std::collections::HashMap;
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
@@ -140,7 +143,7 @@ impl<'a> DatumInputRecords<'a> {
     fn reader<'c>(
         self,
         ctx: &'a DecodeContext<'c>,
-        (stream, entry): (&'a str, &str),
+        (stream, entry): (&'a str, &'a str),
         (bytes, records): (&'a [u8], &'a IndexedRecordOffsets),
         headers: &'a OperandHeaderIndex<'a>,
         types_index: &StreamTypesIndex<'a>,
@@ -153,6 +156,8 @@ impl<'a> DatumInputRecords<'a> {
             types: types_index.by_entity(entry),
             headers,
             inputs: self,
+            entry_name: entry,
+            losses: std::cell::RefCell::default(),
         }
     }
 }
@@ -162,6 +167,7 @@ pub(crate) fn read(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     inputs: DatumInputRecords<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DatumInputPick>, CodecError> {
     let headers = indexed_operand_headers(inputs.headers);
     let stream_types = std::cell::OnceCell::new();
@@ -214,10 +220,11 @@ pub(crate) fn read(
         let names = if scope.extrude_prologue().is_some() {
             reader.limits(&limits)?
         } else if matches!(scope.kind(), DesignFeatureKind::Decal) {
-            reader.decal(scope, groups, &decals)
+            reader.decal(scope, groups, &decals)?
         } else {
             reader.scope(scope)?
         };
+        losses.append(&mut reader.losses.take());
         for (record_index, name) in names {
             picks.push(DatumInputPick {
                 scope: position,
@@ -236,6 +243,7 @@ pub(crate) fn limit_vertices(
     scan: &ContainerScan,
     limits: &HashMap<String, LimitPlaces>,
     inputs: DatumInputRecords<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<HashMap<String, Vec<DesignRecipeReference>>, CodecError> {
     let headers = indexed_operand_headers(inputs.headers);
     let stream_types = std::cell::OnceCell::new();
@@ -264,7 +272,9 @@ pub(crate) fn limit_vertices(
         if !reader.registered(member.value, RECIPE_GUID) {
             continue;
         }
-        if let Some(recipe) = reader.vertex_recipe(member.value) {
+        let recipe = reader.vertex_recipe(member.value)?;
+        losses.append(&mut reader.losses.take());
+        if let Some(recipe) = recipe {
             vertices.insert(group.id.clone(), recipe.references);
         }
     }
@@ -301,6 +311,8 @@ struct Reader<'a, 'c> {
     types: crate::design::decode::meta::StreamTypes<'a>,
     headers: &'a OperandHeaderIndex<'a>,
     inputs: DatumInputRecords<'a>,
+    entry_name: &'a str,
+    losses: std::cell::RefCell<Vec<LossNote>>,
 }
 
 impl Reader<'_, '_> {
@@ -350,22 +362,22 @@ impl Reader<'_, '_> {
         scope: &DesignParameterScope,
         groups: &[&DesignConstructionOperandGroup],
         decals: &DecalRecords<'_>,
-    ) -> Vec<(u32, DatumInputName)> {
+    ) -> Result<Vec<(u32, DatumInputName)>, CodecError> {
         let images = decals.images.get(&(self.stream, scope.record_index));
         let Some([image]) = images.map(Vec::as_slice) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let Some((placement, normal)) = image.placement.as_ref().and_then(|placement| {
             let normal = UnitVector3::normalized(Vector3::from(placement.normal))?;
             Some((placement, normal))
         }) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let Some(group) = groups
             .iter()
             .find(|group| group.record_index == image.target_group_record_index)
         else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let [x, y, z] = placement.origin.map(|value| value * MM_PER_CM);
         let locus = DatumLocus::Facing {
@@ -379,7 +391,7 @@ impl Reader<'_, '_> {
             .map(|member| {
                 let key = (self.stream, scope.record_index, member.value);
                 let body = decals.bodies.get(&key).copied();
-                (member.value, self.decal_target(body, member.value, locus))
+                Ok((member.value, self.decal_target(body, member.value, locus)?))
             })
             .collect()
     }
@@ -389,29 +401,34 @@ impl Reader<'_, '_> {
         body: Option<&DesignBodyRecipeOperand>,
         record: u32,
         locus: DatumLocus,
-    ) -> DatumInputName {
+    ) -> Result<DatumInputName, CodecError> {
         if let Some(body) = body {
-            return DatumInputName::Body(DatumBody {
+            return Ok(DatumInputName::Body(DatumBody {
                 design_references: body
                     .references()
                     .iter()
                     .filter_map(|reference| i64::try_from(reference.design_reference).ok())
                     .collect(),
                 locus,
-            });
+            }));
         }
-        self.headers
+        let Some(header) = self
+            .headers
             .get(&(self.stream, record))
             .filter(|_| self.registered(record, RECIPE_GUID))
-            .and_then(|header| self.recipe(header, locus))
-            .map_or(DatumInputName::Unread, DatumInputName::Recipe)
+        else {
+            return Ok(DatumInputName::Unread);
+        };
+        Ok(self
+            .recipe(header, locus)?
+            .map_or(DatumInputName::Unread, DatumInputName::Recipe))
     }
 
     fn limits(&self, records: &[u32]) -> Result<Vec<(u32, DatumInputName)>, CodecError> {
         let mut names = Vec::new();
         for &record in records {
             let name = if self.registered(record, RECIPE_GUID) {
-                self.vertex_recipe(record)
+                self.vertex_recipe(record)?
                     .map_or(DatumInputName::Unread, DatumInputName::Recipe)
             } else {
                 self.selection(record, DatumLocus::Unplaced)?
@@ -423,9 +440,13 @@ impl Reader<'_, '_> {
         Ok(names)
     }
 
-    fn vertex_recipe(&self, record: u32) -> Option<DatumRecipe> {
-        let header = self.headers.get(&(self.stream, record))?;
-        let limit = recipe_envelope_end(self.bytes, self.records, header)?;
+    fn vertex_recipe(&self, record: u32) -> Result<Option<DatumRecipe>, CodecError> {
+        let Some(header) = self.headers.get(&(self.stream, record)) else {
+            return Ok(None);
+        };
+        let Some(limit) = recipe_envelope_end(self.bytes, self.records, header) else {
+            return Ok(None);
+        };
         let kind = ConstructionRecipeKind::Vertex;
         let parsed = parse_recipe_operand(
             self.bytes,
@@ -437,12 +458,36 @@ impl Reader<'_, '_> {
                 kind,
                 RecipeOperandTerminator::NextIndexedAfterRecipe { limit },
             ),
-        )?;
-        Some(DatumRecipe {
+        );
+        Ok(self.kept(header, parsed)?.map(|parsed| DatumRecipe {
             kind,
             references: parsed.recipe_references,
             locus: DatumLocus::Unplaced,
-        })
+        }))
+    }
+
+    /// The recipe that was read, with a loss for one that was refused.
+    fn kept(
+        &self,
+        header: &DesignRecordHeader,
+        parsed: Option<Result<ParsedRecipeOperand, CodecError>>,
+    ) -> Result<Option<ParsedRecipeOperand>, CodecError> {
+        let Some(parsed) = parsed else {
+            return Ok(None);
+        };
+        let record = DesignRecord::entity(self.entry_name, header.record_index);
+        recover(
+            parsed,
+            &mut self.losses.borrow_mut(),
+            Cause::Unreadable,
+            usize::try_from(header.byte_offset)
+                .ok()
+                .map_or(record, |offset| record.at(offset)),
+            format_args!(
+                "Datum input record {} in {}",
+                header.record_index, self.entry_name
+            ),
+        )
     }
 
     fn axis(
@@ -568,7 +613,7 @@ impl Reader<'_, '_> {
         };
         if self.registered(record, RECIPE_GUID) {
             return Ok(self
-                .recipe(header, locus)
+                .recipe(header, locus)?
                 .map_or(DatumInputName::Unread, DatumInputName::Recipe));
         }
         let Some(frame) =
@@ -588,8 +633,14 @@ impl Reader<'_, '_> {
         }))
     }
 
-    fn recipe(&self, header: &DesignRecordHeader, locus: DatumLocus) -> Option<DatumRecipe> {
-        let limit = recipe_envelope_end(self.bytes, self.records, header)?;
+    fn recipe(
+        &self,
+        header: &DesignRecordHeader,
+        locus: DatumLocus,
+    ) -> Result<Option<DatumRecipe>, CodecError> {
+        let Some(limit) = recipe_envelope_end(self.bytes, self.records, header) else {
+            return Ok(None);
+        };
         let mut read = [
             ConstructionRecipeKind::Face,
             ConstructionRecipeKind::BoundedFace,
@@ -609,14 +660,19 @@ impl Reader<'_, '_> {
                     RecipeOperandTerminator::NextIndexedAfterRecipe { limit },
                 ),
             )
-            .map(|parsed| DatumRecipe {
-                kind,
-                references: parsed.recipe_references,
-                locus,
-            })
+            .map(|parsed| (kind, parsed))
         });
-        let recipe = read.next()?;
-        read.next().is_none().then_some(recipe)
+        let Some((kind, parsed)) = read.next() else {
+            return Ok(None);
+        };
+        if read.next().is_some() {
+            return Ok(None);
+        }
+        Ok(self.kept(header, Some(parsed))?.map(|parsed| DatumRecipe {
+            kind,
+            references: parsed.recipe_references,
+            locus,
+        }))
     }
 
     fn registered(&self, record: u32, type_guid: &str) -> bool {

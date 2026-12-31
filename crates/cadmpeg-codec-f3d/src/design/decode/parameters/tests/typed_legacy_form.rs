@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The typed legacy parameter form beside the typed compact form.
 
-use super::super::{parse_typed_compact_design_parameter, parse_typed_legacy_design_parameter};
+use super::super::{parse_legacy_parameter, parse_typed_compact_design_parameter, LegacyForm};
 use super::*;
 
 const PARAMETER_OWNER_TYPE: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
@@ -64,14 +64,12 @@ fn typed_frame(form: Form, fields: &Fields<'_>) -> Vec<u8> {
 }
 
 fn legacy_reading(frame: &[u8]) -> bool {
-    parse_typed_legacy_design_parameter(frame, "355".to_owned().try_into().unwrap(), 54739)
-        .unwrap()
-        .is_some()
+    let class_tag = "355".to_owned().try_into().unwrap();
+    parse_legacy_parameter(frame, class_tag, 54739, LegacyForm::Typed).is_some()
 }
 
 fn compact_reading(frame: &[u8]) -> bool {
     parse_typed_compact_design_parameter(frame, "355".to_owned().try_into().unwrap(), 54739)
-        .unwrap()
         .is_some()
 }
 

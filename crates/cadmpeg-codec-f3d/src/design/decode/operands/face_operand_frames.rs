@@ -7,7 +7,7 @@ use super::face_recipe_program_kind;
 use super::recipe_structure::{face_recipe_next_boundary_in, face_recipe_nodes};
 use super::sketch_profiles::parse_sketch_profile_region_selection_frame;
 use super::tail_marker::{nested_record, NestedRecord, NESTED_AFTER_MARKER};
-use crate::design::decode::dimension_frames::recipe_envelope;
+use crate::design::decode::dimension_frames::operand_recipe_envelope;
 #[cfg(test)]
 use crate::design::decode::SliceCache;
 use crate::metastream::IndexedRecordOffsets;
@@ -19,8 +19,6 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
-// resource-cap: MAX_FACE_RECIPE_PROGRAM_BYTES = 4
-const MAX_FACE_RECIPE_PROGRAM_BYTES: usize = 256 * 1024;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 #[cfg(test)]
@@ -419,14 +417,16 @@ fn parse_face_operand_impl(
             return None;
         }
     }
-    let envelope = recipe_envelope(
+    let envelope = match operand_recipe_envelope(
         bytes,
         nested.at,
         usize::try_from(recipe.byte_offset).ok()?,
         family_name_len,
         usize::try_from(next_byte_offset).ok()?,
-        MAX_FACE_RECIPE_PROGRAM_BYTES,
-    )?;
+    )? {
+        Ok(envelope) => envelope,
+        Err(error) => return Some(Err(error)),
+    };
     let program_kind = face_recipe_program_kind(&envelope.program)?;
     let mut exhausted = 0;
     let recipe_nodes = match face_recipe_nodes(

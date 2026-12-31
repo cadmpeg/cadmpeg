@@ -66,6 +66,7 @@ fn parse_vertex_recipe(
     crate::design::decode::operands::recipe_operands::parse_vertex_recipe(
         bytes, records, stream, header, recipes,
     )
+    .map(Result::unwrap)
 }
 
 #[test]

@@ -50,10 +50,29 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-macro_rules! parameter_text {
-    ($payload:expr, $at:expr, $bounds:expr) => {
-        lp_utf16_bounded($payload, $at, $bounds)?
-    };
+const MAX_PARAMETER_TEXT: usize = 256;
+
+/// A text field of a parameter frame and the offset of its length prefix.
+struct TextField {
+    value: String,
+    at: usize,
+}
+
+/// The LP-UTF16 parameter field of at least `min` characters at `at`, and the
+/// offset after it.
+fn text_field(payload: &[u8], at: usize, min: usize) -> Option<(TextField, usize)> {
+    let (value, end) = lp_utf16_bounded(payload, at, min..=MAX_PARAMETER_TEXT)?;
+    Some((TextField { value, at }, end))
+}
+
+/// The fields that each parameter frame form stores. The f64 evaluated scalar
+/// is at `evaluated_value_at`.
+struct ParameterBody {
+    expression: TextField,
+    source_kind: TextField,
+    unit: Option<TextField>,
+    name: TextField,
+    evaluated_value_at: usize,
 }
 
 pub(crate) fn decode_recipes(scan: &ContainerScan) -> Result<Vec<ConstructionRecipe>, CodecError> {
@@ -118,7 +137,7 @@ pub(crate) fn decode_parameters(scan: &ContainerScan) -> Result<DecodedParameter
                 .and_then(|pos| offsets.next_offset(pos))
                 .unwrap_or(bytes.len());
             let frame = &bytes[at..end];
-            let grammar = parse_design_parameter(frame)?;
+            let grammar = parse_design_parameter(frame);
             let refused = grammar.is_some() && tail_targets.refuses(frame);
             if let Some(parsed) = grammar.filter(|_| !refused) {
                 // The primary index names the live sibling. A header-shaped
@@ -292,7 +311,59 @@ struct ParsedParameterUnit {
     offset: FrameRelative,
 }
 
+impl ParsedParameterUnit {
+    /// `value` behind the length prefix at `at`.
+    fn prefixed(value: String, at: usize) -> Option<Self> {
+        Some(Self {
+            value,
+            offset: FrameRelative::after_prefix(at)?,
+        })
+    }
+}
+
 impl ParsedDesignParameter {
+    /// The parameter that `body` states, with no field that only some forms
+    /// store.
+    fn new(
+        payload: &[u8],
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
+        record_index: u32,
+        source_ordinal: u32,
+        owner_record_index: Option<u32>,
+        body: ParameterBody,
+    ) -> Option<Self> {
+        let unit = match body.unit {
+            Some(unit) => Some(ParsedParameterUnit::prefixed(unit.value, unit.at)?),
+            None => None,
+        };
+        Some(Self {
+            class_tag,
+            record_index,
+            source_ordinal,
+            source_kind: body.source_kind.value,
+            document: None,
+            owner_record_index,
+            family_discriminator: None,
+            discriminator_offset: 0,
+            expression: body.expression.value,
+            expression_offset: FrameRelative::after_prefix(body.expression.at)?,
+            source_kind_offset: FrameRelative::after_prefix(body.source_kind.at)?,
+            unit,
+            name: body.name.value,
+            name_offset: FrameRelative::after_prefix(body.name.at)?,
+            evaluated_value: View::f64_le_at(payload, body.evaluated_value_at)?,
+            evaluated_value_offset: FrameRelative(i128::from(u64_from_index(
+                body.evaluated_value_at,
+            ))),
+            comment: None,
+            flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
+            text_value: None,
+            trailer_flags: TrailerFlagNotes::default(),
+            compact_null_owner: false,
+            header_flag: false,
+        })
+    }
+
     pub(in crate::design) fn into_record(
         self,
         stream: &str,
@@ -365,18 +436,15 @@ const WIDE_DISCRIMINATED_SHIFT: usize = 4;
 
 #[cfg(test)]
 pub(crate) fn parse_design_parameter_record(payload: &[u8]) -> Option<DesignParameter> {
-    parse_design_parameter(payload)
-        .unwrap()?
-        .into_record(TEST_PARAMETER_STREAM, 0)
+    parse_design_parameter(payload)?.into_record(TEST_PARAMETER_STREAM, 0)
 }
 
 pub(crate) fn decode_parameter_frame(
     frame: &[u8],
     stream: &str,
     at: usize,
-) -> Result<Option<DesignParameter>, CodecError> {
-    Ok(parse_design_parameter(frame)?
-        .and_then(|parsed| locate_design_parameter(parsed, stream, at)))
+) -> Option<DesignParameter> {
+    parse_design_parameter(frame).and_then(|parsed| locate_design_parameter(parsed, stream, at))
 }
 
 #[cfg(test)]
@@ -390,10 +458,8 @@ fn locate_design_parameter(
     parsed.into_record(stream, u64::try_from(at).ok()?)
 }
 
-pub(in crate::design) fn parse_design_parameter(
-    payload: &[u8],
-) -> Result<Option<ParsedDesignParameter>, CodecError> {
-    let parsed = (|| {
+pub(in crate::design) fn parse_design_parameter(payload: &[u8]) -> Option<ParsedDesignParameter> {
+    (|| {
         if View::u32_le_at(payload, 0) != Some(3)
             || payload.get(prefix::ZERO_RUN_10..prefix::HEADER_FLAG) != Some(&[0; 10])
         {
@@ -410,16 +476,14 @@ pub(in crate::design) fn parse_design_parameter(
         .ok()?;
         let record_index = View::u32_le_at(payload, 7)?;
         if typed_parameter_tail_start(payload).is_some() {
-            return match parse_typed_design_parameter(payload, class_tag, record_index) {
-                Ok(value) => value.map(Ok),
-                Err(error) => Some(Err(error)),
-            };
+            return parse_typed_design_parameter(payload, class_tag, record_index);
         }
         if class_tag.as_str() == "287" {
-            match parse_legacy_287_design_parameter(payload, class_tag.clone(), record_index) {
-                Ok(Some(value)) => return Some(Ok(value)),
-                Err(error) => return Some(Err(error)),
-                Ok(None) => {}
+            let owned = CompactOwner::Owned;
+            if let Some(value) =
+                parse_compact_design_parameter(payload, class_tag.clone(), record_index, owned)
+            {
+                return Some(value);
             }
         }
         let compact_owned = payload.get(11..26) == Some(&[0; 15])
@@ -454,35 +518,25 @@ pub(in crate::design) fn parse_design_parameter(
                         .flatten()
                 })
         } else {
-            match parse_legacy_design_parameter(payload, class_tag.clone(), record_index) {
-                Ok(value) => value.map(Ok),
-                Err(error) => Some(Err(error)),
-            }
+            parse_legacy_parameter(payload, class_tag.clone(), record_index, LegacyForm::Plain)
         };
         header
             .or_else(|| {
                 parse_comment_discriminated_parameter(payload, class_tag.clone(), record_index)
             })
             .or_else(|| {
-                match parse_legacy_287_design_parameter(payload, class_tag.clone(), record_index) {
-                    Ok(value) => value.map(Ok),
-                    Err(error) => Some(Err(error)),
-                }
+                let owned = CompactOwner::Owned;
+                parse_compact_design_parameter(payload, class_tag.clone(), record_index, owned)
             })
             .or_else(|| {
-                match parse_compact_null_owner_design_parameter(payload, class_tag, record_index) {
-                    Ok(value) => value.map(Ok),
-                    Err(error) => Some(Err(error)),
-                }
+                let null = CompactOwner::Null;
+                parse_compact_design_parameter(payload, class_tag, record_index, null)
             })
-            .map(|parsed| {
-                parsed.map(|parameter| ParsedDesignParameter {
-                    header_flag,
-                    ..parameter
-                })
+            .map(|parameter| ParsedDesignParameter {
+                header_flag,
+                ..parameter
             })
-    })();
-    parsed.transpose()
+    })()
 }
 
 #[derive(Clone, Copy)]
@@ -622,7 +676,7 @@ fn parse_header_form(
     discriminated: bool,
     shift: usize,
     trailer: DiscriminatedTrailerLength,
-) -> Option<Result<ParsedDesignParameter, CodecError>> {
+) -> Option<ParsedDesignParameter> {
     let discriminator_at = prefix::FAMILY_DISCRIMINATOR.checked_add(shift)?;
     let comment = if discriminated {
         Some(parameter_comment(payload, shift)?)
@@ -671,7 +725,7 @@ fn parse_header_form(
             41,
         )
     };
-    let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
+    let (expression, expression_end) = text_field(payload, expression_at, 1)?;
     let expression_trailer = payload.get(expression_end..)?;
     let wide_flags = (shift == WIDE_DISCRIMINATED_SHIFT
         && family_discriminator.is_some_and(|value| matches!(value.code(), 0 | 2 | 4 | 5 | 6)))
@@ -681,7 +735,7 @@ fn parse_header_form(
     let extended_kind = if wide_flags.is_some() {
         expression_end
             .checked_add(wide_trailer::LEN)
-            .and_then(|at| lp_utf16_bounded(payload, at, 1..=256))
+            .and_then(|at| text_field(payload, at, 1))
     } else {
         None
     };
@@ -705,7 +759,7 @@ fn parse_header_form(
     })?;
     let (source_kind, source_kind_end) = match extended_kind {
         Some(value) => value,
-        None => parameter_text!(payload, source_kind_at, 1..=256),
+        None => text_field(payload, source_kind_at, 1)?,
     };
     let (document_flag, text) = match (wide_flags, flagged) {
         (Some(wide), _) => (wide.document, wide.text),
@@ -736,63 +790,41 @@ fn parse_header_form(
     if !text && !text_value.is_empty() {
         return None;
     }
-    let (unit, name, name_at, name_end) = if View::u32_le_at(payload, first_at) == Some(0) {
-        let name_at = first_at.checked_add(4)?;
-        let (name, name_end) = parameter_text!(payload, name_at, 0..=256);
-        (None, name, name_at, name_end)
+    let (unit, name, name_end) = if View::u32_le_at(payload, first_at) == Some(0) {
+        let (name, name_end) = text_field(payload, first_at.checked_add(4)?, 0)?;
+        (None, name, name_end)
     } else {
-        let (first, first_end) = parameter_text!(payload, first_at, 1..=256);
-        let second_field = lp_utf16_bounded(payload, first_end, 0..=256).filter(|(_, end)| {
+        let (first, first_end) = text_field(payload, first_at, 1)?;
+        let second_field = text_field(payload, first_end, 0).filter(|(_, end)| {
             end.checked_add(8)
                 .and_then(|at| payload.get(at..))
                 .is_some_and(is_parameter_tail)
         });
-        if let Some((second, second_end)) = second_field {
-            (
-                Some(ParsedParameterUnit {
-                    value: first,
-                    offset: FrameRelative(i128::from(u64_from_index(first_at.checked_add(4)?))),
-                }),
-                second,
-                first_end,
-                second_end,
-            )
-        } else {
-            (None, first, first_at, first_end)
+        match second_field {
+            Some((second, second_end)) => (Some(first), second, second_end),
+            None => (None, first, first_end),
         }
     };
-    let evaluated_value = View::f64_le_at(payload, name_end)?;
-    if !is_parameter_tail(payload.get(name_end.checked_add(8)?..)?) || source_kind.is_empty() {
+    if !is_parameter_tail(payload.get(name_end.checked_add(8)?..)?) {
         return None;
     }
     let comment_offset = prefix::LEN.checked_add(shift)?;
     let text_value = if text {
-        Some(ParsedParameterUnit {
-            value: text_value,
-            offset: FrameRelative(i128::from(u64_from_index(source_kind_end.checked_add(4)?))),
-        })
+        Some(ParsedParameterUnit::prefixed(text_value, source_kind_end)?)
     } else {
         None
     };
-    Some(Ok(ParsedDesignParameter {
-        class_tag,
-        record_index,
-        source_ordinal,
-        source_kind,
-        document: discriminated.then_some(document_flag),
-        owner_record_index,
-        family_discriminator,
-        discriminator_offset: u64_from_index(discriminator_at),
+    let body = ParameterBody {
         expression,
-        expression_offset: FrameRelative(i128::from(u64_from_index(expression_at.checked_add(4)?))),
-        source_kind_offset: FrameRelative(i128::from(u64_from_index(
-            source_kind_at.checked_add(4)?,
-        ))),
+        source_kind,
         unit,
         name,
-        name_offset: FrameRelative(i128::from(u64_from_index(name_at.checked_add(4)?))),
-        evaluated_value,
-        evaluated_value_offset: FrameRelative(i128::from(u64_from_index(name_end))),
+        evaluated_value_at: name_end,
+    };
+    Some(ParsedDesignParameter {
+        document: discriminated.then_some(document_flag),
+        family_discriminator,
+        discriminator_offset: u64_from_index(discriminator_at),
         comment: comment
             .filter(|(text, _)| !text.is_empty())
             .map(|(value, _)| ParsedParameterUnit {
@@ -807,16 +839,22 @@ fn parse_header_form(
             (None, None, Some(flagged)) => flagged.notes,
             (None, None, None) => TrailerFlagNotes::default(),
         },
-        compact_null_owner: false,
-        header_flag: false,
-    }))
+        ..ParsedDesignParameter::new(
+            payload,
+            class_tag,
+            record_index,
+            source_ordinal,
+            owner_record_index,
+            body,
+        )?
+    })
 }
 
 fn parse_comment_discriminated_parameter(
     payload: &[u8],
     class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
-) -> Option<Result<ParsedDesignParameter, CodecError>> {
+) -> Option<ParsedDesignParameter> {
     if payload.get(comment_prefix::ZERO_RUN_11..comment_prefix::FAMILY_DISCRIMINATOR)
         != Some(&[0; 11])
     {
@@ -845,7 +883,7 @@ fn parse_comment_discriminated_parameter(
         }
         _ => return None,
     };
-    let (expression, expression_end) = lp_utf16_bounded(payload, expression_at, 1..=256)?;
+    let (expression, expression_end) = text_field(payload, expression_at, 1)?;
     let source_kind_at = expression_end.checked_add(comment_trailer::LEN)?;
     let trailer = payload.get(expression_end..source_kind_at)?;
     if trailer.get(comment_trailer::RESERVED_1) != Some(&comment_trailer::RESERVED_1_VALUE)
@@ -862,62 +900,50 @@ fn parse_comment_discriminated_parameter(
     if document && owner_record_index.is_some() {
         return None;
     }
-    let (source_kind, first_at) = lp_utf16_bounded(payload, source_kind_at, 1..=256)?;
+    let (source_kind, first_at) = text_field(payload, source_kind_at, 1)?;
     let reading = |with_unit: bool| {
         let (unit, name_at) = if with_unit {
-            let (value, end) = lp_utf16_bounded(payload, first_at, 0..=256)?;
-            let unit = if value.is_empty() {
-                None
-            } else {
-                Some(ParsedParameterUnit {
-                    value,
-                    offset: FrameRelative(i128::from(u64_from_index(first_at.checked_add(4)?))),
-                })
-            };
-            (unit, end)
+            let (unit, end) = text_field(payload, first_at, 0)?;
+            (Some(unit).filter(|unit| !unit.value.is_empty()), end)
         } else {
             (None, first_at)
         };
-        let (name, name_end) = lp_utf16_bounded(payload, name_at, 0..=256)?;
-        let evaluated_value = View::f64_le_at(payload, name_end)?;
+        let (name, name_end) = text_field(payload, name_at, 0)?;
+        View::f64_le_at(payload, name_end)?;
         if !is_parameter_tail(payload.get(name_end.checked_add(8)?..)?) {
             return None;
         }
-        Some((unit, name, name_at, name_end, evaluated_value))
+        Some((unit, name, name_end))
     };
     let ((Some(value), None) | (None, Some(value))) = (reading(true), reading(false)) else {
         return None;
     };
-    let (unit, name, name_at, name_end, evaluated_value) = value;
-    Some(Ok(ParsedDesignParameter {
-        class_tag,
-        record_index,
-        source_ordinal,
-        source_kind,
-        document: Some(document),
-        owner_record_index,
-        family_discriminator: Some(family_discriminator),
-        discriminator_offset: u64_from_index(comment_prefix::FAMILY_DISCRIMINATOR),
+    let (unit, name, evaluated_value_at) = value;
+    let body = ParameterBody {
         expression,
-        expression_offset: FrameRelative(i128::from(u64_from_index(expression_at.checked_add(4)?))),
-        source_kind_offset: FrameRelative(i128::from(u64_from_index(
-            source_kind_at.checked_add(4)?,
-        ))),
+        source_kind,
         unit,
         name,
-        name_offset: FrameRelative(i128::from(u64_from_index(name_at.checked_add(4)?))),
-        evaluated_value,
-        evaluated_value_offset: FrameRelative(i128::from(u64_from_index(name_end))),
+        evaluated_value_at,
+    };
+    Some(ParsedDesignParameter {
+        document: Some(document),
+        family_discriminator: Some(family_discriminator),
+        discriminator_offset: u64_from_index(comment_prefix::FAMILY_DISCRIMINATOR),
         comment: (!comment.is_empty()).then(|| ParsedParameterUnit {
             value: comment,
             offset: FrameRelative(i128::from(u64_from_index(comment_prefix::LEN))),
         }),
         flags,
-        text_value: None,
-        trailer_flags: TrailerFlagNotes::default(),
-        compact_null_owner: false,
-        header_flag: false,
-    }))
+        ..ParsedDesignParameter::new(
+            payload,
+            class_tag,
+            record_index,
+            source_ordinal,
+            owner_record_index,
+            body,
+        )?
+    })
 }
 
 /// Whether a discriminated parameter frame can store four further zero bytes
@@ -951,147 +977,94 @@ fn parameter_comment(payload: &[u8], shift: usize) -> Option<(String, usize)> {
     )
 }
 
-/// Parse the class-287 owned parameter family, which a frame of each class
-/// tag can store.
-///
-/// This family uses the compact-owned prefix. Its expression is followed by one
-/// of the two fixed five-byte trailers.
-fn parse_legacy_287_design_parameter(
-    payload: &[u8],
-    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
-    record_index: u32,
-) -> Result<Option<ParsedDesignParameter>, CodecError> {
-    let parsed = (|| {
-        if payload.get(legacy_287::ZERO_RUN_15..legacy_287::SOURCE_ORDINAL) != Some(&[0; 15])
-            || payload.get(legacy_287::OWNER_MARKER) != Some(&legacy_287::OWNER_MARKER_VALUE)
-            || payload.get(legacy_287::ZERO_RUN_6..legacy_287::EXPRESSION_LENGTH) != Some(&[0; 6])
-        {
-            return None;
-        }
-        let source_ordinal = View::u32_le_at(payload, legacy_287::SOURCE_ORDINAL)?;
-        let owner_record_index = View::u32_le_at(payload, legacy_287::OWNER_RECORD_INDEX)?;
-        compact_trailer_parameter(
-            payload,
-            class_tag,
-            record_index,
-            source_ordinal,
-            Some(owner_record_index),
-            legacy_287::EXPRESSION_LENGTH,
-            CompactTrailers::Feature,
-        )
-    })();
-    parsed.transpose()
-}
-
-fn parse_compact_null_owner_design_parameter(
-    payload: &[u8],
-    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
-    record_index: u32,
-) -> Result<Option<ParsedDesignParameter>, CodecError> {
-    let parsed = (|| {
-        if payload.get(null_owner::ZERO_RUN_15..null_owner::SOURCE_ORDINAL) != Some(&[0; 15])
-            || payload.get(null_owner::OWNER_MARKER) != Some(&null_owner::OWNER_MARKER_VALUE)
-        {
-            return None;
-        }
-        let source_ordinal = View::u32_le_at(payload, null_owner::SOURCE_ORDINAL)?;
-        compact_trailer_parameter(
-            payload,
-            class_tag,
-            record_index,
-            source_ordinal,
-            None,
-            null_owner::EXPRESSION_LENGTH,
-            CompactTrailers::FeatureOrDocument,
-        )
-    })();
-    parsed.transpose()
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CompactTrailers {
-    Feature,
-    FeatureOrDocument,
+enum CompactOwner {
+    /// The class-287 owned family, which a frame of each class tag can store.
+    Owned,
+    Null,
 }
 
-/// The remainder shared by the class-287 and compact null-owner forms: the
-/// LP-UTF16 expression at `expression_at`, the five-byte expression trailer,
-/// `source_kind`, the optional unit, the name, the f64 evaluated scalar, and
-/// the twelve-byte parameter tail at the frame end.
-fn compact_trailer_parameter(
+/// Parse a compact parameter: the owner marker, the expression, the five-byte
+/// expression trailer, `source_kind`, the optional unit, the name, the f64
+/// evaluated scalar and the twelve-byte parameter tail at the frame end.
+fn parse_compact_design_parameter(
     payload: &[u8],
     class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
-    source_ordinal: u32,
-    owner_record_index: Option<u32>,
-    expression_at: usize,
-    trailers: CompactTrailers,
-) -> Option<Result<ParsedDesignParameter, CodecError>> {
-    let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
-    let expression_trailer_end = expression_end.checked_add(CLASS_287_EXPRESSION_TRAILER_LEN)?;
-    let expression_trailer = payload.get(expression_end..expression_trailer_end)?;
-    let (detached, document) = match expression_trailer {
+    owner: CompactOwner,
+) -> Option<ParsedDesignParameter> {
+    let (source_ordinal, owner_record_index, expression_at) = match owner {
+        CompactOwner::Owned => {
+            if payload.get(legacy_287::ZERO_RUN_15..legacy_287::SOURCE_ORDINAL) != Some(&[0; 15])
+                || payload.get(legacy_287::OWNER_MARKER) != Some(&legacy_287::OWNER_MARKER_VALUE)
+                || payload.get(legacy_287::ZERO_RUN_6..legacy_287::EXPRESSION_LENGTH)
+                    != Some(&[0; 6])
+            {
+                return None;
+            }
+            (
+                View::u32_le_at(payload, legacy_287::SOURCE_ORDINAL)?,
+                Some(View::u32_le_at(payload, legacy_287::OWNER_RECORD_INDEX)?),
+                legacy_287::EXPRESSION_LENGTH,
+            )
+        }
+        CompactOwner::Null => {
+            if payload.get(null_owner::ZERO_RUN_15..null_owner::SOURCE_ORDINAL) != Some(&[0; 15])
+                || payload.get(null_owner::OWNER_MARKER) != Some(&null_owner::OWNER_MARKER_VALUE)
+            {
+                return None;
+            }
+            (
+                View::u32_le_at(payload, null_owner::SOURCE_ORDINAL)?,
+                None,
+                null_owner::EXPRESSION_LENGTH,
+            )
+        }
+    };
+    let (expression, expression_end) = text_field(payload, expression_at, 1)?;
+    let source_kind_at = expression_end.checked_add(CLASS_287_EXPRESSION_TRAILER_LEN)?;
+    let (detached, document) = match payload.get(expression_end..source_kind_at)? {
         [0, 0, 0, flag @ (0 | 1), 0] => (*flag == 1, false),
-        trailer
-            if trailer == TYPED_DOCUMENT_EXPRESSION_TRAILER
-                && trailers != CompactTrailers::Feature =>
-        {
+        trailer if trailer == TYPED_DOCUMENT_EXPRESSION_TRAILER && owner == CompactOwner::Null => {
             (false, true)
         }
         _ => return None,
     };
-    let source_kind_at = expression_trailer_end;
-    let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
-    let (unit, name, name_at, name_end) = if View::u32_le_at(payload, source_kind_end) == Some(0) {
-        let name_at = source_kind_end.checked_add(4)?;
-        let (name, name_end) = parameter_text!(payload, name_at, 0..=256);
-        (None, name, name_at, name_end)
+    let (source_kind, source_kind_end) = text_field(payload, source_kind_at, 1)?;
+    let (unit, name, name_end) = if View::u32_le_at(payload, source_kind_end) == Some(0) {
+        let (name, name_end) = text_field(payload, source_kind_end.checked_add(4)?, 0)?;
+        (None, name, name_end)
     } else {
-        let (unit, unit_end) = parameter_text!(payload, source_kind_end, 1..=64);
-        let (name, name_end) = parameter_text!(payload, unit_end, 0..=256);
-        let unit_offset = source_kind_end.checked_add(4)?;
-        (
-            Some(ParsedParameterUnit {
-                value: unit,
-                offset: FrameRelative(i128::try_from(unit_offset).ok()?),
-            }),
-            name,
-            unit_end,
-            name_end,
-        )
+        let (unit, unit_end) = text_field(payload, source_kind_end, 1)?;
+        let (name, name_end) = text_field(payload, unit_end, 0)?;
+        (Some(unit), name, name_end)
     };
-    let evaluated_value = View::f64_le_at(payload, name_end)?;
-    let tail_start = name_end.checked_add(8)?;
-    if !is_parameter_tail(payload.get(tail_start..)?) || source_kind.is_empty() {
+    if !is_parameter_tail(payload.get(name_end.checked_add(8)?..)?) {
         return None;
     }
-    Some(Ok(ParsedDesignParameter {
-        class_tag,
-        record_index,
-        source_ordinal,
-        source_kind,
-        document: document.then_some(true),
-        owner_record_index,
-        family_discriminator: None,
-        discriminator_offset: 0,
+    let body = ParameterBody {
         expression,
-        expression_offset: FrameRelative(i128::try_from(expression_at.checked_add(4)?).ok()?),
-        source_kind_offset: FrameRelative(i128::try_from(source_kind_at.checked_add(4)?).ok()?),
+        source_kind,
         unit,
         name,
-        name_offset: FrameRelative(i128::try_from(name_at.checked_add(4)?).ok()?),
-        evaluated_value,
-        evaluated_value_offset: FrameRelative(i128::try_from(name_end).ok()?),
-        comment: None,
-        flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
-        text_value: None,
+        evaluated_value_at: name_end,
+    };
+    Some(ParsedDesignParameter {
+        document: document.then_some(true),
         trailer_flags: TrailerFlagNotes {
             detached,
             ..Default::default()
         },
         compact_null_owner: owner_record_index.is_none() && !document,
-        header_flag: false,
-    }))
+        ..ParsedDesignParameter::new(
+            payload,
+            class_tag,
+            record_index,
+            source_ordinal,
+            owner_record_index,
+            body,
+        )?
+    })
 }
 
 const CLASS_287_EXPRESSION_TRAILER_LEN: usize = 5;
@@ -1111,29 +1084,29 @@ impl ParameterTailTargets {
             && registered.iter().all(|records| !records.contains(&record))
     }
 
+    /// Whether `target` can be a parameter collection.
+    fn is_collection_target(&self, target: u32) -> bool {
+        let target = u64::from(target);
+        if self.collections.is_empty() {
+            !self.others.contains(&target)
+        } else {
+            self.collections.contains(&target)
+        }
+    }
+
     fn marks_parameter_frame(&self, frame: &[u8]) -> bool {
         parameter_tail_collection(frame).is_some_and(|target| {
-            let target = u64::from(target);
-            if self.collections.is_empty() {
-                frame.get(indexed_header::LEN..prefix::FAMILY_DISCRIMINATOR) == Some(&[0; 11])
-                    && !self.others.contains(&target)
-            } else {
-                self.collections.contains(&target)
-            }
+            self.is_collection_target(target)
+                && (!self.collections.is_empty()
+                    || frame.get(indexed_header::LEN..prefix::FAMILY_DISCRIMINATOR)
+                        == Some(&[0; 11]))
         })
     }
 
     /// Whether the twelve-byte tail of `frame` names a record that cannot be
     /// its parameter collection.
     fn refuses(&self, frame: &[u8]) -> bool {
-        parameter_tail_collection(frame).is_some_and(|target| {
-            let target = u64::from(target);
-            if self.collections.is_empty() {
-                self.others.contains(&target)
-            } else {
-                !self.collections.contains(&target)
-            }
-        })
+        parameter_tail_collection(frame).is_some_and(|target| !self.is_collection_target(target))
     }
 }
 
@@ -1207,92 +1180,102 @@ fn parse_typed_design_parameter(
     payload: &[u8],
     class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
-) -> Result<Option<ParsedDesignParameter>, CodecError> {
-    match parse_typed_compact_design_parameter(payload, class_tag.clone(), record_index)? {
-        Some(compact) => Ok(Some(compact)),
-        None => parse_typed_legacy_design_parameter(payload, class_tag, record_index),
-    }
+) -> Option<ParsedDesignParameter> {
+    parse_typed_compact_design_parameter(payload, class_tag.clone(), record_index)
+        .or_else(|| parse_legacy_parameter(payload, class_tag, record_index, LegacyForm::Typed))
 }
 
-fn parse_typed_legacy_design_parameter(
+#[derive(Clone, Copy)]
+enum LegacyForm {
+    /// Plain owner marker, ending in the twelve-byte parameter tail.
+    Plain,
+    /// Typed owner reference, ending in the typed parameter tail.
+    Typed,
+}
+
+fn parse_legacy_parameter(
     payload: &[u8],
     class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
-) -> Result<Option<ParsedDesignParameter>, CodecError> {
-    let parsed = (|| {
-        let tail_start = typed_parameter_tail_start(payload)?;
-        let scalar_at = tail_start.checked_sub(8)?;
-        if payload.get(typed_legacy::ZERO_RUN_14..typed_legacy::SOURCE_ORDINAL) != Some(&[0; 14]) {
-            return None;
+    form: LegacyForm,
+) -> Option<ParsedDesignParameter> {
+    let (source_ordinal, owner_record_index, expression_at, scalar_at) = match form {
+        LegacyForm::Plain => {
+            if payload.get(11..25)? != [0; 14]
+                || payload.get(29) != Some(&1)
+                || payload.get(34..40)? != [0; 6]
+            {
+                return None;
+            }
+            (
+                View::u32_le_at(payload, 25)?,
+                View::u32_le_at(payload, 30)?,
+                40,
+                None,
+            )
         }
-        let source_ordinal = View::u32_le_at(payload, typed_legacy::SOURCE_ORDINAL)?;
-        let (owner_record_index, _) =
-            cadmpeg_f3d_native::bytes::typed_local_reference(payload, typed_legacy::OWNER_MARKER)?;
-        let expression_at = typed_legacy::EXPRESSION_LENGTH;
-        let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
-        let trailer_end = expression_end.checked_add(TYPED_OWNED_EXPRESSION_TRAILER.len())?;
-        if payload.get(expression_end..trailer_end) != Some(&TYPED_OWNED_EXPRESSION_TRAILER[..]) {
-            return None;
+        LegacyForm::Typed => {
+            let scalar_at = typed_parameter_tail_start(payload)?.checked_sub(8)?;
+            if payload.get(typed_legacy::ZERO_RUN_14..typed_legacy::SOURCE_ORDINAL)
+                != Some(&[0; 14])
+            {
+                return None;
+            }
+            let (owner, _) = cadmpeg_f3d_native::bytes::typed_local_reference(
+                payload,
+                typed_legacy::OWNER_MARKER,
+            )?;
+            (
+                View::u32_le_at(payload, typed_legacy::SOURCE_ORDINAL)?,
+                owner,
+                typed_legacy::EXPRESSION_LENGTH,
+                Some(scalar_at),
+            )
         }
-        let source_kind_at = trailer_end;
-        let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
-        if cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind) {
-            return None;
+    };
+    let (expression, expression_end) = text_field(payload, expression_at, 1)?;
+    let source_kind_at = expression_end.checked_add(TYPED_OWNED_EXPRESSION_TRAILER.len())?;
+    if payload.get(expression_end..source_kind_at)? != TYPED_OWNED_EXPRESSION_TRAILER {
+        return None;
+    }
+    let (source_kind, source_kind_end) = text_field(payload, source_kind_at, 1)?;
+    let (unit, unit_end) = text_field(payload, source_kind_end, 0)?;
+    let (name, name_end) = text_field(payload, unit_end, 0)?;
+    let ends_at_the_tail = match scalar_at {
+        Some(scalar_at) => {
+            name_end == scalar_at
+                && !cadmpeg_f3d_native::records::parameters::is_document_source_kind(
+                    &source_kind.value,
+                )
         }
-        let unit_at = source_kind_end;
-        let (unit, unit_end) = parameter_text!(payload, unit_at, 0..=64);
-        let name_at = unit_end;
-        let (name, name_end) = parameter_text!(payload, name_at, 0..=256);
-        if name_end != scalar_at {
-            return None;
-        }
-        let evaluated_value = View::f64_le_at(payload, scalar_at)?;
-        let unit = if unit.is_empty() {
-            None
-        } else {
-            Some(ParsedParameterUnit {
-                value: unit,
-                offset: FrameRelative(i128::from(u64_from_index(unit_at.checked_add(4)?))),
-            })
-        };
-        Some(Ok(ParsedDesignParameter {
-            class_tag,
-            record_index,
-            source_ordinal,
-            source_kind,
-            document: None,
-            owner_record_index: Some(owner_record_index),
-            family_discriminator: None,
-            discriminator_offset: 0,
-            expression,
-            expression_offset: FrameRelative(i128::from(u64_from_index(
-                expression_at.checked_add(4)?,
-            ))),
-            source_kind_offset: FrameRelative(i128::from(u64_from_index(
-                source_kind_at.checked_add(4)?,
-            ))),
-            unit,
-            name,
-            name_offset: FrameRelative(i128::from(u64_from_index(name_at.checked_add(4)?))),
-            evaluated_value,
-            evaluated_value_offset: FrameRelative(i128::from(u64_from_index(scalar_at))),
-            comment: None,
-            flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
-            text_value: None,
-            trailer_flags: TrailerFlagNotes::default(),
-            compact_null_owner: false,
-            header_flag: false,
-        }))
-    })();
-    parsed.transpose()
+        None => is_parameter_tail(payload.get(name_end.checked_add(8)?..)?),
+    };
+    if !ends_at_the_tail {
+        return None;
+    }
+    let body = ParameterBody {
+        expression,
+        source_kind,
+        unit: Some(unit).filter(|unit| !unit.value.is_empty()),
+        name,
+        evaluated_value_at: name_end,
+    };
+    ParsedDesignParameter::new(
+        payload,
+        class_tag,
+        record_index,
+        source_ordinal,
+        Some(owner_record_index),
+        body,
+    )
 }
 
 fn parse_typed_compact_design_parameter(
     payload: &[u8],
     class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
     record_index: u32,
-) -> Result<Option<ParsedDesignParameter>, CodecError> {
-    let parsed = (|| {
+) -> Option<ParsedDesignParameter> {
+    (|| {
         if !is_typed_parameter_frame(payload) {
             return None;
         }
@@ -1320,144 +1303,53 @@ fn parse_typed_compact_design_parameter(
             _ => return None,
         };
         let expression_at = cursor;
-        let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
+        let (expression, expression_end) = text_field(payload, expression_at, 1)?;
         let trailer_end = expression_end.checked_add(trailer.len())?;
         if payload.get(expression_end..trailer_end) != Some(&trailer[..]) {
             return None;
         }
         let source_kind_at = trailer_end;
-        let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
+        let (source_kind, source_kind_end) = text_field(payload, source_kind_at, 1)?;
         let (first, first_end) = if View::u32_le_at(payload, source_kind_end) == Some(0) {
             (None, source_kind_end.checked_add(4)?)
         } else {
-            let (first, first_end) = parameter_text!(payload, source_kind_end, 1..=256);
+            let (first, first_end) = text_field(payload, source_kind_end, 1)?;
             (Some(first), first_end)
         };
-        let (unit, name, name_at, name_end) = match first {
-            Some(first) if first_end == scalar_at => (None, first, source_kind_end, first_end),
-            first => {
-                let (name, name_end) = parameter_text!(payload, first_end, 0..=256);
-                if name_end != scalar_at {
-                    return None;
-                }
-                let unit = match first {
-                    Some(value) => Some(ParsedParameterUnit {
-                        value,
-                        offset: FrameRelative(i128::from(u64_from_index(
-                            source_kind_end.checked_add(4)?,
-                        ))),
-                    }),
-                    None => None,
-                };
-                (unit, name, first_end, name_end)
+        let (unit, name, name_end) = match first {
+            Some(first) if first_end == scalar_at => (None, first, first_end),
+            unit => {
+                let (name, name_end) = text_field(payload, first_end, 0)?;
+                (unit, name, name_end)
             }
         };
-        let evaluated_value = View::f64_le_at(payload, name_end)?;
-        if source_kind.is_empty()
+        if name_end != scalar_at
             || (owner_record_index.is_some()
-                && cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind))
+                && cadmpeg_f3d_native::records::parameters::is_document_source_kind(
+                    &source_kind.value,
+                ))
         {
             return None;
         }
-        Some(Ok(ParsedDesignParameter {
-            class_tag,
-            record_index,
-            source_ordinal,
-            source_kind,
-            document: owner_record_index.is_none().then_some(true),
-            owner_record_index,
-            family_discriminator: None,
-            discriminator_offset: 0,
+        let body = ParameterBody {
             expression,
-            expression_offset: FrameRelative(i128::from(u64_from_index(
-                expression_at.checked_add(4)?,
-            ))),
-            source_kind_offset: FrameRelative(i128::from(u64_from_index(
-                source_kind_at.checked_add(4)?,
-            ))),
+            source_kind,
             unit,
             name,
-            name_offset: FrameRelative(i128::from(u64_from_index(name_at.checked_add(4)?))),
-            evaluated_value,
-            evaluated_value_offset: FrameRelative(i128::from(u64_from_index(name_end))),
-            comment: None,
-            flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
-            text_value: None,
-            trailer_flags: TrailerFlagNotes::default(),
-            compact_null_owner: false,
-            header_flag: false,
-        }))
-    })();
-    parsed.transpose()
-}
-
-fn parse_legacy_design_parameter(
-    payload: &[u8],
-    class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
-    record_index: u32,
-) -> Result<Option<ParsedDesignParameter>, CodecError> {
-    let parsed = (|| {
-        if payload.get(11..25)? != [0; 14]
-            || payload.get(29) != Some(&1)
-            || payload.get(34..40)? != [0; 6]
-        {
-            return None;
-        }
-        let source_ordinal = View::u32_le_at(payload, 25)?;
-        let owner_record_index = View::u32_le_at(payload, 30)?;
-        let expression_at = 40;
-        let (expression, expression_end) = parameter_text!(payload, expression_at, 1..=256);
-        let source_kind_at = expression_end.checked_add(5)?;
-        if payload.get(expression_end..source_kind_at)? != [0; 5] {
-            return None;
-        }
-        let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
-        let unit_at = source_kind_end;
-        let (unit, unit_end) = parameter_text!(payload, unit_at, 0..=64);
-        let name_at = unit_end;
-        let (name, name_end) = parameter_text!(payload, name_at, 0..=256);
-        let evaluated_value = View::f64_le_at(payload, name_end)?;
-        if !is_parameter_tail(payload.get(name_end.checked_add(8)?..)?) || source_kind.is_empty() {
-            return None;
-        }
-        let unit = if unit.is_empty() {
-            None
-        } else {
-            Some(ParsedParameterUnit {
-                value: unit,
-                offset: FrameRelative(i128::from(u64_from_index(unit_at.checked_add(4)?))),
-            })
+            evaluated_value_at: name_end,
         };
-        Some(Ok(ParsedDesignParameter {
-            class_tag,
-            record_index,
-            source_ordinal,
-            source_kind,
-            document: None,
-            owner_record_index: Some(owner_record_index),
-            family_discriminator: None,
-            discriminator_offset: 0,
-            expression,
-            expression_offset: FrameRelative(i128::from(u64_from_index(
-                expression_at.checked_add(4)?,
-            ))),
-            source_kind_offset: FrameRelative(i128::from(u64_from_index(
-                source_kind_at.checked_add(4)?,
-            ))),
-            unit,
-            name,
-            name_offset: FrameRelative(i128::from(u64_from_index(name_at.checked_add(4)?))),
-            evaluated_value,
-            evaluated_value_offset: FrameRelative(i128::from(u64_from_index(name_end))),
-            comment: None,
-            flags: cadmpeg_f3d_native::records::parameters::DesignParameterFlags::default(),
-            text_value: None,
-            trailer_flags: TrailerFlagNotes::default(),
-            compact_null_owner: false,
-            header_flag: false,
-        }))
-    })();
-    parsed.transpose()
+        Some(ParsedDesignParameter {
+            document: owner_record_index.is_none().then_some(true),
+            ..ParsedDesignParameter::new(
+                payload,
+                class_tag,
+                record_index,
+                source_ordinal,
+                owner_record_index,
+                body,
+            )?
+        })
+    })()
 }
 
 pub(crate) const PARAMETER_OWNER_TYPE_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
@@ -1509,18 +1401,17 @@ pub(crate) fn decode_parameter_owners(
     {
         return Ok(DecodedParameterOwners::default());
     }
-    let mut headers_by_stream = HashMap::<&str, HashMap<u32, &DesignRecordHeader>>::new();
+    let mut headers_by_stream = HashMap::<&str, HashMap<u32, Option<&DesignRecordHeader>>>::new();
     for header in headers {
         let Some(stream) = native_stream(&header.id) else {
             continue;
         };
         let stream_headers = headers_by_stream.entry(stream).or_default();
-        if stream_headers.insert(header.record_index, header).is_some() {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Fusion Design stream has duplicate primary headers for record {}",
-                header.record_index
-            )));
-        }
+        // Two headers of one record number name no record.
+        stream_headers
+            .entry(header.record_index)
+            .and_modify(|found| *found = None)
+            .or_insert(Some(header));
     }
     let mut streams = HashMap::new();
     for entry in scan
@@ -1569,14 +1460,15 @@ pub(crate) fn decode_parameter_owners(
         let Some(owner_index) = parameter.owner_record_index() else {
             continue;
         };
-        let malformed = |invariant: &str| {
+        let overflow = || {
             crate::design::text::malformed_design(format_args!(
-                "Fusion Design parameter {} owner {} {invariant}",
-                parameter.record_index, owner_index
+                "Fusion Design parameter trailer flag count overflows usize"
             ))
         };
-        let scope = native_stream(&parameter.id)
-            .ok_or_else(|| malformed("has no Design stream identity"))?;
+        let Some(scope) = native_stream(&parameter.id) else {
+            unparsed.push(parameter.id.clone());
+            continue;
+        };
         if let Some((ordinal, flagged)) = emitted.get(&(scope.to_owned(), owner_index)).copied() {
             if out[ordinal].parameter_record_index() != parameter.record_index {
                 unparsed.push(parameter.id.clone());
@@ -1585,36 +1477,32 @@ pub(crate) fn decode_parameter_owners(
             if flagged {
                 if let Some((entry, _, _)) = streams.get(scope) {
                     let count = trailer_flag_counts.entry(entry.name.clone()).or_default();
-                    *count = count
-                        .checked_add(1)
-                        .ok_or_else(|| malformed("trailer flag count overflows usize"))?;
+                    *count = count.checked_add(1).ok_or_else(overflow)?;
                 }
             }
             continue;
         }
-        let Some(header) = headers_by_stream
+        let header = headers_by_stream
             .get(scope)
             .and_then(|headers| headers.get(&owner_index))
             .copied()
+            .flatten();
+        let (Some(header), Some((entry, records, owner_typed))) = (header, streams.get(scope))
         else {
+            unparsed.push(parameter.id.clone());
             continue;
         };
-        let (entry, records, owner_typed) = streams
-            .get(scope)
-            .ok_or_else(|| malformed("has no containing Design BulkStream"))?;
         let bytes = scan.entry_bytes(&entry.name)?;
-        let at = usize::try_from(header.byte_offset)
-            .map_err(|_| malformed("primary header offset exceeds the platform address space"))?;
-        if records.frames(owner_index).next().is_none() {
+        let frame = usize::try_from(header.byte_offset).ok().and_then(|at| {
+            let end = records
+                .frames(owner_index)
+                .find_map(|(start, end)| (start == at).then_some(end))?;
+            Some((at, bytes.get(at..end)?))
+        });
+        let Some((at, frame)) = frame else {
+            unparsed.push(parameter.id.clone());
             continue;
-        }
-        let end = records
-            .frames(owner_index)
-            .find_map(|(start, end)| (start == at).then_some(end))
-            .ok_or_else(|| malformed("has no following same-index paired header"))?;
-        let frame = bytes
-            .get(at..end)
-            .ok_or_else(|| malformed("frame lies outside its Design BulkStream"))?;
+        };
         let evaluated = cadmpeg_f3d_native::records::identity::Located {
             value: parameter.evaluated_value().get(),
             offset: parameter.evaluated_value_offset(),
@@ -1622,32 +1510,29 @@ pub(crate) fn decode_parameter_owners(
         let parsed = if let Some(text) = parameter.text_value() {
             parse_text_parameter_owner(frame, text, evaluated, header.byte_offset)
         } else {
-            parse_parameter_owner(frame)
-                .or_else(|| {
-                    parse_admitted_legacy_parameter_owner_68(
-                        frame,
-                        evaluated,
-                        header.byte_offset,
-                        owner_typed.contains(&at),
-                    )
-                })
-                .or_else(|| {
-                    parse_admitted_legacy_parameter_owner_88(
-                        frame,
-                        evaluated,
-                        header.byte_offset,
-                        owner_typed.contains(&at),
-                    )
-                })
+            parse_parameter_owner(frame).or_else(|| {
+                [LegacyOwnerForm::Bytes68, LegacyOwnerForm::Bytes88]
+                    .into_iter()
+                    .find_map(|form| {
+                        parse_admitted_legacy_parameter_owner(
+                            frame,
+                            evaluated,
+                            header.byte_offset,
+                            owner_typed.contains(&at),
+                            form,
+                        )
+                    })
+            })
         };
         let Some(parsed) = parsed else {
             unparsed.push(parameter.id.clone());
             continue;
         };
         let trailer_flag = parsed.trailer_flag;
-        let owner = parsed
-            .into_record(&entry.name, header.byte_offset)
-            .ok_or_else(|| malformed("has invalid owner fields or evaluated-value offset"))?;
+        let Some(owner) = parsed.into_record(&entry.name, header.byte_offset) else {
+            unparsed.push(parameter.id.clone());
+            continue;
+        };
         if owner.record_index() != owner_index
             || owner.parameter_record_index() != parameter.record_index
         {
@@ -1657,9 +1542,7 @@ pub(crate) fn decode_parameter_owners(
 
         if trailer_flag {
             let count = trailer_flag_counts.entry(entry.name.clone()).or_default();
-            *count = count
-                .checked_add(1)
-                .ok_or_else(|| malformed("trailer flag count overflows usize"))?;
+            *count = count.checked_add(1).ok_or_else(overflow)?;
         }
         out.push(owner);
     }
@@ -1774,6 +1657,11 @@ fn standalone_scalar_owners(
 pub(super) struct FrameRelative(pub(crate) i128);
 
 impl FrameRelative {
+    /// The frame offset of the text whose u32 length prefix is at `at`.
+    fn after_prefix(at: usize) -> Option<Self> {
+        Some(Self(i128::from(u64_from_index(at.checked_add(4)?))))
+    }
+
     fn between(offset: u64, frame_start: u64) -> Option<Self> {
         Some(Self(
             i128::from(offset).checked_sub(i128::from(frame_start))?,
@@ -2037,9 +1925,6 @@ fn parse_parameter_owner_with(
         }
     };
     let evaluated_value = FiniteReal::new(evaluated_value)?;
-    let consecutive = |first: u32, second: u32, third: u32| {
-        first.checked_add(1) == Some(second) && second.checked_add(1) == Some(third)
-    };
     if !(consecutive(record_index, parameter_record_index, companion_record_index)
         || consecutive(parameter_record_index, record_index, companion_record_index)
         || consecutive(record_index, companion_record_index, parameter_record_index))
@@ -2064,13 +1949,8 @@ fn parse_parameter_owner_with(
     })
 }
 
-#[cfg(test)]
-fn parse_legacy_parameter_owner_68(
-    frame: &[u8],
-    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
-    frame_start: u64,
-) -> Option<ParsedParameterOwner> {
-    parse_admitted_legacy_parameter_owner_68(frame, evaluated, frame_start, false)
+fn consecutive(first: u32, second: u32, third: u32) -> bool {
+    first.checked_add(1) == Some(second) && second.checked_add(1) == Some(third)
 }
 
 /// Whether the scalar lane of a legacy 68-byte owner is zero or stores the
@@ -2086,22 +1966,71 @@ fn legacy_owner_68_scalar_lane(frame: &[u8], evaluated: f64) -> bool {
                 .is_some_and(|scalar| scalar.to_bits() == evaluated.to_bits()))
 }
 
-/// The legacy 68-byte owner grammar, admitted when the frame has the
-/// parameter-owner type (`owner_typed`) or one of the listed class tags.
-fn parse_admitted_legacy_parameter_owner_68(
+#[derive(Clone, Copy)]
+enum LegacyOwnerForm {
+    Bytes68,
+    Bytes88,
+}
+
+/// A legacy owner grammar, admitted when the frame has the parameter-owner type
+/// (`owner_typed`) or one of the class tags of `form`.
+fn parse_admitted_legacy_parameter_owner(
     frame: &[u8],
     evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
     frame_start: u64,
     owner_typed: bool,
+    form: LegacyOwnerForm,
 ) -> Option<ParsedParameterOwner> {
     let (class_tag, after_tag) = lp_ascii_filtered_view(frame, 0, 0..=2000, u8::is_ascii_graphic)?;
-    if !(owner_typed || is_legacy_parameter_owner_68_class(class_tag))
-        || frame.len() != legacy_owner_68::LEN
+    let (length, listed) = match form {
+        LegacyOwnerForm::Bytes68 => (
+            legacy_owner_68::LEN,
+            is_legacy_parameter_owner_68_class(class_tag),
+        ),
+        LegacyOwnerForm::Bytes88 => (
+            legacy_owner_88::LEN,
+            is_legacy_parameter_owner_88_class(class_tag),
+        ),
+    };
+    if !(owner_typed || listed)
+        || frame.len() != length
         || after_tag != indexed_header::RECORD_INDEX
-        || frame.get(legacy_owner_68::ZERO_RUN_8..legacy_owner_68::FIRST_MARKER) != Some(&[0; 8])
+    {
+        return None;
+    }
+    let record_index = View::u32_le_at(frame, indexed_header::RECORD_INDEX)?;
+    let (parameter_record_index, companion_record_index, owned_ordinal, scope_record_index) =
+        match form {
+            LegacyOwnerForm::Bytes68 => legacy_owner_68_fields(frame, evaluated.value)?,
+            LegacyOwnerForm::Bytes88 => legacy_owner_88_fields(frame)?,
+        };
+    if !consecutive(record_index, parameter_record_index, companion_record_index) {
+        return None;
+    }
+    Some(ParsedParameterOwner {
+        frame_length: u64::try_from(length).ok()?,
+        class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
+        record_index,
+        scope_record_index,
+        local_ordinal: 0,
+        evaluated_value: FiniteReal::new(evaluated.value)?,
+        evaluated_value_offset: FrameRelative::between(evaluated.offset, frame_start)?,
+        parameter_record_index,
+        owned_ordinal,
+        variant: None,
+        companion_record_index,
+        text_value: None,
+        trailer_flag: false,
+    })
+}
+
+/// The parameter record, companion record, owned ordinal and scope record of a
+/// 68-byte owner, which states no scope.
+fn legacy_owner_68_fields(frame: &[u8], evaluated: f64) -> Option<(u32, u32, u32, u32)> {
+    if frame.get(legacy_owner_68::ZERO_RUN_8..legacy_owner_68::FIRST_MARKER) != Some(&[0; 8])
         || frame.get(legacy_owner_68::FIRST_MARKER) != Some(&1)
         || frame.get(legacy_owner_68::ZERO_RUN_4..legacy_owner_68::SCALAR_MARKER) != Some(&[0; 4])
-        || !legacy_owner_68_scalar_lane(frame, evaluated.value)
+        || !legacy_owner_68_scalar_lane(frame, evaluated)
         || frame.get(legacy_owner_68::PARAMETER_MARKER) != Some(&1)
         || frame.get(legacy_owner_68::ZERO_RUN_6..legacy_owner_68::OWNED_ORDINAL) != Some(&[0; 6])
         || frame.get(legacy_owner_68::ZERO_RUN_5..legacy_owner_68::FIRST_FLAG) != Some(&[0; 5])
@@ -2116,55 +2045,17 @@ fn parse_admitted_legacy_parameter_owner_68(
     {
         return None;
     }
-    let record_index = View::u32_le_at(frame, indexed_header::RECORD_INDEX)?;
-    let parameter_record_index = View::u32_le_at(frame, legacy_owner_68::PARAMETER_RECORD_INDEX)?;
-    let companion_record_index = View::u32_le_at(frame, legacy_owner_68::COMPANION_RECORD_INDEX)?;
-    let consecutive = |first: u32, second: u32, third: u32| {
-        first.checked_add(1) == Some(second) && second.checked_add(1) == Some(third)
-    };
-    let evaluated_value = FiniteReal::new(evaluated.value)?;
-    if !consecutive(record_index, parameter_record_index, companion_record_index) {
-        return None;
-    }
-    Some(ParsedParameterOwner {
-        frame_length: u64::try_from(legacy_owner_68::LEN).ok()?,
-        class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
-        record_index,
-        scope_record_index: 0,
-        local_ordinal: 0,
-        evaluated_value,
-        evaluated_value_offset: FrameRelative::between(evaluated.offset, frame_start)?,
-        parameter_record_index,
-        owned_ordinal: View::u32_le_at(frame, legacy_owner_68::OWNED_ORDINAL)?,
-        variant: None,
-        companion_record_index,
-        text_value: None,
-        trailer_flag: false,
-    })
+    Some((
+        View::u32_le_at(frame, legacy_owner_68::PARAMETER_RECORD_INDEX)?,
+        View::u32_le_at(frame, legacy_owner_68::COMPANION_RECORD_INDEX)?,
+        View::u32_le_at(frame, legacy_owner_68::OWNED_ORDINAL)?,
+        0,
+    ))
 }
 
-#[cfg(test)]
-fn parse_legacy_parameter_owner_88(
-    frame: &[u8],
-    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
-    frame_start: u64,
-) -> Option<ParsedParameterOwner> {
-    parse_admitted_legacy_parameter_owner_88(frame, evaluated, frame_start, false)
-}
-
-/// The legacy 88-byte owner grammar, admitted when the frame has the
-/// parameter-owner type (`owner_typed`) or one of the listed class tags.
-fn parse_admitted_legacy_parameter_owner_88(
-    frame: &[u8],
-    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
-    frame_start: u64,
-    owner_typed: bool,
-) -> Option<ParsedParameterOwner> {
-    let (class_tag, after_tag) = lp_ascii_filtered_view(frame, 0, 0..=2000, u8::is_ascii_graphic)?;
-    if !(owner_typed || is_legacy_parameter_owner_88_class(class_tag))
-        || frame.len() != legacy_owner_88::LEN
-        || after_tag != indexed_header::RECORD_INDEX
-        || frame.get(legacy_owner_88::ZERO_RUN_8..legacy_owner_88::FIRST_MARKER) != Some(&[0; 8])
+/// The same fields of an 88-byte owner, which repeats a nonzero scope.
+fn legacy_owner_88_fields(frame: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    if frame.get(legacy_owner_88::ZERO_RUN_8..legacy_owner_88::FIRST_MARKER) != Some(&[0; 8])
         || frame.get(legacy_owner_88::FIRST_MARKER) != Some(&1)
         || frame.get(legacy_owner_88::ZERO_RUN_13..legacy_owner_88::PARAMETER_MARKER)
             != Some(&[0; 13])
@@ -2182,8 +2073,6 @@ fn parse_admitted_legacy_parameter_owner_88(
     {
         return None;
     }
-    let record_index = View::u32_le_at(frame, indexed_header::RECORD_INDEX)?;
-    let parameter_record_index = View::u32_le_at(frame, legacy_owner_88::PARAMETER_RECORD_INDEX)?;
     let scope_record_index = View::u32_le_at(frame, legacy_owner_88::SCOPE_RECORD_INDEX)?;
     if scope_record_index == 0
         || View::u32_le_at(frame, legacy_owner_88::REPEATED_SCOPE_RECORD_INDEX)?
@@ -2191,29 +2080,12 @@ fn parse_admitted_legacy_parameter_owner_88(
     {
         return None;
     }
-    let companion_record_index = View::u32_le_at(frame, legacy_owner_88::COMPANION_RECORD_INDEX)?;
-    let consecutive = |first: u32, second: u32, third: u32| {
-        first.checked_add(1) == Some(second) && second.checked_add(1) == Some(third)
-    };
-    let evaluated_value = FiniteReal::new(evaluated.value)?;
-    if !consecutive(record_index, parameter_record_index, companion_record_index) {
-        return None;
-    }
-    Some(ParsedParameterOwner {
-        frame_length: u64::try_from(legacy_owner_88::LEN).ok()?,
-        class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
-        record_index,
+    Some((
+        View::u32_le_at(frame, legacy_owner_88::PARAMETER_RECORD_INDEX)?,
+        View::u32_le_at(frame, legacy_owner_88::COMPANION_RECORD_INDEX)?,
+        View::u32_le_at(frame, legacy_owner_88::OWNED_ORDINAL)?,
         scope_record_index,
-        local_ordinal: 0,
-        evaluated_value,
-        evaluated_value_offset: FrameRelative::between(evaluated.offset, frame_start)?,
-        parameter_record_index,
-        owned_ordinal: View::u32_le_at(frame, legacy_owner_88::OWNED_ORDINAL)?,
-        variant: None,
-        companion_record_index,
-        text_value: None,
-        trailer_flag: false,
-    })
+    ))
 }
 
 pub(crate) fn decode_parameter_companions(
@@ -2418,27 +2290,17 @@ pub(crate) fn end_payloads_at_a_position<'f>(
         .collect()
 }
 
-pub(crate) fn companions_past_a_parameter(
-    companions: &[DesignParameterCompanion],
-    bounds: &CompanionBounds<'_>,
-) -> BTreeMap<String, NamedRecords> {
-    companions_past(companions, |stream, payload| {
-        bounds.passes_a_parameter(stream, payload)
-    })
+/// Where the payload of a companion goes on past its end.
+#[derive(Clone, Copy)]
+pub(crate) enum CompanionBoundary {
+    Parameter,
+    Position,
 }
 
-pub(crate) fn companions_past_a_position(
+pub(crate) fn companions_past(
     companions: &[DesignParameterCompanion],
     bounds: &CompanionBounds<'_>,
-) -> BTreeMap<String, NamedRecords> {
-    companions_past(companions, |stream, payload| {
-        bounds.first_position(stream, payload).is_some()
-    })
-}
-
-fn companions_past(
-    companions: &[DesignParameterCompanion],
-    passes: impl Fn(&str, std::ops::Range<u64>) -> bool,
+    boundary: CompanionBoundary,
 ) -> BTreeMap<String, NamedRecords> {
     let mut passing = BTreeMap::<String, NamedRecords>::new();
     for companion in companions {
@@ -2447,7 +2309,11 @@ fn companions_past(
         else {
             continue;
         };
-        if passes(stream, payload) {
+        let passes = match boundary {
+            CompanionBoundary::Parameter => bounds.passes_a_parameter(stream, payload),
+            CompanionBoundary::Position => bounds.first_position(stream, payload).is_some(),
+        };
+        if passes {
             passing
                 .entry(stream.to_owned())
                 .or_default()

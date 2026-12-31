@@ -525,7 +525,11 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
         );
         let held = bound[0].payload().unwrap();
         assert_eq!((held.byte_offset(), held.byte_length()), payload, "{kind}");
-        let passed = crate::design::decode::parameters::companions_past_a_position(&bound, &bounds);
+        let passed = crate::design::decode::parameters::companions_past(
+            &bound,
+            &bounds,
+            crate::design::decode::parameters::CompanionBoundary::Position,
+        );
         assert_eq!(
             passed
                 .values()
@@ -904,16 +908,16 @@ fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
 }
 
 #[test]
-fn recipe_envelope_reads_the_program_after_the_family_name_and_drops_a_longer_one() {
+fn recipe_envelope_reads_the_program_after_the_family_name_and_reads_only_whole_words() {
     let mut bytes = vec![0u8; 23];
     bytes[11..15].copy_from_slice(&4u32.to_le_bytes());
     bytes[15..19].copy_from_slice(b"name");
     bytes[19..23].copy_from_slice(&7i32.to_le_bytes());
-    let kept = super::recipe_envelope(&bytes, 0, 15, 4, 23, 4).unwrap();
+    let kept = super::recipe_envelope(&bytes, 0, 15, 4, 23).unwrap();
     assert_eq!(kept.prefix_offset, 11);
     assert!(kept.prefix_bytes.is_empty());
     assert!(kept.references.is_empty());
     assert_eq!(kept.program_at, 19);
     assert_eq!(kept.program, vec![7]);
-    assert!(super::recipe_envelope(&bytes, 0, 15, 4, 23, 3).is_none());
+    assert!(super::recipe_envelope(&bytes, 0, 15, 4, 22).is_none());
 }

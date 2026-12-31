@@ -219,7 +219,6 @@ pub(crate) fn decode_dimension_recipe_records(
                 recipe_offset,
                 construction_recipe_family_name_len(recipe.kind),
                 record_end,
-                usize::MAX,
             ) else {
                 continue;
             };
@@ -992,6 +991,24 @@ impl<'a> RecipeTags<'a> {
         }
     }
 
+    /// Binds each reference unless `bound` already holds, and returns the faces
+    /// of the recipe's own reference.
+    pub(crate) fn answer_faces(
+        &self,
+        owner: &str,
+        references: &mut [cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+        recipe: Option<i64>,
+        bound: bool,
+    ) -> Vec<cadmpeg_ir::ids::FaceId> {
+        let tags = self.answering(owner, references, recipe);
+        if !bound {
+            for reference in references.iter_mut() {
+                tags.bind_answer(reference, owner);
+            }
+        }
+        recipe.map_or_else(Vec::new, |id| tags.recipe_faces(id, references, owner))
+    }
+
     pub(crate) fn bind(
         &self,
         reference: &mut cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
@@ -1205,22 +1222,39 @@ pub(super) struct RecipeEnvelope {
     pub(super) program: Vec<i32>,
 }
 
+// resource-cap: MAX_RECIPE_PROGRAM_BYTES = N
+const MAX_RECIPE_PROGRAM_BYTES: usize = 256 * 1024;
+
+/// The [`recipe_envelope`] of an operand recipe. A program over the limit is an
+/// error that the reader of the operand reports.
+pub(super) fn operand_recipe_envelope(
+    bytes: &[u8],
+    record_at: usize,
+    recipe_at: usize,
+    family_name_len: usize,
+    program_end: usize,
+) -> Option<Result<RecipeEnvelope, CodecError>> {
+    let length = program_end.checked_sub(recipe_at.checked_add(family_name_len)?)?;
+    if length > MAX_RECIPE_PROGRAM_BYTES && length.is_multiple_of(4) {
+        recipe_record_prefix(bytes, record_at, recipe_at, family_name_len)?;
+        return Some(Err(CodecError::malformed(format_args!(
+            "recipe program at byte {recipe_at} has {length} bytes, over the limit of {MAX_RECIPE_PROGRAM_BYTES}"
+        ))));
+    }
+    recipe_envelope(bytes, record_at, recipe_at, family_name_len, program_end).map(Ok)
+}
+
 /// Prefix, selector references and i32 program of one construction recipe.
-/// A program longer than `max_program_bytes` is not that recipe.
 pub(super) fn recipe_envelope(
     bytes: &[u8],
     record_at: usize,
     recipe_at: usize,
     family_name_len: usize,
     program_end: usize,
-    max_program_bytes: usize,
 ) -> Option<RecipeEnvelope> {
     let (prefix_at, prefix) = recipe_record_prefix(bytes, record_at, recipe_at, family_name_len)?;
     let prefix_offset = u64::try_from(prefix_at).ok()?;
     let program_at = recipe_at.checked_add(family_name_len)?;
-    if program_end.checked_sub(program_at)? > max_program_bytes {
-        return None;
-    }
     let references = decode_recipe_references(prefix, prefix_offset);
     let program = contiguous_i32_program(bytes, program_at, program_end)?;
     Some(RecipeEnvelope {

@@ -1634,3 +1634,14 @@ fn acis_binary_history_archive_reads_header_version_and_boundary() {
     assert_eq!(archive.state_count(), 1);
     assert_eq!(archive.active_count(), 2);
 }
+
+#[test]
+fn a_stream_that_differs_in_one_interior_byte_has_its_own_fingerprint() {
+    let first = vec![0_u8; 1024];
+    let mut second = first.clone();
+    second[261] = 1;
+    assert_ne!(
+        super::raw::fingerprint(&first),
+        super::raw::fingerprint(&second)
+    );
+}

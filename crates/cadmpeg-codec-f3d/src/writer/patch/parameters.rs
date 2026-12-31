@@ -370,7 +370,7 @@ fn replacement(
     let start = usize::try_from(record.byte_offset()).ok()?;
     let end = next_indexed_record_offset(bulk, start.checked_add(11)?).unwrap_or(bulk.len());
     let frame = bulk.get(start..end)?;
-    let parsed = decode_parameter_frame(frame, stream, start).ok()??;
+    let parsed = decode_parameter_frame(frame, stream, start)?;
     if parsed.id != record.id {
         return None;
     }
@@ -426,7 +426,7 @@ fn replacement(
     };
     let mut written = frame.to_vec();
     edit.write(&mut written, start)?;
-    let written = decode_parameter_frame(&written, stream, start).ok()??;
+    let written = decode_parameter_frame(&written, stream, start)?;
     if written.id != record.id
         || edit
             .expression

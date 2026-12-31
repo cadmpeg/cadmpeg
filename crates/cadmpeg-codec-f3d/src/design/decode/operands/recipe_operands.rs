@@ -8,10 +8,8 @@ use super::recipe_structure::{
     edge_recipe_local_topology_references, edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
 use super::tail_marker::{nested_record, NESTED_AFTER_MARKER};
-use crate::design::decode::dimension_frames::{recipe_envelope, recipe_record_prefix};
+use crate::design::decode::dimension_frames::{operand_recipe_envelope, recipe_record_prefix};
 
-// resource-cap: MAX_RECIPE_OPERAND_PROGRAM_BYTES = 4
-const MAX_RECIPE_OPERAND_PROGRAM_BYTES: usize = 64 * 1024;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::metastream::{indexed_record_offsets, next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::DecodeContext;
@@ -66,8 +64,8 @@ pub(crate) fn parse_vertex_recipe(
     stream: &str,
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
-) -> Option<DesignVertexRecipe> {
-    let parsed = parse_recipe_operand(
+) -> Option<Result<DesignVertexRecipe, CodecError>> {
+    let parsed = match parse_recipe_operand(
         bytes,
         records,
         stream,
@@ -77,7 +75,10 @@ pub(crate) fn parse_vertex_recipe(
             ConstructionRecipeKind::Vertex,
             RecipeOperandTerminator::RecordDelta(5),
         ),
-    )?;
+    )? {
+        Ok(parsed) => parsed,
+        Err(error) => return Some(Err(error)),
+    };
     DesignVertexRecipe::try_new(
         cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexRecipeDraft {
             record_index: header.record_index,
@@ -99,6 +100,7 @@ pub(crate) fn parse_vertex_recipe(
         },
     )
     .ok()
+    .map(Ok)
 }
 
 pub(crate) fn parse_recipe_operand(
@@ -108,7 +110,7 @@ pub(crate) fn parse_recipe_operand(
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],
     (recipe_kind, terminator): (ConstructionRecipeKind, RecipeOperandTerminator),
-) -> Option<ParsedRecipeOperand> {
+) -> Option<Result<ParsedRecipeOperand, CodecError>> {
     let family_name = crate::design::RECIPES
         .iter()
         .find_map(|(name, kind)| (*kind == recipe_kind).then_some(*name))?;
@@ -174,16 +176,18 @@ pub(crate) fn parse_recipe_operand(
     {
         return None;
     }
-    let envelope = recipe_envelope(
+    let envelope = match operand_recipe_envelope(
         bytes,
         nested.at,
         usize::try_from(recipe.byte_offset).ok()?,
         family_name.len(),
         usize::try_from(next_byte_offset).ok()?,
-        MAX_RECIPE_OPERAND_PROGRAM_BYTES,
-    )?;
+    )? {
+        Ok(envelope) => envelope,
+        Err(error) => return Some(Err(error)),
+    };
     let recipe_id = recipe.id.clone();
-    Some(ParsedRecipeOperand {
+    Some(Ok(ParsedRecipeOperand {
         paired_byte_offset: u64::try_from(nested.paired_at).ok()?,
         paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
             .ok()?,
@@ -197,7 +201,7 @@ pub(crate) fn parse_recipe_operand(
         recipe_program: envelope.program,
         next_record_index,
         next_byte_offset,
-    })
+    }))
 }
 
 pub(super) fn parse_edge_operand(
@@ -270,6 +274,10 @@ pub(super) fn parse_edge_operand(
                 ),
             )
         })?;
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => return Some(Err(error)),
+    };
     let budget = cadmpeg_core::decode::WorkBudget::new(RECIPE_SIDE_SEARCH_WORK);
     let recipe_structure = match edge_recipe_structure_within(ctx, &budget, &parsed.recipe_program)
     {

@@ -52,7 +52,6 @@ fn the_first_flag_of_the_wide_trailer_stays_uninterpreted() {
         ([0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], false, true),
     ] {
         let parsed = super::super::parse_design_parameter(&wide_owned(trailer))
-            .expect("no decode error")
             .expect("wide owned parameter");
         assert_eq!(
             parsed.trailer_flags.uninterpreted, uninterpreted,

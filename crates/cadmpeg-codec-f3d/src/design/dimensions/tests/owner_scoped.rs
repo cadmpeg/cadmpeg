@@ -491,7 +491,6 @@ fn preceding_incident_angular_dimension_excludes_later_symmetric_geometry() {
         "d1",
         3.0 * std::f64::consts::FRAC_PI_4,
     ))
-    .unwrap()
     .expect("angular parameter")
     .into_record("Design/BulkStream.dat", 100)
     .expect("located parameter");

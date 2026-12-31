@@ -108,7 +108,8 @@ pub(crate) fn bind_work_point_input_carriers(
                 let Some(header) = input_header else {
                     return Ok(());
                 };
-                if let Some(recipe) = parse_vertex_recipe(bytes, &records, &stream, header, recipes)
+                if let Some(recipe) =
+                    parse_vertex_recipe(bytes, &records, &stream, header, recipes).transpose()?
                 {
                     input
                         .try_set_carrier(Some(Box::new(
@@ -262,8 +263,9 @@ const RECIPE_RECORD_TYPE_GUID: &str = "7ACC2A03-0261-4879-A14A-A93D661A5BDC";
 /// them, on the frame of each `WorkPlane` whose placement has `refType` 4 its
 /// line selection, as `work_plane_line_input` reads it, and on the frame of
 /// each `WorkPlane` whose placement has `refType` 11 the face and vertex
-/// recipe selections among them, as `work_plane_recipe_input` reads them. A
-/// frame with no such member keeps no list.
+/// recipe selections among them, as `work_plane_recipe_input` reads them, and
+/// on the frame of each offset `WorkPlane` its entity and sketch profile
+/// selections. A frame with no such member keeps no list.
 pub(crate) fn bind_work_plane_input_selections(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -271,7 +273,9 @@ pub(crate) fn bind_work_plane_input_selections(
     types: &[SegmentType],
     placements: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
     recipes: &[ConstructionRecipe],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    use crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE;
     for scope in scopes.iter_mut() {
         if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
             || scope.work_plane_frame().is_none()
@@ -288,6 +292,7 @@ pub(crate) fn bind_work_plane_input_selections(
                     ANGLE_REF_TYPE,
                     LINE_ANGLE_REF_TYPE,
                     TANGENT_REF_TYPE,
+                    OFFSET_REF_TYPE,
                     crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
                 ]
                 .contains(ref_type)
@@ -312,9 +317,9 @@ pub(crate) fn bind_work_plane_input_selections(
             .filter_map(|record_index| header_index.get(&(stream.as_str(), *record_index)))
             .copied()
             .collect::<Vec<_>>();
-        let selections = member_headers
-            .iter()
-            .filter_map(|header| {
+        let mut selections = Vec::new();
+        for &header in &member_headers {
+            let selection = (|| {
                 if ref_type == ANGLE_REF_TYPE {
                     return work_plane_input_selection(bytes, &registrations, header)
                         .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Entity)
@@ -322,16 +327,27 @@ pub(crate) fn bind_work_plane_input_selections(
                             work_plane_path_curve_selection(bytes, &registrations, header).map(
                                 cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchCurve,
                             )
-                        });
+                        })
+                        .map(Ok);
+                }
+                if ref_type == OFFSET_REF_TYPE {
+                    return work_plane_input_selection(bytes, &registrations, header)
+                        .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Entity)
+                        .or_else(|| {
+                            work_plane_sketch_profile_input(bytes, &records, &registrations, header)
+                                .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchProfile)
+                        })
+                        .map(Ok);
                 }
                 if ref_type == LINE_ANGLE_REF_TYPE {
-                    return work_plane_line_input(bytes, &registrations, header);
+                    return work_plane_line_input(bytes, &registrations, header).map(Ok);
                 }
                 if ref_type
                     == crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE
                 {
                     return work_plane_path_curve_selection(bytes, &registrations, header)
-                        .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchCurve);
+                        .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchCurve)
+                        .map(Ok);
                 }
                 let limit = member_headers
                     .iter()
@@ -347,9 +363,29 @@ pub(crate) fn bind_work_plane_input_selections(
                     (recipes, &registrations),
                     limit,
                 )
-                .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Recipe)
-            })
-            .collect::<Vec<_>>();
+                .map(|recipe| {
+                    recipe.map(
+                        cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Recipe,
+                    )
+                })
+            })();
+            let Some(selection) = selection else {
+                continue;
+            };
+            let record = DesignRecord::entity(&entry.name, header.record_index);
+            selections.extend(recover(
+                selection,
+                losses,
+                Cause::Unreadable,
+                usize::try_from(header.byte_offset)
+                    .ok()
+                    .map_or(record, |offset| record.at(offset)),
+                format_args!(
+                    "WorkPlane input record {} in {}",
+                    header.record_index, entry.name
+                ),
+            )?);
+        }
         if let Some(frame) = scope.work_plane_frame_mut() {
             frame.input_selections = (!selections.is_empty()).then_some(selections);
         }
@@ -416,7 +452,9 @@ pub(in crate::design::decode) fn work_plane_recipe_input(
     header: &DesignRecordHeader,
     (recipes, registrations): (&[ConstructionRecipe], &Registrations<'_>),
     limit: u64,
-) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneRecipeInput> {
+) -> Option<
+    Result<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneRecipeInput, CodecError>,
+> {
     use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
     if !registered_recipe_selection(registrations, header.record_index) {
         return None;
@@ -425,7 +463,7 @@ pub(in crate::design::decode) fn work_plane_recipe_input(
     let mut read = [ConstructionRecipeKind::Face, ConstructionRecipeKind::Vertex]
         .into_iter()
         .filter_map(|kind| {
-            super::recipe_operands::parse_recipe_operand(
+            let parsed = super::recipe_operands::parse_recipe_operand(
                 bytes,
                 records,
                 stream,
@@ -437,34 +475,46 @@ pub(in crate::design::decode) fn work_plane_recipe_input(
                         limit,
                     },
                 ),
-            )
-            .filter(|parsed| {
-                usize::try_from(parsed.recipe_record_byte_offset)
-                    .ok()
-                    .and_then(|at| at.checked_add(crate::layout::indexed_design_record_header::LEN))
-                    .and_then(|after| crate::metastream::next_indexed_record_offset(bytes, after))
-                    .and_then(|next| u64::try_from(next).ok())
-                    == Some(parsed.next_byte_offset)
-                    && recipes
-                        .iter()
-                        .filter(|recipe| {
-                            native_stream(&recipe.id) == Some(stream)
-                                && recipe.byte_offset > parsed.recipe_record_byte_offset
-                                && recipe.byte_offset < parsed.next_byte_offset
+            )?;
+            let parsed = match parsed {
+                Ok(parsed) => parsed,
+                Err(error) => return Some(Err(error)),
+            };
+            Some(parsed)
+                .filter(|parsed| {
+                    usize::try_from(parsed.recipe_record_byte_offset)
+                        .ok()
+                        .and_then(|at| {
+                            at.checked_add(crate::layout::indexed_design_record_header::LEN)
                         })
-                        .count()
-                        == 1
-            })
-            .map(|parsed| (kind, parsed.recipe_id))
+                        .and_then(|after| {
+                            crate::metastream::next_indexed_record_offset(bytes, after)
+                        })
+                        .and_then(|next| u64::try_from(next).ok())
+                        == Some(parsed.next_byte_offset)
+                        && recipes
+                            .iter()
+                            .filter(|recipe| {
+                                native_stream(&recipe.id) == Some(stream)
+                                    && recipe.byte_offset > parsed.recipe_record_byte_offset
+                                    && recipe.byte_offset < parsed.next_byte_offset
+                            })
+                            .count()
+                            == 1
+                })
+                .map(|parsed| Ok((kind, parsed.recipe_id)))
         });
-    let (recipe_kind, recipe_id) = read.next()?;
-    read.next().is_none().then_some(
+    let (recipe_kind, recipe_id) = match read.next()? {
+        Ok(read) => read,
+        Err(error) => return Some(Err(error)),
+    };
+    read.next().is_none().then_some(Ok(
         cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneRecipeInput {
             record_index: header.record_index,
             recipe_id,
             recipe_kind,
         },
-    )
+    ))
 }
 
 /// The type row of each entity that only one row registers.
@@ -855,14 +905,16 @@ pub(crate) fn bind_work_plane_constructions(
         else {
             continue;
         };
-        let inputs = [first_input, second_input, third_input];
         let scope_record = DesignRecord::entity(&entry.name, scope.record_index);
         let scope_record = usize::try_from(scope.byte_offset())
             .ok()
             .map_or(scope_record, |offset| scope_record.at(offset));
         let Some(construction) = recover(
-            DesignWorkPlaneConstruction::try_new(*placement_record_index, Box::new(inputs))
-                .map_err(CodecError::malformed),
+            first_input.and_then(|first_input| {
+                let inputs = [first_input, second_input?, third_input?];
+                DesignWorkPlaneConstruction::try_new(*placement_record_index, Box::new(inputs))
+                    .map_err(CodecError::malformed)
+            }),
             &mut losses,
             Cause::Unreadable,
             scope_record,
@@ -985,58 +1037,6 @@ pub(crate) fn bind_primitive_support_selections(
                 stored.support_selection = selection;
             }
             _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// Bind on the frame of each `WorkPlane` whose placement has `refType` 2 every
-/// reference member that `work_plane_input_selection` reads as an entity
-/// selection or `work_plane_sketch_profile_input` reads as a sketch-profile
-/// selection, in table order. A frame with no such member keeps no list.
-pub(crate) fn bind_offset_plane_parent_selections(
-    scan: &ContainerScan,
-    scopes: &mut [DesignParameterScope],
-    header_index: &OperandHeaderIndex,
-    types: &[SegmentType],
-    placements: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
-) -> Result<(), CodecError> {
-    use crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE;
-    use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
-    for scope in scopes.iter_mut() {
-        if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
-            || scope.work_plane_frame().is_none()
-            || unique_placement(scope, placements)
-                .is_none_or(|placement| placement.fields.ref_type.value != OFFSET_REF_TYPE)
-        {
-            continue;
-        }
-        let Some(stream) = native_stream(&scope.id) else {
-            continue;
-        };
-        let stream = stream.to_owned();
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, &stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let records = scan.design_record_offsets(&entry.name)?;
-        let registrations = stream_registrations(types, &entry.name);
-        let selections = scope
-            .reference_members()
-            .values()
-            .filter_map(|record_index| header_index.get(&(stream.as_str(), *record_index)))
-            .filter_map(|header| {
-                work_plane_input_selection(bytes, &registrations, header)
-                    .map(DesignWorkPlaneInput::Entity)
-                    .or_else(|| {
-                        work_plane_sketch_profile_input(bytes, &records, &registrations, header)
-                            .map(DesignWorkPlaneInput::SketchProfile)
-                    })
-            })
-            .collect::<Vec<_>>();
-        if let Some(frame) = scope.work_plane_frame_mut() {
-            frame.input_selections = (!selections.is_empty()).then_some(selections);
         }
     }
     Ok(())

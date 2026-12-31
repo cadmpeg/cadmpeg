@@ -18,7 +18,6 @@ fn parameter(owner: Option<u32>, source_kind: &str, byte_offset: u64) -> DesignP
 
 pub(super) fn located(record: &[u8], byte_offset: u64) -> DesignParameter {
     crate::design::decode::parameters::parse_design_parameter(record)
-        .unwrap()
         .expect("generated parameter")
         .into_record(STREAM, byte_offset)
         .expect("located parameter")

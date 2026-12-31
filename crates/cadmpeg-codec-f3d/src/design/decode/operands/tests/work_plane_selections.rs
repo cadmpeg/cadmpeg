@@ -177,6 +177,7 @@ fn a_tangent_plane_input_reads_the_one_face_or_vertex_recipe_of_its_envelope() {
             ),
             limit,
         )
+        .map(Result::unwrap)
         .map(|input| {
             (
                 input.record_index,

@@ -280,6 +280,7 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
     groups: &[DesignConstructionOperandGroup],
     header_index: &OperandHeaderIndex,
     recipes: &[ConstructionRecipe],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignEdgeTreatmentVertexOperand>, CodecError> {
     let groups = ScopeGroups::of(groups);
     let mut out = Vec::new();
@@ -319,6 +320,22 @@ pub(crate) fn decode_edge_treatment_vertex_operands(
                 continue;
             };
             let Some(recipe) = parse_vertex_recipe(bytes, &records, stream, header, recipes) else {
+                continue;
+            };
+            let record = DesignRecord::entity(&entry.name, header.record_index);
+            let Some(recipe) = recover(
+                recipe,
+                losses,
+                Cause::Unreadable,
+                usize::try_from(header.byte_offset)
+                    .ok()
+                    .map_or(record, |offset| record.at(offset)),
+                format_args!(
+                    "Edge treatment vertex record {} in {}",
+                    header.record_index, entry.name
+                ),
+            )?
+            else {
                 continue;
             };
             let (Ok(scope_reference_ordinal), Ok(group_member_ordinal)) = (

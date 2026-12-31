@@ -1210,13 +1210,9 @@ fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
             }
         }
         hasher.write_usize(design_type.entities.len());
-        let mut ent_xor = 0_u64;
         for &entity_id in design_type.entities.values() {
-            let mut item = IdentityHasher::default();
-            item.write_u64(entity_id);
-            ent_xor ^= item.finish();
+            hasher.write_u64(entity_id);
         }
-        hasher.write_u64(ent_xor);
     }
     hasher.finish()
 }

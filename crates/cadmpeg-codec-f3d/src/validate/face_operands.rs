@@ -110,17 +110,12 @@ pub(super) fn validate_face_operands<'a>(
             })
             .map(i64::from)
             .filter(|value| *value >= 0);
-        let recipe_tags =
-            ctx.recipe_tags
-                .answering(&operand.id, &expected_references, recipe_design_reference);
-        if !historical_candidates_retained {
-            for reference in &mut expected_references {
-                recipe_tags.bind_answer(reference, &operand.id);
-            }
-        }
-        let joined_faces = recipe_design_reference.map_or_else(Vec::new, |design_reference| {
-            recipe_tags.recipe_faces(design_reference, &expected_references, &operand.id)
-        });
+        let joined_faces = ctx.recipe_tags.answer_faces(
+            &operand.id,
+            &mut expected_references,
+            recipe_design_reference,
+            historical_candidates_retained,
+        );
         let expected_faces = joined_faces.iter().collect::<Vec<_>>();
         let referenced_faces = expected_references
             .iter()

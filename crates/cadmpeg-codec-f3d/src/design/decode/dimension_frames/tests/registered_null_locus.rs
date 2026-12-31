@@ -102,7 +102,6 @@ fn decode(frame: Frame, null_slot: u32, registered: Option<u64>) -> usize {
     );
     let dimension: DesignParameter =
         crate::design::decode::parameters::parse_design_parameter(&dimension)
-            .unwrap()
             .expect("generated parameter")
             .into_record(STREAM, owner_offset + 10)
             .expect("located parameter");

@@ -12,8 +12,8 @@ use crate::test_support::{counted_reference_record, put_reference};
 use cadmpeg_core::serde_erase::json;
 
 use super::{
-    decode_parameters, parse_design_parameter_record, parse_legacy_parameter_owner_68,
-    parse_legacy_parameter_owner_88, parse_parameter_owner, parse_text_parameter_owner,
+    decode_parameters, parse_admitted_legacy_parameter_owner, parse_design_parameter_record,
+    parse_parameter_owner, parse_text_parameter_owner, LegacyOwnerForm, ParsedParameterOwner,
 };
 use crate::design::test_support::{parameter_owner_frame, parameter_record};
 use crate::test_support::lp_utf16;
@@ -34,6 +34,24 @@ mod tail_forms;
 mod text_owner;
 mod typed_legacy_form;
 mod unparsed_frames;
+
+fn parse_legacy_parameter_owner_68(
+    frame: &[u8],
+    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
+    frame_start: u64,
+) -> Option<ParsedParameterOwner> {
+    let form = LegacyOwnerForm::Bytes68;
+    parse_admitted_legacy_parameter_owner(frame, evaluated, frame_start, false, form)
+}
+
+fn parse_legacy_parameter_owner_88(
+    frame: &[u8],
+    evaluated: cadmpeg_f3d_native::records::identity::Located<f64>,
+    frame_start: u64,
+) -> Option<ParsedParameterOwner> {
+    let form = LegacyOwnerForm::Bytes88;
+    parse_admitted_legacy_parameter_owner(frame, evaluated, frame_start, false, form)
+}
 
 fn parameter_type_metadata() -> Vec<u8> {
     crate::test_support::streams_fixture::design_metastream_with_records(
@@ -623,6 +641,64 @@ fn every_parsed_parameter_owner_frame_is_a_valid_owner_record() {
 }
 
 #[test]
+fn a_bad_owner_record_is_listed_and_the_other_owners_are_read() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let parameter = |record_index: u32, owner: u32, byte_offset: u64| {
+        let frame = typed_parameter_record(record_index, Some(owner), "Distance");
+        crate::design::decode::parameters::parse_design_parameter_record(&frame)
+            .map(|parsed| {
+                let mut parsed = parsed;
+                parsed.id =
+                    cadmpeg_f3d_native::ids::native_design_parameter_id(stream, byte_offset);
+                parsed
+            })
+            .expect("parameter frame")
+    };
+    let header = |record_index: u32, byte_offset: u64, ordinal: usize| {
+        cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+            id: cadmpeg_f3d_native::ids::native_design_record_header_id(stream, ordinal),
+            record_index,
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "292".to_owned(),
+            )
+            .unwrap(),
+            byte_offset,
+        }
+    };
+    let mut bulk = parameter_owner_frame();
+    let mut paired = [0; 11];
+    paired[0..4].copy_from_slice(&3u32.to_le_bytes());
+    paired[4..7].copy_from_slice(b"293");
+    paired[7..11].copy_from_slice(&44u32.to_le_bytes());
+    bulk.extend_from_slice(&paired);
+    let lone = bulk.len();
+    let mut unpaired = paired;
+    unpaired[7..11].copy_from_slice(&54u32.to_le_bytes());
+    bulk.extend_from_slice(&unpaired);
+    let lone = u64::try_from(lone).unwrap();
+
+    let good = parameter(45, 44, 200);
+    let unpaired = parameter(55, 54, 300);
+    let repeated = parameter(65, 64, 400);
+    let unheaded = parameter(75, 74, 500);
+    let headers = [
+        header(44, 0, 0),
+        header(54, lone, 1),
+        header(64, 0, 2),
+        header(64, lone, 3),
+    ];
+    let parameters = [good, unpaired.clone(), repeated.clone(), unheaded.clone()];
+    let owners = with_scan(&manifest_archive(&[(stream, &bulk)]), |scan| {
+        crate::design::decode::parameters::decode_parameter_owners(scan, &parameters, &headers)
+    })
+    .expect("a bad owner does not stop the decode");
+
+    assert_eq!(owners.owners.len(), 1);
+    assert_eq!(owners.owners[0].record_index(), 44);
+    assert_eq!(owners.unparsed, [unpaired.id, repeated.id, unheaded.id]);
+}
+
+#[test]
 fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
     fn paired_header() -> [u8; 11] {
         let mut header = [0; 11];
@@ -1000,14 +1076,11 @@ fn frame_relative_offsets_refuse_to_saturate_at_the_end_of_the_address_space() {
     let payload = parameter_record(None, "1", "User Parameter", None, "p", 1.0);
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     assert!(super::parse_design_parameter(&payload)
-        .unwrap()
         .expect("parsed parameter")
         .into_record(stream, u64::MAX)
         .is_none());
 
-    let parsed = super::parse_design_parameter(&payload)
-        .unwrap()
-        .expect("parsed parameter");
+    let parsed = super::parse_design_parameter(&payload).expect("parsed parameter");
     assert!(super::locate_design_parameter(parsed, stream, usize::MAX).is_none());
 }
 

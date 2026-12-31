@@ -136,6 +136,43 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
     assert_eq!(ordinary.recipe_record_index(), MEMBER + 3);
 }
 
+#[test]
+fn a_recipe_program_over_the_limit_is_refused_and_not_passed_over() {
+    let scope = DesignParameterScope::try_empty(
+        &format!("{STREAM}:design-parameter-scope#60"),
+        DesignFeatureKind::Fillet,
+        SCOPE,
+    )
+    .unwrap();
+    let program = vec![0; 70_000];
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"311", MEMBER);
+    close_member(&mut bytes, MEMBER, MARKER);
+    let recipe = recipe_record(
+        &mut bytes,
+        MEMBER + 3,
+        ConstructionRecipeKind::Edge,
+        &program,
+    );
+    indexed_header(&mut bytes, *b"324", MEMBER + 4);
+    marker_record(&mut bytes, &[0; 18]);
+    let operand = with_test_decode_context(|ctx| {
+        parse_edge_operand(
+            ctx,
+            &bytes,
+            &indexed_record_offsets_for_test(&bytes),
+            &scope,
+            (0, &header()),
+            std::slice::from_ref(&recipe),
+            (None, false),
+        )
+    });
+    assert!(matches!(
+        operand,
+        Some(Err(cadmpeg_core::CodecError::Malformed(_)))
+    ));
+}
+
 #[derive(Clone, Copy)]
 enum Selected {
     Region(u32),

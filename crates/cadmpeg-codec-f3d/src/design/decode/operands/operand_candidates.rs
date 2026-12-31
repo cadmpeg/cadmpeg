@@ -38,15 +38,16 @@ pub(crate) fn bind_face_operand_candidates(
             .and_then(|recipe| joining_faces(recipe, &operand.recipe_prefix_bytes))
             .map(i64::from)
             .filter(|value| *value >= 0);
-        let tags = tags.answering(&operand.id, &operand.recipe_references, design_reference);
-        for reference in &mut operand.recipe_references {
-            tags.bind_answer(reference, &operand.id);
-        }
+        let faces = tags.answer_faces(
+            &operand.id,
+            &mut operand.recipe_references,
+            design_reference,
+            false,
+        );
         let Some(design_reference) = design_reference else {
             continue;
         };
-        operand.candidate_faces =
-            tags.recipe_faces(design_reference, &operand.recipe_references, &operand.id);
+        operand.candidate_faces = faces;
         let referenced = referenced_operand_faces(&operand.recipe_references, design_reference);
         operand.unreferenced_candidate_faces.clear();
         for face in operand
@@ -141,21 +142,17 @@ pub(crate) fn bind_edge_operand_candidates(
     let tags = RecipeTags::new(tags);
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
-        operand.candidate_faces.clear();
         let design_reference = recipes
             .get(operand.recipe_id.as_str())
             .and_then(|recipe| recipe.record_index)
             .map(|record_index| i64::from(record_index.value))
             .filter(|value| *value >= 0);
-        let tags = tags.answering(&operand.id, &operand.recipe_references, design_reference);
-        for reference in &mut operand.recipe_references {
-            tags.bind_answer(reference, &operand.id);
-        }
-        let Some(design_reference) = design_reference else {
-            continue;
-        };
-        operand.candidate_faces =
-            tags.recipe_faces(design_reference, &operand.recipe_references, &operand.id);
+        operand.candidate_faces = tags.answer_faces(
+            &operand.id,
+            &mut operand.recipe_references,
+            design_reference,
+            false,
+        );
     }
 }
 

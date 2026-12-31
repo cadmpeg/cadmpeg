@@ -305,6 +305,7 @@ fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
                 &[selection],
                 &indexed_operand_headers(std::slice::from_ref(&header)),
                 &[recipe],
+                &mut Vec::new(),
             )
             .unwrap();
         let [corner] = operands.as_slice() else {

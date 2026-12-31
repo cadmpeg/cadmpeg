@@ -1276,13 +1276,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     &prereqs.design_types,
                     &design.design_placement_constructions,
                     &prereqs.construction_recipes,
-                )?;
-                crate::design::decode::operands::work_constructions::bind_offset_plane_parent_selections(
-                    scan,
-                    &mut design.design_parameter_scopes,
-                    &work_headers,
-                    &prereqs.design_types,
-                    &design.design_placement_constructions,
+                    &mut losses,
                 )?;
                 losses.extend(
                     crate::design::decode::placement_construction::work_planes::class_pair_inferred_axis_losses(
@@ -2158,6 +2152,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             decals: &[],
             bodies: &[],
         },
+        &mut losses,
     )?;
     let profile_faces = crate::history::extrude_target::other_component::profile::bind(
         &mut extrusions,
@@ -2778,17 +2773,21 @@ fn settle_companion_payloads(
         &bounds,
         followers,
     );
-    for (stream, passing) in
-        companions::companions_past_a_parameter(&design.design_parameter_companions, &bounds)
-    {
+    for (stream, passing) in companions::companions_past(
+        &design.design_parameter_companions,
+        &bounds,
+        companions::CompanionBoundary::Parameter,
+    ) {
         losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note_records(
             &passing,
             &format!("parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."),
         ));
     }
-    for (stream, passing) in
-        companions::companions_past_a_position(&design.design_parameter_companions, &bounds)
-    {
+    for (stream, passing) in companions::companions_past(
+        &design.design_parameter_companions,
+        &bounds,
+        companions::CompanionBoundary::Position,
+    ) {
         losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note_records(
             &passing,
             &format!("parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."),
@@ -3616,15 +3615,16 @@ fn extend_related_design_records(
             let entity_headers = &prereqs.design_entity_headers;
             let subentity_tags = geometry.persistent_subentity_tags;
             let h_vertex = scope.spawn(move || -> Result<_, CodecError> {
+            let mut vertex_losses = Vec::new();
             let mut vertex_operands =
                 crate::design::decode::operands::edge_operands::decode_edge_treatment_vertex_operands(
-                    scan, scopes, groups, headers, recipes,
+                    scan, scopes, groups, headers, recipes, &mut vertex_losses,
                 )?;
             crate::design::decode::operands::edge_operands::bind_edge_treatment_vertex_candidates(
                 &mut vertex_operands,
                 subentity_tags,
             );
-            Ok(vertex_operands)
+            Ok((vertex_operands, vertex_losses))
         });
             let h_placements = scope.spawn(move || -> Result<_, CodecError> {
                 let mut placement_losses = Vec::new();
@@ -3674,7 +3674,7 @@ fn extend_related_design_records(
             (vertex_setup_res, face_setup_res, placement_setup_res)
         },
     );
-    let mut vertex_operands = vertex_setup_res?;
+    let (mut vertex_operands, vertex_setup_losses) = vertex_setup_res?;
     let (mut face_operands, face_operand_losses) = face_setup_res?;
     let (sketch_placements, placement_losses, placement_given_up) = placement_setup_res?;
     design.design_sketch_placements = sketch_placements;
@@ -3721,6 +3721,7 @@ fn extend_related_design_records(
         }),
     )?;
     design.design_face_operands = face_operands;
+    profile_losses.extend(vertex_setup_losses);
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses.losses);
     profile_losses.extend(
@@ -3763,6 +3764,7 @@ fn extend_related_design_records(
             decals: &design.design_decal_images,
             bodies: &design.design_body_recipe_operands,
         },
+        &mut profile_losses,
     )?;
     let foot_origins =
         crate::design::decode::placement_construction::work_planes::foot_origin_placements(

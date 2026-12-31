@@ -416,7 +416,7 @@ fn a_vertex_recipe_of_a_placed_group_gives_its_names() {
         };
         let selected = (bytes.as_slice(), record_at, name_at);
         let found = with_records(held, selected, kind, |ctx, scan, records| {
-            limit_vertices(ctx, scan, limits, records).unwrap()
+            limit_vertices(ctx, scan, limits, records, &mut Vec::new()).unwrap()
         });
         let read = found
             .get(&id)

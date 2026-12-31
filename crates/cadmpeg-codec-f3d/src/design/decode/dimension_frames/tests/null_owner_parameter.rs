@@ -3,7 +3,7 @@
 
 use super::document_parameter::{annotation_frame, located, OWNER, SKETCH_ENTITY, STREAM};
 use crate::design::decode::parameters::{
-    bind_parameter_companion_payloads, companions_past_a_parameter, ParameterCompanionInputs,
+    bind_parameter_companion_payloads, companions_past, CompanionBoundary, ParameterCompanionInputs,
 };
 use crate::design::test_support::parameter_record;
 use crate::design::test_support::typed_dimension_frame::{owner, point, sketch};
@@ -188,7 +188,7 @@ fn read(between: &[u8]) -> Reading {
     };
     let bound = bind_parameter_companion_payloads(companions.to_vec(), &inputs);
     let bounds = super::super::CompanionBounds::new(&parameters, &owners, &[], &[]);
-    let assumed = companions_past_a_parameter(&bound, &bounds);
+    let assumed = companions_past(&bound, &bounds, CompanionBoundary::Parameter);
     Reading {
         group_companions: groups
             .iter()

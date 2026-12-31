@@ -448,7 +448,6 @@ pub(crate) fn parameter(owner_offset: u64, kind: Kind) -> DesignParameter {
         "d2",
         0.1,
     ))
-    .unwrap()
     .expect("generated parameter")
     .into_record(STREAM, owner_offset + 10)
     .expect("located parameter")
