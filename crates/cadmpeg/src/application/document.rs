@@ -69,14 +69,14 @@ impl DocumentEdit {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct LoadedDocument {
     pub(crate) ir: CadIr,
     pub(crate) origin: LoadOrigin,
     pub(crate) input_bytes: u64,
     pub(crate) stale_sidecar: Option<LossNote>,
     pub(crate) read_report: Option<DecodeReport>,
-    pub(crate) rendering: Option<Rendering>,
+    rendering: Option<Rendering>,
     pub(crate) bounds_clean: bool,
     /// The losses of the simulation records that `ir` holds beside the
     /// records of its source.
@@ -133,8 +133,12 @@ impl LoadedDocument {
         loaded.with_read_report(report)
     }
 
-    pub(crate) fn decoded(result: DecodeResult, selection: Selection, input_bytes: u64) -> Self {
-        let rendering = result.rendering().cloned();
+    pub(crate) fn decoded(
+        mut result: DecodeResult,
+        selection: Selection,
+        input_bytes: u64,
+    ) -> Self {
+        let rendering = result.take_rendering();
         let bounds_clean = result.bounds_clean();
         let (ir, report, fidelity) = result.into_parts();
         Self {
@@ -261,6 +265,12 @@ impl LoadedDocument {
         Ok(fidelity
             .edited(&ctx, &self.ir)?
             .then_some(DocumentEdit::Recorded))
+    }
+
+    /// Takes the rendering that the decode of [`Self::ir`] wrote, for one
+    /// CADIR export.
+    pub(crate) fn take_rendering(&mut self) -> Option<Rendering> {
+        self.rendering.take()
     }
 
     pub(crate) fn encode_input(&self) -> EncodeInput<'_> {
