@@ -983,15 +983,17 @@ offsets 10 and 18 are the centre x and y in the profile frame, and the
 interpreted.
 
 A member of class `CLSID_JArc2d` is a circular arc. The length of the object
-selects its layout. The older class name `Arc Object` (§4.2) occurs with both
-lengths, and the class name does not select the layout. The table gives the
+selects its layout. The older class name `Arc Object` (§4.2) occurs with the
+55-byte and 63-byte lengths, and the class name does not select the layout. The table gives the
 object offset of each field:
 
 | Length | Centre x, centre y, radius (`f64`) | Direction (`u8`) | Start angle (`f64`) | End angle (`f64`) | Role flags (`u32`) |
 | ---: | --- | ---: | ---: | ---: | ---: |
+| 51 | 10, 18, 26 | 34 | 35 | 43 | none |
 | 55 | 10, 18, 26 | 34 | 35 | 43 | 51 |
 | 63 | 10, 18, 26 | 42 | 43 | 51 | 59 |
 
+The 51-byte object ends before the role flags and states no curve role.
 The two angles are measured from the local x axis towards the local y axis.
 The direction byte is the direction in which the arc runs from the start angle
 to the end angle: `1` from the local x axis towards the local y axis, `0` in

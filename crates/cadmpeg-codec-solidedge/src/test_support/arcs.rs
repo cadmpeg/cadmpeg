@@ -19,6 +19,14 @@ pub(crate) struct ArcRecord {
 }
 
 impl ArcRecord {
+    /// The 51-byte record, which ends before the role flags.
+    pub(crate) const fn without_flags(values: [f64; 5], direction: u8) -> Self {
+        Self {
+            len: 51,
+            ..Self::short(values, direction)
+        }
+    }
+
     pub(crate) const fn short(values: [f64; 5], direction: u8) -> Self {
         Self {
             values,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Circular patterns whose arc has either record length
+//! Circular patterns whose arc has each record length
 //! (`docs/formats/solidedge.md` §5.2, §8.1).
 
 use super::*;
@@ -38,9 +38,10 @@ fn assert_circular(result: &DecodeResult) {
 }
 
 #[test]
-fn a_pattern_arc_reads_the_same_from_both_record_lengths() {
+fn a_pattern_arc_reads_the_same_from_each_record_length() {
     for direction in [0, 1] {
         for record in [
+            ArcRecord::without_flags(VALUES, direction),
             ArcRecord::short(VALUES, direction),
             ArcRecord::long(VALUES, direction),
         ] {
@@ -66,7 +67,7 @@ fn a_value_between_the_radius_and_the_direction_keeps_the_pattern() {
 
 #[test]
 fn a_pattern_arc_of_another_length_leaves_the_pattern_unresolved() {
-    for len in [51, 56, 62, 64] {
+    for len in [50, 56, 62, 64] {
         let result = circular(ArcRecord {
             len,
             ..ArcRecord::long(VALUES, 1)
@@ -77,10 +78,11 @@ fn a_pattern_arc_of_another_length_leaves_the_pattern_unresolved() {
 }
 
 #[test]
-fn a_skipped_instance_follows_the_direction_of_both_record_lengths() {
+fn a_skipped_instance_follows_the_direction_in_each_record_length() {
     let entries = [[0, 0, 0, 0], [1, 0, 1, 1], [2, 0, 0, 0]];
     for (direction, index) in [(1, 1), (0, 2)] {
         for record in [
+            ArcRecord::without_flags(VALUES, direction),
             ArcRecord::short(VALUES, direction),
             ArcRecord::long(VALUES, direction),
         ] {
