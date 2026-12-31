@@ -11,6 +11,8 @@ use cadmpeg_core::CodecError;
 
 /// Distance from the sentinel at which a domain bound still reads as open.
 const SENTINEL_TOLERANCE: f64 = 1.0e-6;
+/// Excess over a full turn that rounding leaves in an angle range.
+pub(crate) const TURN_TOLERANCE: f64 = 1.0e-9;
 /// Smallest half-angle tangent that places a cone apex.
 const MIN_CONE_SLOPE: f64 = 1.0e-12;
 

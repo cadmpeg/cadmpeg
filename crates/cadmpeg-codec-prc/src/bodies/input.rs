@@ -133,6 +133,8 @@ pub(crate) struct FaceInput {
     pub(crate) trim: Option<[[f64; 2]; 2]>,
     /// Index into `loops` when explicitly classified by the source.
     pub(crate) outer_loop: Option<usize>,
+    /// Whether the source lists a loop for the face, readable or not.
+    pub(crate) lists_loops: bool,
     pub(crate) loops: Vec<LoopInput>,
 }
 

@@ -225,6 +225,7 @@ fn box_body(scale_in: f64) -> BodyInput {
             name: Some(format!("f{si}")),
             trim: None,
             outer_loop: Some(0),
+            lists_loops: true,
             loops: vec![LoopInput {
                 vertex_only: None,
                 coedges: seq
@@ -1011,6 +1012,7 @@ fn lowers_rational_nurbs_blend03_intersection_wire_and_scale_fallback() {
                 name: None,
                 trim: None,
                 outer_loop: None,
+                lists_loops: false,
                 loops: Vec::new(),
             },
             FaceInput {
@@ -1021,6 +1023,7 @@ fn lowers_rational_nurbs_blend03_intersection_wire_and_scale_fallback() {
                 name: None,
                 trim: None,
                 outer_loop: None,
+                lists_loops: false,
                 loops: Vec::new(),
             },
         ],
@@ -1115,6 +1118,15 @@ fn lower_loopless_faces(
             loops: Vec::new(),
         })
         .collect();
+    lower_listed_faces(tables, orientations)
+}
+
+/// Lowers the faces that `tables` lists as its topology, one for each entry
+/// of `orientations`, in one shell and in units of 10 mm.
+fn lower_listed_faces(
+    mut tables: PlainGeomTables,
+    orientations: &[u8],
+) -> (Topology, Vec<LossNote>) {
     let faces = u32::try_from(orientations.len()).unwrap();
     tables.topo_items.push(TopoItem::Shell {
         base: BaseTopology::default(),
@@ -1602,7 +1614,8 @@ fn a_part_of_a_spline_surface_is_bounded_by_its_isoparameters() {
     };
     let (topo, losses) = lower_one_face(on_surface(flat.clone()));
     assert_bounded(&topo, &losses);
-    assert!(topo.loops.is_empty());
+    assert_eq!((topo.loops.len(), topo.edges.len()), (1, 4));
+    assert_eq!(topo.bodies[0].kind, BodyKind::Sheet);
 
     let trim = Domain {
         min: [1.0, 1.0],
@@ -1700,4 +1713,272 @@ fn surfaces_and_curves_referred_past_the_limit_are_left_out() {
     assert!(losses
         .iter()
         .any(|n| PrcLossCode::GeometryCurveUnsupported.matches(n)));
+}
+
+/// The nine poles of a unit circle about the origin, as `(x, y, weight)` over
+/// the knots of [`circle_knots`].
+fn circle_poles() -> [[f64; 3]; 9] {
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    [
+        [1.0, 0.0, 1.0],
+        [1.0, 1.0, w],
+        [0.0, 1.0, 1.0],
+        [-1.0, 1.0, w],
+        [-1.0, 0.0, 1.0],
+        [-1.0, -1.0, w],
+        [0.0, -1.0, 1.0],
+        [1.0, -1.0, w],
+        [1.0, 0.0, 1.0],
+    ]
+}
+
+fn circle_knots() -> Vec<f64> {
+    vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0]
+}
+
+/// A rational spline surface whose poles are `rows` along `u`, each a
+/// position and its weight.
+fn spline(
+    degree: [u32; 2],
+    knots_u: Vec<f64>,
+    knots_v: Vec<f64>,
+    rows: &[Vec<[f64; 4]>],
+) -> Surface {
+    Surface::Nurbs {
+        content: Default::default(),
+        is_rational: true,
+        degree_u: degree[0],
+        degree_v: degree[1],
+        count_u: rows.len(),
+        count_v: rows[0].len(),
+        control_points: rows
+            .iter()
+            .flatten()
+            .map(|&[x, y, z, w]| [x * w, y * w, z * w, w])
+            .collect(),
+        knots_u,
+        knots_v,
+        knot_type: 0,
+        surface_form: 0,
+    }
+}
+
+/// The pole rows of a surface of revolution about `z` whose profile poles are
+/// `(radius, height, weight)`.
+fn turned_rows(profile: &[[f64; 3]]) -> Vec<Vec<[f64; 4]>> {
+    circle_poles()
+        .iter()
+        .map(|&[x, y, wu]| {
+            profile
+                .iter()
+                .map(|&[r, z, wv]| [x * r, y * r, z, wu * wv])
+                .collect()
+        })
+        .collect()
+}
+
+/// The surface of revolution of `profile`.
+fn turned(degree_v: u32, knots_v: Vec<f64>, profile: &[[f64; 3]]) -> Surface {
+    let rows = turned_rows(profile);
+    spline([2, degree_v], circle_knots(), knots_v, &rows)
+}
+
+/// The loops, edges and vertex loops of the one face, and the body kind.
+fn shape(topo: &Topology) -> (usize, usize, usize, BodyKind) {
+    let points = topo
+        .loops
+        .iter()
+        .filter(|l| matches!(l.boundary, LoopBoundary::Vertex { .. }))
+        .count();
+    (
+        topo.loops.len(),
+        topo.edges.len(),
+        points,
+        topo.bodies[0].kind,
+    )
+}
+
+fn shape_of(tables: PlainGeomTables) -> (usize, usize, usize, BodyKind) {
+    let (topo, losses) = lower_one_face(tables);
+    assert_bounded(&topo, &losses);
+    shape(&topo)
+}
+
+#[test]
+fn a_spline_surface_without_loops_is_bounded_where_its_sides_do_not_meet() {
+    let line = vec![0.0, 0.0, 1.0, 1.0];
+    let tube = turned(1, line.clone(), &[[1.0, 0.0, 1.0], [1.0, 2.0, 1.0]]);
+    assert_eq!(
+        shape_of(on_surface(tube.clone())),
+        (2, 2, 0, BodyKind::Sheet)
+    );
+
+    let cone = turned(1, line, &[[1.0, 0.0, 1.0], [0.0, 2.0, 1.0]]);
+    assert_eq!(shape_of(on_surface(cone)), (2, 1, 1, BodyKind::Sheet));
+
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let ball = turned(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+        &[
+            [0.0, -1.0, 1.0],
+            [1.0, -1.0, w],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, w],
+            [0.0, 1.0, 1.0],
+        ],
+    );
+    assert_eq!(shape_of(on_surface(ball)), (0, 0, 0, BodyKind::Solid));
+
+    // The first and last pole rows have the same positions, and weights in
+    // two ratios, so their curves are not one curve of one parameter.
+    let mut rows = turned_rows(&[[1.0, 0.0, 1.0], [1.0, 2.0, 1.0]]);
+    rows[8][1][3] = 3.0;
+    let parted = spline([2, 1], circle_knots(), vec![0.0, 0.0, 1.0, 1.0], &rows);
+    let (topo, losses) = lower_one_face(on_surface(parted));
+    assert!(losses.is_empty(), "{losses:?}");
+    // The two rows end at the same points and part at each parameter between.
+    assert_eq!(topo.bodies[0].kind, BodyKind::Sheet);
+    assert_eq!(topo.loops.len(), 1);
+}
+
+#[test]
+fn a_spline_closed_over_unclamped_knots_has_no_side_at_its_seam() {
+    let square = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+    let rows: Vec<Vec<[f64; 4]>> = square
+        .iter()
+        .chain(&square[..2])
+        .map(|&[x, y]| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]])
+        .collect();
+    let knots = (0..9).map(f64::from).collect();
+    let tube = spline([2, 1], knots, vec![0.0, 0.0, 1.0, 1.0], &rows);
+    assert_eq!(shape_of(on_surface(tube)), (2, 2, 0, BodyKind::Sheet));
+}
+
+/// One face on a surface swept from the spline through `points`.
+fn swept(points: [[f64; 3]; 3], surface: Surface) -> PlainGeomTables {
+    PlainGeomTables {
+        curves: vec![polyline_spline(points)],
+        surfaces: vec![surface],
+        ..PlainGeomTables::default()
+    }
+}
+
+#[test]
+fn a_constructed_surface_without_loops_is_bounded_like_any_other() {
+    let bent = [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 1.0]];
+    let extrusion = Surface::Extrusion {
+        content: Default::default(),
+        transform: None,
+        uv: uv([1.0, 0.0], [3.0, 1.0]),
+        sweep_vector: [0.0, 1.0, 0.0],
+        base_curve: Some(1),
+    };
+    assert_eq!(shape_of(swept(bent, extrusion)), (1, 4, 0, BodyKind::Sheet));
+
+    let revolution = Surface::Revolution {
+        content: Default::default(),
+        transform: None,
+        uv: uv([0.0, 1.0], [TAU, 3.0]),
+        tolerance: 0.0,
+        origin: [0.0, 0.0, 0.0],
+        x_dir: [1.0, 0.0, 0.0],
+        y_dir: [0.0, 1.0, 0.0],
+        base_curve: Some(1),
+    };
+    assert_eq!(
+        shape_of(swept(bent, revolution)),
+        (2, 2, 0, BodyKind::Sheet)
+    );
+
+    let replica = |base: Surface, high: [f64; 2]| PlainGeomTables {
+        surfaces: vec![
+            base,
+            Surface::Transform {
+                content: Default::default(),
+                transform: None,
+                uv: uv([0.0, 0.0], high),
+                base_surface: Some(1),
+                math_fn: MathFn3d::Linear {
+                    matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                    translation: [3.0, 0.0, 0.0],
+                },
+            },
+        ],
+        ..PlainGeomTables::default()
+    };
+    let ring = replica(torus([TAU, TAU]), [TAU, TAU]);
+    assert_eq!(shape_of(ring), (0, 0, 0, BodyKind::Solid));
+    let tube = replica(cylinder([0.0, 0.0], [TAU, 1.0]), [TAU, 1.0]);
+    assert_eq!(shape_of(tube), (2, 2, 0, BodyKind::Sheet));
+}
+
+/// Asserts that the one face has no loop, that its body is a sheet, and that
+/// one note reports the face.
+fn assert_unknown_boundary(topo: &Topology, losses: &[LossNote]) {
+    assert!(topo.loops.is_empty() && topo.edges.is_empty());
+    assert!(topo.faces[0].loops.is_partial());
+    assert_eq!(topo.bodies[0].kind, BodyKind::Sheet);
+    let reported = losses
+        .iter()
+        .filter(|n| PrcLossCode::GeometryFaceIncomplete.matches(n))
+        .count();
+    assert_eq!(reported, 1, "{losses:?}");
+}
+
+#[test]
+fn a_face_whose_listed_loops_cannot_be_read_gets_no_rectangle() {
+    for surface in [
+        cylinder([0.0, 0.0], [TAU, 1.0]),
+        torus([TAU, TAU]),
+        plane(uv([0.0, 0.0], [1.0, 1.0]).domain, 1.0),
+    ] {
+        let mut tables = on_surface(surface);
+        tables.topo_items = vec![TopoItem::Face {
+            base: BaseTopology::default(),
+            surface: Some(1),
+            trim_domain: None,
+            tolerance: None,
+            outer_loop_index: Some(0),
+            loops: vec![None],
+        }];
+        let (topo, losses) = lower_listed_faces(tables, &[1]);
+        assert_unknown_boundary(&topo, &losses);
+    }
+}
+
+#[test]
+fn a_plane_whose_rectangle_cannot_be_evaluated_is_reported_once() {
+    let huge = plane(uv([0.0, 0.0], [10.0, 10.0]).domain, 1.0e308);
+    let (topo, losses) = lower_one_face(on_surface(huge));
+    assert_unknown_boundary(&topo, &losses);
+}
+
+#[test]
+fn a_rectangle_over_an_apex_or_a_pole_bounds_no_face() {
+    let cone = Surface::Cone {
+        content: Default::default(),
+        transform: None,
+        uv: uv([0.0, 0.0], [TAU, 2.0]),
+        bottom_radius: 1.0,
+        semi_angle: -FRAC_PI_4,
+    };
+    for surface in [cone, sphere([0.0, 0.0], [TAU, 2.0])] {
+        let (topo, losses) = lower_one_face(on_surface(surface));
+        assert_unknown_boundary(&topo, &losses);
+    }
+}
+
+#[test]
+fn an_unusable_trim_domain_leaves_the_boundary_unknown() {
+    let line = vec![0.0, 0.0, 1.0, 1.0];
+    let tube = turned(1, line, &[[1.0, 0.0, 1.0], [1.0, 2.0, 1.0]]);
+    let inverted = Domain {
+        min: [1.0, 1.0],
+        max: [0.0, 0.0],
+    };
+    for surface in [sphere([0.0, -FRAC_PI_2], [TAU, FRAC_PI_2]), tube] {
+        let (topo, losses) = lower_loopless_faces(on_surface(surface), Some(inverted), &[1]);
+        assert_unknown_boundary(&topo, &losses);
+    }
 }

@@ -397,6 +397,7 @@ impl<'a> PlainBuilder<'a> {
             name: base_name(base),
             trim: trim_domain.map(|d| [d.min, d.max]),
             outer_loop: mapped_outer,
+            lists_loops: !loops.is_empty(),
             loops: out_loops,
         }))
     }

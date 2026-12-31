@@ -6,12 +6,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, PointId, ShellId, SurfaceId, VertexId};
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
 use cadmpeg_ir::topology::edge_balance::Boundaries;
@@ -147,28 +149,68 @@ pub(crate) fn assemble_body(
         geometry @ SurfaceGeometry::Solved(_) => Some(Support::Surface(geometry)),
     };
 
-    // Faces without loops take their boundary from their rectangle.
+    // The surfaces of those rectangles that only their construction states are
+    // evaluated through a model of the body's carriers.
+    let constructions = rectangles
+        .iter()
+        .filter_map(|rectangle| resolved_surfaces.get(rectangle.surface)?.as_ref())
+        .any(|id| support_of(id).is_none());
+    let carriers = constructions.then(|| {
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.clone_from(&local_surfaces);
+        ir.geometry
+            .procedural_surfaces
+            .clone_from(&local_proc_surfaces);
+        ir.geometry.curves.clone_from(curve_lowerer.curves_out);
+        ir.geometry
+            .procedural_curves
+            .clone_from(curve_lowerer.proc_curves_out);
+        ir
+    });
+    let index = carriers.as_ref().map(ModelIndex::new_model_only);
+    let boundary_support = |id| {
+        support_of(id).or_else(|| {
+            index.as_ref().map(|index| Support::Model {
+                index,
+                surface: SurfaceId::clone(id),
+            })
+        })
+    };
+
+    // Faces without loops take their boundary from their rectangle. The edges
+    // from `stated_edges` on are the sides of those rectangles.
+    let stated_edges = input.edges.len();
+    let tolerance = build.tolerance_mm().unwrap_or(0.0);
+    let mut closed_faces = HashSet::new();
     for rectangle in &rectangles {
         let support = resolved_surfaces
             .get(rectangle.surface)
             .and_then(Option::as_ref)
-            .and_then(&support_of);
-        let built = match (support, surface_uv_maps.get(rectangle.surface)) {
-            (Some(support), Some(&map)) => {
-                let mut boundary = bounds::Boundary {
-                    vertices: &mut input.vertices,
-                    edges: &mut input.edges,
-                    faces: &mut input.faces,
-                };
-                bounds::bound(ctx, &mut boundary, rectangle, &support, map, scale)?
-            }
-            _ => false,
+            .and_then(boundary_support);
+        let (Some(support), Some(&map)) = (support, surface_uv_maps.get(rectangle.surface)) else {
+            continue;
         };
-        if !built {
-            losses.push(BodyLoss::FaceIncomplete(format!(
-                "{prefix}: face #{} states no loop, and no boundary is built for its part of the surface",
-                rectangle.face
-            )));
+        // A face states its own tolerance where its body is inexact.
+        let face_tolerance = input
+            .faces
+            .get(rectangle.face)
+            .and_then(|face| face.tolerance);
+        let mut boundary = bounds::Boundary {
+            vertices: &mut input.vertices,
+            edges: &mut input.edges,
+            faces: &mut input.faces,
+        };
+        let bound = bounds::bound(
+            ctx,
+            &mut boundary,
+            rectangle,
+            &support,
+            map,
+            scale,
+            face_tolerance.map_or(tolerance, |stated| tolerance.max(stated * scale)),
+        )?;
+        if matches!(bound, bounds::Bound::Closed) {
+            closed_faces.insert(rectangle.face);
         }
     }
 
@@ -281,8 +323,12 @@ pub(crate) fn assemble_body(
                 else {
                     continue;
                 };
-                let (Some(surface), Some(support)) = (surfaces_by_id.get(sid), support_of(sid))
-                else {
+                let support = if ei < stated_edges {
+                    support_of(sid)
+                } else {
+                    boundary_support(sid)
+                };
+                let (Some(surface), Some(support)) = (surfaces_by_id.get(sid), support) else {
                     continue;
                 };
                 let Some(lifted) = lift::lift(ctx, &support, &geometry)? else {
@@ -586,10 +632,8 @@ pub(crate) fn assemble_body(
     let mut shell_id_by_idx: BTreeMap<usize, ShellId> = BTreeMap::new();
     let mut next_coedge_idx: usize = 0;
 
-    let surf_geom_by_id: HashMap<&SurfaceId, &SurfaceGeometry> = local_surfaces
-        .iter()
-        .map(|s| (&s.id, &s.geometry))
-        .collect();
+    // Faces whose boundary is not stated in full.
+    let mut open_faces = HashSet::new();
 
     // Pre-assign shell IDs grouped by connex (region).
     for &sh_idx in shell_indices.keys() {
@@ -837,7 +881,17 @@ pub(crate) fn assemble_body(
                 .push(face_rings_pts);
         }
 
-        let surf_geom = surf_geom_by_id.get(surf_id).copied();
+        // A face without a loop covers a surface that closes on itself. One
+        // that is not shown to do so has a boundary that is not known.
+        let unknown = loop_ids.is_empty() && !closed_faces.contains(&fi);
+        if unknown {
+            losses.push(BodyLoss::FaceIncomplete(if face.lists_loops {
+                format!("{prefix}: face #{fi} has no loop that can be read")
+            } else {
+                format!("{prefix}: face #{fi} states no loop, and no boundary is built for its part of the surface")
+            }));
+            open_faces.insert(fid.clone());
+        }
         let loops = match face
             .outer_loop
             .and_then(|oi| loop_ids.get(oi).cloned().map(|o| (oi, o)))
@@ -850,15 +904,8 @@ pub(crate) fn assemble_body(
                     .collect();
                 FaceLoops::classified(outer, inner)
             }
-            None => {
-                let (fl, unbounded_kind) = FaceLoops::unspecified_on(loop_ids, surf_geom);
-                if let Some(kind) = unbounded_kind {
-                    losses.push(BodyLoss::FaceIncomplete(format!(
-                        "{prefix}: face #{fi} on unbounded {kind} has no loop"
-                    )));
-                }
-                fl
-            }
+            None if unknown => FaceLoops::PartialUnspecified { loops: loop_ids },
+            None => FaceLoops::unspecified(loop_ids),
         };
 
         let ftol = face
@@ -959,7 +1006,10 @@ pub(crate) fn assemble_body(
                 loops: &local_loops,
                 coedges: &local_coedges,
             }
-            .kinds(|_| false, |eid| collapsed_ids.contains(eid));
+            .kinds(
+                |fid| open_faces.contains(fid),
+                |eid| collapsed_ids.contains(eid),
+            );
             kinds.first().copied().unwrap_or(BodyKind::Sheet)
         }
     };

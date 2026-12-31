@@ -39,7 +39,7 @@ use super::math::index_sum;
 use super::math::{
     apply_affine2, apply_affine3_point, apply_affine3_vector, cone_origin_shift, dist3,
     implicit_uv_map, is_domain_sentinel, is_identity_affine3, normalize3,
-    scale_affine3_translation, scale_point3, to_ir_transform,
+    scale_affine3_translation, scale_point3, to_ir_transform, TURN_TOLERANCE,
 };
 
 // resource-cap: MAX_SURFACE_DEPTH = 1
@@ -47,8 +47,6 @@ const MAX_SURFACE_DEPTH: usize = 32;
 
 /// Largest entry difference at which a placement is the identity.
 const IDENTITY_TOLERANCE: f64 = 1.0e-12;
-/// Excess over a full turn that rounding leaves in a swept angle.
-const TURN_TOLERANCE: f64 = 1.0e-9;
 
 /// The distance from the spine to the origin curve of a `SURF_Blend01`, where
 /// it is the same at every knot of the spine. The two splines share their knots;
