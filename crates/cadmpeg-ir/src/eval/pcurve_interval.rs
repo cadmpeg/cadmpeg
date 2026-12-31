@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a search for the parameter interval of a coedge's pcurve starts from:
-//! the intervals that the model states and the parameters to seed a search at.
+//! the parameters to seed a search at, and the parameter domains of curves and
+//! surfaces.
 
 use std::collections::HashSet;
 
@@ -18,28 +19,8 @@ use crate::scalar::{interpolate, FiniteReal, IncreasingParameterInterval};
 const GRID_DIVISIONS: u32 = 64;
 
 /// The most spans of a pcurve whose own parameters seed a search.
-// resource-cap: MAX_BREAK_SEEDS = 128
+// resource-cap: MAX_BREAK_SEEDS = N
 const MAX_BREAK_SEEDS: usize = 128;
-
-/// The intervals that a model states for one use of a pcurve, in the order in
-/// which a reader prefers them: the range of the use; the range and the trim
-/// of the pcurve; the range of the edge and its negation.
-#[must_use]
-pub fn stated_intervals(
-    use_range: Option<[f64; 2]>,
-    pcurve_range: Option<[f64; 2]>,
-    trim_range: Option<[f64; 2]>,
-    edge_range: Option<[f64; 2]>,
-) -> Vec<[f64; 2]> {
-    let mut intervals = Vec::with_capacity(5);
-    intervals.extend(use_range);
-    intervals.extend(pcurve_range);
-    intervals.extend(trim_range);
-    if let Some([start, end]) = edge_range {
-        intervals.extend([[start, end], [-start, -end]]);
-    }
-    intervals
-}
 
 /// The parameters at which a search for a point of the surface `surface_id`
 /// along `pcurve` starts, distinct and finite, in the order to try them.
@@ -140,9 +121,12 @@ fn push_domain_seeds(pcurve: &PcurveGeometry, [start, end]: [f64; 2], seeds: &mu
 /// them and the others evenly between.
 fn spread(values: &[f64]) -> impl Iterator<Item = f64> + '_ {
     let step = values.len().div_ceil(MAX_BREAK_SEEDS).max(1);
-    let last = values
-        .last()
-        .filter(|_| values.len().saturating_sub(1) % step != 0);
+    let last = values.last().filter(|_| {
+        values
+            .len()
+            .checked_sub(1)
+            .is_some_and(|end| end % step != 0)
+    });
     values.iter().step_by(step).chain(last).copied()
 }
 
