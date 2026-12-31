@@ -91,10 +91,14 @@ pub(crate) enum SolidEdgeLossCode {
     SketchStandaloneAssumed,
     SketchRelationsUnread,
     SketchRelationDisagrees,
+    SketchFixedPointAssumed,
+    SketchProjectionEndsDiffer,
     SketchDimensionDrivingAssumed,
+    SketchDimensionPointsAssumed,
     SketchDimensionFormulaUnread,
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
+    SketchArcFieldAssumed,
     SketchEllipticalArcAssumed,
     SketchDeletedMemberAssumed,
     SketchPatternProfileAssumed,
@@ -535,8 +539,19 @@ impl SolidEdgeLossCode {
             Self::SketchRelationDisagrees => {
                 ("sketch.relation-disagrees", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::SketchFixedPointAssumed => {
+                ("sketch.fixed-point-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::SketchProjectionEndsDiffer => (
+                "sketch.projection-ends-differ",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SketchDimensionDrivingAssumed => (
                 "sketch.dimension-driving-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchDimensionPointsAssumed => (
+                "sketch.dimension-points-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SketchDimensionFormulaUnread => (
@@ -961,6 +976,9 @@ impl SolidEdgeLossCode {
                 "sketch.arc-direction-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SketchArcFieldAssumed => {
+                ("sketch.arc-field-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::SketchEllipticalArcAssumed => (
                 "sketch.elliptical-arc-assumed",
                 LossTaxonomy::DecodeDiagnostic,
@@ -1259,6 +1277,8 @@ mod tests {
             SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::ParameterDiameterAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
+            SolidEdgeLossCode::SketchFixedPointAssumed,
+            SolidEdgeLossCode::SketchProjectionEndsDiffer,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,
             SolidEdgeLossCode::FeatureHelixCutoutAssumed,
@@ -1272,6 +1292,10 @@ mod tests {
             assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
         }
         for (code, expected) in [
+            (
+                SolidEdgeLossCode::SketchProjectionEndsDiffer,
+                "sketch.projection-ends-differ",
+            ),
             (
                 SolidEdgeLossCode::FeatureLoftCutoutAssumed,
                 "feature.loft-cutout-assumed",
@@ -1377,6 +1401,13 @@ mod tests {
                 .code
                 .local_code(),
             "sketch.relation-disagrees"
+        );
+        assert_eq!(
+            SolidEdgeLossCode::SketchFixedPointAssumed
+                .note("")
+                .code
+                .local_code(),
+            "sketch.fixed-point-assumed"
         );
         assert_eq!(
             SolidEdgeLossCode::FeatureBodyPatternAssumed

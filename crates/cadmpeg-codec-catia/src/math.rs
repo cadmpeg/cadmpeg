@@ -64,7 +64,7 @@ pub(crate) fn is_helical(radius: f64, turn: f64, climb: f64) -> bool {
 }
 
 pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
-    degrees * std::f64::consts::PI / 180.0
+    degrees * cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0
 }
 
 #[cfg(test)]

@@ -16,6 +16,8 @@
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#quality-information-framework-qif)).
 //! <!-- /generated: capability qif -->
 
+mod appearances;
+mod binary_mesh;
 mod brep_lower;
 mod brep_xml;
 mod container;
@@ -27,6 +29,7 @@ mod loss;
 mod model;
 mod pmi_lower;
 mod validate;
+mod views;
 mod xml;
 mod xml_exchange;
 mod xml_util;
@@ -111,3 +114,5 @@ mod exchange_tests;
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave2_tests;

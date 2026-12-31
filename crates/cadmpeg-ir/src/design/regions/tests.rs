@@ -1434,6 +1434,48 @@ fn a_crossing_beside_the_end_of_a_curve_is_that_end() {
     assert_eq!(fragments(&whole), vec![None]);
 }
 
+/// A line that starts at the top of the circle and rises less than the cut
+/// tolerance over its length has the foot of the circle center beside its end.
+#[test]
+fn a_line_that_leaves_a_circle_at_its_end_cuts_the_circle_at_that_end() {
+    for side in [-6.0, 6.0] {
+        let arrangement = arrange(&[
+            line("top", (0.0, 2.0), (side, 2.000_008)),
+            line("bottom", (side, -2.0), (0.0, -2.0)),
+            circle("round", (0.0, 0.0), 2.0),
+        ]);
+        assert_cuts(
+            arrangement.cuts(2).expect("cuts"),
+            &[FRAC_PI_2, 3.0 * FRAC_PI_2],
+        );
+    }
+}
+
+#[test]
+fn a_line_that_leaves_a_circle_at_angle_zero_cuts_it_at_the_line_end() {
+    for rise in [-6.0, 6.0] {
+        let arrangement = arrange(&[
+            line("right", (2.0, 0.0), (2.000_008, rise)),
+            line("across", (-3.0, 0.0), (-2.0, 0.0)),
+            circle("round", (0.0, 0.0), 2.0),
+        ]);
+        assert_cuts(arrangement.cuts(2).expect("cuts"), &[0.0, PI]);
+    }
+}
+
+#[test]
+fn a_line_that_passes_a_circle_cuts_it_where_they_touch() {
+    let arrangement = arrange(&[
+        line("top", (1.0, 2.0), (-6.0, 2.0)),
+        line("bottom", (-6.0, -2.0), (0.0, -2.0)),
+        circle("round", (0.0, 0.0), 2.0),
+    ]);
+    assert_cuts(
+        arrangement.cuts(2).expect("cuts"),
+        &[FRAC_PI_2, 3.0 * FRAC_PI_2],
+    );
+}
+
 #[test]
 fn a_line_no_longer_than_the_tolerance_cuts_only_a_curve_it_lies_on() {
     let half_disc = [

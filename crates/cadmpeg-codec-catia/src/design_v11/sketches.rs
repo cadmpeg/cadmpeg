@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{kinds, Construction};
+use cadmpeg_ir::design::construction::{kinds, Construction, Relation};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchConstraint, SketchPlane, SketchSolve};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::native::native_record_id;
 
-use super::datums;
+use super::binding::shapes::input;
 use super::selections::{self, Reach};
 use crate::operation::Target;
 use crate::sketch_record::{ConstraintRecord, SketchFrame, SketchRecord};
@@ -28,7 +28,7 @@ pub(super) fn sketch(
 ) -> Result<Sketch, CodecError> {
     let frame = record.frame.and_then(SketchFrame::design);
     let inputs = match (support, &frame) {
-        (Some(support), _) => vec![datums::on_support(support, reach)?],
+        (Some(support), _) => vec![input(support, Relation::Coincident, None, reach)?],
         (None, Some(_)) => Vec::new(),
         (None, None) => {
             selections::unread_construction::<kinds::Frame>(reach.place.anchor()).inputs
