@@ -157,7 +157,7 @@ impl Profile {
             .map(|segments| signed_area(segments))
             .collect();
         let areas: Vec<f64> = signed_areas.iter().map(|area| area.abs()).collect();
-        let probes: Vec<[f64; 2]> = polygons
+        let probes: Vec<Point2> = polygons
             .iter()
             .zip(&signed_areas)
             .map(|(poly, &area)| Point2::from(interior_point(poly, area > 0.0)))

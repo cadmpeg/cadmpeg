@@ -11,7 +11,7 @@
 //! each parameter whose text names a parameter the decoder left out of its
 //! dependencies because it closes a cycle.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;

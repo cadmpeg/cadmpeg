@@ -198,6 +198,12 @@ pub enum Position {
     After(Member),
 }
 
+impl From<&Position> for Position {
+    fn from(position: &Position) -> Self {
+        position.clone()
+    }
+}
+
 impl Position {
     /// The position after the first members `before` of the ordered container
     /// `container`, in its one spelling (§5.3): after the last feature of
