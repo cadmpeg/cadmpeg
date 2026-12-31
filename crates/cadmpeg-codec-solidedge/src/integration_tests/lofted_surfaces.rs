@@ -650,3 +650,20 @@ fn lofted_flange_reads_both_sides_and_moves_slots_after_a_third_section() {
         );
     }
 }
+
+#[test]
+fn lofted_flange_keeps_unread_slot_for_unreadable_section() {
+    let mut sections = flange_sections();
+    sections[1].0.origin[0] = f64::NAN;
+    let result = flange_decode(&sections, &FLANGE_SLOTS, false);
+    let loft = flange_loft(&result);
+    assert_eq!(loft.sections.len(), 2);
+    let SectionForm::Profile(second) = &loft.sections[1].form else {
+        panic!("expected profile section");
+    };
+    assert_eq!(second.picks, cadmpeg_ir::design::selection::Picks::Unread);
+    assert!(charges(
+        &result,
+        SolidEdgeLossCode::SheetMetalLoftedFlangeUnread
+    ));
+}

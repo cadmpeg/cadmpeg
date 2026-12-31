@@ -46,6 +46,7 @@ pub(crate) enum XtLossCode {
     SourceKernelDialectUnverified,
     SourceTextStreamStopped,
     SourceBareStreamUnframed,
+    SourceUserFieldsNotTransferred,
     SourceNonTransmitGuise,
     KernelTextReadingAssumed,
     MetadataAttributeUnresolved,
@@ -112,6 +113,7 @@ impl XtLossCode {
         Self::SourceKernelDialectUnverified,
         Self::SourceTextStreamStopped,
         Self::SourceBareStreamUnframed,
+        Self::SourceUserFieldsNotTransferred,
         Self::SourceNonTransmitGuise,
         Self::KernelTextReadingAssumed,
         Self::MetadataAttributeUnresolved,
@@ -177,6 +179,7 @@ impl XtLossCode {
             Self::SourceKernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::SourceTextStreamStopped => "source.text-stream-stopped",
             Self::SourceBareStreamUnframed => "source.bare-stream-unframed",
+            Self::SourceUserFieldsNotTransferred => "source.user-fields-not-transferred",
             Self::SourceNonTransmitGuise => "source.non-transmit-guise",
             Self::KernelTextReadingAssumed => "kernel.text-reading-assumed",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
@@ -243,6 +246,7 @@ impl XtLossCode {
             | Self::SourceKernelDialectUnverified
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
+            | Self::SourceUserFieldsNotTransferred
             | Self::SourceNonTransmitGuise
             | Self::KernelTextReadingAssumed
             | Self::MetadataAttributeUnresolved
@@ -311,6 +315,7 @@ impl XtLossCode {
             | Self::KernelSchemaBaseUnestablished
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
+            | Self::SourceUserFieldsNotTransferred
             | Self::SourceNonTransmitGuise
             | Self::MetadataAttributeUnresolved
             | Self::WriterUnreferencedCarrierOmitted
@@ -388,6 +393,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::CarrierPolylineNotTransferred { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,
+        XtLoss::PrimaryUserFieldsUnread { .. } => Code::SourceUserFieldsNotTransferred,
         XtLoss::PrimaryFamilyUnread { .. } => Code::GeometryFamilyNotTransferred,
         XtLoss::SchemaBaseUnestablished { .. } => Code::KernelSchemaBaseUnestablished,
         XtLoss::SchemaFieldListsAssumed { .. } => Code::KernelSchemaFieldsAssumed,

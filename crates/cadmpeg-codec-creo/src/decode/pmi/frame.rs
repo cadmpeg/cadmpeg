@@ -138,7 +138,7 @@ fn number(text: &str) -> Option<(f64, &str)> {
 }
 
 fn dual_unit_matches(primary: f64, secondary: f64, decimals: usize, scale: f64) -> bool {
-    const MM_PER_INCH: f64 = 25.4;
+    const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
     if decimals > 15 {
         return false;
     }
