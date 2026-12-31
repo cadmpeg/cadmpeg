@@ -4156,6 +4156,18 @@ impl<'b> Reader<'b> {
             .count()
     }
 
+    /// The zero bytes that can stand before a value of `width` bytes at `at`, the
+    /// longest run of at most `most` first. The low bytes of a little-endian value
+    /// can be zero, so that the value starts inside the run.
+    pub(crate) fn zero_leads(
+        &self,
+        at: usize,
+        most: usize,
+        width: usize,
+    ) -> impl Iterator<Item = usize> {
+        (0..=self.zero_run(at, most)).rev().take(width)
+    }
+
     /// Where a string stands behind at most `most` zero bytes at `at`.
     pub(crate) fn string_after_zeros(&self, at: usize, most: usize) -> Option<usize> {
         let string = at.checked_add(self.zero_run(at, most))?;

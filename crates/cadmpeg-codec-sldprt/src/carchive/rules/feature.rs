@@ -427,48 +427,33 @@ fn cut_item_property_count(r: &Reader<'_>, short: bool) -> Res<Option<(usize, u3
         }
         at = add_or(at, U32_LEN, "cut list item offset")?;
     } else {
-        at = at
-            .checked_add(r.zero_run(at, r.len()))
-            .ok_or_else(|| bad("cut list item offset"))?;
-        if at.checked_add(U32_LEN).is_none_or(|end| end > r.len()) {
-            return Ok(None);
-        }
-        let count = r.pu32(at)?;
-        if count == 0 || count > BODY_SELECTOR_IDS {
-            return Ok(None);
-        }
-        let count = usize::try_from(count).map_err(|_| bad("cut list item count exceeds usize"))?;
-        let Some(one) = count
-            .checked_mul(U32_LEN)
-            .and_then(|n| n.checked_add(U32_LEN + CUT_ITEM_TRIPLE_LEN))
-            .and_then(|off| at.checked_add(off))
+        // The u32 `1` that stands after the identifiers of a count at `start`.
+        let one_after = |start: usize| {
+            let count = r.pu32(start).ok()?;
+            let stated = (1..=BODY_SELECTOR_IDS).contains(&count);
+            let ids = usize::try_from(count).ok().filter(|_| stated)?;
+            let before = ids
+                .checked_mul(U32_LEN)?
+                .checked_add(U32_LEN + CUT_ITEM_TRIPLE_LEN)?;
+            let one = start.checked_add(before)?;
+            (r.pu32(one).ok()? == 1).then_some(one)
+        };
+        let Some(one) = r
+            .zero_leads(at, r.len(), U32_LEN)
+            .find_map(|lead| one_after(at.checked_add(lead)?))
         else {
             return Ok(None);
         };
-        if one.checked_add(U32_LEN).is_none_or(|end| end > r.len()) || r.pu32(one)? != 1 {
-            return Ok(None);
-        }
-        at = one
-            .checked_add(U32_LEN)
-            .ok_or_else(|| bad("cut list item offset"))?;
+        at = add_or(one, U32_LEN, "cut list item offset")?;
     }
-    let Some(words) = at.checked_add(r.zero_run(at, MAX_CUT_ITEM_LEAD_ZEROS)) else {
-        return Ok(None);
+    let counted = |words: usize| {
+        let properties = r.pu32(words).ok()?;
+        let marker_at = words.checked_add(U32_LEN)?;
+        let stated = (1..=MAX_CUT_ITEM_PROPERTIES).contains(&properties);
+        (stated && r.eq(marker_at, &STRING_MARKER)).then_some((words, properties))
     };
-    if words
-        .checked_add(const { U32_LEN + STRING_MARKER.len() })
-        .is_none_or(|end| end > r.len())
-    {
-        return Ok(None);
-    }
-    let properties = r.pu32(words)?;
-    let Some(marker_at) = words.checked_add(U32_LEN) else {
-        return Ok(None);
-    };
-    if properties == 0 || properties > MAX_CUT_ITEM_PROPERTIES || !r.eq(marker_at, &STRING_MARKER) {
-        return Ok(None);
-    }
-    Ok(Some((words, properties)))
+    Ok(r.zero_leads(at, MAX_CUT_ITEM_LEAD_ZEROS, U32_LEN)
+        .find_map(|lead| counted(at.checked_add(lead)?)))
 }
 
 fn cut_item_property_values(r: &mut Reader<'_>, words: usize, properties: u32) -> Res<bool> {
@@ -5293,23 +5278,25 @@ fn pmark_range(r: &mut Reader<'_>, big_x: u32, f: u32, b: u32) -> Res<V> {
     if !appearance && r.zeros(r.p, 30) {
         r.skip(30);
     } else if !appearance {
-        let mut z = r.zero_run(r.p, 30);
-        z &= !1_usize;
-        let nh = if z >= RANGE_HOPS_LEAD {
-            let nh_at = add_or(r.p, z, "pmark range hop count offset")?;
-            r.pu32(nh_at)?
-        } else {
-            0
+        // An even number of zero bytes, a u32 hop count and the first hop's object.
+        let hops_at = |lead: usize| {
+            if lead % 2 != 0 || lead < RANGE_HOPS_LEAD {
+                return None;
+            }
+            let count_at = r.p.checked_add(lead)?;
+            let count = r.pu32(count_at).ok()?;
+            let counted = (1..=PMARK_FACES).contains(&count);
+            (counted && objat(r, count_at.checked_add(4)?)).then_some(lead)
         };
-        if !(0 < nh
-            && nh <= PMARK_FACES
-            && r.p
-                .checked_add(z)
-                .and_then(|at| at.checked_add(4))
-                .is_some_and(|at| objat(r, at)))
-        {
-            r.expect_zeros(30, "pmark range 30 zero")?;
-        }
+        let hops = r.zero_leads(r.p, 30, size_of::<u32>()).find_map(hops_at);
+        let z = match hops {
+            Some(lead) => lead,
+            None => {
+                let lead = r.zero_run(r.p, 30) & !1_usize;
+                r.expect_zeros(30, "pmark range 30 zero")?;
+                lead
+            }
+        };
         r.skip(z);
     }
     if r.eq(r.p, &[0, 0]) && at_class_ok(r, r.p, 2, &["moCompFeature_c"]) {
@@ -9987,5 +9974,23 @@ fn note_imported_mesh(r: &mut Reader<'_>, head: &V) {
     let number = head.get("oid").as_int();
     if let Some(number) = number.and_then(|number| u32::try_from(number).ok()) {
         r.mesh_sources.push((number, MeshSource::Held));
+    }
+}
+
+#[cfg(test)]
+mod zero_lead_tests {
+    use super::cut_item_property_count;
+    use crate::test_support::carchive::read_with;
+    use cadmpeg_test_support::bytes::push_fields;
+
+    #[test]
+    fn a_cut_list_item_of_256_properties_keeps_its_low_zero_byte() {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "u32:1");
+        bytes.extend([0; 8]);
+        let words = bytes.len();
+        push_fields(&mut bytes, "u32:256 ff fe ff 00");
+        let found = read_with(&bytes, None, |reader| cut_item_property_count(reader, true));
+        assert_eq!(found.expect("the count"), Some((words, 256)));
     }
 }

@@ -756,7 +756,11 @@ const COUNTED_WORD_MAX: u32 = 0xffff;
 /// The end of zero bytes, a u16 count and that many small u32 at the reader's position (a
 /// framed block's index list): no objects among them.
 pub(crate) fn counted_words_end(r: &Reader<'_>) -> Option<usize> {
-    let start = r.p.checked_add(r.zero_run(r.p, COUNTED_WORDS_LEAD))?;
+    r.zero_leads(r.p, COUNTED_WORDS_LEAD, size_of::<u16>())
+        .find_map(|lead| counted_words_at(r, r.p.checked_add(lead)?))
+}
+
+fn counted_words_at(r: &Reader<'_>, start: usize) -> Option<usize> {
     let n = r.pu16(start).ok().filter(|&n| n >= COUNTED_WORDS_MIN)?;
     let words = start.checked_add(2)?;
     let bytes = 4_usize.checked_mul(usize::from(n))?;
@@ -773,3 +777,20 @@ pub(crate) fn counted_words_end(r: &Reader<'_>) -> Option<usize> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod zero_lead_tests {
+    use super::counted_words_end;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn a_count_of_256_words_keeps_its_low_zero_byte() {
+        let mut bytes = vec![0; 8];
+        bytes.extend(256_u16.to_le_bytes());
+        for word in 0..256_u32 {
+            bytes.extend((word + 1).to_le_bytes());
+        }
+        let end = read_with(&bytes, None, |reader| counted_words_end(reader));
+        assert_eq!(end, Some(bytes.len()));
+    }
+}

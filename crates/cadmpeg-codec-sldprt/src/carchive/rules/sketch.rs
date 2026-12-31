@@ -3792,16 +3792,11 @@ fn synch_group_box_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     };
     // The low bytes of the first value can be zero, so that the values start inside the run.
     let run = r.zero_run(after, SYNCH_BOX_VALUES_LEAD);
-    (0..=run)
-        .rev()
-        .take(1 + F64_LOW_BYTES)
+    r.zero_leads(after, SYNCH_BOX_VALUES_LEAD, size_of::<f64>())
         .filter_map(|z| after.checked_add(z).and_then(values_end))
         .find(|&end| objat(r, end))
         .or_else(|| after.checked_add(run).and_then(values_end))
 }
-
-/// The most low bytes that are zero in an f64 that is not zero.
-const F64_LOW_BYTES: usize = 7;
 
 /// Whether a loft synchronization reference's entity group handle block stands at `at` before
 /// the next object: three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, four
@@ -5687,17 +5682,9 @@ fn comprefplane_body(r: &mut Reader<'_>) -> Res<V> {
         {
             // Zero bytes before the next object, or before a counted list of names.
             r.skip(z);
-        } else if r.st.end_target
-            && z >= offset_lead
-            && r.pf64(z_at).is_ok_and(|v| v.is_finite() && v != 0.0)
-            && off(z_at, 8).is_some_and(|p| r.zeros(p, 4))
-            && off(z_at, 12).is_some_and(|p| objat(r, p))
-        {
+        } else if let Some(fields) = end_offset_lead(r, offset_lead).filter(|_| r.st.end_target) {
             // The end condition's offset fields follow the zero bytes.
-            r.skip(
-                z.checked_sub(offset_lead)
-                    .ok_or_else(|| bad("box plane end offset skip"))?,
-            );
+            r.skip(fields);
         } else if r
             .pu16(z_at)
             .is_ok_and(|n| (1..=PLANE_TAIL_COUNT_MAX).contains(&n))
@@ -6104,6 +6091,20 @@ fn plane_value_pair_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 const END_OFFSET_LEAD: usize = 4;
+
+/// The zero bytes before the end condition's offset fields: `offset_lead` of
+/// them, the offset, four zero bytes and an object follow.
+fn end_offset_lead(r: &Reader<'_>, offset_lead: usize) -> Option<usize> {
+    let offset_at = |lead: usize| {
+        let at = r.p.checked_add(lead)?;
+        let stated = r.pf64(at).is_ok_and(|v| v.is_finite() && v != 0.0);
+        let followed = stated && off(at, 8).is_some_and(|p| r.zeros(p, 4));
+        let followed = followed && off(at, 12).is_some_and(|p| objat(r, p));
+        lead.checked_sub(offset_lead).filter(|_| followed)
+    };
+    r.zero_leads(r.p, PLANE_BOX_TAIL_REACH, size_of::<f64>())
+        .find_map(offset_at)
+}
 
 const PLANE_TAIL_COUNT_MAX: u16 = 16;
 const PLANE_TAIL_WORDS: usize = 4;

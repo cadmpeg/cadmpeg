@@ -280,20 +280,24 @@ fn macro_part(r: &mut Reader<'_>) -> Res<(V, WalkedMacro)> {
     r.u32()?;
     let translation = f64s(r, 3)?;
     let scale = r.f64()?;
-    let z = r.zero_run(r.p, MACRO_ZERO_REACH);
+    // The counted lead stands after zero bytes, alone or behind a u16 count of back-references.
+    let counted_at = |z: usize| {
+        let lead = r.p.checked_add(z)?;
+        if macro_lead_words(r, lead).is_some() {
+            return Some((z, None));
+        }
+        let ids = r.pu16(lead).map_or(0, usize::from);
+        let after = lead.checked_add(2).filter(|_| ids > 0)?;
+        macro_lead_words(r, macro_references_end(r, after, ids)).map(|_| (z, Some(ids)))
+    };
+    let found = r
+        .zero_leads(r.p, MACRO_ZERO_REACH, size_of::<u16>())
+        .find_map(counted_at);
+    let z = found.map_or_else(|| r.zero_run(r.p, MACRO_ZERO_REACH), |(z, _)| z);
+    let counted = found.map(|(_, ids)| ids);
     let lead =
         r.p.checked_add(z)
             .ok_or_else(|| bad("macro feature lead offset"))?;
-    let ids = r.pu16(lead).map_or(0, usize::from);
-    let counted = if macro_lead_words(r, lead).is_some() {
-        Some(None)
-    } else {
-        (ids > 0
-            && lead
-                .checked_add(2)
-                .is_some_and(|at| macro_lead_words(r, macro_references_end(r, at, ids)).is_some()))
-        .then_some(Some(ids))
-    };
     let component = if let Some(ids) = counted {
         // An optional u16 count and that many back-references, then the counted lead.
         r.skip(z);
