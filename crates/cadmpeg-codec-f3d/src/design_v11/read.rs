@@ -615,6 +615,18 @@ impl<'a> Index<'a> {
         for groups in fillet_radius_groups.values_mut() {
             groups.sort_by_key(|group| group.group_ordinal);
         }
+        let mut scopes =
+            unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
+                Some(((native_stream(&scope.id)?, scope.record_index), scope))
+            }));
+        scopes.extend(
+            crate::design::features::operations(
+                &records.design_parameter_scopes,
+                &records.design_feature_timelines,
+            )
+            .into_iter()
+            .map(|(item, operation)| (item, Some(operation))),
+        );
         let origin_summary = OriginSummaryIndex::new(&records.design_types);
         let origin_streams = records
             .design_parameter_scopes
@@ -652,9 +664,7 @@ impl<'a> Index<'a> {
                     ))
                 },
             )),
-            scopes: unique_index(records.design_parameter_scopes.iter().filter_map(|scope| {
-                Some(((native_stream(&scope.id)?, scope.record_index), scope))
-            })),
+            scopes,
             entity_scopes: EntityScopes::new(&records.design_parameter_scopes),
             groups,
             faces: unique_index(records.design_face_operands.iter().filter_map(|operand| {
@@ -4539,6 +4549,36 @@ mod tests {
                 read.line_direction(&pick),
                 Some(Vector3::new(0.0, 0.0, -1.0))
             );
+        });
+    }
+
+    #[test]
+    fn a_record_of_an_item_names_the_linked_scope_that_states_its_operation() {
+        use crate::design_v11::body::tests::{scope_at, Document, STREAM};
+        use crate::design_v11::tests::{tail_flags, timeline};
+        use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+
+        let mut item = scope_at(DesignFeatureKind::Extrude, 2);
+        item.linked_scopes = vec![2, 3];
+        item.tail_flags = Some(tail_flags([false; 2], true, false));
+        let mut operation = scope_at(DesignFeatureKind::Extrude, 3);
+        operation
+            .try_edit(|draft| {
+                draft.previous_history_state_id = Some(5);
+                draft.history_state_id = Some(6);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let named = operation.id.clone();
+        let later = scope_at(DesignFeatureKind::Mirror, 1);
+        let mut document = Document::new([later, item, operation]);
+        document.records.design_feature_timelines = vec![timeline(STREAM, 0, &[2, 1])];
+        with_read(&document, &BTreeSet::new(), |read| {
+            let later = &document.records.design_parameter_scopes[0];
+            for record in [2, 3] {
+                let scope = read.scope(later, record).expect("the scope of the record");
+                assert_eq!(scope.id, named, "{record}");
+            }
         });
     }
 

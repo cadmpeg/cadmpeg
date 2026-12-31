@@ -1671,6 +1671,29 @@ trailing set value of a driven dimension can be zero and then states no
 diameter. Another trailing value that is not positive keeps the dimension
 unread.
 
+A diameter dimension with one operand can name a hole position (§7.2). The
+header value is then the radius of the hole position, and its bore diameter
+takes the place of the diameter of the circle in the rules above. The sketch
+states a hole position as a point, which has no diameter. The hole step that
+uses the hole position states the size as its bore diameter. A formula record that
+gives the dimension its value repeats the variable that the hole diameter slot
+of the step names. The decoder adds no constraint and no loss for the dimension
+when all these conditions hold:
+
+- A listed `JMHoleFunction` step uses a profile that holds the hole position. The
+  dimension can be in another profile: one profile of an older save can hold the
+  dimensions of the hole positions of several steps.
+- The step states a bore diameter, as a literal or as a parameter with a value.
+- The diameter of the dimension agrees with that bore diameter and with the bore
+  diameter of the hole position, within 1e-6 m.
+
+In all other cases the dimension stays unread in `sketch.relations-unread`. The
+reason tells that no hole step uses the hole position, that the step states no bore
+diameter, or that the values do not agree. A driven dimension can keep an old
+value that agrees with no field of the hole position. It stays unread for the
+last reason. The record form of the dimension does not change this rule, and
+the dimension does not charge `sketch.dimension-driving-assumed`.
+
 A record of an older save stores `n` at one of these offsets:
 
 | `b` | Entry length `e` | Point of the curve |
@@ -2622,7 +2645,9 @@ charges `feature.dressup-unread`.
 Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
 frame (§5.1). When present, the `f64` at object offset 40 is the bore diameter
-cut in the solid, in metres.
+cut in the solid, in metres, and the `f64` at object offset 66 is the radius of
+that bore. A diameter dimension of a hole position repeats the bore diameter
+(§5.5).
 
 For a start away from the profile plane, each position construction keeps its
 sketch point in stored order with a `Whole` `Projection` input. A second input

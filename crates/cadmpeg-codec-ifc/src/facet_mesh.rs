@@ -8,6 +8,10 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::tessellation::UsedVertices;
+
 use crate::geom_math::{
     cartesian_point_3d, cross, cut_ring, dot, ear_clip_holed, normalize, one_based_index,
     one_based_usize, project_polygon_to_2d, read_point_list_3d, read_vec3_list, signed_area_2d,
@@ -67,6 +71,41 @@ pub(crate) fn decode_triangulated_face_set(
     if triangles.is_empty() {
         return Err("triangulated face set contains no triangles");
     }
+    over_used_points(&vertices, triangles, normals.as_deref())
+}
+
+/// The mesh of a face set over the points of its list that `triangles` name, in
+/// list order. `normals` states one normal for each listed point.
+fn over_used_points(
+    vertices: &[FinitePoint3],
+    mut triangles: Vec<[u32; 3]>,
+    normals: Option<&[FiniteVector3]>,
+) -> Result<RawMesh, &'static str> {
+    const OUTSIDE: &str = "face set index is outside its point list";
+    let mut used = UsedVertices::in_table_order(
+        vertices.len(),
+        triangles.iter().flatten().map(|&row| index_from_u32(row)),
+    )
+    .ok_or(OUTSIDE)?;
+    for triangle in &mut triangles {
+        *triangle = used.triangle(triangle.map(index_from_u32)).ok_or(OUTSIDE)?;
+    }
+    let vertices = used
+        .rows()
+        .iter()
+        .map(|&row| vertices.get(row).copied())
+        .collect::<Option<Vec<_>>>()
+        .ok_or(OUTSIDE)?;
+    let normals = match normals {
+        Some(normals) => Some(
+            used.rows()
+                .iter()
+                .map(|&row| normals.get(row).copied())
+                .collect::<Option<Vec<_>>>()
+                .ok_or(OUTSIDE)?,
+        ),
+        None => None,
+    };
     Ok(RawMesh {
         vertices,
         triangles,
@@ -168,11 +207,7 @@ pub(crate) fn decode_polygonal_face_set(
     if triangles.is_empty() {
         return Err("polygonal face set produced no triangles");
     }
-    Ok(RawMesh {
-        vertices,
-        triangles,
-        normals: None,
-    })
+    over_used_points(&vertices, triangles, None)
 }
 
 /// Decodes `IFCFACETEDBREP` and `IFCFACETEDBREPWITHVOIDS` (outer + inward-facing void shells).
