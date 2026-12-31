@@ -142,6 +142,25 @@ pub(super) fn edge_ends(r: &Reader<'_>) -> Option<(usize, [u32; 2])> {
     })
 }
 
+/// The length, from the reader, of the tail of an edge dimension that has lost its edge: both
+/// positions are `ff ff ff ff`. The edge names no component, so its reader can take the zero bytes
+/// before the positions with its own. An object follows the tail.
+pub(super) fn lost_edge_ends(r: &Reader<'_>) -> Option<usize> {
+    const POSITIONS: usize = 8;
+    [0, short_tail::LEN, LONG_TAIL]
+        .into_iter()
+        .find_map(|lead| {
+            let positions = r.p.checked_add(lead)?;
+            let zeros_at = positions.checked_sub(short_tail::LEN)?;
+            let next = positions.checked_add(POSITIONS)?;
+            (r.zeros(r.p, lead)
+                && r.zeros(zeros_at, short_tail::LEN)
+                && r.ffs(positions, POSITIONS)
+                && objat(r, next))
+            .then_some(next.checked_sub(r.p)?)
+        })
+}
+
 /// Whether the 22 zero bytes that end the stream in place of a fillet's end block stand at the
 /// reader, in a file of `swVersion` 16000 or later.
 pub(super) fn stream_end_at(r: &Reader<'_>) -> bool {

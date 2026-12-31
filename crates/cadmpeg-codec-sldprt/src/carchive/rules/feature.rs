@@ -6522,7 +6522,7 @@ const FILLET_DIM_OBJECTS: usize = 4;
 /// a vertex: objects up to its component (a display dimension before a
 /// vertex's), then zero bytes, u32 `1` and, before another dimension, a zero
 /// byte. After an edge, the zero bytes and the positions of its two vertices
-/// (`fillet_tail::edge_ends`).
+/// (`fillet_tail::edge_ends`, and `fillet_tail::lost_edge_ends` where the edge is lost).
 pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
     let mut parts = Vec::new();
     loop {
@@ -6550,6 +6550,10 @@ pub(crate) fn fillet_dim(r: &mut Reader<'_>) -> Res<V> {
             ("parts", V::from(parts)),
             ("ends", V::List(ends.into_iter().map(V::from).collect())),
         ]));
+    }
+    if let Some(len) = on_edge.then(|| fillet_tail::lost_edge_ends(r)).flatten() {
+        r.skip(len);
+        return Ok(V::map([("parts", V::from(parts))]));
     }
     let Some(z) = (0..=FILLET_DIM_ZEROS).find(|&z| {
         r.zeros(r.p, z)

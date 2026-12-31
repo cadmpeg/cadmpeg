@@ -96,3 +96,25 @@ fn an_edge_dimension_without_its_two_vertex_positions_is_refused() {
         assert!(matches!(dimension_end(&bytes, 10_000), Err(Stop::Bad(_))));
     }
 }
+
+/// A dimension that has lost its edge states no vertex positions.
+#[test]
+fn an_edge_dimension_without_an_edge_ends_after_two_empty_positions() {
+    let next = [3, 0x80];
+    let lost = [u32::MAX; 2];
+    for (version, zeros) in [(9000, 58), (10_000, 62), (16_000, 62)] {
+        let bytes = edge_dimension(zeros, lost, &next);
+        assert_eq!(
+            dimension_end(&bytes, version),
+            Ok(bytes.len() - 2),
+            "{version}"
+        );
+    }
+    for bytes in [
+        edge_dimension(62, [u32::MAX, 1], &next),
+        edge_dimension(20, lost, &next),
+        edge_dimension(62, lost, &[7, 7]),
+    ] {
+        assert!(matches!(dimension_end(&bytes, 10_000), Err(Stop::Bad(_))));
+    }
+}
