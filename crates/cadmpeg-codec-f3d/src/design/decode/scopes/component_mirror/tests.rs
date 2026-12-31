@@ -44,6 +44,8 @@ struct Mirror {
     /// of its placement.
     properties: Option<u32>,
     placement_version: u32,
+    wrapper_version: u32,
+    path_version: u32,
 }
 
 const MIRROR: Mirror = Mirror {
@@ -54,6 +56,8 @@ const MIRROR: Mirror = Mirror {
     item_type: ITEM_TYPE_GUID,
     properties: None,
     placement_version: 16,
+    wrapper_version: 1,
+    path_version: 4,
 };
 
 fn record(bytes: &mut Vec<u8>, index: u64) {
@@ -167,8 +171,8 @@ impl Mirror {
             (SELECTION, (PLANE_SELECTION_TYPE_GUID, 1)),
             (IDENTITY, (IDENTITY_TYPE_GUID, 0)),
             (LOCATOR, (WIDE_PATH_LOCATOR_TYPE_GUID, 5)),
-            (PATH, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
-            (WRAPPER, (PATH_WRAPPER_TYPE_GUID, 1)),
+            (PATH, (TYPED_OCCURRENCE_PATH_TYPE_GUID, self.path_version)),
+            (WRAPPER, (PATH_WRAPPER_TYPE_GUID, self.wrapper_version)),
         ]);
         let construction = DesignDerivedInstanceConstruction {
             reference: DesignDerivedInstanceReference::plain(ITEM),
@@ -305,4 +309,20 @@ fn an_item_of_another_type_makes_no_mirror_step() {
     }
     .read(1)
     .is_none());
+}
+
+#[test]
+fn a_path_of_another_type_version_names_no_seed() {
+    for mirror in [
+        Mirror {
+            wrapper_version: 2,
+            ..MIRROR
+        },
+        Mirror {
+            path_version: 3,
+            ..MIRROR
+        },
+    ] {
+        assert!(mirror.read(1).unwrap().seed_path.is_empty());
+    }
 }

@@ -244,5 +244,16 @@ fn malformed_wrapper_and_path_records_are_rejected() {
     assert_eq!(reader(&bad_inline_type).place(SCOPE, 100), None);
 }
 
+#[test]
+fn a_path_without_the_marker_behind_its_identity_pair_names_no_place() {
+    let mut bytes = locator(3, None, &KEYS);
+    let wrapper_at = bytes
+        .windows(7)
+        .position(|w| w == b"\x03\x00\x00\x00258")
+        .unwrap();
+    bytes.drain(wrapper_at - 12..wrapper_at);
+    assert_eq!(reader(&bytes).place(SCOPE, 100), None);
+}
+
 mod combine_tools;
 mod profile_group;
