@@ -237,7 +237,9 @@ impl<'a> Curved<'a> {
         let mut around = vec![0_u32; mesh.pos.len()];
         for &v in mesh.tris.iter().flatten() {
             let count = around.slot_mut(to_usize(v)?)?;
-            *count = count.saturating_add(1);
+            *count = count
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("triangle count overflow"))?;
         }
         Ok(Self {
             mesh,
@@ -383,7 +385,10 @@ impl<'a> Curved<'a> {
             .flatten()
             .filter(|&&v| {
                 let count = met.entry(v).or_insert(0);
-                *count = count.saturating_add(1);
+                let Some(more) = count.checked_add(1) else {
+                    return false;
+                };
+                *count = more;
                 usize::try_from(v)
                     .ok()
                     .and_then(|v| self.around.get(v))
@@ -406,7 +411,8 @@ impl<'a> Curved<'a> {
                         let patch = self.reached(start, shape, FIT_TOLERANCE_MM, &mut reached);
                         if patch.is_none() && reached.len() >= LARGE_PATCH {
                             for misses in reached.iter().filter_map(|&f| self.misses.get(f)) {
-                                misses.set(MAX_MISSES.min(misses.get().saturating_add(1)));
+                                let more = misses.get().checked_add(1);
+                                misses.set(more.map_or(MAX_MISSES, |more| more.min(MAX_MISSES)));
                             }
                         }
                         patch
@@ -488,48 +494,45 @@ impl<'a> Curved<'a> {
             .filter(|&facet| !self.taken[facet])
             .collect();
         let mut best: Option<Patch> = None;
-        let mut tried = 0;
-        for (index, &a) in free.iter().enumerate() {
-            for &c in free.iter().skip(index).skip(1) {
-                if tried == NEIGHBOUR_PAIRS {
-                    return best;
+        let pairs = free
+            .iter()
+            .enumerate()
+            .flat_map(|(index, &a)| free.iter().skip(index).skip(1).map(move |&c| (a, c)));
+        for (a, c) in pairs.take(NEIGHBOUR_PAIRS) {
+            let seed = BTreeSet::from([a, middle, c]);
+            let points = self.points(seed.iter());
+            let planes = [a, middle, c].map(|f| (self.facets[f].middle, self.facets[f].normal));
+            let [na, nb, nc] = planes.map(|(_, normal)| normal);
+            let straight = unit(cross(na, nc))
+                .or_else(|| unit(cross(na, nb)))
+                .and_then(|axis| cylinder(axis, &points));
+            let on_planes = [a, middle, c].map(|f| {
+                let first = self.facets[f].vertices.first().copied();
+                let point = first
+                    .and_then(|v| usize::try_from(v).ok())
+                    .and_then(|v| self.mesh.pos.get(v))
+                    .copied()
+                    .unwrap_or(self.facets[f].middle);
+                (point, self.facets[f].normal)
+            });
+            for guess in [straight, cone(on_planes, &points), sphere(&points)]
+                .into_iter()
+                .flatten()
+            {
+                let shape = guess.refined(&points);
+                if !self.tight(&shape, &seed, &points) {
+                    continue;
                 }
-                tried = tried.saturating_add(1);
-                let seed = BTreeSet::from([a, middle, c]);
-                let points = self.points(seed.iter());
-                let planes = [a, middle, c].map(|f| (self.facets[f].middle, self.facets[f].normal));
-                let [na, nb, nc] = planes.map(|(_, normal)| normal);
-                let straight = unit(cross(na, nc))
-                    .or_else(|| unit(cross(na, nb)))
-                    .and_then(|axis| cylinder(axis, &points));
-                let on_planes = [a, middle, c].map(|f| {
-                    let first = self.facets[f].vertices.first().copied();
-                    let point = first
-                        .and_then(|v| usize::try_from(v).ok())
-                        .and_then(|v| self.mesh.pos.get(v))
-                        .copied()
-                        .unwrap_or(self.facets[f].middle);
-                    (point, self.facets[f].normal)
-                });
-                for guess in [straight, cone(on_planes, &points), sphere(&points)]
-                    .into_iter()
-                    .flatten()
-                {
-                    let shape = guess.refined(&points);
-                    if !self.tight(&shape, &seed, &points) {
-                        continue;
+                if let Some(patch) = self.grown(middle, shape).filter(|patch| {
+                    !matches!(patch.shape, Shape::Cone { .. })
+                        || self.points(patch.members.iter()).len() >= FREE_CONE_POINTS
+                }) {
+                    let exact = patch.exact;
+                    if best.as_ref().is_none_or(|b| b.rank() < patch.rank()) {
+                        best = Some(patch);
                     }
-                    if let Some(patch) = self.grown(middle, shape).filter(|patch| {
-                        !matches!(patch.shape, Shape::Cone { .. })
-                            || self.points(patch.members.iter()).len() >= FREE_CONE_POINTS
-                    }) {
-                        let exact = patch.exact;
-                        if best.as_ref().is_none_or(|b| b.rank() < patch.rank()) {
-                            best = Some(patch);
-                        }
-                        if exact {
-                            return best;
-                        }
+                    if exact {
+                        return best;
                     }
                 }
             }

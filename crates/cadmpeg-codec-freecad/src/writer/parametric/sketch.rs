@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use cadmpeg_ir::transform::Transform;
 
 use self::constraints::{Constraint, Selector};
@@ -320,7 +320,6 @@ pub(super) fn lower(
         );
         geometry.push(item);
     }
-    check_region(region, &curves)?;
     let loops = boundary::loops(&geometry, ir.tolerances.linear.get())?;
     if !sketch.loops.is_empty() {
         dropped(

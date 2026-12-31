@@ -287,16 +287,17 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<ReadFile, 
         })
         .collect();
     let mut file = ReadFile::new(ID_3MF_CORE);
+    let deep = || malformed("the 3MF components nest too deeply");
     let mut placed = 0_usize;
     let mut absent = 0_usize;
     while let Some((member, id, placement, depth, above)) = pending.pop() {
-        placed = placed.saturating_add(1);
+        placed = placed.checked_add(1).ok_or_else(deep)?;
         if depth > MAX_NESTING || placed > MAX_INSTANCES {
-            return Err(malformed("the 3MF components nest too deeply"));
+            return Err(deep());
         }
         package.load(&member)?;
         let Some(object) = package.parts[&member].objects.get(&id) else {
-            absent = absent.saturating_add(1);
+            absent = absent.checked_add(1).ok_or_else(deep)?;
             continue;
         };
         let name = object.mesh.name.clone().or(above);
@@ -321,7 +322,7 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<ReadFile, 
                 target,
                 component.object.clone(),
                 placement.compose(component.transform).map_err(malformed)?,
-                depth.saturating_add(1),
+                depth.checked_add(1).ok_or_else(deep)?,
                 name.clone(),
             ));
         }

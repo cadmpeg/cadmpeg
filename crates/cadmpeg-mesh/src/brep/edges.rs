@@ -175,7 +175,7 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
         let mut poles = vec![points[0]];
         let mut knots = vec![0.0; 4];
         let mut at = 0.0;
-        for (index, pair) in points.windows(2).enumerate() {
+        for pair in points.windows(2) {
             let chord = sub(pair[1], pair[0]);
             let length = norm(chord);
             if length < ON_CURVE_MM {
@@ -195,14 +195,10 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
             }
             poles.extend([one, two]);
             at += length;
-            let copies = if index.saturating_add(2) == points.len() {
-                4
-            } else {
-                2
-            };
-            knots.extend(std::iter::repeat_n(at, copies));
+            knots.extend([at, at]);
         }
         poles.push(*points.last()?);
+        knots.extend([at, at]);
         return Some(EdgeCurve::Spline { knots, poles });
     }
     None
@@ -228,38 +224,37 @@ pub(super) fn near(chain: &[V3], shapes: [&Shape; 2]) -> Option<(EdgeCurve, f64)
         }
         return (farthest <= EDGE_TOLERANCE_MM).then_some((EdgeCurve::Line, farthest));
     }
-    let count = chain.len();
+
     let toward = |at: usize| {
-        let before = chain[at.saturating_sub(1)];
-        let after = chain[at.saturating_add(1).min(count.saturating_sub(1))];
-        unit(sub(after, before))
+        let before = at
+            .checked_sub(1)
+            .and_then(|at| chain.get(at))
+            .unwrap_or(&chain[at]);
+        let after = at
+            .checked_add(1)
+            .and_then(|at| chain.get(at))
+            .unwrap_or(&chain[at]);
+        unit(sub(*after, *before))
     };
     let mut poles = vec![*chain.first()?];
     let mut knots = vec![0.0; 4];
     let mut at = 0.0;
-    for (index, pair) in chain.windows(2).enumerate() {
+    for ((index, pair), next) in chain.windows(2).enumerate().zip(1_usize..) {
         let length = distance(pair[0], pair[1]);
         if length < ON_CURVE_MM {
             return None;
         }
         let one = add(pair[0], scale(toward(index)?, length / 3.0));
-        let two = sub(
-            pair[1],
-            scale(toward(index.saturating_add(1))?, length / 3.0),
-        );
+        let two = sub(pair[1], scale(toward(next)?, length / 3.0));
         for t in [0.2, 0.4, 0.5, 0.6, 0.8] {
             farthest = farthest.max(off(cubic([pair[0], one, two, pair[1]], t)));
         }
         poles.extend([one, two]);
         at += length;
-        let copies = if index.saturating_add(2) == count {
-            4
-        } else {
-            2
-        };
-        knots.extend(std::iter::repeat_n(at, copies));
+        knots.extend([at, at]);
     }
     poles.push(*chain.last()?);
+    knots.extend([at, at]);
     (farthest <= EDGE_TOLERANCE_MM).then_some((EdgeCurve::Spline { knots, poles }, farthest))
 }
 

@@ -189,7 +189,9 @@ impl RunSet {
         let mut size = vec![0_usize; regions.list.len()];
         for &region in &regions.region_of {
             let count = size.slot_mut(to_usize(region)?)?;
-            *count = count.saturating_add(1);
+            *count = count
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("region size overflow"))?;
         }
         for (index, run) in self.runs.iter_mut().enumerate() {
             let Some(&first) = run.along_curved.first() else {

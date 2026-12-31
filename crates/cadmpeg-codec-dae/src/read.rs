@@ -101,7 +101,8 @@ fn geometry(ids: &Ids<'_, '_>, node: Node<'_, '_>) -> Result<Mesh, CodecError> {
             .map(offset)
             .max()
             .unwrap_or(0)
-            .saturating_add(1);
+            .checked_add(1)
+            .ok_or_else(|| malformed("a COLLADA input states no valid offset"))?;
         let at = offset(input);
         let mut part = Mesh::default();
         for position in positions(ids, input)? {
@@ -296,10 +297,11 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
     let mut pending: Vec<(Node<'_, '_>, Transform, usize)> = children(scene, "node")
         .map(|node| (node, base, 0))
         .collect();
+    let deep = || malformed("the COLLADA nodes nest too deeply");
     pending.reverse();
     while let Some((node, above, depth)) = pending.pop() {
         if depth > MAX_NESTING {
-            return Err(malformed("the COLLADA nodes nest too deeply"));
+            return Err(deep());
         }
         ctx.charge_entities(1, "COLLADA node")?;
         let placed = placement(node, above)?;
@@ -313,13 +315,13 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
                 node.attribute("name").and_then(stated_name),
             )?;
         }
+        let below = depth.checked_add(1).ok_or_else(deep)?;
         let first = pending.len();
-        pending
-            .extend(children(node, "node").map(|child| (child, placed, depth.saturating_add(1))));
+        pending.extend(children(node, "node").map(|child| (child, placed, below)));
         pending.extend(
             children(node, "instance_node")
                 .filter_map(|instance| target(&ids, instance, "url"))
-                .map(|child| (child, placed, depth.saturating_add(1))),
+                .map(|child| (child, placed, below)),
         );
         pending[first..].reverse();
     }

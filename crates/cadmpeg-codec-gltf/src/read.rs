@@ -406,7 +406,9 @@ pub(crate) fn read(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<ReadFile, Co
             pending.push((
                 child.ok_or_else(|| malformed("a glTF node names no valid child"))?,
                 placement,
-                depth.saturating_add(1),
+                depth
+                    .checked_add(1)
+                    .ok_or_else(|| malformed("the glTF nodes nest too deeply"))?,
             ));
         }
     }

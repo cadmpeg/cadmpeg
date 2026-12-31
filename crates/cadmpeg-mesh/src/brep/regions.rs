@@ -145,9 +145,10 @@ impl Regions {
                     shape: None,
                     frame: None,
                 };
+                let number = to_u32(self.list.len())?;
                 self.list.push(part);
                 met.push(true);
-                to_u32(self.list.len().saturating_sub(1))?
+                number
             } else {
                 region
             };

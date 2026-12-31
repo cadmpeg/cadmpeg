@@ -62,23 +62,23 @@ fn points(curve: &EdgeCurve, from: V3, to: V3) -> Vec<V3> {
         }
         EdgeCurve::Spline { knots, poles } => {
             // The pieces are cubics of equal speed where they meet.
-            let pieces = (poles.len() / 2).saturating_sub(1);
-            let pole = |piece: usize, at: usize| piece.saturating_mul(2).saturating_add(at);
-            let length = |piece: usize| match (knots.get(pole(piece, 3)), knots.get(pole(piece, 4)))
-            {
-                (Some(low), Some(high)) => high - low,
-                _ => 0.0,
-            };
-            let steps = CUBIC_STEPS[usize::from(pieces <= FEW_CUBICS)];
+            let pieces = poles.get(1..).unwrap_or_default().as_chunks::<2>().0;
+            // Each knot between two pieces is there twice, and the first four times.
+            let breaks: Vec<f64> = (knots.get(2..).unwrap_or_default().as_chunks::<2>().0)
+                .iter()
+                .map(|[at, _]| *at)
+                .collect();
+            let lengths: Vec<f64> = breaks.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            let steps = CUBIC_STEPS[usize::from(pieces.len() <= FEW_CUBICS)];
             let mut start = from;
-            for piece in 0..pieces {
-                let (one, two) = (poles[pole(piece, 1)], poles[pole(piece, 2)]);
-                let end = if piece.saturating_add(1) == pieces {
-                    to
-                } else {
-                    let (here, next) = (length(piece), length(piece.saturating_add(1)));
-                    let share = here / (here + next);
-                    add(scale(two, 1.0 - share), scale(poles[pole(piece, 3)], share))
+            for (piece, &[one, two]) in pieces.iter().enumerate() {
+                let beside = lengths.get(piece..).unwrap_or_default();
+                let end = match (pieces.iter().skip(piece).nth(1), beside) {
+                    (Some(&[first, _]), &[here, next, ..]) => {
+                        let share = here / (here + next);
+                        add(scale(two, 1.0 - share), scale(first, share))
+                    }
+                    _ => to,
                 };
                 points.extend((1..steps).map(|step| {
                     let t = f64::from(step) / f64::from(steps);
@@ -192,7 +192,7 @@ fn clash(pieces: &mut [Piece], rings: &[Vec<u32>], normal: V3) -> bool {
             .any(|b| {
                 let count = rings.get(a.ring).map_or(0, Vec::len);
                 let apart = a.place.abs_diff(b.place);
-                let meet = a.ring == b.ring && (apart <= 1 || apart.saturating_add(1) == count);
+                let meet = a.ring == b.ring && (apart <= 1 || count.checked_sub(1) == Some(apart));
                 let share = a.from == b.to || a.to == b.from || a.from == b.from || a.to == b.to;
                 if share {
                     return false;

@@ -31,12 +31,11 @@ impl Curved<'_> {
                     owner[facet] = Some(index);
                 }
             }
-            let joined = self
-                .join_slices(&mut patches, &mut owner)
-                .saturating_add(self.join_patches(&mut patches, &mut owner));
+            let sliced = self.join_slices(&mut patches, &mut owner);
+            let joined = self.join_patches(&mut patches, &mut owner);
             let moved = self.move_facets(&mut patches, &mut owner);
             patches.retain(|patch| !patch.members.is_empty());
-            if joined == 0 && moved == 0 {
+            if !(sliced || joined || moved) {
                 break;
             }
         }
@@ -95,10 +94,10 @@ impl Curved<'_> {
         patches.push(whole);
     }
 
-    /// Joins cylinders that are slices of one torus.
-    fn join_slices(&self, patches: &mut Vec<Patch>, owner: &mut [Option<usize>]) -> usize {
+    /// Joins cylinders that are slices of one torus. Returns whether it joined any.
+    fn join_slices(&self, patches: &mut Vec<Patch>, owner: &mut [Option<usize>]) -> bool {
         let pairs = self.neighbours(patches, owner);
-        let mut joined = 0_usize;
+        let mut joined = false;
         for &(a, b) in pairs.iter().filter(|(a, b)| a < b) {
             let Some(shape) = self.torus_of(&patches[a], &patches[b]) else {
                 continue;
@@ -112,7 +111,7 @@ impl Curved<'_> {
             let mut parts = vec![a, b];
             let mut pending = VecDeque::from([a, b]);
             while let Some(part) = pending.pop_front() {
-                for &(_, next) in pairs.range((part, 0)..(part.saturating_add(1), 0)) {
+                for &(_, next) in pairs.range((part, 0)..=(part, usize::MAX)) {
                     if !parts.contains(&next)
                         && !patches[next].members.is_empty()
                         && fits(&patches[next])
@@ -124,7 +123,7 @@ impl Curved<'_> {
             }
             if let Some(whole) = self.whole(patches, &parts, shape) {
                 Self::replace(patches, owner, &parts, whole);
-                joined = joined.saturating_add(1);
+                joined = true;
             }
         }
         joined
@@ -191,10 +190,11 @@ impl Curved<'_> {
             })
     }
 
-    /// Joins a patch to a larger neighbour whose shape also fits it.
-    fn join_patches(&self, patches: &mut Vec<Patch>, owner: &mut [Option<usize>]) -> usize {
+    /// Joins a patch to a larger neighbour whose shape also fits it. Returns
+    /// whether it joined any.
+    fn join_patches(&self, patches: &mut Vec<Patch>, owner: &mut [Option<usize>]) -> bool {
         let pairs = self.neighbours(patches, owner);
-        let mut joined = 0_usize;
+        let mut joined = false;
         for (large, small) in pairs {
             let (one, two) = (&patches[large], &patches[small]);
             if one.members.len() < two.members.len()
@@ -208,23 +208,24 @@ impl Curved<'_> {
             }
             if let Some(whole) = self.whole(patches, &[large, small], one.shape) {
                 Self::replace(patches, owner, &[large, small], whole);
-                joined = joined.saturating_add(1);
+                joined = true;
             }
         }
         joined
     }
 
     /// Moves facets at the border of a patch to the neighbour that is closer,
-    /// and gives free facets to a patch that fits them.
-    fn move_facets(&mut self, patches: &mut [Patch], owner: &mut [Option<usize>]) -> usize {
+    /// and gives free facets to a patch that fits them. Returns whether it moved
+    /// any.
+    fn move_facets(&mut self, patches: &mut [Patch], owner: &mut [Option<usize>]) -> bool {
         let mut pending: VecDeque<usize> = (0..self.facets.len()).collect();
-        let mut left = pending.len().saturating_mul(4);
-        let mut moved = 0_usize;
+        // Each facet comes up four times on average.
+        let mut steps = std::iter::repeat_n(0..self.facets.len(), 4).flatten();
+        let mut moved = false;
         while let Some(facet) = pending.pop_front() {
-            if left == 0 {
+            if steps.next().is_none() {
                 break;
             }
-            left = left.saturating_sub(1);
             let mut around: Vec<usize> = self.facets[facet]
                 .smooth
                 .iter()
@@ -257,7 +258,7 @@ impl Curved<'_> {
             patches[patch].members.insert(facet);
             owner[facet] = Some(patch);
             self.taken[facet] = true;
-            moved = moved.saturating_add(1);
+            moved = true;
             pending.extend(self.facets[facet].smooth.iter().copied());
         }
         moved

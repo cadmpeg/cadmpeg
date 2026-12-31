@@ -20,7 +20,7 @@ pub(crate) fn confidence(start: &[u8]) -> Confidence {
     else {
         return Confidence::No;
     };
-    let mut vertices = 0;
+    let mut has_vertex = false;
     let mut lines = text.lines().collect::<Vec<_>>();
     if lines.len() > 1 {
         lines.pop();
@@ -30,14 +30,12 @@ pub(crate) fn confidence(start: &[u8]) -> Confidence {
         match tokens.next() {
             None => {}
             Some(word) if word.starts_with('#') => {}
-            Some("v") if point(&mut tokens).is_some() => {
-                vertices = usize::saturating_add(vertices, 1);
-            }
+            Some("v") if point(&mut tokens).is_some() => has_vertex = true,
             Some(word) if STATEMENTS.contains(&word) => {}
             Some(_) => return Confidence::No,
         }
     }
-    if vertices > 0 {
+    if has_vertex {
         Confidence::Medium
     } else {
         Confidence::No
@@ -101,7 +99,8 @@ pub(crate) fn read(bytes: &[u8]) -> Result<ReadFile, CodecError> {
                 if whole && ring.len() >= 3 {
                     mesh.push_polygon(&ring);
                 } else {
-                    skipped = usize::saturating_add(skipped, 1);
+                    skipped = usize::checked_add(skipped, 1)
+                        .ok_or_else(|| malformed("the OBJ holds too many faces"))?;
                 }
             }
             Some("o") => {

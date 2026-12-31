@@ -698,7 +698,9 @@ fn finish_mesh(
         .zip(&component_of_region)
     {
         if region.shape.is_some() && !rings.is_empty() {
-            curved_faces = curved_faces.saturating_add(1);
+            curved_faces = curved_faces
+                .checked_add(1)
+                .ok_or(MeshBrepError::Internal("curved face count overflow"))?;
             *flat.slot_mut(to_usize(component)?)? = false;
         }
     }

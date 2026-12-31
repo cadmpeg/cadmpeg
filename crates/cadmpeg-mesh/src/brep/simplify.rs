@@ -117,13 +117,11 @@ fn pin_curved_rings(
             continue;
         }
         let first = kept.first().copied().unwrap_or(0);
-        for position in [
-            first,
-            first
-                .saturating_add(ring.len() / 2)
-                .checked_rem(ring.len())
-                .unwrap_or(0),
-        ] {
+        let opposite = first
+            .checked_add(ring.len() / 2)
+            .and_then(|at| at.checked_rem(ring.len()))
+            .ok_or(MeshBrepError::Internal("ring position"))?;
+        for position in [first, opposite] {
             let he = to_usize(*ring.slot(position)?)?;
             *keep.slot_mut(to_usize(mesh.from(he)?)?)? = true;
         }
