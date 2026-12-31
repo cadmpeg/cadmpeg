@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::container::declared_class;
 use std::io::Cursor;
 
 use cadmpeg_ir::attributes::AttributeValue;
@@ -13,7 +14,7 @@ use crate::SldprtCodec;
 #[test]
 fn anonymous_metadata_replays_and_only_a_real_named_owner_is_patched() {
     for name in ["", "block@8"] {
-        let mut payload = b"moBBoxCenterData_c".to_vec();
+        let mut payload = declared_class("moBBoxCenterData_c");
         payload.extend(1u32.to_le_bytes());
         for value in [0.01f64, 0.02, -0.03, 0.04] {
             payload.extend(value.to_le_bytes());

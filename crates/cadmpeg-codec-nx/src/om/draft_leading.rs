@@ -33,7 +33,7 @@ impl<T, O: CheckedOffset> DraftLeadingLane<T, O> {
         super::compact::positioned_compact_stream(
             self.indices.as_slice(),
             self.indices_offset,
-            |token| token.atom.byte_len(),
+            |token| usize::from(token.atom.byte_len()),
             |token, offset| token.positioned(offset),
         )
     }

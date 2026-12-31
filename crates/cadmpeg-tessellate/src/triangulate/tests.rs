@@ -2,7 +2,7 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::{bridge, clip, inside, polygon, segments_cross, triangulate, Rings};
+use super::{bridge_holes, clip, inside, polygon, segments_cross, triangulate, Rings};
 use crate::plane::{cross, cross2, dot, signed_area, sub, Uv};
 
 fn area(points: &[Uv], triangles: &[[usize; 3]]) -> f64 {
@@ -215,7 +215,7 @@ fn remembered_blockers_clip_the_ears_a_full_rescan_clips() {
                 })
                 .collect()]
         } else {
-            let mut ring = bridge(&points, outer, holes).unwrap();
+            let mut ring = bridge_holes(&points, outer, holes).unwrap();
             ring.dedup_by(|a, b| points[*a] == points[*b]);
             vec![ring]
         };
@@ -368,10 +368,43 @@ fn a_polygon_that_crosses_itself_says_that_its_triangles_overlap() {
 }
 
 #[test]
-fn a_concave_polygon_past_the_limit_keeps_the_fan_and_says_so() {
+fn a_concave_polygon_past_the_limit_covers_its_area() {
     let ring = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [2.0, 1.0], [0.0, 4.0]]
         .map(|[x, y]| Point3::new(x, y, 0.0));
     let mut triangles = Vec::new();
-    assert!(!polygon(&ring, 4, &mut triangles));
-    assert_eq!(triangles, [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
+    assert!(polygon(&ring, 4, &mut triangles));
+    assert_eq!(triangles.len(), 3);
+    let points: Vec<Uv> = ring.iter().map(|p| [p.x, p.y]).collect();
+    let expected = signed_area(&points) / 2.0;
+    assert!((area(&points, &triangles) - expected).abs() < 1e-12);
+    for [a, b, c] in &triangles {
+        assert!(cross2(points[*a], points[*b], points[*c]) > 0.0);
+    }
+}
+
+#[test]
+fn a_gear_outline_past_the_limit_covers_its_exact_area() {
+    // 8193 corners: 4096 teeth alternating outer/inner radii + closing notch vertex.
+    let count = 8193_usize;
+    let ring: Vec<Point3> = (0..count)
+        .map(|i| {
+            let angle = std::f64::consts::TAU * f64::from(u32::try_from(i).unwrap())
+                / f64::from(u32::try_from(count).unwrap());
+            let r = if i % 2 == 0 { 10.0 } else { 7.0 };
+            Point3::new(r * angle.cos(), r * angle.sin(), 0.0)
+        })
+        .collect();
+    let mut triangles = Vec::new();
+    assert!(polygon(&ring, 8192, &mut triangles));
+    assert_eq!(triangles.len(), count - 2);
+    let points: Vec<Uv> = ring.iter().map(|p| [p.x, p.y]).collect();
+    let expected = signed_area(&points) / 2.0;
+    let got = area(&points, &triangles);
+    assert!(
+        (got - expected).abs() < 1e-8 * expected,
+        "got {got} vs expected {expected}"
+    );
+    for [a, b, c] in &triangles {
+        assert!(cross2(points[*a], points[*b], points[*c]) >= 0.0);
+    }
 }

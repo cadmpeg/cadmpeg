@@ -11,6 +11,7 @@
 //! forward, within a bound, for the next object start. A rule that fits no
 //! form stops the walk.
 
+pub(crate) mod molds;
 mod profile_inputs;
 use profile_inputs::recover_profile_inputs;
 
@@ -25,6 +26,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod boundary;
 pub(crate) mod face_moves;
 pub(crate) mod flex;
 mod layered_map;
@@ -108,7 +110,7 @@ pub(crate) struct Walk {
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
-    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    pub(crate) flat_faces: Vec<(String, Option<reader::FixedFace>)>,
     pub(crate) flange_edges: Vec<(String, Option<reader::WalkedEntity>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
     pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
@@ -126,6 +128,7 @@ pub(crate) struct Walk {
     /// What the walk read of the surface features.
     pub(crate) surfaces: surface_words::WalkedSurfaces,
     pub(crate) weld_beads: Vec<(usize, Option<references::WalkedBead>)>,
+    pub(crate) molds: Vec<(usize, Option<molds::WalkedMold>)>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -450,6 +453,7 @@ fn finish(
     }
     let reference_lists = references::lists(&r);
     let weld_beads = references::weld_beads(&r);
+    let molds = molds::molds(&r);
     let made_bodies = r.made_bodies.iter();
     let made_bodies = made_bodies
         .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
@@ -522,6 +526,7 @@ fn finish(
         reference_lists,
         surfaces,
         weld_beads,
+        molds,
         thin_walls: r.thin_walls,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,

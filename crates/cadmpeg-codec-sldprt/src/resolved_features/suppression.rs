@@ -13,11 +13,11 @@ use cadmpeg_core::decode::View;
 
 use super::names::name_end;
 use crate::carchive::rules::feature::opens_with_tail_marker;
-use crate::framed_string::text_range;
 use crate::layout::feature_object_block_head as block;
 use crate::layout::named_object_header as header;
 use crate::records::{FeatureInputLane, FeatureInputName, ObjectId};
 use crate::word::back_ref_at;
+use cadmpeg_core::mfc_string::text_range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Flag {

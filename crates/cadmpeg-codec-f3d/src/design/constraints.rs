@@ -11,6 +11,7 @@ use crate::design::sketches::{
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::scalar::scalar_close;
 
 use crate::design::dimensions::{
     exact_atomic_constraint, exact_carrier_symmetry, exact_coincident_loci,
@@ -32,7 +33,6 @@ use cadmpeg_ir::topology::Sense;
 use std::collections::{HashMap, HashSet};
 
 const EPS_CONSTRAINTS_EXACT_RECTANGULAR_PATTERN_E9: f64 = 1.0e-9;
-const EPS_CONSTRAINTS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
 
 pub(crate) fn project_sketch_constraints(
     ctx: &DecodeContext<'_>,
@@ -157,7 +157,7 @@ pub(crate) fn project_sketch_constraints(
                 .filter(|_| semantic_entities.len() == relation.return_members().len());
             let mut definition = if let Some(kind) = sole_kind {
                 let loci = if kind == SketchConstraintKind::Coincident {
-                    exact_coincident_loci(&semantic_entities, ctx)?
+                    exact_coincident_loci(&semantic_entities, linear_tolerance, ctx)?
                 } else {
                     None
                 };
@@ -166,7 +166,7 @@ pub(crate) fn project_sketch_constraints(
                     None => exact_atomic_constraint(kind, &semantic_entities, linear_tolerance)
                         .or_else(|| match kind {
                             SketchConstraintKind::Symmetry => {
-                                exact_carrier_symmetry(&semantic_entities)
+                                exact_carrier_symmetry(&semantic_entities, linear_tolerance)
                             }
                             _ => None,
                         }),
@@ -909,16 +909,6 @@ fn scalar_within(first: f64, second: f64, tolerance: f64) -> bool {
     scalar_close(first, second) || (first - second).abs() <= tolerance
 }
 
-pub(crate) fn scalar_close(first: f64, second: f64) -> bool {
-    scalar_close_at(first, second, EPS_CONSTRAINTS_SCALAR_CLOSE_E9)
-}
-
-pub(crate) fn scalar_close_at(first: f64, second: f64, eps: f64) -> bool {
-    first.is_finite()
-        && second.is_finite()
-        && (first - second).abs() <= eps * (1.0 + first.abs().max(second.abs()))
-}
-
 fn translated_sketch_geometry_matches(
     source: &crate::design::sketches::SketchGeometry,
     result: &crate::design::sketches::SketchGeometry,
@@ -994,7 +984,7 @@ fn mapped_sketch_geometry_matches(
             second,
             Sense::Forward,
             ParameterRelation::Affine,
-            EPS_CONSTRAINTS_SCALAR_CLOSE_E9,
+            cadmpeg_ir::scalar::EPS_SCALAR_CLOSE_E9,
             point_matches,
         ),
         _ => false,
@@ -1188,24 +1178,18 @@ pub(crate) fn fixed_point_losses(
     }
     let mut losses = Vec::new();
     for (stream, [projected, unprojected, outside]) in counts {
-        if !projected.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records_if_any(
                 &projected,
                 &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."),
             ));
-        }
-        if !unprojected.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records_if_any(
                 &unprojected,
                 &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."),
             ));
-        }
-        if !outside.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records_if_any(
                 &outside,
                 &format!("sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."),
             ));
-        }
     }
     losses
 }

@@ -164,7 +164,12 @@ pub fn apply_seam_steps(
     let mut rewrites = SeamRewrites::default();
     for step in steps {
         match step {
-            SeamStep::Point { id, position } => rewrites.points.push((id, position)),
+            SeamStep::Point { id, position } => {
+                sink.annotations
+                    .derived(&id, "position")
+                    .map_err(CodecError::malformed)?;
+                rewrites.points.push((id, position));
+            }
             SeamStep::Note { id, tag } => {
                 sink.annotations.note(&id, stream, 0, Some(tag));
                 sink.annotations.exactness(&id, Exactness::Derived);

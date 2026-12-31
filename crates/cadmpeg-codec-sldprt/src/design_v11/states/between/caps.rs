@@ -10,6 +10,7 @@
 //! stores after the extrusion no later feature has changed the caps.
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::scalar::FinitePoint2;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -45,6 +46,7 @@ const EDGE_SAMPLE_DIVISOR: u32 = EDGE_SAMPLES + 1;
 pub(in crate::design_v11) struct Caps<'a> {
     pub(in crate::design_v11) sketches: &'a [Sketch],
     pub(in crate::design_v11) entities: &'a [SketchEntity<Planar>],
+    pub(in crate::design_v11) evaluated_ends: &'a HashMap<SketchEntityId, [FinitePoint2; 2]>,
     pub(in crate::design_v11) producers: HashMap<FeatureId, u32>,
     pub(in crate::design_v11) generators: &'a HashMap<(u32, u32), SketchEntityId>,
 }
@@ -77,7 +79,13 @@ impl Caps<'_> {
         ) else {
             return Ok(None);
         };
-        if let Some(loops) = cap_loops(state, i64::from(producer), frame, &curves)? {
+        if let Some(loops) = cap_loops(
+            self.evaluated_ends,
+            state,
+            i64::from(producer),
+            frame,
+            &curves,
+        )? {
             return Ok(Self::picks(sketch, &loops, &curves));
         }
         Ok(
@@ -184,6 +192,7 @@ fn side_loops(
 }
 
 fn cap_loops(
+    evaluated: &HashMap<SketchEntityId, [FinitePoint2; 2]>,
     state: &HeldState,
     producer: i64,
     (origin, normal, u_axis): (Point3, Vector3, Vector3),
@@ -255,7 +264,7 @@ fn cap_loops(
             }
             let on = ring
                 .iter()
-                .map(|points| curve_through(points.iter().map(local), curves))
+                .map(|points| curve_through(points.iter().map(local), curves, evaluated))
                 .collect::<Vec<_>>();
             if on.iter().all(Option::is_none) {
                 continue;
@@ -279,6 +288,7 @@ fn cap_loops(
 fn curve_through<'c>(
     points: impl Iterator<Item = (f64, f64, f64)>,
     curves: &HashMap<&'c SketchEntityId, &PlanarCurve>,
+    evaluated_ends: &HashMap<SketchEntityId, [FinitePoint2; 2]>,
 ) -> Option<&'c SketchEntityId> {
     let points = points.collect::<Vec<_>>();
     let on = curves
@@ -294,8 +304,10 @@ fn curve_through<'c>(
         return Some(**entity);
     }
     let ends = points.get(..2)?;
-    let ending = on.into_iter().filter(|(_, curve)| {
-        curve.ends().is_some_and(|curve_ends| {
+    let ending = on.into_iter().filter(|(entity, curve)| {
+        let stated = curve.ends();
+        let curve_ends = stated.or_else(|| evaluated_ends.get(**entity).copied());
+        curve_ends.is_some_and(|curve_ends| {
             ends.iter().all(|&(x, y, _)| {
                 curve_ends
                     .iter()

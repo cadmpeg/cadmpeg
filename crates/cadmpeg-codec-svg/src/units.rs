@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 /// Millimeters per international inch.
-pub(crate) const MM_PER_INCH: f64 = 25.4;
+pub(crate) const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 /// W3C CSS reference pixels per inch (96 DPI).
 pub(crate) const CSS_DPI: f64 = 96.0;
 /// Millimeters per CSS pixel (`25.4 / 96.0`).

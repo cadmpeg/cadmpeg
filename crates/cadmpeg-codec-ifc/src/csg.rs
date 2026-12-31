@@ -377,13 +377,13 @@ pub(crate) fn decode_boolean_result(
     // Exact single-convex intersection (when B is convex planar, keep A clipped against B).
     if op == "INTERSECTION" {
         if let Some(pb) = &planes_b {
-            return match clip_mesh_by_convex_planes(&mesh_a, pb) {
+            return match clip_mesh_by_convex_planes(&mesh_a, pb, &graph.off_outline) {
                 Ok(m) => BoolOutcome::Mesh(m),
                 Err(msg) => BoolOutcome::Invalid(msg),
             };
         }
         if let Some(pa) = &planes_a {
-            return match clip_mesh_by_convex_planes(&mesh_b, pa) {
+            return match clip_mesh_by_convex_planes(&mesh_b, pa, &graph.off_outline) {
                 Ok(m) => BoolOutcome::Mesh(m),
                 Err(msg) => BoolOutcome::Invalid(msg),
             };
@@ -463,10 +463,12 @@ fn apply_half_space_op(
         };
         if is_intersection {
             // INTERSECTION(A, bounded_HS): keep region inside material half-space AND inside polygon prism.
-            let half_clipped = match clip_mesh_by_half_space(base_mesh, plane_pt, keep_normal) {
-                Ok(m) => m,
-                Err(msg) => return BoolOutcome::Invalid(msg),
-            };
+            let half_clipped =
+                match clip_mesh_by_half_space(base_mesh, plane_pt, keep_normal, &graph.off_outline)
+                {
+                    Ok(m) => m,
+                    Err(msg) => return BoolOutcome::Invalid(msg),
+                };
             let mut poly = poly_2d;
             strip_closing_duplicate_2d(&mut poly);
             if poly.len() < 3 {
@@ -507,7 +509,11 @@ fn apply_half_space_op(
                 ];
                 prism_planes.push((edge_pt, out_n));
             }
-            return match clip_mesh_by_convex_planes(&half_clipped, &prism_planes) {
+            return match clip_mesh_by_convex_planes(
+                &half_clipped,
+                &prism_planes,
+                &graph.off_outline,
+            ) {
                 Ok(m) => BoolOutcome::Mesh(m),
                 Err(msg) => BoolOutcome::Invalid(msg),
             };
@@ -516,16 +522,15 @@ fn apply_half_space_op(
             base_mesh,
             plane_pt,
             keep_normal,
-            prism_origin,
-            prism_x,
-            prism_y,
+            [prism_origin, prism_x, prism_y],
             &poly_2d,
+            &graph.off_outline,
         ) {
             Ok(clipped) => BoolOutcome::Mesh(clipped),
             Err(msg) => BoolOutcome::Invalid(msg),
         }
     } else {
-        match clip_mesh_by_half_space(base_mesh, plane_pt, keep_normal) {
+        match clip_mesh_by_half_space(base_mesh, plane_pt, keep_normal, &graph.off_outline) {
             Ok(clipped) => BoolOutcome::Mesh(clipped),
             Err(msg) => BoolOutcome::Invalid(msg),
         }
@@ -533,7 +538,7 @@ fn apply_half_space_op(
 }
 
 /// Outward-facing half-space description `(plane_pt, outward_unit_normal)` for convex planar solids.
-fn convex_half_spaces_for_operand(
+pub(crate) fn convex_half_spaces_for_operand(
     graph: &EntityGraph,
     rec: &EntityRecord,
     length_to_mm: f64,
@@ -685,9 +690,20 @@ fn is_convex_ccw_2d(poly: &[Vec2]) -> bool {
     true
 }
 
+/// Subtracts a convex planar cutting solid `(cut_mesh, cut_planes)` from a host
+/// mesh whose original outer convex boundary is `host_planes`.
+pub(crate) fn subtract_convex_solid_from_mesh(
+    host_mesh: &RawMesh,
+    host_planes: &[(Vec3, Vec3)],
+    cut_mesh: &RawMesh,
+    cut_planes: &[(Vec3, Vec3)],
+) -> Result<RawMesh, &'static str> {
+    convex_solid_boolean(host_mesh, host_planes, cut_mesh, cut_planes, "DIFFERENCE")
+}
+
 /// Exact convex-vs-convex planar CSG boolean using face partitioning against
 /// each solid's outward half-space planes.
-fn convex_solid_boolean(
+pub(crate) fn convex_solid_boolean(
     mesh_a: &RawMesh,
     planes_a: &[(Vec3, Vec3)],
     mesh_b: &RawMesh,
@@ -881,11 +897,12 @@ fn partition_mesh_by_convex_planes(mesh: &RawMesh, planes: &[(Vec3, Vec3)]) -> C
 fn clip_mesh_by_convex_planes(
     mesh: &RawMesh,
     planes: &[(Vec3, Vec3)],
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<RawMesh, &'static str> {
     let mut cur = mesh.clone();
     for &(plane_pt, out_n) in planes {
         let keep_in = [-out_n[0], -out_n[1], -out_n[2]];
-        cur = clip_mesh_by_half_space(&cur, plane_pt, keep_in)?;
+        cur = clip_mesh_by_half_space(&cur, plane_pt, keep_in, off_outline)?;
     }
     Ok(cur)
 }

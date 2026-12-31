@@ -351,7 +351,7 @@ impl Unit {
     fn factor(self, units: f64) -> f64 {
         match self {
             Self::Length => units,
-            Self::Angle => std::f64::consts::PI / 180.0,
+            Self::Angle => cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0,
             Self::None | Self::Number => 1.0,
         }
     }

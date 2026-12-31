@@ -10,12 +10,10 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, PlacedCurve, ProceduralCurve, SolvedCurveGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, ProceduralCurveId, VertexId};
+use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -23,27 +21,11 @@ const EPS_PARAMETER: f64 = 1.0e-12;
 
 fn unranged(curve: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
     let mut ir = CadIr::empty();
-    let vertex = |key: usize| VertexId::mint(format!("test:model:vertex#{key}")).expect("id");
     for (key, position) in vertices.iter().enumerate() {
-        let point = PointId::mint(format!("test:model:point#{key}")).expect("id");
-        ir.geometry.points.push(Point::new(
-            point.clone(),
-            FinitePoint3::new(*position).expect("finite"),
-            None,
-        ));
-        ir.geometry.vertices.push(Vertex::new(vertex(key), point));
+        cadmpeg_test_support::model::push_vertex(&mut ir, &key.to_string(), *position);
     }
-    let curve_id = CurveId::mint("test:model:curve#c").expect("id");
-    ir.geometry
-        .curves
-        .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
-    ir.geometry.edges.push(Edge {
-        ends: Some(EdgeEnds::new(vertex(0), vertex(vertices.len() - 1))),
-        ..Edge::new(
-            EdgeId::mint("test:model:edge#e").expect("id"),
-            EdgeCarrier::Curve(curve_id),
-        )
-    });
+    let last = vertices.len() - 1;
+    cadmpeg_test_support::model::push_edge(&mut ir, "e", curve, None, ["0", &last.to_string()]);
     ir
 }
 

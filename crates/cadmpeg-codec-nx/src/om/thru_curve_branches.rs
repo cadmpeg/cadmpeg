@@ -28,9 +28,7 @@ impl<B> ThruCurveBranch<B> {
     pub(crate) fn terminal_position(&self) -> u64 {
         [
             3_u64,
-            super::branch_items::byte_len_sum(self.members.as_slice(), |(token, _)| {
-                token.raw().len()
-            }),
+            super::compact::byte_len_sum(self.members.as_slice(), |(token, _)| token.raw().len()),
             2_u64,
             u64_from_index(self.members.state_lane_len()),
             3_u64,
@@ -67,7 +65,7 @@ impl<B> ThruCurveGroup<B> {
             .as_slice()
             .iter()
             .try_fold(1_u64, |acc, branch| acc.checked_add(branch.byte_len()))
-            .and_then(|len| len.checked_add(u64_from_index(terminator.bytes().len())))
+            .and_then(|len| crate::om::checked_relocate(len, terminator.bytes().len()))
             .ok_or("source_offset: THRU_CURVE group frame overflows")?;
         offset
             .checked_add(byte_len)

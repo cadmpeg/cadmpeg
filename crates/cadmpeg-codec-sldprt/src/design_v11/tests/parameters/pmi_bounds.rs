@@ -276,16 +276,12 @@ fn a_kind_only_a_compound_lane_declaration_gives_is_named() {
             "{name}: {value:?}"
         );
     }
-    let assumed = note_of(&notes, SldprtLossCode::DesignParameterClassAssumed)
-        .expect("the dimensions whose kind is assumed are named");
-    assert!(
-        assumed.message.starts_with("2 dimensions take their kind")
-            && assumed
-                .message
-                .ends_with(&format!(": {}, {}", ids[0], ids[2])),
-        "{}",
-        assumed.message
-    );
+    let assumed: Vec<_> = notes
+        .iter()
+        .filter(|note| note.code == SldprtLossCode::DesignParameterClassAssumed.kind())
+        .map(|note| note.entity.as_deref())
+        .collect();
+    assert_eq!(assumed, [Some(ids[0].as_str()), Some(ids[2].as_str())]);
 }
 
 /// The exact length of a helix is one of the equation manager. That of a

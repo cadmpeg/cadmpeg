@@ -9,6 +9,7 @@ use super::{
     PMARK,
 };
 use crate::carchive::reader::{bad, GuideContour, Ptr, Reader, Res, WalkedGuides, V};
+use crate::layout::loft_group_member_tail as tail;
 
 const LOFT_FRAME_REACH: usize = 32768;
 
@@ -42,6 +43,16 @@ pub(crate) fn note_merge(r: &mut Reader<'_>) {
     if let (Some(name), Some(word)) = (name, word) {
         r.loft_merges.push((name, word));
     }
+}
+
+/// Where the next member of a group of entities stands, after the tail of a multiple-edge member at
+/// the read position.
+pub(super) fn next_group_member(r: &Reader<'_>) -> Option<usize> {
+    let words = r.p.checked_add(tail::WORDS)?;
+    let after = words.checked_add(tail::WORDS_VALUE.len())?;
+    let next = r.p.checked_add(tail::LEN)?;
+    let zeros = r.zeros(r.p, tail::WORDS) && r.zeros(after, next.checked_sub(after)?);
+    (zeros && r.eq(words, &tail::WORDS_VALUE) && objat(r, next)).then_some(next)
 }
 
 /// The members of the group of entities (`moCompEntGroup_c`) that `curve` refers to.

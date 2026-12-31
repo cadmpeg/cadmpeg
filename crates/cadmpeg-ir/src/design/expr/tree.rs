@@ -7,38 +7,40 @@
 
 use std::mem;
 
-use super::{AddOp, MulOp, Node};
+use super::Node;
 
-impl<R> Node<R> {
-    /// The node's operands, left to right: a ladder's conditions and values
-    /// in order, then its `otherwise`.
-    pub fn operands(&self) -> impl Iterator<Item = &Self> {
-        let mut lead: [Option<&Self>; 2] = [None, None];
-        let mut list: &[Self] = &[];
-        let mut adds: &[(AddOp, Self)] = &[];
-        let mut muls: &[(MulOp, Self)] = &[];
-        let mut cases: &[(Self, Self)] = &[];
+/// The operands of `$node`, borrowed as `$node` is: one match for the shared
+/// and the exclusive iterator.
+macro_rules! node_operands {
+    ($node:expr; $as_ref:ident, $as_slice:ident, $iter:ident) => {{
+        let mut lead = [None, None];
+        let mut list = Default::default();
+        let mut adds = Default::default();
+        let mut muls = Default::default();
+        let mut cases = Default::default();
         let mut last = None;
-        match self {
-            Self::Unary { operand, .. } => lead = [Some(operand.as_ref()), None],
-            Self::Binary { left, right, .. } => lead = [Some(left.as_ref()), Some(right.as_ref())],
+        match $node {
+            Self::Unary { operand, .. } => lead = [Some(operand.$as_ref()), None],
+            Self::Binary { left, right, .. } => {
+                lead = [Some(left.$as_ref()), Some(right.$as_ref())];
+            }
             Self::Sum { first, rest } => {
-                lead = [Some(first.as_ref()), None];
-                adds = rest.as_slice();
+                lead = [Some(first.$as_ref()), None];
+                adds = rest.$as_slice();
             }
             Self::Product { first, rest } => {
-                lead = [Some(first.as_ref()), None];
-                muls = rest.as_slice();
+                lead = [Some(first.$as_ref()), None];
+                muls = rest.$as_slice();
             }
             Self::All(operands) | Self::Any(operands) | Self::Call { args: operands, .. } => {
-                list = operands.as_slice();
+                list = operands.$as_slice();
             }
             Self::If {
                 cases: ladder,
                 otherwise,
             } => {
-                cases = ladder.as_slice();
-                last = Some(otherwise.as_ref());
+                cases = ladder.$as_slice();
+                last = Some(otherwise.$as_ref());
             }
             Self::Number { .. }
             | Self::Constant(_)
@@ -52,14 +54,22 @@ impl<R> Node<R> {
         lead.into_iter()
             .flatten()
             .chain(list)
-            .chain(adds.iter().map(|(_, operand)| operand))
-            .chain(muls.iter().map(|(_, operand)| operand))
+            .chain(adds.$iter().map(|(_, operand)| operand))
+            .chain(muls.$iter().map(|(_, operand)| operand))
             .chain(
                 cases
-                    .iter()
+                    .$iter()
                     .flat_map(|(condition, value)| [condition, value]),
             )
             .chain(last)
+    }};
+}
+
+impl<R> Node<R> {
+    /// The node's operands, left to right: a ladder's conditions and values
+    /// in order, then its `otherwise`.
+    pub fn operands(&self) -> impl Iterator<Item = &Self> {
+        node_operands!(self; as_ref, as_slice, iter)
     }
 
     /// The depth of the tree (§2.5): a leaf is 1 and a node is one more than
@@ -102,53 +112,7 @@ impl<R> Node<R> {
     }
 
     pub(crate) fn operands_mut(&mut self) -> impl Iterator<Item = &mut Self> {
-        let mut lead: [Option<&mut Self>; 2] = [None, None];
-        let mut list: &mut [Self] = &mut [];
-        let mut adds: &mut [(AddOp, Self)] = &mut [];
-        let mut muls: &mut [(MulOp, Self)] = &mut [];
-        let mut cases: &mut [(Self, Self)] = &mut [];
-        let mut last = None;
-        match self {
-            Self::Unary { operand, .. } => lead = [Some(operand.as_mut()), None],
-            Self::Binary { left, right, .. } => lead = [Some(left.as_mut()), Some(right.as_mut())],
-            Self::Sum { first, rest } => {
-                lead = [Some(first.as_mut()), None];
-                adds = rest.as_mut_slice();
-            }
-            Self::Product { first, rest } => {
-                lead = [Some(first.as_mut()), None];
-                muls = rest.as_mut_slice();
-            }
-            Self::All(operands) | Self::Any(operands) | Self::Call { args: operands, .. } => {
-                list = operands.as_mut_slice();
-            }
-            Self::If {
-                cases: ladder,
-                otherwise,
-            } => {
-                cases = ladder.as_mut_slice();
-                last = Some(otherwise.as_mut());
-            }
-            Self::Number { .. }
-            | Self::Constant(_)
-            | Self::Boolean(_)
-            | Self::Text(_)
-            | Self::Reference(_)
-            | Self::Measure(_)
-            | Self::LawParameter
-            | Self::Bend(_) => {}
-        }
-        lead.into_iter()
-            .flatten()
-            .chain(list.iter_mut())
-            .chain(adds.iter_mut().map(|(_, operand)| operand))
-            .chain(muls.iter_mut().map(|(_, operand)| operand))
-            .chain(
-                cases
-                    .iter_mut()
-                    .flat_map(|(condition, value)| [condition, value]),
-            )
-            .chain(last)
+        node_operands!(self; as_mut, as_mut_slice, iter_mut)
     }
 }
 

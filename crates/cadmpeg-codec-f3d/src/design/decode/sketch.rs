@@ -463,7 +463,12 @@ fn decode_sketch_visibilities_with_frames(
         if names.is_empty() {
             "no sketch lists it".to_owned()
         } else {
-            format!("sketches {} list it", names.join(", "))
+            format!(
+                "sketches {} list it",
+                names
+                    .iter()
+                    .collect::<crate::loss::named_records::NamedRecords>()
+            )
         }
     };
     let refuse = |refused: Vec<(u64, CodecError)>,
@@ -2104,15 +2109,13 @@ pub(crate) fn decode_sketch_relations(
                 (&mut final_ones, given_up),
             )?;
         }
-        if !final_ones.is_empty() {
-            losses.push(F3dLossCode::SketchRelationFinalByteAssumed.note_records(
+        losses.extend(F3dLossCode::SketchRelationFinalByteAssumed.note_records_if_any(
                 &final_ones,
                 &format!(
                     "sketch relation(s) in {} store 1 in their final byte; their members, mask and return order are read as for 0.",
                     entry.name
                 ),
             ));
-        }
     }
     Ok(out)
 }
@@ -4096,7 +4099,7 @@ const CONIC_REFERENCE_SLOTS: usize = 5;
 /// Largest difference of the shape ratio that the weights of a conic give from
 /// its stored shape ratio.
 const CONIC_SHAPE_RATIO_TOLERANCE: f64 = 1.0e-9;
-const SKETCH_CURVE_BASE_TYPE: (&str, &str) = ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
+use crate::metastream::SKETCH_CURVE_BASE_TYPE;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SketchCurveClass {
@@ -4355,25 +4358,19 @@ fn decode_sketch_curve_identities_with_frames(
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
-    if !unread_fixed.is_empty() {
-        let scope = ids::native_scope(stream);
-        losses.push(F3dLossCode::SketchFixedLineUnprojected.note_records(
-            &unread_fixed,
-            &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
-        ));
-    }
-    if !assumed_spline_layout.is_empty() {
-        losses.push(F3dLossCode::SketchSplineLayoutAssumed.note_records(
+    let scope = ids::native_scope(stream);
+    losses.extend(F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
+        &unread_fixed,
+        &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
+    ));
+    losses.extend(F3dLossCode::SketchSplineLayoutAssumed.note_records_if_any(
             &assumed_spline_layout,
             &format!("sketch spline(s) in {stream} store a u32 other than 0 and 5 after the fit tolerance, a run of references that f3d.md §3.1 does not settle, or a value that is not usable at its place; each is read in the form that its other values fit (DR-4614)."),
         ));
-    }
-    if !typed_reference_curves.is_empty() {
-        losses.push(F3dLossCode::SketchTypedReferenceCurveAssumed.note_records(
+    losses.extend(F3dLossCode::SketchTypedReferenceCurveAssumed.note_records_if_any(
             &typed_reference_curves,
             &format!("sketch line(s), circle(s), arc(s), or ellipse(s) in {stream} store an inline-typed reference after their identity properties; each is assumed to store its values after that reference (DR-4614)."),
         ));
-    }
     for (code, curves, what) in [
         (
             F3dLossCode::SketchFixedLineAssumed,
@@ -4386,26 +4383,20 @@ fn decode_sketch_curve_identities_with_frames(
             "circular sketch curve(s)",
         ),
     ] {
-        if !curves.is_empty() {
-            let scope = ids::native_scope(stream);
-            losses.push(code.note_records(
-                curves,
-                &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
-            ));
-        }
+        let scope = ids::native_scope(stream);
+        losses.extend(code.note_records_if_any(
+            curves,
+            &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
+        ));
     }
-    if !open_construction.is_empty() {
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note_records(
+    losses.extend(F3dLossCode::SketchCurveTailConstructionAssumed.note_records_if_any(
             &open_construction,
             &format!("sketch curve(s) in {stream} store construction value 2, whose meaning is open (DR-463); each is read as profile geometry."),
         ));
-    }
-    if !unread_members.is_empty() {
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note_records(
+    losses.extend(F3dLossCode::SketchCurveTailConstructionAssumed.note_records_if_any(
             &unread_members,
             &format!("sketch curve(s) in {stream} do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."),
         ));
-    }
     Ok(out)
 }
 
@@ -4854,11 +4845,12 @@ struct SketchCurveMembers {
 const FIXED_CURVE_COLOUR: [f32; 3] = [0.0, 0.4, 0.0];
 
 fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
-    let mut rows = meta.types.iter().filter(|row| {
-        row.module == SKETCH_CURVE_BASE_TYPE.1 && row.is_type(SKETCH_CURVE_BASE_TYPE.0)
-    });
-    let version = rows.next()?.version;
-    rows.next().is_none().then_some(version)
+    crate::metastream::sole_type_version(
+        meta.types
+            .iter()
+            .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+        (SKETCH_CURVE_BASE_TYPE.0, Some(SKETCH_CURVE_BASE_TYPE.1)),
+    )
 }
 
 struct CurveMembersHead {

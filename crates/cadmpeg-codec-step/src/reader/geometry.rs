@@ -474,53 +474,16 @@ impl UnitScales {
     }
 }
 
-#[derive(Clone, Copy)]
-enum CurveParameterUnit {
-    Length,
-    Angle,
-    Unitless,
-}
-
-impl CurveParameterUnit {
-    fn scale(self, length_scale: f64, angle_scale: f64) -> f64 {
-        match self {
-            Self::Length => length_scale,
-            Self::Angle => angle_scale,
-            Self::Unitless => 1.0,
-        }
-    }
-
-    fn scale_positive(self, length_scale: PositiveReal, angle_scale: PositiveReal) -> PositiveReal {
-        match self {
-            Self::Length => length_scale,
-            Self::Angle => angle_scale,
-            Self::Unitless => PositiveReal::ONE,
-        }
-    }
-
-    fn of_curve_record(record: &RawRecord) -> Option<Self> {
-        if record.has_any_partial(&ANGLE_CURVES) {
-            Some(Self::Angle)
-        } else if record.has_any_partial(&UNITLESS_CURVES) {
-            Some(Self::Unitless)
-        } else {
-            None
-        }
-    }
-
-    fn of_solved_curve(geometry: &SolvedCurveGeometry) -> Option<Self> {
-        match geometry {
-            SolvedCurveGeometry::Line(_) => Some(Self::Length),
-            SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some(Self::Angle),
-            SolvedCurveGeometry::Parabola(_)
-            | SolvedCurveGeometry::Hyperbola(_)
-            | SolvedCurveGeometry::Nurbs(_)
-            | SolvedCurveGeometry::Polyline(_) => Some(Self::Unitless),
-            SolvedCurveGeometry::Transformed(_)
-            | SolvedCurveGeometry::Degenerate(_)
-            | SolvedCurveGeometry::Composite { .. }
-            | SolvedCurveGeometry::Unknown { .. } => None,
-        }
+fn curve_record_parameter_unit(
+    record: &RawRecord,
+) -> Option<cadmpeg_ir::geometry::scaling::ParameterUnit> {
+    use cadmpeg_ir::geometry::scaling::ParameterUnit;
+    if record.has_any_partial(&ANGLE_CURVES) {
+        Some(ParameterUnit::Angle)
+    } else if record.has_any_partial(&UNITLESS_CURVES) {
+        Some(ParameterUnit::Unitless)
+    } else {
+        None
     }
 }
 
@@ -639,7 +602,7 @@ fn curve_parameter_step(
             CurveParameterScale::Stated,
         ));
     }
-    if let Some(unit) = CurveParameterUnit::of_curve_record(record) {
+    if let Some(unit) = curve_record_parameter_unit(record) {
         return CurveParameterStep::Scale(CurveParameterScale::Stated(FiniteReal::from(
             unit.scale_positive(unit_scales.length([id]), unit_scales.angle([id])),
         )));
@@ -4046,7 +4009,7 @@ fn plane_angle_scale(
     Ok(unique_scale(&scales).map_or(AngleUnitScale::Unresolved, AngleUnitScale::Resolved))
 }
 
-const DEGREE_RADIANS: f64 = std::f64::consts::PI / 180.0;
+const DEGREE_RADIANS: f64 = cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
 
 /// A stated degree factor within this fraction of `π/180` agrees with it.
 /// The bound is half a unit in the ninth significant digit of `π/180`,
@@ -5683,8 +5646,10 @@ fn directrix_geometry_parameter_scale(
         SolvedCurveGeometry::Transformed(placed) => {
             directrix_geometry_parameter_scale(placed.basis(), length_scale, angle_scale, ctx)
         }
-        other => Ok(CurveParameterUnit::of_solved_curve(other)
-            .map(|unit| unit.scale(length_scale, angle_scale))),
+        other => Ok(
+            cadmpeg_ir::geometry::scaling::ParameterUnit::of_solved_curve(other)
+                .map(|unit| unit.scale(length_scale, angle_scale)),
+        ),
     }
 }
 

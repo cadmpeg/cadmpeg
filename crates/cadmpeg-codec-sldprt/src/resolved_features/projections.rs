@@ -1,9 +1,7 @@
 //! Parameter scalar and compact selection projection.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::parameters::{
-    thin_revolve_scalar_unit, value_only_scalar_offset, ScalarUnit, ScalarUnits,
-};
+use super::parameters::{thin_revolve_scalar_unit, LaneScalars, ScalarUnit};
 use super::relation_geometry::{
     owned_relation_parameters, relation_display_scalar_for_parameter, LaneIds,
     RELATION_DISPLAY_SCALAR_ID_PROPERTY, RELATION_PARAMETER_ID_PROPERTY,
@@ -25,7 +23,6 @@ use crate::records::{
 use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::convert::f64_from_index;
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::feature::FeatureOperation as DesignOperation;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -216,34 +213,26 @@ pub(crate) fn bind_parameter_scalars<'a>(
         } else {
             HashMap::new()
         };
-        let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
-        let mut names_by_id = HashMap::new();
-        for name in &lane.names {
-            names_by_id.insert(name.id.as_str(), name);
-        }
-        let units = ScalarUnits::new(lane, &names_by_id);
         let relation_scalars = lane
             .relation_instances
             .iter()
             .filter_map(FeatureInputRelationInstance::parameter_scalar_ref)
             .collect::<HashSet<_>>();
-        let mut by_name = HashMap::new();
-        for scalar in &lane.scalars {
-            if let Some(name) = names_by_id.get(scalar.name.as_str()) {
-                by_name
-                    .entry(name.value.as_str())
-                    .or_insert_with(Vec::new)
-                    .push(scalar);
-            }
-        }
-        let objects = FeatureObjects::among(native_features.iter(), lane);
+        let lane_scalars =
+            LaneScalars::new(lane, FeatureObjects::among(native_features.iter(), lane));
         for native_feature in native_features.iter() {
             let Some(indices) = by_owner.get(native_feature.id.as_str()) else {
                 continue;
             };
-            let object = objects.interval(native_feature);
-            let start = object.map(|(start, _)| u64_from_index(start));
-            let end = object.and_then(|(_, end)| end).map(u64_from_index);
+            let feature_scalars = lane_scalars
+                .owned(native_feature, false)
+                .unwrap_or_default();
+            let mut by_name = HashMap::<&str, Vec<&FeatureInputScalar>>::new();
+            for scalar in feature_scalars {
+                if let Some(name) = lane_scalars.name(scalar) {
+                    by_name.entry(name.value.as_str()).or_default().push(scalar);
+                }
+            }
             for &index in indices {
                 let parameter = &parameters[index];
                 if parameter.native_ref.is_some() {
@@ -251,47 +240,22 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 }
                 let thin_unit = thin_revolve_scalar_unit(native_feature, &parameter.name);
                 let thin_value_only = |scalar: &crate::records::FeatureInputScalar| {
-                    thin_unit.is_some()
-                        && names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
-                            value_only_scalar_offset(&lane.native_payload, name, padded)
-                                == usize::try_from(scalar.offset).ok()
-                        })
-                        && match scalar.archive_class {
-                            None => true,
-                            Some(crate::records::ArchiveParameterClass::Length) => {
-                                thin_unit == Some(ScalarUnit::Length)
-                            }
-                            Some(crate::records::ArchiveParameterClass::Angle) => {
-                                thin_unit == Some(ScalarUnit::Angle)
-                            }
-                            _ => false,
-                        }
+                    lane_scalars.is_value_only(scalar)
+                        && lane_scalars.keeps_value_only(
+                            scalar,
+                            native_feature,
+                            &parameter.name,
+                            false,
+                        )
                 };
-                let mut scalars = Vec::new();
                 let Some(named) = by_name.get(parameter.name.as_str()) else {
                     continue;
                 };
-                for &scalar in named {
-                    let owned = match scalar.feature_ref.as_deref() {
-                        Some(owner) => owner == native_feature.id,
-                        None => {
-                            start.is_some_and(|start| scalar.offset > start)
-                                && end.is_none_or(|end| scalar.offset < end)
-                        }
-                    };
-                    if !owned {
-                        continue;
-                    }
-                    let name_matches = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
-                        name.value == parameter.name
-                            && (value_only_scalar_offset(&lane.native_payload, name, padded)
-                                != usize::try_from(scalar.offset).ok()
-                                || thin_value_only(scalar))
-                    });
-                    if name_matches {
-                        scalars.push(scalar);
-                    }
-                }
+                let scalars = named
+                    .iter()
+                    .copied()
+                    .filter(|scalar| !lane_scalars.is_value_only(scalar) || thin_value_only(scalar))
+                    .collect::<Vec<_>>();
                 let mut compatible = Vec::new();
                 for scalar in stating(scalars, |scalar| scalar.role) {
                     let Some(value) = scalar.value else {
@@ -324,7 +288,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         Some(ParameterValue::Boolean(shown)) => Some(f64::from(*shown)),
                         _ => None,
                     };
-                    let shows = |shown| match units.of(&scalar.id) {
+                    let shows = |shown| match lane_scalars.unit(&scalar.id) {
                         Some(ScalarUnit::Length) => {
                             same_dimension_length(value.get() * NATIVE_TO_IR, shown)
                         }
@@ -341,7 +305,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 if let [scalar] = compatible.as_slice() {
                     let detached =
                         relation_scalars.contains(scalar.id.as_str()) && scalar.operands.is_empty();
-                    let related = units.of(&scalar.id).filter(|_| {
+                    let related = lane_scalars.unit(&scalar.id).filter(|_| {
                         detached || !matches!(parameter.value, Some(ParameterValue::Real(_)))
                     });
                     let thin =
@@ -352,7 +316,11 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         Some(ParameterValue::Real(_)) => Some(ScalarUnit::Native),
                         _ => None,
                     };
-                    let unit = units.of_class(&scalar.id).or(thin).or(related).or(shown);
+                    let unit = lane_scalars
+                        .class_unit(&scalar.id)
+                        .or(thin)
+                        .or(related)
+                        .or(shown);
                     let value = match scalar.value.zip(unit) {
                         Some((value, ScalarUnit::Length)) => {
                             let length =
@@ -570,7 +538,8 @@ fn relation_display_parameter_value(
                 ParameterValue::Length(millimetres),
                 Some(DimensionDisplay::Diameter),
                 format!(
-                    "<MOD-DIAM>{}",
+                    "{}{}",
+                    crate::equation::Mark::Diameter.tokens()[0],
                     crate::history::literals::format_length_mm(millimetres)
                 ),
             )
@@ -727,7 +696,8 @@ pub(crate) fn type_display_relation_parameters(
                         })?;
                     parameter.expression = if family == FeatureInputRelationFamily::CircleDiameter {
                         format!(
-                            "<MOD-DIAM>{}",
+                            "{}{}",
+                            crate::equation::Mark::Diameter.tokens()[0],
                             crate::history::literals::format_length_mm(value)
                         )
                     } else {
@@ -751,7 +721,8 @@ pub(crate) fn type_display_relation_parameters(
                     })?;
                     parameter.expression = if family == FeatureInputRelationFamily::CircleDiameter {
                         format!(
-                            "<MOD-DIAM>{}",
+                            "{}{}",
+                            crate::equation::Mark::Diameter.tokens()[0],
                             crate::history::literals::format_length_mm(value)
                         )
                     } else {

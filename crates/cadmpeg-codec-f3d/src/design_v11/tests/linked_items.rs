@@ -176,7 +176,7 @@ fn a_linked_scope_without_a_state_follows_an_item_without_one() {
         (DesignFeatureKind::SplitFace, None, None, &[10, 11]),
         (DesignFeatureKind::Extrude, None, Some((3, 4)), &[10]),
         (DesignFeatureKind::Extrude, Some((3, 4)), None, &[10]),
-        (DesignFeatureKind::JointOrigin, None, None, &[10]),
+        (DesignFeatureKind::JointOrigin, None, None, &[10, 11]),
     ] {
         let mut item = stated(kind.clone(), 10, item_states);
         item.linked_scopes = vec![10, 11];
@@ -285,4 +285,18 @@ fn a_configuration_cell_of_an_item_names_its_linked_features() {
     assert!(loss.message.contains(linked.as_str()), "{}", loss.message);
     assert!(loss.message.contains("#narrow"), "{}", loss.message);
     assert!(!loss.message.contains("#wide"), "{}", loss.message);
+}
+
+#[test]
+fn a_group_listing_one_item_twice_is_not_a_run() {
+    let error = DesignTimelineGroup::try_new(
+        format!("{STREAM}:design-timeline-group#5"),
+        5,
+        40,
+        1,
+        vec![10, 10, 30],
+        "Dup".to_owned(),
+    )
+    .unwrap_err();
+    assert_eq!(error, "timeline group has an invalid ordinal or member run");
 }

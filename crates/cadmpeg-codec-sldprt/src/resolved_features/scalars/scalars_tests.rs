@@ -1,11 +1,11 @@
 //! Tests for the `scalars` module.
 
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::sole::sole;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
 use crate::test_support::records::feature_lane;
 use crate::test_support::records::input_name;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 #[test]
 fn indexed_feature_names_preserve_precedence_and_ambiguity() {
@@ -244,4 +244,36 @@ fn a_string_parameter_is_no_named_scalar() {
         let read = super::named_scalars(&payload, "lane#1", &names.unwrap()).unwrap();
         assert_eq!(read.len(), scalars);
     }
+}
+
+#[test]
+fn a_repeated_sketch_object_is_the_last_of_its_number_and_name() {
+    use super::FeatureObjectNames;
+    use crate::records::{Feature, FeatureInputName, FeatureSource, ObjectId};
+
+    let name = |offset: u32, id, text: &str| FeatureInputName {
+        ordinal: offset,
+        object_id: ObjectId::from_value(id),
+        ..input_name(&format!("name#{offset}"), "lane", u64::from(offset), text)
+    };
+    let names = [
+        name(10, 7, "Box"),
+        name(20, 7, "Fillet"),
+        name(30, 7, "Box"),
+        name(40, 7, "Fillet"),
+        name(50, 8, "Alone"),
+    ];
+    let indexed = FeatureObjectNames::new(&names);
+    let feature = |source: &str, text: &str, class: &str| Feature {
+        source_id: FeatureSource::try_from(source).ok(),
+        name: text.into(),
+        input_class: Some(class.into()),
+        ..bare_feature("feature#1")
+    };
+    let offset = |feature: &Feature| indexed.of_sketch(feature).map(|name| name.offset);
+    let profile = "moProfileFeature_c";
+    assert_eq!(offset(&feature("7", "Box", profile)), Some(30));
+    assert_eq!(offset(&feature("8", "Alone", profile)), Some(50));
+    assert_eq!(offset(&feature("7", "Fillet", "Fillet_c")), None);
+    assert_eq!(offset(&feature("7", "Other", profile)), None);
 }

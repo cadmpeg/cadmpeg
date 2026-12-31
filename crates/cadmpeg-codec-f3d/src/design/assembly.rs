@@ -1276,28 +1276,22 @@ pub(crate) fn project_assembly_joints_with_paths(
         }
     }
     let mut losses = Vec::new();
-    if !assumed_additional_owner_motion.is_empty() {
-        losses.push(F3dLossCode::AssemblyAdditionalOwnerMotionAssumed.note_records(
+    losses.extend(F3dLossCode::AssemblyAdditionalOwnerMotionAssumed.note_records_if_any(
             &assumed_additional_owner_motion,
             "Design assembly relation(s) assume no extra neutral motion constraints from their counted owner runs; the decoded joint motion supplies the relation with a fixed fallback. Additional owner roles and values remain native, and source parameter expressions remain feature source properties.",
         ));
-    }
-    if !assumed_connector_operands.is_empty() {
-        losses.push(F3dLossCode::AssemblyConnectorOperandsAssumed.note_records(
-            &assumed_connector_operands,
-            "Design assembly joint(s) use native scope identities and connector element paths with missing document containers; the operand context is assumed.",
-        ));
-        losses.push(F3dLossCode::AssemblyMotionBindingAssumed.note_records(
-            &assumed_connector_operands,
-            "Design assembly joint(s) use adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
-        ));
-    }
-    if !partial_alignments.is_empty() {
-        losses.push(F3dLossCode::AssemblyAlignmentPartial.note_records(
+    losses.extend(F3dLossCode::AssemblyConnectorOperandsAssumed.note_records_if_any(
+        &assumed_connector_operands,
+        "Design assembly joint(s) use native scope identities and connector element paths with missing document containers; the operand context is assumed.",
+    ));
+    losses.extend(F3dLossCode::AssemblyMotionBindingAssumed.note_records_if_any(
+        &assumed_connector_operands,
+        "Design assembly joint(s) use adjacent decoded motion when available and otherwise a fixed relation; the scope-to-motion binding is assumed.",
+    ));
+    losses.extend(F3dLossCode::AssemblyAlignmentPartial.note_records_if_any(
             &partial_alignments,
             "Design assembly joint scope(s) were retained natively with partial alignment: joint motion binding, tail activation state or operand paths are unresolved.",
         ));
-    }
     if !undecoded_motion_joints.is_empty() {
         let reasons = undecoded_motions.into_iter().collect::<Vec<_>>().join("; ");
         losses.push(F3dLossCode::AssemblyJointMotionUndecoded.note_records(
@@ -1305,89 +1299,63 @@ pub(crate) fn project_assembly_joints_with_paths(
             &format!("Design assembly joint(s) have a motion that does not map to a joint kind ({reasons})."),
         ));
     }
-    if !unread_motion_joints.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointMotionUndecoded.note_records(
+    losses.extend(F3dLossCode::AssemblyJointMotionUndecoded.note_records_if_any(
             &unread_motion_joints,
             "Design assembly joint(s) were projected as fixed: the joint record's motion is not decoded.",
         ));
-    }
-    if !native_angular_limits.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note_records(
+    losses.extend(F3dLossCode::AssemblyJointAngularLimitsNative.note_records_if_any(
             &native_angular_limits,
             "projected Design assembly joint(s) retain stored angular limits natively because the freedom entry and the joint record store different maxima.",
         ));
-    }
-    if !malformed_rest_joints.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointRestUnprojected.note_records(
+    losses.extend(F3dLossCode::AssemblyJointRestUnprojected.note_records_if_any(
             &malformed_rest_joints,
             "projected Design assembly joint(s) have a stored rest that is malformed; the rest was refused and the limit lanes were retained.",
         ));
-    }
     let mut design_stated = Vec::new();
-    if !resting_joints.is_empty() {
-        design_stated.push(F3dLossCode::AssemblyJointRestUnprojected.note_records(
+    design_stated.extend(F3dLossCode::AssemblyJointRestUnprojected.note_records_if_any(
             &resting_joints,
             "projected Design assembly joint(s) enable a rest position; the neutral joint does not carry it, which is retained natively.",
         ));
-    }
-    if !root_contexts.is_empty() {
-        losses.push(F3dLossCode::AssemblyRootPathIdentitiesNative.note_records(
+    losses.extend(F3dLossCode::AssemblyRootPathIdentitiesNative.note_records_if_any(
             &root_contexts,
             "projected Design assembly joint scope(s) retain root operand identity GUIDs natively; the second GUID is the body context of no component.",
         ));
-    }
-    if !paired_joints.is_empty() {
-        losses.push(F3dLossCode::AssemblyOperandPathPairsNative.note_records(
+    losses.extend(F3dLossCode::AssemblyOperandPathPairsNative.note_records_if_any(
             &paired_joints,
             "projected Design assembly joint(s) have operand paths with occurrence identity lists whose effect on the joint is not known; the lists are retained natively.",
         ));
-    }
-    if !unprojected.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointUnprojected.note_records(
+    losses.extend(F3dLossCode::AssemblyJointUnprojected.note_records_if_any(
             &unprojected,
             "Design assembly joint scope(s) were retained natively: their operands, connector frames, limits, or alignment values do not project.",
         ));
-    }
-    if !unprojected_members.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointUnprojected.note_records(
+    losses.extend(F3dLossCode::AssemblyJointUnprojected.note_records_if_any(
             &unprojected_members,
             "rigid group member(s) have native locators and no assembly joint: their operands or connector frames cannot form its pair.",
         ));
-    }
     let (linked, unbound_links) = motion_link::project(scopes, motions, paths, &mut joints);
-    if !unbound_links.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointUnprojected.note_records(
-            &unbound_links.into_iter().collect(),
-            "MotionLink scope(s) retain their source relation because their two joints could not be bound, or because both joints translate and no coupling states the ratio of two translations.",
-        ));
-    }
-    if !linked.is_empty() {
-        losses.push(F3dLossCode::AssemblyMotionLinkDirectionAssumed.note_records(
-            &linked.iter().copied().collect(),
-            "MotionLink scope(s) are assumed to move both joints in the positive sense of their own motions, or in opposite senses where the link is reversed (open item DR-4590).",
-        ));
-    }
+    losses.extend(F3dLossCode::AssemblyJointUnprojected.note_records_if_any(
+        &unbound_links.into_iter().collect(),
+        "MotionLink scope(s) retain their source relation because their two joints could not be bound, or because both joints translate and no coupling states the ratio of two translations.",
+    ));
+    losses.extend(F3dLossCode::AssemblyMotionLinkDirectionAssumed.note_records_if_any(
+        &linked.iter().copied().collect(),
+        "MotionLink scope(s) are assumed to move both joints in the positive sense of their own motions, or in opposite senses where the link is reversed (open item DR-4590).",
+    ));
     for scope in linked {
         assumed_active.push(scope);
     }
-    if !assumed_active.is_empty() {
-        losses.push(F3dLossCode::AssemblyJointActivationAssumed.note_records(
+    losses.extend(F3dLossCode::AssemblyJointActivationAssumed.note_records_if_any(
             &assumed_active,
             "projected Design assembly joint(s) are assumed active: no suppression byte of their motion records was read.",
         ));
-    }
-    if !native_states.is_empty() {
-        design_stated.push(F3dLossCode::AssemblyJointStateNative.note_records(
+    design_stated.extend(F3dLossCode::AssemblyJointStateNative.note_records_if_any(
             &native_states,
             "projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint has no suppression, lock, or visibility field, and the native joint motion keeps the bytes.",
         ));
-    }
-    if !assumed_path_words.is_empty() {
-        losses.push(F3dLossCode::AssemblyOperandPathWordAssumed.note_records(
+    losses.extend(F3dLossCode::AssemblyOperandPathWordAssumed.note_records_if_any(
             &assumed_path_words,
             "projected Design assembly joint(s) read an operand path with a nonzero identity-pair word; the word is assumed to leave the selected occurrences unchanged.",
         ));
-    }
     AssemblyJointProjection {
         joints: joints.into_values().collect(),
         losses,
