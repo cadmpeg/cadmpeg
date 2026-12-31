@@ -111,23 +111,14 @@ impl<'ir, V> BorrowedIdentityIndex<'ir, V> {
         operation: &'static str,
     ) -> Result<Option<&V>, P::Error> {
         let text_work = identity_text_work(identity);
-        if let Some(total) = text_work.checked_add(1) {
-            query.work(total, operation)?;
-        } else {
-            query.work(text_work, operation)?;
-            query.work(1, operation)?;
-        }
-        let Some(value) = self.slots.get_with_hash(identity, hash) else {
-            return Ok(None);
-        };
-        if let Some(total) = text_work.checked_add(2) {
-            query.work(total, operation)?;
-        } else {
-            query.work(1, operation)?;
-            query.work(1, operation)?;
-            query.work(text_work, operation)?;
-        }
-        Ok(Some(value))
+        let value = self.slots.get_with_hash(identity, hash);
+        charge_identity_lookup(
+            query,
+            text_work,
+            value.is_some(),
+            [operation, operation, operation, operation],
+        )?;
+        Ok(value)
     }
 
     fn identities(&self) -> impl Iterator<Item = &'ir str> + '_ {
@@ -213,23 +204,19 @@ fn lookup_identity<'a, T: EntitySchema, S: IndexQuery>(
 ) -> Result<Option<&'a T>, S::Error> {
     let index = index.get_or_init(|| build_identity_index(entities));
     let text_work = identity_text_work(identity);
-    if let Some(total) = text_work.checked_add(1) {
-        storage.work(total, "model identity lookup hash")?;
-    } else {
-        storage.work(text_work, "model identity lookup hash")?;
-        storage.work(1, "model identity lookup slot")?;
-    }
-    let Some(entity) = index.get(identity).and_then(|slot| entities.get(*slot)) else {
-        return Ok(None);
-    };
-    if let Some(total) = text_work.checked_add(2) {
-        storage.work(total, "model identity lookup comparison")?;
-    } else {
-        storage.work(1, "model identity lookup collision")?;
-        storage.work(1, "model identity lookup comparison")?;
-        storage.work(text_work, "model identity lookup comparison")?;
-    }
-    Ok(Some(entity))
+    let entity = index.get(identity).and_then(|slot| entities.get(*slot));
+    charge_identity_lookup(
+        storage,
+        text_work,
+        entity.is_some(),
+        [
+            "model identity lookup hash",
+            "model identity lookup slot",
+            "model identity lookup collision",
+            "model identity lookup comparison",
+        ],
+    )?;
+    Ok(entity)
 }
 
 pub(crate) mod sealed {

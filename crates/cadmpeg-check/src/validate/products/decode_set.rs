@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{component, BodyId};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_ir::report::check::{Check, Finding};
@@ -254,15 +255,10 @@ pub(in crate::validate) fn check_file_digests(
     if fidelity.file_digests.is_empty() {
         return;
     }
-    let mut definitions =
-        HashMap::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
-    for definition in &ir.model.product_definitions {
-        definitions
-            .entry(definition.id.as_str())
-            .or_insert(&definition.storage);
-    }
+    let index = ModelIndex::new_model_only(ir);
     for key in fidelity.file_digests.keys() {
-        let storage = definitions.get(key.as_str()).copied();
+        let held = index.product_definitions(key.as_str(), StandardIndex);
+        let storage = held.map(|held| &held.storage);
         let mut report = |ruled: cadmpeg_ir::report::check::Ruled<'_>| {
             crate::validate::record_finding(
                 findings,

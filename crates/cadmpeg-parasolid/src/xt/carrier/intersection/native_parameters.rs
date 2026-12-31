@@ -1276,7 +1276,9 @@ fn spine_points(
             cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
                 .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         }
-        _ => Some([0.0, std::f64::consts::TAU]),
+        _ => solved
+            .closed_traversal_range()
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
     };
     if points.is_empty() {
         let [low, high] = some!(domain);

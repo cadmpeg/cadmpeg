@@ -385,7 +385,6 @@ fn check_scope_arrangements<'a>(
 
 fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     for configuration in &index.ir.design.configurations {
-        let mut in_force: Vec<&Arrangement> = Vec::new();
         let base = index
             .scopes
             .get(configuration.scope.as_str())
@@ -396,20 +395,9 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         ) else {
             continue;
         };
-        let sets = chain
-            .into_iter()
-            .map(|configuration| &configuration.active_arrangements)
-            .chain(base);
-        for set in sets {
-            for arrangement in set
-                .iter()
-                .filter_map(|id| index.arrangements.get(id.as_str()))
-            {
-                if !in_force.iter().any(|held| held.replaces(arrangement)) {
-                    in_force.push(arrangement);
-                }
-            }
-        }
+        let in_force = cadmpeg_ir::design::configuration::active_arrangements(chain, base, |id| {
+            index.arrangements.get(id.as_str()).copied()
+        });
         for arrangement in in_force {
             if let Some(owner) = &arrangement.configuration {
                 if *owner != configuration.id {
