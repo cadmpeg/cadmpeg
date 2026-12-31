@@ -1617,3 +1617,24 @@ fn malformed_vertex_table_headers_do_not_hide_later_tables() {
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].len(), 3);
 }
+
+#[test]
+fn an_outer_stream_whose_extent_leaves_the_file_is_reported() {
+    let payload = [0x5a_u8; 37];
+    let mut file = outer_package_catpart(&[("CATPreview", &[0u8; 4]), ("CATUserData", &payload)]);
+    let at = file
+        .windows(8)
+        .position(|window| window == [0, 0, 0, 37, 0, 0, 0, 37])
+        .expect("extent record");
+    file[at - 4..at].copy_from_slice(&0x00ff_0000_u32.to_be_bytes());
+    let decoded = crate::test_support::decode_catpart(file);
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("CATUserData")),
+        "{:?}",
+        decoded.report().losses
+    );
+}

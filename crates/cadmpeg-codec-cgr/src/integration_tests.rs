@@ -376,3 +376,61 @@ fn reports_noncanonical_directory_unknown_and_conflicting_metadata() {
         .iter()
         .any(|l| CgrLossCode::ContainerNoncanonical.matches(l)));
 }
+
+#[test]
+fn a_stream_whose_extent_leaves_the_file_is_reported() {
+    let mut cgr = build_v5_container(
+        &[
+            StreamSpec::single("SceneGraph", b"sg"),
+            StreamSpec::single("CATUserData", b"lost stream"),
+        ],
+        &[],
+        0xff,
+        true,
+        &[],
+    );
+    let lost = 64 + 2;
+    let stated: Vec<u8> = [lost, 11_u32, 11]
+        .into_iter()
+        .flat_map(u32::to_be_bytes)
+        .collect();
+    let at = cgr
+        .windows(stated.len())
+        .position(|window| window == stated)
+        .expect("extent record");
+    cgr[at..at + 4].copy_from_slice(&0x00ff_0000_u32.to_be_bytes());
+    let decoded = CgrCodec
+        .decode(&mut Cursor::new(cgr.as_slice()), &DecodeOptions::default())
+        .expect("decode");
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("CATUserData")),
+        "{:?}",
+        decoded.report().losses
+    );
+}
+
+#[test]
+fn a_preview_stream_without_a_readable_jpeg_is_reported() {
+    let cgr = build_v5_container(
+        &[
+            StreamSpec::single("SceneGraph", b"sg"),
+            StreamSpec::single("CATPreview", &[0, 0, 0, 0, 0xff, 0xd8, 0xff]),
+        ],
+        &[],
+        0xff,
+        true,
+        &[],
+    );
+    let decoded = CgrCodec
+        .decode(&mut Cursor::new(cgr.as_slice()), &DecodeOptions::default())
+        .expect("decode");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| CgrLossCode::MetadataUnreadable.matches(loss)));
+}

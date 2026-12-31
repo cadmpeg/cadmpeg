@@ -1677,4 +1677,26 @@ mod tests {
             "pcurve curve conflict must emit TopologyIncompleteComponents: {losses:?}"
         );
     }
+
+    #[test]
+    fn a_fully_typed_feature_history_reports_no_missing_feature_semantics() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.features.ids.push(7);
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        coverage.record(crate::coverage::TRANSFERRED_FEATURE_COUNT, 1_usize);
+        coverage.record(crate::coverage::TRANSFERRED_TYPED_FEATURE_COUNT, 1_usize);
+        let mut losses = Vec::new();
+        super::push_structural_layer_notes(
+            &mut losses,
+            &scan,
+            &coverage,
+            &BrepTransferDiagnostics::default(),
+        );
+        assert!(
+            !losses.iter().any(|loss| {
+                loss.code == crate::loss::CreoLossCode::FeatureNeutralSemanticsIncomplete.kind()
+            }),
+            "{losses:?}"
+        );
+    }
 }

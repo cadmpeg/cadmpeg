@@ -411,3 +411,11 @@ pub(crate) fn emit_records(
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_field_keeps_a_character_outside_ascii() {
+        assert_eq!(super::escape_field("é;é"), "é%3Bé");
+    }
+}

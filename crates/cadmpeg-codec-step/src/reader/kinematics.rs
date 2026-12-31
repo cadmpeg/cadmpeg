@@ -1122,3 +1122,11 @@ pub(super) fn store_native(
         .set_arena(ctx, crate::native::KINEMATICS_ARENA, records)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_field_escape_takes_digits_and_no_sign() {
+        assert_eq!(super::unescape_field("%+5"), "%+5");
+    }
+}

@@ -1753,3 +1753,53 @@ fn curve_bounded_and_linear_extrusion_surfaces_use_surface_style_domain() {
         assert_sole_opaque_color(result.ir(), r, g, b);
     }
 }
+
+#[test]
+fn a_typed_select_member_of_a_layer_is_its_reference() {
+    let mut source = include_str!("../../../tests/fixtures/ap242_tessellation.p21").replace(
+        "#7=COMPLEX_TRIANGULATED_FACE('strip and fan',#6,4,((1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(0.,0.,-1.)),$,(4,3,2,1),((1,2,3,4)),((1,2,4)));",
+        "#7=COMPLEX_TRIANGULATED_SURFACE_SET('strip and fan',#6,4,((1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(0.,0.,-1.)),(4,3,2,1),((1,2,3,4)),((1,2,4)));",
+    );
+    let end = source.rfind("ENDSEC;").expect("STEP data section end");
+    source.insert_str(
+        end,
+        "#78=PRESENTATION_LAYER_ASSIGNMENT('mesh layer','',(LAYERED_ITEM(#7)));\n",
+    );
+    let decoded = decode_source(source);
+    let layer = decoded
+        .ir()
+        .model
+        .presentation_layers
+        .iter()
+        .find(|layer| layer.name == "mesh layer")
+        .expect("mesh presentation layer");
+    assert_eq!(layer.items.iter().count(), 1);
+}
+
+#[test]
+fn a_surface_side_branch_of_a_curve_style_is_not_claimed() {
+    let result = decode_inline(
+        "#1=COLOUR_RGB('red',1.,0.,0.);
+#2=COLOUR_RGB('blue',0.,0.,1.);
+#3=CURVE_STYLE('',$,$,#2);
+#4=FILL_AREA_STYLE_COLOUR('',#1);
+#5=FILL_AREA_STYLE('',(#4));
+#6=SURFACE_STYLE_FILL_AREA(#5);
+#7=SURFACE_SIDE_STYLE('',(#6));
+#8=PRESENTATION_STYLE_ASSIGNMENT((#3,#7));
+#9=STYLED_ITEM('',(#8),#10);
+#10=(BOUNDED_CURVE() CURVE());",
+    );
+    assert!(retains_record_number(result.ir(), 7));
+}
+
+#[test]
+fn a_colour_that_states_no_colour_is_not_claimed() {
+    let result = decode_inline(
+        "#1=COLOUR_RGB('wrong',2.,0.,0.);
+#2=PRESENTATION_STYLE_ASSIGNMENT((#1));
+#3=STYLED_ITEM('',(#2),#4);
+#4=SOURCE_ITEM();",
+    );
+    assert!(retains_record_number(result.ir(), 1));
+}

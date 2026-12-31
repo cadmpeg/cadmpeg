@@ -256,3 +256,16 @@ fn decode_handles_solver_variable_rows_exceeding_declared_count() {
         loss.code == crate::loss::CreoLossCode::SectionSolverVariableCountExceeded.kind()
     }));
 }
+
+#[test]
+fn decode_keeps_a_segment_table_that_holds_more_rows_than_it_declares() {
+    let payload = b"feat_defs_40\0segtab_ptr\0\xf8\x00\xf7\x01\xfb\xe2type\0\x02\
+        dir\0\xf8\x03\x00\xe5pointid\0\xf8\x02\x00\x01cntrid\0\x02arcorient\0\x00\
+        verhor\0\x00radius\0\x00radius2\0\xf6ext_id\0\x04\xf2\xf7\x01\xe2"
+        .to_vec();
+    let data = build_prt("c", &[("FeatDefs", payload)]);
+
+    CreoCodec
+        .decode(&mut Cursor::new(data), &DecodeOptions::default())
+        .expect("a table with more rows than it declares does not refuse the file");
+}

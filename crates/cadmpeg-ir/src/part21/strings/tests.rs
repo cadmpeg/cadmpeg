@@ -66,3 +66,14 @@ fn control_bytes_are_dropped_inside_direct_text_runs_too() {
     assert_eq!(decode(b"a\nb", DirectText::Utf8).unwrap(), "ab");
     assert_eq!(decode(b"a\r\nb", DirectText::Latin1).unwrap(), "ab");
 }
+
+#[test]
+fn a_hexadecimal_escape_takes_digits_and_no_sign() {
+    for input in [
+        b"\\X\\+5".as_slice(),
+        b"\\X2\\+041\\X0\\",
+        b"\\X4\\+0000041\\X0\\",
+    ] {
+        assert!(decode(input, DirectText::Latin1).is_err(), "{input:?}");
+    }
+}
