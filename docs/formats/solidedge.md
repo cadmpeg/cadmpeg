@@ -1415,13 +1415,98 @@ major axis directions, and arc ends and midpoints when bounded, or point
 coordinates.
 
 Older named constraint classes (`KeyPoint Constraint`, `OnElement Constraint`,
+`AlignHorizontal Constraint`, `AlignVertical Constraint`,
 `Horizontal Constraint`, `Vertical Constraint`, `Concentric Constraint`,
-`Equal Constraint`, `Parallel Constraint` and `Tangent Constraint`) share the
-layouts of `CLSID_JKeyPoint2d`, `CLSID_JPointOn2d`, `CLSID_JHoriz2d`,
-`CLSID_JVert2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`, `CLSID_JParallel2d`
-and `CLSID_JTangent2d` when stored at the same record lengths. The decoder
-reads them under those assumed layouts with `feature.legacy-operands-assumed`
-(§4.2). Shorter records remain unread.
+`Equal Constraint`, `Parallel Constraint`, `Perpendicular Constraint` and
+`Tangent Constraint`) share the layouts of `CLSID_JKeyPoint2d`,
+`CLSID_JPointOn2d`, `CLSID_JAlignHz2d`, `CLSID_JAlignVt2d`, `CLSID_JHoriz2d`,
+`CLSID_JVert2d`, `CLSID_JConcentric2d`, `CLSID_JEqual2d`, `CLSID_JParallel2d`,
+`CLSID_JPerpendicular2d` and `CLSID_JTangent2d` when stored at the same record
+lengths. The decoder reads them under those assumed layouts with
+`feature.legacy-operands-assumed` (§4.2).
+
+Older saves store some of these relations in shorter records, under the older
+or the current class name. A shorter record names a point of a curve by a point
+number and not by a selector. The number gives this selector:
+
+| Curve | `0` | `1` | `2` |
+| --- | --- | --- | --- |
+| line | start (`0x1`) | end (`0x2`) | midpoint (`0x20`) |
+| arc | centre (`0x4`) | stored start (`0x1`) | stored end (`0x2`) |
+| circle, `CLSID_JHole2d` | centre (`0x4`) | | |
+
+A shared-point or alignment record of 26 or 30 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | `u32` point number on the first curve |
+| 20 | `u32` point number on the second curve |
+| 24 | zero bytes to the end |
+
+An alignment record of 46 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | `u32` point number on the first curve |
+| 20 | `u32` point number on the second curve |
+| 30 | `u32` point number on the first curve, again |
+| 34 | `u32` keypoint selector on the first curve |
+| 38 | `u32` point number on the second curve, again |
+| 42 | `u32` keypoint selector on the second curve |
+
+A point-on-curve record of 22 or 26 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the curve whose keypoint lies on the other curve |
+| 12 | `u32` identifier of the host curve |
+| 16 | `u32` point number on the curve at offset 8 |
+| 20 | zero bytes to the end |
+
+An orientation record of 14 or 18 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the line |
+| 12 | two zero bytes |
+| 14 | `u32` `0` or `4`, in the 18-byte record only |
+
+The 38-byte orientation record can store the same value `4` at offset 18. The
+meaning of the value is not known, and the decoder does not use it. The decoder
+also does not use bytes 24 through 29 of a 46-byte alignment record.
+
+A pair record of 18 bytes stores:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the first curve |
+| 12 | `u32` identifier of the second curve |
+| 16 | two zero bytes |
+
+The 18-byte pair record occurs for the equal, tangent, perpendicular and
+parallel relations. The shorter orientation and alignment records state no
+reference direction. Their relation is to the sketch axes.
+
+The decoder states the relation of a shorter record only when the saved
+geometry has it within the tolerances of the longer records. A relation that
+the saved geometry does not have is reported in `sketch.relation-disagrees`.
+For a shorter record, the decoder also makes these tests:
+
+- A point on an ellipse or a spline is on that curve. An elliptical arc counts
+  with its whole ellipse.
+- A line that is perpendicular to an arc or a circle passes through the centre.
+- Two curves whose tangency their circles, lines and ellipses do not decide
+  have parallel tangents at an end that they share.
+
+A shorter record stays unread in `sketch.relations-unread` when the saved
+geometry does not decide the relation, when the table gives no point for the
+number on that curve, when the point number and the selector of a 46-byte
+record do not agree, when a zero byte is not zero, or when an operand is not a
+curve of the sketch.
 
 A `CLSID_JFilletCns2d` object has 62 bytes linking two curves through one
 tangent arc:

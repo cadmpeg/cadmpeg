@@ -1952,4 +1952,6 @@ pub(crate) mod bodies;
 
 pub(crate) mod pattern_tables;
 
+pub(crate) mod shorter_relations;
+
 pub(crate) mod sketch_items;

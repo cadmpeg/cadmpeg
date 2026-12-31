@@ -1206,7 +1206,7 @@ anchor = "| 59 | `f64` end angle |"
 [[record]]
 name = "keypoint_2d"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
 section = "5.5"
 anchor = "A `CLSID_JKeyPoint2d` object has 46 bytes:"
 size = 46
@@ -1257,7 +1257,7 @@ anchor = "| 42 | `u32` keypoint selector on the second curve |"
 [[record]]
 name = "point_on_2d"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
 section = "5.5"
 anchor = "A `CLSID_JPointOn2d` object has 34 bytes:"
 size = 34
@@ -1296,7 +1296,7 @@ anchor = "| 30 | `u32` keypoint selector on the curve at offset 8 |"
 [[record]]
 name = "align_2d"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
 section = "5.5"
 anchor = "A `CLSID_JAlignHz2d` or `CLSID_JAlignVt2d` object has 74 bytes"
 size = 74
@@ -1415,7 +1415,7 @@ anchor = "| 34 | `u32` keypoint selector on the curve at offset 8 |"
 [[record]]
 name = "orientation_2d"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
 section = "5.5"
 anchor = "A `CLSID_JHoriz2d` or `CLSID_JVert2d` object has 38 bytes:"
 size = 38
@@ -1461,7 +1461,7 @@ anchor = "| 30 | `f64` reference direction y |"
 [[record]]
 name = "pair_relation_2d"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
 section = "5.5"
 anchor = "`CLSID_JPerpendicular2d`, `CLSID_JTangent2d`, `CLSID_JEqual2d`,"
 size = 22
@@ -1489,6 +1489,353 @@ anchor = "| 12 | `u32` identifier of the second curve |"
 offset = 16
 size = 6
 note = "Flags after the two curve identifiers."
+
+[[record]]
+name = "numbered_points_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
+section = "5.5"
+anchor = "A shared-point or alignment record of 26 or 30 bytes stores:"
+size = 26
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the first curve |"
+
+[[record.field]]
+name = "second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the second curve |"
+
+[[record.field]]
+name = "first_number"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` point number on the first curve |"
+
+[[record.field]]
+name = "second_number"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | `u32` point number on the second curve |"
+
+[[record.field]]
+name = "tail"
+offset = 24
+type = "bytes[2]"
+source = "spec"
+anchor = "| 24 | zero bytes to the end |"
+
+[[record]]
+name = "numbered_points_2d_padded"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
+section = "5.5"
+anchor = "A shared-point or alignment record of 26 or 30 bytes stores:"
+size = 30
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the first curve |"
+
+[[record.field]]
+name = "second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the second curve |"
+
+[[record.field]]
+name = "first_number"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` point number on the first curve |"
+
+[[record.field]]
+name = "second_number"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | `u32` point number on the second curve |"
+
+[[record.field]]
+name = "tail"
+offset = 24
+type = "bytes[6]"
+source = "spec"
+anchor = "| 24 | zero bytes to the end |"
+
+[[record]]
+name = "numbered_align_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
+section = "5.5"
+anchor = "An alignment record of 46 bytes stores:"
+size = 46
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the first curve |"
+
+[[record.field]]
+name = "second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the second curve |"
+
+[[record.field]]
+name = "first_number"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` point number on the first curve |"
+
+[[record.field]]
+name = "second_number"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | `u32` point number on the second curve |"
+
+[[record.gap]]
+offset = 24
+size = 6
+note = "§5.5 states no field between the point numbers and their repetition."
+
+[[record.field]]
+name = "first_number_repeat"
+offset = 30
+type = "u32"
+source = "spec"
+anchor = "| 30 | `u32` point number on the first curve, again |"
+
+[[record.field]]
+name = "first_selector"
+offset = 34
+type = "u32"
+source = "spec"
+anchor = "| 34 | `u32` keypoint selector on the first curve |"
+
+[[record.field]]
+name = "second_number_repeat"
+offset = 38
+type = "u32"
+source = "spec"
+anchor = "| 38 | `u32` point number on the second curve, again |"
+
+[[record.field]]
+name = "second_selector"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "| 42 | `u32` keypoint selector on the second curve |"
+
+[[record]]
+name = "numbered_point_on_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
+section = "5.5"
+anchor = "A point-on-curve record of 22 or 26 bytes stores:"
+size = 22
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "point_owner"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the curve whose keypoint lies on the other curve |"
+
+[[record.field]]
+name = "curve"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the host curve |"
+
+[[record.field]]
+name = "point_number"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` point number on the curve at offset 8 |"
+
+[[record.field]]
+name = "tail"
+offset = 20
+type = "bytes[2]"
+source = "spec"
+anchor = "| 20 | zero bytes to the end |"
+
+[[record]]
+name = "numbered_point_on_2d_padded"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
+section = "5.5"
+anchor = "A point-on-curve record of 22 or 26 bytes stores:"
+size = 26
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "point_owner"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the curve whose keypoint lies on the other curve |"
+
+[[record.field]]
+name = "curve"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the host curve |"
+
+[[record.field]]
+name = "point_number"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` point number on the curve at offset 8 |"
+
+[[record.field]]
+name = "tail"
+offset = 20
+type = "bytes[6]"
+source = "spec"
+anchor = "| 20 | zero bytes to the end |"
+
+[[record]]
+name = "plain_orientation_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
+section = "5.5"
+anchor = "An orientation record of 14 or 18 bytes stores:"
+size = 14
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "entity"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the line |"
+
+[[record.field]]
+name = "tail"
+offset = 12
+type = "bytes[2]"
+source = "spec"
+anchor = "| 12 | two zero bytes |"
+
+[[record]]
+name = "plain_orientation_2d_marked"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
+section = "5.5"
+anchor = "An orientation record of 14 or 18 bytes stores:"
+size = 18
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "entity"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the line |"
+
+[[record.field]]
+name = "zeros"
+offset = 12
+type = "bytes[2]"
+source = "spec"
+anchor = "| 12 | two zero bytes |"
+
+[[record.field]]
+name = "mark"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "| 14 | `u32` `0` or `4`, in the 18-byte record only |"
+
+[[record]]
+name = "plain_pair_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/operands.rs"
+section = "5.5"
+anchor = "A pair record of 18 bytes stores:"
+size = 18
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame (§3.1)."
+
+[[record.field]]
+name = "first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the first curve |"
+
+[[record.field]]
+name = "second"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` identifier of the second curve |"
+
+[[record.field]]
+name = "tail"
+offset = 16
+type = "bytes[2]"
+source = "spec"
+anchor = "| 16 | two zero bytes |"
 
 [[record]]
 name = "fix_2d"
