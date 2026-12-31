@@ -231,7 +231,9 @@ fn each_kind_of_reference_goes_to_the_definition_that_took_the_place() {
             .report()
             .losses
             .iter()
-            .find(|loss| loss.message.contains(" is open, and so is "))
+            .find(|loss| {
+                loss.code == F3dLossCode::XrefPlacementUndecoded.kind() && loss.entity.is_some()
+            })
             .unwrap();
         assert!(
             loss.message
