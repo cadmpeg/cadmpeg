@@ -11,6 +11,7 @@ mod carrier_records;
 mod chamfer_lists;
 mod coil_extents;
 mod combine_list_prologue;
+mod compact_tapered_extrude;
 mod copy_paste_component;
 mod derived_instance;
 mod draft_flags;
