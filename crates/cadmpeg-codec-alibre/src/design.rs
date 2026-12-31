@@ -498,10 +498,10 @@ impl Projection<'_> {
                     any_unread = true;
                     let mut pick = Picked::new(PickTarget::Native { within: None });
                     pick.native = NonBlankString::new(signature_text(signature)).map(|value| {
-                        cadmpeg_ir::design::names::NativeName {
-                            codec: cadmpeg_ir::codec_id!("alibre"),
-                            value: cadmpeg_ir::design::names::NativeNameValue::Text(value),
-                        }
+                        cadmpeg_ir::design::names::NativeName::text(
+                            cadmpeg_ir::codec_id!("alibre"),
+                            value,
+                        )
                     });
                     picks.push(pick);
                 }

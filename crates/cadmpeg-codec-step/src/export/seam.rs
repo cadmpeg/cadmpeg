@@ -254,10 +254,7 @@ impl RoundSurface {
                 }
             }
         };
-        Some(match sense {
-            Sense::Forward => surf_normal,
-            Sense::Reversed => scale_vec(surf_normal, -1.0),
-        })
+        Some(scale_vec(surf_normal, sense.sign()))
     }
 
     /// Build the exact seam curve connecting `p0` (on `rim0`) to `p1` (on
@@ -980,10 +977,7 @@ impl<'ov> SeamState<'ov> {
             }
             let axis_dot = circle.frame().axis().as_raw().dot(surf.axis());
             let edge_sign = if axis_dot >= 0.0 { 1.0 } else { -1.0 };
-            let dir_sign = match coedge.sense {
-                Sense::Forward => edge_sign,
-                Sense::Reversed => -edge_sign,
-            };
+            let dir_sign = coedge.sense.sign() * edge_sign;
             return Some(RimInfo {
                 loop_id: lp.id.clone(),
                 station: station.station,
@@ -1040,10 +1034,7 @@ impl<'ov> SeamState<'ov> {
             let theta_s = surf.azimuth_of(p_s);
             let axis_dot = circle.frame().axis().as_raw().dot(surf.axis());
             let edge_sign = if axis_dot >= 0.0 { 1.0 } else { -1.0 };
-            let dir_sign = match coedge.sense {
-                Sense::Forward => edge_sign,
-                Sense::Reversed => -edge_sign,
-            };
+            let dir_sign = coedge.sense.sign() * edge_sign;
             if let Some(s) = expected_sign {
                 if s != dir_sign {
                     return None;
