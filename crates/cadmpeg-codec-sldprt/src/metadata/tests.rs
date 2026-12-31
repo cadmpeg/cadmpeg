@@ -840,8 +840,10 @@ fn a_metadata_section_of_undeclared_vector_records_is_read() {
 
 #[test]
 fn a_configuration_manager_name_that_declares_no_class_gives_no_scalars() {
+    let mut scalars = [0u8; 125];
+    scalars[117..].copy_from_slice(&132_537_600_000_000_000u64.to_le_bytes());
     let mut payload = b"<prop>moConfigurationMgr_c".to_vec();
-    payload.extend_from_slice(&[0; 125]);
+    payload.extend_from_slice(&scalars);
 
     let attributes = scanned_metadata(&payload);
     assert!(
