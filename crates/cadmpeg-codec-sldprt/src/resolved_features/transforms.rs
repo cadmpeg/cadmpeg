@@ -763,6 +763,9 @@ pub(super) fn marker_entities<'a>(
 
 struct MarkerEntities<'loci> {
     entities: HashSet<&'loci SketchEntityId>,
+    /// The links name entities and no entity is common to them, so that a
+    /// marker that links here has none either.
+    contradicted: bool,
     cut_by_path: bool,
 }
 
@@ -774,7 +777,7 @@ struct MarkerEntityWalk<'a, 'loci, 'm, 'f, 'c> {
     loci_by_marker: &'loci HashMap<String, Vec<SketchLocus>>,
     filter: MarkerEntityFilter<'f>,
     visited: HashSet<&'a str>,
-    settled: HashMap<&'a str, HashSet<&'loci SketchEntityId>>,
+    settled: HashMap<&'a str, (HashSet<&'loci SketchEntityId>, bool)>,
     budget: cadmpeg_core::decode::WorkBudget,
 }
 
@@ -808,26 +811,30 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
             if matches!(self.filter, MarkerEntityFilter::Lines(_)) || identities.len() == 1 {
                 return Ok(MarkerEntities {
                     entities: identities,
+                    contradicted: false,
                     cut_by_path: false,
                 });
             }
             direct = Some(identities);
         }
-        if let Some(settled) = self.settled.get(marker_id) {
+        if let Some((entities, contradicted)) = self.settled.get(marker_id) {
             return Ok(MarkerEntities {
-                entities: settled.clone(),
+                entities: entities.clone(),
+                contradicted: *contradicted,
                 cut_by_path: false,
             });
         }
         if self.budget.exhausted() || !self.visited.insert(marker_id) {
             return Ok(MarkerEntities {
                 entities: HashSet::new(),
+                contradicted: false,
                 cut_by_path: true,
             });
         }
         if !self.budget.charge() {
             return Ok(MarkerEntities {
                 entities: HashSet::new(),
+                contradicted: false,
                 cut_by_path: true,
             });
         }
@@ -835,7 +842,8 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
         self.visited.remove(marker_id);
         let result = result?;
         if !result.cut_by_path {
-            self.settled.insert(marker_id, result.entities.clone());
+            let settled = (result.entities.clone(), result.contradicted);
+            self.settled.insert(marker_id, settled);
         }
         Ok(result)
     }
@@ -848,10 +856,12 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
         let Some(marker) = self.markers_by_id.get(marker_id).copied() else {
             return Ok(MarkerEntities {
                 entities: direct.unwrap_or_default(),
+                contradicted: false,
                 cut_by_path: false,
             });
         };
         let mut selected = direct;
+        let mut contradicted = false;
         let mut cut_by_path = false;
         for link in marker.links() {
             if selected.as_ref().is_some_and(HashSet::is_empty) {
@@ -866,6 +876,11 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
             }
             let candidates = self.entities(&link.entity_ref)?;
             cut_by_path |= candidates.cut_by_path;
+            if candidates.contradicted {
+                selected = Some(HashSet::new());
+                contradicted = true;
+                break;
+            }
             let candidates = candidates.entities;
             if candidates.is_empty() {
                 continue;
@@ -875,9 +890,11 @@ impl<'a, 'loci> MarkerEntityWalk<'a, 'loci, '_, '_, '_> {
                 continue;
             };
             entities.retain(|identity| candidates.contains(identity));
+            contradicted = entities.is_empty();
         }
         Ok(MarkerEntities {
             entities: selected.unwrap_or_default(),
+            contradicted,
             cut_by_path,
         })
     }
