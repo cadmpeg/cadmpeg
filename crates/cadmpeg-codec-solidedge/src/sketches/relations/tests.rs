@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::report::Severity;
 
+use crate::test_support::arcs::ArcRecord;
 use crate::test_support::{
     cluster_and_map, cluster_table, decode, document, messages, navigator_body, profile_2d_body,
     profile_body, profile_set_body, second_member_table, type_table, Object, ProfileFrame,
@@ -188,6 +189,17 @@ fn assert_checks(result: &DecodeResult) {
 
 #[test]
 fn keypoint_joins_raw_end_of_clockwise_arc_to_line_start() {
+    let values = [0.0, 0.0, 0.01, 0.0, FRAC_PI_2];
+    for record in [
+        ArcRecord::without_flags(values, 0),
+        ArcRecord::short(values, 0),
+        ArcRecord::long(values, 0),
+    ] {
+        assert_keypoint_joins_arc_start(record.body());
+    }
+}
+
+fn assert_keypoint_joins_arc_start(arc: Vec<u8>) {
     let mut kp = vec![0_u8; 46 - 8];
     put_u32(&mut kp, 8, 200);
     put_u32(&mut kp, 12, 201);
@@ -196,11 +208,7 @@ fn keypoint_joins_raw_end_of_clockwise_arc_to_line_start() {
     let doc = build_doc(
         &[200, 201, 300],
         vec![
-            (
-                200,
-                "CLSID_JArc2d",
-                arc_body(0.0, 0.0, 0.01, 0, 0.0, FRAC_PI_2),
-            ),
+            (200, "CLSID_JArc2d", arc),
             (201, "CLSID_JLine2d", line_body(0.01, 0.0, 0.02, 0.0)),
             (300, "CLSID_JKeyPoint2d", kp),
         ],

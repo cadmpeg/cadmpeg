@@ -15,6 +15,7 @@ use cadmpeg_test_support::design::bare_feature;
 
 use crate::SolidEdgeCodec;
 
+pub(crate) mod arcs;
 pub(crate) mod body_records;
 pub(crate) mod hole_positions;
 
@@ -599,6 +600,7 @@ pub(crate) enum Member2d {
     Circle([f64; 3]),
     Arc([f64; 5]),
     DirectedArc([f64; 5], u8),
+    ArcRecord(arcs::ArcRecord),
     EllipticalArc([f64; 7], u8),
     Constraint,
     Deleted,
@@ -650,6 +652,7 @@ pub(crate) fn profile_group(
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values, 1)),
             Member2d::DirectedArc(values, direction) => (10, arc_body(values, *direction)),
+            Member2d::ArcRecord(record) => (10, record.body()),
             Member2d::EllipticalArc(values, direction) => {
                 (18, elliptical_arc_body(values, *direction))
             }
@@ -709,11 +712,7 @@ pub(crate) fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
 }
 
 fn arc_body(values: &[f64; 5], direction: u8) -> Vec<u8> {
-    let mut body = vec![0_u8; 51 - 8];
-    put_reals(&mut body, 10, &values[..3]);
-    body[34 - 8] = direction;
-    put_reals(&mut body, 35, &values[3..]);
-    body
+    arcs::ArcRecord::short(*values, direction).body()
 }
 
 pub(crate) fn elliptical_arc_body(values: &[f64; 7], direction: u8) -> Vec<u8> {
