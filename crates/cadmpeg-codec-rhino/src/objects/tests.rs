@@ -217,12 +217,17 @@ fn identity_resolution_keys_nil_and_duplicate_uuids_by_record() {
     );
     assert_eq!(
         warnings
-            .messages()
-            .filter(|message| !message.contains("references missing layer index"))
+            .iter()
+            .filter(|warning| !warning.message.contains("references missing layer index"))
+            .map(|warning| (warning.code, warning.message.as_str()))
             .collect::<Vec<_>>(),
-        [format!(
-            "duplicate object UUID {}",
-            Uuid::from_wire([1; 16])
+        [(
+            Some(crate::loss::RhinoLossCode::DuplicateRecordResolved),
+            format!(
+                "object rhino:object:record#000002: duplicate object UUID {}",
+                Uuid::from_wire([1; 16])
+            )
+            .as_str()
         )],
         "a nil UUID is not a finding"
     );

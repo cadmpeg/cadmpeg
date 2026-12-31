@@ -9,9 +9,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::body::{
-    Kept, Pattern, PatternInstances, PatternSeeds, SplitMode, SplitTool,
-};
+use cadmpeg_ir::design::ops::body::{Kept, Pattern, PatternInstances, PatternSeeds, SplitMode};
 use cadmpeg_ir::design::ops::dressup::{
     Bore, ChamferSet, DraftAngle, FilletSet, FilletSize, HolePositions, HoleShape, RoundSide,
     StationAt, Stations, ValueStation,
@@ -31,6 +29,7 @@ use crate::operation::{
     BallRadius, DirectedRun, Drawn, EdgeSet, End, HoleDirection, Layout, Operands, PatternOperands,
     SketchPick, Slope, Target,
 };
+use shapes::on;
 
 pub(super) mod shapes;
 mod sheet_metal;
@@ -243,14 +242,7 @@ fn fields(
                 *kept = operands.kept_against.map(|against| Kept::Side {
                     side: Dimension::Literal(against),
                 });
-                *tools = if tool.is_plane() {
-                    SplitTool::Plane(Box::new(on(tool, reach)?))
-                } else {
-                    SplitTool::Geometry {
-                        tools: reach.one(tool, Field::Geometry)?,
-                        extend: None,
-                    }
-                };
+                *tools = shapes::split_tool(std::slice::from_ref(tool), reach)?;
             }
         }
         FeatureOperation::Combine(combine) => {
@@ -348,13 +340,6 @@ fn records<O: MemberOrder>(
         *selection = reach.records(targets, Field::Geometry)?;
     }
     Ok(())
-}
-
-fn on<K: ConstructionKind>(
-    target: &Target,
-    reach: Reach<'_>,
-) -> Result<Construction<K>, CodecError> {
-    reach.one(target, Field::Any).map(construction_on)
 }
 
 fn sets<T: Clone, S>(

@@ -84,13 +84,20 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
             Some(Boolean::NewBody)
         }
     });
+    let stored = reader.context.read.faces(reader.record);
+    let picked = (!stored.is_empty())
+        .then(|| reader.faces(&stored))
+        .flatten();
+    let faces = picked
+        .or_else(|| reader.walked_list())
+        .unwrap_or_else(|| reader.unread_picks("the thickened faces"));
     FeatureOperation::Thicken(Box::new(Thicken {
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side,
         }),
         boolean,
-        ..Thicken::new(reader.stored_faces("the thickened faces"))
+        ..Thicken::new(faces)
     }))
 }
 

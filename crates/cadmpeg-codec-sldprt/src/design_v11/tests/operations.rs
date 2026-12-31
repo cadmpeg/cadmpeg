@@ -44,6 +44,7 @@ mod members;
 mod patches;
 mod projected_curves;
 mod replaced_faces;
+mod ribs;
 mod ruled;
 mod sized_edges;
 mod split_lines;
