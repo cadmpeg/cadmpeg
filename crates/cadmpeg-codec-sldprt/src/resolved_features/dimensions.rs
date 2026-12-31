@@ -16,7 +16,8 @@ use super::markers::{
     sketch_marker_follows, sketch_marker_offsets, sketch_marker_prefix_at,
 };
 use super::relation_geometry::{
-    declared_entity_handle_circular_marker, declared_entity_handle_has_resolved_pair,
+    charge_contradiction, declared_entity_handle_circular_marker,
+    declared_entity_handle_has_resolved_pair,
     declared_entity_handle_indexed_circle_dimension_center, declared_entity_handle_owner,
     declared_entity_handle_point_dimension_center, declared_entity_handle_point_is_declared_radial,
     declared_slot_handle_dimension_center, direct_point_dimension_center, implicit_circle_marker,
@@ -1531,7 +1532,7 @@ pub(crate) fn project_marker_dimensioned_circles(
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<RelationPointNotes, cadmpeg_core::CodecError> {
-    let notes = RelationPointNotes::default();
+    let mut notes = RelationPointNotes::default();
     let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
     let inputs = MarkerCircleInputs::new(parameters, lanes);
     let frames = sketches
@@ -1577,7 +1578,11 @@ pub(crate) fn project_marker_dimensioned_circles(
         let feature_transforms: &[super::transforms::MarkerTransform] =
             transforms.get(native_ref).map_or(&[], Vec::as_slice);
         let frame = frames.get(sketch_id).copied().flatten();
-        let place = |native| marker_place(feature_transforms, frame, native);
+        let mut place = |marker: &str, native| {
+            let center = marker_place(feature_transforms, frame, native)?;
+            charge_contradiction(&mut notes, frame, sketch_id, marker, &[center], &[native]);
+            Some(center)
+        };
         let native_carriers = (entities.iter().filter(|entity| {
             entity.sketch == *sketch_id
                 && matches!(
@@ -1639,14 +1644,15 @@ pub(crate) fn project_marker_dimensioned_circles(
                     let carrier_radius = roster
                         .get(radial_index)
                         .map(|(_, [ru, rv])| (ru - cu).hypot(rv - cv) * NATIVE_TO_IR);
-                    (native_cell([cu, cv]), carrier_radius)
+                    let (marker, _) = roster[center_index];
+                    (native_cell([cu, cv]), carrier_radius, marker)
                 })
             });
-            let agreed = unanimous_by(found, |(center, radius), (other, other_radius)| {
+            let agreed = unanimous_by(found, |(center, radius, _), (other, other_radius, _)| {
                 center == other && radius.map(f64::to_bits) == other_radius.map(f64::to_bits)
             });
-            if let Some((native_center, carrier_radius)) = agreed {
-                if let Some(center) = place(native_center) {
+            if let Some((native_center, carrier_radius, center_marker)) = agreed {
+                if let Some(center) = place(center_marker.id(), native_center) {
                     let removed = removed_entities(entities, sketch_id, |entity, _| {
                         entity.id() == carrier_id
                     });
@@ -1757,7 +1763,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                 .enumerate()
                 .map(|(index, (center, _))| {
                     let native = native_cell(center.coordinates_m?.get());
-                    let center = place(native)?;
+                    let center = place(center.id(), native)?;
                     let lane_key = lane.key();
                     let id = format!("sldprt:model:sketch-entity#repeated-radial-circle:{lane_key}:{offset}:{index}");
                     let circle = marker_circle(
@@ -1889,10 +1895,10 @@ pub(crate) fn project_marker_dimensioned_circles(
                 let circles = resolved
                     .iter()
                     .map(
-                        |(lane, offset, construction, center, _, parameter, radius)| {
+                        |(lane, offset, construction, center, marker, parameter, radius)| {
                             let native_point = center.point(QUANTUM)?;
                             let native = native_cell([native_point.u, native_point.v]);
-                            let center = place(native)?;
+                            let center = place(marker.id(), native)?;
                             let lane_key = lane.key();
                             let id = format!(
                                 "sldprt:model:sketch-entity#radial-circle:{lane_key}:{offset}"
@@ -1961,7 +1967,7 @@ pub(crate) fn project_marker_dimensioned_circles(
         let Some((center_marker, native_center)) = unanimous_by(found, same_center) else {
             continue;
         };
-        let Some(center) = place(native_center) else {
+        let Some(center) = place(center_marker.id(), native_center) else {
             continue;
         };
         let Some(sketch) = sketch_at(sketches, &sketch_positions, sketch_id) else {

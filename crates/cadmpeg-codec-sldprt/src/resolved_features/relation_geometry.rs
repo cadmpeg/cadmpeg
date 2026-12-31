@@ -88,6 +88,45 @@ pub(super) fn marker_place(
     fitted_place(fit, native).or_else(|| frame?.place(native))
 }
 
+/// Charge the places `drawn` for the markers at `native` where the frame of
+/// the sketch puts none of those markers there.
+pub(super) fn charge_contradiction(
+    notes: &mut RelationPointNotes,
+    frame: Option<MarkerTransform>,
+    sketch: &SketchId,
+    marker: &str,
+    drawn: &[Point2],
+    native: &[GridPoint],
+) {
+    let Some(framed) = native
+        .iter()
+        .map(|native| frame?.place(*native))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    let apart = |drawn: &&Point2| {
+        framed
+            .iter()
+            .all(|framed| (drawn.u - framed.u).hypot(drawn.v - framed.v) > LINEAR_RESOLUTION_MM)
+    };
+    let Some(drawn) = drawn.iter().find(apart) else {
+        return;
+    };
+    notes.charge(
+        MarkerPart::Contradicted,
+        marker,
+        crate::loss::SldprtLossCode::SketchRelationPointPlaceUnsettled
+            .note(format!(
+                "sketch {} marker {marker}: the sketch's fitted marker transform places it at ({}, {}) mm and the sketch frame does not, so the fitted place is assumed",
+                sketch.as_str(),
+                drawn.u,
+                drawn.v,
+            ))
+            .about(sketch),
+    );
+}
+
 /// Where the markers of the sketch features stand in their sketches. The
 /// fitted transforms of a feature place a marker where they agree, and the
 /// frame of the sketch places it otherwise.
@@ -147,13 +186,20 @@ impl<'a> MarkerPlacement<'a> {
         self.fits.get(feature).map_or(&[], Vec::as_slice)
     }
 
+    fn frame(&self, sketch: &SketchId) -> Option<MarkerTransform> {
+        self.frames.get(sketch).copied().flatten()
+    }
+
     fn framed(&self, sketch: &SketchId, native: GridPoint) -> Option<Point2> {
-        (*self.frames.get(sketch)?)?.place(native)
+        self.frame(sketch)?.place(native)
     }
 
     fn point(&self, feature: &str, sketch: &SketchId, coordinates_m: [f64; 2]) -> Option<Point2> {
-        let frame = self.frames.get(sketch).copied().flatten();
-        marker_place(self.fit(feature), frame, native_cell(coordinates_m))
+        marker_place(
+            self.fit(feature),
+            self.frame(sketch),
+            native_cell(coordinates_m),
+        )
     }
 
     fn line(
@@ -514,6 +560,7 @@ enum MarkerPart {
     Point,
     AssumedPoint,
     Line,
+    Contradicted,
 }
 
 #[derive(Debug, Default)]
@@ -1028,6 +1075,16 @@ pub(crate) fn project_relation_point_geometry(
                 continue;
             };
             decisions.hold(MarkerPart::Line, marker.id());
+            if let Some((first, second)) = ends {
+                charge_contradiction(
+                    &mut decisions,
+                    placement.frame(sketch),
+                    sketch,
+                    marker.id(),
+                    &[start, end],
+                    &[first, second].map(|at| native_cell(at.get())),
+                );
+            }
             let already_present = entities.iter().any(|entity| {
                 entity.sketch == *sketch
                     && line_ends(entity)
@@ -1145,8 +1202,9 @@ pub(crate) fn project_relation_solved_line_geometry(
     nodes: &[Node],
     parameters: &[Parameter],
     lanes: &[FeatureInputLane],
-) {
+) -> RelationPointNotes {
     use FeatureInputRelationFamily::{Angle, LineLineDistance, PointLineDistance};
+    let mut notes = RelationPointNotes::default();
     let placement = MarkerPlacement::new(nodes, sketches, entities, lanes);
     let values = RelationValues::new(None, nodes, parameters, lanes);
     for lane in lanes {
@@ -1308,6 +1366,17 @@ pub(crate) fn project_relation_solved_line_geometry(
             }
             if holds(&lines) {
                 for (operand, markers, line) in lines {
+                    if let [Some(first), Some(second)] = markers.map(|marker| marker.coordinates_m)
+                    {
+                        charge_contradiction(
+                            &mut notes,
+                            placement.frame(sketch),
+                            sketch,
+                            markers[0].id(),
+                            &line,
+                            &[first, second].map(|at| native_cell(at.get())),
+                        );
+                    }
                     let ends = markers.map(|marker| marker.id().to_owned()).to_vec();
                     push_solver_line(
                         entities,
@@ -1357,6 +1426,7 @@ pub(crate) fn project_relation_solved_line_geometry(
             }
         }
     }
+    notes
 }
 
 /// The two ends of a line and the markers that they stand for.
@@ -1457,7 +1527,8 @@ pub(crate) fn project_relation_solved_point_geometry(
     parameters: &[Parameter],
     lanes: &[FeatureInputLane],
     losses: &mut Vec<LossNote>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<RelationPointNotes, cadmpeg_core::CodecError> {
+    let mut notes = RelationPointNotes::default();
     let placement = MarkerPlacement::new(nodes, sketches, entities, lanes);
     let values = RelationValues::new(None, nodes, parameters, lanes);
     let loci_by_marker = profile_loci_by_marker(ctx, nodes, sketches, entities, lanes)?;
@@ -1505,14 +1576,25 @@ pub(crate) fn project_relation_solved_point_geometry(
                         let Some(geometry_ref) = undrawn(entities, index) else {
                             return true;
                         };
-                        let place = coordinates_by_index
-                            .get(&u32::from(operand.entity_index))
-                            .and_then(|coordinates| placement.point(feature, sketch, *coordinates));
-                        places.extend(place.map(|position| (index, geometry_ref, position)));
+                        let at = coordinates_by_index.get(&u32::from(operand.entity_index));
+                        let place = at.and_then(|at| placement.point(feature, sketch, *at));
+                        places.extend(
+                            place
+                                .zip(at)
+                                .map(|(position, at)| (index, geometry_ref, position, *at)),
+                        );
                         place.is_some()
                     });
                 if complete {
-                    for (index, geometry_ref, position) in places {
+                    for (index, geometry_ref, position, at) in places {
+                        charge_contradiction(
+                            &mut notes,
+                            placement.frame(sketch),
+                            sketch,
+                            &geometry_ref,
+                            &[position],
+                            &[native_cell(at)],
+                        );
                         let id = format!("solver-point:{}:{}:{index}", lane.key(), relation.offset);
                         push_operand_point(entities, sketch, &id, geometry_ref, position);
                     }
@@ -1576,7 +1658,7 @@ pub(crate) fn project_relation_solved_point_geometry(
             }
         }
     }
-    Ok(())
+    Ok(notes)
 }
 
 fn push_operand_point(

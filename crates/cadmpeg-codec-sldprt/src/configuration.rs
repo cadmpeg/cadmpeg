@@ -601,22 +601,26 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &parameters,
             scoped_lanes,
         )?;
-        crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
-            &mut read.sketch_entities,
-            &read.sketches,
-            &nodes,
-            &parameters,
-            scoped_lanes,
+        relation_points.extend(
+            crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
+                &mut read.sketch_entities,
+                &read.sketches,
+                &nodes,
+                &parameters,
+                scoped_lanes,
+            ),
         );
-        crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
-            ctx,
-            &mut read.sketch_entities,
-            &read.sketches,
-            &nodes,
-            &parameters,
-            scoped_lanes,
-            &mut losses,
-        )?;
+        relation_points.extend(
+            crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
+                ctx,
+                &mut read.sketch_entities,
+                &read.sketches,
+                &nodes,
+                &parameters,
+                scoped_lanes,
+                &mut losses,
+            )?,
+        );
         crate::resolved_features::profiles::finalize_unread_marker_entities(
             &mut read.sketch_entities,
             held_handles,

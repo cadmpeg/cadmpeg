@@ -3547,22 +3547,26 @@ fn build_ir(
             &read.parameters,
             sketch_lanes,
         )?;
-        crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
-            &mut read.sketch_entities,
-            &read.sketches,
-            &read.nodes,
-            &read.parameters,
-            sketch_lanes,
+        relation_points.extend(
+            crate::resolved_features::relation_geometry::project_relation_solved_line_geometry(
+                &mut read.sketch_entities,
+                &read.sketches,
+                &read.nodes,
+                &read.parameters,
+                sketch_lanes,
+            ),
         );
-        crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
-            ctx,
-            &mut read.sketch_entities,
-            &read.sketches,
-            &read.nodes,
-            &read.parameters,
-            sketch_lanes,
-            &mut pmi_losses,
-        )?;
+        relation_points.extend(
+            crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
+                ctx,
+                &mut read.sketch_entities,
+                &read.sketches,
+                &read.nodes,
+                &read.parameters,
+                sketch_lanes,
+                &mut pmi_losses,
+            )?,
+        );
         let crate::resolved_features::profiles::Finalized {
             unbound_readings,
             outside_profile,
