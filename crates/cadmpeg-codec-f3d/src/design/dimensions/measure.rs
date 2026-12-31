@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::design::solved_relation::places_close;
+use crate::design::solved_relation::shapes_meet;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
@@ -217,7 +217,14 @@ pub(super) fn only_point_and_line<T: Copy + PartialEq>(
         });
     let (point, line) = found.next()?;
     found
-        .all(|other| other.1 .0 == line.0 && places_close(point.1, other.0 .1, linear_tolerance))
+        .all(|other| {
+            other.1 .0 == line.0
+                && shapes_meet(
+                    Shape::Point(point.1),
+                    Shape::Point(other.0 .1),
+                    linear_tolerance,
+                )
+        })
         .then_some([point.0, line.0])
 }
 
@@ -233,7 +240,13 @@ pub(super) fn places<T: Copy>(
             .filter_map(|(index, place)| {
                 place
                     .iter()
-                    .any(|member| places_close(member.1, point.1, linear_tolerance))
+                    .any(|member| {
+                        shapes_meet(
+                            Shape::Point(member.1),
+                            Shape::Point(point.1),
+                            linear_tolerance,
+                        )
+                    })
                     .then_some(index)
             })
             .collect::<Vec<_>>();

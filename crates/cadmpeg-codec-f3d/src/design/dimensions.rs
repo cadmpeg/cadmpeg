@@ -15,8 +15,8 @@ use crate::design::sketches::{
     SpatialSketchEntityPair, SpatialSketchGeometry,
 };
 use crate::design::solved_relation::{
-    coordinate_resolution, midpoint_relation, points_close, solved_holds, spatial_points_close,
-    spatial_relation, tangent, MidpointCarrier,
+    coordinate_resolution, midpoint_relation, points_close, shapes_meet, solved_holds,
+    spatial_points_close, spatial_relation, tangent, MidpointCarrier,
 };
 use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
@@ -6738,28 +6738,12 @@ fn point_on_curve_carrier(
         return false;
     };
     let position = position.get();
-    let tolerance = |scale: f64| linear_tolerance.max(EPS_CIRCULAR_TANGENCY * scale.max(1.0));
     match &curve.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
-            let direction = Point2::new(end.u - start.u, end.v - start.v);
-            let length = direction.u.hypot(direction.v);
-            if !length.is_finite() || length <= EPS_CIRCULAR_TANGENCY_LENGTH {
-                return false;
-            }
-            let relative = Point2::new(position.u - start.u, position.v - start.v);
-            let perpendicular =
-                (relative.u * direction.v - relative.v * direction.u).abs() / length;
-            let scale = 1.0
-                + position
-                    .u
-                    .abs()
-                    .max(position.v.abs())
-                    .max(start.u.abs())
-                    .max(start.v.abs())
-                    .max(end.u.abs())
-                    .max(end.v.abs());
-            perpendicular.is_finite() && perpendicular <= tolerance(scale)
-        }
+        SketchGeometry::Curve(line @ PlanarCurve::Line { .. }) => Shape::of_planar(line)
+            .is_some_and(|line| {
+                let place = Shape::point([position.u, position.v]);
+                shapes_meet(place, line, linear_tolerance)
+            }),
         geometry @ SketchGeometry::Curve(
             PlanarCurve::Point(_) | PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. },
         ) => point_on_sketch_curve(
@@ -6787,9 +6771,6 @@ const TANGENT_KIND: u64 = 0x40_0000_0000;
 /// The kind mask of an angle between two lines (f3d.md §3.1, Sketch
 /// dimensions).
 const ANGLE_KIND: u64 = 0x8000;
-
-const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
-const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;
 
 fn exact_centered_entity_relation(
     entities: &[&crate::design::sketches::SketchEntity],

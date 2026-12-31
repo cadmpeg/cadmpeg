@@ -89,10 +89,7 @@ fn native_name(reference: &AxisReference) -> Option<NativeNameValue> {
     Some(NativeNameValue::Bytes(Base64Bytes(reference.encoded()?)))
 }
 
-fn native_input(
-    name: NativeNameValue,
-    position: Option<FinitePoint3>,
-) -> Option<ConstructionInput> {
+fn native_input(name: NativeNameValue, position: Option<FinitePoint3>) -> ConstructionInput {
     let pick = Picked {
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("f3d"),
@@ -104,13 +101,13 @@ fn native_input(
         }),
         ..Picked::new(PickTarget::Native { within: None })
     };
-    Some(ConstructionInput {
+    ConstructionInput {
         reference: Some(InputReference::Picks(OrderedSelection::one(
             Anchor::Input,
             pick,
         ))),
         ..ConstructionInput::new()
-    })
+    }
 }
 
 fn unread_input() -> ConstructionInput {
@@ -160,7 +157,10 @@ fn inputs(
                 .and_then(|(target, _)| u32::try_from(target).ok())
                 .and_then(|target| positions.get(&target).copied().flatten());
             points.push(position);
-            native_input(native_name(reference)?, position.and_then(point))
+            Some(native_input(
+                native_name(reference)?,
+                position.and_then(point),
+            ))
         })
         .chain((!run.complete()).then(unread_input))
         .collect();

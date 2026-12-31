@@ -59,20 +59,29 @@ pub(super) fn solved_holds(
         .is_some_and(Residual::holds)
 }
 
-pub(super) fn places_close(first: Vector3, second: Vector3, linear_tolerance: f64) -> bool {
-    Shape::Point(first)
-        .meets(Shape::Point(second), &Positions(linear_tolerance))
+/// Whether two points, or a point and the carrier of a line or a circle, meet.
+pub(super) fn shapes_meet(first: Shape, second: Shape, linear_tolerance: f64) -> bool {
+    first
+        .meets(second, &Positions(linear_tolerance))
         .is_some_and(Residual::holds)
 }
 
 pub(crate) fn points_close(first: Point2, second: Point2, linear_tolerance: f64) -> bool {
     let place = |point: Point2| Vector3::new(point.u, point.v, 0.0);
-    places_close(place(first), place(second), linear_tolerance)
+    shapes_meet(
+        Shape::Point(place(first)),
+        Shape::Point(place(second)),
+        linear_tolerance,
+    )
 }
 
 pub(super) fn spatial_points_close(first: Point3, second: Point3, linear_tolerance: f64) -> bool {
     let place = |point: Point3| Vector3::new(point.x, point.y, point.z);
-    places_close(place(first), place(second), linear_tolerance)
+    shapes_meet(
+        Shape::Point(place(first)),
+        Shape::Point(place(second)),
+        linear_tolerance,
+    )
 }
 
 /// The distance from `geometry` that the rounding of its radius and of the
