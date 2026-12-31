@@ -17,7 +17,6 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SpatialCurve};
 use cadmpeg_ir::design::selection::{
@@ -518,11 +517,7 @@ fn stated_curve(index: &DesignIndex<'_>, pick: &Picked) -> StatedCurve {
         | PickTarget::Datum {
             part: Some(DatumPart::Principal(entity)),
             ..
-        } if matches!(
-            entity,
-            PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
-        ) =>
-        {
+        } if super::ops::picks::is_line(super::ops::picks::Class::Principal(*entity)) => {
             StatedCurve::Endless
         }
         PickTarget::Datum {
@@ -636,9 +631,6 @@ fn picks_datum_or_principal(
 
 fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     match &pick.target {
-        PickTarget::Entity(name) => {
-            matches!(name.kind(), Some(NameKind::Edge | NameKind::Curve))
-        }
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
@@ -655,7 +647,7 @@ fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
             datum_element(index, feature.as_str()),
             DatumFeature::Unstated
         ),
-        _ => false,
+        target => target.picks_curve(false),
     }
 }
 
@@ -664,12 +656,7 @@ fn picks_plane(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         index,
         pick,
         |element| matches!(element, DatumElement::Plane(_)),
-        |entity| {
-            matches!(
-                entity,
-                PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
-            )
-        },
+        |entity| super::ops::picks::is_plane(super::ops::picks::Class::Principal(*entity)),
     )
 }
 
