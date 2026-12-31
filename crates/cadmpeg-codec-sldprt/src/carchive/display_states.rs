@@ -11,6 +11,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::reader::{bad, Ptr, Reader, Res, Stop, WalkedEntity, V};
+use super::rules::feature::{isclass, objat};
+use super::rules::with_flag;
 use crate::layout::{
     visual_component_body_end, visual_component_entries_lead, visual_component_face_end,
     visual_states_lead,
@@ -37,9 +39,8 @@ const STATE_TWO_WORDS_SINCE: u32 = 6_000;
 const STATE_THREE_WORDS_SINCE: u32 = 8_000;
 /// The attributes that a component has in one display state: its colour and its visibility.
 const ATTRIBUTES: u32 = visual_component_entries_lead::ATTRIBUTES_VALUE;
-/// From the end of the object of a face to the attribute count of its first entry.
-const FACE_END_TO_ATTRIBUTES: usize =
-    visual_component_face_end::LEN + visual_component_entries_lead::ATTRIBUTES;
+/// The u32 `0` that ends the list of components.
+const COMPONENTS_END: usize = 4;
 
 /// One display state of the part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,16 +165,18 @@ impl DisplayStateStream<'_> {
         let Some(count) = refused(&self.r, read)? else {
             return Ok(components);
         };
-        for _ in 0..count {
+        for following in (0..count).rev() {
             components.stopped_at = Some(self.r.p);
-            let read = component(&mut self.r, key, &mut attributes);
+            let read = component(&mut self.r, key, &mut attributes, following == 0);
             let Some(component) = refused(&self.r, read)? else {
                 return Ok(components);
             };
             components.read.push(component);
         }
         components.stopped_at = Some(self.r.p);
-        let read = self.r.expect_zeros(4, "display-state component list end");
+        let read = self
+            .r
+            .expect_zeros(COMPONENTS_END, "display-state component list end");
         if refused(&self.r, read)?.is_some() {
             components.stopped_at = None;
         }
@@ -292,13 +295,59 @@ fn state(stated: &mut Option<Colour>, colour: Colour, differs: &'static str) {
     }
 }
 
+/// The most zero bytes between the reference of a face component and its table of entries: the four
+/// that end a reference in some files, and the end of the component.
+const FACE_TABLE_LEAD: usize = 4 + visual_component_face_end::LEN;
+
+/// How many zero bytes stand before the table of entries of a face component, if one follows.
+///
+/// A table opens with the count of its entries, and its first entry has the attribute count. A
+/// table without an entry is zero as well, thus what follows it shows where it is: the object of
+/// the next component, or the u32 `0` that ends the list after the `last` component. After the last
+/// one more than one place can fit. Each of them gives no entry and the end of the list. An object
+/// after the zero bytes is a component that the stated number of components leaves out.
+fn face_table_lead(r: &Reader<'_>, last: bool) -> Option<usize> {
+    let behind_zeros = |at: usize, follows: &dyn Fn(usize) -> bool| {
+        (0..=FACE_TABLE_LEAD)
+            .step_by(visual_component_face_end::LEN)
+            .find(|&zeros| r.zeros(at, zeros) && at.checked_add(zeros).is_some_and(follows))
+    };
+    let list_ends =
+        |at: usize| r.zeros(at, COMPONENTS_END) && behind_zeros(at, &|at| objat(r, at)).is_none();
+    let table_at = |at: usize| {
+        let field = |offset: usize| at.checked_add(offset);
+        match r.pu32(at) {
+            Ok(0) => field(visual_component_entries_lead::STATE_KEY).is_some_and(|next| {
+                if last {
+                    list_ends(next)
+                } else {
+                    objat(r, next)
+                }
+            }),
+            Ok(_) => field(visual_component_entries_lead::ATTRIBUTES)
+                .is_some_and(|at| r.pu32(at) == Ok(ATTRIBUTES)),
+            Err(_) => false,
+        }
+    };
+    behind_zeros(r.p, &table_at)
+}
+
 fn component(
     r: &mut Reader<'_>,
     key: Option<u32>,
     attributes: &mut Attributes,
+    last: bool,
 ) -> Res<ColouredComponent> {
     let at = r.p;
-    let object = r.obj(Some(COMPONENTS))?;
+    // The zero bytes after the reference of a face can be those of a table without an entry.
+    let unpadded = isclass(r, at, &["moCompFace_c"])?;
+    let object = with_flag(
+        r,
+        |st| st.reference.unpadded_face,
+        |st, unpadded| st.reference.unpadded_face = unpadded,
+        unpadded,
+        |r| r.obj(Some(COMPONENTS)),
+    )?;
     let body = r
         .body_of(at)
         .ok_or_else(|| bad("display-state component without a body"))?;
@@ -315,14 +364,9 @@ fn component(
         _ => ComponentName::Entity(r.component(at)),
     };
     let class = class.to_owned();
-    if class == "moCompFace_c"
-        && !matches!(value, V::Ptr(reference) if reference.is_null())
-        && r.zeros(r.p, visual_component_face_end::LEN)
-        && r.p
-            .checked_add(FACE_END_TO_ATTRIBUTES)
-            .is_some_and(|at| r.pu32(at) == Ok(ATTRIBUTES))
-    {
-        r.skip(visual_component_face_end::LEN);
+    if class == "moCompFace_c" {
+        let lead = face_table_lead(r, last);
+        r.skip(lead.ok_or_else(|| bad("display-state face without a table"))?);
     }
     if matches!(class.as_str(), "moCompSolidBody_c" | "moCompSurfaceBody_c") {
         let count = r.u32()?;

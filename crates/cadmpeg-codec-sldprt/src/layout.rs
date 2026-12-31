@@ -3426,7 +3426,7 @@ pub(crate) mod visual_states_lead {
 /// Spec §8. Record length 2 B.
 ///
 /// ```text
-/// Follows the object of a moCompFace_c whose pointer is not null. An entry that follows the object at once shows that it is absent.
+/// Stands before the table of entries of a moCompFace_c, and can be absent. The first entry shows where the table starts. Without an entry, the object of the next component or the u32 0 that ends the components follows the count 0.
 /// ```
 pub(crate) mod visual_component_face_end {
     /// Record length in bytes. Spec §8.
@@ -3453,6 +3453,8 @@ pub(crate) mod visual_component_body_end {
 /// The first entry continues with its two archive pointers.
 /// ```
 pub(crate) mod visual_component_entries_lead {
+    /// Offset of `state_key` (`u32`, little-endian). Spec §8.
+    pub(crate) const STATE_KEY: usize = 4;
     /// Offset of `attributes` (`u32`, little-endian). Spec §8.
     pub(crate) const ATTRIBUTES: usize = 8;
     /// Stated value of `attributes` (`u32`). Spec §8.

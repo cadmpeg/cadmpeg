@@ -4807,14 +4807,23 @@ takes the colour of a feature in the same way. Each charges
 
 A u32 LE count of components follows. A component is an object of class
 `moCompHolder_c` (the part), `moCompFeature_c`, `moCompSolidBody_c`,
-`moCompSurfaceBody_c` or `moCompFace_c`. The end of a `VisualStates` face component is two zero bytes at `+0` after its object, where its pointer is not null; an entry that follows the object at once shows that they
-are absent. A face component without an entry is not known. A body has a u32 LE count and that many u32 LE identifiers. The end of a `VisualStates` body component is 12 bytes after them: three opaque u32 LE at `+0`. A u32 LE count and that many
+`moCompSurfaceBody_c` or `moCompFace_c`. The end of a `VisualStates` face component is two zero bytes at `+0` before its table of entries, and can be absent. From
+`swVersion` 10000 on, four zero bytes stand before it, after the trailer or the version of
+the face reference. A body has a u32 LE count and that many u32 LE identifiers. The end of a `VisualStates` body component is 12 bytes after them: three opaque u32 LE at `+0`. A u32 LE count and that many
 entries end each component. The entries of a `VisualStates` component open with 12 bytes: the u32 LE count of entries at `+0`, the u32 LE key of a display state at `+4` and u32 LE `2` at `+8`.
 An entry is such a key, such a `2`, and two archive pointers: a `visStateVisualPropertiesAttribute_c` object and
 a `visStateVisualStateAttribute_c` object. Each pointer writes its object in place
 or names an earlier one by its map index. The entries can include the key of a
 state that the list does not have, and have the key of each state that a
-configuration shows. A u32 LE `0` ends the components. A count of strings follows. They state no colour, and the reader does not read them.
+configuration shows. A component without an entry writes only the count `0`. The table of
+a face component starts 0, 2, 4 or 6 zero bytes after its reference. What the table holds
+shows which: the `2` of its first entry or, without an entry, the object of the next
+component directly after the count. After the last component, the u32 LE `0` that ends the
+components follows the count. There more than one start can fit. Each of them gives a
+component without an entry and the end of the components, and the reader takes the first.
+An object after these zero bytes is a component that the count of components leaves out;
+the reading then stops at the face.
+A u32 LE `0` ends the components. A count of strings follows. They state no colour, and the reader does not read them.
 
 A component states no length. The components before the first one that does not read
 keep their colours, and `appearance.native-scope-unresolved` stands for the rest of the

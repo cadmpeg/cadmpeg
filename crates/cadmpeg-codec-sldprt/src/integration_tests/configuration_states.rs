@@ -147,6 +147,55 @@ fn faces_take_the_colour_of_the_display_state_that_the_active_configuration_show
     }
 }
 
+/// A part whose active configuration has one face, with an identity list, on the body 502.
+fn sldprt_with_identities() -> Vec<u8> {
+    use crate::test_support::parasolid::{
+        int_list_attribute, triangle_nodes, BODY_SCHEMA, PARTITION_DESCRIPTION,
+    };
+    let mut nodes = triangle_nodes();
+    let list = [81, 37, 0x6523_4178, 0, 2, 0, 7];
+    int_list_attribute(&mut nodes, "FACE_ID_2001", &[9, 9, 1, 1], 1100, 10, &list);
+    int_list_attribute(&mut nodes, "ATOM_ID_2001", &[9, 1], 1110, 900, &[502]);
+    let partition = parasolid_with_body(PARTITION_DESCRIPTION, BODY_SCHEMA, &nodes.stream_body());
+    let mut source = outer_header();
+    for (block, name) in [
+        (0x20, "Contents/Config-0-Partition"),
+        (0x21, "Contents/Config-1-Partition"),
+    ] {
+        source.extend(make_block(block, name, &partition));
+    }
+    source
+}
+
+#[test]
+fn a_face_component_without_an_entry_costs_no_colour_of_another_component() {
+    let red = &[Shown::Rgb([255, 0, 0])];
+    let body = |stream: VisualStates| stream.part(&[Shown::Nothing]).solid_body(502, red);
+    let face = |stream: VisualStates| stream.face([37, 0x6523_4178], [2, 0, 7], &[Shown::Absent]);
+    let empty = VisualStates::new(&[(4, 1), (9, 1)], &[(1, "Display State-1")]);
+    for empty in [empty.clone(), empty.without_face_end()] {
+        for stream in [
+            face(empty.clone()).solid_body(502, red),
+            face(empty.clone()).part(red),
+            face(empty.clone()).face([37, 0x6523_4178], [2, 0, 7], red),
+            face(body(empty.clone())),
+            face(body(empty.clone())).with_string_count(3),
+        ] {
+            let result = decode(with_display_states(
+                sldprt_with_identities(),
+                &stream.bytes(),
+            ));
+            let [face] = result.ir().geometry.faces.as_slice() else {
+                panic!("one face");
+            };
+            let red = cadmpeg_ir::topology::Color::from_rgba8(255, 0, 0, 255);
+            assert_eq!(face.color, Some(red));
+            assert_eq!(scope_losses(&result), 0);
+            assert_valid(&result);
+        }
+    }
+}
+
 #[test]
 fn an_appearance_stream_that_stops_charges_a_loss_with_and_without_a_solid() {
     let part = VisualStates::new(&[(4, 1), (9, 1)], &[(1, "Display State-1")])

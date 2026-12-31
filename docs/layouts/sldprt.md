@@ -4103,7 +4103,7 @@ Parsed by:
 
 Spec §8 · layout: byte offsets · size: 2 B
 
-Follows the object of a moCompFace_c whose pointer is not null. An entry that follows the object at once shows that it is absent.
+Stands before the table of entries of a moCompFace_c, and can be absent. The first entry shows where the table starts. Without an entry, the object of the next component or the u32 0 that ends the components follows the count 0.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/display_states.rs`

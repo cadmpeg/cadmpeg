@@ -164,6 +164,103 @@ fn a_component_names_the_part_a_feature_or_a_face() {
     assert_eq!((colour.packed, &colour.image), (0xff, &None));
 }
 
+/// What can follow a face component, with a colour.
+const FOLLOWING: [fn(VisualStates) -> VisualStates; 5] = [
+    |stream| stream.part(&[Shown::Rgb(RED)]),
+    |stream| stream.feature(36, 10, &[Shown::Rgb(RED)]),
+    |stream| stream.solid_body(502, &[Shown::Rgb(RED)]),
+    |stream| stream.surface_body(502, &[Shown::Rgb(RED)]),
+    |stream| stream.face([36, 10], [2, 0, 8], &[Shown::Rgb(RED)]),
+];
+
+/// The colours in a stream of `version` that has the components of `add`, with the end of a face
+/// and without it.
+fn with_and_without_face_end(
+    version: u32,
+    add: impl Fn(VisualStates) -> VisualStates,
+) -> [Vec<Option<u32>>; 2] {
+    let stream = VisualStates::of_version(version, &[(0, 1)], &[(1, "A")]);
+    [stream.clone(), stream.without_face_end()].map(|stream| colours(&add(stream).bytes(), 1))
+}
+
+#[test]
+fn a_face_without_an_entry_does_not_end_the_reading() {
+    let red = Some(0xff);
+    let bare = |stream: VisualStates| stream.face([36, 10], [2, 0, 7], &[Shown::Absent]);
+    for version in [4700, 8000, 11_000, 12_000, 13_000, 14_000, 15_000, 19_000] {
+        for (at, follow) in FOLLOWING.iter().enumerate() {
+            for (read, expected) in [
+                (
+                    with_and_without_face_end(version, |stream| follow(bare(stream))),
+                    vec![None, red],
+                ),
+                (
+                    with_and_without_face_end(version, |stream| follow(bare(bare(stream)))),
+                    vec![None, None, red],
+                ),
+                (
+                    with_and_without_face_end(version, |stream| bare(follow(stream))),
+                    vec![red, None],
+                ),
+            ] {
+                assert_eq!(read, [expected.clone(), expected], "{version}, {at}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_face_with_an_entry_reads_with_its_end_and_without_it() {
+    let red = Some(0xff);
+    for version in [4700, 8000, 12_000, 14_000, 19_000] {
+        let read = with_and_without_face_end(version, |stream| {
+            stream
+                .face([36, 10], [2, 0, 7], &[Shown::Rgb(RED)])
+                .face([36, 10], [2, 0, 8], &[Shown::Before(0)])
+                .face([36, 10], [2, 0, 9], &[Shown::Nothing])
+        });
+        assert_eq!(read, [[red, red, None]; 2], "{version}");
+    }
+}
+
+#[test]
+fn the_last_face_without_an_entry_ends_before_any_number_of_strings() {
+    for strings in [0, 1, 5, 0x80, 0x81, 0x100, 0x1_0000, 0x2_0000] {
+        for version in [8000, 12_000, 14_000, 19_000] {
+            let read = with_and_without_face_end(version, |stream| {
+                stream
+                    .with_string_count(strings)
+                    .solid_body(502, &[Shown::Rgb(RED)])
+                    .face([36, 10], [2, 0, 7], &[Shown::Absent])
+            });
+            assert_eq!(read, [[Some(0xff), None]; 2], "{version}, {strings:#x}");
+        }
+    }
+}
+
+#[test]
+fn a_face_without_an_entry_leaves_a_wrong_end_of_the_list_a_stop() {
+    let stream = VisualStates::single();
+    for stream in [stream.clone(), stream.without_face_end()] {
+        let face = |stream: VisualStates| stream.face([36, 10], [2, 0, 7], &[Shown::Absent]);
+        let body = |stream: VisualStates| stream.solid_body(502, &[Shown::Rgb(RED)]);
+        for stream in [
+            // The end of the list and a part of the count are cut off.
+            face(body(stream.clone())).without_the_last(11),
+            face(body(stream.clone())).with_excess_count(1),
+            body(face(body(stream.clone()))).with_excess_count(-1),
+            face(body(stream.clone())).unknown(),
+        ] {
+            let components = components(&stream.bytes(), Some(1)).1;
+            assert!(components.stopped_at.is_some());
+            let body = components.read[0].colour.as_ref();
+            assert_eq!(body.unwrap().packed, 0xff);
+        }
+        let whole = face(stream).without_the_last(4).bytes();
+        assert_eq!(colours(&whole, 1), [None]);
+    }
+}
+
 #[test]
 fn a_display_state_that_a_component_states_twice_has_one_colour() {
     let twice = VisualStates::new(&[(0, 2)], &[(2, "A"), (2, "B")]);

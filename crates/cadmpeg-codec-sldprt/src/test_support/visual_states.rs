@@ -52,6 +52,10 @@ pub(crate) struct VisualStates {
     cut: usize,
     /// How far the stated number of components is above the real one.
     excess: i32,
+    /// Whether the end of a face stands before its table.
+    face_end: bool,
+    /// The number of strings that the end of the stream states.
+    strings: u32,
 }
 
 impl VisualStates {
@@ -75,6 +79,8 @@ impl VisualStates {
             before: Vec::new(),
             cut: 0,
             excess: 0,
+            face_end: true,
+            strings: 0,
         };
         stream.words(&[version, 0]);
         stream.object("visStateKeyData_c");
@@ -118,6 +124,17 @@ impl VisualStates {
 
     pub(crate) fn with_excess_count(mut self, excess: i32) -> Self {
         self.excess = excess;
+        self
+    }
+
+    /// The table of each face that comes after this follows the object of the face at once.
+    pub(crate) fn without_face_end(mut self) -> Self {
+        self.face_end = false;
+        self
+    }
+
+    pub(crate) fn with_string_count(mut self, strings: u32) -> Self {
+        self.strings = strings;
         self
     }
 
@@ -209,16 +226,28 @@ impl VisualStates {
         self.bytes.extend(cstring("part"));
         self.bytes.extend([2, 0, 0]);
         self.words(&[timestamp]);
-        self.bytes.extend(cstring(""));
-        self.bytes.extend(cstring(""));
+        if self.version >= 9_000 {
+            self.bytes.extend(cstring(""));
+            self.bytes.extend(cstring(""));
+        }
         self.bytes.extend([0; 17]);
         self.bytes.extend(cstring("Default"));
-        self.bytes.extend([0; 12]);
+        let end = if self.version < 17_000 { 12 } else { 16 };
+        self.bytes.resize(self.bytes.len() + end, 0);
         self.words(&[producer, timestamp]);
         self.words(&own);
-        self.bytes.extend([0; 10]);
-        self.words(&[VERSION]);
-        self.bytes.extend([0; 10]);
+        if self.version < 10_000 {
+            self.bytes.extend([0; 8]);
+        } else if self.version < VERSION {
+            self.bytes.extend([0; 12]);
+        } else {
+            self.bytes.extend([0; 10]);
+            self.words(&[VERSION]);
+            self.bytes.extend([0; 8]);
+        }
+        if self.face_end {
+            self.bytes.extend([0; 2]);
+        }
         self.table(shown);
         self
     }
@@ -245,7 +274,7 @@ impl VisualStates {
     pub(crate) fn bytes(mut self) -> Vec<u8> {
         let count = self.count.checked_add_signed(self.excess).unwrap();
         self.bytes[self.count_at..self.count_at + 4].copy_from_slice(&count.to_le_bytes());
-        self.words(&[0, 0]);
+        self.words(&[0, self.strings]);
         self.bytes.truncate(self.bytes.len() - self.cut);
         self.bytes
     }
