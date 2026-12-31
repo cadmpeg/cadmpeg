@@ -407,6 +407,20 @@ fn expand_clip_2d(verts: &[[f64; 2]], is_rect: bool) -> Vec<[f64; 2]> {
     }
 }
 
+fn state_material_colors(app: &mut Appearance, mat: &MaterialObject) {
+    app.base_color = resolve_material_color(&mat.diffuse);
+    for (channel, color) in [("ambient", &mat.ambient), ("specular", &mat.specular)] {
+        if let Some(Color { r, g, b, a }) = resolve_material_color(color) {
+            // discarded-value: channel names are non-blank constants and Color components are finite.
+            let _ = Appearance::set_channel(
+                &mut app.properties,
+                channel,
+                &[Some(r.get()), Some(g.get()), Some(b.get()), Some(a.get())],
+            );
+        }
+    }
+}
+
 /// Executes the `looks` mapping pass across `db` and optional `AcDb:Preview`
 /// image bytes (skipping duplicates owned by `structure` and `curves`).
 pub(crate) fn apply(
@@ -518,19 +532,7 @@ pub(crate) fn apply(
                         let mut app = Appearance::new(ids::appearance_id(rec.key));
                         app.name = (!mat.name.is_empty()).then(|| mat.name.clone());
                         app.schema = Some("dwg_material".to_owned());
-                        app.base_color = resolve_material_color(&mat.diffuse);
-                        for (channel, color) in
-                            [("ambient", &mat.ambient), ("specular", &mat.specular)]
-                        {
-                            if let Some(Color { r, g, b, a }) = resolve_material_color(color) {
-                                // discarded-value: channel names are non-blank constants and Color components are finite.
-                                let _ = Appearance::set_channel(
-                                    &mut app.properties,
-                                    channel,
-                                    &[Some(r.get()), Some(g.get()), Some(b.get()), Some(a.get())],
-                                );
-                            }
-                        }
+                        state_material_colors(&mut app, mat);
                         if let Some(v) = finite_real(mat.opacity_percent) {
                             app.properties
                                 .insert(cadmpeg_core::nonblank_const!("opacity"), v);
@@ -2099,64 +2101,28 @@ mod tests {
 
     #[test]
     fn material_states_ambient_and_specular_channels() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        let mut db = DwgDatabase::new(DwgVersion::Ac1032, 30);
-        db.header.insunits = Some(4);
-        db.push_object(
-            &ctx,
-            ObjectRecord {
-                key: ObjectKey::Handle(0x90),
-                handle: 0x90,
-                type_code: 500,
-                is_entity: false,
-                common: CommonData::Object(Box::default()),
-                payload: ObjectPayload::Slice(Box::new(LooksObject::Material(Box::new(
-                    MaterialObject {
-                        name: "Painted".to_owned(),
-                        diffuse: MaterialColor {
-                            flag: 1,
-                            factor: 1.0,
-                            rgb: 0x00AA_BBCC,
-                        },
-                        ambient: MaterialColor {
-                            flag: 1,
-                            factor: 1.0,
-                            rgb: 0x0011_2233,
-                        },
-                        specular: MaterialColor {
-                            flag: 1,
-                            factor: 1.0,
-                            rgb: 0x0044_5566,
-                        },
-                        opacity_percent: 1.0,
-                        ..MaterialObject::default()
-                    },
-                )))),
-                unconsumed_bits: 0,
+        let mat = MaterialObject {
+            name: "Painted".to_owned(),
+            diffuse: MaterialColor {
+                flag: 1,
+                factor: 1.0,
+                rgb: 0x00AA_BBCC,
             },
-        )
-        .unwrap();
-        let mut ir = CadIr::empty();
-        let mut losses = Vec::new();
-        let token = NativeToken::new(cadmpeg_ir::format_id!("dwg"));
-        apply(
-            &ctx,
-            token,
-            &db,
-            None,
-            &BTreeSet::new(),
-            &mut ir,
-            &mut losses,
-        )
-        .unwrap();
-        let mat_app = ir
-            .model
-            .appearances
-            .iter()
-            .find(|a| a.id == ids::appearance_id(ObjectKey::Handle(0x90)))
-            .expect("material 0x90 appearance");
+            ambient: MaterialColor {
+                flag: 1,
+                factor: 1.0,
+                rgb: 0x0011_2233,
+            },
+            specular: MaterialColor {
+                flag: 1,
+                factor: 1.0,
+                rgb: 0x0044_5566,
+            },
+            opacity_percent: 1.0,
+            ..MaterialObject::default()
+        };
+        let mut mat_app = Appearance::new(ids::appearance_id(ObjectKey::Handle(0x90)));
+        state_material_colors(&mut mat_app, &mat);
         for (key, byte) in [
             ("ambient.r", 0x11_u8),
             ("ambient.g", 0x22_u8),
@@ -2169,6 +2135,5 @@ mod tests {
             let got = mat_app.properties.get(key).expect(key).get();
             assert!((got - expected).abs() < 1e-9, "{key}: {got} vs {expected}");
         }
-        ctx.finish_session().unwrap();
     }
 }

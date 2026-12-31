@@ -664,6 +664,7 @@ fn lofted_flange_keeps_unread_slot_for_unreadable_section() {
         if bytes[at..at + 4] == second_profile {
             bytes[at..at + 4].copy_from_slice(&missing_profile);
             patched += 1;
+            break;
         }
         at += 1;
     }
