@@ -7121,27 +7121,17 @@ fn minor_circular_arc_point(
     if u == 1.0 {
         return Ok(second);
     }
-    let first_radius = unit_direction(Vector3::new(
-        first.x - center.x,
-        first.y - center.y,
-        first.z - center.z,
-    ))?;
-    let second_radius = unit_direction(Vector3::new(
-        second.x - center.x,
-        second.y - center.y,
-        second.z - center.z,
-    ))?;
-    let axis = unit_direction(first_radius.cross(second_radius))?;
-    let angle = first_radius
-        .cross(second_radius)
-        .norm()
-        .portable_atan2(first_radius.dot(second_radius));
-    let (section_sine, section_cosine) = (u * angle).portable_sin_cos();
-    let radial = vector_sum(&[
-        (section_cosine, first_radius),
-        (section_sine, axis.cross(first_radius)),
-    ]);
-    Ok(arc_point(center, [first, second], radius, radial, u))
+    // The partials route is the one rule of the arc; here no derivative is stated.
+    circular_arc_first_order(
+        center,
+        Err(EvaluationFailure::NoValue),
+        [first, second].map(|contact| (contact, Err(EvaluationFailure::NoValue))),
+        radius,
+        Err(EvaluationFailure::NoValue),
+        u,
+    )
+    .map(|section| section.point.get())
+    .map_err(|failure| failure.map(|_| ()))
 }
 
 fn circular_variable_blend_applies(
