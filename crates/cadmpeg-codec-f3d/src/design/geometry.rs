@@ -5595,7 +5595,7 @@ pub(super) fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Opt
 }
 
 /// Twice the signed area between the chords to `about` and the part of a
-/// line, a circle or a spline between two of its parameters.
+/// line, a circle, an ellipse or a spline between two of its parameters.
 fn use_doubled_area(
     geometry: &SketchGeometry,
     spline: Option<&PlanarSpans>,
@@ -5605,6 +5605,13 @@ fn use_doubled_area(
 ) -> Option<f64> {
     let doubled = match geometry.curve()? {
         PlanarCurve::Nurbs(_) => spline?.doubled_area(from, to, about),
+        curve @ PlanarCurve::Ellipse { center, radii, .. } => {
+            let start = curve.conic_point(from)?.get();
+            let end = curve.conic_point(to)?.get();
+            let center = center.get();
+            (center.u - about.u) * (end.v - start.v) - (center.v - about.v) * (end.u - start.u)
+                + radii[0].get() * radii[1].get() * (to - from)
+        }
         _ => curve_part(geometry, [from, to])?.doubled_area(about),
     };
     Some(if reversed { -doubled } else { doubled })
