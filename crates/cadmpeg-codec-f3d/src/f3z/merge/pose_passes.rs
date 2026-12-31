@@ -104,20 +104,31 @@ impl PosePasses<'_> {
         left_identity = left_identity
             .checked_add(placed)
             .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
-        let nested = place_contained_poses_in_members_cached(
+        let nested = PoseScope {
+            pass: ContainedPass::Nested,
+            ..ordered
+        };
+        let in_members = place_member_boundary_poses_cached(
+            ctx,
+            ir,
+            self.member_tables,
+            losses,
+            &mut BTreeSet::new(),
+            nested,
+            &mut pose_index,
+        )?;
+        let in_root = place_contained_poses_in_members_cached(
             ctx,
             ir,
             self.table,
             losses,
             &mut BTreeSet::new(),
-            PoseScope {
-                pass: ContainedPass::Nested,
-                ..ordered
-            },
+            nested,
             &mut pose_index,
         )?;
         left_identity = left_identity
-            .checked_add(nested)
+            .checked_add(in_members)
+            .and_then(|placed| placed.checked_add(in_root))
             .ok_or_else(|| CodecError::malformed("F3Z posed occurrence count overflow"))?;
         let (mut own_placed, mut posed) = pose_index.map_or_else(
             || (Vec::new(), BTreeSet::new()),

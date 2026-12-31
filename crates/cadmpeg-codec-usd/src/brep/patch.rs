@@ -6,6 +6,7 @@
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::{
@@ -174,7 +175,9 @@ fn samples(curve: &Nurbs<2>) -> Vec<Uv> {
     };
     (0..count)
         .filter_map(|index| {
-            let t = low + (high - low) * f64_from_index(index)? / count_value;
+            let t =
+                cadmpeg_ir::scalar::interpolate(low, high, f64_from_index(index)? / count_value)?
+                    .get();
             curve.point_at(t)
         })
         .collect()
@@ -322,11 +325,21 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
     check_apart(&polygons)?;
     let nesting = nesting(&polygons, [None; 2])
         .map_err(|_| "trim loop nesting exceeded periodic lift limits".to_owned())?;
-    let depth = |index: usize| nesting.around(index).len();
+    let groups: Vec<(usize, &[usize])> = nesting.alternating().collect();
+    let mut is_outer: Vec<Option<bool>> = vec![None; loops.len()];
+    for &(outer, holes) in &groups {
+        is_outer[outer] = Some(true);
+        for &hole in holes {
+            is_outer[hole] = Some(false);
+        }
+    }
+    if is_outer.iter().any(Option::is_none) {
+        return Err("a trim hole has no holding outer loop".to_owned());
+    }
     let mut assumed = false;
     let mut oriented = Vec::with_capacity(loops.len());
     for (index, curves) in loops.into_iter().enumerate() {
-        let outer = depth(index) % 2 == 0;
+        let outer = is_outer[index].unwrap_or(false);
         assumed |= (areas[index] > 0.0) != outer;
         let positive = outer == same_sense;
         oriented.push(if (areas[index] > 0.0) == positive {
@@ -335,12 +348,12 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
             reversed_loop(&curves).ok_or("a trim curve does not reverse")?
         });
     }
-    let faces = nesting
-        .alternating()
+    let faces: Vec<FaceLoops> = groups
+        .into_iter()
         .map(|(outer, holes)| {
             std::iter::once(outer)
                 .chain(holes.iter().copied())
-                .map(|index| oriented[index].clone())
+                .map(|loop_| oriented[loop_].clone())
                 .collect()
         })
         .collect();
@@ -350,6 +363,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
 struct Builder<'a> {
     surface: &'a NurbsSurfaceRecord,
     brep: Brep,
+    grid: PointGrid<[f64; 3], 3>,
 }
 
 pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -383,17 +397,10 @@ fn last_point(curve: &NurbsCurveRecord<3>) -> Option<[f64; 3]> {
 
 impl Builder<'_> {
     fn vertex(&mut self, point: [f64; 3]) -> usize {
-        let tolerance = self.brep.tolerance;
-        if let Some(found) = self
-            .brep
-            .vertices
-            .iter()
-            .position(|known| distance(*known, point) <= tolerance)
-        {
-            return found;
+        let id = self.grid.weld(point);
+        if id == self.brep.vertices.len() {
+            self.brep.vertices.push(point);
         }
-        let id = self.brep.vertices.len();
-        self.brep.vertices.push(point);
         id
     }
 
@@ -407,7 +414,9 @@ impl Builder<'_> {
             let count = f64_from_index(SEAM_SAMPLES)?;
             (1..SEAM_SAMPLES)
                 .map(|index| {
-                    let t = low + (high - low) * f64_from_index(index)? / count;
+                    let t =
+                        cadmpeg_ir::scalar::interpolate(low, high, f64_from_index(index)? / count)?
+                            .get();
                     let point = from.point_at(t)?;
                     let nearest = onto.nearest(point)?;
                     (distance(onto.point_at(nearest)?, point) <= self.brep.tolerance)
@@ -549,6 +558,7 @@ fn topology(
             valid: true,
             ..Brep::default()
         },
+        grid: PointGrid::new(DEFAULT_TOLERANCE),
     };
     for (index, loops) in faces.iter().enumerate() {
         let mut edges = std::collections::HashMap::new();

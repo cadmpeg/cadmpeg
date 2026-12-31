@@ -22,7 +22,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 use super::super::swept::Context;
 use super::agreement::{agrees, Reach};
 use super::picks::TEMPORARY_AXIS_CLASS;
-use super::sizes::LENGTH;
+use super::sizes::{Value, LENGTH};
 use super::{Out, Reader};
 use crate::carchive::reader::{WalkedEntity, WalkedProjection};
 use crate::design_read::relations::{ArrayKind, RowRelations};
@@ -543,12 +543,16 @@ impl Reader<'_> {
             let near = (value.abs() - distance.abs()).abs() <= EPS_OFFSET_MM;
             Length::new(value).filter(|_| near)
         };
-        let sized = size.and_then(|size| self.named_size(size, &LENGTH, near));
+        let sized = size.and_then(|size| {
+            let Value(value) = self.value(size, &LENGTH, near)?;
+            let negative = value.is_some_and(|value| value.get() < 0.0);
+            Some((self.bind(size, &LENGTH, value)?, negative))
+        });
         let distance = match sized {
-            Some(Dimension::Parameter(parameter)) if distance < 0.0 => {
+            Some((Dimension::Parameter(parameter), negative)) if negative != (distance < 0.0) => {
                 Dimension::Negated(parameter)
             }
-            Some(bound @ Dimension::Parameter(_)) => bound,
+            Some((bound @ Dimension::Parameter(_), _)) => bound,
             _ => Dimension::Literal(Length::new(distance)?),
         };
         Some(SketchOffset {

@@ -3,6 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use super::super::elliptical_arcs::EllipticalArcs;
 use super::super::{ArrangementMode, PointGrid};
 use super::*;
 use crate::design::test_support::sketch_with_loops;
@@ -52,7 +53,7 @@ fn face_count(entities: &[SketchEntity], work: &ProfileGeometryWork) -> Option<u
             work,
             ctx,
             PointGrid::new(TOLERANCE),
-            ArrangementMode::AllCurves,
+            (ArrangementMode::AllCurves, EllipticalArcs::Edges),
         )
     })
     .unwrap()
@@ -162,7 +163,7 @@ fn far_apart_curves_cost_no_pair_work() {
     let nodes = super::super::arrangement_intersection_nodes(
         &sketch_with_loops(sketch_id(), &[]),
         &entities,
-        false,
+        (false, EllipticalArcs::Edges),
         TOLERANCE,
         &work,
     );

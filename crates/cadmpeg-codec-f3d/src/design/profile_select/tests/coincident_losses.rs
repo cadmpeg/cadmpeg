@@ -202,6 +202,7 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
         axis: None,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere: false,
     }];
     let resolution = SketchProfileResolution {
@@ -339,6 +340,7 @@ fn assert_revolve_losses(
             axis: None,
             axis_sense: None,
             face_against: None,
+            side_faces: None,
             elsewhere: false,
         }];
         let mut groups = [group.clone()];

@@ -1,31 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::numeric::planar::polygon_is_simple;
 
 use super::{refuse, Curve};
 
-fn vertex_id(vertices: &mut Vec<Point2>, point: Point2, tolerance: f64) -> usize {
-    if let Some(index) = vertices
-        .iter()
-        .position(|known| (known.u - point.u).hypot(known.v - point.v) <= tolerance)
-    {
-        index
-    } else {
-        let index = vertices.len();
-        vertices.push(point);
-        index
-    }
-}
-
 pub(super) fn check(geometry: &[Curve], tolerance: f64) -> Result<(), CodecError> {
-    let mut vertices = Vec::new();
-    let mut lines = Vec::new();
+    let mut points = Vec::new();
     let mut circles = 0;
-    let mut adjacent = BTreeMap::<usize, Vec<usize>>::new();
     for curve in geometry {
         match curve {
             Curve::Circle {
@@ -41,40 +25,30 @@ pub(super) fn check(geometry: &[Curve], tolerance: f64) -> Result<(), CodecError
                 if (a.u - b.u).hypot(a.v - b.v) <= tolerance {
                     return Err(refuse("zero-length profile line"));
                 }
-                let (va, vb) = (
-                    vertex_id(&mut vertices, a, tolerance),
-                    vertex_id(&mut vertices, b, tolerance),
-                );
-                adjacent.entry(va).or_default().push(vb);
-                adjacent.entry(vb).or_default().push(va);
-                lines.push((va, vb));
+                points.extend([a, b]);
             }
             _ => (),
         }
     }
-    if circles == 1 && lines.is_empty() {
+    let joints = PointGrid::<_, 2>::of(tolerance, points.iter().copied()).joints();
+    let ends = joints.as_chunks::<2>().0;
+    if circles == 1 && ends.is_empty() {
         return Ok(());
     }
-    if circles != 0 || lines.len() < 3 {
+    if circles != 0 || ends.len() < 3 {
         return Err(refuse("profile needs one circle or one closed line loop"));
     }
-    let (first, mut next) = (lines[0].0, lines[0].1);
-    let mut previous = first;
-    let mut ring = vec![vertices[first]];
-    while let Some(neighbors) = adjacent.remove(&next) {
-        let [left, right] = neighbors.as_slice() else {
-            return Err(refuse("open or branching profile"));
-        };
-        let other = if *left == previous { *right } else { *left };
-        if next != first {
-            ring.push(vertices[next]);
-        }
-        previous = next;
-        next = other;
+    let parts = chains(ends);
+    if !parts.iter().all(|part| matches!(part, Chain::Closed(_))) {
+        return Err(refuse("open or branching profile"));
     }
-    if !adjacent.is_empty() {
+    let [Chain::Closed(links)] = parts.as_slice() else {
         return Err(refuse("disconnected or nested profile loops"));
-    }
+    };
+    let ring = links
+        .iter()
+        .map(|link| points[ends[link.curve][usize::from(link.reversed)]])
+        .collect::<Vec<_>>();
     if !polygon_is_simple(&ring, tolerance) {
         return Err(refuse("self-intersecting profile"));
     }

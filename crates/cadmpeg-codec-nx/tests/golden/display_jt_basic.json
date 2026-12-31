@@ -477,30 +477,6 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
-          },
-          "nx:s0:crv#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:pt#0": {
-            "fields": {
-              "position": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:surf#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:surf#1": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
           }
         },
         "provenance": {

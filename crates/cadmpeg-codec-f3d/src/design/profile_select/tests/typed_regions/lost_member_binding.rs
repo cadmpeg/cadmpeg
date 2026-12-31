@@ -27,7 +27,7 @@ fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &groups,
+                    groups: &crate::design::scope_members::ScopeGroups::of(&groups),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: selections,

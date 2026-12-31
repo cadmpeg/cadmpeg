@@ -57,7 +57,12 @@ fn a_feature_of_the_configuration_stream_has_the_place_of_the_reference_to_it() 
 #[test]
 fn a_flat_pattern_fixes_the_face_of_its_last_object() {
     let mut exact = ExactProfiles::default();
-    let [early, last] = [vec![40, 56, 7, 0, 0, 0], vec![40, 69, 8, 0, 1, 0]];
+    let [early, last] = [vec![40, 56, 7, 0, 0, 0], vec![40, 69, 8, 0, 1, 0]].map(|list| {
+        crate::carchive::reader::FixedFace {
+            list,
+            differs: false,
+        }
+    });
     walk_of(&mut exact, "lane").flat_faces = vec![
         ("Flat1".into(), Some(early.clone())),
         ("Flat2".into(), Some(early)),

@@ -344,13 +344,14 @@ impl PlanarSegment {
                     .map(|point| {
                         point.map(FinitePoint2::get).filter(|point| {
                             directed_angle_parameter(
-                                (point.v - center.v).atan2(point.u - center.u),
+                                (point.v - center.v).portable_atan2(point.u - center.u),
                                 *start_angle,
                                 *end_angle,
                             )
                             .is_some()
                                 && directed_angle_parameter(
-                                    (point.v - other_center.v).atan2(point.u - other_center.u),
+                                    (point.v - other_center.v)
+                                        .portable_atan2(point.u - other_center.u),
                                     *other_start,
                                     *other_end,
                                 )
@@ -407,7 +408,7 @@ impl PlanarSegment {
         self.intersections(other).is_none_or(|points| {
             points.into_iter().flatten().all(|point| {
                 ends.iter()
-                    .any(|end| (point.u - end.u).hypot(point.v - end.v) <= tolerance)
+                    .any(|end| (point.u - end.u).portable_hypot(point.v - end.v) <= tolerance)
             })
         })
     }

@@ -968,6 +968,98 @@ fn placed_cuboid(
     turn: impl Fn([f64; 3]) -> [f64; 3],
 ) -> CadIr {
     let mut builder = Builder::new();
+    add_cuboid(
+        &mut builder,
+        &mut Shared::default(),
+        (min, max),
+        &[],
+        place,
+        turn,
+    );
+    builder.finish(BodyKind::Solid)
+}
+
+/// The vertices and line edges boxes in one shell share, by position.
+#[derive(Default)]
+struct Shared {
+    vertices: Vec<([u64; 3], VertexId)>,
+    edges: Vec<((VertexId, VertexId), EdgeId)>,
+}
+
+impl Shared {
+    fn vertex(&mut self, builder: &mut Builder, position: [f64; 3]) -> VertexId {
+        let key = position.map(f64::to_bits);
+        if let Some((_, vertex)) = self.vertices.iter().find(|(known, _)| *known == key) {
+            return vertex.clone();
+        }
+        let vertex = builder.vertex(position);
+        self.vertices.push((key, vertex.clone()));
+        vertex
+    }
+
+    fn line(&mut self, builder: &mut Builder, start: &VertexId, end: &VertexId) -> EdgeId {
+        let key = (start.clone(), end.clone());
+        if let Some((_, edge)) = self.edges.iter().find(|(known, _)| *known == key) {
+            return edge.clone();
+        }
+        let edge = builder.line(start, end);
+        self.edges.push((key, edge.clone()));
+        edge
+    }
+}
+
+/// The boxes `[0, 1]² × [0, 1]` and `[1, 2]² × [0, 1]` in one shell. They
+/// touch along the line `x = y = 1`, one edge that four faces use.
+pub(crate) fn cuboids_sharing_an_edge() -> CadIr {
+    cuboids_in_one_shell(&[([0.0; 3], [1.0; 3]), ([1.0, 1.0, 0.0], [2.0, 2.0, 1.0])])
+}
+
+/// The boxes from `min` to `max` in one shell; equal corners share a vertex
+/// and equal lines an edge. Each face has its own surface.
+pub(crate) fn cuboids_in_one_shell(boxes: &[([f64; 3], [f64; 3])]) -> CadIr {
+    let mut builder = Builder::new();
+    let mut shared = Shared::default();
+    for &corners in boxes {
+        add_cuboid(
+            &mut builder,
+            &mut shared,
+            corners,
+            &[],
+            |point| point,
+            |direction| direction,
+        );
+    }
+    builder.finish(BodyKind::Solid)
+}
+
+/// The unit box stated twice in one shell. The second statement splits three
+/// edges in their middle, so that no two faces have the same boundary.
+pub(crate) fn cuboid_stated_twice_with_split_edges() -> CadIr {
+    let mut builder = Builder::new();
+    let mut shared = Shared::default();
+    // Bottom and front, right and top, back and left.
+    for split in [&[][..], &[0, 5, 11]] {
+        add_cuboid(
+            &mut builder,
+            &mut shared,
+            ([0.0; 3], [1.0; 3]),
+            split,
+            |point| point,
+            |direction| direction,
+        );
+    }
+    builder.finish(BodyKind::Solid)
+}
+
+/// Adds the box between two corners. Each edge in `split` is two lines.
+fn add_cuboid(
+    builder: &mut Builder,
+    shared: &mut Shared,
+    (min, max): ([f64; 3], [f64; 3]),
+    split: &[usize],
+    place: impl Fn([f64; 3]) -> [f64; 3],
+    turn: impl Fn([f64; 3]) -> [f64; 3],
+) {
     let corners: Vec<VertexId> = (0..8)
         .map(|index: usize| {
             let x = if matches!(index % 4, 1 | 2) {
@@ -981,10 +1073,10 @@ fn placed_cuboid(
                 min[1]
             };
             let z = if index < 4 { min[2] } else { max[2] };
-            builder.vertex(place([x, y, z]))
+            shared.vertex(builder, place([x, y, z]))
         })
         .collect();
-    let edges: Vec<EdgeId> = [
+    let edges: Vec<Vec<EdgeId>> = [
         (0, 1),
         (1, 2),
         (2, 3),
@@ -999,7 +1091,20 @@ fn placed_cuboid(
         (3, 7),
     ]
     .iter()
-    .map(|(start, end)| builder.line(&corners[*start], &corners[*end]))
+    .enumerate()
+    .map(|(index, (start, end))| {
+        let (start, end) = (&corners[*start], &corners[*end]);
+        if !split.contains(&index) {
+            return vec![shared.line(builder, start, end)];
+        }
+        let (a, b) = (builder.position(start), builder.position(end));
+        let middle = [0.5 * (a.x + b.x), 0.5 * (a.y + b.y), 0.5 * (a.z + b.z)];
+        let middle = shared.vertex(builder, middle);
+        vec![
+            shared.line(builder, start, &middle),
+            shared.line(builder, &middle, end),
+        ]
+    })
     .collect();
     let x_axis = [1.0, 0.0, 0.0];
     let faces: [BoxFace; 6] = [
@@ -1044,18 +1149,178 @@ fn placed_cuboid(
         let surface = builder.plane(place(origin), turn(normal), turn(u_axis));
         let ring: Vec<(EdgeId, Sense)> = ring
             .iter()
-            .map(|(edge, forward)| {
+            .flat_map(|(edge, forward)| {
+                let mut lines = edges[*edge].clone();
                 let sense = if *forward {
                     Sense::Forward
                 } else {
+                    lines.reverse();
                     Sense::Reversed
                 };
-                (edges[*edge].clone(), sense)
+                lines.into_iter().map(move |line| (line, sense))
             })
             .collect();
         builder.face(&surface, Sense::Forward, &[ring], true);
     }
+}
+
+/// The prisms over counterclockwise polygons, from `z = 0` to `z = 1`, in one
+/// shell; equal corners share a vertex and equal lines an edge. The planes of
+/// the faces with sense `Reversed` point into the material.
+pub(crate) fn prisms_in_one_shell(polygons: &[&[[f64; 2]]], sense: Sense) -> CadIr {
+    let mut builder = Builder::new();
+    let mut shared = Shared::default();
+    let outward = |[x, y, z]: [f64; 3]| match sense {
+        Sense::Forward => [x, y, z],
+        Sense::Reversed => [-x, -y, -z],
+    };
+    for polygon in polygons {
+        let next = |index: usize| (index + 1) % polygon.len();
+        let mut at = |builder: &mut Builder, z: f64| -> Vec<VertexId> {
+            polygon
+                .iter()
+                .map(|[x, y]| shared.vertex(builder, [*x, *y, z]))
+                .collect()
+        };
+        let low = at(&mut builder, 0.0);
+        let high = at(&mut builder, 1.0);
+        let mut lines =
+            |builder: &mut Builder, from: &[VertexId], to: &dyn Fn(usize) -> VertexId| {
+                from.iter()
+                    .enumerate()
+                    .map(|(index, start)| shared.line(builder, start, &to(index)))
+                    .collect::<Vec<EdgeId>>()
+            };
+        let low_edges = lines(&mut builder, &low, &|index| low[next(index)].clone());
+        let high_edges = lines(&mut builder, &high, &|index| high[next(index)].clone());
+        let upright = lines(&mut builder, &low, &|index| high[index].clone());
+        let x_axis = [1.0, 0.0, 0.0];
+        let floor = builder.plane([0.0; 3], outward([0.0, 0.0, -1.0]), x_axis);
+        let ring = low_edges
+            .iter()
+            .rev()
+            .map(|edge| (edge.clone(), Sense::Reversed))
+            .collect();
+        builder.face(&floor, sense, &[ring], true);
+        let roof = builder.plane([0.0, 0.0, 1.0], outward([0.0, 0.0, 1.0]), x_axis);
+        let ring = high_edges
+            .iter()
+            .map(|edge| (edge.clone(), Sense::Forward))
+            .collect();
+        builder.face(&roof, sense, &[ring], true);
+        for (index, &[x, y]) in polygon.iter().enumerate() {
+            let [to_x, to_y] = polygon[next(index)];
+            let length = (to_x - x).hypot(to_y - y);
+            let along = [(to_x - x) / length, (to_y - y) / length, 0.0];
+            let side = builder.plane([x, y, 0.0], outward([along[1], -along[0], 0.0]), along);
+            let ring = vec![
+                (low_edges[index].clone(), Sense::Forward),
+                (upright[next(index)].clone(), Sense::Forward),
+                (high_edges[index].clone(), Sense::Reversed),
+                (upright[index].clone(), Sense::Reversed),
+            ];
+            builder.face(&side, sense, &[ring], true);
+        }
+    }
     builder.finish(BodyKind::Solid)
+}
+
+/// Four faces that use one edge, two on the cylinder `x² + y² = 1` and two on
+/// the cylinder `x² + z² = 1`. The edge lies on the ellipse
+/// `(sin t, cos t, cos t)` over `range`. At `t = π/2` the cylinders are
+/// tangent, and their order around the ellipse changes.
+pub(crate) fn cylinders_crossing_at_an_ellipse(range: [f64; 2]) -> CadIr {
+    let mut builder = Builder::new();
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let [start, end] = range.map(|t: f64| {
+        let (sine, cosine) = t.sin_cos();
+        builder.vertex([sine, cosine, cosine])
+    });
+    let edge = builder.ellipse_arc(
+        Frame {
+            origin: [0.0; 3],
+            axis: [0.0, half, -half],
+            reference: [0.0, half, half],
+        },
+        [std::f64::consts::SQRT_2, 1.0],
+        range,
+        &start,
+        &end,
+    );
+    let upright = builder.cylinder(Frame::z_up([0.0; 3]), 1.0);
+    let lying = builder.cylinder(
+        Frame {
+            origin: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            reference: [1.0, 0.0, 0.0],
+        },
+        1.0,
+    );
+    for (surface, coedge) in [(&upright, Sense::Forward), (&lying, Sense::Reversed)] {
+        for sense in [Sense::Forward, Sense::Reversed] {
+            builder.face(surface, sense, &[vec![(edge.clone(), coedge)]], false);
+        }
+    }
+    builder.finish(BodyKind::Solid)
+}
+
+/// The disk of radius 1 from `z = 0` to `z = 1`, and the ring from radius 1 to
+/// radius 2 from `z = 1` to `z = 2`, in one shell. They touch along the circle
+/// of radius 1 at `z = 1`, one edge that four faces use.
+pub(crate) fn disk_and_ring_sharing_a_circle() -> CadIr {
+    let mut builder = Builder::new();
+    let z_axis = [0.0, 0.0, 1.0];
+    let x_axis = [1.0, 0.0, 0.0];
+    let circle = |builder: &mut Builder, radius: f64, z: f64| {
+        let vertex = builder.vertex([radius, 0.0, z]);
+        let edge = builder.circle([0.0, 0.0, z], z_axis, x_axis, radius, &vertex);
+        (vertex, edge)
+    };
+    let foot = circle(&mut builder, 1.0, 0.0);
+    let shared = circle(&mut builder, 1.0, 1.0);
+    let bore = circle(&mut builder, 1.0, 2.0);
+    let rim_low = circle(&mut builder, 2.0, 1.0);
+    let rim_high = circle(&mut builder, 2.0, 2.0);
+    for (low, high, radius, sense) in [
+        (&foot, &shared, 1.0, Sense::Forward),
+        (&shared, &bore, 1.0, Sense::Reversed),
+        (&rim_low, &rim_high, 2.0, Sense::Forward),
+    ] {
+        let side = builder.cylinder(Frame::z_up([0.0; 3]), radius);
+        let seam = builder.line(&low.0, &high.0);
+        let mut ring = vec![
+            (low.1.clone(), Sense::Forward),
+            (seam.clone(), Sense::Forward),
+            (high.1.clone(), Sense::Reversed),
+            (seam, Sense::Reversed),
+        ];
+        if sense == Sense::Reversed {
+            ring.reverse();
+            for (_, sense) in &mut ring {
+                *sense = opposite(*sense);
+            }
+        }
+        builder.face(&side, sense, &[ring], true);
+    }
+    for (z, sense, outer, inner) in [
+        (0.0, Sense::Reversed, &foot, None),
+        (1.0, Sense::Forward, &shared, None),
+        (1.0, Sense::Reversed, &rim_low, Some(&shared)),
+        (2.0, Sense::Forward, &rim_high, Some(&bore)),
+    ] {
+        let plane = builder.plane([0.0, 0.0, z], z_axis, x_axis);
+        let mut rings = vec![vec![(outer.1.clone(), sense)]];
+        rings.extend(inner.map(|inner| vec![(inner.1.clone(), opposite(sense))]));
+        builder.face(&plane, sense, &rings, true);
+    }
+    builder.finish(BodyKind::Solid)
+}
+
+const fn opposite(sense: Sense) -> Sense {
+    match sense {
+        Sense::Forward => Sense::Reversed,
+        Sense::Reversed => Sense::Forward,
+    }
 }
 
 pub(crate) fn prism(sides: usize) -> CadIr {
