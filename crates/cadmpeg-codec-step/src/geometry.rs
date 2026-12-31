@@ -252,7 +252,8 @@ pub(crate) fn curve_is_supported(curve: &CurveGeometry, supports_operator_3d: bo
 }
 
 pub(crate) fn knot_domain(degree: u32, knots: &[f64], count: usize) -> Option<[f64; 2]> {
-    nurbs_pcurve_parameter_domain(degree, knots, count).map(|domain| domain.endpoints())
+    nurbs_pcurve_parameter_domain(degree, knots, count)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
 }
 
 fn leaf_curve_is_supported(curve: &SolvedCurveGeometry, supports_operator_3d: bool) -> bool {

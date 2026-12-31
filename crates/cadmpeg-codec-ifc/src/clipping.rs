@@ -306,16 +306,16 @@ fn append_cap_loops(
     // Assign each hole to the smallest-area outer loop containing its first vertex.
     let mut holes_by_outer: Vec<Vec<(Vec<Vec2>, Vec<usize>)>> = vec![Vec::new(); outers.len()];
     let outer_count = outers.len();
-    let nesting = Nesting::new(outer_count + holes.len(), |outer, inner| {
+    let nesting = Nesting::new(outer_count.saturating_add(holes.len()), |outer, inner| {
+        let probe = inner
+            .checked_sub(outer_count)
+            .and_then(|at| holes.get(at))
+            .and_then(|hole| hole.0.first());
         outer < outer_count
-            && inner >= outer_count
-            && holes[inner - outer_count]
-                .0
-                .first()
-                .is_some_and(|&probe| encloses(outers[outer].0.iter().copied(), probe))
+            && probe.is_some_and(|&probe| encloses(outers[outer].0.iter().copied(), probe))
     });
-    for (index, hole) in holes.into_iter().enumerate() {
-        let owner = nesting.least_around(outer_count + index, |outer| Some(outers[outer].2));
+    for (node, hole) in (outer_count..).zip(holes) {
+        let owner = nesting.least_around(node, |outer| Some(outers[outer].2));
         if let Some(outer_idx) = owner {
             holes_by_outer[outer_idx].push(hole);
         }

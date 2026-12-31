@@ -812,7 +812,7 @@ fn coordinates(point: Point2) -> [f64; 2] {
 
 fn knot_domain(curve: &PcurveNurbs) -> Option<[f64; 2]> {
     nurbs_pcurve_parameter_domain(curve.degree(), curve.knots(), curve.pole_rows().count())
-        .map(|domain| domain.endpoints())
+        .map(crate::scalar::IncreasingParameterInterval::endpoints)
 }
 
 #[cfg(test)]

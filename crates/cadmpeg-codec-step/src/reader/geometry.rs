@@ -5298,7 +5298,9 @@ fn trimmed_pcurve_parameterization(
 ) -> ([f64; 2], bool) {
     let ([start, end], sense) = kept_pcurve_trim(geometry, [start, end], sense);
     directed_parameter_range(
-        geometry.periodic_domain().map(|domain| domain.endpoints()),
+        geometry
+            .periodic_domain()
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
         start,
         end,
         sense,
