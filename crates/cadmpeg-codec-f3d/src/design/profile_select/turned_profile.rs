@@ -69,7 +69,7 @@ pub(super) fn read(
         let feature = crate::record_ids::neutral_feature_id(scope);
         let loss = crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
             "Feature {feature} takes its profile from the new body of its full turn: the only regions of the Sketch on one side of the axis whose outline equals the curves that sweep the faces of the body (DR-4294)."
-        ));
+        )).with_entity(feature.as_str());
         (shown, loss)
     }))
 }
