@@ -130,6 +130,7 @@ mod fusion_trim_pieces;
 mod fusion_two_sided_extrude;
 mod grounded_occurrences;
 mod history_scale;
+mod history_topology;
 mod inconsistent_records;
 mod inline_mesh;
 mod lost_selection_references;

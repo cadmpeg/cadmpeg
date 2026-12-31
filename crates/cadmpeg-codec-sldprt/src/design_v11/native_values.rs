@@ -69,10 +69,15 @@ pub(super) fn project(
         let roles = crate::history::classify::HistoryRoles::new(&history.features);
         for record in &history.features {
             if roles.scene_role_is_assumed(record) {
-                losses.push(SldprtLossCode::FeatureSceneRoleAssumed.note(format!(
-                    "record {}: history type {:?} is read as a non-geometric light; its native record is retained.",
+                losses.push(
+                    SldprtLossCode::FeatureSceneRoleAssumed
+                        .note(format!(
+                    "record {}: history type {:?} is read as a non-geometric light; its native \
+                     record is retained.",
                     record.id, record.kind
-                )));
+                ))
+                        .with_entity(record.id.as_str()),
+                );
             }
         }
     }
@@ -162,7 +167,7 @@ pub(super) fn project(
                 "net blend reference cells and controls were not found and are dropped"
             };
             losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
-                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved; the decoder reads the boundary feature as a loft (sldprt-open-items.md EV-58).", feature.id
+                "feature {}: {cells}; direction and synchronization inputs are unresolved; the decoder reads the boundary feature as a loft, and assumes that the condition word 2 of a section is the direction that its contact holds, or tangency where it holds none, and -1 position only (sldprt-open-items.md EV-58).", feature.id
             )));
         } else if record.input_class.is_none()
             && record.xml_tag.eq_ignore_ascii_case("Feature")
@@ -173,7 +178,8 @@ pub(super) fn project(
             && classify(record).is_none()
         {
             losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
-                "feature {}: native history type {:?} has no bound input class, decoded operands or resolved tree role.",
+                "feature {}: native history type {:?} has no bound input class, decoded operands \
+                 or resolved tree role.",
                 feature.id, record.kind
             )));
         }

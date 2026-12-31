@@ -175,7 +175,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "saved_views": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -190,14 +189,10 @@
       "physics_scenes": [],
       "solver_settings": [],
       "declared_measures": [],
-      "point_clouds": []
+      "point_clouds": [],
+      "saved_views": []
     },
     "design": {
-      "cable_routes": [],
-      "configuration_rules": [],
-      "contact_sets": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "scopes": [],
       "containers": [],
       "features": [],
@@ -215,8 +210,13 @@
       "arrangements": [],
       "publications": [],
       "evaluations": [],
-      "names": [],
-      "welds": []
+      "welds": [],
+      "cable_routes": [],
+      "motion_studies": [],
+      "motion_traces": [],
+      "contact_sets": [],
+      "configuration_rules": [],
+      "names": []
     },
     "process": {
       "setups": [],
@@ -329,6 +329,12 @@
         "f3d:brep:entity#11": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#6": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         }

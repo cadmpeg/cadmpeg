@@ -569,6 +569,7 @@ fn refusal_note(feature: &FeatureId, reason: &Refusal) -> LossNote {
     code.note(format!(
         "{feature}: {detail}; construction unread; valid stored place retained"
     ))
+    .with_entity(feature.as_str())
 }
 
 pub(super) fn project(
@@ -661,10 +662,14 @@ pub(super) fn project(
                         Err(reason) => losses.push(refusal_note(&feature.id, &reason)),
                     }
                 } else {
-                    losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!(
-                        "{}: no unique complete FeatDefsDtm plane definition",
-                        feature.id
-                    )));
+                    losses.push(
+                        CreoLossCode::FeatureDatumDefinitionUnread
+                            .note(format!(
+                                "{}: no unique complete FeatDefsDtm plane definition",
+                                feature.id
+                            ))
+                            .with_entity(feature.id.as_str()),
+                    );
                 }
                 let options = feature
                     .definition
@@ -725,7 +730,7 @@ pub(super) fn project(
                 });
                 if let Some((_, assumed)) = resolved.as_ref() {
                     if *assumed {
-                        losses.push(CreoLossCode::FeatureCoordinateSystemAxesAssumed.note(format!("{}: ActEntity/local_sys triples are assumed to be frame axes; the transposed matrix differs",feature.id)));
+                        losses.push(CreoLossCode::FeatureCoordinateSystemAxesAssumed.note(format!("{}: ActEntity/local_sys triples are assumed to be frame axes; the transposed matrix differs",feature.id)).with_entity(feature.id.as_str()));
                     }
                 }
                 if values.zip(defined).is_some_and(|(a, b)| !agree(&a, &b)) {
@@ -736,10 +741,14 @@ pub(super) fn project(
                     } else {
                         "no valid frame retained"
                     };
-                    losses.push(CreoLossCode::FeatureDatumSourcesDiffer.note(format!(
+                    losses.push(
+                        CreoLossCode::FeatureDatumSourcesDiffer
+                            .note(format!(
                         "{}: ActEntity coordinate system differs from its definition; {retained}",
                         feature.id
-                    )));
+                    ))
+                            .with_entity(feature.id.as_str()),
+                    );
                 }
                 let unplaced = resolved.is_none();
                 let options = feature
@@ -769,7 +778,7 @@ pub(super) fn project(
                     } else {
                         ""
                     }
-                )));
+                )).with_entity(feature.id.as_str()));
                 continue;
             }
             if classes.get(number).is_some_and(|c| c.code() == 931) {
@@ -781,7 +790,7 @@ pub(super) fn project(
                 let entity = owned_points(scan, number, scale);
                 let values = match (defined, entity) {
                     (Some(a), Some(b)) if !point_sets_agree(&a, &b) => {
-                        losses.push(CreoLossCode::FeatureDatumSourcesDiffer.note(format!("{}: FeatDefsDtm point transforms differ from ActEntity points; ActEntity positions retained",feature.id)));
+                        losses.push(CreoLossCode::FeatureDatumSourcesDiffer.note(format!("{}: FeatDefsDtm point transforms differ from ActEntity points; ActEntity positions retained",feature.id)).with_entity(feature.id.as_str()));
                         Some(b)
                     }
                     (Some(a), _) | (_, Some(a)) => Some(a),
@@ -805,9 +814,9 @@ pub(super) fn project(
                         options,
                         settings,
                     );
-                    losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: point positions retained; support picks, offset dimensions and type-803 parameters are not fully checked",feature.id)));
+                    losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: point positions retained; support picks, offset dimensions and type-803 parameters are not fully checked",feature.id)).with_entity(feature.id.as_str()));
                 } else {
-                    losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: no unique complete FeatDefsDtm transforms or owned ActEntity point group",feature.id)));
+                    losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: no unique complete FeatDefsDtm transforms or owned ActEntity point group",feature.id)).with_entity(feature.id.as_str()));
                 }
                 continue;
             }
@@ -817,7 +826,7 @@ pub(super) fn project(
                     FeatureOperation::Native { .. }
                 )
             {
-                losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: datum curve component ownership, parameterization and end constraints are unread; native curve retained",feature.id)));
+                losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: datum curve component ownership, parameterization and end constraints are unread; native curve retained",feature.id)).with_entity(feature.id.as_str()));
                 continue;
             }
             if let Some(row) = (classes.get(number).is_some_and(|c| c.code() == 926))
@@ -855,7 +864,7 @@ pub(super) fn project(
                 r.feature_id == number && r.root_schema_class.is_some_and(|c| c.code() == 926)
             }) && !matches!(feature.definition.operation, FeatureOperation::Sketch(_))
             {
-                losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: class-926 row has no unique axis definition or section; axis direction and inputs are unread",feature.id)));
+                losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: class-926 row has no unique axis definition or section; axis direction and inputs are unread",feature.id)).with_entity(feature.id.as_str()));
             }
             continue;
         }
@@ -865,10 +874,14 @@ pub(super) fn project(
             .collect::<Vec<_>>();
         let row = exactly_one(candidates.iter().copied());
         let Some(row) = row else {
-            losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!(
-                "{}: FeatDefsDtm has no unique read plane definition",
-                feature.id
-            )));
+            losses.push(
+                CreoLossCode::FeatureDatumDefinitionUnread
+                    .note(format!(
+                        "{}: FeatDefsDtm has no unique read plane definition",
+                        feature.id
+                    ))
+                    .with_entity(feature.id.as_str()),
+            );
             continue;
         };
         let FeatureOperation::Datum(datum) = &mut feature.definition.operation else {
@@ -894,7 +907,7 @@ pub(super) fn project(
         if geometry_unread {
             construction.inputs =
                 unread::<cadmpeg_ir::design::construction::kinds::Plane>(None).inputs;
-            losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: construction-geometry placement is unread; independent definition placement retained with unread inputs", feature.id)));
+            losses.push(CreoLossCode::FeatureDatumDefinitionUnread.note(format!("{}: construction-geometry placement is unread; independent definition placement retained with unread inputs", feature.id)).with_entity(feature.id.as_str()));
             continue;
         }
         if conflict {
@@ -902,7 +915,7 @@ pub(super) fn project(
                 unread::<cadmpeg_ir::design::construction::kinds::Plane>(None).inputs;
             losses.push(CreoLossCode::FeatureDatumSourcesDiffer.note(format!(
                 "{}: construction-geometry frame differs from FeatDefsDtm; stored construction geometry retained with unread inputs", feature.id
-            )));
+            )).with_entity(feature.id.as_str()));
             continue;
         }
         match plane_inputs(row, &rows, position, &positions, scan, scale) {
