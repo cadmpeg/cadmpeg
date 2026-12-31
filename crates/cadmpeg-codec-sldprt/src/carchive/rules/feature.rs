@@ -8916,10 +8916,13 @@ fn framed_identity_list(r: &Reader<'_>) -> Option<usize> {
 }
 
 fn read_framed_member(reader: &mut Reader<'_>) -> Res<Ptr> {
-    let outer = std::mem::replace(&mut reader.st.core.framed, true);
-    let member = reader.ptr(None);
-    reader.st.core.framed = outer;
-    let member = member?;
+    let member = super::with_flag(
+        reader,
+        |st| st.core.framed,
+        |st, v| st.core.framed = v,
+        true,
+        |r| r.ptr(None),
+    )?;
     if member.obj_class() == Some("moLineRef_w") && !objat(reader, reader.p) {
         bend_data::line_tail(reader)?;
     }

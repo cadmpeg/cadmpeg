@@ -879,11 +879,13 @@ fn keep_start(r: &mut Reader<'_>, kind_at: usize, marks: [usize; 3]) -> Res<()> 
 fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
     if !r.zeros(r.p, 4) && r.p.checked_add(4).is_some_and(|at| objat(r, at)) {
         let t = r.u32()?;
-        let outer = r.st.end_target;
-        r.st.end_target = true;
-        let target = r.ptr(None);
-        r.st.end_target = outer;
-        let _d = target?;
+        let _d = super::with_flag(
+            r,
+            |st| st.end_target,
+            |st, v| st.end_target = v,
+            true,
+            |r| r.ptr(None),
+        )?;
         if t == 5 {
             let fields = if r.ver.is_none_or(|v| v >= 16000) {
                 const { FROMEND_OFFSET_FIELDS + 4 }

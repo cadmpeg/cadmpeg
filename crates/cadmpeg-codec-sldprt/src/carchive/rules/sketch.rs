@@ -5851,10 +5851,13 @@ fn comprefplane_body(r: &mut Reader<'_>) -> Res<V> {
             && off(r.p, 62).is_some_and(|p| r.ffs(p, 4)))
     {
         r.expect_bytes(&[0, 0], "plane u16 0")?;
-        let outer = std::mem::replace(&mut r.st.reference.plane_tail, true);
-        let t = cseh_tail(r, false);
-        r.st.reference.plane_tail = outer;
-        let t = t?;
+        let t = super::with_flag(
+            r,
+            |st| st.reference.plane_tail,
+            |st, v| st.reference.plane_tail = v,
+            true,
+            |r| cseh_tail(r, false),
+        )?;
         if box_plane_at(r, r.p)? {
             let plane = box_plane(r)?;
             let run = r.zero_run(r.p, r.len());
@@ -6898,13 +6901,13 @@ fn contour_groups(reader: &mut Reader<'_>, groups: u16) -> Res<Vec<u32>> {
     let mut ids = Vec::new();
     for _ in 0..groups {
         reader.ptr(Some(&["moOneContour_c"]))?;
-        reader.st.core.skbox = true;
-        let res = (|| -> Res<()> {
-            super::feature::skip_counted_ptrs(reader, u16::MAX, "contour group box count")?;
-            Ok(())
-        })();
-        reader.st.core.skbox = false;
-        res?;
+        super::with_flag(
+            reader,
+            |st| st.core.skbox,
+            |st, v| st.core.skbox = v,
+            true,
+            |r| super::feature::skip_counted_ptrs(r, u16::MAX, "contour group box count"),
+        )?;
         reader.u16()?;
         ids.push(reader.u32()?);
     }

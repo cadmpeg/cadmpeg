@@ -132,10 +132,13 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     }
     r.ptr(Some(&["moVisualProperties_c"]))?;
     r.ptr(Some(&["moUnitsTable_c"]))?;
-    let outer = std::mem::replace(&mut r.st.part.header, true);
-    let component = r.ptr(Some(&["moUnitComponent_c"]));
-    r.st.part.header = outer;
-    component?;
+    super::with_flag(
+        r,
+        |st| st.part.header,
+        |st, v| st.part.header = v,
+        true,
+        |r| r.ptr(Some(&["moUnitComponent_c"])),
+    )?;
     r.ptr(Some(&["gcCurvatureObject_c"]))?;
     r.ptr(Some(&["moTransRefPlaneData_c"]))?;
     for _ in 0..4 {
@@ -795,9 +798,13 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
         });
         if declared || unit {
             let read = r.attempt(|r| {
-                let outer = std::mem::replace(&mut r.st.part.settings, true);
-                r.ptr(None)?;
-                r.st.part.settings = outer;
+                super::with_flag(
+                    r,
+                    |st| st.part.settings,
+                    |st, v| st.part.settings = v,
+                    true,
+                    |r| r.ptr(None),
+                )?;
                 if r.p > end {
                     return Err(bad("settings object past the end of its block"));
                 }
