@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::cell::Cell;
+
 use super::{bind_extrude_profiles, LimitPlace, LimitPlaces, Reader};
 use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
