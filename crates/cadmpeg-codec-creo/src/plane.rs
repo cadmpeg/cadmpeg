@@ -9,6 +9,7 @@ use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::{parallel, Sense};
 
 use crate::vecmath::unit_direction;
 
@@ -30,6 +31,11 @@ impl PlaneEquation {
 
     pub(crate) fn directed(self) -> Option<(Point3, UnitVector3)> {
         Some((Point3::from(self.origin), unit_direction(self.normal)?))
+    }
+
+    /// [`parallel::planes`] of the two equations.
+    pub(crate) fn parallel_to(self, other: Self, sine: f64) -> Option<(Sense, f64)> {
+        parallel::planes(self.directed()?, other.directed()?, sine)
     }
 
     pub(crate) fn line_with(self, other: Self) -> Option<LineCurve> {

@@ -3,9 +3,11 @@
 
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
 use crate::plane::PlaneEquation;
-use crate::vecmath::{dot, normalize, sub};
+use crate::vecmath::{dot, normalize, sub, unit_direction};
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroLength;
+use cadmpeg_ir::topology::parallel;
 
 use crate::container::ContainerScan;
 
@@ -18,7 +20,8 @@ use super::placement::{
 };
 use cadmpeg_core::decode::exactly_one;
 
-const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
 const HOLE_PARALLEL_SINE: f64 = 4.472_135_953_881_546e-5;
 const EPS_OFFSET_NONZERO: f64 = 1.0e-12;
 const EPS_EXTENT_AGREEMENT: f64 = 1.0e-9;
@@ -460,25 +463,17 @@ pub(in crate::decode) fn extrusion_span(
     direction: [f64; 3],
     planes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>,
 ) -> Option<ExtrusionSpan> {
-    let direction_length = dot(direction, direction).sqrt();
-    if direction_length <= f64::EPSILON {
-        return None;
-    }
-    let direction = direction.map(|value| value / direction_length);
     let mut smallest_positive: Option<f64> = None;
     let mut largest_positive: Option<f64> = None;
     let mut smallest_negative: Option<f64> = None;
     let mut largest_negative: Option<f64> = None;
+    let profile = (Point3::from(profile_origin), unit_direction(direction)?);
     for (origin, normal) in planes {
-        let normal_length = dot(normal, normal).sqrt();
-        if normal_length <= f64::EPSILON {
+        let Some((_, offset)) = unit_direction(normal).and_then(|normal| {
+            parallel::planes(profile, (Point3::from(origin), normal), PARALLEL_SINE)
+        }) else {
             continue;
-        }
-        let parallel = dot(normal, direction).abs();
-        if (parallel / normal_length - 1.0).abs() > EPS_AXIS_ALIGNMENT {
-            continue;
-        }
-        let offset = dot(sub(origin, profile_origin), direction);
+        };
         if offset.abs() <= EPS_OFFSET_NONZERO {
             continue;
         }

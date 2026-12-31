@@ -14,16 +14,21 @@ use crate::feature::dimensions::RoundDimensionRadius;
 use crate::plane::PlaneEquation;
 use crate::surface::{SurfaceParameterRecord, Type24RoundEnvelope};
 use crate::vecmath::dot;
-use crate::vecmath::normalize;
+use crate::vecmath::{normalize, unit_direction};
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::parallel;
 use std::collections::BTreeSet;
 
 const EPS_CYLINDER_FIT: f64 = 1.0e-8;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
 const EPS_NORMAL_ALIGNMENT: f64 = 1.0e-10;
+/// The sines of the angles whose cosines are `1 - 1e-9` and `1 - 1e-10`.
+const PARALLEL_SINE_E9: f64 = 4.472_135_953_881_545_5e-5;
+const PARALLEL_SINE_E10: f64 = 1.414_213_562_337_741_2e-5;
 const EPS_RADIUS_NONZERO: f64 = 1.0e-12;
 const EPS_CONE_ANGLE: f64 = 1.0e-10;
 const EPS_DENOMINATOR_ALIGNMENT: f64 = 1.0e-10;
@@ -33,21 +38,9 @@ const EPS_ROUND_CAP_PARALLEL: f64 = 1.0e-10;
 const EPS_ROUND_RADIUS_RECONCILIATION: f64 = 1.0e-9;
 const EPS_ROUND_SUPPORT_ORTHOGONAL: f64 = 1.0e-9;
 
-fn parallel_gap(
-    first: PlaneEquation,
-    second: PlaneEquation,
-    parallel_tolerance: f64,
-) -> Option<([f64; 3], f64)> {
+fn parallel_gap(first: PlaneEquation, second: PlaneEquation, sine: f64) -> Option<([f64; 3], f64)> {
     let normal = normalize(first.normal)?;
-    let second_normal = normalize(second.normal)?;
-    if (dot(normal, second_normal).abs() - 1.0).abs() > parallel_tolerance {
-        return None;
-    }
-    let gap = dot(
-        normal,
-        std::array::from_fn(|index| second.origin[index] - first.origin[index]),
-    )
-    .abs();
+    let gap = first.parallel_to(second, sine)?.1.abs();
     let scale = first
         .origin
         .iter()
@@ -63,10 +56,7 @@ struct SupportPair {
     radius: f64,
 }
 
-fn support_pairs(
-    supports: &[PlaneEquation],
-    parallel_tolerance: f64,
-) -> impl Iterator<Item = SupportPair> + '_ {
+fn support_pairs(supports: &[PlaneEquation], sine: f64) -> impl Iterator<Item = SupportPair> + '_ {
     supports.iter().enumerate().flat_map(move |(index, first)| {
         index
             .checked_add(1_usize)
@@ -74,7 +64,7 @@ fn support_pairs(
             .into_iter()
             .flatten()
             .filter_map(move |second| {
-                let (normal, gap) = parallel_gap(*first, *second, parallel_tolerance)?;
+                let (normal, gap) = parallel_gap(*first, *second, sine)?;
                 Some(SupportPair {
                     planes: [*first, *second],
                     normal,
@@ -85,7 +75,7 @@ fn support_pairs(
 }
 
 pub(in super::super) fn parallel_support_radius(supports: &[PlaneEquation]) -> Option<f64> {
-    let mut radii = support_pairs(supports, EPS_GEOMETRY_AGREEMENT).map(|pair| pair.radius);
+    let mut radii = support_pairs(supports, PARALLEL_SINE_E9).map(|pair| pair.radius);
     let radius = radii.next()?;
     (radii.all(|other| (other - radius).abs() <= EPS_GEOMETRY_AGREEMENT * radius.max(1.0))
         && radius.is_finite())
@@ -96,12 +86,12 @@ pub(in super::super) fn slot_fillet_cylinder(
     cap_planes: [PlaneEquation; 2],
     support_planes: &[PlaneEquation],
 ) -> Option<CylinderEquation> {
-    let (axis, _) = parallel_gap(cap_planes[0], cap_planes[1], EPS_ROUND_CAP_PARALLEL)?;
+    let (axis, _) = parallel_gap(cap_planes[0], cap_planes[1], PARALLEL_SINE_E10)?;
     support_planes
         .iter()
         .all(|plane| supports_round_cap(axis, *plane))
         .then_some(())?;
-    let midplanes = support_pairs(support_planes, EPS_NORMAL_ALIGNMENT)
+    let midplanes = support_pairs(support_planes, PARALLEL_SINE_E10)
         .map(|pair| {
             let [first, second] = pair.planes;
             let middle = PlaneEquation {
@@ -151,17 +141,18 @@ pub(in super::super) fn slot_fillet_cylinder(
                 };
                 if let Some(first) = first_candidate {
                     let scale = first.radius;
-                    let origin_delta: [f64; 3] =
-                        std::array::from_fn(|index| candidate.origin[index] - first.origin[index]);
+                    let axis_line = |cylinder: &CylinderEquation| {
+                        Some((
+                            Point3::from(cylinder.origin),
+                            unit_direction(cylinder.axis)?,
+                        ))
+                    };
+                    let coaxial = axis_line(&first)
+                        .zip(axis_line(&candidate))
+                        .and_then(|(line, other)| parallel::lines(line, other, PARALLEL_SINE_E10))
+                        .is_some_and(|(_, distance)| distance <= EPS_CYLINDER_FIT * scale);
                     if !((candidate.radius - first.radius).abs() <= EPS_GEOMETRY_AGREEMENT * scale
-                        && (dot(candidate.axis, first.axis).abs() - 1.0).abs()
-                            <= EPS_NORMAL_ALIGNMENT
-                        && dot(
-                            crate::vecmath::cross(origin_delta, first.axis),
-                            crate::vecmath::cross(origin_delta, first.axis),
-                        )
-                        .sqrt()
-                            <= EPS_CYLINDER_FIT * scale)
+                        && coaxial)
                     {
                         return None;
                     }
@@ -694,7 +685,7 @@ fn round_support_planes(
     let plane = |id| reconciled_model_plane(&local_planes, ir, source_carriers, id);
     Ok((|| {
         let caps = [plane(first_cap)?, plane(second_cap)?];
-        let (axis, cap_gap) = parallel_gap(caps[0], caps[1], EPS_ROUND_CAP_PARALLEL)?;
+        let (axis, cap_gap) = parallel_gap(caps[0], caps[1], PARALLEL_SINE_E10)?;
         let supports = support_ids
             .iter()
             .filter_map(|id| plane(*id))
@@ -743,7 +734,7 @@ pub(in super::super) fn round_support_envelope_cylinder(
     };
     Ok((|| {
         let mut agreed_pair: Option<([f64; 3], f64, f64)> = None;
-        for pair in support_pairs(&supports, EPS_ROUND_CAP_PARALLEL) {
+        for pair in support_pairs(&supports, PARALLEL_SINE_E10) {
             let [first, second] = pair.planes;
             let midpoint = 0.5 * (dot(pair.normal, first.origin) + dot(pair.normal, second.origin));
             if let Some((support_normal, radius, support_midpoint)) = agreed_pair {

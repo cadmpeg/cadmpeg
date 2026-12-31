@@ -65,6 +65,7 @@ use cadmpeg_ir::geometry::revolved::revolved_circle;
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
 
@@ -1290,20 +1291,27 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
     };
     match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) => {
-            let normal = vector(plane.frame().axis().as_raw());
             let Some(offset) = relative(plane.origin().get()) else {
                 return false;
             };
-            parallel(normal) && dot(offset, normal).abs() <= tolerance(offset, 0.)
+            parallel::planes(
+                (plane.origin().get(), *plane.frame().axis()),
+                (circle.center().get(), *circle.frame().axis()),
+                EPS_SAMPLE_ANGLE,
+            )
+            .is_some_and(|(_, distance)| distance.abs() <= tolerance(offset, 0.))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-            let other_axis = vector(cylinder.frame().axis().as_raw());
             let Some(offset) = relative(cylinder.origin().get()) else {
                 return false;
             };
             let tolerance = tolerance(offset, cylinder.radius().get());
-            parallel(other_axis)
-                && cross_len(offset, other_axis) <= tolerance
+            parallel::lines(
+                (cylinder.origin().get(), *cylinder.frame().axis()),
+                (circle.center().get(), *circle.frame().axis()),
+                EPS_SAMPLE_ANGLE,
+            )
+            .is_some_and(|(_, distance)| distance <= tolerance)
                 && (radius - cylinder.radius().get()).abs() <= tolerance
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {

@@ -251,12 +251,7 @@ pub(in crate::decode) fn plane_travel(
     parallel_sine: f64,
 ) -> Option<([f64; 3], NonZeroLength)> {
     let normal = normalize(start.normal)?;
-    let tilt = cross(normal, normalize(end.normal)?);
-    (dot(tilt, tilt).sqrt() <= parallel_sine).then_some(())?;
-    let signed_length = dot(
-        std::array::from_fn(|axis| end.origin[axis] - start.origin[axis]),
-        normal,
-    );
+    let signed_length = start.parallel_to(end, parallel_sine)?.1;
     let scale = start
         .origin
         .into_iter()

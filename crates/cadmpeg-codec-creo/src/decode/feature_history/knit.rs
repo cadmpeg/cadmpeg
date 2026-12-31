@@ -21,7 +21,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 
-const EPS_NORMAL_ALIGNMENT: f64 = 1.0e-9;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const NORMAL_ALIGNMENT_SINE: f64 = 4.472_135_953_881_545_5e-5;
 const EPS_OFFSET_AGREEMENT: f64 = 1.0e-9;
 
 pub(in super::super) fn fill_operation(
@@ -323,18 +324,15 @@ pub(in super::super) fn thicken_plane_offset(
             let source_row = crate::surface::unique_surface_row(rows, source_id)?;
             let output_row = crate::surface::unique_surface_row(rows, output_id)?;
             (source_row.reversed != output_row.reversed).then_some(())?;
-            let source_normal = normalize(source.normal)?.map(|component| {
-                if source_row.reversed {
-                    -component
+            let source = PlaneEquation {
+                normal: if source_row.reversed {
+                    source.normal.map(|component| -component)
                 } else {
-                    component
-                }
-            });
-            let output_normal = normalize(output.normal)?;
-            (dot(source_normal, output_normal).abs() >= 1.0 - EPS_NORMAL_ALIGNMENT).then_some(())?;
-            let displacement =
-                std::array::from_fn(|index| output.origin[index] - source.origin[index]);
-            Some(dot(displacement, source_normal))
+                    source.normal
+                },
+                ..*source
+            };
+            Some(source.parallel_to(*output, NORMAL_ALIGNMENT_SINE)?.1)
         })()?;
         offsets.push(offset);
     }

@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::plane::PlaneEquation;
 use crate::uniqueness::UniqueById;
 
 use cadmpeg_ir::document::CadIr;
@@ -28,6 +29,8 @@ use super::super::sweep::nurbs::interpolation_spline_surface;
 use crate::vecmath::{cross, dot, local_system_columns, local_system_lanes};
 
 const EPS_PROTOTYPE_AGREEMENT: f64 = 1.0e-10;
+/// The sine of the angle whose cosine is `1 - EPS_PROTOTYPE_AGREEMENT`.
+const PARALLEL_SINE: f64 = 1.414_213_562_337_741_2e-5;
 
 fn add_transferred(total: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
     *total = total.checked_add(delta).ok_or_else(|| {
@@ -507,17 +510,19 @@ pub(in super::super) fn frame_places_plane(
     origin: [f64; 3],
     normal: [f64; 3],
 ) -> bool {
-    let Some(axis) = normalize(axis) else {
-        return false;
-    };
-    let offset: [f64; 3] = std::array::from_fn(|index| frame_origin[index] - origin[index]);
     let scale = frame_origin
         .into_iter()
         .chain(origin)
         .map(f64::abs)
         .fold(1.0, f64::max);
-    dot(axis, normal).abs() >= 1.0 - EPS_PROTOTYPE_AGREEMENT
-        && dot(offset, normal).abs() <= EPS_PROTOTYPE_AGREEMENT * scale
+    let plane = PlaneEquation { origin, normal };
+    let frame = PlaneEquation {
+        origin: frame_origin,
+        normal: axis,
+    };
+    plane
+        .parallel_to(frame, PARALLEL_SINE)
+        .is_some_and(|(_, distance)| distance.abs() <= EPS_PROTOTYPE_AGREEMENT * scale)
 }
 
 fn first_instance_parameter<'a>(
