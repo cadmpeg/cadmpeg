@@ -151,7 +151,7 @@ fn cube_with_derived_fields(curve_field: &str, edge_field: &str) -> (CadIr, Anno
 }
 
 #[test]
-fn a_converted_line_direction_and_edge_range_leave_their_records_measured() {
+fn a_derived_line_direction_and_edge_range_leave_their_records_measured() {
     let (mut ir, mut annotations) =
         cube_with_derived_fields("geometry.value.direction", "carrier.param_range");
     let [widened] = &widen(&mut ir, &mut annotations, &DecodePolicy::default())[..] else {

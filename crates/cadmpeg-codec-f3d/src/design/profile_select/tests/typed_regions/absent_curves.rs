@@ -450,7 +450,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &groups,
+                    groups: &crate::design::scope_members::ScopeGroups::of(&groups),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: if case.form == Form::Nested {

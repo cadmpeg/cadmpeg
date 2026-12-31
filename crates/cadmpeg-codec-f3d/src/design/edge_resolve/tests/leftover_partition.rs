@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cross-group partition of one treatment scope's transition edge set.
 
-use super::{group, identity, recipe_edge_operand};
+use super::{group, group_with_members, identity, recipe_edge_operand};
 use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::edge_resolve::{
     fillet_scope_groups, partition_leftover_treatment_groups, ScopeGroupSelection,
     ScopeTreatmentGroup, ScopeTreatmentInputs,
 };
 use crate::design::scope_members::Operands;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeOperand,
@@ -26,22 +25,6 @@ fn plain(mut edges: GroupEdges) -> GroupEdges {
         *inferred = false;
     }
     edges
-}
-
-fn group_with_members(record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
-    let mut selection_group = group(record_index, members[0]);
-    selection_group
-        .try_set_members(
-            members
-                .iter()
-                .map(|&value| Located {
-                    value,
-                    offset: u64::from(value) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
-    selection_group
 }
 
 fn transition_identity(record_index: u32, group_record_index: u32) -> DesignEdgeIdentityOperand {

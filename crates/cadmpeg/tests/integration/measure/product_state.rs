@@ -3,7 +3,10 @@
 //! their stored occurrences show.
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_test_support::product_state::{self, documents, occurrence, Extent, State};
+use cadmpeg_ir::topology::Unstated;
+use cadmpeg_test_support::product_state::{
+    self, configuration, documents, occurrence, Extent, State,
+};
 use serde_json::Value;
 
 fn measured(path: &str, args: &[&str]) -> (String, String) {
@@ -23,7 +26,7 @@ fn extents(report: &str) -> Vec<Extent> {
     let rows = report["measure"]["bodies"].as_array().expect("bodies");
     let rows = rows.iter().map(|row| {
         let corners = ["min", "max"].map(|end| {
-            let corner = &row["bbox"]["value"][end];
+            let corner = &row["bbox"][end];
             ["x", "y", "z"].map(|axis| corner[axis].as_f64().expect("a coordinate"))
         });
         Extent::of(corners, row["visible"] == true)
@@ -86,4 +89,28 @@ fn the_text_and_the_table_name_an_occurrence_without_a_placement() {
     let (text, _) = measured(path, &[]);
     let note = format!("not stated for {arm}; measured at the origin of the owner");
     assert_eq!(text.matches(&note).count(), 2, "{text}");
+}
+
+/// The active configuration, which suppresses `tall-1`, is marked, so what it
+/// states of `tall-1` is not known (`cadir-v11.md` §5.11).
+#[test]
+fn a_state_that_the_document_states_in_part_is_named_in_a_warning() {
+    let mut documents = documents().into_iter();
+    let mut stated = documents
+        .find(|stated| stated.name == "suppressed by the active configuration")
+        .expect("the document");
+    let active = configuration("open");
+    let mut configurations = stated.ir.design.configurations.iter_mut();
+    let marked = configurations.find(|held| held.id == active);
+    marked.expect("the configuration").unstated = Some(Unstated::Members);
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("marked.cadir.json");
+    std::fs::write(&path, stated.ir.to_canonical_json().expect("cadir")).expect("write");
+    let (report, warnings) = measured(path.to_str().expect("a path"), &["--json"]);
+    let [(_, base)] = stated.named.as_slice() else {
+        panic!("the state without overrides")
+    };
+    assert_eq!(extents(&report), product_state::extents(base));
+    assert!(warnings.contains("does not resolve in full"), "{warnings}");
+    assert!(warnings.contains(active.as_str()), "{warnings}");
 }

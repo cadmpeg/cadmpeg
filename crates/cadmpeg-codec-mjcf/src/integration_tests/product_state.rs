@@ -3,6 +3,7 @@
 //! is not the one that their stored occurrences show.
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::product_state::{self, documents, Extent};
 
@@ -158,4 +159,24 @@ fn a_component_without_a_placement_stands_at_the_origin_of_its_owner_with_a_loss
     };
     assert_eq!(extents, [short, short, tall]);
     assert!(codes.contains(&"placement.assumed".to_owned()));
+}
+
+/// The configuration that suppresses `tall-1` is marked, so what it states of
+/// `tall-1` is not known (`cadir-v11.md` §5.11).
+#[test]
+fn a_state_that_the_document_states_in_part_shows_its_base_values_with_a_loss() {
+    let mut stated = documents()
+        .into_iter()
+        .find(|stated| stated.name == "suppressed by the active configuration")
+        .expect("the document");
+    for configuration in &mut stated.ir.design.configurations {
+        configuration.unstated = Some(Unstated::Members);
+    }
+    let (extents, codes) = written(&stated.ir);
+    let [(_, base)] = stated.named.as_slice() else {
+        panic!("the state without overrides")
+    };
+    assert_eq!(extents, product_state::extents(base));
+    assert!(codes.contains(&"state.unresolved".to_owned()));
+    assert!(!codes.contains(&"component.absent".to_owned()));
 }

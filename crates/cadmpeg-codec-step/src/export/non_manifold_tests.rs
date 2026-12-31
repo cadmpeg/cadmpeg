@@ -22,8 +22,8 @@ fn entities(text: &str) -> BTreeMap<&str, Entity<'_>> {
 }
 
 fn refs(args: &str) -> Vec<&str> {
-    args.split(|c: char| c != '#' && !c.is_ascii_digit())
-        .filter(|token| token.starts_with('#'))
+    crate::writer::instance_tokens(args)
+        .map(|(span, _)| &args[span])
         .collect()
 }
 

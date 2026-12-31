@@ -126,10 +126,10 @@ pub(super) fn select(
     limits: &ResourceLimits,
 ) -> Result<Option<MeasuredState>, ApplicationError> {
     let state = if let Some(request) = &history.evaluation {
-        Some(evaluation_state(loaded, request, limits)?)
+        Some(evaluation_state(loaded.ir_mut(), request, limits)?)
     } else if let Some(request) = &history.config {
         Some(configuration_state(
-            loaded,
+            loaded.ir_mut(),
             request,
             history.scope.as_deref(),
             limits,
@@ -180,13 +180,12 @@ pub(super) fn unresolved_warning(ir: &CadIr) -> Option<String> {
 }
 
 fn evaluation_state(
-    loaded: &mut LoadedDocument,
+    ir: &mut CadIr,
     request: &str,
     limits: &ResourceLimits,
 ) -> Result<MeasuredState, ApplicationError> {
     let (id, scope, configuration, status, at) = {
-        let chosen =
-            select_evaluation(&loaded.ir, "--evaluation", request).map_err(anyhow::Error::msg)?;
+        let chosen = select_evaluation(ir, "--evaluation", request).map_err(anyhow::Error::msg)?;
         (
             chosen.id.clone(),
             chosen.scope.clone(),
@@ -195,30 +194,24 @@ fn evaluation_state(
             chosen.of.clone(),
         )
     };
-    let resolved = loaded
-        .ir
+    let resolved = ir
         .resolved_evaluation_state(&id, limits)
         .map_err(resolution_error)?;
-    let document_bodies = loaded.ir.geometry.bodies.len();
+    let document_bodies = ir.geometry.bodies.len();
     let position = at.state().map(position_text);
     let at = match at {
         Evaluated::State(at) => at,
         Evaluated::Tool(feature) => Position::After(Member::Feature(feature)),
     };
     let current = current_state(&resolved, at, status);
-    install_only(&mut loaded.ir, &scope, resolved);
-    for container in &mut loaded.ir.design.containers {
+    install_only(ir, &scope, resolved);
+    for container in &mut ir.design.containers {
         if let Container::Ordered { rollback, .. } = container {
             *rollback = None;
         }
     }
-    let state_bodies = loaded.ir.geometry.bodies.len();
-    make_current(
-        &mut loaded.ir,
-        &scope,
-        configuration.as_ref(),
-        Some(current),
-    );
+    let state_bodies = ir.geometry.bodies.len();
+    make_current(ir, &scope, configuration.as_ref(), Some(current));
     Ok(MeasuredState {
         kind: StateKind::Evaluation,
         id: id.as_str().to_owned(),
@@ -236,36 +229,35 @@ struct ScopeView {
 }
 
 fn configuration_state(
-    loaded: &mut LoadedDocument,
+    ir: &mut CadIr,
     request: &str,
     scope_request: Option<&str>,
     limits: &ResourceLimits,
 ) -> Result<MeasuredState, ApplicationError> {
     let (scope, config) =
-        resolve_configuration(&loaded.ir, request, scope_request).map_err(anyhow::Error::msg)?;
-    let view = scope_view(&loaded.ir, &scope, &config)?;
+        resolve_configuration(ir, request, scope_request).map_err(anyhow::Error::msg)?;
+    let view = scope_view(ir, &scope, &config)?;
     let mut no_match_at_current = false;
     if !view.already_active {
-        no_match_at_current =
-            !has_evaluation_at_current(&loaded.ir, &scope, &config, &view.positions);
-        Editor::new(&mut loaded.ir, &Strictness::default())
+        no_match_at_current = !has_evaluation_at_current(ir, &scope, &config, &view.positions);
+        Editor::new(ir, &Strictness::default())
             .map_err(edit_error)?
             .set_active_configuration(&scope, &config)
             .map_err(edit_error)?;
     }
     let fallback = if view.current_empty {
-        install_stored_fallback(loaded, &scope, &config, limits)?
+        install_stored_fallback(ir, &scope, &config, limits)?
     } else if no_match_at_current {
-        install_terminal_fallback(loaded, &scope, &config, &view.positions, limits)?
+        install_terminal_fallback(ir, &scope, &config, &view.positions, limits)?
     } else {
         None
     };
     let status = fallback.as_ref().map(|current| current.status);
-    make_current(&mut loaded.ir, &scope, Some(&config), fallback);
+    make_current(ir, &scope, Some(&config), fallback);
     let status = match status {
         Some(status) => Some(status),
         None if view.current_empty => None,
-        None => scope_record(&loaded.ir, &scope)?
+        None => scope_record(ir, &scope)?
             .current
             .iter()
             .map(|current| current.status)
@@ -338,21 +330,20 @@ fn has_evaluation_at_current(
 }
 
 fn install_terminal_fallback(
-    loaded: &mut LoadedDocument,
+    ir: &mut CadIr,
     scope: &ProductDefinitionId,
     config: &ConfigurationId,
     current_positions: &BTreeSet<Position>,
     limits: &ResourceLimits,
 ) -> Result<Option<CurrentState>, ApplicationError> {
-    let Some(terminal) = configured_terminal_position(&loaded.ir, scope, config)? else {
+    let Some(terminal) = configured_terminal_position(ir, scope, config)? else {
         return Ok(None);
     };
     if current_positions.contains(&terminal) {
         return Ok(None);
     }
     let of = Evaluated::State(terminal.clone());
-    let matching = loaded
-        .ir
+    let matching = ir
         .design
         .evaluation_of(Some(scope), Some(config), &of)
         .filter(|evaluation| evaluation.content.is_some())
@@ -360,14 +351,13 @@ fn install_terminal_fallback(
     let Some((id, status)) = matching else {
         return Ok(None);
     };
-    let resolved = loaded
-        .ir
+    let resolved = ir
         .resolved_evaluation_state(&id, limits)
         .map_err(resolution_error)?;
     let current = current_state(&resolved, terminal, status);
-    let leaving = bodies_of_only(&loaded.ir, scope);
-    loaded.ir.retire_bodies(&leaving).map_err(edit_error)?;
-    install_state(&mut loaded.ir, scope, resolved);
+    let leaving = bodies_of_only(ir, scope);
+    ir.retire_bodies(&leaving).map_err(edit_error)?;
+    install_state(ir, scope, resolved);
     Ok(Some(current))
 }
 
@@ -409,12 +399,12 @@ fn bodies_of_only(ir: &CadIr, scope: &ProductDefinitionId) -> BTreeSet<BodyId> {
 }
 
 fn install_stored_fallback(
-    loaded: &mut LoadedDocument,
+    ir: &mut CadIr,
     scope: &ProductDefinitionId,
     config: &ConfigurationId,
     limits: &ResourceLimits,
 ) -> Result<Option<CurrentState>, ApplicationError> {
-    let stored = stored_states(&loaded.ir, scope, config);
+    let stored = stored_states(ir, scope, config);
     let (id, at, status) = match stored.as_slice() {
         [] => return Ok(None),
         [(id, at, status)] => (id, at.clone(), *status),
@@ -430,12 +420,11 @@ fn install_stored_fallback(
             .into());
         }
     };
-    let resolved = loaded
-        .ir
+    let resolved = ir
         .resolved_evaluation_state(id, limits)
         .map_err(resolution_error)?;
     let current = current_state(&resolved, at, status);
-    install_state(&mut loaded.ir, scope, resolved);
+    install_state(ir, scope, resolved);
     Ok(Some(current))
 }
 
@@ -475,7 +464,7 @@ fn stored_states(
 }
 
 fn reject_current(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
-    for scope in &loaded.ir.design.scopes {
+    for scope in &loaded.ir().design.scopes {
         for current in &scope.current {
             if current.status != EvaluationStatus::Current {
                 let message = format!(
@@ -609,4 +598,42 @@ fn make_current(
         }
     }
     ir.finalize();
+}
+
+#[cfg(all(test, feature = "fcstd"))]
+mod tests {
+    use super::*;
+
+    /// The document of a measured state is not the one its decode returned.
+    #[test]
+    fn a_measured_state_ends_what_the_decode_found_of_the_document() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/freecad_fcstd/fixtures/design_history.FCStd");
+        let mut loaded = crate::loader::load_artifact(
+            &cadmpeg_registry::InputCatalog::with_builtins(),
+            &path,
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+            None,
+        )
+        .expect("load the FreeCAD design-history fixture");
+        assert!(loaded.encode_input().is_unedited());
+        let evaluation = loaded
+            .ir()
+            .design
+            .evaluations
+            .iter()
+            .find(|evaluation| evaluation.content.is_some())
+            .map(|evaluation| evaluation.id.as_str().to_owned());
+        assert!(evaluation.is_some());
+        let history = HistoryArgs {
+            evaluation,
+            config: None,
+            scope: None,
+            reject_stale: false,
+        };
+        select(&mut loaded, &history, &ResourceLimits::desktop())
+            .expect("select the state")
+            .expect("a state");
+        assert!(!loaded.encode_input().is_unedited());
+    }
 }

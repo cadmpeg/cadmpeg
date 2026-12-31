@@ -31,7 +31,7 @@ use serde::Serialize;
 pub(crate) use args::{HistoryArgs, SelectionArgs};
 
 use crate::application::artifact_store::ReportDestination;
-use crate::application::document::{LoadOrigin, LoadedDocument};
+use crate::application::document::{Content, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
 use crate::loader;
 use crate::reporting::listing::FullReport;
@@ -94,12 +94,12 @@ pub(crate) struct MeasurePayload<'a> {
 fn input_summary(document: &LoadedDocument) -> InputSummary<'_> {
     InputSummary {
         format: document.decode_report().map(DecodeReport::format),
-        origin: match document.origin {
-            LoadOrigin::Neutral | LoadOrigin::Read { .. } => "neutral",
-            LoadOrigin::Restored { .. } => "restored",
-            LoadOrigin::Decoded { .. } => "decoded",
+        origin: match document.content {
+            Content::Neutral(_) | Content::Read { .. } => "neutral",
+            Content::Restored { .. } => "restored",
+            Content::Decoded { .. } => "decoded",
         },
-        decode_depth: document.ir.scope().depth(),
+        decode_depth: document.ir().scope().depth(),
     }
 }
 
@@ -136,7 +136,7 @@ pub(crate) fn measure(
             history::select(&mut loaded, command.history, &command.options.policy.limits)?;
         let warning = match &selected {
             Some(state) => state.warning(),
-            None => history::stale_current_warning(&loaded.ir),
+            None => history::stale_current_warning(loaded.ir()),
         };
         if let Some(warning) = warning {
             eprintln!("{warning}");
@@ -144,9 +144,9 @@ pub(crate) fn measure(
         if let Some(note) = selected.as_ref().and_then(history::MeasuredState::note) {
             eprintln!("{note}");
         }
-        let selection = command.selection.resolve(&loaded.ir)?;
+        let selection = command.selection.resolve(loaded.ir())?;
         if selection.instances || selection.occurrence.is_some() {
-            if let Some(warning) = history::unresolved_warning(&loaded.ir) {
+            if let Some(warning) = history::unresolved_warning(loaded.ir()) {
                 eprintln!("{warning}");
             }
         }
@@ -180,7 +180,7 @@ pub(crate) fn measure(
         }
         let mesh_report = command.mesh.then(|| {
             mesh::diagnose(
-                &loaded.ir,
+                loaded.ir(),
                 &selection,
                 &report,
                 command.chord,
@@ -261,7 +261,7 @@ pub(crate) fn require_depth(
     path: &Path,
     needed: DecodeDepth,
 ) -> Result<(), ApplicationError> {
-    let recorded = loaded.ir.scope().depth();
+    let recorded = loaded.ir().scope().depth();
     if recorded >= needed {
         return Ok(());
     }
@@ -287,7 +287,7 @@ fn run(
             DecodeContext::for_loaded_input(&arena, &session.options.policy, loaded.input_bytes)
                 .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;
         let input = MeasureInput {
-            ir: &loaded.ir,
+            ir: loaded.ir(),
             fidelity: loaded.fidelity(),
             geometry_transferred,
         };

@@ -193,7 +193,8 @@ pub struct PersistentSubentityTag {
     pub discriminator: u32,
     /// Ordered signed Design-stream references carried by this group.
     pub design_references: Vec<i64>,
-    /// Position of this group in the owning attribute record.
+    /// Position of this group among the groups with a token in the owning
+    /// attribute record.
     pub ordinal: u32,
 }
 

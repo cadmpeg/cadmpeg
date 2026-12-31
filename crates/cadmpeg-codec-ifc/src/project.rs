@@ -819,6 +819,9 @@ pub(crate) fn project_to_ir(
     }
 
     ir.finalize();
+    if let Some(message) = cadmpeg_tessellate::outside_outline(graph.off_outline.get()) {
+        losses.push(IfcLossCode::GeometryInvalid.note(message));
+    }
     Ok((ir, unit_factors))
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::registrations::RESULT_OWNER_TYPE;
 use std::collections::BTreeMap;
 
 use super::*;
@@ -87,6 +88,20 @@ fn result_owner(scope: u32, member_byte: bool) -> Vec<u8> {
     out
 }
 
+fn result_owner_without_sketches(scope: u32) -> Vec<u8> {
+    let mut out = vec![0; ZERO_RUN + 8];
+    push_marked_reference(&mut out, scope);
+    for _ in 0..RESULT_RUNS {
+        count(&mut out, 0);
+    }
+    out.push(SCOPE_MEMBER_BYTE);
+    out.extend_from_slice(&[1, 0]);
+    push_marked_reference(&mut out, COMPANION);
+    out.push(0);
+    push_marked_reference(&mut out, scope);
+    out
+}
+
 struct Tables {
     identities: Vec<u8>,
     second_identities: Vec<u8>,
@@ -94,6 +109,8 @@ struct Tables {
     second_linked: Vec<u8>,
     owners: [Vec<u8>; 2],
     member_version: u32,
+    /// An entity that the linked-scope table type names and no record holds.
+    absent_record: Option<u64>,
 }
 
 impl Default for Tables {
@@ -103,8 +120,9 @@ impl Default for Tables {
             second_identities: empty(3),
             linked: linked(LINK),
             second_linked: empty(2),
-            owners: [result_owner(12, true), vec![0; 4]],
+            owners: [result_owner(12, true), result_owner_without_sketches(11)],
             member_version: 2,
+            absent_record: None,
         }
     }
 }
@@ -117,9 +135,10 @@ type Attached = (
 );
 
 fn attached(tables: Tables) -> Attached {
+    let linked_entities: Vec<u64> = [51, 58].into_iter().chain(tables.absent_record).collect();
     let types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (PERSISTENT_ID_TABLE_TYPE, "", 1, "Fusion", &[50, 57]),
-        (LINKED_SCOPE_TABLE_TYPE, "", 0, "Fusion", &[51, 58]),
+        (LINKED_SCOPE_TABLE_TYPE, "", 0, "Fusion", &linked_entities),
         (RESULT_OWNER_TYPE, SCOPE_MEMBER_TYPE, 2, "Fusion", &[52, 53]),
         (TIMELINE_CONTEXT_TYPE, "", 1, "Fusion", &[54]),
         (RESULT_COMPANION_TYPE, "", 1, "Fusion", &[55]),
@@ -228,4 +247,38 @@ fn a_sketch_that_two_result_owners_list_is_a_result_of_neither() {
         ..Tables::default()
     });
     assert!(sketches.iter().all(Vec::is_empty));
+}
+
+fn only_an_unread_scope_table(losses: &[LossNote]) {
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(losses[0].code, F3dLossCode::ScopeTableUnread.kind());
+}
+
+#[test]
+fn a_result_owner_that_does_not_read_is_reported() {
+    let (_, _, _, losses) = attached(Tables {
+        owners: [result_owner(12, true), vec![0; 4]],
+        ..Tables::default()
+    });
+    only_an_unread_scope_table(&losses);
+}
+
+#[test]
+fn a_sketch_listed_by_two_result_owners_is_reported() {
+    let (_, _, sketches, losses) = attached(Tables {
+        owners: [result_owner(12, true), result_owner(11, true)],
+        ..Tables::default()
+    });
+    assert!(sketches.iter().all(Vec::is_empty));
+    only_an_unread_scope_table(&losses);
+}
+
+#[test]
+fn a_table_record_that_no_record_index_holds_is_reported() {
+    let (_, _, _, losses) = attached(Tables {
+        owners: [result_owner(12, true), result_owner_without_sketches(11)],
+        absent_record: Some(99),
+        ..Tables::default()
+    });
+    only_an_unread_scope_table(&losses);
 }
