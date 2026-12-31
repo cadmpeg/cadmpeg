@@ -446,3 +446,24 @@ fn a_shell_with_an_unread_wall_thickness_stays_a_shell() {
     let unresolved = F3dLossCode::FeatureShellThicknessUnresolved;
     assert!(reports(&losses, unresolved), "{losses:#?}");
 }
+
+#[test]
+fn a_hole_with_an_unread_point_record_reports_it() {
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+    let archive = include_bytes!("../../../../corpus/f3d/hole_on_edge_midpoint.f3d");
+    let position = |native: &F3dNative| {
+        scope(native, "Hole").and_then(|hole| match hole.payload() {
+            DesignScopePayload::Hole(hole) => hole
+                .point
+                .as_ref()?
+                .locations
+                .first()
+                .map(|location| location.position_offset),
+            _ => None,
+        })
+    };
+    let at = position(&read(archive).0).expect("a hole location");
+    let (_, losses) = damaged(archive, at, &f64::NAN.to_le_bytes());
+    let unread = F3dLossCode::FeatureHolePositionUnread;
+    assert!(reports(&losses, unread), "{losses:#?}");
+}

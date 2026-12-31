@@ -181,11 +181,16 @@ pub(in crate::design::decode) fn exact_hole_construction(
                 }
                 _ => None,
             };
-            let (locations, unread) = hole_locations(bytes, records, scope, stream_types);
+            let (mut locations, unread) = hole_locations(bytes, records, scope, stream_types);
+            // The rules over all locations need every location. Sketch points
+            // are placed one by one, so the read ones stand.
+            if unread != 0 && !candidate.construction.placed_by_sketch_points() {
+                locations.clear();
+            }
             candidate.construction.locations = locations;
             candidate.location_loss = (unread != 0).then(|| {
                 crate::loss::F3dLossCode::FeatureHolePositionUnread.note(format!(
-                    "Hole {} omits {unread} positions whose point records are not read.",
+                    "Hole {}: {unread} of its point records are not read.",
                     scope.id
                 ))
             });
