@@ -812,12 +812,18 @@ fn written_part(
     version: crate::IgesVersion,
 ) -> Result<WrittenPart, Unwritten> {
     // The walks of composite curves below rely on this.
-    if let Some(cycle) = composite_cycles(&ir.geometry.curves).first() {
-        return Err(CodecError::malformed(format_args!(
-            "IGES composite curve graph contains a cycle at {}",
-            cycle[0]
-        ))
-        .into());
+    // Each cycle names its curves, so that only what uses them is left out.
+    let cycles = composite_cycles(&ir.geometry.curves)
+        .into_iter()
+        .map(|cycle| {
+            let error = CodecError::malformed(format_args!(
+                "IGES composite curve graph contains a cycle at {}",
+                cycle[0]
+            ));
+            Unwritten::of(error, cycle.into_iter().map(str::to_owned).collect())
+        });
+    if let Some(unwritten) = Unwritten::together(cycles.collect()) {
+        return Err(unwritten);
     }
     let mut metadata_losses = Vec::new();
     for pcurve in &ir.geometry.pcurves {

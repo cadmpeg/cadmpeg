@@ -221,7 +221,10 @@ fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Ve
             .chain(&unwritten.also)
             .find(|failure| failure.records.contains(id))
     };
-    let named = |id: &str| cause(id).is_some();
+    // One failure can name a carrier that a body uses beside a free one. The
+    // body's is dropped with its faces, not here.
+    let free = free_records(ir);
+    let named = |id: &str| free.contains(id) && cause(id).is_some();
     let geometry = &ir.geometry;
     let curves = geometry
         .curves

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::assembly::two_cubes;
 use cadmpeg_test_support::losses::charged;
 use std::collections::BTreeSet;
 use std::io::Cursor;
@@ -15,7 +16,8 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SurfaceGeometry,
+    CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
+    ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -325,6 +327,104 @@ fn a_named_curve_no_face_or_body_uses_is_dropped_alone() {
             .collect::<Vec<_>>(),
         ["free record test:model:curve#free was not written: not implemented yet: unwritable"]
     );
+}
+
+fn composite_of(child: &str) -> CurveGeometry {
+    let segment = CompositeCurveSegment {
+        curve: CurveId::try_from(child).expect("identity grammar"),
+        same_sense: true,
+        transition: CompositeCurveTransition::Continuous,
+    };
+    CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        segments: vec![segment].try_into().expect("one segment"),
+        self_intersect: None,
+    })
+}
+
+/// Adds two composite curves that no face or body uses, each listing the other.
+fn add_free_cycle(ir: &mut CadIr) -> [&'static str; 2] {
+    let ids = ["test:model:curve#aa", "test:model:curve#ab"];
+    for (id, child) in [(ids[0], ids[1]), (ids[1], ids[0])] {
+        let mut curve = ir.geometry.curves[0].clone();
+        curve.id = id.try_into().expect("valid identity");
+        curve.geometry = composite_of(child);
+        ir.geometry.curves.push(curve);
+    }
+    ids
+}
+
+/// Makes the curve of the first edge a composite that lists itself, and returns
+/// the faces on that edge.
+fn close_a_cycle_on_the_first_edge(ir: &mut CadIr) -> BTreeSet<String> {
+    let edge = &ir.geometry.edges[0];
+    let faces = Uses::new(ir).faces[edge.id.as_str()]
+        .iter()
+        .map(|face| (*face).to_owned())
+        .collect();
+    let curve = edge.curve().expect("the cube's edges have curves").clone();
+    let carrier = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|carrier| carrier.id == curve)
+        .expect("the edge's curve");
+    carrier.geometry = composite_of(curve.as_str());
+    faces
+}
+
+fn assert_faces_omitted(synthesis: &super::Synthesis, faces: &BTreeSet<String>) {
+    let omitted = charged(&synthesis.losses, "iges/writer.face-omitted");
+    assert_eq!(omitted.len(), faces.len(), "{omitted:?}");
+    for face in faces {
+        assert!(
+            omitted
+                .iter()
+                .any(|message| message.contains(face.as_str())),
+            "{face}: {omitted:?}"
+        );
+    }
+    assert!(charged(&synthesis.losses, "iges/writer.body-omitted").is_empty());
+}
+
+#[test]
+fn a_composite_cycle_on_an_edge_drops_only_the_faces_on_it() {
+    let mut ir = two_cubes();
+    add_document_root(&mut ir);
+    let faces = close_a_cycle_on_the_first_edge(&mut ir);
+    assert_eq!(faces.len(), 2);
+
+    let synthesis = dropping(&ir);
+    assert_faces_omitted(&synthesis, &faces);
+    assert_eq!(synthesis.counts.get("510_face"), Some(&10));
+}
+
+#[test]
+fn a_cycle_of_free_composites_is_dropped_alone() {
+    let mut ir = cube();
+    let ids = add_free_cycle(&mut ir);
+
+    let synthesis = dropping(&ir);
+    let free = charged(&synthesis.losses, "iges/writer.free-geometry-omitted");
+    assert_eq!(free.len(), 2, "{free:?}");
+    for id in ids {
+        assert!(free.iter().any(|message| message.contains(id)), "{free:?}");
+    }
+    assert!(charged(&synthesis.losses, "iges/writer.face-omitted").is_empty());
+    assert_eq!(synthesis.counts.get("510_face"), Some(&6));
+}
+
+#[test]
+fn a_free_cycle_beside_a_cycle_on_an_edge_keeps_the_other_faces() {
+    let mut ir = two_cubes();
+    add_document_root(&mut ir);
+    let faces = close_a_cycle_on_the_first_edge(&mut ir);
+    add_free_cycle(&mut ir);
+
+    let synthesis = dropping(&ir);
+    assert_faces_omitted(&synthesis, &faces);
+    let free = charged(&synthesis.losses, "iges/writer.free-geometry-omitted");
+    assert_eq!(free.len(), 2, "{free:?}");
+    assert_eq!(synthesis.counts.get("510_face"), Some(&10));
 }
 
 fn wire_frame() -> HelixFrame {

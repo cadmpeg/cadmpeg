@@ -355,3 +355,58 @@ fn ruled_surface_presence_and_closed_face_loops_admit_a_solid() {
         }
     }
 }
+
+#[test]
+fn a_component_of_edges_without_a_face_makes_a_wire_body() {
+    let (mut scan, mut ir) = closed_body();
+    let faces = [7, 8];
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            directions: [1, 0xf6],
+            ..crate::test_support::curve_topology_row(22, 0, faces)
+        });
+    for (side, face, from, to) in [(Side::Zero, faces[0], 1, 8), (Side::One, faces[1], 8, 1)] {
+        let id = half_edge(22, side);
+        scan.topology.half_edges.push(HalfEdge {
+            id,
+            face_id: NonZeroU32::new(face),
+            next: None,
+        });
+        scan.topology
+            .half_edge_vertex_incidence
+            .push(HalfEdgeVertexIncidence {
+                half_edge: id,
+                start_vertex_id: NonZeroU32::new(from).expect("vertex"),
+                end_vertex_id: NonZeroU32::new(to),
+            });
+    }
+    scan.topology.face_components.push(
+        crate::topology::FaceComponent::new_for_test(faces.to_vec(), vec![22])
+            .expect("a component of one edge"),
+    );
+
+    let mut annotations = AnnotationBuilder::new();
+    let mut source = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        let carriers = crate::decode::analytic::carriers::PlacedCarrierState::new(&scan)?;
+        super::super::transfer_native_brep(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            super::super::NativeBrepInputs {
+                carriers: &carriers,
+                derived_intersections: &BTreeSet::new(),
+                nurbs_endpoints: &BTreeSet::new(),
+            },
+            &mut losses,
+            &mut source,
+        )
+    })
+    .expect("transfer both components");
+
+    let kinds: Vec<_> = ir.geometry.bodies.iter().map(|body| body.kind).collect();
+    assert_eq!(kinds, [BodyKind::General, BodyKind::Wire]);
+}
