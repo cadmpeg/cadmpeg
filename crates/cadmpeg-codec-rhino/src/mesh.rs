@@ -1643,7 +1643,7 @@ mod tests {
             .iter()
             .map(|corners| {
                 let [a, b, c] = corners.map(|at| vertices[usize::try_from(at).expect("index")]);
-                (b - a).cross(c - a).norm() / 2.0
+                b.vector_from(a).cross(c.vector_from(a)).norm() / 2.0
             })
             .sum();
         assert!((area - 10.0).abs() < 1e-9, "area={area}");
