@@ -68,3 +68,22 @@ fn a_flat_pattern_fixes_the_face_of_its_last_object() {
     assert_eq!(exact.flat_face("lane", "Flat2"), None);
     assert_eq!(exact.flat_face("lane", "Flat3"), None);
 }
+
+#[test]
+fn an_edge_flange_has_the_edges_of_all_its_records_or_none() {
+    let mut exact = ExactProfiles::default();
+    let [first, second] =
+        [1, 2].map(|key| crate::carchive::reader::WalkedEntity::Edge(vec![vec![40, key]]));
+    walk_of(&mut exact, "lane").flange_edges = vec![
+        ("Flange1".into(), Some(first.clone())),
+        ("Flange2".into(), Some(first.clone())),
+        ("Flange1".into(), Some(second.clone())),
+        ("Flange2".into(), None),
+    ];
+    assert_eq!(
+        exact.flange_edges("lane", "Flange1"),
+        Some(vec![&first, &second])
+    );
+    assert_eq!(exact.flange_edges("lane", "Flange2"), None);
+    assert_eq!(exact.flange_edges("lane", "Flange3"), None);
+}

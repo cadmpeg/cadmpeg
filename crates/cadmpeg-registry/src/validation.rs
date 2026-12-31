@@ -11,6 +11,7 @@ use cadmpeg_check::validate::{
 };
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
+    codec::write::{CheckedDocument, EncodeInput},
     index::ModelIndex,
     report::check::{Finding, ValidationReport},
     CadIr, SourceFidelity,
@@ -221,6 +222,63 @@ pub fn check_with_context(
     report.findings.extend(native_findings);
     report.findings.extend(measured_findings);
     Ok(report)
+}
+
+/// A document and the report of [`check_with_context`] on it.
+///
+/// It borrows the document, which thus cannot change between the check and the
+/// export:
+///
+/// ```compile_fail,E0502
+/// use cadmpeg_core::decode::DecodeContext;
+/// use cadmpeg_ir::codec::write::EncodeInput;
+/// use cadmpeg_registry::{Checked, GeometryFindings, InputCatalog};
+/// fn edit(ctx: &DecodeContext<'_>, inputs: &InputCatalog, ir: &mut cadmpeg_ir::CadIr) {
+///     let work = cadmpeg_measure::WorkProfile::Desktop;
+///     let input = EncodeInput::new(ir, None);
+///     let checked = Checked::check(ctx, inputs, input, work, GeometryFindings::All).unwrap();
+///     ir.finalize();
+///     let _ = EncodeInput::checked(&checked);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct Checked<'a> {
+    input: EncodeInput<'a>,
+    report: ValidationReport,
+}
+
+impl<'a> Checked<'a> {
+    /// Checks the document of `input` with its fidelity.
+    ///
+    /// # Errors
+    ///
+    /// A session ceiling of `ctx` ran out, or a validator failed.
+    pub fn check(
+        ctx: &DecodeContext<'_>,
+        inputs: &InputCatalog,
+        input: EncodeInput<'a>,
+        work: WorkProfile,
+        geometry: GeometryFindings,
+    ) -> Result<Self, CodecError> {
+        let report = check_with_context(ctx, inputs, input.ir(), input.fidelity(), work, geometry)?;
+        Ok(Self { input, report })
+    }
+
+    /// The report, without the document.
+    #[must_use]
+    pub fn into_report(self) -> ValidationReport {
+        self.report
+    }
+}
+
+impl CheckedDocument for Checked<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        self.input
+    }
+
+    fn report(&self) -> &ValidationReport {
+        &self.report
+    }
 }
 
 enum Remote {

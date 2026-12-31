@@ -501,7 +501,7 @@ fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
         record.extend_from_slice(&payload);
         record
     };
-    for bad in [0.0, -1.0] {
+    for bad in [0.0, -1.0, f64::NAN] {
         let bytes = build(Some(bad), [0xfe, 0xff, 0xfe, 0xff]);
         let records = crate::wire::records::consolidated_records(&bytes);
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -516,7 +516,7 @@ fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
         assert!(surface.is_none());
         assert!(
             refusal.note_count() > 0,
-            "non-positive weight {bad} must record a refusal"
+            "non-positive or non-finite weight {bad} must record a refusal"
         );
     }
     let closed_bytes = build(None, [0x00, 0x00, 0xfe, 0xff]);

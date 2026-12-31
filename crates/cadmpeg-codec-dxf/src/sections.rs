@@ -11,6 +11,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::acis;
 use crate::codepage::DxfCodepage;
 use crate::dialect::{DxfEncoding, DxfVersion};
+use crate::dimstyle::DimStyleRecord;
 use crate::entity_parse::{push_poly_vertex, EntityBuilder, VertexBuilder};
 use crate::loss::DxfLossCode;
 use crate::model::{
@@ -31,6 +32,9 @@ const MAX_LAYERS: usize = 16_384;
 /// Upper bound on parsed `LTYPE` table records kept in memory.
 // resource-cap: MAX_LTYPES = 2
 const MAX_LTYPES: usize = 8_192;
+/// Upper bound on parsed `DIMSTYLE` table records kept in memory.
+// resource-cap: MAX_DIMSTYLES = 2
+const MAX_DIMSTYLES: usize = 4_096;
 /// Upper bound on parsed `BLOCK` definitions kept in memory.
 // resource-cap: MAX_BLOCKS = 2
 const MAX_BLOCKS: usize = 32_768;
@@ -106,6 +110,8 @@ pub(crate) struct DxfDocument {
     pub(crate) acds_records: Vec<AcdsRecord>,
     pub(crate) layers: Vec<LayerRecord>,
     pub(crate) ltypes: Vec<LtypeRecord>,
+    pub(crate) dimstyles: Vec<DimStyleRecord>,
+    pub(crate) block_records: Vec<(String, String)>,
     pub(crate) blocks: Vec<BlockRecord>,
     pub(crate) entities: Vec<DxfEntity>,
     pub(crate) saw_eof: bool,
@@ -137,6 +143,8 @@ impl DxfDocument {
             acds_records: Vec::new(),
             layers: Vec::new(),
             ltypes: Vec::new(),
+            dimstyles: Vec::new(),
+            block_records: Vec::new(),
             blocks: Vec::new(),
             entities: Vec::new(),
             saw_eof: false,
@@ -185,6 +193,8 @@ enum TableKind {
     None,
     Layer,
     Ltype,
+    DimStyle,
+    BlockRecord,
 }
 
 fn bump_counter(counter: &mut u64, delta: u64, losses: &mut Vec<LossNote>, bits: &mut u16) {
@@ -206,6 +216,8 @@ struct ScanState<'a> {
     table_kind: TableKind,
     active_layer: Option<LayerRecord>,
     active_ltype: Option<LtypeRecord>,
+    active_dimstyle: Option<DimStyleRecord>,
+    active_block_record: Option<(String, String)>,
     active_block: Option<BlockRecord>,
     active_entity: Option<EntityBuilder>,
     active_polyline: Option<EntityBuilder>,
@@ -237,6 +249,8 @@ impl ScanState<'_> {
             table_kind: TableKind::None,
             active_layer: None,
             active_ltype: None,
+            active_dimstyle: None,
+            active_block_record: None,
             active_block: None,
             active_entity: None,
             active_polyline: None,
@@ -284,6 +298,24 @@ impl ScanState<'_> {
                     self.doc.ltypes.push(ltype);
                 } else {
                     self.note_cap("DXF LTYPE table exceeded maximum tracked linetype count");
+                }
+            }
+        }
+        if let Some(ds) = self.active_dimstyle.take() {
+            if !ds.name.is_empty() {
+                if self.doc.dimstyles.len() < MAX_DIMSTYLES {
+                    self.doc.dimstyles.push(ds);
+                } else {
+                    self.note_cap("DXF DIMSTYLE table exceeded maximum tracked style count");
+                }
+            }
+        }
+        if let Some((handle, name)) = self.active_block_record.take() {
+            if !handle.is_empty() && !name.is_empty() {
+                if self.doc.block_records.len() < MAX_BLOCKS {
+                    self.doc.block_records.push((handle, name));
+                } else {
+                    self.note_cap("DXF BLOCK_RECORD table exceeded maximum tracked record count");
                 }
             }
         }
@@ -659,6 +691,12 @@ fn handle_section_marker(state: &mut ScanState<'_>, marker: &str) {
                 "LTYPE" if state.table_kind == TableKind::Ltype => {
                     state.active_ltype = Some(LtypeRecord::default());
                 }
+                "DIMSTYLE" if state.table_kind == TableKind::DimStyle => {
+                    state.active_dimstyle = Some(DimStyleRecord::default());
+                }
+                "BLOCK_RECORD" if state.table_kind == TableKind::BlockRecord => {
+                    state.active_block_record = Some((String::new(), String::new()));
+                }
                 _ => {}
             }
         }
@@ -882,10 +920,44 @@ fn handle_section_pair(
                     }
                     _ => {}
                 }
+            } else if let Some(ds) = state.active_dimstyle.as_mut() {
+                let cp = state.codepage;
+                let mut loss_seen = false;
+                let mut decode_text = |raw: &[u8]| {
+                    let (s, loss) = cp.decode(raw);
+                    if loss {
+                        loss_seen = true;
+                    }
+                    s.into_owned()
+                };
+                ds.apply(code, value, &mut decode_text);
+                if loss_seen {
+                    state.doc.codepage_loss_seen = true;
+                }
+            } else if let Some((handle, name)) = state.active_block_record.as_mut() {
+                match code {
+                    5 => {
+                        if let Some(h) = value.as_trimmed_str() {
+                            h.clone_into(handle);
+                        }
+                    }
+                    2 => {
+                        if let Some(raw) = value.as_raw_bytes() {
+                            let (decoded, loss) = state.codepage.decode(raw);
+                            if loss {
+                                state.doc.codepage_loss_seen = true;
+                            }
+                            decoded.trim().clone_into(name);
+                        }
+                    }
+                    _ => {}
+                }
             } else if code == 2 {
                 match value.as_trimmed_str() {
                     Some("LAYER") => state.table_kind = TableKind::Layer,
                     Some("LTYPE") => state.table_kind = TableKind::Ltype,
+                    Some("DIMSTYLE") => state.table_kind = TableKind::DimStyle,
+                    Some("BLOCK_RECORD") => state.table_kind = TableKind::BlockRecord,
                     _ => {}
                 }
             }
@@ -893,6 +965,13 @@ fn handle_section_pair(
         ActiveSection::Blocks if state.flag(F_BLOCK_HEADER) => {
             if let Some(block) = state.active_block.as_mut() {
                 match code {
+                    5 => {
+                        if let Some(h) = value.as_trimmed_str() {
+                            if !h.is_empty() {
+                                block.handle = Some(h.to_owned());
+                            }
+                        }
+                    }
                     2 => {
                         if let Some(raw) = value.as_raw_bytes() {
                             let (decoded, loss) = state.codepage.decode(raw);

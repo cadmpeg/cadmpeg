@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use roxmltree::Node;
 
 use crate::facts::codec_name;
-use crate::native::parse_bool;
+use crate::native::parse_finite;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Form {
@@ -173,6 +173,93 @@ pub(crate) fn fields(record_tag: &str) -> &'static [Field] {
         .map_or(&[], |(_, fields)| *fields)
 }
 
+const BASE_GEOMETRY: &[Field] = &[
+    field("GeomType", Form::Integer),
+    field("ExtractType", Form::Integer),
+    field("EdgeClass", Form::Integer),
+    field("HLRVisible", Form::Bool),
+    field("Reversed", Form::Bool),
+    field("Ref3D", Form::Integer),
+    field("Cosmetic", Form::Bool),
+    field("Source", Form::Integer),
+    field("SourceIndex", Form::Integer),
+    field("CosmeticTag", Form::Text),
+];
+
+const CIRCLE: &[Field] = &[field("Center", Form::Vector), field("Radius", Form::Real)];
+
+const ARC_OF_CIRCLE: &[Field] = &[
+    field("Center", Form::Vector),
+    field("Radius", Form::Real),
+    field("Start", Form::Vector),
+    field("End", Form::Vector),
+    field("Middle", Form::Vector),
+    field("StartAngle", Form::Real),
+    field("EndAngle", Form::Real),
+    field("Clockwise", Form::Bool),
+    field("Large", Form::Bool),
+];
+
+const GENERIC: &[Field] = &[field(
+    "Points",
+    Form::Items {
+        count: "PointsCount",
+        item: "Point",
+        form: &Form::Vector,
+    },
+)];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GeometryShape {
+    Circle,
+    ArcOfCircle,
+    Generic,
+}
+
+/// The shape kind, `BaseGeom` fields, and branch-specific fields that follow `GeometryType`.
+pub(crate) fn geometry_kind(
+    kind: i64,
+) -> Option<(GeometryShape, &'static [Field], &'static [Field])> {
+    let (shape, fields) = match kind {
+        1 => (GeometryShape::Circle, CIRCLE),
+        2 => (GeometryShape::ArcOfCircle, ARC_OF_CIRCLE),
+        7 => (GeometryShape::Generic, GENERIC),
+        _ => return None,
+    };
+    Some((shape, BASE_GEOMETRY, fields))
+}
+
+/// Boolean value grammar of `TechDraw` cosmetic/format records, which store
+/// either `"0"`/`"1"` or case-insensitive `"true"`/`"false"`.
+pub(crate) fn techdraw_bool(value: &str) -> Option<bool> {
+    if value == "1" || value.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if value == "0" || value.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn vector_coords(node: Node<'_, '_>) -> Option<[f64; 3]> {
+    let [x, y, z] = ["X", "Y", "Z"].map(|name| parse_finite(node.attribute(name)?));
+    Some([x?, y?, z?])
+}
+
+pub(crate) fn parse_i64(node: Node<'_, '_>) -> Option<i64> {
+    node.attribute("value")?.parse().ok()
+}
+
+pub(crate) fn choice_in(record_tag: &str, field_name: &str, value: i64) -> bool {
+    fields(record_tag)
+        .iter()
+        .find(|field| field.name == field_name)
+        .is_some_and(|field| match field.form {
+            Form::Choice(last) => (0..=last).contains(&value),
+            _ => false,
+        })
+}
+
 pub(super) fn options(
     property: &str,
     record_tag: &str,
@@ -207,16 +294,15 @@ pub(super) fn options(
 fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
     let text = node.attribute("value").unwrap_or_default();
     let typed = match form {
-        Form::Integer | Form::Choice(_) => text
-            .parse()
-            .ok()
-            .map(|value| NativeOption::Integer(Dimension::Literal(value))),
-        Form::Real => text
-            .parse()
-            .ok()
+        Form::Integer | Form::Choice(_) => {
+            parse_i64(node).map(|value| NativeOption::Integer(Dimension::Literal(value)))
+        }
+        Form::Real => parse_finite(text)
             .and_then(FiniteReal::new)
             .map(|value| NativeOption::Real(Dimension::Literal(value))),
-        Form::Bool => parse_bool(text).map(|value| NativeOption::Bool(Dimension::Literal(value))),
+        Form::Bool => {
+            techdraw_bool(text).map(|value| NativeOption::Bool(Dimension::Literal(value)))
+        }
         Form::Text | Form::Color | Form::Guid => None,
         Form::Vector => return vector(node),
         Form::Items { form, .. } => {
@@ -231,13 +317,13 @@ fn value(node: Node<'_, '_>, form: Form) -> Option<NativeOption> {
 }
 
 fn vector(node: Node<'_, '_>) -> Option<NativeOption> {
-    let texts = ["X", "Y", "Z"].map(|name| node.attribute(name).unwrap_or_default());
-    let [x, y, z] = texts.map(|text| text.parse::<f64>().ok());
-    x.zip(y)
-        .zip(z)
-        .and_then(|((x, y), z)| FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }))
+    vector_coords(node)
+        .and_then(|[x, y, z]| FiniteVector3::new(cadmpeg_ir::math::Vector3 { x, y, z }))
         .map(NativeOption::Vector)
-        .or_else(|| Some(NativeOption::text(texts.join(" "))))
+        .or_else(|| {
+            let texts = ["X", "Y", "Z"].map(|name| node.attribute(name).unwrap_or_default());
+            Some(NativeOption::text(texts.join(" ")))
+        })
 }
 
 pub(crate) fn child<'a, 'input>(

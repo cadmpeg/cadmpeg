@@ -470,10 +470,14 @@ impl Profiles<'_> {
             0x78 => jet_curve(payload, refusal).map(native),
             0x82 => nurbs_curve(payload, refusal).map(native),
             0x96 => allow_surface_profile.then(|| {
-                self.surface_profile(ctx, &parse_pcurve_payload(class, payload)?, refusal)
+                self.surface_profile(
+                    ctx,
+                    &parse_pcurve_payload(class, payload, Some(refusal))?,
+                    refusal,
+                )
             })?,
             0x97 | 0x98 | 0xa0 | 0xaa => {
-                let pcurve = parse_pcurve_payload(class, payload)?;
+                let pcurve = parse_pcurve_payload(class, payload, Some(refusal))?;
                 self.plane_profile(&pcurve, refusal).or_else(|| {
                     allow_surface_profile.then(|| self.surface_profile(ctx, &pcurve, refusal))?
                 })
@@ -624,13 +628,14 @@ fn jet_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve> {
     }
     let axis = read_nurbs_axis(&mut view)?;
     let count = axis.knots.len();
-    let interior = axis.multiplicities.get(1..count.checked_sub(1)?)?;
     if axis.degree != DEGREE
         || axis.word != 0
-        || count < 2
-        || axis.multiplicities.first() != Some(&6)
-        || axis.multiplicities.last() != Some(&6)
-        || interior.iter().any(|multiplicity| *multiplicity != 3)
+        || !crate::nurbs::is_quintic_jet(
+            axis.knots.iter().copied(),
+            &axis.multiplicities,
+            false,
+            &[3],
+        )
     {
         return None;
     }

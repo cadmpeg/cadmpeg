@@ -20,8 +20,10 @@ use crate::test_support::{
 use crate::IfcCodec;
 
 mod advanced_brep_wave3;
+mod csg_pcurves_wave4;
 mod geometry_wave2;
 mod projection;
+mod wave5_tests;
 
 #[test]
 fn detects_ifc_and_rejects_step_and_arbitrary_bytes() {

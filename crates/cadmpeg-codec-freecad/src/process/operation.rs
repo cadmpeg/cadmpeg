@@ -549,7 +549,7 @@ fn thread(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
             &["TPI"],
             "25.4[mm] / {0}",
             Quantity::LENGTH,
-            |values| 25.4 / values[0],
+            |values| cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / values[0],
             positive,
         )
     } else if fields.driven("TPI") {

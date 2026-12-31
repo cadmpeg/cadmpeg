@@ -217,7 +217,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
                 .then_some(())?;
             let segment_table = definition.segments.as_ref()?;
             segment_table.is_complete().then_some(())?;
-            let external_id = crate::uniqueness::exactly_one(segment_table.rows.ordinary()
+            let external_id = cadmpeg_core::decode::exactly_one(segment_table.rows.ordinary()
                 .filter(|candidate| {
                     matches!(candidate.kind, crate::feature::definitions::FeatureSegmentKind::Line(_))
                         && trimmed.rows.iter().filter_map(|row| trim_segment_id(definition, row))
@@ -225,7 +225,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
                         && !ordered(candidate.external_id)
                 })
                 .map(|candidate| candidate.external_id))?;
-            let internal_id = crate::uniqueness::exactly_one(saved_section_entities(definition)
+            let internal_id = cadmpeg_core::decode::exactly_one(saved_section_entities(definition)
                 .filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Line(line)
                         if !order_table.rows.iter().any(|row| row.internal_id == line.entity_id) =>
@@ -701,16 +701,17 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
     {
         trimmed_external_ids.insert(id);
     }
-    let missing = crate::uniqueness::exactly_one(segments.rows.ordinary().filter(|candidate| {
-        matches!(
-            candidate.kind,
-            crate::feature::definitions::FeatureSegmentKind::Line(_)
-        ) && !order
-            .rows
-            .iter()
-            .any(|row| row.external_id == candidate.external_id)
-            && trimmed_external_ids.contains(&candidate.external_id)
-    }))?;
+    let missing =
+        cadmpeg_core::decode::exactly_one(segments.rows.ordinary().filter(|candidate| {
+            matches!(
+                candidate.kind,
+                crate::feature::definitions::FeatureSegmentKind::Line(_)
+            ) && !order
+                .rows
+                .iter()
+                .any(|row| row.external_id == candidate.external_id)
+                && trimmed_external_ids.contains(&candidate.external_id)
+        }))?;
     let fixed_coordinate = missing
         .vertical_horizontal
         .and_then(SectionAxis::from_selector)?;

@@ -29,8 +29,10 @@ mod loss;
 mod parse;
 mod path;
 mod text;
+mod textpath;
 mod transform;
 mod units;
+mod xml_scan;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::dialect::DialectLayers;
@@ -87,3 +89,5 @@ mod integration_tests;
 mod test_support;
 #[cfg(test)]
 mod wave1_tests;
+#[cfg(test)]
+mod wave2_tests;

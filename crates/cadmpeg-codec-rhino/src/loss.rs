@@ -60,10 +60,6 @@ impl Diagnostics {
         self.0.splice(0..0, earlier.0);
     }
 
-    pub(crate) fn truncate(&mut self, len: usize) {
-        self.0.truncate(len);
-    }
-
     pub(crate) fn append(&mut self, other: &mut Self) {
         self.0.append(&mut other.0);
     }

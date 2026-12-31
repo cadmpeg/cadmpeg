@@ -10,7 +10,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeSet, HashMap};
+use crate::design::scope_histories::ScopeHistories;
+use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -54,7 +55,7 @@ const EPS_FULL_TURN: f64 = 1.0e-9;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -216,7 +217,7 @@ impl CapProfile {
             F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
                 "Feature {}: the selection of its profile stores curve entries of kind {kind}, which are read as entries of kind 2 (DR-124).",
                 self.feature
-            ))
+            )).with_entity(self.feature.as_str())
         });
         std::iter::once(self.loss()).chain(kind)
     }
@@ -245,10 +246,12 @@ impl CapProfile {
             .map_or_else(String::new, |guid| {
                 format!(", whose asset GUID {guid} is not the Design's asset GUID")
             });
-        F3dLossCode::FeatureExtrudeProfileCapAssumed.note(format!(
-            "Feature {}: the design does not hold the Sketch of its profile{asset}; {reading}.",
-            self.feature
-        ))
+        F3dLossCode::FeatureExtrudeProfileCapAssumed
+            .note(format!(
+                "Feature {}: the design does not hold the Sketch of its profile{asset}; {reading}.",
+                self.feature
+            ))
+            .with_entity(self.feature.as_str())
     }
 }
 
@@ -288,7 +291,8 @@ fn same_pick(left: &SketchlessProfile, right: &SketchlessProfile) -> bool {
 
 impl Inputs<'_> {
     fn step(&self, scope: &DesignParameterScope) -> Option<Step> {
-        let state = extrude_selection_state(scope, self.scope_histories, self.histories)?;
+        let state =
+            extrude_selection_state(scope, self.scope_histories.of(&scope.id), self.histories)?;
         let history = &self.histories[state.history];
         let current = &history.states()[state.state];
         let previous = &history.states()[state.previous];

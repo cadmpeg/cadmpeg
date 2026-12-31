@@ -24,9 +24,10 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{B5Graph, B5Profile, B5Surface};
-use super::super::vecmath::{add, coordinates, scale};
+use super::super::vecmath::coordinates;
 use super::{point3, RevolutionPlan, SurfacePlan, SurfaceProcedure, TransferPlan};
 use crate::assemble::cgm_source;
+use cadmpeg_ir::math::array::{add, scale};
 
 pub(super) enum B5SurfaceCarrier<'a> {
     Analytic(SurfaceGeometry),

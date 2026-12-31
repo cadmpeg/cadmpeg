@@ -131,8 +131,11 @@ impl serde::Serialize for CountedOwnerTail {
 
 impl<'de> serde::Deserialize<'de> for CountedOwnerTail {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(NativeBytes::<Vec<u8>>::deserialize(deserializer)?.into_inner())
-            .ok_or_else(|| serde::de::Error::custom("counted-owner tail is empty"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |bytes: NativeBytes<Vec<u8>>| Self::new(bytes.into_inner()),
+            "counted-owner tail is empty",
+        )
     }
 }
 

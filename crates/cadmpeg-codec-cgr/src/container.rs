@@ -629,9 +629,8 @@ fn reconstruct_stream<'a>(
         let next = cursor
             .checked_add(slice.len())
             .ok_or_else(|| CodecError::malformed("logical stream cursor overflow"))?;
-        out.get_mut(cursor..next)
-            .ok_or_else(|| CodecError::malformed("logical stream length mismatch"))?
-            .copy_from_slice(slice);
+        cadmpeg_core::bytes::overwrite(&mut out, cursor, slice)
+            .map_err(|_| CodecError::malformed("logical stream length mismatch"))?;
         cursor = next;
     }
     Ok(Cow::Owned(out))
@@ -844,10 +843,9 @@ fn parse_storage_property(data: &[u8], start: usize) -> Option<ParsedStorageProp
 fn length_prefixed_ascii<'a>(data: &'a [u8], at: &mut usize) -> Option<&'a str> {
     (data.get(*at) == Some(&0x34)).then_some(())?;
     let len = usize::from(*data.get((*at).checked_add(1)?)?);
-    let start = (*at).checked_add(2)?;
-    let end = start.checked_add(len)?;
-    let slice = data.get(start..end)?;
-    *at = end;
+    let mut start = (*at).checked_add(2)?;
+    let slice = cadmpeg_core::bytes::take_at(data, &mut start, len)?;
+    *at = start;
     slice
         .is_ascii()
         .then(|| std::str::from_utf8(slice).ok())
