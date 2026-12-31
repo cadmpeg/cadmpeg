@@ -10,7 +10,7 @@ use cadmpeg_test_support::wire;
 
 use crate::test_support::test_container::{
     grouped_surface_alias_stream, outer_container_catpart, outer_package_catpart, preview_stream,
-    sample_jpeg, summary_property_sets, surface_alias_stream,
+    sample_jpeg, standard_catpart_with_outer_body, summary_property_sets, surface_alias_stream,
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
@@ -57,6 +57,55 @@ fn decode_stores_preview_bytes_once_in_model_assets_and_metadata_in_native() {
     assert_eq!(attributes["preview_0_width"], "640");
     assert_eq!(attributes["preview_0_height"], "288");
     assert_eq!(attributes["preview_0_components"], "1");
+}
+
+fn reports_an_unread_catalog(stream: Vec<u8>) -> bool {
+    crate::test_support::decode_catpart(standard_catpart_with_outer_body(stream))
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "source.value-block-catalog-unread")
+}
+
+fn refused_catalog_after(payload: &[u8]) -> Vec<u8> {
+    let mut stream = value_block_stream(payload);
+    let count_at = stream.len() + 6;
+    stream.extend(catalog_stream(&[
+        "CATCatalogManager",
+        "catalogManager",
+        "catalogLinks",
+        "",
+    ]));
+    stream[count_at] += 1;
+    stream
+}
+
+#[test]
+fn a_value_block_with_a_refused_catalog_is_reported() {
+    assert!(reports_an_unread_catalog(refused_catalog_after(&[0x83])));
+    assert!(!reports_an_unread_catalog(refused_catalog_after(&[
+        0x81, 0x81
+    ])));
+}
+
+#[test]
+fn a_catalog_without_entries_after_a_value_block_is_read() {
+    let mut stream = value_block_stream(&[]);
+    stream.extend(catalog_stream(&[]));
+    let native = crate::native::CatiaNative::decode(&stream);
+    assert_eq!(native.value_blocks.len(), 1);
+    assert!(native.catalogs[0].entries.is_empty());
+    assert!(!reports_an_unread_catalog(stream));
+}
+
+#[test]
+fn a_catalog_without_a_manager_prefix_after_a_value_block_is_read() {
+    let mut stream = value_block_stream(&[0x83]);
+    stream.extend(catalog_stream(&["DrwStandard", "Colour"]));
+    let native = crate::native::CatiaNative::decode(&stream);
+    assert_eq!(native.value_blocks.len(), 1);
+    assert_eq!(native.catalogs[0].entries.len(), 2);
+    assert!(!reports_an_unread_catalog(stream));
 }
 
 #[test]
@@ -689,4 +738,20 @@ fn storage_property_members_do_not_enter_the_surface_alias_inventory() {
         loaded.storage_property_members,
         native.storage_property_members
     );
+}
+
+#[test]
+fn object_layer_tables_are_charged_one_record_at_a_time() {
+    let (_, operations, native) = crate::test_support::entity_refusals(
+        &crate::test_support::test_object_graph::standard_catpart_with_nested_design_objects(),
+    );
+    assert!(!native.object_graphs.is_empty());
+    assert!(!native.design_objects.is_empty());
+    assert!(operations.contains(&"admit CATIA native record"));
+
+    let (_, _, native) = crate::test_support::entity_refusals(
+        &crate::test_support::test_object_graph::standard_catpart_with_value_block(),
+    );
+    assert!(!native.catalogs.is_empty());
+    assert!(!native.value_blocks.is_empty());
 }

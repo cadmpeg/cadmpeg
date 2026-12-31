@@ -149,6 +149,7 @@ fn numeric_literals_do_not_bind_numeric_parameter_names() {
     assert!(!unquoted_expression_identifier("4"));
     assert_eq!(
         rewrite_parameter_expression("Width * 2", &HashMap::from([("Width".into(), "4".into())]),)
+            .unwrap()
             .as_deref(),
         Some("\"4\" * 2")
     );

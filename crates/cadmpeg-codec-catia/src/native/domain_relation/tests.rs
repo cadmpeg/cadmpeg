@@ -190,7 +190,9 @@ fn class25_use_pair_keeps_source_frames_and_rejects_conflicting_wire() {
         &bytes,
         [0..boundary, boundary..bytes.len()],
     );
-    let separated = super::derive(&bytes, &records).expect("separated sources");
+    let separated =
+        crate::test_support::with_service_context(|ctx| super::derive(ctx, &bytes, &records))
+            .expect("separated sources");
     assert!(separated[0].adjacent_uses.is_none());
     let mut wrong = bytes;
     let last = wrong.len() - 1;
@@ -211,7 +213,9 @@ fn class25_use_pair_follows_reordered_extents_in_one_source() {
         &reordered,
         [[split..reordered.len(), 0..split]],
     );
-    let relations = super::derive(&reordered, &records).expect("logical source");
+    let relations =
+        crate::test_support::with_service_context(|ctx| super::derive(ctx, &reordered, &records))
+            .expect("logical source");
     let [relation] = relations.as_slice() else {
         panic!("one map");
     };

@@ -391,6 +391,61 @@ fn printed_neutral(
 }
 
 #[test]
+fn a_variable_of_a_doubled_distance_is_a_length_with_the_trailing_value() {
+    let classes = ["Name Manager object", "CLSID_JDim"];
+    let nm = nm_payload(&[(20, "across", NmOwner::None)]);
+    let objects = vec![(0, 1, nm), (1, 20, jdim_payload(9, 0.008, None, 52))];
+    let (ir, losses) = run_cluster_project(&classes, &objects);
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let across = param_named(&ir, "across");
+    assert_eq!(across.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    let Some(ParameterValue::Number(value)) = across.value else {
+        panic!("the variable has no value")
+    };
+    assert!((value.get() - 8.0).abs() <= EPS_VAL);
+}
+
+#[test]
+fn a_variable_of_a_doubled_distance_without_a_trailing_value_charges_the_assumption() {
+    let mut header_only = vec![0_u8; 202];
+    header_only[0] = 9;
+    header_only[136..140].copy_from_slice(&1_u32.to_le_bytes());
+    header_only[140..144].copy_from_slice(&77_u32.to_le_bytes());
+    header_only[190..194].copy_from_slice(&77_u32.to_le_bytes());
+    header_only[194..202].copy_from_slice(&0.004_f64.to_le_bytes());
+    let with_trailing = |value: f64| {
+        let mut bytes = header_only.clone();
+        bytes.extend_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&[0x01, 0x00, 0x01, 0x00]);
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.resize(bytes.len() + 48, 0);
+        bytes
+    };
+    for (bytes, assumed) in [
+        (header_only.clone(), true),
+        (with_trailing(0.0), true),
+        (with_trailing(0.008), false),
+    ] {
+        let classes = ["Name Manager object", "CLSID_JDim"];
+        let nm = nm_payload(&[(20, "across", NmOwner::None)]);
+        let (ir, losses) = run_cluster_project(&classes, &[(0, 1, nm), (1, 20, bytes)]);
+        let codes: Vec<_> = losses.iter().map(|loss| loss.code.local_code()).collect();
+        let expected: &[&str] = if assumed {
+            &["parameters.doubled-distance-assumed"]
+        } else {
+            &[]
+        };
+        assert_eq!(codes, expected);
+        let across = param_named(&ir, "across");
+        assert_eq!(across.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+        let Some(ParameterValue::Number(value)) = across.value else {
+            panic!("the variable has no value")
+        };
+        assert!((value.get() - 8.0).abs() <= EPS_VAL);
+    }
+}
+
+#[test]
 fn non_neutral_formula_stays_source_and_charges_loss() {
     let classes = [
         "Name Manager object",
