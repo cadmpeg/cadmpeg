@@ -184,7 +184,7 @@ fn trims(prim: &Prim<'_>, issues: &mut Issues) -> (Vec<Vec<TrimCurve>>, bool) {
                 if order == 0 || order > count {
                     return None;
                 }
-                let homogeneous = take_at(points, &mut point_start, count)?;
+                let homogeneous = take_at(&points, &mut point_start, count)?;
                 let mut positions = Vec::new();
                 let mut weights = Vec::new();
                 for [x, y, w] in homogeneous {
@@ -195,7 +195,7 @@ fn trims(prim: &Prim<'_>, issues: &mut Issues) -> (Vec<Vec<TrimCurve>>, bool) {
                     weights.push(*w);
                 }
                 let curve_knots =
-                    take_at(knots, &mut knot_start, count.checked_add(order)?)?.to_vec();
+                    take_at(&knots, &mut knot_start, count.checked_add(order)?)?.to_vec();
                 let range_start = curve.checked_mul(2)?;
                 let range_end = range_start.checked_add(2)?;
                 let range = ranges

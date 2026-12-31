@@ -429,7 +429,6 @@ pub(crate) fn parse_preview(bytes: &[u8]) -> Option<PreviewInfo> {
         } else if marker == 0xda {
             in_entropy = true;
         }
-        at = end;
     }
     None
 }

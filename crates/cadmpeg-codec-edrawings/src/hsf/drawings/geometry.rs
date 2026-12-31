@@ -419,7 +419,7 @@ pub(in crate::hsf) fn decode_poly_polyline_points_3d(
             3 => prim_cap,
             _ => 0,
         };
-        let Some(slice) = take_at(leftovers, &mut offset, count) else {
+        let Some(slice) = take_at(&leftovers, &mut offset, count) else {
             return Ok(None);
         };
         axis_slices[axis_idx] = slice;

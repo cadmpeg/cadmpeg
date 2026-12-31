@@ -226,7 +226,7 @@ pub(crate) fn read(
             continue;
         };
         let face_start = start;
-        let Some(face_indices) = take_at(indices, &mut start, count) else {
+        let Some(face_indices) = take_at(&indices, &mut start, count) else {
             if let Some(next) = counts
                 .len()
                 .checked_sub(face)

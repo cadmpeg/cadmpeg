@@ -1253,7 +1253,7 @@ fn emit_shell_mesh(
             emit.summary.malformed = true;
             break;
         };
-        let Some(outer_slice) = take_at(face_list, &mut pos, n) else {
+        let Some(outer_slice) = take_at(&face_list, &mut pos, n) else {
             emit.summary.malformed = true;
             break;
         };
@@ -1283,7 +1283,7 @@ fn emit_shell_mesh(
                 break;
             };
             pos = next_pos;
-            let Some(hole_slice) = take_at(face_list, &mut pos, hlen) else {
+            let Some(hole_slice) = take_at(&face_list, &mut pos, hlen) else {
                 emit.summary.malformed = true;
                 truncated = true;
                 break;
