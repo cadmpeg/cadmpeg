@@ -85,10 +85,7 @@ impl From<FeatureThruCurveConstructionBranchGroup> for GroupWire {
                         ordinal: u32::from(branch.members.declared_count() - 1),
                         token: branch.terminal.0,
                         data_block: branch.terminal.1.clone(),
-                        source_offset: source_offset
-                            + branch
-                                .terminal_position()
-                                .expect("validated THRU_CURVE branch position"),
+                        source_offset: source_offset + branch.terminal_position(),
                     },
                     suffix: branch.suffix,
                     source_offset,
@@ -153,9 +150,8 @@ impl TryFrom<GroupWire> for FeatureThruCurveConstructionBranchGroup {
                         .ok_or("members.source_offset overflow")?,
                 );
             }
-            let terminal_offset = branch
-                .terminal_position()
-                .and_then(|pos| offset.checked_add(pos))
+            let terminal_offset = offset
+                .checked_add(branch.terminal_position())
                 .ok_or("terminal.source_offset overflow")?;
             check_references(
                 stored.declared_count,

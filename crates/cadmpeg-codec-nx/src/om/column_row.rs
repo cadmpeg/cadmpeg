@@ -45,15 +45,8 @@ fn checked_positions<T, O: CheckedOffset, const N: usize>(
     indices: &[CompactIndexTarget<T>; N],
     offset: O,
 ) -> Option<[O; N]> {
-    super::compact::positioned_compact_stream(
-        indices,
-        offset,
-        |index| usize::from(index.atom.byte_len()),
-        |_, current| current,
-    )
-    .collect::<Vec<_>>()
-    .try_into()
-    .ok()
+    super::compact::compact_offsets(indices, offset, |index| usize::from(index.atom.byte_len()))
+        .map(|(positions, _)| positions)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,12 +70,14 @@ impl<T, O> IndexRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> Option<u16> {
-        u16::from(self.indices_start())
-            .checked_add(super::compact::compact_targets_byte_len(
-                self.indices.iter().map(Some),
-            )?)?
-            .checked_add(u16::from(INDEX_SUFFIX_LEN))
+    fn byte_len(&self) -> u16 {
+        [
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            u16::from(INDEX_SUFFIX_LEN),
+        ]
+        .into_iter()
+        .sum()
     }
     pub(crate) fn flag(&self) -> LinkedIndexFlag {
         self.flag
@@ -158,13 +153,15 @@ impl<T, O> LinkedRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> Option<u16> {
-        u16::from(self.indices_start())
-            .checked_add(super::compact::compact_targets_byte_len(
-                self.indices.iter().map(Some),
-            )?)?
-            .checked_add(4_u16)?
-            .checked_add(u16::from(ROW_SUFFIX_LEN))
+    fn byte_len(&self) -> u16 {
+        [
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            4_u16,
+            u16::from(ROW_SUFFIX_LEN),
+        ]
+        .into_iter()
+        .sum()
     }
     pub(crate) fn discriminator(&self) -> LinkedIndexDiscriminator {
         self.discriminator
@@ -250,13 +247,15 @@ impl<T, O> TargetRow<T, O> {
         .into_iter()
         .sum()
     }
-    fn byte_len(&self) -> Option<u16> {
-        u16::from(self.indices_start())
-            .checked_add(super::compact::compact_targets_byte_len(
-                self.indices.iter().map(Some),
-            )?)?
-            .checked_add(4_u16)?
-            .checked_add(u16::from(ROW_SUFFIX_LEN))
+    fn byte_len(&self) -> u16 {
+        [
+            u16::from(self.indices_start()),
+            super::compact::compact_targets_byte_len(self.indices.iter().map(Some)),
+            4_u16,
+            u16::from(ROW_SUFFIX_LEN),
+        ]
+        .into_iter()
+        .sum()
     }
     pub(crate) fn mode(&self) -> IndexRowMode {
         self.mode
@@ -323,7 +322,7 @@ macro_rules! checked_origins {
                 };
                 let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
                 row.index_offsets = checked_positions(&row.indices, indices_offset)?;
-                offset.checked_add(<$offset>::from(row.byte_len()?))?;
+                offset.checked_add(<$offset>::from(row.byte_len()))?;
                 Some(row)
             }
         }
@@ -361,7 +360,7 @@ macro_rules! checked_origins {
                 };
                 let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
                 row.index_offsets = checked_positions(&row.indices, indices_offset)?;
-                offset.checked_add(<$offset>::from(row.byte_len()?))?;
+                offset.checked_add(<$offset>::from(row.byte_len()))?;
                 Some(row)
             }
         }
@@ -383,7 +382,7 @@ macro_rules! checked_origins {
                 };
                 let indices_offset = offset.checked_add(<$offset>::from(row.indices_start()))?;
                 row.index_offsets = checked_positions(&row.indices, indices_offset)?;
-                offset.checked_add(<$offset>::from(row.byte_len()?))?;
+                offset.checked_add(<$offset>::from(row.byte_len()))?;
                 Some(row)
             }
         }

@@ -90,23 +90,16 @@ impl FeatureSwp104LeadingBranch {
         members: &BranchItems<Target>,
         successor: &Target,
     ) -> Option<(u64, u64, u64)> {
-        let members_pos = 40_u64.checked_add(u64::from(leading_zero))?;
-        let state_len = cadmpeg_core::decode::u64_from_index(state_lane.byte_len());
-        let fixed_before_successor = members_pos.checked_add(state_len)?.checked_add(3)?;
-        let successor_pos = crate::om::reference_index::checked_token_frame_end(
-            0,
-            fixed_before_successor,
-            members.as_slice().iter().map(|(token, _)| Some(token)),
-            "",
-        )
-        .ok()?;
-        let byte_len = crate::om::reference_index::checked_token_frame_end(
-            successor_pos,
-            1,
-            std::iter::once(Some(&successor.0)),
-            "",
-        )
-        .ok()?;
+        let (members_pos, successor_pos, byte_len) =
+            crate::om::Swp104PayloadLeadingBranch::frame_layout(
+                leading_zero,
+                state_lane.byte_len(),
+                members
+                    .as_slice()
+                    .iter()
+                    .map(|(token, _)| token.raw().len()),
+                successor.0.raw().len(),
+            )?;
         source_offset.checked_add(byte_len)?;
         let members_offset = source_offset.checked_add(members_pos)?;
         let successor_offset = source_offset.checked_add(successor_pos)?;

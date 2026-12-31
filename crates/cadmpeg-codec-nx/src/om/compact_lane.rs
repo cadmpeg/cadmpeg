@@ -29,13 +29,15 @@ impl<T, O> CountedLane<T, O> {
     pub(crate) fn declared_count(&self) -> u8 {
         self.members.declared_count()
     }
-    fn byte_len(&self) -> Option<u16> {
-        COUNTED_PREFIX
-            .checked_add(u16::from(self.anchor.atom.byte_len()))?
-            .checked_add(super::compact::compact_targets_byte_len(
-                self.members.as_slice().iter().map(Some),
-            )?)?
-            .checked_add(COUNTED_TERMINATOR_LEN)
+    fn byte_len(&self) -> u16 {
+        [
+            COUNTED_PREFIX,
+            u16::from(self.anchor.atom.byte_len()),
+            super::compact::compact_targets_byte_len(self.members.as_slice().iter().map(Some)),
+            COUNTED_TERMINATOR_LEN,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
@@ -93,12 +95,14 @@ pub(crate) struct AbrLane<T = (), O = usize> {
 }
 
 impl<T, O> AbrLane<T, O> {
-    fn byte_len(&self) -> Option<u16> {
-        1_u16
-            .checked_add(super::compact::compact_targets_byte_len(
-                self.slots.iter().map(Option::as_ref),
-            )?)?
-            .checked_add(ABR_TERMINATOR_LEN)
+    fn byte_len(&self) -> u16 {
+        [
+            1_u16,
+            super::compact::compact_targets_byte_len(self.slots.iter().map(Option::as_ref)),
+            ABR_TERMINATOR_LEN,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
@@ -164,7 +168,7 @@ macro_rules! checked_origins {
                     anchor,
                     members,
                 };
-                offset.checked_add(<$offset>::from(lane.byte_len()?))?;
+                offset.checked_add(<$offset>::from(lane.byte_len()))?;
                 Some(lane)
             }
         }
@@ -174,24 +178,16 @@ macro_rules! checked_origins {
                 offset: $offset,
             ) -> Option<Self> {
                 let cursor = offset.checked_add(1)?;
-                let slot_offsets: [$offset; 16] = super::compact::positioned_compact_stream(
-                    &slots,
-                    cursor,
-                    |slot| {
-                        slot.as_ref()
-                            .map_or(1, |index| usize::from(index.atom.byte_len()))
-                    },
-                    |_, current| current,
-                )
-                .collect::<Vec<_>>()
-                .try_into()
-                .ok()?;
+                let (slot_offsets, _) = super::compact::compact_offsets(&slots, cursor, |slot| {
+                    slot.as_ref()
+                        .map_or(1, |index| usize::from(index.atom.byte_len()))
+                })?;
                 let lane = Self {
                     offset,
                     slot_offsets,
                     slots,
                 };
-                offset.checked_add(<$offset>::from(lane.byte_len()?))?;
+                offset.checked_add(<$offset>::from(lane.byte_len()))?;
                 Some(lane)
             }
         }

@@ -26,11 +26,13 @@ fn deserialize_core<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<NativeBytes<Vec<u8>>, D::Error> {
     super::operation_core::deserialize_validated_bytes(d, |bytes| {
-        let view = CoreView::parse(bytes).ok_or("core: invalid complete core")?;
-        if view.byte_len != bytes.len() {
-            return Err("core: bytes after terminal frame");
-        }
-        Ok(())
+        super::check_wire(
+            CoreView::parse(bytes),
+            |view| view.byte_len == bytes.len(),
+            "core: invalid complete core",
+            "core: bytes after terminal frame",
+        )
+        .map(|_| ())
     })
 }
 

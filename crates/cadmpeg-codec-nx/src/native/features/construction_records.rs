@@ -102,7 +102,6 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
             field,
             |reference| reference.ordinal,
             |reference| reference.data_block.as_deref(),
-            true,
         ) else {
             continue;
         };
@@ -117,23 +116,16 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
         }
         let mut data_blocks = Vec::new();
         for reference in &field {
-            let Some(block) = reference.data_block.as_deref() else {
-                continue;
-            };
-
+            let block = reference.data_block.as_deref();
             if operation_kind == FeatureProjectedCurveKind::Combined
                 && data_blocks.iter().any(|existing| existing == &block)
             {
                 continue;
             }
-
             data_blocks.push(block);
         }
-        let Some((operation_key, content)) = super::single_store_payload_content(
-            operation_label,
-            data_blocks.into_iter().map(Some),
-            &blocks,
-        )?
+        let Some((operation_key, content)) =
+            super::single_store_payload_content(operation_label, data_blocks, &blocks)?
         else {
             continue;
         };
@@ -185,7 +177,7 @@ fn collect_operation_payload_headers<P, R>(
     collect_operation_records(
         container,
         id_kind,
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some((header, offset, block_index)) = read(record.payload_view()) else {
                 return Ok(None);
             };
@@ -523,7 +515,7 @@ pub(in crate::native) fn feature_swp104_leading_branches(
     collect_operation_records(
         container,
         "swp104-leading-branch",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(branch) = crate::om::swp104_payload_leading_branch(record.payload_view())
             else {
                 return Ok(None);
@@ -938,7 +930,6 @@ pub(in crate::native) fn feature_extrude_construction_profiles(
             operation_references,
             |reference| reference.ordinal,
             |reference| reference.data_block.as_deref(),
-            false,
         ) else {
             continue;
         };
@@ -985,7 +976,7 @@ pub(in crate::native) fn feature_extrude_payload_32_branches(
     collect_operation_records(
         container,
         "extrude-payload-32-branch",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(frame) = crate::om::extrude_32::extrude_payload_32_branch(record.body_view())
                 .and_then(|frame| frame.relocate(entry_offset))
             else {
@@ -1049,7 +1040,6 @@ pub(in crate::native) fn feature_extrude_32_constructions(
             profile,
             |reference| reference.ordinal,
             |reference| reference.data_block.as_deref(),
-            false,
         ) else {
             continue;
         };
@@ -1146,7 +1136,6 @@ pub(in crate::native) fn feature_block_constructions(
             field,
             |reference| reference.position.ordinal(),
             |reference| reference.data_block.as_deref(),
-            false,
         ) else {
             continue;
         };
@@ -1234,7 +1223,9 @@ pub(in crate::native) fn feature_block_payload_scalars(
             super::build_payload_scalar(
                 id,
                 payload.operation_label.clone(),
-                payload.id.clone(),
+                super::FeatureScalarPayload::Construction {
+                    construction_payload: payload.id.clone(),
+                },
                 ordinal,
                 field,
                 joined,

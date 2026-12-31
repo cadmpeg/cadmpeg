@@ -2196,4 +2196,52 @@ mod tests {
         );
         ctx.finish_session().unwrap();
     }
+
+    #[test]
+    fn bind_all_appearances_unresolved_color_book_reports_loss() {
+        use crate::dialect::DwgVersion;
+        use crate::model::{DwgDatabase, ObjectPayload, ObjectRecord};
+        use crate::record::{CommonData, CommonEntityData};
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut db = DwgDatabase::new(DwgVersion::Ac1032, 30);
+        db.push_object(
+            &ctx,
+            ObjectRecord {
+                key: ObjectKey::Handle(0x42),
+                handle: 0x42,
+                type_code: 19,
+                is_entity: true,
+                common: CommonData::Entity(Box::new(CommonEntityData {
+                    handle: 0x42,
+                    color: DwgColor {
+                        flag: 0x40,
+                        ..DwgColor::default()
+                    },
+                    color_book_handle: Some(0x9999),
+                    ..CommonEntityData::default()
+                })),
+                payload: ObjectPayload::Unparsed,
+                unconsumed_bits: 0,
+            },
+        )
+        .unwrap();
+        let mut ir = CadIr::empty();
+        ir.geometry.bodies.push(Body::new(
+            ids::body_id(ObjectKey::Handle(0x42)),
+            BodyKind::Wire,
+        ));
+        let mut losses = Vec::new();
+        bind_all_appearances(&db, &BTreeSet::new(), &mut ir, &mut losses);
+        assert!(
+            losses.iter().any(|l| {
+                l.code.namespace() == "dwg" && l.code.local_code() == "color-book.unresolved"
+            }),
+            "expected color-book.unresolved from bind_all_appearances, got: {losses:?}"
+        );
+        ctx.finish_session().unwrap();
+    }
 }

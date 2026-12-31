@@ -134,8 +134,7 @@ fn collect_ordered_references<'a, const N: usize>(
     group: Vec<&'a FeatureSurfaceConstructionReference>,
     rows: &mut Vec<(&'a str, u32, u64)>,
 ) -> Option<[&'a FeatureSurfaceConstructionReference; N]> {
-    let group =
-        super::dense_resolved_group(group, |r| r.ordinal, |r| r.data_block.as_deref(), false)?;
+    let group = super::dense_resolved_group(group, |r| r.ordinal, |r| r.data_block.as_deref())?;
     let array: [&FeatureSurfaceConstructionReference; N] = group.try_into().ok()?;
     for reference in array {
         rows.push((

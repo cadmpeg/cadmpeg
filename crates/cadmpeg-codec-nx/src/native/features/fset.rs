@@ -60,45 +60,33 @@ impl Serialize for FeatureFsetReferenceGraph {
         let mut wire = serializer.serialize_map(None)?;
         serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("selector", self.references.selector())?;
-        super::borrowed_wires::serialize_located_tokens(
-            &mut wire,
-            (
-                "first_object_indices",
-                "raw_first_object_indices",
-                Some("first_data_blocks"),
-                None,
-            ),
-            first
-                .iter()
-                .zip(self.references.first_offsets())
-                .map(|((index, target), offset)| {
-                    (
-                        u32::from(*index),
-                        NativeBytes::from(word_reference_bytes(*index)),
-                        target.as_deref(),
-                        offset,
-                    )
-                }),
+        wire.serialize_entry(
+            "first_object_indices",
+            &first.each_ref().map(|(index, _)| u32::from(*index)),
         )?;
-        super::borrowed_wires::serialize_located_tokens(
-            &mut wire,
-            (
-                "second_object_indices",
-                "raw_second_object_indices",
-                Some("second_data_blocks"),
-                None,
-            ),
-            second
-                .iter()
-                .zip(self.references.second_offsets())
-                .map(|((index, target), offset)| {
-                    (
-                        u32::from(*index),
-                        NativeBytes::from(word_reference_bytes(*index)),
-                        target.as_deref(),
-                        offset,
-                    )
-                }),
+        wire.serialize_entry(
+            "raw_first_object_indices",
+            &first
+                .each_ref()
+                .map(|(index, _)| NativeBytes::from(word_reference_bytes(*index))),
+        )?;
+        wire.serialize_entry(
+            "first_data_blocks",
+            &first.each_ref().map(|(_, target)| target.as_deref()),
+        )?;
+        wire.serialize_entry(
+            "second_object_indices",
+            &second.each_ref().map(|(index, _)| u32::from(*index)),
+        )?;
+        wire.serialize_entry(
+            "raw_second_object_indices",
+            &second
+                .each_ref()
+                .map(|(index, _)| NativeBytes::from(word_reference_bytes(*index))),
+        )?;
+        wire.serialize_entry(
+            "second_data_blocks",
+            &second.each_ref().map(|(_, target)| target.as_deref()),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
         wire.serialize_entry("first_source_offsets", &self.references.first_offsets())?;

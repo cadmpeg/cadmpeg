@@ -34,12 +34,15 @@ impl<O> MultiInstanceOutputs<O> {
         if !(1..=254).contains(&references.len()) {
             return Err("trailing_object_indices: must contain 1 through 254 references");
         }
-        for (position, (selector, ordinal)) in rows.iter().enumerate() {
-            let preceding = rows[..position]
-                .iter()
-                .filter(|(prior, _)| prior.atom.value() == selector.atom.value())
-                .count();
-            if preceding.checked_add(2) != Some(usize::from(*ordinal)) {
+        for (position, ((_, ordinal), computed)) in rows
+            .iter()
+            .zip(Self::selector_ordinals(
+                rows.iter().map(|(s, _)| s.atom.value()),
+            ))
+            .enumerate()
+        {
+            let _ = position;
+            if computed != Some(*ordinal) {
                 return Err("ordinals: each selector must enumerate instances from two");
             }
         }
@@ -54,6 +57,17 @@ impl<O> MultiInstanceOutputs<O> {
         Ok(())
     }
 
+    pub(crate) fn selector_ordinals(
+        values: impl IntoIterator<Item = u32>,
+    ) -> impl Iterator<Item = Option<u8>> {
+        let mut seen = std::collections::BTreeMap::<u32, u8>::new();
+        values.into_iter().map(move |value| {
+            let next = seen.entry(value).or_insert(1);
+            *next = next.checked_add(1)?;
+            Some(*next)
+        })
+    }
+
     pub(crate) fn selectors(&self) -> &[LocatedCompactIndex<O>] {
         &self.selectors
     }
@@ -62,7 +76,6 @@ impl<O> MultiInstanceOutputs<O> {
         &self.references
     }
 
-    #[cfg(test)]
     pub(crate) fn ordinals(&self) -> impl ExactSizeIterator<Item = u8> + '_ {
         self.selectors
             .iter()

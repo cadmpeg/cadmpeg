@@ -10,8 +10,8 @@ use serde::{
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub(super) fn blocks_share_one_store<S: AsRef<str>>(data_blocks: &[S]) -> bool {
-    crate::container::OffsetBlockId::one_store(data_blocks.iter().map(AsRef::as_ref)).is_some()
+pub(super) fn blocks_share_one_store(data_blocks: &[String]) -> bool {
+    crate::container::OffsetBlockId::one_store(data_blocks.iter().map(String::as_str)).is_some()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

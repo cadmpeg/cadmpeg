@@ -871,11 +871,15 @@ impl From<ExpressionDeclaration> for ExpressionDeclarationWire {
 impl TryFrom<ExpressionDeclarationWire> for ExpressionDeclaration {
     type Error = String;
     fn try_from(wire: ExpressionDeclarationWire) -> Result<Self, Self::Error> {
-        let name = ParameterName::<_, u32>::parse(wire.name)
-            .ok_or("name must use canonical parameter syntax")?;
-        if name.index() != wire.parameter_index || name.qualifier() != wire.qualifier.as_deref() {
-            return Err("parameter_index and qualifier must match name".into());
-        }
+        let name = crate::om::check_wire(
+            ParameterName::<_, u32>::parse(wire.name),
+            |name| {
+                name.index() == wire.parameter_index
+                    && name.qualifier() == wire.qualifier.as_deref()
+            },
+            "name must use canonical parameter syntax",
+            "parameter_index and qualifier must match name",
+        )?;
         Ok(Self {
             name,
             id: wire.id,
@@ -3584,71 +3588,6 @@ enum RegistryKind {
     Field,
 }
 
-fn merge_registry_items<T>(
-    framed: impl IntoIterator<Item = ((usize, usize), T)>,
-    indexed: impl IntoIterator<Item = ((usize, usize), T)>,
-) -> BTreeMap<(usize, usize), T> {
-    let mut out = BTreeMap::new();
-    for (key, item) in framed {
-        out.insert(key, item);
-    }
-    for (key, item) in indexed {
-        out.entry(key).or_insert(item);
-    }
-    out
-}
-
-struct RawRegistryEntry<'a> {
-    entry: &'a crate::container::entry_ref::EntryRef<'a>,
-    section_offset: usize,
-    marker: &'static str,
-    ordinal: usize,
-    offset: usize,
-    name: &'a str,
-    trailing_code: u8,
-    registry_suffix: &'a [u8],
-}
-
-fn collect_registry_entries<'a>(
-    kind: RegistryKind,
-    entry: &'a crate::container::entry_ref::EntryRef<'a>,
-    section_offset: usize,
-    types: &'a [crate::om::TypeDefinition<'a>],
-    fields: &'a [crate::om::FieldDefinition<'a>],
-) -> impl Iterator<Item = ((usize, usize), RawRegistryEntry<'a>)> {
-    let entry_index = entry.index();
-    let (marker, count) = match kind {
-        RegistryKind::Class => (":class#", types.len()),
-        RegistryKind::Field => (":field#", fields.len()),
-    };
-    (0..count).filter_map(move |ordinal| {
-        let (offset, name, tail) = match kind {
-            RegistryKind::Class => {
-                let d = &types[ordinal];
-                (d.offset, d.name, d.registry_tail)
-            }
-            RegistryKind::Field => {
-                let d = &fields[ordinal];
-                (d.offset, d.name, d.registry_tail)
-            }
-        };
-        let (&trailing_code, registry_suffix) = tail.split_first()?;
-        Some((
-            (entry_index, offset),
-            RawRegistryEntry {
-                entry,
-                section_offset,
-                marker,
-                ordinal,
-                offset,
-                name,
-                trailing_code,
-                registry_suffix,
-            },
-        ))
-    })
-}
-
 fn registry_definitions<T>(
     container: &Container,
     kind: RegistryKind,
@@ -3656,41 +3595,75 @@ fn registry_definitions<T>(
 ) -> Result<Vec<T>, cadmpeg_core::CodecError> {
     let framed_sections = container.om_sections()?;
     let indexed_sections = container.indexed_om_sections();
-    let merged = merge_registry_items(
-        framed_sections.iter().flat_map(|(entry, section)| {
-            collect_registry_entries(kind, entry, section.offset, &section.types, &section.fields)
-        }),
-        indexed_sections.iter().flat_map(|(entry, section)| {
-            collect_registry_entries(
-                kind,
-                entry,
-                section.base_offset(),
-                &section.types,
-                &section.fields,
-            )
-        }),
-    );
-    let mut definitions = Vec::with_capacity(merged.len());
-    for ((entry_index, _), item) in merged {
-        let entry_offset = item.entry.file_span().map_or(0, |(offset, _)| offset);
-        let ordinal = u32::try_from(item.ordinal)
-            .map_err(|_| CodecError::malformed("NX registry definition ordinal overflows u32"))?;
-        let section_offset = crate::om::checked_relocate(entry_offset, item.section_offset)
-            .ok_or_else(|| CodecError::malformed("NX registry section offset overflows"))?;
-        let source_offset = crate::om::checked_relocate(entry_offset, item.offset)
-            .ok_or_else(|| CodecError::malformed("NX registry definition offset overflows"))?;
-        definitions.push(project(RegistryDefinition {
-            id: format!("nx:om-entry-{entry_index}{}{}", item.marker, item.offset),
-            name: item.name.to_owned(),
-            ordinal,
-            trailing_code: item.trailing_code,
-            registry_suffix: item.registry_suffix.to_vec().into(),
-            section_offset,
-            source_entry: item.entry.name.clone(),
-            source_offset,
-        }));
+    let framed = framed_sections
+        .into_iter()
+        .map(|(entry, section)| (entry, section.offset, section.types, section.fields, true));
+    let indexed = indexed_sections.into_iter().map(|(entry, section)| {
+        (
+            entry,
+            section.base_offset(),
+            section.types,
+            section.fields,
+            false,
+        )
+    });
+    let mut definitions = BTreeMap::new();
+    for (entry, section_offset, types, fields, replace) in framed.chain(indexed) {
+        let entry_index = entry.index();
+        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
+        let (marker, count) = match kind {
+            RegistryKind::Class => (":class#", types.len()),
+            RegistryKind::Field => (":field#", fields.len()),
+        };
+        for ordinal in 0..count {
+            let (offset, name, tail) = match kind {
+                RegistryKind::Class => {
+                    let declaration = &types[ordinal];
+                    (
+                        declaration.offset,
+                        declaration.name,
+                        declaration.registry_tail,
+                    )
+                }
+                RegistryKind::Field => {
+                    let declaration = &fields[ordinal];
+                    (
+                        declaration.offset,
+                        declaration.name,
+                        declaration.registry_tail,
+                    )
+                }
+            };
+            let key = (entry_index, offset);
+            if !replace && definitions.contains_key(&key) {
+                continue;
+            }
+            let Some((&trailing_code, registry_suffix)) = tail.split_first() else {
+                continue;
+            };
+            let ordinal = u32::try_from(ordinal).map_err(|_| {
+                CodecError::malformed("NX registry definition ordinal overflows u32")
+            })?;
+            let section_offset = crate::om::checked_relocate(entry_offset, section_offset)
+                .ok_or_else(|| CodecError::malformed("NX registry section offset overflows"))?;
+            let source_offset = crate::om::checked_relocate(entry_offset, offset)
+                .ok_or_else(|| CodecError::malformed("NX registry definition offset overflows"))?;
+            definitions.insert(
+                key,
+                project(RegistryDefinition {
+                    id: format!("nx:om-entry-{entry_index}{marker}{offset}"),
+                    name: name.to_owned(),
+                    ordinal,
+                    trailing_code,
+                    registry_suffix: registry_suffix.to_vec().into(),
+                    section_offset,
+                    source_entry: entry.name.clone(),
+                    source_offset,
+                }),
+            );
+        }
     }
-    Ok(definitions)
+    Ok(definitions.into_values().collect())
 }
 
 pub(super) fn class_definitions(container: &Container) -> Result<Vec<ClassDefinition>, CodecError> {
@@ -3889,20 +3862,13 @@ pub(super) fn rmfastload_object_id_table(
         members: ObjectIdMembers::new(member_ids)
             .map_err(|message| CodecError::Malformed(message.into()))?,
         source_entry: entry.name.clone(),
-        registry_source_offset: entry_offset
-            .checked_add(u64::try_from(table.registry_offset).map_err(|_| {
-                CodecError::NotImplemented("FastLoad registry offset exceeds u64".into())
-            })?)
+        registry_source_offset: crate::om::checked_relocate(entry_offset, table.registry_offset)
             .ok_or_else(|| {
                 CodecError::Malformed("FastLoad registry source offset overflows".into())
             })?,
-        source_offset: entry_offset
-            .checked_add(u64::try_from(table.count_offset).map_err(|_| {
-                CodecError::NotImplemented("FastLoad count offset exceeds u64".into())
-            })?)
-            .ok_or_else(|| {
-                CodecError::Malformed("FastLoad count source offset overflows".into())
-            })?,
+        source_offset: crate::om::checked_relocate(entry_offset, table.count_offset).ok_or_else(
+            || CodecError::Malformed("FastLoad count source offset overflows".into()),
+        )?,
     };
     Ok(Some((native_table, object_ids)))
 }
@@ -4025,39 +3991,28 @@ pub(super) fn data_block_controls(
     let control_forms = container.offset_store_control_forms();
     let framed_sections = container.om_sections()?;
     let bounded_entries = container.bounded_indexed_om_entry_indices();
+    let mut registries_by_entry =
+        BTreeMap::<usize, BTreeMap<usize, &crate::om::TypeDefinition<'_>>>::new();
     let mut complete_by_entry = BTreeMap::<usize, bool>::new();
-    for (entry, type_registry_complete) in framed_sections
+    for (entry, type_registry_complete, types) in framed_sections
         .iter()
-        .map(|(entry, section)| (entry, section.type_registry_complete))
+        .map(|(entry, section)| (entry, section.type_registry_complete, &section.types))
         .chain(
             indexed_sections
                 .iter()
-                .map(|(entry, section)| (entry, section.type_registry_complete)),
+                .map(|(entry, section)| (entry, section.type_registry_complete, &section.types)),
         )
     {
         *complete_by_entry.entry(entry.index()).or_insert(true) &= type_registry_complete;
+        let map = registries_by_entry.entry(entry.index()).or_default();
+        for definition in types.iter() {
+            map.entry(definition.offset).or_insert(definition);
+        }
     }
-    let merged_types = merge_registry_items(
-        framed_sections.iter().flat_map(|(entry, section)| {
-            section
-                .types
-                .iter()
-                .map(|definition| ((entry.index(), definition.offset), definition))
-        }),
-        indexed_sections.iter().flat_map(|(entry, section)| {
-            section
-                .types
-                .iter()
-                .map(|definition| ((entry.index(), definition.offset), definition))
-        }),
-    );
-    let mut registries_by_entry = BTreeMap::<usize, Vec<&crate::om::TypeDefinition<'_>>>::new();
-    for ((entry_index, _), definition) in merged_types {
-        registries_by_entry
-            .entry(entry_index)
-            .or_default()
-            .push(definition);
-    }
+    let registries_by_entry = registries_by_entry
+        .into_iter()
+        .map(|(entry_index, map)| (entry_index, map.into_values().collect::<Vec<_>>()))
+        .collect::<BTreeMap<_, _>>();
 
     let mut out = DataBlockControls {
         forms: Vec::new(),
@@ -5441,24 +5396,6 @@ cadmpeg_core::named_optional_field!(
     "registry_owner_class"
 );
 
-#[cfg(test)]
-mod merge_registry_tests {
-    use super::merge_registry_items;
-
-    #[test]
-    fn duplicate_framed_entry_keeps_last_and_framed_beats_indexed() {
-        let merged = merge_registry_items(
-            [((0, 10), "framed-first"), ((0, 10), "framed-last")],
-            [
-                ((0, 10), "indexed-dup"),
-                ((0, 20), "indexed-first"),
-                ((0, 20), "indexed-second"),
-            ],
-        );
-        assert_eq!(merged.get(&(0, 10)), Some(&"framed-last"));
-        assert_eq!(merged.get(&(0, 20)), Some(&"indexed-first"));
-    }
-}
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
 cadmpeg_core::named_optional_field!(deserialize_leading_value_width, u8, "leading_value_width");
 cadmpeg_core::named_optional_field!(deserialize_leading_value, u32, "leading_value");

@@ -36,19 +36,12 @@ pub(super) enum EncodingWire {
 impl From<RmDisplayColorAssignmentEncoding> for EncodingWire {
     fn from(value: RmDisplayColorAssignmentEncoding) -> Self {
         match value {
-            RmDisplayColorAssignmentEncoding::Linked(row) => {
-                let first = row.first_index();
-                let (object_index, raw_object_index, object_index_source_offset) =
-                    super::super::column_row::wire::atom_triple(first.atom, first.offset, |atom| {
-                        atom.raw().to_vec().into()
-                    });
-                Self::Linked {
-                    object_index,
-                    raw_object_index,
-                    object_index_source_offset,
-                    fields: LinkedRowEncodingWire::from_owned(&row),
-                }
-            }
+            RmDisplayColorAssignmentEncoding::Linked(row) => Self::Linked {
+                object_index: row.first_index().atom.value(),
+                raw_object_index: row.first_index().atom.raw().to_vec().into(),
+                object_index_source_offset: row.first_index().offset,
+                fields: LinkedRowEncodingWire::from_owned(&row),
+            },
             RmDisplayColorAssignmentEncoding::Target(row) => Self::Target {
                 fields: TargetRowEncodingWire::from_owned(&row),
             },

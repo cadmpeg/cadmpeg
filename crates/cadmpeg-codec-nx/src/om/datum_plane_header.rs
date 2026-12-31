@@ -121,7 +121,7 @@ pub(crate) enum DatumPlaneBranch<B> {
 
 impl<B> DatumPlaneBranch<B> {
     fn byte_len(&self) -> Option<u64> {
-        let (first_len, separator_len, second, suffix) = match self {
+        let (first_len, separator_len, second_len, suffix) = match self {
             Self::Single {
                 form,
                 descriptor,
@@ -129,7 +129,7 @@ impl<B> DatumPlaneBranch<B> {
             } => (
                 descriptor.0.raw().len(),
                 form.separator().len(),
-                &object.0,
+                object.0.raw().len(),
                 form.suffix_parts(),
             ),
             Self::Double {
@@ -138,15 +138,16 @@ impl<B> DatumPlaneBranch<B> {
             } => (
                 first.0.raw().len(),
                 form.separator().len(),
-                &second.0,
+                second.0.raw().len(),
                 form.suffix_parts(),
             ),
         };
-        let fixed = crate::om::checked_relocate(10_u64, first_len)
-            .and_then(|v| crate::om::checked_relocate(v, separator_len))
-            .and_then(|v| crate::om::checked_relocate(v, suffix.0.len()))
-            .and_then(|v| crate::om::checked_relocate(v, suffix.1.len()))?;
-        super::reference_index::checked_token_frame_end(0, fixed, [Some(second)], "").ok()
+        let length = first_len
+            .checked_add(separator_len)?
+            .checked_add(second_len)?
+            .checked_add(suffix.0.len())?
+            .checked_add(suffix.1.len())?;
+        crate::om::checked_relocate(10_u64, length)
     }
 }
 

@@ -6,7 +6,8 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::super::borrowed_wires::{
-    serialize_feature_header, serialize_located_tokens, serialize_payload_scalar_lane,
+    serialize_column, serialize_feature_header, serialize_located_tokens,
+    serialize_payload_scalar_lane,
 };
 use super::{
     FeatureIdenticalInstanceOutputLane, FeaturePatternConstructionBinary64Lane,
@@ -103,9 +104,11 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
             }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
+        serialize_column(
+            &mut wire,
             "selector_source_offsets",
-            &IterWire(self.selectors.as_slice().iter().map(|token| token.offset)),
+            self.selectors.as_slice(),
+            |token| token.offset,
         )?;
         wire.end()
     }
@@ -253,19 +256,7 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
                 )
             }),
         )?;
-        let mut ordinals = Vec::new();
-        ordinals
-            .try_reserve_exact(selectors.len())
-            .map_err(serde::ser::Error::custom)?;
-        for (index, selector) in selectors.iter().enumerate() {
-            let value = selector.atom.value();
-            let ordinal = selectors[..index]
-                .iter()
-                .filter(|token| token.atom.value() == value)
-                .try_fold(2_u8, |ordinal, _| ordinal.checked_add(1))
-                .ok_or_else(|| serde::ser::Error::custom("multi-instance ordinal overflow"))?;
-            ordinals.push(ordinal);
-        }
+        let ordinals: Vec<u8> = self.outputs.ordinals().collect();
         wire.serialize_entry("ordinals", &NativeBytes::from(ordinals.as_slice()))?;
         let row_indices_end = selectors
             .len()
@@ -295,13 +286,14 @@ impl Serialize for super::FeatureMultiInstanceOutputLane {
             }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
-            "selector_source_offsets",
-            &IterWire(selectors.iter().map(|token| token.offset)),
-        )?;
-        wire.serialize_entry(
+        serialize_column(&mut wire, "selector_source_offsets", selectors, |token| {
+            token.offset
+        })?;
+        serialize_column(
+            &mut wire,
             "trailing_object_index_source_offsets",
-            &IterWire(references.iter().map(|token| token.offset)),
+            references,
+            |token| token.offset,
         )?;
         wire.end()
     }

@@ -13,7 +13,7 @@ use crate::om::datum_plane_header::{
 };
 use crate::om::reference_index::PayloadIndexToken;
 use serde::{
-    ser::{SerializeSeq, SerializeStruct},
+    ser::{SerializeMap, SerializeSeq},
     Deserialize, Serialize,
 };
 
@@ -68,7 +68,7 @@ pub(in crate::native) fn feature_datum_plane_headers(
     collect_operation_records(
         container,
         "datum-plane-header",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(header) =
                 datum_plane_header::datum_plane_payload_header(record.payload_view())
             else {
@@ -262,21 +262,24 @@ impl Serialize for FeatureDatumPlaneHeader {
             };
         let descriptor_columns = [descriptor];
         let has_objects = objects.iter().any(Option::is_some);
-        let mut fields = serializer.serialize_struct("HeaderWire", 14)?;
-        fields.serialize_field("id", &self.id)?;
-        fields.serialize_field("operation_label", &self.operation_label)?;
-        fields.serialize_field("control", &self.control)?;
-        fields.serialize_field("declared_count", &declared_count)?;
-        fields.serialize_field("branch_tag", &branch_tag)?;
+        let mut fields = serializer.serialize_map(None)?;
+        super::borrowed_wires::serialize_feature_header(
+            &mut fields,
+            &self.id,
+            &self.operation_label,
+        )?;
+        fields.serialize_entry("control", &self.control)?;
+        fields.serialize_entry("declared_count", &declared_count)?;
+        fields.serialize_entry("branch_tag", &branch_tag)?;
         if descriptor.is_some() {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_indices",
                 &ColumnList {
                     columns: &descriptor_columns,
                     field: ColumnField::Value,
                 },
             )?;
-            fields.serialize_field(
+            fields.serialize_entry(
                 "raw_descriptor_indices",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -285,14 +288,14 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if has_objects {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_indices",
                 &ColumnList {
                     columns: &objects,
                     field: ColumnField::Value,
                 },
             )?;
-            fields.serialize_field(
+            fields.serialize_entry(
                 "raw_object_indices",
                 &ColumnList {
                     columns: &objects,
@@ -301,7 +304,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if descriptor.is_some_and(|column| column.block.is_some()) {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_data_blocks",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -314,7 +317,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             .flatten()
             .any(|column| column.block.is_some())
         {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_data_blocks",
                 &ColumnList {
                     columns: &objects,
@@ -323,7 +326,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if descriptor.is_some() {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_source_offsets",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -332,7 +335,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if has_objects {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_source_offsets",
                 &ColumnList {
                     columns: &objects,
@@ -340,7 +343,7 @@ impl Serialize for FeatureDatumPlaneHeader {
                 },
             )?;
         }
-        fields.serialize_field("source_offset", &source_offset)?;
+        fields.serialize_entry("source_offset", &source_offset)?;
         fields.end()
     }
 }

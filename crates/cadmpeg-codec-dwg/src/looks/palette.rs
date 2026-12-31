@@ -525,6 +525,11 @@ pub(crate) fn resolve_entity_look(
     let default_look = ResolvedLook::default();
     let parent = enclosing.unwrap_or(&default_look);
 
+    let layer_color_book_missing = layer
+        .is_some_and(|l| classify_color(&l.color) == ColorSource::BookHandle)
+        && layer
+            .and_then(|l| direct_rgb(&l.color, None, dbcolors))
+            .is_none();
     let layer_rgb = layer
         .and_then(|l| direct_rgb(&l.color, None, dbcolors))
         .unwrap_or(DEFAULT_FOREGROUND_RGB);
@@ -563,6 +568,9 @@ pub(crate) fn resolve_entity_look(
                     parent.color_book.clone(),
                 )
             } else {
+                if layer_color_book_missing {
+                    color_book_unresolved = true;
+                }
                 let nm = layer.and_then(|l| l.color.name.clone());
                 let bk = layer.and_then(|l| l.color.book_name.clone());
                 (layer_rgb, nm, bk)
@@ -839,5 +847,76 @@ mod tests {
             &dbcolors,
         );
         assert_eq!(r_byblock_layer_alpha.color.to_rgba8(), [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn layer_color_book_missing_reports_unresolved_unless_inheriting_layer_zero() {
+        use crate::dialect::DwgVersion;
+        use crate::model::DwgDatabase;
+
+        let db = DwgDatabase::new(DwgVersion::Ac1032, 30);
+        let dbcolors = HashMap::new();
+        let bylayer = DwgColor {
+            index: 256,
+            ..DwgColor::default()
+        };
+        let layer_book = LayerEntry {
+            handle: 0x20,
+            name: "Walls".to_owned(),
+            color: DwgColor {
+                flag: 0x40,
+                ..DwgColor::default()
+            },
+            ..LayerEntry::default()
+        };
+        let resolved_named = resolve_entity_look(
+            &db,
+            &EntityLookInput {
+                color: &bylayer,
+                color_book_handle: None,
+                ltype_flags: 0,
+                ltype_handle: None,
+                linewt_code: None,
+                plotstyle_flags: 0,
+                plotstyle_handle: None,
+                material_flags: 0,
+                material_handle: None,
+                invisible: 0,
+                layer: Some(&layer_book),
+            },
+            None,
+            &dbcolors,
+        );
+        assert!(resolved_named.color_book_unresolved);
+
+        let layer_zero_book = LayerEntry {
+            handle: 0x21,
+            name: "0".to_owned(),
+            color: DwgColor {
+                flag: 0x40,
+                ..DwgColor::default()
+            },
+            ..LayerEntry::default()
+        };
+        let enclosing = ResolvedLook::default();
+        let resolved_zero_in_insert = resolve_entity_look(
+            &db,
+            &EntityLookInput {
+                color: &bylayer,
+                color_book_handle: None,
+                ltype_flags: 0,
+                ltype_handle: None,
+                linewt_code: None,
+                plotstyle_flags: 0,
+                plotstyle_handle: None,
+                material_flags: 0,
+                material_handle: None,
+                invisible: 0,
+                layer: Some(&layer_zero_book),
+            },
+            Some(&enclosing),
+            &dbcolors,
+        );
+        assert!(!resolved_zero_in_insert.color_book_unresolved);
     }
 }

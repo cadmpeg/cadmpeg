@@ -171,9 +171,12 @@ impl DraftIdentityFrame {
         identity: String,
         offset: u64,
     ) -> Result<Self, &'static str> {
-        let parsed = Prefix::read(prefix)
-            .filter(|parsed| parsed.byte_len() == prefix.len())
-            .ok_or("prefix is not a complete draft identity prefix")?;
+        let parsed = super::check_wire(
+            Prefix::read(prefix),
+            |parsed| parsed.byte_len() == prefix.len(),
+            "prefix is not a complete draft identity prefix",
+            "prefix is not a complete draft identity prefix",
+        )?;
         if parsed.form() != form {
             return Err("form disagrees with prefix");
         }

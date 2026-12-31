@@ -135,23 +135,13 @@ macro_rules! checked_header {
         impl OperationHeader<$offset> {
             pub(crate) fn new(offset: $offset, objects: HeaderReferences) -> Option<Self> {
                 let start = offset.checked_add(<$offset>::from(FIXED_HEADER_LEN))?;
-                let width = |token: &Option<FeatureReferenceToken>| {
-                    token
-                        .as_ref()
-                        .map_or(1, |token| usize::from(token.byte_len()))
-                };
-                let object_offsets: [$offset; 4] = super::compact::positioned_compact_stream(
-                    &objects.0,
-                    start,
-                    width,
-                    |_, current| current,
-                )
-                .collect::<Vec<_>>()
-                .try_into()
-                .ok()?;
-                let objects_len =
-                    u8::try_from(super::compact::byte_len_sum(objects.0.iter(), width)).ok()?;
-                let end_offset = start.checked_add(<$offset>::from(objects_len))?;
+                let (object_offsets, end_offset) =
+                    super::compact::compact_offsets(&objects.0, start, |token| {
+                        token
+                            .as_ref()
+                            .map_or(1, |token| usize::from(token.byte_len()))
+                    })?;
+                let objects_len = u8::try_from(end_offset.checked_sub(start)?).ok()?;
                 let byte_len = FIXED_HEADER_LEN.checked_add(objects_len)?;
                 Some(Self {
                     offset,

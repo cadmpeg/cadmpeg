@@ -761,13 +761,8 @@ pub(in crate::native) fn feature_symbolic_threads(
     collect_operation_records(
         container,
         "symbolic-thread",
-        |section, record, entry_offset, _id, operation_label| {
+        |section, record, entry_offset, (section_key, operation_ordinal), _| {
             let Some(frames) = symbolic_thread_text_frames(record.payload_view()) else {
-                return Ok(None);
-            };
-            let Some((section_key, operation_ordinal)) =
-                super::parse_operation_label(&operation_label)
-            else {
                 return Ok(None);
             };
             let construction =
@@ -887,7 +882,7 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lanes(
     collect_operation_records(
         container,
         "simple-hole-repeated-scalar-lane",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(pair) = crate::om::simple_hole_repeated_scalar_lane(record.payload_view())
             else {
                 return Ok(None);
@@ -958,7 +953,7 @@ pub(in crate::native) fn feature_simple_hole_repeated_scalar_lane_block_referenc
     collect_operation_records(
         container,
         "simple-hole-repeated-scalar-lane-block-references",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(prefix) = stores.unique(&operation_label) else {
                 return Ok(None);
             };
@@ -1134,7 +1129,7 @@ pub(in crate::native) fn feature_hole_package_construction_group_lanes(
     super::collect_operation_records(
         container,
         "hole-package-construction-group-lane",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(lane) = crate::om::hole_package_construction_group_lane(record.payload_view())
             else {
                 return Ok(None);

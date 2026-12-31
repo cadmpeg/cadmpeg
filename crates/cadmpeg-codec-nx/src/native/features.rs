@@ -3789,12 +3789,6 @@ fn history_key(id: &str) -> &str {
     id.rsplit_once('#').map_or("unknown", |(_, key)| key)
 }
 
-fn parse_operation_label(operation_label: &str) -> Option<(&str, usize)> {
-    let key = operation_label.strip_prefix("nx:feature-history:operation-label#")?;
-    let (section_key, ord) = key.rsplit_once('-')?;
-    Some((section_key, ord.parse().ok()?))
-}
-
 fn format_feature_history_id(
     kind: &'static str,
     section_key: &str,
@@ -4172,10 +4166,7 @@ pub(super) fn feature_boolean_operations(
     collect_operation_records(
         container,
         "boolean",
-        |section, record, entry_offset, id, operation_label| {
-            let Some((section_key, _)) = parse_operation_label(&operation_label) else {
-                return Ok(None);
-            };
+        |section, record, entry_offset, (section_key, _), (id, operation_label)| {
             if indexed_section.as_deref() != Some(section_key) {
                 indexed_section = Some(section_key.to_owned());
                 by_offset.clear();
@@ -4232,10 +4223,7 @@ pub(super) fn feature_operation_records(
     let mut records = collect_operation_records(
         container,
         "operation-record",
-        |section, record, entry_offset, id, operation_label| {
-            let Some((_, operation_ordinal)) = parse_operation_label(&operation_label) else {
-                return Ok(None);
-            };
+        |section, record, entry_offset, (_, operation_ordinal), (id, operation_label)| {
             let stable_identity = operation_header_identity_key(
                 record.label().header.objects().values(),
                 &block_identities,
@@ -4722,60 +4710,43 @@ pub(super) fn feature_operation_object_references(
             "operation-data-block-reference"
         }
     };
-    let indexed = container.indexed_om_sections();
-    let mut references = Vec::new();
-    visit_feature_history_operation_records(
+    collect_resolved_feature_references(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
-            let fields = crate::om::direct_reference::operation_reference_fields(
-                record.payload_view(),
-                kind,
-            );
-            for (ordinal, reference) in fields.into_iter().enumerate() {
-                let Some(offset) = u64::try_from(reference.offset())
-                    .ok()
-                    .and_then(|offset| entry_offset.checked_add(offset))
-                else {
-                    continue;
-                };
-                let Some(frame) = crate::om::direct_reference::DirectReferenceFrame::<u64>::new(
-                    reference.kind(),
-                    reference.object(),
-                    offset,
-                ) else {
-                    continue;
-                };
-                let Some(ordinal_u32) = u32::try_from(ordinal).ok() else {
-                    continue;
-                };
-
-                references.push(FeatureOperationObjectReference {
-                    id: format_feature_history_id(
-                        stem,
-                        section_key,
-                        operation_ordinal,
-                        Some(ordinal),
-                    ),
-                    operation_label: format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    operation_record: format_feature_history_id(
-                        "operation-record",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    ordinal: ordinal_u32,
-                    data_block: unique_offset_data_block_id(&indexed, frame.object().value()),
-                    frame,
-                });
+        stem,
+        "NX operation reference ordinal exceeds u32",
+        |payload, entry_offset| {
+            let fields = crate::om::direct_reference::operation_reference_fields(payload, kind);
+            Ok(Some(
+                fields
+                    .into_iter()
+                    .filter_map(|reference| {
+                        let offset = crate::om::checked_relocate(entry_offset, reference.offset())?;
+                        let frame = crate::om::direct_reference::DirectReferenceFrame::<u64>::new(
+                            reference.kind(),
+                            reference.object(),
+                            offset,
+                        )?;
+                        Some((frame, offset))
+                    })
+                    .collect(),
+            ))
+        },
+        |frame| frame.object().value(),
+        |id, operation_label, ordinal, frame, data_block, _source_offset| {
+            FeatureOperationObjectReference {
+                id,
+                operation_record: operation_label.replacen(
+                    "operation-label",
+                    "operation-record",
+                    1,
+                ),
+                operation_label,
+                ordinal,
+                data_block,
+                frame,
             }
         },
-    )?;
-    Ok(references)
+    )
 }
 
 pub(super) fn feature_operation_common_frames(
@@ -4788,10 +4759,7 @@ pub(super) fn feature_operation_common_frames(
         |_section, section_key, entry_offset, operation_ordinal, record| {
             let decoded = crate::om::operation_common_frames(record.payload_view());
             for (ordinal, frame) in decoded.into_iter().enumerate() {
-                let Some(offset) = u64::try_from(frame.offset())
-                    .ok()
-                    .and_then(|offset| entry_offset.checked_add(offset))
-                else {
+                let Some(offset) = crate::om::checked_relocate(entry_offset, frame.offset()) else {
                     continue;
                 };
                 let Some(ordinal_u32) = u32::try_from(ordinal).ok() else {
@@ -4850,8 +4818,7 @@ pub(super) fn feature_operation_terminal_frames(
 
             let immediate_common_frame = decoded
                 .immediate_common_frame_offset
-                .and_then(|offset| u64::try_from(offset).ok())
-                .and_then(|offset| entry_offset.checked_add(offset))
+                .and_then(|offset| crate::om::checked_relocate(entry_offset, offset))
                 .and_then(|offset| {
                     crate::om::unique_candidate(common_frames.iter().filter(|common| {
                         common.operation_record == operation_record
@@ -4859,9 +4826,7 @@ pub(super) fn feature_operation_terminal_frames(
                     }))
                     .map(|common| common.id.as_str())
                 });
-            let Some(offset) = u64::try_from(decoded.frame.offset())
-                .ok()
-                .and_then(|offset| entry_offset.checked_add(offset))
+            let Some(offset) = crate::om::checked_relocate(entry_offset, decoded.frame.offset())
             else {
                 return Ok(());
             };
@@ -4970,9 +4935,7 @@ pub(super) fn feature_payload_strings(
                 let Some(ordinal_u32) = u32::try_from(ordinal).ok() else {
                     continue;
                 };
-                let Some(source_offset) = u64::try_from(value.offset)
-                    .ok()
-                    .and_then(|offset| entry_offset.checked_add(offset))
+                let Some(source_offset) = crate::om::checked_relocate(entry_offset, value.offset)
                 else {
                     continue;
                 };
@@ -5025,9 +4988,8 @@ where
                     }
                     None => None,
                 };
-                let Some(source_offset) = u64::try_from(reference.offset)
-                    .ok()
-                    .and_then(|offset| entry_offset.checked_add(offset))
+                let Some(source_offset) =
+                    crate::om::checked_relocate(entry_offset, reference.offset)
                 else {
                     continue;
                 };
@@ -5252,11 +5214,10 @@ pub(super) fn feature_input_blocks(
                 let Some(data_block) = unique_offset_data_block_id(&indexed, object.value()) else {
                     continue;
                 };
-                let Some(source_offset) =
-                    u64::try_from(label.header.object_offsets()[input_slot.index()])
-                        .ok()
-                        .and_then(|offset| entry_offset.checked_add(offset))
-                else {
+                let Some(source_offset) = crate::om::checked_relocate(
+                    entry_offset,
+                    label.header.object_offsets()[input_slot.index()],
+                ) else {
                     continue;
                 };
 
@@ -5374,30 +5335,52 @@ fn column_slots_by_block<'a>(
         }
     }
     for row in linked_rows {
-        for (slot, token) in ColumnRowSlot::ALL
+        let items = om::column_row::wire::target_and_index_blocks(
+            &row.frame.target_index(),
+            &row.frame.indices(),
+            |block| block,
+        );
+        let offsets = [
+            row.frame.target_index().offset,
+            row.frame.indices()[0].offset,
+            row.frame.indices()[1].offset,
+            row.frame.indices()[2].offset,
+        ];
+        for (slot, (target, offset)) in ColumnRowSlot::ALL
             .into_iter()
-            .zip(std::iter::once(row.frame.target_index()).chain(row.frame.indices()))
+            .zip(items.into_iter().zip(offsets))
         {
             push(
-                token.target,
+                target,
                 &row.id,
                 ColumnIndexRowKind::LinkedIndex,
                 slot,
-                token.offset,
+                offset,
             );
         }
     }
     for row in target_rows {
-        for (slot, token) in ColumnRowSlot::ALL
+        let items = om::column_row::wire::target_and_index_blocks(
+            &row.frame.target_index(),
+            &row.frame.indices(),
+            |block| block,
+        );
+        let offsets = [
+            row.frame.target_index().offset,
+            row.frame.indices()[0].offset,
+            row.frame.indices()[1].offset,
+            row.frame.indices()[2].offset,
+        ];
+        for (slot, (target, offset)) in ColumnRowSlot::ALL
             .into_iter()
-            .zip(std::iter::once(row.frame.target_index()).chain(row.frame.indices()))
+            .zip(items.into_iter().zip(offsets))
         {
             push(
-                token.target,
+                target,
                 &row.id,
                 ColumnIndexRowKind::TargetIndex,
                 slot,
-                token.offset,
+                offset,
             );
         }
     }
@@ -5625,7 +5608,7 @@ pub(super) fn feature_datum_csys_constructions(
     collect_operation_records(
         container,
         "datum-csys-construction",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(field) = crate::om::datum_csys::datum_csys_references(record.payload_view())
             else {
                 return Ok(None);
@@ -5784,17 +5767,9 @@ pub(super) fn dense_resolved_group<'a, T>(
     mut group: Vec<&'a T>,
     ordinal: impl Fn(&T) -> u32,
     block: impl Fn(&'a T) -> Option<&'a str>,
-    require_single_store: bool,
 ) -> Option<Vec<&'a T>> {
     group.sort_by_key(|item| ordinal(item));
-    if !has_dense_ordinals(&group, ordinal) {
-        return None;
-    }
-    let blocks = group
-        .iter()
-        .map(|item| block(item))
-        .collect::<Option<Vec<_>>>()?;
-    if require_single_store && !payload_content::blocks_share_one_store(&blocks) {
+    if !has_dense_ordinals(&group, ordinal) || group.iter().any(|item| block(item).is_none()) {
         return None;
     }
     Some(group)
@@ -5827,7 +5802,7 @@ fn relocate_scalar_lane<F: crate::om::scalar_run::ScalarFrame>(
 fn build_payload_scalar(
     id: String,
     operation_label: String,
-    construction_payload: String,
+    payload: FeatureScalarPayload,
     ordinal: u32,
     field: crate::om::ConstructionPayloadScalarField,
     joined: &JoinedPayload,
@@ -5837,9 +5812,7 @@ fn build_payload_scalar(
     Some(FeaturePayloadScalar {
         id,
         operation_label,
-        payload: FeatureScalarPayload::Construction {
-            construction_payload,
-        },
+        payload,
         ordinal,
         field_code: field.field_code,
         scalar: field.scalar,
@@ -5855,8 +5828,8 @@ pub(super) fn collect_operation_records<R>(
         &crate::om::Section<'_>,
         crate::om::operation_record::OperationRecord<'_>,
         u64,
-        String,
-        String,
+        (&str, usize),
+        (String, String),
     ) -> Result<Option<R>, CodecError>,
 ) -> Result<Vec<R>, CodecError> {
     let mut out = Vec::new();
@@ -5866,7 +5839,13 @@ pub(super) fn collect_operation_records<R>(
             let id = format_feature_history_id(id_kind, section_key, operation_ordinal, None);
             let operation_label =
                 format_feature_history_id("operation-label", section_key, operation_ordinal, None);
-            if let Some(item) = decode(section, record, entry_offset, id, operation_label)? {
+            if let Some(item) = decode(
+                section,
+                record,
+                entry_offset,
+                (section_key, operation_ordinal),
+                (id, operation_label),
+            )? {
                 out.push(item);
             }
             Ok(())
@@ -5887,7 +5866,7 @@ pub(super) fn collect_parameter_class_envelopes<F, R>(
     collect_operation_records(
         container,
         id_kind,
-        |section, record, entry_offset, id, operation_label| {
+        |section, record, entry_offset, _, (id, operation_label)| {
             let Some((field, class_index, byte_len)) = read(record.payload_view()) else {
                 return Ok(None);
             };
@@ -5916,7 +5895,7 @@ pub(super) fn collect_operation_lanes<Raw, Out>(
     collect_operation_records(
         container,
         id_family,
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             Ok(read(record.payload_view(), entry_offset)
                 .map(|lane| project(id, operation_label, entry_offset, lane)))
         },
@@ -6365,19 +6344,16 @@ pub(super) fn feature_datum_csys_payload_scalars(
         "NX datum CSYS scalar ordinal exceeds u32",
         crate::om::construction_payload_scalar_fields,
         |payload, id, ordinal, scalar, joined| {
-            let source_offset = joined.source_offset_at(scalar.offset)?;
-            Some(FeaturePayloadScalar {
+            build_payload_scalar(
                 id,
-                operation_label: payload.operation_label.clone(),
-                payload: FeatureScalarPayload::DatumCsys {
+                payload.operation_label.clone(),
+                FeatureScalarPayload::DatumCsys {
                     datum_csys_payload: payload.id.clone(),
                 },
                 ordinal,
-                field_code: scalar.field_code,
-                scalar: scalar.scalar,
-                payload_offset: cadmpeg_core::decode::u64_from_index(scalar.offset),
-                source_offset,
-            })
+                scalar,
+                joined,
+            )
         },
     )
 }
@@ -6687,7 +6663,6 @@ pub(super) fn feature_sketch_construction_inputs(
             field,
             |reference| reference.position.ordinal(),
             |reference| reference.data_block.as_deref(),
-            false,
         ) else {
             continue;
         };
@@ -6901,7 +6876,9 @@ pub(super) fn feature_sketch_payload_scalars(
             Ok(build_payload_scalar(
                 id,
                 construction.operation_label.clone(),
-                construction_payload,
+                FeatureScalarPayload::Construction {
+                    construction_payload,
+                },
                 ordinal_u32,
                 field,
                 joined,
@@ -7346,7 +7323,6 @@ pub(super) fn feature_sketch_preceding_named_point_uses(
             operation_references,
             |reference| reference.position.ordinal(),
             |reference| reference.data_block.as_deref(),
-            false,
         ) else {
             continue;
         };

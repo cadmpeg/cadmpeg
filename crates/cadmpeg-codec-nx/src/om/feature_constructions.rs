@@ -876,12 +876,11 @@ pub(crate) fn parse_chamfer_construction(
     for _ in 0..15 {
         read_om_scalar(payload, &mut at)?;
     }
-    let t0 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t0.raw().len())?;
-    let t1 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t1.raw().len())?;
-    let t2 = PayloadIndexToken::read(payload.get(at..)?)?;
-    at = at.checked_add(t2.raw().len())?;
+    let [t0, t1, t2]: [PayloadIndexToken; 3] =
+        super::read_fixed_array(payload, &mut at, |bytes, offset| {
+            let tok = PayloadIndexToken::read(bytes.get(offset..)?)?;
+            Some((tok, tok.raw().len()))
+        })?;
     if payload.get(at) != Some(&0xff) {
         return None;
     }

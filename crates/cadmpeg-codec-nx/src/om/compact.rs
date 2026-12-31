@@ -147,13 +147,26 @@ pub(crate) fn byte_len_sum<T>(
         .sum()
 }
 
+pub(crate) fn compact_offsets<Item, O: CheckedOffset, const N: usize>(
+    items: &[Item; N],
+    mut offset: O,
+    width: impl Fn(&Item) -> usize,
+) -> Option<([O; N], O)> {
+    let mut out = [offset; N];
+    for (slot, item) in out.iter_mut().zip(items) {
+        *slot = offset;
+        offset = offset.checked_add_usize(width(item))?;
+    }
+    Some((out, offset))
+}
+
 pub(crate) fn compact_targets_byte_len<'a, T: 'a>(
     items: impl IntoIterator<Item = Option<&'a CompactIndexTarget<T>>>,
-) -> Option<u16> {
-    u16::try_from(byte_len_sum(items, |slot| {
-        slot.map_or(1, |t| usize::from(t.atom.byte_len()))
-    }))
-    .ok()
+) -> u16 {
+    items
+        .into_iter()
+        .map(|slot| slot.map_or(1, |t| u16::from(t.atom.byte_len())))
+        .sum()
 }
 
 impl From<CompactIndexAtom> for CompactIndexTarget<()> {

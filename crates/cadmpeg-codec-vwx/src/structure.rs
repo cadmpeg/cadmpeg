@@ -4645,4 +4645,45 @@ mod tests {
         );
         ctx.finish_session().unwrap();
     }
+
+    #[test]
+    fn object_unresolved_palette_color_reports_loss() {
+        let layout = RecordHeaderLayout::V200;
+        let mut payload = vec![0_u8; 0x20];
+        payload[0x08..0x0a].copy_from_slice(&999_u16.to_le_bytes()); // fill_palette_idx (OOB)
+        payload[0x14..0x18].copy_from_slice(&1_i32.to_le_bytes()); // fill_style != 0
+        let body = build_record(layout, kind::LINE_2D, 0, 0, ROOT_ADDR, uuid(1), &payload);
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&body, &arena, &DecodePolicy::default()).unwrap();
+        let work = WorkBudget::new(20_000);
+        let tree = RecordTree::parse(&ctx, view, layout, &work).unwrap();
+        let tables = DocumentTables::default();
+        let inputs = StructureInputs {
+            ctx: &ctx,
+            tree: &tree,
+            doc_header: None,
+            tables: &tables,
+            format_version: 210,
+            solid_hints: &[],
+            work: &work,
+        };
+        let offsets = VersionOffsets::for_format_version(210).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        let mut builder = StructureBuilder::new(&inputs, offsets, &mut ir, &mut losses);
+        assert!(builder
+            .resolve_object_appearance(tree.get(0).unwrap())
+            .is_none());
+        assert_eq!(builder.unresolved_palette_colors, 1);
+        builder.report_deferred_summaries();
+        assert!(
+            losses.iter().any(|l| {
+                l.code.namespace() == "vwx"
+                    && l.code.local_code() == "appearance.palette-color-unresolved"
+            }),
+            "expected appearance.palette-color-unresolved from object path, got: {losses:?}"
+        );
+        ctx.finish_session().unwrap();
+    }
 }

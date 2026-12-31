@@ -802,6 +802,24 @@ pub(crate) struct Swp104PayloadLeadingBranch {
 }
 
 impl Swp104PayloadLeadingBranch {
+    pub(crate) fn frame_layout(
+        leading_zero: bool,
+        state_len: usize,
+        member_widths: impl IntoIterator<Item = usize>,
+        successor_width: usize,
+    ) -> Option<(u64, u64, u64)> {
+        let members_pos = 40_u64.checked_add(u64::from(leading_zero))?;
+        let members_len = member_widths
+            .into_iter()
+            .try_fold(0_u64, crate::om::checked_relocate)?;
+        let successor_pos =
+            crate::om::checked_relocate(members_pos.checked_add(members_len)?, state_len)?
+                .checked_add(3)?;
+        let byte_len =
+            crate::om::checked_relocate(successor_pos, successor_width)?.checked_add(1)?;
+        Some((members_pos, successor_pos, byte_len))
+    }
+
     pub(crate) fn consecutive_column_indices(
         indices: impl IntoIterator<Item = reference_index::PayloadIndexToken>,
     ) -> bool {
@@ -2046,15 +2064,13 @@ pub(crate) fn swp104_payload_leading_branch(
     ) {
         return None;
     }
-    let member_bytes = members
-        .as_slice()
-        .iter()
-        .try_fold(0_usize, |total, token| total.checked_add(token.raw().len()))?;
-    let byte_len = 44_usize
-        .checked_add(usize::from(leading_zero))?
-        .checked_add(member_bytes)?
-        .checked_add(state_lane.byte_len())?
-        .checked_add(successor.raw().len())?;
+    let (_, _, byte_len) = Swp104PayloadLeadingBranch::frame_layout(
+        leading_zero,
+        state_lane.byte_len(),
+        members.as_slice().iter().map(|token| token.raw().len()),
+        successor.raw().len(),
+    )?;
+    let byte_len = usize::try_from(byte_len).ok()?;
     Some(Swp104PayloadLeadingBranch {
         parameter_class_index,
         scalars,

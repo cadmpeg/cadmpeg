@@ -723,7 +723,6 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
             graph,
             |reference| reference.ordinal,
             |reference| reference.data_block.as_deref(),
-            true,
         ) else {
             continue;
         };
