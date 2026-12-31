@@ -1305,7 +1305,7 @@ mod tests {
     #[test]
     fn a_string_with_an_unpaired_surrogate_is_recorded_as_replaced() {
         // A bit short of one unit, then the lone high surrogate D800.
-        let bytes = [0x40, 0x40, 0x00, 0x36, 0x00];
+        let bytes = [0x40, 0x40, 0x36, 0x00];
         let mut reader = BitReader::new(&bytes, DwgVersion::Ac1032, 30).unwrap();
         assert!(!reader.replaced_text());
         assert_eq!(reader.read_tu().unwrap(), "\u{fffd}");

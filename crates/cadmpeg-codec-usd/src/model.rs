@@ -1175,7 +1175,7 @@ impl Builder<'_, '_, '_, '_> {
                 .ok_or_else(|| CodecError::malformed("subdivision count overflows"))?;
         }
         if let (Some((_, values)), Some(_)) = (mesh.colors.as_ref(), space) {
-            for value in values.iter() {
+            for value in values {
                 self.issues.note_clamped(key, value);
             }
         }

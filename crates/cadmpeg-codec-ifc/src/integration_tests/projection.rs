@@ -606,7 +606,9 @@ fn a_surface_style_value_outside_the_unit_range_is_reported() {
     let body = "\
         #50=IFCCOLOURRGB('Red',1.,0.,0.);\n\
         #51=IFCSURFACESTYLERENDERING(#50,1.5,$,$,$,$,$,$,.NOTDEFINED.);\n\
-        #52=IFCSURFACESTYLE('RedStyle',.BOTH.,(#51));\n";
+        #52=IFCSURFACESTYLE('RedStyle',.BOTH.,(#51));\n\
+        #53=IFCCARTESIANPOINT((0.,0.,0.));\n\
+        #54=IFCSTYLEDITEM(#53,(#52),$);\n";
     let zip = make_zip(&[("model.ifc", &synthetic_ifc("IFC2X3", "2;1", body))]);
     let (_, losses) = decode_ir(&zip);
     assert!(losses

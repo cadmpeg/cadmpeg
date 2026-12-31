@@ -280,9 +280,14 @@ fn a_body_without_a_name_is_visible_where_the_design_states_visibility() {
 
 #[test]
 fn a_hidden_body_is_written_as_hidden() {
-    let (ir, _, _) = looks(|document| {
+    let bytes = crate::test_support::cached_design_editing(|document| {
         document["visibility"] = json!({"hidden_bodies": ["Body1"]});
     });
+    let ir = SolidcraftCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap()
+        .ir()
+        .clone();
     let plan = SolidcraftEncoder::new()
         .plan(
             EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
