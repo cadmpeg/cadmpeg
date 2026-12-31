@@ -426,6 +426,12 @@ pub(crate) enum SldprtLossCode {
     /// The assembly gives a flexible part a shape of its own, which is not
     /// transferred; the occurrence keeps the shape of the part document.
     AssemblyFlexiblePartShapeNotTransferred => ("assembly.flexible-part-shape-not-transferred", Error, AssemblyPlacementsNotTransferred),
+    /// The assembly stores a component body that it changed, and the section
+    /// is not joined to one placed component.
+    AssemblyComponentBodiesNotTransferred => ("assembly.component-bodies-not-transferred", Error, GeometryNotTransferred),
+    /// A component shows the solids that the assembly changed, and an unchanged
+    /// solid or a surface body of its part is not stated for it.
+    AssemblyComponentSurfaceBodiesUnstated => ("assembly.component-surface-bodies-unstated", Warning, GeometryNotTransferred),
     /// The assembly hides or shows a component inside a sub-assembly, and the
     /// record of that choice is not resolved.
     AssemblyNestedVisibilityNotTransferred => ("assembly.nested-visibility-not-transferred", Warning, AssemblyPlacementsNotTransferred),
@@ -1092,6 +1098,8 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.flexible-part-shape-not-transferred",
+                "assembly.component-bodies-not-transferred",
+                "assembly.component-surface-bodies-unstated",
                 "assembly.nested-visibility-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.mirror-not-typed",

@@ -1047,6 +1047,32 @@ fn a_virtual_component_section_key_is_its_name_after_the_folder() {
 }
 
 #[test]
+fn a_component_body_section_states_its_configuration_and_stamp() {
+    use super::{component_body_key, component_body_section, is_partition_section};
+    let name = "Config-3_caBodyPartition_00000000000000af";
+    let key = component_body_key(name).expect("a component body name");
+    assert_eq!(key.configuration, 3);
+    for section in [
+        "Attachments/Config-3_caBodyPartition_00000000000000af",
+        "attachments\\config-3_CABODYPARTITION_00000000000000AF",
+        "Attachments/Config-3_caBodyPartition_00000000000000af__ZLB",
+    ] {
+        assert_eq!(component_body_section(section), Some(key));
+        assert!(!is_partition_section(section));
+    }
+    for section in [
+        name,
+        "Contents/Config-3_caBodyPartition_00000000000000af",
+        "Attachments/Config-_caBodyPartition_00000000000000af",
+        "Attachments/Config-3_caBodyPartition_af",
+        "Attachments/Config-3_caBodyPartition_+0000000000000af",
+        "Attachments/Config-3-Partition",
+    ] {
+        assert_eq!(component_body_section(section), None);
+    }
+}
+
+#[test]
 fn stock_body_section_role_requires_a_configuration_suffix() {
     for name in [
         "Contents/Config-0-StockBodies",

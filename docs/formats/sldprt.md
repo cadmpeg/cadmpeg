@@ -5205,6 +5205,36 @@ A flexible sub-assembly also has records whose paths start in its own document. 
 
 A choice that differs from the component's own state is an override of the root occurrence, with the path below it and `visible` (CADIR §8.1). When one reference does not lead to an object of its class, a list with more than one component has no state, or two `Contents/CMgr` sections differ, no choice is transferred. One `assembly.nested-visibility-not-transferred` loss counts the choices that are not transferred.
 
+### 11.12 Component bodies that the assembly changed
+
+A feature of the assembly, for example a cut, can change the solids of a component in the assembly only. The part document keeps its bodies, and the assembly document stores the changed solids of the component in one section, `Attachments/Config-<n>_caBodyPartition_<stamp>`. `<n>` is the index of the assembly configuration in decimal digits, and `<stamp>` has 16 hexadecimal digits. The section holds a Parasolid partition (§3). It is not the partition of a configuration (§3.2).
+
+The model of the active configuration in the component tree (§11.1) can have one `swUserComponentList` child. Each `swUserComponent` child of the list names a component that the features of the assembly reach, also one that they do not change:
+
+| Attribute | Value |
+| --- | --- |
+| `swReference` | The path of the component: `<instance name>@<name>` steps, from the outermost component to the component itself, separated by `/`. In the first step, `<name>` is the reference of the configuration, not the name of the assembly document |
+| `swBodyStreamNames` | A list of section names without the folder, each in brackets: `[Config-<n>_caBodyPartition_<stamp>]` |
+| `swBodyXform` | The placement of the component: 16 numbers, a row-vector matrix with the translation in metres |
+
+The attribute `swValue` is not read. An element whose section the document does not hold names a component without changed bodies. This is a normal state and gives no loss.
+
+The bodies of a section are in the coordinates of the part. `swBodyXform` repeats the placement of the component, so the decoder does not apply it to them.
+
+The decoder follows the instance names of `swReference` from the root model, one instance name for each step, and does not compare the names after `@`. The bodies of the section are `instance_bodies` of the root definition at that path (CADIR §8.1), and are not in `bodies` of a definition. The decoder joins a section only when all of these conditions hold:
+
+- `<n>` is the active configuration. When the document does not state the active configuration (§3.3), it is the one configuration of the stored sections that the list names.
+- One element names the section, and it is the only section of that configuration that the elements of the component name. A section that is left out for another reason counts too, and so does one that the document does not hold, so that a component does not show a part of its changed solids.
+- Each step of the path leads to one placed instance, and the last one places a part. A component whose document is a `.sldasm` file is not a part, also where the component tree does not list its components.
+- No other section has the same name and other contents.
+- The section gives a body.
+
+A section that fails another condition than the first is left out of the model. The `assembly.component-bodies-not-transferred` losses state the number of these sections and the reasons, and their components keep the bodies of the part document. The sections of other configurations are counted in one `assembly.configurations-not-transferred` loss.
+
+A section holds the changed solids only. A surface body of the part is not in it, and the instance does not show one. One `assembly.component-surface-bodies-unstated` loss names the components with changed bodies. The names of the faces, edges and vertices of the changed bodies are not read, so a reference does not resolve in them by name.
+
+When the decoder places no component of the assembly, the sections are bodies of the document, and the root definition lists them.
+
 ## 12. Codec digests
 
 The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) holds the SHA-256 digests below. Each digest covers the canonical JSON of the records its row names, as the decode states them; `sldprt_pmi_local_sha256` covers their compact JSON. Each covers values computed with floating-point functions.

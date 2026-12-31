@@ -43,6 +43,7 @@ pub(super) struct NativeAssembly {
     /// Whether a part instance of any model has a shape of its own. Such an
     /// instance can be suppressed, or belong to another configuration.
     states_own_shape: bool,
+    user_components: Vec<super::component_bodies::UserComponent>,
 }
 
 /// A part instance that has a shape of its own in the assembly.
@@ -137,6 +138,13 @@ impl NativeAssembly {
     /// in the active configuration or in another one, suppressed or not.
     pub(super) fn state_own_shape(&mut self) {
         self.states_own_shape = true;
+    }
+
+    pub(super) fn set_user_components(
+        &mut self,
+        components: Vec<super::component_bodies::UserComponent>,
+    ) {
+        self.user_components = components;
     }
 
     /// The flexible parts that the root model places, with their names.
@@ -265,6 +273,8 @@ impl NativeAssembly {
             root_instances: self.root_instances,
             mirrors: Vec::new(),
             keeps_design: false,
+            user_components: self.user_components,
+            changed_components: Vec::new(),
         }
     }
 
