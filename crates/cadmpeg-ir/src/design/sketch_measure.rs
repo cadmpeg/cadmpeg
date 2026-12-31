@@ -614,7 +614,10 @@ impl Shape {
         Some(Residual::positions(point, middle, tolerance))
     }
 
-    fn mirrors(self, other: Self, about: Self, tolerance: &impl Tolerance) -> Option<Residual> {
+    /// How far `other` is from the image of `self` in `about`, a line or a
+    /// point. `None` where the two kinds do not decide it.
+    #[must_use]
+    pub fn mirrors(self, other: Self, about: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         let across = |first: Vector3, second| match about {
             Self::Line(line) => Some(line.mirrors(first, second, tolerance)),
             Self::Point(center) => {

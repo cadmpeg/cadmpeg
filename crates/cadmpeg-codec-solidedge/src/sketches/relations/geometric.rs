@@ -23,8 +23,8 @@ use super::dimensions::SavedGeometry;
 use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
-    constraint_id, constraint_id_indexed, point_number_selector, point_position, MemberOutcome,
-    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_START, UNDECIDED,
+    constraint_id, constraint_id_indexed, point_number_selector, MemberOutcome, PointKind,
+    RelationCtx, SEL_CENTER, SEL_END, SEL_START, UNDECIDED,
 };
 use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, symmetric_2d};
 use crate::proxy::PROXY_CLASS;
@@ -501,6 +501,8 @@ fn reflect_across_line(point: (f64, f64), origin: (f64, f64), unit: (f64, f64)) 
     (2.0 * fx - point.0, 2.0 * fy - point.1)
 }
 
+/// Whether `a` and `b` mirror each other about the segment `axis`. The shape
+/// of an elliptical arc has no range, so the ends of one are compared here.
 fn symmetric_curves(
     axis: &PlanarCurve,
     a: &PlanarCurve,
@@ -515,109 +517,33 @@ fn symmetric_curves(
     if len <= EPS_DIST_MM {
         return Err("degenerate symmetry axis");
     }
-    let origin = (p0.u, p0.v);
-    let unit = (dx / len, dy / len);
-    let close = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= EPS_OFFSET_MM;
-    let reflected_ends_match = |a: &PlanarCurve, b: &PlanarCurve| -> bool {
-        let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(a), curve_ends(b)) else {
-            return false;
-        };
-        let r0 = reflect_across_line(a0, origin, unit);
-        let r1 = reflect_across_line(a1, origin, unit);
-        if !((close(r0, b0) && close(r1, b1)) || (close(r0, b1) && close(r1, b0))) {
-            return false;
-        }
-        match (
-            point_position(a, PointKind::Midpoint),
-            point_position(b, PointKind::Midpoint),
-        ) {
-            (Some(ma), Some(mb)) => close(reflect_across_line(ma, origin, unit), mb),
-            _ => false,
-        }
+    let [Some(axis), Some(first), Some(second)] = [axis, a, b].map(Shape::of_planar) else {
+        return Err("unsupported operand type");
     };
-    match (a, b) {
-        (PlanarCurve::Line { start: a0, end: a1 }, PlanarCurve::Line { start: b0, end: b1 }) => {
-            let (a0, a1, b0, b1) = (a0.get(), a1.get(), b0.get(), b1.get());
-            let r0 = reflect_across_line((a0.u, a0.v), origin, unit);
-            let r1 = reflect_across_line((a1.u, a1.v), origin, unit);
-            let direct = close(r0, (b0.u, b0.v)) && close(r1, (b1.u, b1.v));
-            let swapped = close(r0, (b1.u, b1.v)) && close(r1, (b0.u, b0.v));
-            Ok(direct || swapped)
-        }
-        (
-            PlanarCurve::Circle {
-                center: ac,
-                radius: ar,
-            },
-            PlanarCurve::Circle {
-                center: bc,
-                radius: br,
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
-            Ok(close(rc, (bc.u, bc.v)) && (ar.get() - br.get()).abs() <= EPS_OFFSET_MM)
-        }
-        (
-            PlanarCurve::Arc {
-                center: ac,
-                radius: ar,
-                ..
-            },
-            PlanarCurve::Arc {
-                center: bc,
-                radius: br,
-                ..
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
-            if !close(rc, (bc.u, bc.v)) || (ar.get() - br.get()).abs() > EPS_OFFSET_MM {
+    let mirrored = first
+        .mirrors(second, axis, &SavedGeometry)
+        .ok_or("unsupported operand type")?
+        .holds();
+    let (PlanarCurve::Ellipse { range: first, .. }, PlanarCurve::Ellipse { range: second, .. }) =
+        (a, b)
+    else {
+        return Ok(mirrored);
+    };
+    match (first, second) {
+        (None, None) => Ok(mirrored),
+        (Some(_), Some(_)) => {
+            let origin = (p0.u, p0.v);
+            let unit = (dx / len, dy / len);
+            let (Ok(Some(first)), Ok(Some(second))) = (curve_ends(a), curve_ends(b)) else {
                 return Ok(false);
-            }
-            Ok(reflected_ends_match(a, b))
+            };
+            let close =
+                |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= EPS_OFFSET_MM;
+            let [r0, r1] = first.map(|end| reflect_across_line(end, origin, unit));
+            let [b0, b1] = second;
+            Ok(mirrored && ((close(r0, b0) && close(r1, b1)) || (close(r0, b1) && close(r1, b0))))
         }
-        (
-            PlanarCurve::Ellipse {
-                center: ac,
-                major: am,
-                radii: ar,
-                range: arange,
-            },
-            PlanarCurve::Ellipse {
-                center: bc,
-                major: bm,
-                radii: br,
-                range: brange,
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
-            if !close(rc, (bc.u, bc.v))
-                || (ar[0].get() - br[0].get()).abs() > EPS_OFFSET_MM
-                || (ar[1].get() - br[1].get()).abs() > EPS_OFFSET_MM
-            {
-                return Ok(false);
-            }
-            let [mx, my] = am.get();
-            let [bx, by] = bm.get();
-            let proj = mx * unit.0 + my * unit.1;
-            let (rx, ry) = (2.0 * proj * unit.0 - mx, 2.0 * proj * unit.1 - my);
-            if (rx * by - ry * bx).abs() > EPS_PARALLEL {
-                return Ok(false);
-            }
-            match (arange, brange) {
-                (None, None) => Ok(true),
-                (Some(_), Some(_)) => Ok(reflected_ends_match(a, b)),
-                _ => Ok(false),
-            }
-        }
-        (PlanarCurve::Point(ap), PlanarCurve::Point(bp)) => {
-            let (ap, bp) = (ap.get(), bp.get());
-            let rp = reflect_across_line((ap.u, ap.v), origin, unit);
-            Ok(close(rp, (bp.u, bp.v)))
-        }
-        _ => Err("unsupported operand type"),
+        _ => Ok(false),
     }
 }
 
