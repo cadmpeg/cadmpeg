@@ -3284,7 +3284,7 @@ Offsets are relative to the recipe prefix. N variable-length counted operand gro
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 10 | `zero_run_10` | `bytes[10]` | little | spec | stores ten zero bytes |
 | 10 | 4 | `constant_one` | `u32` | little | spec | `u32 1` |
-| 14 | 4 | `group_count` | `u32` | little | spec | a `u32 N` with `N >= 4`, and exactly `N` groups |
+| 14 | 4 | `group_count` | `u32` | little | spec | a positive `u32 N`, and exactly `N` groups |
 
 ## `combine_standard_operation_prefix`
 

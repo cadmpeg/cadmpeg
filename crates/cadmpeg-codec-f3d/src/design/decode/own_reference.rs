@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
-use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
+use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 
 /// Six zero bytes and the u32 values `1` and `3` before the operand count. The
 /// zero bytes end the ten that open a prefix, or the last reference to the
@@ -22,6 +22,8 @@ const FROM_LAST_REFERENCE: usize = 8;
 /// The own reference, the discriminator, the zero entry count and the length
 /// of the family name.
 const FROM_OWN_REFERENCE_TO_NAME: usize = 16;
+/// The same fields of a grouped prefix, whose names have no discriminator.
+const FROM_GROUPED_OWN_REFERENCE_TO_NAME: usize = 12;
 
 /// The end of the operands of a recipe prefix.
 struct ClosingTable {
@@ -31,15 +33,30 @@ struct ClosingTable {
 
 /// Offset of the own Design reference of the recipe whose family name starts
 /// at `name_at`. The recipe record starts at or after `floor`.
-pub(super) fn offset(bytes: &[u8], floor: usize, name_at: usize) -> Option<usize> {
+pub(super) fn offset(
+    bytes: &[u8],
+    floor: usize,
+    name_at: usize,
+    kind: ConstructionRecipeKind,
+) -> Option<usize> {
+    let prefix = || bytes.get(floor..name_at.checked_sub(size_of::<u32>())?);
     let before_table = || {
-        let prefix = bytes.get(floor..name_at.checked_sub(size_of::<u32>())?)?;
-        closing_table(prefix)?
+        closing_table(prefix()?)?
             .at
             .checked_sub(FROM_LAST_REFERENCE)?
             .checked_add(floor)
     };
-    before_table().or_else(|| name_at.checked_sub(FROM_OWN_REFERENCE_TO_NAME))
+    let grouped = || {
+        kind == ConstructionRecipeKind::Face
+            && prefix().is_some_and(super::dimension_frames::ends_with_plain_grouped_prefix)
+    };
+    before_table().or_else(|| {
+        name_at.checked_sub(if grouped() {
+            FROM_GROUPED_OWN_REFERENCE_TO_NAME
+        } else {
+            FROM_OWN_REFERENCE_TO_NAME
+        })
+    })
 }
 
 /// Whether a closing table with entries follows the operands of the recipe
