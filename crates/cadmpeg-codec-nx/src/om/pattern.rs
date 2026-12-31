@@ -7,7 +7,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
 use super::branch_items::BranchItems;
-use super::compact::encoded_len;
+use super::compact::byte_len_sum;
 use super::scalar::{
     is_shifted_ieee_f32_marker, is_shifted_ieee_f64_marker, shifted_four_bytes, ShiftedBinary64,
 };
@@ -223,7 +223,7 @@ impl PatternInstance {
     }
 
     fn byte_len(&self) -> usize {
-        encoded_len(self.0.iter().map(StateIndexToken::raw))
+        byte_len_sum(&self.0, |token| token.raw().len())
     }
 }
 

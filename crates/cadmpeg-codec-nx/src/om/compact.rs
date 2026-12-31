@@ -35,11 +35,6 @@ pub(crate) fn row_indices<const N: usize>(
     std::array::from_fn(|i| atom(values[i], raw[i].as_ref(), "indices/raw_indices"))
 }
 
-/// The bytes that a run of encoded tokens takes.
-pub(super) fn encoded_len<'a>(tokens: impl IntoIterator<Item = &'a [u8]>) -> usize {
-    tokens.into_iter().map(<[u8]>::len).sum()
-}
-
 impl CompactIndexAtom {
     /// Reads one atom and returns it with its width.
     pub(super) fn read_sized(bytes: &[u8]) -> Option<(Self, usize)> {
@@ -152,11 +147,22 @@ pub(crate) fn positioned_compact_stream<'a, Item: 'a, Out: 'a, O: CheckedOffset 
 pub(crate) fn byte_len_sum<T>(
     items: impl IntoIterator<Item = T>,
     width: impl Fn(T) -> usize,
-) -> u64 {
-    items
+) -> usize {
+    items.into_iter().map(width).sum()
+}
+
+/// The end of a frame of `fixed_bytes` and tokens of the given widths that
+/// starts at `offset`, or `None` if it does not fit `u64`.
+pub(crate) fn checked_frame_end(
+    offset: u64,
+    fixed_bytes: u64,
+    widths: impl IntoIterator<Item = usize>,
+) -> Option<u64> {
+    widths
         .into_iter()
-        .map(|item| cadmpeg_core::decode::u64_from_index(width(item)))
-        .sum()
+        .try_fold(offset.checked_add(fixed_bytes)?, |end, width| {
+            end.checked_add(cadmpeg_core::decode::u64_from_index(width))
+        })
 }
 
 pub(crate) fn compact_offsets<Item, O: CheckedOffset, const N: usize>(

@@ -28,7 +28,10 @@ impl<B> ThruCurveBranch<B> {
     pub(crate) fn terminal_position(&self) -> u64 {
         [
             3_u64,
-            super::compact::byte_len_sum(self.members.as_slice(), |(token, _)| token.raw().len()),
+            u64_from_index(super::compact::byte_len_sum(
+                self.members.as_slice(),
+                |(token, _)| token.raw().len(),
+            )),
             2_u64,
             u64_from_index(self.members.state_lane_len()),
             3_u64,

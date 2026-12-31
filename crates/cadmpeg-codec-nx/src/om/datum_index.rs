@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::compact::{
-    encoded_len, CheckedOffset, CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex,
+    byte_len_sum, CheckedOffset, CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex,
 };
 use cadmpeg_core::decode::View;
 
@@ -24,7 +24,7 @@ impl<O> DatumIndexLane<O> {
         self.trailer
     }
     fn byte_len(&self) -> Option<u16> {
-        let indices = encoded_len(self.indices.as_slice().iter().map(CompactIndexAtom::raw));
+        let indices = byte_len_sum(self.indices.as_slice(), |atom| atom.raw().len());
         u16::try_from(indices).ok()?.checked_add(7_u16)
     }
 }

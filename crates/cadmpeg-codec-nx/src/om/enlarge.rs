@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::compact::encoded_len;
+use super::compact::byte_len_sum;
 use super::operation_record::OperationPayload;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
 use super::scalar::{PayloadScalarAtom, PayloadScalarEncoding};
@@ -28,10 +28,10 @@ impl EnlargeEnvelope {
     pub(crate) fn byte_len(&self) -> usize {
         [
             5_usize,
-            encoded_len(self.references.iter().map(|r| r.raw())),
+            byte_len_sum(&self.references, |r| r.raw().len()),
             self.middle.raw().len(),
             SCALAR_PREFIX.len(),
-            encoded_len(self.scalars.iter().map(|s| s.raw())),
+            byte_len_sum(&self.scalars, |s| s.raw().len()),
             REFERENCE_PREFIX.len(),
             SUFFIX.len(),
         ]

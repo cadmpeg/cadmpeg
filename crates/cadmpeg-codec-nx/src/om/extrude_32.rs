@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::branch_items::BranchItems;
+use super::compact::{byte_len_sum, checked_frame_end};
 use super::compact::{CompactIndexAtom, WrappedCompactIndex};
 use super::operation_record::OperationBodyInput;
 use super::reference_index::FeatureReferenceToken;
@@ -32,28 +33,22 @@ impl<B> Extrude32Frame<B> {
         second: BranchItems<(CompactIndexAtom, B)>,
         terminal: FeatureReferenceToken,
     ) -> Result<Self, &'static str> {
-        let atoms_len = 4_u64
-            .checked_mul(cadmpeg_core::decode::u64_from_index(atoms.len()))
-            .ok_or("source_offset: extrusion branch end overflows")?;
-        let first_offset = origin
-            .checked_add(15_u64)
-            .and_then(|at| at.checked_add(atoms_len))
-            .ok_or("source_offset: extrusion branch end overflows")?;
-        let second_offset = first_offset
-            .checked_add(super::compact::byte_len_sum(first.as_slice(), |(t, _)| {
-                t.raw().len()
-            }))
-            .and_then(|at| at.checked_add(2_u64))
-            .ok_or("source_offset: extrusion branch end overflows")?;
-        let terminal_offset = second_offset
-            .checked_add(super::compact::byte_len_sum(second.as_slice(), |(t, _)| {
-                t.raw().len()
-            }))
-            .and_then(|at| at.checked_add(2_u64))
-            .ok_or("source_offset: extrusion branch end overflows")?;
-        super::checked_relocate(terminal_offset, terminal.raw().len())
-            .and_then(|at| at.checked_add(2_u64))
-            .ok_or("source_offset: extrusion branch end overflows")?;
+        let end = |offset, fixed, width| {
+            checked_frame_end(offset, fixed, [width])
+                .ok_or("source_offset: extrusion branch end overflows")
+        };
+        let first_offset = end(origin, 15, byte_len_sum(atoms.as_slice(), |_| 4))?;
+        let second_offset = end(
+            first_offset,
+            2,
+            byte_len_sum(first.as_slice(), |(t, _)| t.raw().len()),
+        )?;
+        let terminal_offset = end(
+            second_offset,
+            2,
+            byte_len_sum(second.as_slice(), |(t, _)| t.raw().len()),
+        )?;
+        end(terminal_offset, 2, terminal.raw().len())?;
         Ok(Self {
             origin,
             first_offset,

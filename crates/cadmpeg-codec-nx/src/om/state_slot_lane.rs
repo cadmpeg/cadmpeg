@@ -74,14 +74,10 @@ impl StateSlotLane<u64> {
         offset: u64,
         slots: StateSlots<Option<StateIndexToken>>,
     ) -> Result<Self, &'static str> {
-        let byte_len = slots
+        let widths = slots
             .iter()
-            .try_fold(5_u64, |len, (_, slot)| {
-                len.checked_add(u64::from(slot.map_or(1, StateIndexToken::byte_len)))
-            })
-            .ok_or("source_offset: slot-lane extent overflows")?;
-        let end_offset = offset
-            .checked_add(byte_len)
+            .map(|(_, slot)| usize::from(slot.map_or(1, StateIndexToken::byte_len)));
+        let end_offset = super::compact::checked_frame_end(offset, 5, widths)
             .ok_or("source_offset: slot-lane extent overflows")?;
         Ok(Self {
             offset,

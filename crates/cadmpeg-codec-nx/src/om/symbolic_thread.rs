@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::compact::encoded_len;
+use super::compact::byte_len_sum;
 use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
@@ -80,8 +80,8 @@ impl SymbolicThreadWitness {
     }
 
     pub(crate) fn byte_len(&self) -> usize {
-        let coords = self.coordinates.iter().map(|c| c.byte_len()).sum::<usize>();
-        let tails = encoded_len(self.tail_references.iter().map(|t| t.raw()));
+        let coords = byte_len_sum(&self.coordinates, |c| c.byte_len());
+        let tails = byte_len_sum(&self.tail_references, |t| t.raw().len());
         [
             coords,
             coords,

@@ -254,18 +254,10 @@ pub(crate) fn checked_token_frame_end<'a>(
     tokens: impl IntoIterator<Item = Option<&'a PayloadIndexToken>>,
     err: &'static str,
 ) -> Result<u64, &'static str> {
-    let width = tokens
+    let widths = tokens
         .into_iter()
-        .try_fold(0_u64, |total, token| {
-            total.checked_add(token.map_or(1, |token| {
-                cadmpeg_core::decode::u64_from_index(token.raw().len())
-            }))
-        })
-        .ok_or(err)?;
-    offset
-        .checked_add(fixed_bytes)
-        .and_then(|end| end.checked_add(width))
-        .ok_or(err)
+        .map(|token| token.map_or(1, |token| token.raw().len()));
+    super::compact::checked_frame_end(offset, fixed_bytes, widths).ok_or(err)
 }
 
 pub(super) fn token_offsets<T>(
