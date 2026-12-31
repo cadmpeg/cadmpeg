@@ -517,12 +517,15 @@ fn connected_marker_arcs_use_their_shared_endpoint_circle() {
         .with_native_ref(Some("line".into()))
         .with_endpoint_refs(vec!["p2".into(), "p0".into()]),
     );
-    assert_eq!(closed_marker_profiles(&entities)[0].len(), 3);
+    assert_eq!(
+        closed_marker_profiles(&entities, &Default::default())[0].len(),
+        3
+    );
     entities
         .last_mut()
         .expect("required invariant")
         .construction = true;
-    assert!(closed_marker_profiles(&entities).is_empty());
+    assert!(closed_marker_profiles(&entities, &Default::default()).is_empty());
     entities.push(
         SketchEntity::new(
             mint::<SketchEntityId>("synthetic:test:id#entity-circle"),
@@ -536,7 +539,7 @@ fn connected_marker_arcs_use_their_shared_endpoint_circle() {
         .with_native_ref(Some("circle".into())),
     );
     assert_eq!(
-        closed_marker_profiles(&entities),
+        closed_marker_profiles(&entities, &Default::default()),
         vec![vec![SketchEntityUse {
             entity: mint::<SketchEntityId>("synthetic:test:id#entity-circle"),
             reversed: false,

@@ -3488,6 +3488,7 @@ fn build_ir(
             )?,
         );
         crate::resolved_features::profiles::project_sketch_block_profiles(
+            ctx,
             &mut read.nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
@@ -3495,7 +3496,7 @@ fn build_ir(
             &histories,
             sketch_lanes,
             &mut pmi_losses,
-        );
+        )?;
         crate::history::bind::bind_unique_sketch_feature(
             &mut read.nodes,
             &read.sketches,

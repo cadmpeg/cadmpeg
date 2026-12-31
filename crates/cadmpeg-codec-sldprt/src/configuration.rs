@@ -555,6 +555,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             )?,
         );
         crate::resolved_features::profiles::project_sketch_block_profiles(
+            ctx,
             &mut nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
@@ -562,7 +563,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             histories,
             scoped_lanes,
             &mut losses,
-        );
+        )?;
         bind_unique_sketch_feature(&mut nodes, &read.sketches, histories, |name| {
             exact.reused_profile(scoped_lanes, name)
         });

@@ -63,8 +63,8 @@ fn shared_endpoint_block_cycles_remain_profile_chains() {
         line("synthetic:test:id#diagonal", "p0", "p2"),
     ];
 
-    assert!(super::closed_marker_profiles(&entities).is_empty());
-    let profiles = closed_marker_profiles_allowing_shared_endpoints(&entities);
+    assert!(super::closed_marker_profiles(&entities, &Default::default()).is_empty());
+    let profiles = closed_marker_profiles_allowing_shared_endpoints(&entities, &Default::default());
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].len(), 4);
 }
@@ -329,7 +329,7 @@ fn a_profile_arc_whose_sweep_opposes_its_endpoint_references_reverses() {
         .unwrap(),
     )
     .with_endpoint_refs(vec!["a".into(), "b".into()]);
-    let profiles = super::closed_marker_profiles(&[chord, arc]);
+    let profiles = super::closed_marker_profiles(&[chord, arc], &Default::default());
     assert_eq!(profiles.len(), 1);
     assert_eq!(
         profiles[0]
@@ -416,7 +416,7 @@ fn a_closed_ellipse_and_a_loop_with_an_elliptic_arc_are_profiles() {
         sketch_entity(&sketch, half, ellipse(bounds), "half", &["right", "left"]),
         sketch_entity(&sketch, chord, line, "chord", &["left", "right"]),
     ];
-    let profiles = super::closed_marker_profiles(&entities);
+    let profiles = super::closed_marker_profiles(&entities, &Default::default());
     let ids = profiles
         .iter()
         .map(|profile| {
@@ -440,7 +440,7 @@ fn a_closed_spline_is_a_profile() {
     let id = "synthetic:test:id#spline";
     let ends = ["corner", "corner"];
     let entities = [sketch_entity(&sketch, id, closed, "spline", &ends)];
-    let profiles = super::closed_marker_profiles(&entities);
+    let profiles = super::closed_marker_profiles(&entities, &Default::default());
     let [profile] = profiles.as_slice() else {
         panic!("one profile: {profiles:?}");
     };
