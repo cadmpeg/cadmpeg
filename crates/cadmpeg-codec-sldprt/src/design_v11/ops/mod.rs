@@ -528,8 +528,8 @@ impl Out {
         notes.extend(SldprtLossCode::DesignInContextCopyUnread.notes_about(
             &self.foreign.picked,
             "an operand is an entity of another document of the assembly that the part is edited \
-             in; the geometry that the part backs up with the reference stays in the native \
-             stream",
+             in; of the geometry that the part backs up with the reference, only the plane of a \
+             flat face that an extrude ends at is read; the rest stays in the native stream",
         ));
         notes.extend(SldprtLossCode::DesignInContextConfigurationAssumed.notes_about(
             &self.foreign.configured,

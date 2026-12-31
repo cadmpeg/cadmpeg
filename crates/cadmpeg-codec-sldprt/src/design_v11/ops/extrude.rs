@@ -14,7 +14,8 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeDraft, Ex
 use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, LimitOffset, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
-use cadmpeg_ir::design::selection::{Picked, SetSelection};
+use cadmpeg_ir::design::selection::{Picked, SetSelection, Witness};
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -1369,9 +1370,17 @@ impl Reader<'_> {
         if let Some(WalkedFace {
             list,
             foreign: Some(foreign),
+            plane,
         }) = walked
         {
-            if let Some(picks) = named(std::iter::once(self.foreign(list, foreign))) {
+            let picked = self.foreign(list, foreign).map(|picked| Picked {
+                witness: plane.as_deref().map(|plane| Witness {
+                    surface: Some(InlineSurface::Plane(*plane)),
+                    ..Witness::default()
+                }),
+                ..picked
+            });
+            if let Some(picks) = named(std::iter::once(picked)) {
                 return self.selection(picks);
             }
         }
