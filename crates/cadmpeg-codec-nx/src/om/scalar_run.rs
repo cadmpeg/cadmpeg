@@ -42,6 +42,46 @@ pub(crate) struct FramedScalarRun<F: ScalarFrame, O> {
     values: NonEmpty<(F::Atom, O)>,
 }
 
+impl<F: ScalarFrame> FramedScalarRun<F, u64> {
+    /// The run that the parallel columns of a stored lane state.
+    pub(crate) fn from_columns<V, R>(
+        form: F,
+        offset: u64,
+        (values, raw_values): (Vec<V>, Vec<R>),
+        value_payload_offsets: Vec<u64>,
+        value_source_offsets: Vec<u64>,
+        atom: impl Fn(V, R) -> Result<F::Atom, String>,
+        (atom_name, length_error): (&str, &str),
+    ) -> Result<Self, String> {
+        let count = values.len();
+        if raw_values.len() != count
+            || value_payload_offsets.len() != count
+            || value_source_offsets.len() != count
+        {
+            return Err(length_error.into());
+        }
+        let values = values
+            .into_iter()
+            .zip(raw_values)
+            .zip(value_source_offsets)
+            .map(|((value, raw), source)| Ok((atom(value, raw)?, source)))
+            .collect::<Result<Vec<_>, String>>()?;
+        let values = NonEmpty::from_admitted_vec(values)
+            .ok_or_else(|| format!("values must contain a {atom_name} atom"))?;
+        let run = Self::new(form, offset, values)?;
+        if !run
+            .iter()
+            .map(|(offset, _, _)| offset)
+            .eq(value_payload_offsets)
+        {
+            return Err(format!(
+                "value_payload_offsets must follow the contiguous {atom_name} atoms"
+            ));
+        }
+        Ok(run)
+    }
+}
+
 impl<F: ScalarFrame, O> FramedScalarRun<F, O> {
     pub(crate) fn new(
         form: F,

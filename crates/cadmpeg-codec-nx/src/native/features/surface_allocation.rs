@@ -333,23 +333,41 @@ pub(in crate::native) fn feature_surface_construction_payloads(
     Ok((output, conflicting_labels.len()))
 }
 
-fn push_surface_reference<'a>(
+/// The records that `ids` name, when each belongs to `op` and they stand in
+/// ordinal order from zero.
+fn owned_in_order<'a, T>(
+    by_id: &std::collections::HashMap<&str, Option<&'a T>>,
+    ids: &[String],
+    owned: impl Fn(&'a T) -> bool,
+    ordinal: impl Fn(&T) -> u32,
+) -> Option<Vec<&'a T>> {
+    let records = ids
+        .iter()
+        .map(|id| {
+            by_id
+                .get(id.as_str())
+                .copied()
+                .flatten()
+                .filter(|r| owned(r))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    has_dense_ordinals(&records, ordinal).then_some(records)
+}
+
+fn push_surface_references<'a>(
     by_id: &std::collections::HashMap<&str, Option<&'a FeatureSurfaceConstructionReference>>,
     op: &str,
-    id: &str,
-    ordinal: usize,
+    ids: &[String],
     rows: &mut Vec<(&'a str, u32, u64)>,
-    fail: impl Fn() -> cadmpeg_ir::native::NativeConvertError,
-) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
-    let Some(Some(reference)) = by_id.get(id) else {
-        return Err(fail());
-    };
-    if reference.operation_label != op || usize::try_from(reference.ordinal).ok() != Some(ordinal) {
-        return Err(fail());
+) -> Option<()> {
+    for reference in owned_in_order(by_id, ids, |r| r.operation_label == op, |r| r.ordinal)? {
+        rows.push((
+            reference.data_block.as_deref()?,
+            reference.token.value(),
+            reference.source_offset,
+        ));
     }
-    let block = reference.data_block.as_deref().ok_or_else(fail)?;
-    rows.push((block, reference.token.value(), reference.source_offset));
-    Ok(())
+    Some(())
 }
 
 pub(in crate::native) fn admit_surface_allocations(
@@ -416,9 +434,13 @@ pub(in crate::native) fn admit_surface_allocations(
             return Err(fail());
         }
         let mut rows = Vec::new();
-        for (ordinal, id) in payload.construction_references.iter().enumerate() {
-            push_surface_reference(&envelopes_by_id, op, id, ordinal, &mut rows, fail)?;
-        }
+        push_surface_references(
+            &envelopes_by_id,
+            op,
+            &payload.construction_references,
+            &mut rows,
+        )
+        .ok_or_else(fail)?;
         let owned_branches = match &payload.sources {
             SurfaceAllocationSources::Skin {
                 construction_branches,
@@ -427,24 +449,22 @@ pub(in crate::native) fn admit_surface_allocations(
                 construction_branches,
                 post_branch_references,
             } => {
-                for (ordinal, id) in post_branch_references.iter().enumerate() {
-                    push_surface_reference(&post_by_id, op, id, ordinal, &mut rows, fail)?;
-                }
+                push_surface_references(&post_by_id, op, post_branch_references, &mut rows)
+                    .ok_or_else(fail)?;
                 construction_branches
             }
         };
         if branch_counts.get(op).map_or(0, Vec::len) != owned_branches.0.len() {
             return Err(fail());
         }
-        for (ordinal, id) in owned_branches.0.iter().enumerate() {
-            let Some(Some(branch)) = branches_by_id.get(id.as_str()) else {
-                return Err(fail());
-            };
-            if branch.operation_label != op
-                || usize::try_from(branch.ordinal()).ok() != Some(ordinal)
-            {
-                return Err(fail());
-            }
+        for branch in owned_in_order(
+            &branches_by_id,
+            &owned_branches.0,
+            |b| b.operation_label == op,
+            FeatureSurfaceConstructionBranch::ordinal,
+        )
+        .ok_or_else(fail)?
+        {
             push_branch_source_rows(branch, &mut rows).ok_or_else(fail)?;
         }
         rows.sort_by_key(|a| a.2);

@@ -9,6 +9,7 @@ use crate::container::Container;
 use crate::om::branch_items::BranchItems;
 use crate::om::delete_references::DeleteReferences;
 use crate::om::reference_index::PayloadIndexToken;
+use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -50,16 +51,6 @@ struct DeleteReferenceFieldWire {
     object_index_source_offsets: Vec<u64>,
 }
 
-struct Sequence<I>(I);
-impl<I: Iterator + Clone> Serialize for Sequence<I>
-where
-    I::Item: Serialize,
-{
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.clone())
-    }
-}
-
 impl Serialize for FeatureDeleteReferenceField {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         const NULL_TOKEN: &[u8] = &[0xff];
@@ -91,7 +82,7 @@ impl Serialize for FeatureDeleteReferenceField {
         wire.serialize_entry("source_offset", &self.references.offset())?;
         wire.serialize_entry(
             "object_index_source_offsets",
-            &Sequence(self.references.reference_offsets()),
+            &IterWire(self.references.reference_offsets()),
         )?;
         wire.end()
     }

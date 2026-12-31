@@ -2212,13 +2212,6 @@ impl From<FeatureSketchPayloadScalarLane> for FeatureSketchPayloadScalarLaneWire
 impl TryFrom<FeatureSketchPayloadScalarLaneWire> for FeatureSketchPayloadScalarLane {
     type Error = String;
     fn try_from(wire: FeatureSketchPayloadScalarLaneWire) -> Result<Self, Self::Error> {
-        let count = wire.values.len();
-        if wire.raw_values.len() != count
-            || wire.value_payload_offsets.len() != count
-            || wire.value_source_offsets.len() != count
-        {
-            return Err("sketch values, raw_values, value_payload_offsets, and value_source_offsets must have equal lengths".into());
-        }
         let form = SketchScalarLaneForm::from_discriminator(&wire.discriminator)?;
         let offset = wire
             .value_payload_offsets
@@ -2229,26 +2222,18 @@ impl TryFrom<FeatureSketchPayloadScalarLaneWire> for FeatureSketchPayloadScalarL
                 wire.discriminator.len(),
             ))
             .ok_or("value_payload_offsets must follow the discriminator")?;
-        let values = wire
-            .values
-            .into_iter()
-            .zip(wire.raw_values)
-            .zip(wire.value_source_offsets)
-            .map(|((value, raw), source)| Ok((ShiftedScalar::from_wire(value, &raw)?, source)))
-            .collect::<Result<Vec<_>, String>>()?;
-        let lane = FramedScalarRun::new(
+        let lane = FramedScalarRun::from_columns(
             form,
             offset,
-            NonEmpty::from_admitted_vec(values)
-                .ok_or("values must contain a sketch scalar atom")?,
+            (wire.values, wire.raw_values),
+            wire.value_payload_offsets,
+            wire.value_source_offsets,
+            |value, raw| ShiftedScalar::from_wire(value, &raw),
+            (
+                "sketch scalar",
+                "sketch values, raw_values, value_payload_offsets, and value_source_offsets must have equal lengths",
+            ),
         )?;
-        if !lane
-            .iter()
-            .map(|(offset, _, _)| offset)
-            .eq(wire.value_payload_offsets)
-        {
-            return Err("value_payload_offsets must follow the contiguous scalar atoms".into());
-        }
         if lane.end() != wire.terminator_payload_offset {
             return Err("terminator_payload_offset must follow the last scalar atom".into());
         }
@@ -3818,37 +3803,15 @@ fn binary64_lane_from_wire(
     value_source_offsets: Vec<u64>,
     length_error: &str,
 ) -> Result<FramedScalarRun<ConstructionBinary64Frame, u64>, String> {
-    let count = values.len();
-    if raw_values.len() != count
-        || value_payload_offsets.len() != count
-        || value_source_offsets.len() != count
-    {
-        return Err(length_error.into());
-    }
-    let values = values
-        .into_iter()
-        .zip(raw_values)
-        .zip(value_source_offsets)
-        .map(|((value, raw), source)| {
-            Ok((
-                ConstructionBinary64Frame::atom_from_wire(value, *raw)?,
-                source,
-            ))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let lane = FramedScalarRun::new(
+    FramedScalarRun::from_columns(
         ConstructionBinary64Frame,
         payload_offset,
-        NonEmpty::from_admitted_vec(values).ok_or("values must contain a binary64 atom")?,
-    )?;
-    if !lane
-        .iter()
-        .map(|(offset, _, _)| offset)
-        .eq(value_payload_offsets)
-    {
-        return Err("value_payload_offsets must follow the contiguous binary64 atoms".into());
-    }
-    Ok(lane)
+        (values, raw_values),
+        value_payload_offsets,
+        value_source_offsets,
+        |value, raw| ConstructionBinary64Frame::atom_from_wire(value, *raw),
+        ("binary64", length_error),
+    )
 }
 
 fn format_feature_child_id(parent: &str, suffix: &'static str, ordinal: usize) -> String {

@@ -371,35 +371,18 @@ impl TryFrom<FeatureDraftConstructionBinary32LaneWire> for FeatureDraftConstruct
         if wire.discriminator != branch.discriminator() {
             return Err("discriminator must match branch".into());
         }
-        let count = wire.values.len();
-        if wire.raw_values.len() != count
-            || wire.value_payload_offsets.len() != count
-            || wire.value_source_offsets.len() != count
-        {
-            return Err(
-                "FeatureDraftConstructionBinary32Lane scalar columns must have equal lengths"
-                    .into(),
-            );
-        }
-        let values = wire
-            .values
-            .into_iter()
-            .zip(wire.raw_values)
-            .zip(wire.value_source_offsets)
-            .map(|((value, raw), source)| Ok((ShiftedBinary32::from_wire(value, *raw)?, source)))
-            .collect::<Result<Vec<_>, String>>()?;
-        let lane = FramedScalarRun::new(
+        let lane = FramedScalarRun::from_columns(
             branch,
             wire.payload_offset,
-            NonEmpty::from_admitted_vec(values).ok_or("values must contain a binary32 atom")?,
+            (wire.values, wire.raw_values),
+            wire.value_payload_offsets,
+            wire.value_source_offsets,
+            |value, raw| ShiftedBinary32::from_wire(value, *raw),
+            (
+                "binary32",
+                "FeatureDraftConstructionBinary32Lane scalar columns must have equal lengths",
+            ),
         )?;
-        if !lane
-            .iter()
-            .map(|(offset, _, _)| offset)
-            .eq(wire.value_payload_offsets)
-        {
-            return Err("value_payload_offsets must follow the contiguous binary32 atoms".into());
-        }
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,
