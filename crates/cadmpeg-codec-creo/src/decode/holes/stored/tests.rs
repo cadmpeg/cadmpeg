@@ -197,6 +197,7 @@ fn feat_defs_conflict_is_reported_for_the_hole_that_keeps_its_geometry() {
         panic!("one conflict loss");
     };
     assert_eq!(loss.code, CreoLossCode::FeatureHolePlacementConflict.kind());
+    assert_eq!(loss.entity.as_deref(), Some("creo:model:feature#42"));
 }
 
 #[test]

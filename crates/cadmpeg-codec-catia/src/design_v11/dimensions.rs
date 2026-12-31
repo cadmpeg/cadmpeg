@@ -37,7 +37,6 @@ use super::tree::{Item, SetKind, Tree};
 use super::{pattern_runs, Records, Selections};
 use crate::classes;
 use crate::formula::record::Parameter;
-use crate::ids::neutral_history_id;
 use crate::math::degrees_to_radians;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
@@ -557,11 +556,6 @@ fn unique_names(source: &[String]) -> Vec<String> {
         .iter()
         .map(|name| taken.unique(name, "#", 1))
         .collect()
-}
-
-pub(super) fn parameter_id(entity_id: &str) -> Result<ParameterId, CodecError> {
-    neutral_history_id(entity_id, &cadmpeg_ir::identity_component!("parameter"))
-        .map(ParameterId::from)
 }
 
 #[cfg(test)]

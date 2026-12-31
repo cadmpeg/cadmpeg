@@ -3,16 +3,20 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::{
     polygon_is_simple, polygons_bound_separate_areas, segments_intersect,
 };
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 
 use crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
-use crate::native::paired_records::pair_in_graph;
+use crate::native::paired_records::{pair_in_graph, GraphIndex};
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
 use crate::object_graph::ModelingGraphScope;
 use crate::wire::source_frame::{compact, framed, identity};
@@ -32,10 +36,13 @@ struct Record<'a, 's> {
     key: u32,
 }
 
-struct Graph<'a, 's> {
+/// The members of each open body of a graph that a fill has asked for.
+type OpenBodies = HashMap<u32, Option<HashSet<(u32, u32)>>>;
+
+struct Graph<'a, 's, 'e> {
     root: &'a CatiaObjectGraph,
     catalog: &'a CatiaCatalog,
-    entities: Vec<&'a CatiaEntityRecord>,
+    entities: &'e [&'a CatiaEntityRecord],
     source: View<'s>,
 }
 
@@ -79,7 +86,7 @@ fn definition_identity(entity: &CatiaEntityRecord) -> Option<(u32, u32)> {
     entity.definition_class_and_key()
 }
 
-impl<'a, 's> Graph<'a, 's> {
+impl<'a, 's> Graph<'a, 's, '_> {
     fn schema_index(&self, name: &str) -> Option<u32> {
         let mut entries = self
             .catalog
@@ -93,7 +100,7 @@ impl<'a, 's> Graph<'a, 's> {
     }
 
     fn record(&self, id: u32) -> Option<Record<'a, 's>> {
-        let (entity, object) = pair_in_graph(self.root, &self.entities, id)?;
+        let (entity, object) = pair_in_graph(self.root, self.entities, id)?;
         let frame = framed(self.source, object.byte_offset, object.byte_len, 9)?;
         let mut children =
             frame
@@ -151,7 +158,8 @@ impl<'a, 's> Graph<'a, 's> {
             return Ok(None);
         }
         let mut members = allocate(ctx, count.get(), (0, 0))?;
-        for slot in 0..members.len() {
+        let mut seen = HashSet::new();
+        for member in &mut members {
             let Some(id) = identity(payload) else {
                 return Ok(None);
             };
@@ -164,60 +172,63 @@ impl<'a, 's> Graph<'a, 's> {
             let Some(record) = self.record(id) else {
                 return Ok(None);
             };
-            if record.key != key || members[..slot].iter().any(|(stored, _)| *stored == id) {
+            if record.key != key || !seen.insert(id) {
                 return Ok(None);
             }
-            members[slot] = (id, key);
+            *member = (id, key);
         }
         Ok(Some(members))
+    }
+
+    /// The members of the open body with the number `owner`, where the body
+    /// reads and owns each of them.
+    fn open_body_members(
+        &self,
+        ctx: &DecodeContext<'_>,
+        owner: u32,
+    ) -> Result<Option<HashSet<(u32, u32)>>, CodecError> {
+        let Some(parent) = self.record(owner) else {
+            return Ok(None);
+        };
+        if names(parent.entity, self.catalog) != Some(["GSMTool", "Open_body"]) {
+            return Ok(None);
+        }
+        let mut payload = parent.payload;
+        if payload.u8() != Some(0x3b) {
+            return Ok(None);
+        }
+        let Some(members) = self.persistent_members(ctx, &mut payload)? else {
+            return Ok(None);
+        };
+        if payload.u8() != Some(0xfe) || !payload.is_empty() {
+            return Ok(None);
+        }
+        for &(id, _) in &members {
+            if self.record(id).is_none_or(|member| member.owner != owner) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(members.into_iter().collect()))
     }
 
     fn parent_contains(
         &self,
         ctx: &DecodeContext<'_>,
+        bodies: &mut OpenBodies,
         fill: Record<'_, '_>,
         sketch: Record<'_, '_>,
     ) -> Result<bool, CodecError> {
         if fill.owner != sketch.owner {
             return Ok(false);
         }
-        let Some(parent) = self.record(fill.owner) else {
-            return Ok(false);
+        let members = match bodies.entry(fill.owner) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(slot) => slot.insert(self.open_body_members(ctx, fill.owner)?),
         };
-        if names(parent.entity, self.catalog) != Some(["GSMTool", "Open_body"]) {
-            return Ok(false);
-        }
-        let mut payload = parent.payload;
-        if payload.u8() != Some(0x3b) {
-            return Ok(false);
-        }
-        let Some(members) = self.persistent_members(ctx, &mut payload)? else {
-            return Ok(false);
-        };
-        if payload.u8() != Some(0xfe) || !payload.is_empty() {
-            return Ok(false);
-        }
-        let mut fill_count = 0_usize;
-        let mut sketch_count = 0_usize;
-        for (id, key) in members {
-            let Some(member) = self.record(id) else {
-                return Ok(false);
-            };
-            if member.owner != parent.entity.entity_id {
-                return Ok(false);
-            }
-            add_to(
-                &mut fill_count,
-                usize::from(id == fill.entity.entity_id && key == fill.key),
-                "outer sheet fill match count overflow",
-            )?;
-            add_to(
-                &mut sketch_count,
-                usize::from(id == sketch.entity.entity_id && key == sketch.key),
-                "outer sheet sketch match count overflow",
-            )?;
-        }
-        Ok(fill_count == 1 && sketch_count == 1)
+        Ok(members.as_ref().is_some_and(|members| {
+            members.contains(&(fill.entity.entity_id, fill.key))
+                && members.contains(&(sketch.entity.entity_id, sketch.key))
+        }))
     }
 
     fn sketch_members(
@@ -269,7 +280,7 @@ impl<'a, 's> Graph<'a, 's> {
             };
             if !members.contains(&center)
                 || names(center_record.entity, self.catalog) != Some(["2DLine", "Line"])
-                || !matches!(geometry::flags(center_record.entity, flags), Ok(Some(flags)) if flags & 1 != 0)
+                || !matches!(geometry::flags(center_record.entity, self.catalog, flags), Ok(Some(flags)) if flags & 1 != 0)
             {
                 return Ok(None);
             }
@@ -309,7 +320,7 @@ impl<'a, 's> Graph<'a, 's> {
         sense: u32,
         linear_tolerance: f64,
     ) -> Option<SheetLine> {
-        let forward = match geometry::integer(record.entity, sense)? {
+        let forward = match geometry::integer(record.entity, self.catalog, sense)? {
             1 => true,
             -1 => false,
             _ => return None,
@@ -331,12 +342,12 @@ impl<'a, 's> Graph<'a, 's> {
             (members.contains(&id)
                 && point.owner == record.owner
                 && names(point.entity, self.catalog) == Some(["2DPoint", "Point"]))
-            .then(|| geometry::point(point.entity, data))?
+            .then(|| geometry::point(point.entity, self.catalog, data))?
         };
         let start = point(start_id)?;
         let end = point(end_id)?;
-        let (origin, direction, interval) = geometry::line(record.entity, data)?;
-        for (parameter, point) in interval.into_iter().zip([start, end]) {
+        let (origin, direction, bounds) = geometry::line(record.entity, self.catalog, data)?;
+        for (parameter, point) in bounds.into_iter().zip([start, end]) {
             if (origin.u + parameter * direction.u - point.u)
                 .hypot(origin.v + parameter * direction.v - point.v)
                 > linear_tolerance
@@ -344,7 +355,7 @@ impl<'a, 's> Graph<'a, 's> {
                 return None;
             }
         }
-        Some(SheetLine {
+        let line = SheetLine {
             source_offset: record.entity.byte_offset,
             start_id,
             end_id,
@@ -352,14 +363,30 @@ impl<'a, 's> Graph<'a, 's> {
             end,
             origin,
             direction,
-            interval,
+            interval: bounds,
             forward,
+        };
+        // An edge takes increasing parameters; a line with decreasing bounds
+        // runs from its second point to its first.
+        Some(if bounds[0] < bounds[1] {
+            line
+        } else {
+            SheetLine {
+                start_id: end_id,
+                end_id: start_id,
+                start: end,
+                end: start,
+                interval: [bounds[1], bounds[0]],
+                forward: !forward,
+                ..line
+            }
         })
     }
 
     fn plan(
         &self,
         ctx: &DecodeContext<'_>,
+        bodies: &mut OpenBodies,
         fill: Record<'_, '_>,
         linear_tolerance: f64,
     ) -> Result<Option<SheetPlan>, CodecError> {
@@ -388,7 +415,7 @@ impl<'a, 's> Graph<'a, 's> {
             return Ok(None);
         };
         if names(sketch.entity, self.catalog) != Some(["PRTSketch", "Sketch"])
-            || !self.parent_contains(ctx, fill, sketch)?
+            || !self.parent_contains(ctx, bodies, fill, sketch)?
         {
             return Ok(None);
         }
@@ -405,7 +432,7 @@ impl<'a, 's> Graph<'a, 's> {
             let Some(kind) = names(member.entity, self.catalog) else {
                 return Ok(None);
             };
-            let Ok(member_flags) = geometry::flags(member.entity, flags) else {
+            let Ok(member_flags) = geometry::flags(member.entity, self.catalog, flags) else {
                 return Ok(None);
             };
             if member_flags.is_some_and(|flags| flags & 3 != 0)
@@ -421,7 +448,7 @@ impl<'a, 's> Graph<'a, 's> {
                     if *id != axis_id {
                         return Ok(None);
                     }
-                    let Some(value) = geometry::chart(member.entity, data) else {
+                    let Some(value) = geometry::chart(member.entity, self.catalog, data) else {
                         return Ok(None);
                     };
                     if chart.replace(value).is_some() {
@@ -443,7 +470,7 @@ impl<'a, 's> Graph<'a, 's> {
                 _ => return Ok(None),
             }
         }
-        let Some((origin, u_axis, v_axis)) = chart else {
+        let Some((origin, frame, v_axis)) = chart else {
             return Ok(None);
         };
         lines.truncate(line_count);
@@ -454,7 +481,7 @@ impl<'a, 's> Graph<'a, 's> {
         Ok(Some(SheetPlan {
             source_offset: fill.entity.byte_offset,
             origin,
-            u_axis,
+            frame,
             v_axis,
             components,
         }))
@@ -490,22 +517,6 @@ impl<'a, 's> Graph<'a, 's> {
     }
 }
 
-fn ports(line: &SheetLine) -> (u32, u32) {
-    if line.forward {
-        (line.start_id, line.end_id)
-    } else {
-        (line.end_id, line.start_id)
-    }
-}
-
-fn vertex(line: &SheetLine) -> Point2 {
-    if line.forward {
-        line.start
-    } else {
-        line.end
-    }
-}
-
 fn components(
     ctx: &DecodeContext<'_>,
     lines: &[Option<SheetLine>],
@@ -517,7 +528,7 @@ fn components(
     let mut incoming = std::collections::BTreeMap::new();
     for (index, line) in lines.iter().enumerate() {
         if let Some(line) = line {
-            let (start, end) = ports(line);
+            let [(start, _), (end, _)] = line.ports();
             cadmpeg_core::decode::insert_unique(&mut outgoing, start, index);
             cadmpeg_core::decode::insert_unique(&mut incoming, end, ());
         }
@@ -531,7 +542,7 @@ fn components(
             continue;
         }
         let Some(first) = lines[seed] else { continue };
-        let initial = ports(&first).0;
+        let initial = first.ports()[0].0;
         let mut current = seed;
         let mut count = 0_usize;
         let closed = loop {
@@ -544,7 +555,7 @@ fn components(
             let Some(line) = lines[current] else {
                 break false;
             };
-            let (start, end) = ports(&line);
+            let [(start, _), (end, _)] = line.ports();
             if outgoing.get(&start) != Some(&Some(current))
                 || incoming.get(&start) != Some(&Some(()))
             {
@@ -605,7 +616,13 @@ fn components(
                 .zip(component.iter().cycle().skip(1))
                 .take(component.len())
             {
-                if segments_intersect(line.start, line.end, vertex(a), vertex(b), tolerance) {
+                if segments_intersect(
+                    line.start,
+                    line.end,
+                    a.ports()[0].1,
+                    b.ports()[0].1,
+                    tolerance,
+                ) {
                     return Ok(Vec::new());
                 }
             }
@@ -623,9 +640,9 @@ fn valid_components(
         let Some(first) = component.first() else {
             return Ok(false);
         };
-        *polygon = allocate(ctx, component.len(), vertex(first))?;
+        *polygon = allocate(ctx, component.len(), first.ports()[0].1)?;
         for (slot, line) in polygon.iter_mut().zip(component) {
-            *slot = vertex(line);
+            *slot = line.ports()[0].1;
         }
     }
     let scale = polygons
@@ -653,30 +670,19 @@ pub(super) fn plans(
         return Ok((Vec::new(), 0));
     }
     let linear_tolerance = ENDPOINT_TOLERANCE.min(linear_tolerance);
-    let mut by_graph = std::collections::BTreeMap::new();
-    for entity in &native.entity_records {
-        by_graph
-            .entry(entity.object_graph.as_str())
-            .or_insert_with(Vec::new)
-            .push(entity);
-    }
-    let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
-    let mut catalogs = std::collections::BTreeMap::new();
-    for item in &native.catalogs {
-        cadmpeg_core::decode::insert_unique(&mut catalogs, item.id.as_str(), item);
-    }
+    let index = GraphIndex::new(native);
     let unique_graphs = cadmpeg_core::decode::unique_keys(
         native.object_graphs.iter().map(|graph| graph.id.as_str()),
     );
-    let catalog =
-        |graph: &CatiaObjectGraph| catalogs.get(graph.catalog.as_deref()?).copied().flatten();
     let fill_count: usize = native
         .object_graphs
         .iter()
         .filter(|graph| scope.contains(&graph.id))
-        .filter_map(|graph| catalog(graph).map(|catalog| (graph, catalog)))
+        .filter_map(|graph| index.catalog(graph).map(|catalog| (graph, catalog)))
         .map(|(graph, catalog)| {
-            records(&graph.id)
+            index
+                .entities(&graph.id)
+                .iter()
                 .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
                 .count()
         })
@@ -693,7 +699,7 @@ pub(super) fn plans(
         SheetPlan {
             source_offset: 0,
             origin: Point3::new(0.0, 0.0, 0.0),
-            u_axis: Vector3::new(1.0, 0.0, 0.0),
+            frame: OrthonormalFrame3::IDENTITY,
             v_axis: Vector3::new(0.0, 1.0, 0.0),
             components: Vec::new(),
         },
@@ -704,10 +710,12 @@ pub(super) fn plans(
         if !scope.contains(&graph.id) {
             continue;
         }
-        let Some(catalog) = catalog(graph) else {
+        let Some(catalog) = index.catalog(graph) else {
             continue;
         };
-        let graph_fills = records(&graph.id)
+        let entities = index.entities(&graph.id);
+        let graph_fills = entities
+            .iter()
             .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
             .count();
         if graph_fills == 0 {
@@ -729,27 +737,14 @@ pub(super) fn plans(
             )?;
             continue;
         };
-        let selected = || records(&graph.id);
-        let Some(first) = selected().next() else {
-            add_to(
-                &mut refused,
-                graph_fills,
-                "outer sheet refused fill count overflow",
-            )?;
-            continue;
-        };
-        let mut entities = allocate(ctx, selected().count(), first)?;
-        for (slot, entity) in entities.iter_mut().zip(selected()) {
-            *slot = entity;
-        }
-        entities.sort_unstable_by_key(|entity| entity.entity_id);
         let graph = Graph {
             root: graph,
             catalog,
             entities,
             source: graph_view,
         };
-        for entity in &graph.entities {
+        let mut bodies = OpenBodies::new();
+        for entity in graph.entities {
             if names(entity, catalog) != Some(["GSMFill", "GSMFill"]) {
                 continue;
             }
@@ -757,7 +752,7 @@ pub(super) fn plans(
                 add_to(&mut refused, 1, "outer sheet refused fill count overflow")?;
                 continue;
             };
-            if let Some(plan) = graph.plan(ctx, fill, linear_tolerance)? {
+            if let Some(plan) = graph.plan(ctx, &mut bodies, fill, linear_tolerance)? {
                 result[count] = plan;
                 add_to(&mut count, 1, "outer sheet plan count overflow")?;
             } else {
