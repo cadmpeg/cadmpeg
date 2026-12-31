@@ -2,6 +2,7 @@
 use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::face_operand_history::{
     bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
 };
@@ -50,15 +51,22 @@ pub(super) fn fixture() -> (
             draft.history_state_id = Some(22);
         })
         .unwrap();
-    let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id":"f3d:test:group#1448","scope_record_index":1424,"scope_reference_ordinal":0,
-        "record_index":1448,"byte_offset":0,"class_tag":"338","members":[1451],"member_offsets":[0],
-        "frame":{"member_count_offset":0,"opaque_index":1,"opaque_index_offset":18,
-            "opaque_scalar":0.0,"opaque_scalar_offset":22,"variant":false},
-        "role":0x0000_0011_0000_0000_u64,"extrude_role":"faces","extrude_face_role":"termination",
-        "role_offset":0,"paired_class_tag":"261","paired_byte_offset":0
-    }))
-    .unwrap();
+    let group: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            "f3d:test:group#1448",
+            1424,
+            &[1451],
+            &cadmpeg_core::json!({
+                "record_index": 1448,
+                "class_tag": "338",
+                "role": 0x0000_0011_0000_0000_u64,
+                "extrude_role": "faces",
+                "extrude_face_role": "termination",
+                "paired_class_tag": "261",
+                "paired_byte_offset": 0,
+            }),
+        ))
+        .unwrap();
     let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
         "id":"f3d:test:face-operand#272639","scope_record_index":1424,"scope_reference_ordinal":1,
         "group_record_index":1448,"group_member_ordinal":0,"record_index":1451,"byte_offset":0,
@@ -253,7 +261,7 @@ fn run_steps(
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut own_names,
             histories: &histories,
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },
@@ -299,6 +307,57 @@ fn conflicting_candidates_without_unique_cap_agreement_stay_native() {
             "feature.extrude-target-disputed"
         );
     }
+}
+
+/// f3d.md §3.1: a one-sided Extrude travels to a parallel target plane for both
+/// values of the direction reversal, also to one behind its start plane.
+#[test]
+fn a_target_behind_the_start_plane_is_selected_against_the_stored_reversal() {
+    let (face, slots, losses) = run_configured(false, -20.0, None, |extrusion, _, before| {
+        extrusion.travel.start = TravelStart::ProfilePlane;
+        extrusion.travel.sides = to_face(0.0);
+        before
+            .surface_planes
+            .iter_mut()
+            .find(|plane| plane.surface == 13484)
+            .unwrap()
+            .origin = Point3::new(0.0, 0.0, -20.0);
+    });
+    assert_eq!(face.face, Some((6, 3484)));
+    assert_eq!(slots, [3484]);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_one_sided_travel_with_two_targets_ahead_takes_no_target_behind() {
+    let (mut travel, ..) = fixture();
+    travel.sides = to_face(0.0);
+    let mut before = AsmHistoricalTopology::default();
+    let caps = [(10, 20.0), (11, 30.0), (12, -20.0)].map(|(face, height)| {
+        add_plane(&mut before, face, height);
+        AsmHistoricalPlane {
+            surface: face,
+            origin: Point3::new(0.0, 0.0, height),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+        }
+    });
+    let target = |faces: &[i64]| {
+        target_ahead(
+            &faces.iter().copied().collect(),
+            (
+                (&before, &FacePlanes::new(&before)),
+                &caps.each_ref(),
+                0.0,
+                (LINEAR_TOLERANCE, ANGULAR_TOLERANCE),
+            ),
+            (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)),
+            &travel,
+        )
+    };
+
+    assert_eq!(target(&[10, 11, 12]), None);
+    assert_eq!(target(&[10, 12]), Some(10));
+    assert_eq!(target(&[12]), Some(12));
 }
 
 #[test]
@@ -464,7 +523,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut Vec::new(),
             histories: &[history],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },

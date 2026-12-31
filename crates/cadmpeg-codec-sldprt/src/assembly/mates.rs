@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
 use crate::declaration::declarations;
-use crate::framed_string::{string_at, text_range, MARKER as STRING_MARKER};
+use crate::framed_string::string_at;
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
 use crate::layout::mate_distance_tail as distance_tail;
@@ -26,8 +26,10 @@ use crate::layout::mate_name_tail as name_tail;
 use crate::layout::mate_operand_head as operand_head;
 use crate::layout::mate_parameter_value as parameter_value;
 use crate::sole::sole;
+use crate::stored::mate_operand_head;
 use crate::stored::NATIVE_TO_IR;
 use crate::word::{is_class_token, CLASS_TAG_BIT};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 pub(super) mod sides;
 
@@ -438,31 +440,18 @@ fn has_name_tail(bytes: &[u8], name_end: usize) -> bool {
 fn operands(bytes: &[u8], name_end: usize, end: usize) -> Option<Operands> {
     let record = bytes.get(..end)?;
     let head = name_end.checked_add(name_tail::LEN)?;
-    let zero_pair = head.checked_add(operand_head::ZERO_PAIR)?;
-    let zero_pair_end = zero_pair.checked_add(operand_head::ZERO_PAIR_VALUE.len())?;
-    let flag = head.checked_add(operand_head::FLAG)?;
-    let zero = head.checked_add(operand_head::ZERO)?;
-    let head_end = head.checked_add(operand_head::LEN)?;
-    if record.get(zero_pair..zero_pair_end)? != operand_head::ZERO_PAIR_VALUE
-        || *record.get(flag)? > 1
-        || View::u32_le_at(record, zero)? != operand_head::ZERO_VALUE
-        || record.len() <= head_end
-    {
+    if record.len() <= head.checked_add(operand_head::LEN)? {
         return None;
     }
-    let count = View::u32_le_at(record, head.checked_add(operand_head::COUNT)?)?;
+    let (alignment, count) = mate_operand_head(record.get(head..)?)?;
     let remaining = end.checked_sub(head)?;
-    if count == 0
-        || u64::from(count)
-            .checked_mul(2)
-            .is_none_or(|needed| needed > u64_from_index(remaining))
+    if u64::from(count)
+        .checked_mul(2)
+        .is_none_or(|needed| needed > u64_from_index(remaining))
     {
         return None;
     }
-    Some(Operands {
-        alignment: View::u16_le_at(record, head.checked_add(operand_head::ALIGNMENT)?)?,
-        count,
-    })
+    Some(Operands { alignment, count })
 }
 
 fn instance_texts(

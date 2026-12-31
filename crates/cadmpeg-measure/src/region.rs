@@ -21,6 +21,8 @@ pub(crate) use finite::FiniteContext;
 pub(crate) use membership::Indicator;
 
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::point_segment_distance;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use crate::boundary::{LoopKind, LoopResolution, ResolvedFace, ResolvedLoop};
@@ -45,6 +47,12 @@ pub(crate) struct LoopIntegral {
     pub(crate) base: f64,
 }
 
+/// The diagonal of the bounds of `points`.
+pub(crate) fn polyline_size(points: &[[f64; 2]]) -> f64 {
+    let [low, high] = cadmpeg_ir::numeric::planar::bounds(points);
+    (high[0] - low[0]).hypot(high[1] - low[1])
+}
+
 pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     let p = Point2::new(point[0], point[1]);
     let segments =
@@ -57,6 +65,88 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     i64::from(cadmpeg_ir::numeric::planar::segment::loop_winding(
         p, segments,
     ))
+}
+
+// resource-cap: MAX_MEMBERSHIP_PATHS = 4
+const MAX_MEMBERSHIP_PATHS: usize = 8;
+
+/// The points just left of the longest segments among `segments` that no other
+/// segment comes near, longest first. `offset` gives how far left of side `index`
+/// its point lies. `periods` are the periods of the chart axes.
+fn longest_clear_left_points<'a>(
+    segments: &'a [([f64; 2], [f64; 2])],
+    periods: [Option<f64>; 2],
+    offset: impl Fn(usize) -> f64 + 'a,
+) -> impl Iterator<Item = Outcome<[f64; 2]>> + 'a {
+    let length = |(a, b): ([f64; 2], [f64; 2])| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let mut longest = segments
+        .iter()
+        .enumerate()
+        .map(|(index, &segment)| (index, length(segment)))
+        .filter(|(_, length)| *length > 0.0)
+        .collect::<Vec<_>>();
+    longest.sort_by(|left, right| right.1.total_cmp(&left.1));
+    longest
+        .into_iter()
+        .filter_map(move |(index, _)| {
+            clear_left_point(segments, periods, index, offset(index)).transpose()
+        })
+        .take(MAX_MEMBERSHIP_PATHS)
+}
+
+/// The point `offset` to the left of the middle of `segments[index]`, where
+/// every other segment stays farther from it than that. A loop that touches the
+/// side, or runs within the step beside it, can hold a nearer point on its own
+/// side, so such a point does not say what lies left of the side. On a periodic
+/// axis a segment stands at every whole period from where it is stored.
+fn clear_left_point(
+    segments: &[([f64; 2], [f64; 2])],
+    periods: [Option<f64>; 2],
+    index: usize,
+    offset: f64,
+) -> Outcome<Option<[f64; 2]>> {
+    let Some(&(a, b)) = segments.get(index) else {
+        return Ok(None);
+    };
+    let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+    let point = [
+        a[0].midpoint(b[0]) - (b[1] - a[1]) / length * offset,
+        a[1].midpoint(b[1]) + (b[0] - a[0]) / length * offset,
+    ];
+    let finite = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v));
+    if finite(point).is_none() {
+        return Ok(None);
+    }
+    // The lift of the point that is the point itself and not a period from it.
+    let stored = |lift: f64, axis: usize| {
+        periods[axis].is_none_or(|period| (lift - point[axis]).abs() < 0.5 * period)
+    };
+    // A segment comes near the point where it comes near one of the point's
+    // lifts.
+    let clear = |other: usize, a: [f64; 2], b: [f64; 2]| -> Outcome<bool> {
+        let (Some(from), Some(to)) = (finite(a), finite(b)) else {
+            return Ok(false);
+        };
+        let span = |axis: usize| [a[axis].min(b[axis]) - offset, a[axis].max(b[axis]) + offset];
+        for u in membership::lifts(point[0], span(0), periods[0])? {
+            for v in membership::lifts(point[1], span(1), periods[1])? {
+                let itself = other == index && stored(u, 0) && stored(v, 1);
+                if !itself
+                    && finite([u, v])
+                        .is_none_or(|lift| point_segment_distance(lift, from, to) <= offset)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    };
+    for (other, &(a, b)) in segments.iter().enumerate() {
+        if !clear(other, a, b)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(point))
 }
 
 pub(crate) fn winding(resolved: &ResolvedLoop<'_>, shape: Option<&LoopShape>) -> Winding {
@@ -91,6 +181,63 @@ pub(crate) struct Region {
     pub(crate) apex: Option<Point3>,
     pub(crate) exterior: f64,
     pub(crate) closed: Option<ClosedRegion>,
+}
+
+/// Where a closed region cuts the pieces of one loop.
+#[derive(Clone, Copy)]
+pub(crate) struct LoopCut<'a> {
+    pub(crate) period: f64,
+    pub(crate) breaks: &'a [Vec<f64>],
+}
+
+/// One term of the integral over a face.
+pub(crate) enum RegionPart<'a> {
+    /// The integral of loop `index` from the region base, times `factor`.
+    Loop {
+        index: usize,
+        factor: f64,
+        resolved: &'a ResolvedLoop<'a>,
+        cut: Option<LoopCut<'a>>,
+    },
+    /// The integral over the whole domain, times `factor`.
+    Domain { factor: f64 },
+    /// The strips of a closed region from the base to the top of its domain.
+    Top(&'a [[f64; 2]]),
+}
+
+impl Region {
+    /// The terms that add to the integral over the face, for each quantity
+    /// that is integrated over it.
+    pub(crate) fn parts<'a>(
+        &'a self,
+        resolved: &'a [Option<&'a ResolvedLoop<'a>>],
+    ) -> impl Iterator<Item = RegionPart<'a>> {
+        let wrap = self.closed.as_ref().and_then(|closed| closed.wrap.as_ref());
+        let loops = self
+            .loops
+            .iter()
+            .enumerate()
+            .filter(|(_, member)| member.factor != 0.0)
+            .filter_map(move |(index, member)| {
+                Some(RegionPart::Loop {
+                    index,
+                    factor: member.factor,
+                    resolved: resolved.get(index).copied().flatten()?,
+                    cut: wrap.map(|wrap| LoopCut {
+                        period: wrap.period,
+                        breaks: wrap.breaks.get(index).map_or(&[], Vec::as_slice),
+                    }),
+                })
+            });
+        let domain = (self.exterior != 0.0).then_some(RegionPart::Domain {
+            factor: self.exterior,
+        });
+        let top = self
+            .closed
+            .as_ref()
+            .map(|closed| RegionPart::Top(&closed.top));
+        loops.chain(domain).chain(top)
+    }
 }
 
 pub(crate) struct ClosedRegion {

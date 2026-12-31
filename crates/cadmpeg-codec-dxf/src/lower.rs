@@ -12,6 +12,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -22,22 +24,36 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{
-    Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm, TextStyle,
+    DimensionDisplay, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDefinition,
+    PmiDimension, PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle,
 };
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FinitePoint3, FiniteVector, ParameterInterval, PositiveLength};
+use cadmpeg_ir::scalar::{
+    Angle, FinitePoint3, FiniteVector, NonzeroVector, ParameterInterval, PositiveLength,
+};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::{CadIr, ExternalDocument};
 
+use crate::acis_lower::{self, AcdsBinder, AcisStreamSpec, DrawingScale};
+use crate::dimstyle::{DimStyleOverrides, DimStyleRecord};
 use crate::loss::DxfLossCode;
-use crate::model::{DxfEntity, EntityCommon, LayerRecord, LwVertex, PolyVertex};
+use crate::lower_extra::{
+    compute_dimension_measurement, dimension_kind_and_quantity, project_wcs_to_frame,
+    split_dim_affixes, DimMeasureInput,
+};
+use crate::model::{
+    AcisEntityKind, DxfEntity, EntityCommon, HatchEdge, HatchPath, HatchPathKind, LayerRecord,
+    LwVertex, PolyVertex,
+};
 use crate::palette;
 use crate::sections::DxfDocument;
 use crate::space::{self, DrawingUnits};
 use crate::spline;
+use crate::tolerance::{self, ToleranceLowerInput, ToleranceLowerSink};
+use crate::wave3_lower;
 
 /// Maximum occurrences emitted for a single arrayed `INSERT` (`MINSERT`).
 // resource-cap: MAX_MINSERT_CELLS = 2
@@ -52,7 +68,6 @@ const MIN_LENGTH_MM: f64 = 1.0e-12;
 /// Summary produced by lowering a [`DxfDocument`] into [`CadIr`].
 #[derive(Debug, Default)]
 pub(crate) struct LowerStats {
-    pub(crate) transferred: bool,
     pub(crate) unit_label: Option<&'static str>,
 }
 
@@ -61,11 +76,15 @@ struct Lowerer<'a> {
     ir: &'a mut CadIr,
     losses: &'a mut Vec<LossNote>,
     mm_per_unit: f64,
+    units_unstated: bool,
     layer_info: HashMap<String, LayerRecord>,
     layer_ids: HashMap<String, LayerId>,
     layer_items: BTreeMap<String, BTreeSet<PresentationItem>>,
     color_appearances: HashMap<[u8; 3], AppearanceId>,
+    dimstyles: HashMap<String, DimStyleRecord>,
     block_defs: HashMap<String, (ProductDefinitionId, [f64; 3], usize)>,
+    block_handles: BTreeMap<String, String>,
+    datum_ids: BTreeMap<(String, String), PmiId>,
     def_indices: HashMap<ProductDefinitionId, usize>,
     next_body: usize,
     next_curve: usize,
@@ -73,22 +92,32 @@ struct Lowerer<'a> {
     next_tess: usize,
     next_pmi: usize,
     next_occ: usize,
+    next_view: usize,
+    next_acis: usize,
     degenerate_count: usize,
     invalid_block_count: usize,
     cyclic_block_count: usize,
+    hatch_fill_count: usize,
+    ray_unbounded_count: usize,
+    xline_unbounded_count: usize,
+    tolerance_unrecognized_count: usize,
+    tolerance_malformed_count: usize,
+    mleader_unsupported_count: usize,
+    mleader_unresolved_block_count: usize,
+    viewport_frozen_layer_count: usize,
     minsert_capped: bool,
 }
 
-/// Lowers `doc` into `ir`, returning whether any geometry, tessellation,
-/// product structure, layer, or annotation data was transferred.
+/// Lowers `doc` into `ir`, returning the length unit that the file states.
 pub(crate) fn lower_document(
     ctx: &DecodeContext<'_>,
     doc: &DxfDocument,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<LowerStats, CodecError> {
-    let (_units, unit_sys, mm_per_unit) =
+    let (units, unit_sys, mm_per_unit) =
         DrawingUnits::resolve(doc.header.insunits, doc.header.measurement);
+    let units_unstated = matches!(units, DrawingUnits::Unstated);
     let unit_label = unit_sys.and_then(|s| match s.length {
         cadmpeg_ir::design::units::UnitSymbol::In => Some("in"),
         cadmpeg_ir::design::units::UnitSymbol::Ft => Some("ft"),
@@ -119,16 +148,26 @@ pub(crate) fn lower_document(
         layer_info.insert("0".to_owned(), default_lay);
     }
 
+    let mut dimstyles: HashMap<String, DimStyleRecord> = HashMap::new();
+    for ds in &doc.dimstyles {
+        dimstyles.insert(ds.name.to_ascii_lowercase(), ds.clone());
+    }
+    let block_handles = wave3_lower::build_block_handle_map(&doc.block_records, &doc.blocks);
+
     let mut lowerer = Lowerer {
         ctx,
         ir,
         losses,
         mm_per_unit,
+        units_unstated,
         layer_info,
         layer_ids: HashMap::new(),
         layer_items: BTreeMap::new(),
         color_appearances: HashMap::new(),
+        dimstyles,
         block_defs: HashMap::new(),
+        block_handles,
+        datum_ids: BTreeMap::new(),
         def_indices: HashMap::new(),
         next_body: 0,
         next_curve: 0,
@@ -136,9 +175,19 @@ pub(crate) fn lower_document(
         next_tess: 0,
         next_pmi: 0,
         next_occ: 0,
+        next_view: 0,
+        next_acis: 0,
         degenerate_count: 0,
         invalid_block_count: 0,
         cyclic_block_count: 0,
+        hatch_fill_count: 0,
+        ray_unbounded_count: 0,
+        xline_unbounded_count: 0,
+        tolerance_unrecognized_count: 0,
+        tolerance_malformed_count: 0,
+        mleader_unsupported_count: 0,
+        mleader_unresolved_block_count: 0,
+        viewport_frozen_layer_count: 0,
         minsert_capped: false,
     };
     lowerer.def_indices.insert(root_id.clone(), 0);
@@ -212,6 +261,17 @@ pub(crate) fn lower_document(
         })
         .collect();
 
+    // Count ACIS entities without inline SAT so ACDSDATA single-payload fallback
+    // only activates when unambiguously unique.
+    let external_acis_count = doc
+        .blocks
+        .iter()
+        .flat_map(|b| b.entities.iter())
+        .chain(doc.entities.iter())
+        .filter(|e| matches!(e, DxfEntity::Acis { sat_bytes, .. } if sat_bytes.is_empty()))
+        .count();
+    let mut acds_binder = AcdsBinder::new(&doc.acds_records, external_acis_count);
+
     // Lower block definitions first.
     for (idx, block) in doc.blocks.iter().enumerate() {
         let key = &block_names[idx];
@@ -222,7 +282,7 @@ pub(crate) fn lower_document(
             continue;
         };
         for ent in &block.entities {
-            lowerer.lower_entity(&def_id, Some(key), &block_edges, ent)?;
+            lowerer.lower_entity(&def_id, Some(key), &block_edges, &mut acds_binder, ent)?;
         }
     }
 
@@ -233,8 +293,10 @@ pub(crate) fn lower_document(
         } else {
             &root_id
         };
-        lowerer.lower_entity(target_def, None, &block_edges, ent)?;
+        lowerer.lower_entity(target_def, None, &block_edges, &mut acds_binder, ent)?;
     }
+
+    acds_binder.report_unmatched(lowerer.losses);
 
     // Refine definition kinds now that occurrences are attached.
     for def in &mut lowerer.ir.model.product_definitions {
@@ -290,19 +352,68 @@ pub(crate) fn lower_document(
                 .note("DXF arrayed INSERT (MINSERT) exceeded maximum cell count per insert"),
         );
     }
-
-    let transferred = !lowerer.ir.geometry.bodies.is_empty()
-        || !lowerer.ir.model.tessellations.is_empty()
-        || !lowerer.ir.model.pmi.is_empty()
-        || !lowerer.ir.model.occurrences.is_empty()
-        || !doc.layers.is_empty();
+    if lowerer.hatch_fill_count > 0 {
+        lowerer.losses.push(DxfLossCode::HatchFillNotTransferred.note(format!(
+            "{} DXF HATCH entity record(s) transferred boundary geometry without pattern/solid fill metadata",
+            lowerer.hatch_fill_count
+        )));
+    }
+    if lowerer.ray_unbounded_count > 0 {
+        lowerer.losses.push(DxfLossCode::CurveUnbounded.note(format!(
+            "{} DXF RAY entity record(s) lowered as unbounded free curves preserving origin and direction",
+            lowerer.ray_unbounded_count
+        )));
+    }
+    if lowerer.xline_unbounded_count > 0 {
+        lowerer.losses.push(DxfLossCode::CurveUnbounded.note(format!(
+            "{} DXF XLINE entity record(s) lowered as unbounded free curves preserving origin and direction",
+            lowerer.xline_unbounded_count
+        )));
+    }
+    if lowerer.tolerance_unrecognized_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::MetadataUnreadable.note(format!(
+                "{} DXF TOLERANCE entity record(s) contained unrecognized GD&T symbol(s)",
+                lowerer.tolerance_unrecognized_count
+            )));
+    }
+    if lowerer.tolerance_malformed_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::MetadataUnreadable.note(format!(
+            "{} DXF TOLERANCE entity record(s) contained malformed feature control frame row(s)",
+            lowerer.tolerance_malformed_count
+        )));
+    }
+    if lowerer.mleader_unsupported_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::EntitiesPending.note(format!(
+                "{} DXF MULTILEADER entity record(s) used unsupported content type(s)",
+                lowerer.mleader_unsupported_count
+            )));
+    }
+    if lowerer.mleader_unresolved_block_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::BlockReferenceInvalid.note(format!(
+                "{} DXF MULTILEADER entity record(s) referenced unresolved or cyclic block content handle(s)",
+                lowerer.mleader_unresolved_block_count
+            )));
+    }
+    if lowerer.viewport_frozen_layer_count > 0 {
+        lowerer
+            .losses
+            .push(DxfLossCode::MetadataUnreadable.note(format!(
+                "{} DXF VIEWPORT entity record(s) carry per-viewport frozen layer overrides not representable as global layer visibility",
+                lowerer.viewport_frozen_layer_count
+            )));
+    }
 
     lowerer.ir.finalize();
 
-    Ok(LowerStats {
-        transferred,
-        unit_label,
-    })
+    Ok(LowerStats { unit_label })
 }
 
 impl Lowerer<'_> {
@@ -371,6 +482,7 @@ impl Lowerer<'_> {
         def_id: &ProductDefinitionId,
         current_block: Option<&str>,
         block_edges: &HashMap<String, Vec<String>>,
+        acds_binder: &mut AcdsBinder<'_>,
         ent: &DxfEntity,
     ) -> Result<(), CodecError> {
         match ent {
@@ -379,6 +491,20 @@ impl Lowerer<'_> {
             }
             DxfEntity::Point { common, pos } => {
                 self.lower_point(def_id, common, *pos)?;
+            }
+            DxfEntity::Ray {
+                common,
+                origin,
+                direction,
+            } => {
+                self.lower_infinite_line(common, *origin, *direction, true)?;
+            }
+            DxfEntity::Xline {
+                common,
+                origin,
+                direction,
+            } => {
+                self.lower_infinite_line(common, *origin, *direction, false)?;
             }
             DxfEntity::Circle {
                 common,
@@ -578,7 +704,226 @@ impl Lowerer<'_> {
                     },
                 )?;
             }
-            DxfEntity::Acis | DxfEntity::Unsupported => {}
+            DxfEntity::Hatch {
+                common,
+                elevation,
+                extrusion,
+                pattern_name,
+                solid_fill,
+                paths,
+            } => {
+                self.lower_hatch(
+                    def_id,
+                    common,
+                    &HatchSpec {
+                        elevation: *elevation,
+                        extrusion: *extrusion,
+                        pattern_name: pattern_name.as_deref(),
+                        solid_fill: *solid_fill,
+                        paths,
+                    },
+                )?;
+            }
+            DxfEntity::Dimension {
+                common,
+                block_name,
+                dim_style,
+                dim_overrides,
+                dim_type,
+                override_text,
+                measurement,
+                def_pt,
+                text_midpt,
+                pt13,
+                pt14,
+                pt15,
+                pt16,
+                rotation_deg,
+                text_rotation_deg,
+                extrusion,
+            } => {
+                self.lower_dimension(
+                    def_id,
+                    current_block,
+                    block_edges,
+                    common,
+                    &DimensionSpec {
+                        block_name: block_name.as_deref(),
+                        dim_style: dim_style.as_deref(),
+                        dim_overrides: dim_overrides.as_ref(),
+                        dim_type: *dim_type,
+                        override_text,
+                        measurement: *measurement,
+                        def_pt: *def_pt,
+                        text_midpt: *text_midpt,
+                        pt13: *pt13,
+                        pt14: *pt14,
+                        pt15: *pt15,
+                        pt16: *pt16,
+                        rotation_deg: *rotation_deg,
+                        text_rotation_deg: *text_rotation_deg,
+                        extrusion: *extrusion,
+                    },
+                )?;
+            }
+            DxfEntity::Tolerance {
+                common,
+                dim_style,
+                ins_pt,
+                text,
+                x_axis_dir,
+                extrusion,
+            } => {
+                let mut items = Vec::new();
+                let mut sink = ToleranceLowerSink {
+                    ctx: self.ctx,
+                    ir: self.ir,
+                    next_pmi: &mut self.next_pmi,
+                    datum_ids: &mut self.datum_ids,
+                    unrecognized_count: &mut self.tolerance_unrecognized_count,
+                    malformed_count: &mut self.tolerance_malformed_count,
+                    layer_items: &mut items,
+                };
+                tolerance::lower_tolerance(
+                    &ToleranceLowerInput {
+                        def_id,
+                        dim_style: dim_style.as_deref(),
+                        ins_pt: *ins_pt,
+                        text,
+                        x_axis_dir: *x_axis_dir,
+                        extrusion: *extrusion,
+                        mm_per_unit: self.mm_per_unit,
+                    },
+                    &mut sink,
+                )?;
+                for item in items {
+                    self.assign_layer_item(&common.layer, item)?;
+                }
+            }
+            DxfEntity::MultiLeader { common, data } => {
+                let plan = wave3_lower::plan_mleader(data);
+                if plan.unsupported_content.is_some() {
+                    if let Some(next) = self.mleader_unsupported_count.checked_add(1) {
+                        self.mleader_unsupported_count = next;
+                    }
+                }
+                for stroke in &plan.strokes {
+                    self.lower_leader(
+                        def_id,
+                        common,
+                        &LeaderSpec {
+                            dim_style: None,
+                            arrowhead_on: true,
+                            path_type: i64::from(stroke.is_spline),
+                            creation_flag: 0,
+                            vertices: &stroke.points,
+                            extrusion: [0.0, 0.0, 1.0],
+                        },
+                    )?;
+                }
+                if let Some(note) = &plan.mtext_note {
+                    if let Some(pid) = wave3_lower::emit_mleader_note(
+                        self.ctx,
+                        self.ir,
+                        def_id,
+                        &mut self.next_pmi,
+                        note,
+                        self.mm_per_unit,
+                        data.override_flags,
+                    )? {
+                        self.assign_layer_item(
+                            &common.layer,
+                            PresentationItem::Pmi { annotation: pid },
+                        )?;
+                    }
+                }
+                if let Some(block_plan) = &plan.block_ref {
+                    let norm_h = wave3_lower::normalize_handle(&block_plan.handle);
+                    let resolved = self.block_handles.get(&norm_h).and_then(|bname| {
+                        let cyclic = current_block
+                            .is_some_and(|owner| reaches_block(block_edges, bname, owner));
+                        if cyclic {
+                            None
+                        } else {
+                            self.block_defs
+                                .get(bname)
+                                .map(|(proto_id, base, _)| (bname.as_str(), proto_id, *base))
+                        }
+                    });
+                    let def_idx = self.def_indices.get(def_id).copied();
+                    if let Some(occ_id) = wave3_lower::emit_mleader_block(
+                        self.ctx,
+                        self.ir,
+                        wave3_lower::MleaderBlockTarget {
+                            def_idx,
+                            mm_per_unit: self.mm_per_unit,
+                            invisible: common.invisible,
+                        },
+                        &mut self.next_occ,
+                        block_plan,
+                        resolved,
+                    )? {
+                        self.assign_layer_item(
+                            &common.layer,
+                            PresentationItem::Occurrence { occurrence: occ_id },
+                        )?;
+                    } else if let Some(next) = self.mleader_unresolved_block_count.checked_add(1) {
+                        self.mleader_unresolved_block_count = next;
+                    }
+                }
+            }
+            DxfEntity::Viewport { common, data } => {
+                if wave3_lower::lower_viewport(
+                    self.ctx,
+                    self.ir,
+                    def_id,
+                    &mut self.next_view,
+                    data,
+                    self.mm_per_unit,
+                    common,
+                )? {
+                    if let Some(next) = self.viewport_frozen_layer_count.checked_add(1) {
+                        self.viewport_frozen_layer_count = next;
+                    }
+                }
+            }
+            DxfEntity::Leader {
+                common,
+                dim_style,
+                arrowhead_on,
+                path_type,
+                creation_flag,
+                vertices,
+                extrusion,
+            } => {
+                self.lower_leader(
+                    def_id,
+                    common,
+                    &LeaderSpec {
+                        dim_style: dim_style.as_deref(),
+                        arrowhead_on: *arrowhead_on,
+                        path_type: *path_type,
+                        creation_flag: *creation_flag,
+                        vertices,
+                        extrusion: *extrusion,
+                    },
+                )?;
+            }
+            DxfEntity::Acis {
+                common,
+                kind,
+                sat_bytes,
+                history_handle,
+            } => {
+                self.lower_acis(
+                    def_id,
+                    common,
+                    *kind,
+                    sat_bytes,
+                    history_handle.as_deref(),
+                    acds_binder,
+                )?;
+            }
         }
         Ok(())
     }
@@ -771,6 +1116,805 @@ impl Lowerer<'_> {
         };
         let vid = self.alloc_vertex(p)?;
         self.push_wire_body(def_id, common, "POINT", Vec::new(), vec![vid])
+    }
+
+    fn lower_infinite_line(
+        &mut self,
+        common: &EntityCommon,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        is_ray: bool,
+    ) -> Result<(), CodecError> {
+        let (Some(p), Some(dir)) = (
+            space::wcs_to_mm(origin, self.mm_per_unit),
+            space::normalize(direction),
+        ) else {
+            self.bump_degenerate();
+            return Ok(());
+        };
+        let Ok(line) = LineCurve::try_new(
+            Point3::new(p[0], p[1], p[2]),
+            Vector3::new(dir[0], dir[1], dir[2]),
+        ) else {
+            self.bump_degenerate();
+            return Ok(());
+        };
+        // Store unbounded lines as layer-owned free curves (CADIR forbids vertexless edges on open carriers).
+        let cid = self.alloc_curve_id()?;
+        self.ctx.charge_entities(1, "DXF unbounded line curve")?;
+        self.ir.geometry.curves.push(Curve::new(
+            cid.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ));
+        self.assign_layer_item(&common.layer, PresentationItem::Curve { curve: cid })?;
+        if is_ray {
+            if let Some(next) = self.ray_unbounded_count.checked_add(1) {
+                self.ray_unbounded_count = next;
+            }
+        } else if let Some(next) = self.xline_unbounded_count.checked_add(1) {
+            self.xline_unbounded_count = next;
+        }
+        Ok(())
+    }
+
+    fn lower_acis(
+        &mut self,
+        def_id: &ProductDefinitionId,
+        common: &EntityCommon,
+        kind: AcisEntityKind,
+        sat_bytes: &[u8],
+        history_handle: Option<&str>,
+        acds_binder: &mut AcdsBinder<'_>,
+    ) -> Result<(), CodecError> {
+        let seq = self.next_acis;
+        self.next_acis = self
+            .next_acis
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("DXF ACIS sequence overflow".to_owned()))?;
+        let label = common
+            .handle
+            .as_deref()
+            .map_or_else(|| format!("#{seq}"), |h| format!("handle {h}"));
+        let (payload, is_binary) = if !sat_bytes.is_empty() {
+            (sat_bytes, false)
+        } else if let Some(sab) = acds_binder.bind(common.handle.as_deref(), history_handle) {
+            (sab, true)
+        } else {
+            self.losses.push(DxfLossCode::AcisDecodeFailed.note(format!(
+                "{} {label} has no inline SAT stream or matching ACDSDATA ASM_Data record",
+                kind.label()
+            )));
+            return Ok(());
+        };
+        let body_ids = acis_lower::decode_acis_stream(
+            self.ctx,
+            self.ir,
+            &AcisStreamSpec {
+                kind,
+                label: &label,
+                seq,
+                bytes: payload,
+                is_binary,
+                drawing_scale: DrawingScale {
+                    mm_per_unit: self.mm_per_unit,
+                    units_unstated: self.units_unstated,
+                },
+            },
+            self.losses,
+        )?;
+        if body_ids.is_empty() {
+            return Ok(());
+        }
+        let resolved_rgb = self.resolve_entity_rgb(common);
+        if let Some(rgb) = resolved_rgb {
+            drop(self.ensure_color_appearance(rgb)?);
+        }
+        for bid in &body_ids {
+            if let Some(body) = self.ir.geometry.bodies.iter_mut().find(|b| &b.id == bid) {
+                if body.name.is_none() {
+                    body.name = Some(kind.label().to_owned());
+                }
+                if let Some(rgb) = resolved_rgb {
+                    body.color = Some(palette::to_ir_color(rgb));
+                }
+                if common.invisible {
+                    body.visible = Some(false);
+                }
+            }
+            if let Some(&def_idx) = self.def_indices.get(def_id) {
+                self.ir.model.product_definitions[def_idx]
+                    .bodies
+                    .push(bid.clone());
+            }
+            self.assign_layer_item(&common.layer, PresentationItem::Body { body: bid.clone() })?;
+        }
+        Ok(())
+    }
+
+    fn lower_hatch(
+        &mut self,
+        def_id: &ProductDefinitionId,
+        common: &EntityCommon,
+        spec: &HatchSpec<'_>,
+    ) -> Result<(), CodecError> {
+        let HatchSpec {
+            elevation,
+            extrusion,
+            pattern_name,
+            solid_fill,
+            paths,
+        } = *spec;
+        if space::arbitrary_axis_frame(extrusion).is_none() {
+            self.bump_degenerate();
+            return Ok(());
+        }
+        let mut emitted_any = false;
+        for (pidx, path) in paths.iter().enumerate() {
+            let mut edges = Vec::new();
+            match &path.kind {
+                HatchPathKind::Polyline { closed, vertices } => {
+                    let n = vertices.len();
+                    if n >= 2 {
+                        let Some(seg_count) = (*closed).then_some(n).or_else(|| n.checked_sub(1))
+                        else {
+                            continue;
+                        };
+                        for i in 0..seg_count {
+                            let Some(next_i) = i.checked_add(1).and_then(|v| v.checked_rem(n))
+                            else {
+                                break;
+                            };
+                            let a = vertices[i];
+                            let b = vertices[next_i];
+                            if a.bulge.is_finite() && a.bulge != 0.0 {
+                                if let Some(arc) = space::bulge_arc_to_wcs_mm(
+                                    a.point,
+                                    b.point,
+                                    elevation,
+                                    extrusion,
+                                    a.bulge,
+                                    self.mm_per_unit,
+                                ) {
+                                    if let Some(eid) = self.emit_circle_edge(
+                                        arc.circle,
+                                        arc.start_param,
+                                        arc.end_param,
+                                        false,
+                                    )? {
+                                        edges.push(eid);
+                                        continue;
+                                    }
+                                }
+                            }
+                            let (Some(w0), Some(w1)) = (
+                                space::ocs_to_wcs_mm(
+                                    [a.point[0], a.point[1], elevation],
+                                    extrusion,
+                                    self.mm_per_unit,
+                                ),
+                                space::ocs_to_wcs_mm(
+                                    [b.point[0], b.point[1], elevation],
+                                    extrusion,
+                                    self.mm_per_unit,
+                                ),
+                            ) else {
+                                continue;
+                            };
+                            if let Some(eid) = self.emit_line_edge(w0, w1)? {
+                                edges.push(eid);
+                            }
+                        }
+                    }
+                }
+                HatchPathKind::Edges(segs) => {
+                    for seg in segs {
+                        if let Some(eid) = self.lower_hatch_edge(elevation, extrusion, seg)? {
+                            edges.push(eid);
+                        }
+                    }
+                }
+            }
+            if !edges.is_empty() {
+                let role = if (path.flags & 1) != 0 {
+                    format!("hatch-path-{pidx}-outer")
+                } else if (path.flags & 16) != 0 {
+                    format!("hatch-path-{pidx}-island")
+                } else {
+                    format!("hatch-path-{pidx}")
+                };
+                self.push_wire_body(def_id, common, &role, edges, Vec::new())?;
+                emitted_any = true;
+            }
+        }
+        if !emitted_any {
+            self.bump_degenerate();
+            return Ok(());
+        }
+        if solid_fill || pattern_name.is_some() {
+            if let Some(next) = self.hatch_fill_count.checked_add(1) {
+                self.hatch_fill_count = next;
+            }
+        }
+        Ok(())
+    }
+
+    fn lower_hatch_edge(
+        &mut self,
+        elevation: f64,
+        extrusion: [f64; 3],
+        seg: &HatchEdge,
+    ) -> Result<Option<EdgeId>, CodecError> {
+        match seg {
+            HatchEdge::Line { start, end } => {
+                let (Some(p0), Some(p1)) = (
+                    space::ocs_to_wcs_mm(
+                        [start[0], start[1], elevation],
+                        extrusion,
+                        self.mm_per_unit,
+                    ),
+                    space::ocs_to_wcs_mm([end[0], end[1], elevation], extrusion, self.mm_per_unit),
+                ) else {
+                    return Ok(None);
+                };
+                self.emit_line_edge(p0, p1)
+            }
+            HatchEdge::CircularArc {
+                center,
+                radius,
+                start_angle_deg,
+                end_angle_deg,
+                ccw,
+            } => {
+                let r_mm = *radius * self.mm_per_unit;
+                if !r_mm.is_finite()
+                    || r_mm <= 0.0
+                    || !start_angle_deg.is_finite()
+                    || !end_angle_deg.is_finite()
+                {
+                    return Ok(None);
+                }
+                let (Some((ax, _, az)), Some(c)) = (
+                    space::arbitrary_axis_frame(extrusion),
+                    space::ocs_to_wcs_mm(
+                        [center[0], center[1], elevation],
+                        extrusion,
+                        self.mm_per_unit,
+                    ),
+                ) else {
+                    return Ok(None);
+                };
+                let s_rad = start_angle_deg.to_radians();
+                let e_rad = end_angle_deg.to_radians();
+                let (axis, u, t0, t1) = if *ccw {
+                    let sweep = (e_rad - s_rad).rem_euclid(TAU);
+                    let s0 = s_rad.rem_euclid(TAU);
+                    (az, ax, s0, s0 + sweep)
+                } else {
+                    let sweep = (s_rad - e_rad).rem_euclid(TAU);
+                    let s0 = (-s_rad).rem_euclid(TAU);
+                    ([-az[0], -az[1], -az[2]], ax, s0, s0 + sweep)
+                };
+                let Ok(circle) = CircleCurve::try_new(
+                    Point3::new(c[0], c[1], c[2]),
+                    Vector3::new(axis[0], axis[1], axis[2]),
+                    Vector3::new(u[0], u[1], u[2]),
+                    r_mm,
+                ) else {
+                    return Ok(None);
+                };
+                let span = t1 - t0;
+                let closed = span <= 0.0 || (span - TAU).abs() <= FULL_TURN_TOL_RAD;
+                let end = if closed { t0 + TAU } else { t1 };
+                self.emit_circle_edge(circle, t0, end, closed)
+            }
+            HatchEdge::EllipticArc {
+                center,
+                major_endpoint,
+                ratio,
+                start_angle_deg,
+                end_angle_deg,
+                ccw,
+            } => {
+                if !ratio.is_finite()
+                    || *ratio <= 0.0
+                    || !start_angle_deg.is_finite()
+                    || !end_angle_deg.is_finite()
+                {
+                    return Ok(None);
+                }
+                let (Some((_, _, az)), Some(c), Some(m_wcs)) = (
+                    space::arbitrary_axis_frame(extrusion),
+                    space::ocs_to_wcs_mm(
+                        [center[0], center[1], elevation],
+                        extrusion,
+                        self.mm_per_unit,
+                    ),
+                    space::ocs_to_wcs_mm(
+                        [major_endpoint[0], major_endpoint[1], 0.0],
+                        extrusion,
+                        self.mm_per_unit,
+                    ),
+                ) else {
+                    return Ok(None);
+                };
+                let r0 = (m_wcs[0] * m_wcs[0] + m_wcs[1] * m_wcs[1] + m_wcs[2] * m_wcs[2]).sqrt();
+                let r1 = r0 * *ratio;
+                if !r0.is_finite() || r0 <= 0.0 || !r1.is_finite() || r1 <= 0.0 {
+                    return Ok(None);
+                }
+                let axis = if *ccw {
+                    Vector3::new(az[0], az[1], az[2])
+                } else {
+                    Vector3::new(-az[0], -az[1], -az[2])
+                };
+                let first_dir = Vector3::new(m_wcs[0] / r0, m_wcs[1] / r0, m_wcs[2] / r0);
+                let Ok((ellipse, shift)) = EllipseCurve::try_from_semiaxes(
+                    Point3::new(c[0], c[1], c[2]),
+                    axis,
+                    first_dir,
+                    [r0, r1],
+                ) else {
+                    return Ok(None);
+                };
+                let s_rad = start_angle_deg.to_radians();
+                let e_rad = end_angle_deg.to_radians();
+                let span = (e_rad - s_rad).rem_euclid(TAU);
+                let closed = span == 0.0 || (span - TAU).abs() <= FULL_TURN_TOL_RAD;
+                let (t0, t1) = if closed {
+                    (shift, shift + TAU)
+                } else if *ccw {
+                    (s_rad + shift, s_rad + shift + span)
+                } else {
+                    let eff = (s_rad - e_rad).rem_euclid(TAU);
+                    (-s_rad + shift, -s_rad + shift + eff)
+                };
+                let Ok(range) = ParameterInterval::new([t0, t1]) else {
+                    return Ok(None);
+                };
+                let cid = self.alloc_curve_id()?;
+                let eid = self.alloc_edge_id()?;
+                let ends = if closed {
+                    None
+                } else {
+                    let v0 = self.alloc_vertex(eval_ellipse(&ellipse, t0))?;
+                    let v1 = self.alloc_vertex(eval_ellipse(&ellipse, t1))?;
+                    Some(EdgeEnds::new(v0, v1))
+                };
+                self.ctx
+                    .charge_entities(2, "DXF hatch ellipse curve and edge")?;
+                self.ir.geometry.curves.push(Curve::new(
+                    cid.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
+                ));
+                let carrier = if closed {
+                    EdgeCarrier::Curve(cid)
+                } else {
+                    EdgeCarrier::Bounded(cid, range)
+                };
+                let mut edge = Edge::new(eid.clone(), carrier);
+                edge.ends = ends;
+                self.ir.geometry.edges.push(edge);
+                Ok(Some(eid))
+            }
+            HatchEdge::Spline {
+                degree,
+                rational,
+                periodic,
+                knots,
+                control_points,
+                weights,
+                fit_points,
+            } => {
+                let nurbs = if !control_points.is_empty() && !knots.is_empty() {
+                    let Ok(deg) = u32::try_from(*degree) else {
+                        return Ok(None);
+                    };
+                    let mut poles = Vec::with_capacity(control_points.len());
+                    for cp in control_points {
+                        let Some(p) = space::ocs_to_wcs_mm(
+                            [cp[0], cp[1], elevation],
+                            extrusion,
+                            self.mm_per_unit,
+                        ) else {
+                            return Ok(None);
+                        };
+                        poles.push(Point3::new(p[0], p[1], p[2]));
+                    }
+                    let w_opt = if *rational && !weights.is_empty() {
+                        if weights.len() == poles.len()
+                            && weights.iter().all(|w| w.is_finite() && *w > 0.0)
+                        {
+                            Some(weights.clone())
+                        } else {
+                            return Ok(None);
+                        }
+                    } else {
+                        None
+                    };
+                    let Ok(n) = NurbsCurve::from_lanes(deg, knots.clone(), poles, w_opt, *periodic)
+                    else {
+                        return Ok(None);
+                    };
+                    n
+                } else if fit_points.len() >= 2 {
+                    let mut pts = Vec::with_capacity(fit_points.len());
+                    for fp in fit_points {
+                        let Some(p) = space::ocs_to_wcs_mm(
+                            [fp[0], fp[1], elevation],
+                            extrusion,
+                            self.mm_per_unit,
+                        ) else {
+                            return Ok(None);
+                        };
+                        pts.push(p);
+                    }
+                    let Some(n) = spline::interpolate_fit_points(&pts) else {
+                        return Ok(None);
+                    };
+                    n
+                } else {
+                    return Ok(None);
+                };
+                let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                    nurbs.degree(),
+                    nurbs.knots().as_slice(),
+                    nurbs.pole_rows().count(),
+                ) else {
+                    return Ok(None);
+                };
+                let Ok(range) = ParameterInterval::new([domain[0], domain[1]]) else {
+                    return Ok(None);
+                };
+                let ends = if *periodic {
+                    None
+                } else {
+                    let (Some(p0), Some(p1)) = (
+                        spline::evaluate_nurbs_point(&nurbs, domain[0]),
+                        spline::evaluate_nurbs_point(&nurbs, domain[1]),
+                    ) else {
+                        return Ok(None);
+                    };
+                    let v0 = self.alloc_vertex(p0)?;
+                    let v1 = self.alloc_vertex(p1)?;
+                    Some(EdgeEnds::new(v0, v1))
+                };
+                let cid = self.alloc_curve_id()?;
+                let eid = self.alloc_edge_id()?;
+                self.ctx
+                    .charge_entities(2, "DXF hatch spline curve and edge")?;
+                self.ir.geometry.curves.push(Curve::new(
+                    cid.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+                ));
+                let carrier = if *periodic {
+                    EdgeCarrier::Curve(cid)
+                } else {
+                    EdgeCarrier::Bounded(cid, range)
+                };
+                let mut edge = Edge::new(eid.clone(), carrier);
+                edge.ends = ends;
+                self.ir.geometry.edges.push(edge);
+                Ok(Some(eid))
+            }
+        }
+    }
+
+    fn lower_dimension(
+        &mut self,
+        def_id: &ProductDefinitionId,
+        current_block: Option<&str>,
+        block_edges: &HashMap<String, Vec<String>>,
+        common: &EntityCommon,
+        spec: &DimensionSpec<'_>,
+    ) -> Result<(), CodecError> {
+        let (kind, quantity, label) = dimension_kind_and_quantity(spec.dim_type);
+        let is_angle = matches!(quantity, PmiQuantity::Angle);
+        let stored_raw = spec.measurement.filter(|v| v.is_finite() && *v >= 0.0);
+        let computed_raw = compute_dimension_measurement(&DimMeasureInput {
+            dim_type: spec.dim_type,
+            def_pt: spec.def_pt,
+            pt13: spec.pt13,
+            pt14: spec.pt14,
+            pt15: spec.pt15,
+            pt16: spec.pt16,
+            rotation_deg: spec.rotation_deg,
+            extrusion: spec.extrusion,
+        });
+        let val_raw = stored_raw.or(computed_raw);
+        let unit_scale = if is_angle { 1.0 } else { self.mm_per_unit };
+        let applied = wave3_lower::resolve_dim_style(
+            &self.dimstyles,
+            spec.dim_style,
+            spec.dim_overrides,
+            is_angle,
+            unit_scale,
+            self.mm_per_unit,
+        );
+        let nominal = val_raw
+            .and_then(|v| PmiValue::new(v * applied.linear_scale_factor * unit_scale, quantity));
+        let mut dim = match PmiDimension::admit(kind.clone(), nominal, None) {
+            Ok(d) => d,
+            Err(_) => {
+                let mut fallback = PmiDimension::new(kind);
+                fallback.nominal = nominal.map(Dimension::Literal);
+                fallback
+            }
+        };
+        if let Some(tol) = applied.tolerance.clone() {
+            dim.tolerance = Some(tol);
+        }
+        if let Some(dec) = applied.decimals {
+            dim.decimals = Some(dec);
+        }
+        dim.measured = Some(MeasuredIn::Model);
+        match spec.dim_type & 0x07 {
+            0 => {
+                let rot = spec.rotation_deg.to_radians();
+                let (s, c) = rot.portable_sin_cos();
+                dim.along = NonzeroVector::new([c, s, 0.0]).map(MeasuredAlong::Direction);
+            }
+            6 => {
+                let dir = if (spec.dim_type & 0x40) != 0 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 1.0, 0.0]
+                };
+                dim.along = NonzeroVector::new(dir).map(MeasuredAlong::Direction);
+            }
+            _ => {}
+        }
+
+        let dim_idx = self.next_pmi;
+        self.next_pmi = self
+            .next_pmi
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("DXF PMI id overflow".to_owned()))?;
+        let dim_id = PmiId::mint(format!("dxf:model:pmi#{dim_idx}"))
+            .map_err(|e| CodecError::Malformed(format!("invalid pmi id: {e}")))?;
+        let mut dim_ann = PmiAnnotation::new(
+            dim_id.clone(),
+            vec![PmiTarget::Product {
+                product: def_id.clone(),
+            }
+            .into()],
+            PmiDefinition::Dimension(dim),
+        );
+        dim_ann.name = Some(format!("DIM_{label}"));
+        if let Some(style) = spec.dim_style {
+            insert_native_opt(
+                &mut dim_ann.source_settings,
+                "dxf:dimstyle",
+                NativeOption::text(style.to_owned()),
+            );
+        }
+        if let Some(bname) = spec.block_name {
+            insert_native_opt(
+                &mut dim_ann.source_settings,
+                "dxf:display_block",
+                NativeOption::text(bname.to_owned()),
+            );
+        }
+        if !spec.override_text.is_empty() {
+            insert_native_opt(
+                &mut dim_ann.native_options,
+                "dxf:override_text",
+                NativeOption::text(spec.override_text.to_owned()),
+            );
+        }
+        wave3_lower::record_dimstyle_settings(&mut dim_ann.source_settings, &applied);
+        self.ctx.charge_entities(1, "DXF dimension annotation")?;
+        self.ir.model.pmi.push(dim_ann);
+        self.assign_layer_item(&common.layer, PresentationItem::Pmi { annotation: dim_id })?;
+
+        let prec = usize::from(applied.decimals.unwrap_or(4));
+        let format_num = |n: PmiValue| format!("{:.prec$}", n.value.get());
+        let cleaned_override = spline::clean_dxf_text(spec.override_text, false);
+        let shown = if cleaned_override.is_empty() || cleaned_override == "<>" {
+            nominal.map(|n| applied.resolved.format_with_dimpost(&format_num(n)))
+        } else if cleaned_override.contains("<>") {
+            let (pre, post) = split_dim_affixes(&cleaned_override);
+            let body = nominal.map(format_num).unwrap_or_default();
+            Some(format!(
+                "{}{}{}",
+                pre.as_deref().unwrap_or(""),
+                body,
+                post.as_deref().unwrap_or("")
+            ))
+        } else {
+            Some(cleaned_override)
+        };
+        if let Some(shown_text) = shown {
+            let placement =
+                space::ocs_plane_transform_mm(spec.text_midpt, spec.extrusion, self.mm_per_unit)
+                    .map(|plane| Placement::Plane {
+                        plane,
+                        at: FiniteVector::new([0.0, 0.0]),
+                        rotation: spec
+                            .text_rotation_deg
+                            .is_finite()
+                            .then(|| spec.text_rotation_deg.to_radians())
+                            .and_then(Angle::new),
+                    });
+            let mut pres = Presentation::new(Some(shown_text), placement, Vec::new());
+            let mut display = DimensionDisplay::new();
+            display.number_format.clone_from(&applied.number_format);
+            pres.form = Some(PresentationForm::Dimension(display));
+            if let Some(h) = applied.text_height_mm.and_then(PositiveLength::new) {
+                pres.text_style = Some(TextStyle {
+                    height: Some(h),
+                    ..TextStyle::new()
+                });
+            }
+            self.push_pmi(def_id, common, &format!("DIM_{label}_TEXT"), pres)?;
+        }
+
+        // Lower referenced anonymous `*D...` display block when present in BLOCKS.
+        if let Some(bname) = spec.block_name {
+            let key = bname.to_ascii_lowercase();
+            let cyclic = current_block.is_some_and(|owner| reaches_block(block_edges, &key, owner));
+            if !cyclic {
+                if let Some((proto_id, _, _)) = self.block_defs.get(&key).cloned() {
+                    let occ_idx = self.next_occ;
+                    self.next_occ = self.next_occ.checked_add(1).ok_or_else(|| {
+                        CodecError::Malformed("DXF occurrence id overflow".to_owned())
+                    })?;
+                    let occ_id = OccurrenceId::mint(format!("dxf:model:occurrence#{occ_idx}"))
+                        .map_err(|e| {
+                            CodecError::Malformed(format!("invalid occurrence id: {e}"))
+                        })?;
+                    let mut occ = Occurrence::new(occ_id.clone(), proto_id, None);
+                    occ.name = Some(bname.to_owned());
+                    if common.invisible {
+                        occ.visible = Some(false);
+                    }
+                    self.ctx
+                        .charge_entities(1, "DXF dimension block occurrence")?;
+                    self.ir.model.occurrences.push(occ);
+                    if let Some(&def_idx) = self.def_indices.get(def_id) {
+                        self.ir.model.product_definitions[def_idx]
+                            .occurrences
+                            .push(occ_id.clone());
+                    }
+                    self.assign_layer_item(
+                        &common.layer,
+                        PresentationItem::Occurrence { occurrence: occ_id },
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn lower_leader(
+        &mut self,
+        def_id: &ProductDefinitionId,
+        common: &EntityCommon,
+        spec: &LeaderSpec<'_>,
+    ) -> Result<(), CodecError> {
+        let LeaderSpec {
+            dim_style,
+            arrowhead_on,
+            path_type,
+            creation_flag,
+            vertices,
+            extrusion,
+        } = *spec;
+        if vertices.len() < 2 {
+            self.bump_degenerate();
+            return Ok(());
+        }
+        let mut pts_mm = Vec::with_capacity(vertices.len());
+        for &v in vertices {
+            let Some(p) = space::wcs_to_mm(v, self.mm_per_unit) else {
+                self.bump_degenerate();
+                return Ok(());
+            };
+            pts_mm.push(p);
+        }
+
+        // Emit geometric curve wire for leader segments.
+        let mut edges = Vec::new();
+        if path_type == 1 {
+            if let Some(nurbs) = spline::interpolate_fit_points(&pts_mm) {
+                if let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                    nurbs.degree(),
+                    nurbs.knots().as_slice(),
+                    nurbs.pole_rows().count(),
+                ) {
+                    if let Ok(range) = ParameterInterval::new([domain[0], domain[1]]) {
+                        if let (Some(p0), Some(p1)) = (
+                            spline::evaluate_nurbs_point(&nurbs, domain[0]),
+                            spline::evaluate_nurbs_point(&nurbs, domain[1]),
+                        ) {
+                            let cid = self.alloc_curve_id()?;
+                            let eid = self.alloc_edge_id()?;
+                            let v0 = self.alloc_vertex(p0)?;
+                            let v1 = self.alloc_vertex(p1)?;
+                            self.ctx
+                                .charge_entities(2, "DXF leader spline curve and edge")?;
+                            self.ir.geometry.curves.push(Curve::new(
+                                cid.clone(),
+                                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+                            ));
+                            let mut edge = Edge::new(eid.clone(), EdgeCarrier::Bounded(cid, range));
+                            edge.ends = Some(EdgeEnds::new(v0, v1));
+                            self.ir.geometry.edges.push(edge);
+                            edges.push(eid);
+                        }
+                    }
+                }
+            }
+        }
+        if edges.is_empty() {
+            for pair in pts_mm.windows(2) {
+                if let Some(eid) = self.emit_line_edge(pair[0], pair[1])? {
+                    edges.push(eid);
+                }
+            }
+        }
+        if !edges.is_empty() {
+            self.push_wire_body(def_id, common, "LEADER", edges, Vec::new())?;
+        }
+
+        // Also emit PMI Leader presentation preserving annotation metadata.
+        let tip = vertices[0];
+        let tip_mm = pts_mm[0];
+        let origin_wcs = Point3::new(tip_mm[0], tip_mm[1], tip_mm[2]);
+        let placement = space::ocs_plane_transform_mm(tip, extrusion, self.mm_per_unit)
+            .map(|plane| Placement::Plane {
+                plane,
+                at: FiniteVector::new([0.0, 0.0]),
+                rotation: None,
+            })
+            .or_else(|| FinitePoint3::new(origin_wcs).map(Placement::Point));
+        let path: Vec<FiniteVector<2>> = vertices
+            .iter()
+            .filter_map(|&p| project_wcs_to_frame(p, tip, extrusion, self.mm_per_unit))
+            .collect();
+        let mut pres = Presentation::new(None, placement, Vec::new());
+        pres.form = Some(PresentationForm::Leader { path });
+        let idx = self.next_pmi;
+        self.next_pmi = self
+            .next_pmi
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("DXF PMI id overflow".to_owned()))?;
+        let pid = PmiId::mint(format!("dxf:model:pmi#{idx}"))
+            .map_err(|e| CodecError::Malformed(format!("invalid pmi id: {e}")))?;
+        let mut ann = PmiAnnotation::new(
+            pid.clone(),
+            vec![PmiTarget::Product {
+                product: def_id.clone(),
+            }
+            .into()],
+            PmiDefinition::Presentation(pres),
+        );
+        ann.name = Some("LEADER".to_owned());
+        insert_native_opt(
+            &mut ann.source_settings,
+            "dxf:arrowhead_on",
+            NativeOption::Bool(Dimension::Literal(arrowhead_on)),
+        );
+        insert_native_opt(
+            &mut ann.source_settings,
+            "dxf:path_type",
+            NativeOption::Integer(Dimension::Literal(path_type)),
+        );
+        insert_native_opt(
+            &mut ann.source_settings,
+            "dxf:creation_flag",
+            NativeOption::Integer(Dimension::Literal(creation_flag)),
+        );
+        if let Some(style) = dim_style {
+            insert_native_opt(
+                &mut ann.source_settings,
+                "dxf:dimstyle",
+                NativeOption::text(style.to_owned()),
+            );
+        }
+        self.ctx.charge_entities(1, "DXF leader annotation")?;
+        self.ir.model.pmi.push(ann);
+        self.assign_layer_item(&common.layer, PresentationItem::Pmi { annotation: pid })?;
+        Ok(())
     }
 
     fn lower_circle(
@@ -1820,22 +2964,65 @@ struct InsertSpec<'a> {
     row_spacing: f64,
 }
 
+struct HatchSpec<'a> {
+    elevation: f64,
+    extrusion: [f64; 3],
+    pattern_name: Option<&'a str>,
+    solid_fill: bool,
+    paths: &'a [HatchPath],
+}
+
+struct LeaderSpec<'a> {
+    dim_style: Option<&'a str>,
+    arrowhead_on: bool,
+    path_type: i64,
+    creation_flag: i64,
+    vertices: &'a [[f64; 3]],
+    extrusion: [f64; 3],
+}
+
+struct DimensionSpec<'a> {
+    block_name: Option<&'a str>,
+    dim_style: Option<&'a str>,
+    dim_overrides: Option<&'a DimStyleOverrides>,
+    dim_type: i64,
+    override_text: &'a str,
+    measurement: Option<f64>,
+    def_pt: [f64; 3],
+    text_midpt: [f64; 3],
+    pt13: [f64; 3],
+    pt14: [f64; 3],
+    pt15: [f64; 3],
+    pt16: [f64; 3],
+    rotation_deg: f64,
+    text_rotation_deg: f64,
+    extrusion: [f64; 3],
+}
+
 fn is_paper_space_entity(ent: &DxfEntity) -> bool {
     match ent {
         DxfEntity::Line { common, .. }
         | DxfEntity::Point { common, .. }
+        | DxfEntity::Ray { common, .. }
+        | DxfEntity::Xline { common, .. }
         | DxfEntity::Circle { common, .. }
         | DxfEntity::Arc { common, .. }
         | DxfEntity::Ellipse { common, .. }
         | DxfEntity::LwPolyline { common, .. }
         | DxfEntity::Polyline { common, .. }
         | DxfEntity::Spline { common, .. }
+        | DxfEntity::Hatch { common, .. }
+        | DxfEntity::Dimension { common, .. }
+        | DxfEntity::Tolerance { common, .. }
+        | DxfEntity::Leader { common, .. }
+        | DxfEntity::MultiLeader { common, .. }
+        | DxfEntity::Viewport { common, .. }
         | DxfEntity::Face3d { common, .. }
         | DxfEntity::SolidTrace { common, .. }
         | DxfEntity::Text { common, .. }
         | DxfEntity::Mtext { common, .. }
-        | DxfEntity::Insert { common, .. } => common.paper_space,
-        DxfEntity::Acis | DxfEntity::Unsupported => false,
+        | DxfEntity::Insert { common, .. }
+        | DxfEntity::Acis { common, .. } => common.paper_space,
     }
 }
 
@@ -1859,6 +3046,16 @@ fn reaches_block(edges: &HashMap<String, Vec<String>>, start: &str, target: &str
         }
     }
     false
+}
+
+fn insert_native_opt(
+    map: &mut cadmpeg_ir::design::options::NativeOptions,
+    key: &str,
+    value: NativeOption,
+) {
+    if let Ok(name) = cadmpeg_ir::design::names::CodecName::try_from(key.to_owned()) {
+        map.insert(name, value);
+    }
 }
 
 fn eval_circle(circle: &CircleCurve, param: f64) -> [f64; 3] {

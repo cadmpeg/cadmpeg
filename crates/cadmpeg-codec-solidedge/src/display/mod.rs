@@ -368,7 +368,12 @@ fn read_libraries(
         let Some(packed_stream) = unpack_opened(ctx, member.open(ctx, entry), &rel, losses)? else {
             continue;
         };
-        let (records, error) = library::parse_library(&packed_stream.bytes);
+        let (records, error, bad_utf16) = library::parse_library(&packed_stream.bytes);
+        if bad_utf16 > 0 {
+            losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
+                "style library stream {rel} contains {bad_utf16} malformed UTF-16LE string(s) replaced with U+FFFD"
+            )));
+        }
         if let Some(error) = error {
             losses.push(SolidEdgeLossCode::DisplayStreamUnread.note(format!(
                 "style library stream {rel} reads up to the record that does not parse: {error}"
@@ -849,9 +854,9 @@ fn build_appearance(
         unread.push("transparency".to_owned());
     }
     let scalars = [
-        ("shininess".to_owned(), style.scalars[0]),
-        ("reflectivity".to_owned(), style.scalars[2]),
-        ("refraction".to_owned(), style.scalars[3]),
+        ("shininess".to_owned(), f64::from(style.scalars[0])),
+        ("reflectivity".to_owned(), f64::from(style.scalars[2])),
+        ("refraction".to_owned(), f64::from(style.scalars[3])),
     ];
     let channels = [
         ("ambient", style.colors[0]),
@@ -859,24 +864,22 @@ fn build_appearance(
         ("secondary", style.colors[3]),
         ("emission", style.colors[4]),
     ];
-    let components = channels.into_iter().flat_map(|(channel, rgba)| {
-        ["r", "g", "b", "a"]
-            .into_iter()
-            .zip(rgba)
-            .map(move |(component, value)| (format!("{channel}.{component}"), value))
-    });
     let mut properties = BTreeMap::new();
-    let stated = scalars
+    for (name, value) in scalars
         .into_iter()
-        .chain(components)
-        .map(|(name, value)| (name, f64::from(value)))
-        .chain(transparency.map(|value| ("transparency".to_owned(), value)));
-    for (name, value) in stated {
+        .chain(transparency.map(|value| ("transparency".to_owned(), value)))
+    {
         match (NonBlankString::new(name.as_str()), FiniteReal::new(value)) {
             (Some(key), Some(real)) => {
                 properties.insert(key, real);
             }
             _ => unread.push(name),
+        }
+    }
+    for (channel, rgba) in channels {
+        let components = rgba.map(|value| Some(f64::from(value)));
+        if !Appearance::set_channel(&mut properties, channel, &components) {
+            unread.push(channel.to_owned());
         }
     }
     unread.extend(style.images.iter().map(|path| format!("image {path:?}")));

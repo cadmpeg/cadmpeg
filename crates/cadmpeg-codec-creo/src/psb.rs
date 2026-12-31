@@ -20,6 +20,7 @@ pub(crate) mod token {
     pub(crate) const LOCAL_SYSTEM_PREFIX: [u8; 3] = [SCALAR_BODY, 4, 3];
     pub(crate) const ENTITY_REF: u8 = 0xf7;
     pub(crate) const ARRAY_CLOSE: u8 = 0xfb;
+    pub(crate) const COMPOUND_OPEN: u8 = 0xe2;
     pub(crate) const COMPOUND_CLOSE: u8 = 0xe3;
 }
 
@@ -30,6 +31,19 @@ pub(crate) fn consume_if(view: &mut View<'_>, byte: u8) -> Option<bool> {
         view.skip(1)?;
     }
     Some(present)
+}
+
+/// The offset after a `0x18` zero byte at `offset` whose continuation
+/// `followed` accepts.
+pub(crate) fn zero_prefix(
+    data: &[u8],
+    offset: usize,
+    followed: impl FnOnce(usize) -> bool,
+) -> Option<usize> {
+    (data.get(offset) == Some(&0x18))
+        .then(|| offset.checked_add(1))
+        .flatten()
+        .filter(|&next| followed(next))
 }
 
 pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
@@ -73,9 +87,14 @@ pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
 
 pub(crate) type ArrayPrefix<'a> = (u32, Option<(u32, &'a [u8])>, usize);
 
+/// The count of the array head `f8 <count>` at `offset`, and the offset after it.
+pub(crate) fn array_count_at(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+    (data.get(offset) == Some(&token::ARRAY_OPEN)).then_some(())?;
+    compact_int(data, offset.checked_add(1)?)
+}
+
 pub(crate) fn array_count_and_entity_ref(payload: &[u8], cursor: usize) -> Option<ArrayPrefix<'_>> {
-    (payload.get(cursor) == Some(&token::ARRAY_OPEN)).then_some(())?;
-    let (count, mut cursor) = compact_int(payload, cursor.checked_add(1)?)?;
+    let (count, mut cursor) = array_count_at(payload, cursor)?;
     let entity_ref = if payload.get(cursor) == Some(&token::ENTITY_REF) {
         let start = cursor;
         let (value, next) = entity_ref(payload, cursor)?;
@@ -131,12 +150,18 @@ pub(crate) fn raw_array_header<'a>(
     })
 }
 
-fn array_count(view: &mut View<'_>, integer: fn(&mut View<'_>) -> Option<u32>) -> Option<u32> {
+pub(crate) fn array_count(
+    view: &mut View<'_>,
+    integer: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<u32> {
     expect(view, &[token::ARRAY_OPEN])?;
     integer(view)
 }
 
-fn array_class(view: &mut View<'_>, integer: fn(&mut View<'_>) -> Option<u32>) -> Option<u32> {
+pub(crate) fn array_class(
+    view: &mut View<'_>,
+    integer: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<u32> {
     expect(view, &[token::ENTITY_REF])?;
     let class = integer(view)?;
     expect(view, &[token::ARRAY_CLOSE])?;
@@ -163,15 +188,21 @@ pub(crate) fn array_header(
     Ok(ArrayHeader { count, class })
 }
 
+/// Skip an optional single-byte wrapper in `singles` or two-byte `f4 <sub>`
+/// wrapper with `sub` in `f4_subs`.
+pub(crate) fn skip_wrapper(view: &mut View<'_>, singles: &[u8], f4_subs: &[u8]) -> Option<()> {
+    match view.unread() {
+        [byte, ..] if singles.contains(byte) => view.skip(1),
+        [0xf4, sub, ..] if f4_subs.contains(sub) => view.skip(2),
+        _ => Some(()),
+    }
+}
+
 /// Read the header of an annotation array after an optional `f1`, `f2`, `f3`, or
 /// `f4 04`, and pass over the null elements before its first element. Return the
 /// header and the number of those null elements.
 pub(crate) fn annotation_array(view: &mut View<'_>) -> Option<(ArrayHeader, usize)> {
-    match view.unread() {
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        [0xf4, 0x04, ..] => view.skip(2)?,
-        _ => {}
-    }
+    skip_wrapper(view, &[0xf1, 0xf2, 0xf3], &[0x04])?;
     let header = array_header(view, compact).ok()?;
     let mut nulls = 0_usize;
     while view.unread().first() == Some(&0xe1) {
@@ -272,7 +303,7 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
             }
         }
         token::ARRAY_CLOSE => (1, TokenKind::ArrayClose),
-        0xe2 => (1, TokenKind::CompoundOpen),
+        token::COMPOUND_OPEN => (1, TokenKind::CompoundOpen),
         token::COMPOUND_CLOSE => (1, TokenKind::CompoundClose),
         0x29 | 0x2a | 0x2e | 0x2f | 0x42 | 0x43 | 0x47 | 0x48 => {
             if offset.checked_add(3).is_some_and(|end| end <= data.len()) {
@@ -385,6 +416,12 @@ pub(crate) fn repeat_run(
 /// The `e7` count as a compact integer, and the offset after it.
 pub(crate) fn compact_repeat_count(data: &[u8], offset: usize) -> Option<(usize, usize)> {
     let (count, end) = compact_int(data, offset)?;
+    Some((usize::try_from(count).ok()?, end))
+}
+
+/// The `e7` count as a packed compact integer, and the offset after it.
+pub(crate) fn packed_repeat_count(data: &[u8], offset: usize) -> Option<(usize, usize)> {
+    let (count, end) = packed_compact_int(data, offset)?;
     Some((usize::try_from(count).ok()?, end))
 }
 
@@ -581,6 +618,42 @@ impl<'a> Cursor<'a> {
             false
         }
     }
+}
+
+/// Byte length of the named-record header starting at `offset` (`e0 <type<=0x24> <ident>\0`).
+pub(crate) fn named_record_length(body: &[u8], offset: usize) -> Option<usize> {
+    (body.get(offset) == Some(&token::NAMED_RECORD)).then_some(())?;
+    let field_type = *body.get(offset.checked_add(1_usize)?)?;
+    (field_type <= 0x24).then_some(())?;
+    let name = body.get(offset.checked_add(2_usize)?..)?;
+    let name_len = name.iter().take(96).position(|byte| *byte == 0)?;
+    let name = name.get(..name_len)?;
+    (!name.is_empty()
+        && name[0].is_ascii_alphabetic()
+        && name
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'(' | b')')))
+    .then_some(name_len.checked_add(3_usize)?)
+}
+
+/// First offset in `from..end` that begins a complete named-record header fitting inside `end`.
+pub(crate) fn next_named_record_header(payload: &[u8], from: usize, end: usize) -> Option<usize> {
+    let limit = end.min(payload.len());
+    let mut cursor = from;
+    while cursor < limit {
+        let offset = payload
+            .get(cursor..limit)?
+            .iter()
+            .position(|byte| *byte == token::NAMED_RECORD)?;
+        let at = cursor.checked_add(offset)?;
+        if named_record_length(payload, at)
+            .is_some_and(|length| at.checked_add(length).is_some_and(|end| end <= limit))
+        {
+            return Some(at);
+        }
+        cursor = at.checked_add(1_usize)?;
+    }
+    None
 }
 
 #[cfg(test)]

@@ -8,6 +8,51 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Returns the Unicode character for a Windows-1252 byte, or `None` for the
+/// five bytes (`0x81`, `0x8d`, `0x8f`, `0x90`, `0x9d`) that the code page
+/// leaves unassigned.
+#[must_use]
+pub fn windows_1252_defined(byte: u8) -> Option<char> {
+    const HIGH: [Option<char>; 32] = [
+        Some('€'),
+        None,
+        Some('‚'),
+        Some('ƒ'),
+        Some('„'),
+        Some('…'),
+        Some('†'),
+        Some('‡'),
+        Some('ˆ'),
+        Some('‰'),
+        Some('Š'),
+        Some('‹'),
+        Some('Œ'),
+        None,
+        Some('Ž'),
+        None,
+        None,
+        Some('‘'),
+        Some('’'),
+        Some('“'),
+        Some('”'),
+        Some('•'),
+        Some('–'),
+        Some('—'),
+        Some('˜'),
+        Some('™'),
+        Some('š'),
+        Some('›'),
+        Some('œ'),
+        None,
+        Some('ž'),
+        Some('Ÿ'),
+    ];
+    byte.checked_sub(0x80)
+        .and_then(|index| HIGH.get(usize::from(index)))
+        .copied()
+        .unwrap_or_else(|| Some(char::from(byte)))
+}
+
 /// Writes each item with `write_item`, with `separator` between items.
 pub fn write_separated<I: IntoIterator>(
     formatter: &mut std::fmt::Formatter<'_>,
@@ -623,8 +668,11 @@ impl<'de> Deserialize<'de> for NonBlankString {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(String::deserialize(deserializer)?)
-            .ok_or_else(|| serde::de::Error::custom("source identity must not be blank"))
+        crate::absent_key::deserialize_validated::<_, String, _>(
+            deserializer,
+            Self::new,
+            "source identity must not be blank",
+        )
     }
 }
 
@@ -779,6 +827,16 @@ macro_rules! codec_id {
     }};
 }
 
+/// Strips a trailing `".0"` from a finite `zmij` fixed-decimal string when
+/// `value` cannot hit a decimal halfway tie where round-half-to-even and
+/// `std::fmt::Display` disagree.
+#[inline]
+#[must_use]
+pub fn plain_if_exact(value: f64, text: &str) -> Option<&str> {
+    let plain = text.strip_suffix(".0").unwrap_or(text);
+    (!maybe_halfway_tie_f64(value, plain)).then_some(plain)
+}
+
 /// Whether `value` can be an exact decimal halfway value at the last digit of
 /// `text`, where a formatter that rounds half to even and one that rounds half
 /// away from zero disagree. Widening a finite `f32` via `f64::from` preserves
@@ -824,7 +882,8 @@ mod tests {
     use super::{
         attribute_text_checked, guid_bytes, guid_text, is_guid_hyphenated, named_entries,
         named_entries_reporting, number_length, percent_decoded, percent_decodes_to,
-        stored_guid_text, NamedCount, NamedEntryError, NonBlankString, NonWhitespaceChar,
+        stored_guid_text, windows_1252_defined, NamedCount, NamedEntryError, NonBlankString,
+        NonWhitespaceChar,
     };
 
     #[test]
@@ -1039,6 +1098,17 @@ mod tests {
         for malformed in ["%+f", "a%+5b", "%2", "%", "%g0", "%ff"] {
             assert_eq!(percent_decoded(malformed), None, "{malformed}");
             assert!(!percent_decodes_to(malformed, malformed), "{malformed}");
+        }
+    }
+
+    #[test]
+    fn windows_1252_maps_assigned_high_bytes_and_leaves_five_unassigned() {
+        assert_eq!(windows_1252_defined(b'A'), Some('A'));
+        assert_eq!(windows_1252_defined(0x80), Some('€'));
+        assert_eq!(windows_1252_defined(0x9f), Some('Ÿ'));
+        assert_eq!(windows_1252_defined(0xa0), Some('\u{00a0}'));
+        for byte in [0x81, 0x8d, 0x8f, 0x90, 0x9d] {
+            assert_eq!(windows_1252_defined(byte), None, "{byte:#x}");
         }
     }
 }

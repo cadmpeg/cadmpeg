@@ -36,7 +36,7 @@ use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceMeta;
-use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
+use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceFidelity, StreamName};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream;
 use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
@@ -299,14 +299,42 @@ pub(crate) fn decode_xt_stream(
             body_ids: Vec::new(),
         });
     };
-    let framed = PrimaryRecords::read(neutral)?.is_some_and(|records| records.is_terminated());
-    if !framed {
-        losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
-            "{label}: Parasolid transmit node sequence does not frame to its terminator"
-        )));
-        return Ok(DecodedXtBody {
-            body_ids: Vec::new(),
-        });
+    let mut reported_user_fields = false;
+    let mut reported_stop = false;
+    match PrimaryRecords::read(neutral)? {
+        Some(records) => {
+            let unread = records.unread_losses();
+            if let Some(words) = unread.nonzero_user_fields {
+                reported_user_fields = true;
+                losses.push(VwxLossCode::SolidBodyPartial.note(format!(
+                    "{label}: {}",
+                    cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words)
+                )));
+            }
+            if unread.stop_offset.is_some() {
+                if unread.framed_nodes == 0 {
+                    losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
+                        "{label}: Parasolid transmit node sequence does not frame to its terminator"
+                    )));
+                    return Ok(DecodedXtBody {
+                        body_ids: Vec::new(),
+                    });
+                }
+                reported_stop = true;
+                losses.push(
+                    VwxLossCode::SolidBodyPartial
+                        .note(format!("{label}: {}", unread.stop_clause())),
+                );
+            }
+        }
+        None => {
+            losses.push(VwxLossCode::SolidBodyUnreadable.note(format!(
+                "{label}: Parasolid transmit node sequence does not frame to its terminator"
+            )));
+            return Ok(DecodedXtBody {
+                body_ids: Vec::new(),
+            });
+        }
     }
     let kind = match description_kind(header.description) {
         DescriptionKind::Partition => XtKind::Partition,
@@ -393,6 +421,7 @@ pub(crate) fn decode_xt_stream(
     for fact in facts
         .primary
         .iter()
+        .filter(|fact| !fact.is_reported_by_host(reported_user_fields, reported_stop))
         .chain(&facts.native)
         .chain(&facts.transfer)
     {
@@ -438,14 +467,31 @@ pub(crate) fn decode_xt_stream(
     }
 
     if let Some(transform) = placement.filter(|t| *t != Transform::identity()) {
-        if let Err(reason) = apply_placement(&mut decoded.ir.geometry, transform) {
-            losses.push(
-                VwxLossCode::SolidBodyUnreadable
-                    .note(format!("{label}: failed to place body: {reason}")),
-            );
-            return Ok(DecodedXtBody {
-                body_ids: Vec::new(),
-            });
+        match apply_placement(&mut decoded.ir.geometry, transform) {
+            Ok(PlacedOn::Geometry) => {
+                let geometry = &decoded.ir.geometry;
+                let mut annotations = AnnotationBuilder::resume(decoded.annotations);
+                for point in &geometry.points {
+                    annotations.exactness(&point.id, Exactness::Derived);
+                }
+                for surface in &geometry.surfaces {
+                    annotations.exactness(&surface.id, Exactness::Derived);
+                }
+                for curve in &geometry.curves {
+                    annotations.exactness(&curve.id, Exactness::Derived);
+                }
+                decoded.annotations = annotations.build();
+            }
+            Ok(PlacedOn::Bodies) => {}
+            Err(reason) => {
+                losses.push(
+                    VwxLossCode::SolidBodyUnreadable
+                        .note(format!("{label}: failed to place body: {reason}")),
+                );
+                return Ok(DecodedXtBody {
+                    body_ids: Vec::new(),
+                });
+            }
         }
     }
 
@@ -875,7 +921,19 @@ fn curve_parameter_scale(
     })
 }
 
-pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> Result<(), String> {
+/// Where [`apply_placement`] put a placement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PlacedOn {
+    /// Each point, surface and curve is moved.
+    Geometry,
+    /// Each body states the transform, and the geometry is as read.
+    Bodies,
+}
+
+pub(super) fn apply_placement(
+    geometry: &mut Topology,
+    transform: Transform,
+) -> Result<PlacedOn, String> {
     let can_bake = transform.is_proper_rigid()
         && geometry.procedural_surfaces.is_empty()
         && geometry.procedural_curves.is_empty()
@@ -897,7 +955,7 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> 
         for (body, next) in geometry.bodies.iter_mut().zip(next_transforms) {
             body.transform = Some(next);
         }
-        return Ok(());
+        return Ok(PlacedOn::Bodies);
     }
 
     let mut all_ok = true;
@@ -962,7 +1020,7 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> 
         for (body, next) in geometry.bodies.iter_mut().zip(next_transforms) {
             body.transform = Some(next);
         }
-        return Ok(());
+        return Ok(PlacedOn::Bodies);
     }
 
     for (point, placed) in geometry.points.iter_mut().zip(new_points) {
@@ -977,5 +1035,5 @@ pub(super) fn apply_placement(geometry: &mut Topology, transform: Transform) -> 
     for body in &mut geometry.bodies {
         body.transform = None;
     }
-    Ok(())
+    Ok(PlacedOn::Geometry)
 }

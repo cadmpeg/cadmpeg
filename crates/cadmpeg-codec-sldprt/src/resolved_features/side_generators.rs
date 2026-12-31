@@ -17,7 +17,7 @@ use super::curve_cells::{is_identity, marker_locus, Locus};
 use super::endpoints::sorted_markers;
 use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
 use crate::layout::profile_line_side_words as side_words;
-use crate::word::CLASS_TAG_BIT;
+use crate::word::short_class_index;
 use cadmpeg_core::decode::View;
 
 use crate::design_read::nodes::{Profile, Role};
@@ -68,16 +68,13 @@ impl SurfaceClasses {
             .iter()
             .filter_map(last_instance)
         {
-            if cell & CLASS_TAG_BIT == 0 {
-                continue;
-            }
-            if let Some(class) = tags.get(&(cell & !CLASS_TAG_BIT)) {
+            if let Some(class) = short_class_index(cell).and_then(|index| tags.get(&index)) {
                 cells.insert(cell, SIDE_CLASSES.contains(&class.as_str()));
             }
         }
         let mut side_inline = BTreeSet::new();
         for (cell, _) in cells.iter().filter(|(_, side)| **side) {
-            let class = tags.get(&(cell & !CLASS_TAG_BIT))?;
+            let class = tags.get(&short_class_index(*cell)?)?;
             if let Some(declaration) = lane.classes.iter().find(|declared| &declared.name == class)
             {
                 let first = inline_identity_offset(declaration)?;
@@ -106,7 +103,7 @@ impl SurfaceClasses {
             }
         }
         for class in &lane.classes {
-            if !class.name.ends_with("SurfIdRep_c") {
+            if !crate::word::is_surf_id_rep_class(&class.name) {
                 continue;
             }
             let first = inline_identity_offset(class)?;
@@ -168,7 +165,7 @@ impl SurfaceClasses {
         let mut inline = Vec::new();
         let mut declared = Vec::new();
         for class in &lane.classes {
-            if !class.name.ends_with("SurfIdRep_c") {
+            if !crate::word::is_surf_id_rep_class(&class.name) {
                 continue;
             }
             let first = inline_identity_offset(class)?;

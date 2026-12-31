@@ -600,6 +600,17 @@ pub(crate) const RUN_FIELDS: [RunFields; 2] = [
     },
 ];
 pub(crate) const COUNT_EXTENT: &str = "count_extent";
+pub(crate) mod pattern_keys {
+    pub(crate) const RECTANGULAR: &str = "rectangular";
+    pub(crate) const CIRCULAR: &str = "circular";
+    pub(crate) const PATH: &str = "path";
+    pub(crate) const ORIGIN: &str = "origin";
+    pub(crate) const AXIS: &str = "axis";
+    pub(crate) const COUNT: &str = "count";
+    pub(crate) const ANGLE: &str = "angle";
+    pub(crate) const ALIGNMENT: &str = "alignment";
+    pub(crate) const REVERSED: &str = "reversed";
+}
 
 const BOOLEAN_OPS: [(&str, BooleanOp); 3] = [
     ("join", BooleanOp::Join),
@@ -622,6 +633,13 @@ pub(crate) const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
 /// How far, in radians, the rounding of its source moves a full turn.
 /// `writer::expr::turn_degrees` uses the tighter 1e-9 deg band so bound angles near `TAU` stay parameterized; literal and bound spans give the same result in sketch and body patterns.
 const FULL_TURN_ROUNDING: f64 = 1.0e-9;
+
+/// The angle, in radians, of one side of a revolve: more than nothing and at
+/// most a full turn.
+pub(crate) fn stated_turn(angle: f64) -> Option<f64> {
+    let angle = rounded_turn(angle);
+    (angle > 0.0 && angle <= TAU).then_some(angle)
+}
 
 pub(crate) fn curve_side(geometry: Option<&PlanarCurve>, reversed: bool) -> Option<&'static str> {
     match geometry {
@@ -763,6 +781,7 @@ impl Walk<'_, '_> {
                     integers: &self.integers,
                     replays: &self.replays,
                     bodies: &self.bodies,
+                    sketch_entities: &self.ir.design.sketch_entities,
                     unread: Cell::new(0),
                     omitted: RefCell::new(Vec::new()),
                 };
@@ -991,6 +1010,8 @@ impl Walk<'_, '_> {
             loci.curves.insert(index, entity_id.clone());
             loci.classes
                 .insert(entity_id.clone(), EntityClass::from(&geometry));
+            loci.bounded
+                .insert(entity_id.clone(), geometry.is_bounded());
             typed.insert(curve_id.to_owned());
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
@@ -1717,10 +1738,7 @@ const DUPLICATE_LINE_TOLERANCE: f64 = 1.0e-9;
 fn line_endpoints(
     entity: &SketchEntity<Planar>,
 ) -> Option<(cadmpeg_ir::math::Point2, cadmpeg_ir::math::Point2)> {
-    let geometry = match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }?;
+    let geometry = entity.definition.solved_curve()?;
     match geometry {
         PlanarCurve::Line { start, end } => Some((start.get(), end.get())),
         _ => None,
@@ -1776,7 +1794,7 @@ fn without_duplicate_lines(
     dropped.then_some(filtered)
 }
 
-fn decode_profile(
+pub(super) fn decode_profile(
     record: &Value,
     sketch: u64,
     sketch_entities: &[SketchEntity<Planar>],
@@ -1805,10 +1823,7 @@ fn decode_profile(
                     valid = false;
                     break;
                 };
-                let geometry = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                };
+                let geometry = entity.definition.solved_curve();
                 let Some(side) = curve_side(geometry, usage.reversed) else {
                     valid = false;
                     break;
@@ -2253,8 +2268,7 @@ fn revolve(
         angle = -angle;
     }
     let turn = |expr: &Value, angle: f64| {
-        let angle = rounded_turn(angle);
-        (angle > 0.0 && angle <= TAU).then(|| linked_angle(scope, expr, angle))?
+        stated_turn(angle).and_then(|angle| linked_angle(scope, expr, angle))
     };
     let (span, total_turn) = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
         (

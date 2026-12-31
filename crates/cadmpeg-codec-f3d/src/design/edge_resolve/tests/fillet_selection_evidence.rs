@@ -2,30 +2,29 @@
 #![allow(clippy::default_trait_access)]
 
 use super::super::group_edges;
-use super::{fixed_scope, group, identity, recipe_edge_operand, recipe_reference};
+use super::{fixed_scope, group_with_members, identity, recipe_edge_operand, recipe_reference};
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 use cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding;
-use std::collections::HashMap;
 
 #[test]
 fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_and_other_evaluation(
 ) {
     let scopes = [fixed_scope()];
     let two_member_group = || {
-        let mut g = group(2, 10);
-        let mut wire = json::to_value(&g).unwrap();
-        wire["members"] = cadmpeg_core::json!([10, 11]);
-        wire["member_offsets"] = cadmpeg_core::json!([0, 11]);
+        let mut wire = json::to_value(group_with_members(2, &[10, 11])).unwrap();
         wire["role"] = cadmpeg_core::json!(
             cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B
                 .raw()
         );
-        g = json::from_value(wire).unwrap();
-        g
+        json::from_value::<
+            cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+        >(wire)
+        .unwrap()
     };
     let history = crate::test_support::history::history(
         "f3d:test:history".into(),
@@ -54,8 +53,10 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         )],
     );
     let histories = [history];
-    let scope_histories =
-        std::collections::HashMap::from([(scopes[0].id.clone(), histories[0].id.clone())]);
+    let scope_histories = crate::test_support::history::settled_histories([(
+        scopes[0].id.clone(),
+        histories[0].id.clone(),
+    )]);
 
     let mut id0 = identity(10, &[]);
     id0.group_member_ordinal = 0;
@@ -77,7 +78,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             parameters: &[],
             boundaries: &[],
         },
-        (&histories, &HashMap::new()),
+        (&histories, &HistoryDraft::default()),
         &mut Vec::new(),
     )
     .into_groups();
@@ -123,7 +124,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             parameters: &[],
             boundaries: &[],
         },
-        (&histories, &HashMap::new()),
+        (&histories, &HistoryDraft::default()),
         &mut Vec::new(),
     )
     .into_groups();
@@ -176,7 +177,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             parameters: &[],
             boundaries: &[],
         },
-        (&histories, &HashMap::new()),
+        (&histories, &HistoryDraft::default()),
         &mut Vec::new(),
     )
     .into_groups();
@@ -232,7 +233,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             parameters: &[],
             boundaries: &[],
         },
-        (&histories, &HashMap::new()),
+        (&histories, &HistoryDraft::default()),
         &mut Vec::new(),
     )
     .into_groups();

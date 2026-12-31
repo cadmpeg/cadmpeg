@@ -305,3 +305,15 @@ fn malformed_type_five_string_records_reject_the_set() {
         assert!(sets(&bytes).is_empty());
     }
 }
+
+#[test]
+fn conflicting_primary_unit_codes_across_sets_report_not_transferred() {
+    let mut bytes = units(61, 357);
+    bytes.extend(units(64, 77));
+    let mut losses = Vec::new();
+    let system = unit_system(&sets(&bytes), &mut losses).expect("first set still resolves");
+    assert_eq!(system.length, UnitSymbol::Mm);
+    assert_eq!(system.angle, Some(UnitSymbol::Deg));
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code.local_code(), "settings.not-transferred");
+}

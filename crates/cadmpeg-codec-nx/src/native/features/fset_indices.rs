@@ -3,9 +3,7 @@
 
 use super::collect_operation_records;
 use crate::container::Container;
-use crate::om::compact::{
-    CompactIndexAtom, CountedIndexMembers, LocatedCompactIndex, RawCompactIndex,
-};
+use crate::om::compact::{CountedIndexMembers, LocatedCompactIndex, RawCompactIndex};
 use crate::om::fset_indices::{FsetIndexLane, FsetIndexValues};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -58,11 +56,12 @@ impl TryFrom<LaneWire> for FeatureFsetIndexLane {
                 let members = members
                     .into_iter()
                     .map(|member| {
-                        Ok(LocatedCompactIndex {
-                            atom: CompactIndexAtom::from_wire(member.value, &member.raw_index)
-                                .map_err(|error| format!("members.raw_index: {error}"))?,
-                            offset: member.source_offset,
-                        })
+                        LocatedCompactIndex::from_wire(
+                            member.value,
+                            &member.raw_index,
+                            member.source_offset,
+                            "members.raw_index",
+                        )
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 let members = CountedIndexMembers::<_, 1>::new(members).map_err(str::to_owned)?;
@@ -146,7 +145,7 @@ pub(in crate::native) fn feature_fset_index_lanes(
     collect_operation_records(
         container,
         "fset-index-lane",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             Ok(
                 FsetIndexLane::read(record.payload_view(), entry_offset)?.map(|lane| {
                     FeatureFsetIndexLane {

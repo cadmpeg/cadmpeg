@@ -251,7 +251,10 @@ pub(crate) fn decode(
         dialect::layers(kind, declared),
         attributes,
     ));
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,
@@ -967,6 +970,11 @@ fn read_transmission_data(
                 cadmpeg_core::nonblank_const!("rvt.external_reference_count"),
                 meta.references.len().to_string(),
             );
+            if meta.encoding_replaced {
+                losses.push(RvtLossCode::TransmissionDataUnreadable.note(
+                    "`TransmissionData` contains malformed UTF-16LE text replaced with U+FFFD",
+                ));
+            }
             if !meta.references.is_empty() {
                 losses.push(RvtLossCode::ExternalReferencesPending.note(format!(
                     "{} Revit external file reference(s) recorded in `TransmissionData` are not resolved",

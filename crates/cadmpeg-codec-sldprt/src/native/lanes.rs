@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::SldprtNative;
-use crate::records::FeatureInputLane;
+use crate::records::{FeatureInputLane, SketchInputEntity};
 use crate::resolved_features::assembly::is_supplemental_config_lane;
 use crate::resolved_features::bindings::finalize_lane_bindings;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -83,6 +83,34 @@ pub(crate) fn derived_difference(
     (lane.references != expected.references).then_some(Difference::References)
 }
 
+/// What a sketch marker states other than the payload and the histories
+/// decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MarkerFault {
+    Feature,
+    Links,
+}
+
+/// The markers of `lane` whose owner or local links differ from those of
+/// `expected`.
+pub(crate) fn marker_faults<'a>(
+    lane: &'a FeatureInputLane,
+    expected: &'a FeatureInputLane,
+) -> impl Iterator<Item = (&'a SketchInputEntity, MarkerFault)> {
+    lane.sketch_entities
+        .iter()
+        .zip(&expected.sketch_entities)
+        .flat_map(|(entity, expected)| {
+            [
+                (entity.feature_ref != expected.feature_ref).then_some(MarkerFault::Feature),
+                (entity.links != expected.links).then_some(MarkerFault::Links),
+            ]
+            .into_iter()
+            .flatten()
+            .map(move |fault| (entity, fault))
+        })
+}
+
 pub(super) fn admit(
     native: &SldprtNative,
     ctx: &DecodeContext<'_>,
@@ -93,11 +121,9 @@ pub(super) fn admit(
             return Err(difference.refusal());
         }
         let mut entities = lane.sketch_entities.iter();
-        for (index, position) in (0..lane.native_payload.len())
-            .filter(|offset| {
-                crate::resolved_features::markers::sketch_marker_at(&lane.native_payload, *offset)
-            })
-            .enumerate()
+        for (index, position) in
+            crate::resolved_features::markers::sketch_marker_positions(&lane.native_payload)
+                .enumerate()
         {
             let Some(entity) = entities.next() else {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
@@ -251,20 +277,8 @@ fn take_value_owners(expected: &mut FeatureInputLane, actual: &FeatureInputLane)
 pub(crate) fn derive_scalar_records(
     lane: &mut FeatureInputLane,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    lane.scalars = crate::resolved_features::scalars::named_scalars(
-        &lane.native_payload,
-        &lane.id,
-        &lane.names,
-    )?;
+    crate::resolved_features::assembly::derive_scalar_tables(lane)?;
     crate::resolved_features::parameter_classes::recover_lane_real_cells(lane);
-    lane.relation_bindings = crate::resolved_features::markers::relation_bindings(
-        &lane.id,
-        &lane.classes,
-        &lane.scalars,
-        &[],
-    )?;
-    lane.references =
-        crate::resolved_features::markers::reference_cells(&lane.scalars, &lane.classes)?;
     Ok(())
 }
 

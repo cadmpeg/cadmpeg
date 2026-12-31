@@ -81,7 +81,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Vectorworks `.vwx`                                            | L2    |
 | 3DXML (`.3dxml`)                                              | L0    |
 | SketchUp `.skp`                                               | L3    |
-| PRC and 3D PDF `.prc` and `.pdf`                              | L0    |
+| PRC and 3D PDF `.prc` and `.pdf`                              | L3    |
 | Autodesk Revit `.rvt` and `.rfa`                              | L3    |
 | Siemens JT `.jt`                                              | L1    |
 | AutoCAD `.dwg`                                                | L3    |
@@ -113,6 +113,8 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ASCON KOMPAS-3D `.m3d`, `.a3d`, and `.cdw`                    | L0    |
 | C3D Labs Geometric Kernel `.c3d`                              | L0    |
 | TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)                   | L0    |
+| MuJoCo MJCF `.xml` and `.mjcf`                                | L0    |
+| URDF `.urdf`                                                  | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -351,6 +353,7 @@ Connected Parasolid B-rep together with typed feature operations, sketch geometr
 - **Product structure (Partial):**
   - **Component trees and BOM exclusions:** `.sldasm` component trees transfer as product definitions and placed occurrences with external references; suppressed instances transfer as suppressed occurrences, and instances preserve bill-of-materials exclusion flags. Unchanged assemblies write back byte for byte.
   - **Flexible sub-assemblies:** Component placements solved inside a flexible sub-assembly instance transfer from the active configuration's display data ([`formats/sldprt.md`](formats/sldprt.md#116-display-instance-placements)); flexible instances whose display data omits a component placement are reported as not transferred (`assembly.flexible-placements-not-transferred`).
+  - **Flexible parts:** The native arena `assembly_flexible_parts` states the circular edges, the straight edges, and the planes of the flat faces that a flexible part follows, and its display mesh ([`formats/sldprt.md`](formats/sldprt.md#1110-flexible-parts)). Faces on other surfaces are not read.
   - **Mates and joints:** Mate lists retain typed native records (class, name, suppression, alignment, component occurrences, distance or angle value, dimension flip, and concentric rotation lock). In the active configuration, mates with decoded entities (concentric, coincident, parallel, perpendicular, distance, angle, width, gear, point, and line mates, in-place mates, and mates on assembly planes) transfer as joint features whose connectors are plane, axis, and point constructions on picks of the mated entities ([`formats/sldprt.md`](formats/sldprt.md#118-joints)).
   - **Fallback face-string picking:** For a coincident, concentric, parallel, perpendicular, tangent, distance, or angle mate whose entities do not decode and whose record specifies one face on each of two components, each face is picked by its stored surface string in the component's occurrence; if the string resolves to no face on a decoded body, `assembly.joint-faces-unresolved` is reported.
   - **Untransferred items and limits:** Gear ratios and limit-mate bounds do not transfer (`assembly.mate-value-unread`, `assembly.mate-limits-unread`). Mate lists with undecoded records, mates of other configurations, embedded component documents, and other configurations' component trees are reported as not transferred.
@@ -627,7 +630,7 @@ Placed meshes, NURBS geometry, intrinsic primitives, and `PrelimBrep` bodies sca
 ### Write and round trip
 
 - **Native write (Partial):** Emits USDA (`1.0`–`1.3`), USDC `0.8.0` (LZ4 compressed), or USDZ in meters or caller-selected scene units and up axis (`EncodeInput::scene`). Writes `Xform` occurrences, shared `Prototypes`, `Mesh` prims with `GeomSubset` bindings, `PrelimBrep` rational NURBS B-reps with their exact carriers alongside a tessellated fallback, `NurbsCurves`, `Points`, multi-context materials (`UsdPreviewSurface`, `MaterialX`, MDL), and `UsdPhysics`/PhysX rigid-body and joint schemas. Output passes `usdchecker`. An occurrence's bill-of-materials exclusion has no USD form and reports `usd/export.bom-exclusion-not-written`.
-- **Round trip (Partial):** Preserves geometry within `f32` rounding (and B-rep within model tolerance), occurrences, materials, physics joints, and design records; [`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) verifies round-trip dynamics agreement in PhysX and Newton.
+- **Round trip (Partial):** Preserves geometry within `f32` rounding (and B-rep within model tolerance), occurrences, materials, physics joints, and design records; [`scripts/check-simulation.py`](../scripts/check-simulation.py) verifies round-trip dynamics agreement in PhysX and Newton.
 
 See [`formats/usd.md`](formats/usd.md) and [`formats/usd-open-items.md`](formats/usd-open-items.md).
 
@@ -1020,7 +1023,7 @@ See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats
 
 <!-- generated: dialects prc -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
@@ -1030,13 +1033,21 @@ See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats
 
 <!-- /generated: dialects prc -->
 
-Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` bitstream metadata reading establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. Full `FileStructureGlobals` table parsing, schema skipping, and section-level validation block L1; exact B-rep geometry, display tessellation, and product occurrence tree decoding remain pending.
+Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` metadata establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. The decoder reads each section into typed records and maps the product structure, geometry, display meshes, appearance, views, and markups into the neutral model. Connected B-rep transfer from bodies through vertices, with ownership, orientation, trimming, placement, and transforms, establishes L3 for `prc:stream` and `prc:pdf-3d`.
 
 ### Read profile
 
-- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents carrying embedded PRC payloads; parses global `FileHeader` versions, UUIDs, `FileStructureInformation` offset tables, uncompressed auxiliary file blocks, and `FileStructureHeader` records; inflates `ModelFileData` under bounded `DecodeContext` expansion to read internal version and model name metadata; reports unreadable streams, unsupported PDF filters, capped scans, and pending geometry, tessellation, and product-tree sections through typed `prc:*` loss codes.
-- **Geometry, tessellation, and product structure (None):** Exact B-rep (`FileStructureGeometry` / `FileStructureExtraGeometry`), display meshes (`FileStructureTessellation`), and occurrence hierarchies (`FileStructureTree`) report pending losses (`prc:geometry.decode-pending`, `prc:tessellation.decode-pending`, `prc:tree.decode-pending`).
+- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents that carry PRC payloads, with encrypted and filtered streams as section 1 of the format specification states. Reads the file header, file-structure tables, uncompressed file blocks, and model-file data. Attached files are named and not decoded.
+- **Geometry (Partial):** Plain and compressed B-rep bodies, wire bodies, and their analytic, NURBS, and procedural surfaces and curves, in millimetres. A carrier that the reader cannot build is a typed `prc:*` loss.
+- **Topology (Partial):** Bodies, regions, shells, faces, loops, coedges, edges, and vertices with face and coedge senses. A face that the file stores without a loop is bounded by its surface; a face on an unbounded surface without a loop is a loss. A compressed shell whose stored directions leave a shared edge used twice in one direction is resolved by reversing the fewest loops.
+- **Tessellation (Partial):** Plain and compressed triangle meshes and wire meshes. An item that has exact geometry and a mesh is one body with the mesh as its display form.
+- **Product structure (Partial):** Part definitions, occurrences, placements, visibility, names, attributes, and layers.
+- **Appearance (Partial):** Colours, materials, textures, and line styles of items and faces. A style per primitive and a mapped texture are losses.
+- **Views and markups (Partial):** PRC views, 3D PDF views, markups, leaders, and annotation sets.
+- **Design history:** None. PRC stores no feature history.
 - **Write:** None.
+
+Open proof criteria: no evaluation is recorded in [`evaluations.toml`](evaluations.toml); some compressed edge and vertex positions lie off their carriers by more than the stated tolerance ([open items](formats/prc-open-items.md)).
 
 See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats/prc-open-items.md).
 
@@ -1922,6 +1933,54 @@ Content detection distinguishing TopSolid 7 ZIP packages and binary streams (`.T
 - **Write:** None.
 
 See [`formats/topsolid.md`](formats/topsolid.md) and [`formats/topsolid-open-items.md`](formats/topsolid-open-items.md).
+
+## MuJoCo MJCF `.xml` and `.mjcf`
+
+**Container and kernel:** The XML model format of the MuJoCo simulator. A model is a tree of bodies with joints, masses, and collision geometry, and has no exact geometry.
+
+<!-- generated: dialects mjcf -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write   |
+| -------------- | -------- | ------- |
+| `mjcf:xml`     | detected | emitted |
+| `mjcf:unknown` | refused  | none    |
+
+<!-- /generated: dialects mjcf -->
+
+Content detection, the name of a model, and the counts of its elements establish L0. Bodies, joints, and geometry are not read. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects a first element `<mujoco>` after an optional byte order mark, declarations, and comments. Reports `mjcf/model.decode-pending`.
+- **Write:** Writes a [link model](simulation.md#link-models) of an assembly as one file with its meshes. Each part that moves is a body with its joints, mass, and geometry. Couplings, closed loops, drives, and contact filters are written.
+
+See [`formats/mjcf.md`](formats/mjcf.md) and [`formats/mjcf-open-items.md`](formats/mjcf-open-items.md).
+
+## URDF `.urdf`
+
+**Container and kernel:** The XML robot model format of ROS. A model is a tree of links with joints, masses, and geometry, has its meshes in files of their own, and has no exact geometry.
+
+<!-- generated: dialects urdf -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write   |
+| -------------- | -------- | ------- |
+| `urdf:xml`     | detected | emitted |
+| `urdf:unknown` | refused  | none    |
+
+<!-- /generated: dialects urdf -->
+
+Content detection, the name of a model, and the counts of its elements establish L0. Links, joints, and geometry are not read. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects a first element `<robot>` after an optional byte order mark, declarations, and comments. Reports `urdf/model.decode-pending`.
+- **Write:** Writes a [link model](simulation.md#link-models) of an assembly as one file and one STL file for each mesh. Each part that moves is a link with its joint, mass, and geometry. A coupling is a `mimic`. Closed loops, motors, springs, and friction are left out and reported.
+
+See [`formats/urdf.md`](formats/urdf.md) and [`formats/urdf-open-items.md`](formats/urdf-open-items.md).
 
 ## Maintaining these profiles
 

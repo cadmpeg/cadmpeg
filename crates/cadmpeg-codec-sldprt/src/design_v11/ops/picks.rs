@@ -97,6 +97,15 @@ impl<'a> Reader<'a> {
             .then_some((record, feature))
     }
 
+    /// The earlier sketch that the feature `source` repeats.
+    fn repeats(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
+        let read = self.context.read;
+        self.preceding(
+            read.repeated(read.record_of_source(source)?)?
+                .source_value()?,
+        )
+    }
+
     pub(super) fn entity(&self, entity: &WalkedEntity) -> Option<Picked> {
         let (name, native_lists) = match entity {
             WalkedEntity::Datum(source) => {
@@ -130,7 +139,8 @@ impl<'a> Reader<'a> {
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Curve(source) => {
-                let (record, feature) = self.preceding(*source)?;
+                let (record, feature) =
+                    self.preceding(*source).or_else(|| self.repeats(*source))?;
                 if let Some(sketch) = self.sketch_of(&record.id) {
                     return Some(Picked::new(PickTarget::Sketch(sketch)));
                 }
@@ -148,10 +158,11 @@ impl<'a> Reader<'a> {
                     }))
                 });
             }
-            WalkedEntity::Group(_) => return None,
+            WalkedEntity::Contour(_) | WalkedEntity::Group(_) => return None,
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
             WalkedEntity::SketchCurve { .. } => return None,
+            WalkedEntity::BodyIds(ids) => return self.numbered(NameKind::Body, ids),
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
@@ -274,6 +285,15 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
+    /// The body with the identifiers `ids`, as what the feature that lists the last of them makes.
+    /// The last identifier is the first one that the body had.
+    fn numbered(&self, kind: NameKind, ids: &[u32]) -> Option<Picked> {
+        let maker = self.context.read.body_maker(self.record, *ids.last()?)?;
+        let mut picked = self.made_by(kind, &[0, maker.source_value()?])?;
+        picked.native = Some(native(ids));
+        Some(picked)
+    }
+
     /// [`Self::made_by`] for a body whose face has the identity `hop` and no list.
     fn made_with(&self, kind: NameKind, hop: &WalkedFaceHop) -> Option<Picked> {
         let mut picked = self.made_by(kind, &[0, hop.fid])?;
@@ -288,6 +308,7 @@ impl<'a> Reader<'a> {
         match entity {
             WalkedEntity::Body(list) => self.made_by(NameKind::Face, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => self.made_with(NameKind::Face, hop),
+            WalkedEntity::BodyIds(ids) => self.numbered(NameKind::Face, ids),
             _ => self.entity(entity),
         }
     }
@@ -321,15 +342,36 @@ impl<'a> Reader<'a> {
         Some(picks.collect::<Option<Vec<_>>>()?.concat())
     }
 
-    /// The picks of `entity`: one, or one of each member of a group.
+    /// The picks of `entity`: one, or one of each member of a group and of
+    /// each curve of a contour.
     pub(super) fn members(&self, entity: &WalkedEntity) -> Option<Vec<Picked>> {
         match entity {
             WalkedEntity::Group(members) => {
-                let picks = members.iter().map(|member| self.entity(member));
-                picks.collect()
+                let picks = members.iter().map(|member| match member {
+                    WalkedEntity::Group(_) => None,
+                    member => self.members(member),
+                });
+                Some(picks.collect::<Option<Vec<_>>>()?.concat())
+            }
+            WalkedEntity::Contour(contour) => {
+                let source = contour.sketch;
+                self.preceding(source).or_else(|| self.repeats(source))?;
+                let read = self.context.read;
+                let (sketch, curves) = read.contour(self.record, contour)?;
+                self.chain_picks(sketch, curves)
             }
             entity => Some(vec![self.entity(entity)?]),
         }
+    }
+
+    /// The picks of all `entities`, with each member of a group and each curve of a contour.
+    pub(super) fn joined<'e, O: MemberOrder>(
+        &self,
+        entities: impl IntoIterator<Item = Option<&'e WalkedEntity>>,
+    ) -> Option<Picks<O>> {
+        let picks = entities.into_iter().map(|entity| self.members(entity?));
+        let picks = picks.collect::<Option<Vec<_>>>()?.concat();
+        named(picks.into_iter().map(Some))
     }
 
     /// The selection that the one list of references in the object of the
@@ -791,7 +833,7 @@ fn identity_texts(hops: &[WalkedFaceHop]) -> Option<NativeName> {
     })
 }
 
-fn identity_text(hop: &WalkedFaceHop) -> String {
+pub(super) fn identity_text(hop: &WalkedFaceHop) -> String {
     let mut parts = vec!["sldprt:identity".to_owned()];
     let mut next = Some(hop);
     while let Some(hop) = next {

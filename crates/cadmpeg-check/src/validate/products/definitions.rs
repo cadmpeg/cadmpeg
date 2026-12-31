@@ -64,15 +64,6 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
     for occurrence in &ir.model.occurrences {
         let id = occurrence.id.as_str();
-        if let Some(shown) = &occurrence.representation {
-            check_representation(
-                records,
-                Some(occurrence.prototype.as_str()),
-                shown,
-                id,
-                findings,
-            );
-        }
         for nested in &occurrence.overrides {
             check_path(
                 records,
@@ -83,16 +74,14 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 findings,
             );
             check_unconfigured(&nested.path, id, "a nested override's path", findings);
-            if let Some(shown) = &nested.representation {
-                check_representation(
-                    records,
-                    settled_prototype(records, &nested.path),
-                    shown,
-                    id,
-                    findings,
-                );
-            }
         }
+        occurrence.visit_representations(|path, shown| {
+            let definition = match path {
+                Some(path) => settled_prototype(records, path),
+                None => Some(occurrence.prototype.as_str()),
+            };
+            check_representation(records, definition, shown, id, findings);
+        });
     }
     check_generation(ir, findings);
     check_placements(ir, findings);
@@ -245,10 +234,11 @@ fn check_listed(
         .collect::<BTreeSet<_>>();
     for body in &listed.bodies {
         if !bodies.contains(body) && !stored.contains(&(definition.id.clone(), body.clone())) {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
+                body.as_str(),
                 cadmpeg_ir::rule!(
                     "products.representation-names-no-body-definition",
                     "representation `{name}` names {}, which is no body of the definition",
@@ -264,10 +254,11 @@ fn check_listed(
         .collect::<BTreeSet<_>>();
     for occurrence in &listed.occurrences {
         if !occurrences.contains(occurrence) && !moved.contains(occurrence.as_str()) {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
+                occurrence.as_str(),
                 cadmpeg_ir::rule!(
                     "products.representation-names-no-occurrence-definition",
                     "representation `{name}` names {}, which is no occurrence of the definition",
@@ -292,11 +283,11 @@ fn check_listed(
             None => records.members_unstated(),
         };
         if !exists || !in_scope {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
-                cadmpeg_ir::rule!(
+                feature, cadmpeg_ir::rule!(
                     "products.representation-names-no-feature-definition-scope",
                     "representation `{name}` names {feature}, which is no feature of the definition's scope"
                 ),

@@ -2,15 +2,10 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [],
       "evaluations": [],
       "features": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -23,8 +18,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -75,7 +69,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -388,6 +381,30 @@
         },
         "message": "B-rep topology graph (body/region/shell/face/loop/coedge/edge/vertex) was not built for this file.",
         "severity": "blocking"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.route-fell-through",
+            "kind": "decode_diagnostic",
+            "namespace": "catia"
+          }
+        },
+        "message": "the freeform route refused 1 CATIA record(s) and then transferred no model; the decode continued to the metadata fallback",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "geometry.analytic-payload-invalid",
+            "kind": "geometry_not_transferred",
+            "namespace": "catia"
+          }
+        },
+        "message": "A CATIA carrier record states lanes the reader cannot lower: b2 03 29 cone record at byte 32 states an invalid frame, radius, angle, or range",
+        "severity": "warning"
       }
     ],
     "notes": [

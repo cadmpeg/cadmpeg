@@ -246,7 +246,11 @@ fn open<'a>(
     asset: &str,
 ) -> Result<Result<Named<'a>, String>, CodecError> {
     if let Some((index, package, name)) = member(packages, from, asset) {
-        let view = package.snapshot.open(ctx, &name)?;
+        let view = match package.snapshot.open(ctx, &name) {
+            Ok(view) => view,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => return Ok(Err(error.to_string())),
+        };
         return Ok(Ok(Named {
             id: member_id(from, &name),
             file: from.file.clone(),

@@ -212,7 +212,7 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
                 free_rows.push((row, id));
             }
         }
-        let Some((row, id)) = crate::uniqueness::exactly_one(free_rows.into_iter()) else {
+        let Some((row, id)) = cadmpeg_core::decode::exactly_one(free_rows.into_iter()) else {
             continue;
         };
         let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
@@ -519,14 +519,8 @@ fn round_edge_cylinder_frame(
                 normal: second_normal,
             };
             let cross_norm_squared = dot(
-                <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(first_normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(second_normal)),
-                ),
-                <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(first_normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(second_normal)),
-                ),
+                crate::vecmath::cross(first_normal, second_normal),
+                crate::vecmath::cross(first_normal, second_normal),
             );
             if cross_norm_squared <= EPS_CYLINDER_GEOMETRY {
                 continue;
@@ -656,16 +650,13 @@ fn unique_support_tangent_cylinder_frame(
         if dot(axis, normal).abs() > EPS_CYLINDER_GEOMETRY {
             return None;
         }
-        let mut axis_indices = (0..3).filter(|index| {
+        let axis_indices = (0..3).filter(|index| {
             normal[*index].abs() > 1.0 - EPS_CYLINDER_GEOMETRY
                 && (0..3)
                     .filter(|other| *other != *index)
                     .all(|other| normal[other].abs() <= EPS_CYLINDER_GEOMETRY)
         });
-        let axis_index = axis_indices.next()?;
-        if axis_indices.next().is_some() {
-            return None;
-        }
+        let axis_index = cadmpeg_core::decode::exactly_one(axis_indices)?;
         let plane_offset = dot(normal, plane.origin);
         let candidates = || {
             [
@@ -820,11 +811,17 @@ fn perpendicular_round_edge_cylinder_frame(
         .ok_or(PerpendicularRoundEdgeFailure::CarrierValidationFailure)
 }
 
-fn point_outline_assumed(id: u32, offset: usize) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::CreoLossCode::CylinderPointOutlineAssumed.note(format!(
-        "Cylinder {id} at byte {offset} assumes that its half-turn frame applies to its \
+fn point_outline_assumed(
+    surface: &SurfaceId,
+    id: u32,
+    offset: usize,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::CreoLossCode::CylinderPointOutlineAssumed
+        .note(format!(
+            "Cylinder {id} at byte {offset} assumes that its half-turn frame applies to its \
          one-point outline"
-    ))
+        ))
+        .with_entity(surface.as_str())
 }
 
 /// Charge the one-point outline assumption once for each cylinder that was
@@ -869,7 +866,11 @@ pub(in super::super) fn report_point_outline_cylinders(
             continue;
         }
         if let Some((record, _)) = assumed.remove(&surface.id) {
-            transfer_losses.push(point_outline_assumed(record.surface_id, record.offset));
+            transfer_losses.push(point_outline_assumed(
+                &surface.id,
+                record.surface_id,
+                record.offset,
+            ));
         }
     }
     Ok(())
@@ -1306,7 +1307,7 @@ pub(in super::super) fn transfer_positional_cylinders(
         )?;
         let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(frame.carrier()));
         if point_outline {
-            transfer_losses.push(point_outline_assumed(row.id, row.offset));
+            transfer_losses.push(point_outline_assumed(&id, row.id, row.offset));
         }
         if let Some(surface) = ir
             .geometry

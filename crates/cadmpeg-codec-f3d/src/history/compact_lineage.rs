@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent lineage selectors for compact edge-treatment scopes.
 use super::brep_source::{faces_match_source, historical_brep_source, FaceMatch};
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::states::history_state_pair;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -70,7 +71,9 @@ fn index<'a, T, K: std::hash::Hash + Eq>(
     index
 }
 
-pub(crate) fn bind(inputs: Inputs<'_>, bindings: &mut HashMap<String, String>) -> HashSet<String> {
+/// Binds the scopes whose selectors agree on one history, and releases the
+/// others that have a selector. Returns the bound ones.
+pub(crate) fn bind(inputs: Inputs<'_>, draft: &mut HistoryDraft) -> HashSet<String> {
     let mut lineage_scopes = HashSet::new();
     let scopes = index(inputs.scopes, |scope| {
         Some((member_key(&scope.id), scope.record_index))
@@ -189,9 +192,9 @@ pub(crate) fn bind(inputs: Inputs<'_>, bindings: &mut HashMap<String, String>) -
             .iter()
             .any(|candidates| candidates.len() == 1);
         if has_selector {
-            bindings.remove(&scope.id);
+            draft.release(&scope.id);
             if let Some(history) = consensus([owner, recipe, prior]) {
-                bindings.insert(scope.id.clone(), history.to_owned());
+                draft.infer(scope.id.clone(), history.to_owned());
                 lineage_scopes.insert(scope.id.clone());
             }
         }

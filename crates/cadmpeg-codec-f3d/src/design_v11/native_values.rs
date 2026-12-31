@@ -58,11 +58,17 @@ pub(super) fn project(
             }
         }
         if !unstated.is_empty() {
-            losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                "feature {}: the design operation does not state the parameters {}.",
-                feature.id,
-                unstated.join(", ")
-            )));
+            losses.push(
+                F3dLossCode::FeatureNativeValueOmitted
+                    .note(format!(
+                        "feature {}: the design operation does not state the parameters {}.",
+                        feature.id,
+                        unstated
+                            .iter()
+                            .collect::<crate::loss::named_records::NamedRecords>()
+                    ))
+                    .with_entity(feature.id.as_str()),
+            );
         }
     }
 }

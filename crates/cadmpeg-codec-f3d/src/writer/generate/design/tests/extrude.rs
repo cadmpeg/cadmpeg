@@ -1209,3 +1209,162 @@ fn extrude_with_geometry_altering_native_option_is_refused() {
         "expected loss naming native option refusal, got {missing:#?}"
     );
 }
+
+#[test]
+fn parallel_uses_angular_tolerance_in_radians() {
+    let tilt = 1.0e-3_f64;
+    let right = [tilt.cos(), tilt.sin(), 0.0];
+    assert_eq!(
+        super::super::extrude::parallel([1.0, 0.0, 0.0], right, 1.0e-6),
+        None,
+        "1e-3 rad tilt must exceed 1e-6 rad angular tolerance"
+    );
+}
+
+#[test]
+fn state_at_marker_rejects_marker_evaluation_with_instance_bodies() {
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ids::EvaluationId;
+    use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+    use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let scope = ir.design.scopes[0].definition.clone();
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let after_id = FeatureId::mint("test:design:feature#after").expect("identity grammar");
+    if let Some(Container::Ordered { rollback, .. }) = ir.design.containers.first_mut() {
+        *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
+            Member::Feature(after_id),
+        ));
+    }
+    let at = Position::After(Member::Feature(extrude_id));
+    let current_at = ir.design.scopes[0].current[0].at.clone();
+    let occ_path = OccurrencePath(vec![cadmpeg_ir::design::selection::PathStep::new(
+        StepRef::Occurrence(
+            cadmpeg_ir::ids::OccurrenceId::mint("synthetic:test:occurrence#0").unwrap(),
+        ),
+    )]);
+    let mut delta = StateDelta::default();
+    delta.instance_bodies.insert(occ_path, Some(vec![body_id]));
+    ir.design.evaluations.push(Evaluation {
+        content: Some(StateContent {
+            base: StateBase::Current(current_at),
+            delta,
+        }),
+        ..Evaluation::new(
+            EvaluationId::mint("synthetic:test:evaluation#instanced").expect("eval id"),
+            scope,
+            Evaluated::State(at),
+            EvaluationStatus::Current,
+        )
+    });
+    let limits = cadmpeg_core::decode::ResourceLimits::default();
+    let (staged, _loss) = super::super::state_at_marker(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &ir,
+        &limits,
+    )
+    .expect("state_at_marker");
+    assert!(
+        staged.is_none(),
+        "state_at_marker must not admit a marker evaluation carrying instance_bodies"
+    );
+}
+
+#[test]
+fn state_at_marker_uses_active_configuration_for_trailing_stateless_features() {
+    use cadmpeg_ir::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+    use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
+    use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+
+    let span = Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(Dimension::Literal(
+            Length::new(SIDE).expect("length"),
+        ))),
+    };
+    let mut ir = sketch_and_extrude_of(square(), span, false);
+    let scope_id = ir.design.scopes[0].definition.clone();
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
+    let second_id = FeatureId::mint("test:design:feature#second").expect("identity grammar");
+    let after_id = FeatureId::mint("test:design:feature#after").expect("identity grammar");
+    let config_id = ConfigurationId::mint("synthetic:test:config#alt").expect("config id");
+    let second_feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id == extrude_id)
+        .unwrap()
+        .clone();
+    let mut second_feature = second_feature;
+    second_feature.id = second_id.clone();
+    if let FeatureOperation::Extrude(extrude) = &mut second_feature.definition.operation {
+        extrude.output.boolean = Some(Boolean::NewBody);
+    }
+    ir.design.features.push(second_feature);
+    if let Some(Container::Ordered {
+        members, rollback, ..
+    }) = ir.design.containers.first_mut()
+    {
+        let after_pos = members
+            .iter()
+            .position(|member| matches!(member, Member::Feature(id) if *id == after_id))
+            .expect("after feature in timeline");
+        members.insert(after_pos, Member::Feature(second_id.clone()));
+        *rollback = Some(cadmpeg_ir::design::container::Rollback::Before(
+            Member::Feature(after_id),
+        ));
+    }
+    let mut overrides = cadmpeg_ir::design::configuration::Overrides::default();
+    overrides.features.insert(
+        second_id,
+        cadmpeg_ir::design::configuration::FeatureStateOverride {
+            suppressed: Some(true),
+            ..cadmpeg_ir::design::configuration::FeatureStateOverride::new()
+        },
+    );
+    ir.design
+        .configurations
+        .push(cadmpeg_ir::design::configuration::DesignConfiguration::new(
+            config_id.clone(),
+            scope_id.clone(),
+            overrides,
+        ));
+    ir.design.scopes[0].active_configuration = Some(config_id.clone());
+    let current_at = ir.design.scopes[0].current[0].at.clone();
+    ir.design.evaluations.push(Evaluation {
+        configuration: Some(config_id),
+        content: Some(StateContent {
+            base: StateBase::Current(current_at),
+            delta: StateDelta::default(),
+        }),
+        ..Evaluation::new(
+            EvaluationId::mint("synthetic:test:evaluation#at_extrude").expect("eval id"),
+            scope_id,
+            Evaluated::State(Position::After(Member::Feature(extrude_id))),
+            EvaluationStatus::Current,
+        )
+    });
+    let limits = cadmpeg_core::decode::ResourceLimits::default();
+    let (staged, loss) = super::super::state_at_marker(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &ir,
+        &limits,
+    )
+    .expect("state_at_marker");
+    assert!(
+        staged.is_some(),
+        "expected state_at_marker to treat feature suppressed in active_configuration as stateless; loss={loss:?}"
+    );
+}

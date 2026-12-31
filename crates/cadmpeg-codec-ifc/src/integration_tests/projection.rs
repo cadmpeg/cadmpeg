@@ -25,7 +25,7 @@ fn decode_ir(bytes: &[u8]) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::
     (ir, losses)
 }
 
-fn assert_ir_structural_invariants(ir: &cadmpeg_ir::CadIr) {
+pub(super) fn assert_ir_structural_invariants(ir: &cadmpeg_ir::CadIr) {
     let roots: Vec<_> = ir
         .model
         .product_definitions
@@ -359,8 +359,10 @@ fn decodes_triangulated_polygonal_faceted_extruded_and_mapped_geometry() {
         #700=IFCRELAGGREGATES('r',$,$,$,#10,(#104,#205,#311,#405,#414,#426,#506,#507,#603));\n";
 
     let (ir, losses) = decode_ir(&synthetic_ifc("IFC4X3_ADD2", "2;1", body));
-    // 1 each for TriWall, PolySlab, BrepMember, RectBeam, CircCol, LPlate + 1 shared RepresentationMap #500.
-    assert_eq!(ir.model.tessellations.len(), 7);
+    // Tessellations: TriWall, PolySlab, BrepMember (3).
+    // Exact analytic B-rep solids: RectBeam, CircCol, LPlate + shared RepresentationMap #500 (4).
+    assert_eq!(ir.model.tessellations.len(), 3);
+    assert_eq!(ir.geometry.bodies.len(), 4);
     let map_def = ir
         .model
         .product_definitions
@@ -597,4 +599,26 @@ fn decodes_shaded_triangulated_nonuniform_map_and_material_style_precedence() {
         .find(|a| a.id == elem_bind.appearance)
         .expect("elem appearance");
     assert_eq!(elem_app.name.as_deref(), Some("BlueMatStyle"));
+}
+
+#[test]
+fn a_file_with_meshes_states_transferred_geometry() {
+    let body = "\
+        #1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+        #2=IFCUNITASSIGNMENT((#1));\n\
+        #10=IFCPROJECT('p',$,'MeshProject',$,$,$,$,$,#2);\n\
+        #100=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(100.,0.,0.),(0.,100.,0.)));\n\
+        #101=IFCTRIANGULATEDFACESET(#100,$,.F.,((1,2,3)),$);\n\
+        #102=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#101));\n\
+        #103=IFCPRODUCTDEFINITIONSHAPE($,$,(#102));\n\
+        #104=IFCWALL('w1',$,'TriWall',$,$,$,#103,$);\n\
+        #700=IFCRELAGGREGATES('r',$,$,$,#10,(#104));\n";
+    let decoded = IfcCodec
+        .decode(
+            &mut Cursor::new(synthetic_ifc("IFC4X3_ADD2", "2;1", body)),
+            &DecodeOptions::default(),
+        )
+        .expect("decode IFC");
+    assert!(!decoded.ir().model.tessellations.is_empty());
+    assert!(decoded.report().geometry_transferred());
 }

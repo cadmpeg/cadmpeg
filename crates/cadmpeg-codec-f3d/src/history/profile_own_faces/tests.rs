@@ -3,6 +3,7 @@
 use super::{bind, Inputs};
 use crate::design::extrude_travel::TravelStart;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::face_operand_history::{FaceNames, OwnNameFace};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
@@ -23,7 +24,7 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 const GROUP: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#100";
 
@@ -170,9 +171,11 @@ fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
     extrusion.travel.start = start;
     let mut named = Vec::new();
     let note = |group: &str| -> LossNote {
-        F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.note(format!(
-            "Extrude profile group {group} stays native: a cap cannot be read."
-        ))
+        F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
+            .note(format!(
+                "Extrude profile group {group} stays native: a cap cannot be read."
+            ))
+            .about(group)
     };
     let mut losses = vec![note(GROUP), note("another")];
     crate::test_support::with_decode_context(|ctx| {
@@ -184,7 +187,7 @@ fn bound(case: Case, mut operands: Vec<DesignFaceOperand>) -> Bound {
                 operands: &mut operands,
                 own_names: &mut named,
                 histories: std::slice::from_ref(&history),
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 contradicted: &contradicted,
                 linear_tolerance: 1e-6,
                 angular_tolerance: 1e-9,

@@ -7,6 +7,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::ops::sketch::{DefiningRole, Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::report::Severity;
 
+use crate::test_support::arcs::ArcRecord;
 use crate::test_support::{
     cluster_and_map, cluster_table, decode, document, messages, navigator_body, profile_2d_body,
     profile_body, profile_set_body, second_member_table, type_table, Object, ProfileFrame,
@@ -44,6 +45,7 @@ const CLASSES: &[&str] = &[
     "CLSID_JDim",
     "CLSID_JHole2d",
     "CLSID_JEllipArc2d",
+    "CLSID_JBspCurve2d",
     "CLSID_JPoint2d",
     "Concentric Constraint",
     "Equal Constraint",
@@ -52,9 +54,17 @@ const CLASSES: &[&str] = &[
     "KeyPoint Constraint",
     "Horizontal Constraint",
     "Vertical Constraint",
+    "OnElement Constraint",
+    "AlignHorizontal Constraint",
+    "AlignVertical Constraint",
+    "Perpendicular Constraint",
+    "CLSID_JBspCurve2d",
     "Name Manager object",
     "Double Value Object",
     "Assoc subsystem Standard Relation implementation",
+    "LinkCns",
+    "CLSID_JLinkCns2d",
+    "TopologyProxyObject",
 ];
 
 fn form(name: &str) -> u16 {
@@ -182,6 +192,17 @@ fn assert_checks(result: &DecodeResult) {
 
 #[test]
 fn keypoint_joins_raw_end_of_clockwise_arc_to_line_start() {
+    let values = [0.0, 0.0, 0.01, 0.0, FRAC_PI_2];
+    for record in [
+        ArcRecord::without_flags(values, 0),
+        ArcRecord::short(values, 0),
+        ArcRecord::long(values, 0),
+    ] {
+        assert_keypoint_joins_arc_start(record.body());
+    }
+}
+
+fn assert_keypoint_joins_arc_start(arc: Vec<u8>) {
     let mut kp = vec![0_u8; 46 - 8];
     put_u32(&mut kp, 8, 200);
     put_u32(&mut kp, 12, 201);
@@ -190,11 +211,7 @@ fn keypoint_joins_raw_end_of_clockwise_arc_to_line_start() {
     let doc = build_doc(
         &[200, 201, 300],
         vec![
-            (
-                200,
-                "CLSID_JArc2d",
-                arc_body(0.0, 0.0, 0.01, 0, 0.0, FRAC_PI_2),
-            ),
+            (200, "CLSID_JArc2d", arc),
             (201, "CLSID_JLine2d", line_body(0.01, 0.0, 0.02, 0.0)),
             (300, "CLSID_JKeyPoint2d", kp),
         ],
@@ -418,13 +435,7 @@ fn fillet_and_offset_constraints_emit_tangent_and_signed_offset() {
     );
     let result = decode(doc);
     assert_checks(&result);
-    assert_eq!(
-        messages(&result, "sketch.relations-unread"),
-        vec![
-            "1 profile member(s) of class CLSID_JOffsetCns2d are not read: offset pairs have \
-             conflicting signed directions"
-        ]
-    );
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
     let rels = &result.ir().design.sketch_constraints;
     let tangents: Vec<_> = rels
         .iter()
@@ -440,18 +451,31 @@ fn fillet_and_offset_constraints_emit_tangent_and_signed_offset() {
             }
         ));
     }
-    let off = rels
+    let offsets: Vec<_> = rels
         .iter()
-        .find_map(|c| match &c.relation {
+        .filter_map(|c| match &c.relation {
             SketchRelation::Offset(off) => Some(off),
             _ => None,
         })
-        .unwrap();
-    assert_eq!(off.pairs.len(), 2);
-    let cadmpeg_ir::design::dimension::Dimension::Literal(dist) = off.distance else {
-        panic!("expected literal offset distance");
-    };
-    assert!((dist.get() - 5.0).abs() < 1e-6);
+        .collect();
+    assert_eq!(offsets.len(), 3);
+    let mut split: Vec<(usize, f64)> = offsets
+        .iter()
+        .map(|off| {
+            let cadmpeg_ir::design::dimension::Dimension::Literal(dist) = off.distance else {
+                panic!("expected literal offset distance");
+            };
+            (off.pairs.len(), dist.get())
+        })
+        .collect();
+    split.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    assert_eq!(split.len(), 3);
+    assert_eq!(split[0].0, 1);
+    assert!((split[0].1 + 5.0).abs() < 1e-6);
+    assert_eq!(split[1].0, 1);
+    assert!((split[1].1 - 5.0).abs() < 1e-6);
+    assert_eq!(split[2].0, 2);
+    assert!((split[2].1 - 5.0).abs() < 1e-6);
 }
 
 /// The relations of one member `(class, body)` over the lines `lines`, in
@@ -932,7 +956,7 @@ fn symmetric_constraint_rejects_complementary_arcs_and_mismatched_ellipses() {
 }
 
 #[test]
-fn older_named_constraint_classes_decode_at_current_lengths_only() {
+fn older_named_constraint_classes_decode_at_current_and_shorter_lengths() {
     let mut horiz = vec![0_u8; 38 - 8];
     put_u32(&mut horiz, 8, 200);
     put_f64(&mut horiz, 22, 1.0);
@@ -962,12 +986,9 @@ fn older_named_constraint_classes_decode_at_current_lengths_only() {
     );
     let result = decode(doc);
     assert_checks(&result);
-    assert_eq!(result.ir().design.sketch_constraints.len(), 3);
+    assert_eq!(result.ir().design.sketch_constraints.len(), 4);
     assert!(!messages(&result, "feature.legacy-operands-assumed").is_empty());
-    assert_eq!(
-        messages(&result, "sketch.relations-unread"),
-        vec!["1 profile member(s) of class CLSID_JVert2d are not read: unexpected record length"]
-    );
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
 }
 
 #[test]
@@ -1072,6 +1093,11 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
     );
 }
 
+mod point_fix;
+mod projected;
+mod projected_links;
+mod shorter_projected;
+mod shorter_records;
 mod sketch_dimensions;
 
 #[test]

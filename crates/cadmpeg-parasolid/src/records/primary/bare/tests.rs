@@ -84,6 +84,8 @@ fn a_direct_bare_stream_is_the_neutral_stream_in_little_endian_order() {
             BareStream {
                 binary: neutral.clone(),
                 stop: None,
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
         let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&neutral).unwrap() else {
@@ -122,6 +124,8 @@ fn an_embedded_bare_declaration_is_rewritten_with_its_node() {
             BareStream {
                 binary: neutral.clone(),
                 stop: None,
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
         let PrimaryRead::Framed(records) = PrimaryRecords::read_source(&neutral).unwrap() else {
@@ -149,6 +153,8 @@ fn a_bare_stream_without_its_terminator_keeps_the_nodes_before_the_cut_node() {
                     offset: complete.len(),
                     reason: TransmitStopReason::Truncated,
                 }),
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
     });
@@ -169,6 +175,8 @@ fn a_bare_stream_with_an_unestablished_base_stops_at_its_body() {
                     offset: body.len(),
                     reason: TransmitStopReason::UnestablishedBase { base: 99999 },
                 }),
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
         assert_eq!(binary_header(&bare), Some(header));
@@ -186,23 +194,46 @@ fn a_neutral_stream_is_not_bare() {
 }
 
 #[test]
-fn a_bare_stream_with_user_fields_stops_at_its_body_with_their_size() {
-    let mut cells = header("SCH_1_13006", None);
-    cells.pop();
-    cells.push(Cell::U32(2));
-    let (body, header) = streams(&cells);
-    cells.extend([Cell::U16(29), Cell::I16(3)]);
-    cells.extend(point_fields(7));
-    cells.extend(TERMINATOR);
-    let (bare, _) = streams(&cells);
+fn a_bare_stream_with_zero_user_fields_strips_them_and_flags_nonzero_words() {
+    let mut plain_cells = header("SCH_1_13006", None);
+    plain_cells.extend([Cell::U16(29), Cell::I16(3)]);
+    plain_cells.extend(point_fields(7));
+    plain_cells.extend(TERMINATOR);
+    let (_, expected_neutral) = streams(&plain_cells);
+
+    let mut zero_cells = header("SCH_1_13006", None);
+    zero_cells.pop();
+    zero_cells.push(Cell::U32(2));
+    zero_cells.extend([Cell::U16(29), Cell::I16(3)]);
+    zero_cells.extend(point_fields(7));
+    zero_cells.extend([Cell::U32(0), Cell::U32(0)]);
+    zero_cells.extend(TERMINATOR);
+    let (zero_bare, _) = streams(&zero_cells);
     assert_eq!(
-        read(&bare).unwrap(),
+        read(&zero_bare).unwrap(),
         BareStream {
-            binary: header,
-            stop: Some(TransmitStop {
-                offset: body.len(),
-                reason: TransmitStopReason::UserFields { size: 2 },
-            }),
+            binary: expected_neutral.clone(),
+            stop: None,
+            user_field_words: 2,
+            nonzero_user_fields: false,
+        }
+    );
+
+    let mut nz_cells = header("SCH_1_13006", None);
+    nz_cells.pop();
+    nz_cells.push(Cell::U32(2));
+    nz_cells.extend([Cell::U16(29), Cell::I16(3)]);
+    nz_cells.extend(point_fields(7));
+    nz_cells.extend([Cell::U32(0), Cell::U32(42)]);
+    nz_cells.extend(TERMINATOR);
+    let (nz_bare, _) = streams(&nz_cells);
+    assert_eq!(
+        read(&nz_bare).unwrap(),
+        BareStream {
+            binary: expected_neutral,
+            stop: None,
+            user_field_words: 2,
+            nonzero_user_fields: true,
         }
     );
 }
@@ -228,5 +259,37 @@ fn a_bare_stream_with_non_utf8_description_tail_reads_its_nodes() {
         assert_eq!(decoded.stop, None);
         let records = PrimaryRecords::read(&decoded.binary).unwrap().unwrap();
         assert_eq!(records.nodes().count(), 1);
+    });
+}
+
+#[test]
+fn a_bare_tag_list_is_rewritten_with_the_width_of_each_reference() {
+    with_decode_context(|_ctx| {
+        let mut cells = header("SCH_1_13006", None);
+        cells.extend([
+            Cell::U16(88),
+            Cell::U32(2),
+            Cell::I16(4),
+            Cell::I16(7),
+            Cell::I16(-7234),
+            Cell::I16(1),
+            Cell::U16(29),
+            Cell::I16(3),
+        ]);
+        cells.extend(point_fields(7));
+        cells.extend(TERMINATOR);
+        let (bare, neutral) = streams(&cells);
+        assert_eq!(
+            read(&bare).unwrap(),
+            BareStream {
+                binary: neutral.clone(),
+                stop: None,
+                user_field_words: 0,
+                nonzero_user_fields: false,
+            }
+        );
+        let records = PrimaryRecords::read(&neutral).unwrap().unwrap();
+        assert!(records.is_complete());
+        assert_eq!(records.records().len(), 2);
     });
 }

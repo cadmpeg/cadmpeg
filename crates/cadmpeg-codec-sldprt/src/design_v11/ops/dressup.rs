@@ -13,9 +13,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::ops::dressup::{
-    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, Draft, DraftAngle,
-    DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile, FilletSection,
-    FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
+    Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, DomeShape, Draft,
+    DraftAngle, DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile,
+    FilletSection, FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations,
+    ValueStation,
 };
 use cadmpeg_ir::design::options::{NativeOption, Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{
@@ -529,22 +530,19 @@ fn value_station(
     station: &RadiusStation,
 ) -> Option<ValueStation<NonNegativeLength>> {
     let radius = NonNegativeLength::from(station.radius);
-    Some(ValueStation {
-        value: match &station.dimension {
-            Some(dimension) => reader.bind(dimension, &LENGTH, Some(radius)),
-            None => {
-                reader.unread("the dimensions of variable fillet edges whose ends name none");
-                Some(Dimension::Literal(radius))
-            }
-        },
-        ..ValueStation::new(StationAt::Parameter {
-            along: Along::Chain {},
-            fraction: Some(Dimension::Literal(Fraction::new(station.position)?)),
-        })
-    })
+    let value = match &station.dimension {
+        Some(dimension) => reader.bind(dimension, &LENGTH, Some(radius)),
+        None => {
+            reader.unread("the dimensions of variable fillet edges whose ends name none");
+            Some(Dimension::Literal(radius))
+        }
+    };
+    let fraction = Dimension::Literal(Fraction::new(station.position)?);
+    Some(ValueStation::at_fraction(Along::Chain {}, fraction, value))
 }
 
-fn scanned_faces(reader: &mut Reader<'_>) -> SetSelection {
+/// The faces that the scan of the lane reads for `operand`. The scan does not read the list
+fn scanned_faces(reader: &mut Reader<'_>, operand: &'static str) -> SetSelection {
     let walked = match &reader.context.read.faces(reader.record)[..] {
         [face] if face.hops.len() != 1 => reader.context.read.object_face(reader.record),
         _ => None,
@@ -552,24 +550,24 @@ fn scanned_faces(reader: &mut Reader<'_>) -> SetSelection {
     let named = walked.and_then(|list| reader.named_face(&list));
     match named.and_then(|face| picks::named(std::iter::once(Some(face)))) {
         Some(face) => reader.selection(face),
-        None => reader.stored_faces("the faces a shell removes"),
+        None => reader.stored_faces(operand),
     }
 }
 
-/// The faces that a shell removes: the members of the first object list of its
-/// object.
-fn removed_faces(reader: &mut Reader<'_>) -> SetSelection {
+/// The faces that a shell removes, or that a dome rises from: the members of
+/// the first object list of its object.
+fn listed_faces(reader: &mut Reader<'_>, operand: &'static str) -> SetSelection {
     let lists = fillet_lists(reader);
     let faces = lists.as_ref().and_then(|lists| lists.first());
     let faces = faces.filter(|faces| !faces.is_empty()).map(|faces| {
         faces.iter().map(|member| match member {
-            Some(face @ WalkedEntity::Face(_)) => reader.entity(face),
+            Some(face) if face.names_face() => reader.entity(face),
             _ => None,
         })
     });
     match faces.and_then(picks::named) {
         Some(faces) => reader.selection(faces),
-        None => scanned_faces(reader),
+        None => scanned_faces(reader, operand),
     }
 }
 
@@ -586,7 +584,7 @@ pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a shell"),
             side,
         }),
-        ..ShellFeature::new(removed_faces(&mut reader))
+        ..ShellFeature::new(listed_faces(&mut reader, "the faces a shell removes"))
     }))
 }
 
@@ -754,10 +752,17 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn dome(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side and the form of a dome");
+    let plain = reader.context.read.plain_dome(reader.record);
+    if plain {
+        reader.out.plain_domes.push(reader.feature.id.clone());
+    } else {
+        reader.unread("the side and the form of a dome");
+    }
     FeatureOperation::Dome(Box::new(Dome {
         height: reader.size(&LENGTH, NonNegativeLength::new, "the height of a dome"),
-        ..Dome::new(reader.stored_faces("the faces of a dome"))
+        concave: plain.then_some(Dimension::Literal(false)),
+        shape: plain.then_some(DomeShape::Default),
+        ..Dome::new(listed_faces(&mut reader, "the faces of a dome"))
     }))
 }
 
@@ -833,14 +838,27 @@ fn chamfered_edges<'a>(
         let lists = fillet_lists(reader);
         if let Some([edges, faces, []]) = lists.as_deref() {
             if let Some(picks) = listed_edges(reader, edges, faces) {
-                let beside = edges.iter().map(|edge| match edge {
-                    Some(WalkedEntity::Edge(hops)) => Some(Stored {
+                let read = reader.context.read;
+                let beside = edges.iter().map(|edge| {
+                    let hops = match edge.as_ref()? {
+                        WalkedEntity::Edge(hops) => hops.as_slice(),
+                        edge if edge.is_unlisted_edge() => {
+                            let faces =
+                                |exact: &'a ExactProfiles,
+                                 lane: &str,
+                                 _: &std::ops::Range<usize>| {
+                                    exact.unlisted_edge_faces(lane, edge)
+                                };
+                            read.held(reader.record, faces)?
+                        }
+                        _ => return None,
+                    };
+                    Some(Stored {
                         hops,
                         path: String::new(),
                         owner: None,
                         producers: &[],
-                    }),
-                    _ => None,
+                    })
                 });
                 let beside = beside.collect::<Option<Vec<_>>>();
                 let beside = beside.filter(|_| faces.is_empty());
@@ -866,7 +884,10 @@ pub(super) fn chamfer(mut reader: Reader<'_>) -> FeatureOperation {
             chamfer_reference(&mut reader, &setback, stored)
                 .or_else(|| shown_reference(&mut reader, size.as_ref(), stored))
         });
-        let reference = reference.flatten();
+        let reference = reference.flatten().or_else(|| {
+            let whole = stored.is_empty();
+            whole.then(|| selected_reference(&mut reader, &setback))?
+        });
         if reference.is_none() {
             reader.unread("the reference face and the flip of a chamfer");
         }
@@ -978,7 +999,11 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
     let measured = context.read.measured(reader.record, setback);
     let sides = measured
         .iter()
-        .map(|&(start, end)| reference_side([holds(first, start, end), holds(second, start, end)]));
+        .filter(|length| length.spans_value())
+        .map(|length| {
+            let holds = |list| holds(list, length.start, length.end);
+            reference_side([holds(first), holds(second)])
+        });
     sole::unanimous(sides).flatten()
 }
 
@@ -1062,6 +1087,33 @@ fn shown_reference(
     let faces = faces.collect::<Option<Vec<_>>>()?;
     let picks = faces.into_iter().map(|list| reader.named_face(list));
     let picks = super::picks::named(picks)?;
+    reader.inferred("definition.operation.value.sets");
+    Some(reader.selection(picks))
+}
+
+/// The reference faces of a chamfer that selects whole faces and no edge: the selected faces, where
+/// the measured edge has its reference on one of them.
+fn selected_reference(reader: &mut Reader<'_>, setback: &str) -> Option<SetSelection> {
+    let read = reader.context.read;
+    let walked = read.named(reader.record, ExactProfiles::chamfer)?;
+    let faces = walked.selected.iter().map(|entry| match entry {
+        Some(WalkedEntity::Face(list)) => Some(list),
+        _ => None,
+    });
+    let faces = faces.collect::<Option<Vec<_>>>()?;
+    let sides = walked.edge.get(..2)?;
+    let measured = measured_side(reader, setback, sides);
+    let reference = &sides[measured.or(walked.reference)?];
+    if !faces.contains(&reference) {
+        return None;
+    }
+    let picks = faces.into_iter().map(|list| reader.named_face(list));
+    let picks = picks::named(picks)?;
+    let chamfer = reader.feature.id.clone();
+    if measured.is_none() {
+        reader.out.chamfer_flags.push(chamfer.clone());
+    }
+    reader.out.chamfer_references.push(chamfer);
     reader.inferred("definition.operation.value.sets");
     Some(reader.selection(picks))
 }

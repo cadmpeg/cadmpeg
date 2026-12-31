@@ -136,7 +136,7 @@ fn piece_ranges(
         piece.t0,
         piece.t1,
         &piece.breaks(),
-        parameter_precision(chart)?,
+        parameter_precision(chart),
     )?;
     let [u, v] = found;
     Ok([
@@ -145,13 +145,13 @@ fn piece_ranges(
     ])
 }
 
-fn parameter_precision(chart: &Chart<'_>) -> Measure<[f64; 2]> {
+fn parameter_precision(chart: &Chart<'_>) -> [f64; 2] {
     if let Chart::Canal(canal) = chart {
         return canal.parameter_resolution();
     }
-    Ok(chart.domain().map_or([0.0; 2], |domain| {
+    chart.domain().map_or([0.0; 2], |domain| {
         domain.map(|[low, high]| INVERSION_PARAMETER_RESOLUTION * (high - low))
-    }))
+    })
 }
 
 pub(crate) fn parameter_ranges(
@@ -199,6 +199,7 @@ fn loop_u_ranges(
     chart: &Chart<'_>,
     resolved: &ResolvedFace<'_>,
     seam: Option<(&Owners<'_, '_>, &Face)>,
+    mut latitude: Option<&mut AxialRange>,
 ) -> Measure<(Vec<[f64; 2]>, bool, f64)> {
     let mut ranges = Vec::new();
     let mut numeric_error: f64 = 0.0;
@@ -208,18 +209,33 @@ fn loop_u_ranges(
         if resolved_loop.net_shift[0] != 0 {
             wraps = true;
         }
+        if let Some(lat) = latitude.as_deref_mut() {
+            if let LoopKind::Vertex(point) = resolved_loop.kind {
+                if let Some([_, v]) = chart.invert(eval, point, None, 0.0)? {
+                    lat.min = lat.min.min(v);
+                    lat.max = lat.max.max(v);
+                }
+            }
+        }
         for piece in &resolved_loop.pieces {
             if seam.is_some_and(|(owners, face)| {
-                piece.synthesized()
-                    || piece
-                        .coedge
-                        .is_some_and(|coedge| FaceFrame::is_seam(owners, face, coedge))
+                piece
+                    .coedge
+                    .is_some_and(|coedge| FaceFrame::is_seam(owners, face, coedge))
+                    || (latitude.is_none() && piece.synthesized())
             }) {
                 continue;
             }
-            let [(range, error), _] = piece_ranges(eval, chart, piece)?;
-            ranges.push(range);
-            numeric_error = numeric_error.max(error);
+            let [(range, error), ([start, end], lat_err)] = piece_ranges(eval, chart, piece)?;
+            if let Some(lat) = latitude.as_deref_mut() {
+                lat.min = lat.min.min(start);
+                lat.max = lat.max.max(end);
+                lat.numeric_error = lat.numeric_error.max(lat_err);
+            }
+            if seam.is_none() || !piece.synthesized() {
+                ranges.push(range);
+                numeric_error = numeric_error.max(error);
+            }
         }
     }
     Ok((ranges, wraps, numeric_error))
@@ -232,7 +248,7 @@ pub(crate) fn angular_sweep(
     tolerance: f64,
 ) -> Measure<AngularSweep> {
     let period = std::f64::consts::TAU;
-    let (ranges, wraps, numeric_error) = loop_u_ranges(eval, chart, resolved, None)?;
+    let (ranges, wraps, numeric_error) = loop_u_ranges(eval, chart, resolved, None, None)?;
     if wraps {
         return Ok(full_sweep(period));
     }
@@ -311,40 +327,18 @@ pub(crate) fn sphere_extent(
     } = *target;
     let half = std::f64::consts::FRAC_PI_2;
     let member = |uv: [f64; 2]| -> Measure<bool> { Ok(membership.member(uv)? != complement) };
-    let mut low = f64::INFINITY;
-    let mut high = f64::NEG_INFINITY;
-    let mut latitude_error: f64 = 0.0;
-    let mut ranges = Vec::new();
-    let mut sweep_error: f64 = 0.0;
-    let mut wraps = false;
-    for resolution in &resolved.loops {
-        let resolved_loop = resolution.outcome.as_ref().map_err(Clone::clone)?;
-        if resolved_loop.net_shift[0] != 0 {
-            wraps = true;
-        }
-        if let LoopKind::Vertex(point) = resolved_loop.kind {
-            if let Some([_, v]) = chart.invert(eval, point, None, 0.0)? {
-                low = low.min(v);
-                high = high.max(v);
-            }
-        }
-        for piece in &resolved_loop.pieces {
-            if piece
-                .coedge
-                .is_some_and(|coedge| FaceFrame::is_seam(owners, face, coedge))
-            {
-                continue;
-            }
-            let [(range, error), ([start, end], latitude)] = piece_ranges(eval, chart, piece)?;
-            low = low.min(start);
-            high = high.max(end);
-            latitude_error = latitude_error.max(latitude);
-            if !piece.synthesized() {
-                ranges.push(range);
-                sweep_error = sweep_error.max(error);
-            }
-        }
-    }
+    let mut lat = AxialRange {
+        min: f64::INFINITY,
+        max: f64::NEG_INFINITY,
+        numeric_error: 0.0,
+    };
+    let (ranges, wraps, sweep_error) =
+        loop_u_ranges(eval, chart, resolved, Some((owners, face)), Some(&mut lat))?;
+    let AxialRange {
+        min: low,
+        max: high,
+        numeric_error: latitude_error,
+    } = lat;
     let latitude = if low > high {
         if !member([0.0, 0.0])? {
             return Err(crate::failure::MeasureFailure::unavailable(
@@ -431,7 +425,8 @@ pub(crate) fn torus_sweep(
         tolerance,
     } = *target;
     let member = |uv: [f64; 2]| -> Measure<bool> { Ok(membership.member(uv)? != complement) };
-    let (ranges, wraps, sweep_error) = loop_u_ranges(eval, chart, resolved, Some((owners, face)))?;
+    let (ranges, wraps, sweep_error) =
+        loop_u_ranges(eval, chart, resolved, Some((owners, face)), None)?;
     sweep_about_axis(ranges, wraps, sweep_error, &member, tolerance)
 }
 

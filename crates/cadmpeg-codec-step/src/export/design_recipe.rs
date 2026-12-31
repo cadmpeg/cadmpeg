@@ -146,7 +146,9 @@ fn emit_unit_ref(
             });
             let factor = emitter.emit_entity("PLANE_ANGLE_MEASURE_WITH_UNIT", |out| {
                 out.push_str("PLANE_ANGLE_MEASURE(");
-                out.push_str(&Emitter::real(std::f64::consts::PI / 180.0));
+                out.push_str(&Emitter::real(
+                    cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0,
+                ));
                 out.push_str("),");
                 push_ref(out, rad);
             });

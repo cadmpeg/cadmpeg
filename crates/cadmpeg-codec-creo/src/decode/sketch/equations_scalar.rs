@@ -5,6 +5,7 @@
 use super::axis::SectionAxis;
 
 use crate::feature::definitions::VariableType;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveLength};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,9 +28,7 @@ use crate::feature::definitions::FeatureDefinition;
 const EPS_RADIAL_VALUE: f64 = 1.0e-9;
 const EPS_RADIAL_ANGLE: f64 = 1.0e-9;
 const EPS_RADIAL_ZERO: f64 = 1.0e-12;
-const EPS_AXIS_DISTANCE: f64 = 1.0e-9;
 const EPS_AXIS_ZERO: f64 = 1.0e-12;
-const EPS_SCALAR_EQUALITY: f64 = 1.0e-9;
 
 pub(super) fn active_rows<T>(rows: Vec<T>, active: impl Fn(&T) -> Option<bool>) -> Vec<T> {
     rows.into_iter()
@@ -37,26 +36,26 @@ pub(super) fn active_rows<T>(rows: Vec<T>, active: impl Fn(&T) -> Option<bool>) 
         .collect()
 }
 
-pub(super) fn next_connected_component<N, I>(
-    remaining: &mut BTreeSet<N>,
-    mut neighbors: impl FnMut(&N) -> I,
-) -> Option<BTreeSet<N>>
-where
-    N: Ord + Copy,
-    I: IntoIterator<Item = N>,
-{
-    let seed = remaining.pop_first()?;
-    let mut component = BTreeSet::from([seed]);
-    let mut pending = std::collections::VecDeque::from([seed]);
-    while let Some(node) = pending.pop_front() {
-        for neighbor in neighbors(&node) {
-            if component.insert(neighbor) {
-                remaining.remove(&neighbor);
-                pending.push_back(neighbor);
-            }
-        }
-    }
-    Some(component)
+/// The groups that chains of `links` join, over `nodes` and the linked nodes,
+/// in the order of their least members.
+pub(super) fn linked_groups<N: Ord + Copy>(
+    nodes: impl IntoIterator<Item = N>,
+    links: &[(N, N)],
+) -> Vec<BTreeSet<N>> {
+    let mut nodes = nodes.into_iter().collect::<BTreeSet<_>>();
+    nodes.extend(links.iter().flat_map(|&(first, second)| [first, second]));
+    let nodes = nodes.into_iter().collect::<Vec<_>>();
+    let uses = links
+        .iter()
+        .enumerate()
+        .flat_map(|(link, &(first, second))| {
+            let nodes = &nodes;
+            [first, second].map(|node| (nodes.binary_search(&node).unwrap_or_else(|at| at), link))
+        });
+    disjoint_set::groups(&disjoint_set::labels(nodes.len(), uses))
+        .into_iter()
+        .map(|group| group.into_iter().map(|item| nodes[item]).collect())
+        .collect()
 }
 
 pub(super) type EquationInputs<'a> = (
@@ -117,11 +116,7 @@ fn section_equation_function_ten_axis_alignment(
     else {
         return None;
     };
-    let row = |ordinal: u32| {
-        usize::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-    };
+    let row = |ordinal: u32| variable_row_at(&variables.rows, Some(ordinal));
     let (
         Some(first_axis),
         Some(second_axis),
@@ -262,10 +257,10 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
                 }
                 _ => return None,
             };
-            let first = variables.rows.get(usize::try_from(first).ok()?)?;
-            let second = variables.rows.get(usize::try_from(second).ok()?)?;
+            let first = variable_row_at(&variables.rows, Some(first))?;
+            let second = variable_row_at(&variables.rows, Some(second))?;
             if let Some(auxiliary) = auxiliary {
-                let auxiliary = variables.rows.get(usize::try_from(auxiliary).ok()?)?;
+                let auxiliary = variable_row_at(&variables.rows, Some(auxiliary))?;
                 if auxiliary.variable_type != VariableType::Auxiliary
                     || equation_scalar_value(&scalar_equality_values, auxiliary).ok()? != Some(0.0)
                 {
@@ -327,12 +322,12 @@ pub(super) fn equation_scalar_value(
 }
 
 pub(super) fn variable_row_at(
-    variables: &crate::feature::definitions::FeatureVariableTable,
+    rows: &[crate::feature::definitions::FeatureVariableRow],
     ordinal: Option<u32>,
 ) -> Option<&crate::feature::definitions::FeatureVariableRow> {
     usize::try_from(ordinal?)
         .ok()
-        .and_then(|ordinal| variables.rows.get(ordinal))
+        .and_then(|ordinal| rows.get(ordinal))
 }
 
 fn midpoint_rows<'a>(
@@ -352,9 +347,9 @@ fn midpoint_rows<'a>(
         return None;
     };
     let (first, second, result) = (
-        variable_row_at(variables, Some(*first))?,
-        variable_row_at(variables, Some(*second))?,
-        variable_row_at(variables, Some(*result))?,
+        variable_row_at(&variables.rows, Some(*first))?,
+        variable_row_at(&variables.rows, Some(*second))?,
+        variable_row_at(&variables.rows, Some(*result))?,
     );
     if first.variable_type != second.variable_type
         || !matches!(first.variable_type, VariableType::U | VariableType::V)
@@ -390,10 +385,10 @@ fn point_binding_rows<'a>(
         return None;
     };
     let (first_u, first_v, second_u, second_v) = (
-        variable_row_at(variables, Some(*first_u))?,
-        variable_row_at(variables, Some(*first_v))?,
-        variable_row_at(variables, Some(*second_u))?,
-        variable_row_at(variables, Some(*second_v))?,
+        variable_row_at(&variables.rows, Some(*first_u))?,
+        variable_row_at(&variables.rows, Some(*first_v))?,
+        variable_row_at(&variables.rows, Some(*second_u))?,
+        variable_row_at(&variables.rows, Some(*second_v))?,
     );
     if first_u.variable_type != VariableType::U
         || first_v.variable_type != VariableType::V
@@ -658,19 +653,24 @@ pub(super) fn section_equation_scalar_seed_values(
         .into_iter()
         .map(|key| (key, None))
         .collect::<BTreeMap<_, _>>();
+    let mut by_variable =
+        BTreeMap::<SectionScalarVariable, Vec<crate::feature::definitions::ScalarLane>>::new();
     for row in &variables.rows {
         if matches!(row.variable_type, VariableType::U | VariableType::V) {
             continue;
         }
-        let variable = (row.variable_type, row.key);
-        match row.value.value() {
-            Some(value) if value.is_finite() => {
-                merge_scalar_value_candidate(&mut values, variable, value);
-            }
-            Some(_) => {
+        by_variable
+            .entry((row.variable_type, row.key))
+            .or_default()
+            .push(row.value);
+    }
+    for (variable, lanes) in by_variable {
+        match crate::feature::definitions::reconcile_scalar_rows(lanes.into_iter()) {
+            Ok(Some(value)) => merge_scalar_value_candidate(&mut values, variable, value.get()),
+            Ok(None) => {}
+            Err(()) => {
                 values.insert(variable, None);
             }
-            None => {}
         }
     }
     for (variable, value) in section_equation_scalar_equalities(definition) {
@@ -936,11 +936,7 @@ fn direct_function_five_scalar_rows<'a>(
     let [Some(first), Some(second), Some(selector)] = arguments else {
         return None;
     };
-    let row = |ordinal: u32| {
-        usize::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| variables.get(ordinal))
-    };
+    let row = |ordinal: u32| variable_row_at(variables, Some(ordinal));
     let (Some(first), Some(second), Some(selector)) = (row(*first), row(*second), row(*selector))
     else {
         return None;
@@ -960,7 +956,7 @@ pub(super) fn section_equation_scalar_equality_components(
         return Vec::new();
     };
 
-    let mut adjacency = BTreeMap::<SectionScalarVariable, BTreeSet<SectionScalarVariable>>::new();
+    let mut links = Vec::new();
     let mut deferred_function_five = Vec::<(
         SectionScalarVariable,
         SectionScalarVariable,
@@ -985,10 +981,10 @@ pub(super) fn section_equation_scalar_equality_components(
         let (2, [first, second]) = (equation.function_id, equation.arguments.as_slice()) else {
             continue;
         };
-        let Some(first) = variable_row_at(variables, *first) else {
+        let Some(first) = variable_row_at(&variables.rows, *first) else {
             continue;
         };
-        let Some(second) = variable_row_at(variables, *second) else {
+        let Some(second) = variable_row_at(&variables.rows, *second) else {
             continue;
         };
         if first.variable_type != second.variable_type
@@ -999,11 +995,10 @@ pub(super) fn section_equation_scalar_equality_components(
         }
         let first = (first.variable_type, first.key);
         let second = (second.variable_type, second.key);
-        insert_scalar_adjacency(&mut adjacency, first, second);
-        insert_scalar_adjacency(&mut adjacency, second, first);
+        links.push((first, second));
     }
 
-    let base_components = scalar_equality_components(&adjacency);
+    let base_components = linked_groups([], &links);
     let base_values = scalar_equality_values_for_components(&variables.rows, &base_components);
     for (first, second, selector) in deferred_function_five {
         if !matches!(
@@ -1012,84 +1007,60 @@ pub(super) fn section_equation_scalar_equality_components(
         ) {
             continue;
         }
-        insert_scalar_adjacency(&mut adjacency, first, second);
-        insert_scalar_adjacency(&mut adjacency, second, first);
+        links.push((first, second));
     }
-    scalar_equality_components(&adjacency)
-}
-
-fn insert_scalar_adjacency(
-    adjacency: &mut BTreeMap<SectionScalarVariable, BTreeSet<SectionScalarVariable>>,
-    first: SectionScalarVariable,
-    second: SectionScalarVariable,
-) {
-    let neighbors = adjacency.entry(first).or_default();
-    neighbors.insert(second);
-}
-
-fn scalar_equality_components(
-    adjacency: &BTreeMap<SectionScalarVariable, BTreeSet<SectionScalarVariable>>,
-) -> Vec<BTreeSet<SectionScalarVariable>> {
-    let mut remaining = adjacency.keys().copied().collect::<BTreeSet<_>>();
-    let mut components = Vec::new();
-    while let Some(component) = next_connected_component(&mut remaining, |variable| {
-        adjacency
-            .get(variable)
-            .into_iter()
-            .flat_map(|neighbors| neighbors.iter())
-            .copied()
-    }) {
-        components.push(component);
-    }
-    components
+    linked_groups([], &links)
 }
 
 fn scalar_equality_values_for_components(
     rows: &[crate::feature::definitions::FeatureVariableRow],
     components: &[BTreeSet<SectionScalarVariable>],
 ) -> BTreeMap<SectionScalarVariable, Result<Option<f64>, ()>> {
-    let mut values = BTreeMap::<SectionScalarVariable, Vec<f64>>::new();
-    let mut invalid = BTreeSet::<SectionScalarVariable>::new();
+    let mut lanes_by_variable =
+        BTreeMap::<SectionScalarVariable, Vec<crate::feature::definitions::ScalarLane>>::new();
     for row in rows {
         if matches!(row.variable_type, VariableType::U | VariableType::V) {
             continue;
         }
-        let variable = (row.variable_type, row.key);
-        if row.value == crate::feature::definitions::ScalarLane::OpaqueFullWidth {
-            invalid.insert(variable);
-        }
-        match row.value.value() {
-            Some(value) if value.is_finite() => {
-                let samples = values.entry(variable).or_default();
-                samples.push(value);
-            }
-            Some(_) => {
-                invalid.insert(variable);
-            }
-            None => {}
-        }
+        lanes_by_variable
+            .entry((row.variable_type, row.key))
+            .or_default()
+            .push(row.value);
     }
+    let value_by_variable = lanes_by_variable
+        .into_iter()
+        .map(|(variable, lanes)| {
+            (
+                variable,
+                crate::feature::definitions::reconcile_scalar_rows(lanes.into_iter()),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
 
-    let mut resolved = BTreeMap::new();
+    let mut resolved = value_by_variable
+        .iter()
+        .filter_map(|(&variable, value)| matches!(value, Err(())).then_some((variable, Err(()))))
+        .collect::<BTreeMap<_, _>>();
     for component in components {
-        let value = if component.iter().any(|variable| invalid.contains(variable)) {
-            Err(())
-        } else {
-            let component_values = || {
-                component
-                    .iter()
-                    .flat_map(|variable| values.get(variable).into_iter().flatten().copied())
-            };
-            match component_values().next() {
-                None => Ok(None),
-                Some(first) => {
-                    let scale = component_values().map(f64::abs).fold(1.0, f64::max);
-                    component_values()
-                        .all(|value| (value - first).abs() <= EPS_SCALAR_EQUALITY * scale)
-                        .then_some(Some(first))
-                        .ok_or(())
+        let mut has_error = false;
+        let mut values = Vec::new();
+        for variable in component {
+            match value_by_variable.get(variable) {
+                Some(Ok(Some(value))) => {
+                    values.push(crate::feature::definitions::ScalarLane::Value(value.get()));
+                }
+                Some(Ok(None)) | None => {}
+                Some(Err(())) => {
+                    has_error = true;
+                    break;
                 }
             }
+        }
+        let value = if has_error {
+            Err(())
+        } else {
+            crate::feature::definitions::reconcile_scalar_rows(values.into_iter())
+                .map(|value| value.map(cadmpeg_ir::scalar::FiniteReal::get))
         };
         for variable in component.iter().copied() {
             resolved.insert(variable, value);
@@ -1209,12 +1180,12 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
             else {
                 return None;
             };
-            let first_u = variable_row_at(variables, *first_u)?;
-            let first_v = variable_row_at(variables, *first_v)?;
-            let second_u = variable_row_at(variables, *second_u)?;
-            let second_v = variable_row_at(variables, *second_v)?;
-            let radius = variable_row_at(variables, *radius)?;
-            let angle = variable_row_at(variables, *angle)?;
+            let first_u = variable_row_at(&variables.rows, *first_u)?;
+            let first_v = variable_row_at(&variables.rows, *first_v)?;
+            let second_u = variable_row_at(&variables.rows, *second_u)?;
+            let second_v = variable_row_at(&variables.rows, *second_v)?;
+            let radius = variable_row_at(&variables.rows, *radius)?;
+            let angle = variable_row_at(&variables.rows, *angle)?;
             if first_u.variable_type != VariableType::U
                 || first_v.variable_type != VariableType::V
                 || second_u.variable_type != VariableType::U
@@ -1468,10 +1439,10 @@ pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows
                 return None;
             };
             let (Some(first), Some(second), Some(difference), Some(selector)) = (
-                variable_row_at(variables, *first),
-                variable_row_at(variables, *second),
-                variable_row_at(variables, *difference),
-                variable_row_at(variables, *selector),
+                variable_row_at(&variables.rows, *first),
+                variable_row_at(&variables.rows, *second),
+                variable_row_at(&variables.rows, *difference),
+                variable_row_at(&variables.rows, *selector),
             ) else {
                 return None;
             };
@@ -1576,19 +1547,19 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
                 return None;
             };
             let (Some(first_u), Some(first_v), Some(second_u), Some(second_v)) = (
-                variable_row_at(variables, *first_u),
-                variable_row_at(variables, *first_v),
-                variable_row_at(variables, *second_u),
-                variable_row_at(variables, *second_v),
+                variable_row_at(&variables.rows, *first_u),
+                variable_row_at(&variables.rows, *first_v),
+                variable_row_at(&variables.rows, *second_u),
+                variable_row_at(&variables.rows, *second_v),
             ) else {
                 return None;
             };
             let (Some(first_auxiliary), Some(second_auxiliary), Some(distance), Some(final_auxiliary)) =
                 (
-                    variable_row_at(variables, *first_auxiliary),
-                    variable_row_at(variables, *second_auxiliary),
-                    variable_row_at(variables, *distance),
-                    variable_row_at(variables, *final_auxiliary),
+                    variable_row_at(&variables.rows, *first_auxiliary),
+                    variable_row_at(&variables.rows, *second_auxiliary),
+                    variable_row_at(&variables.rows, *distance),
+                    variable_row_at(&variables.rows, *final_auxiliary),
                 )
             else {
                 return None;
@@ -1652,8 +1623,7 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
             }
             let matches_distance = |value: f64| {
                 SectionAxis::ALL.into_iter().zip(deltas.iter()).filter_map(move |(coordinate, delta)| {
-                    let scale = value.abs().max(delta.abs()).max(1.0);
-                    ((*delta - value).abs() <= EPS_AXIS_DISTANCE * scale)
+                    approximately_equal(*delta, value)
                         .then_some((coordinate, *delta))
                 })
             };
@@ -1661,16 +1631,14 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
                 if !stored.is_finite() || stored < 0.0 {
                     return None;
                 }
-                let mut matches = matches_distance(stored);
-                let value = matches.next()?;
-                matches.next().is_none().then_some(value)?
+                let matches = matches_distance(stored);
+                cadmpeg_core::decode::exactly_one(matches)?
             } else {
-                let mut nonzero = SectionAxis::ALL.into_iter().zip(deltas.iter())
+                let nonzero = SectionAxis::ALL.into_iter().zip(deltas.iter())
                     .filter_map(|(coordinate, delta)| {
                         (*delta > EPS_AXIS_ZERO).then_some((coordinate, *delta))
                     });
-                let value = nonzero.next()?;
-                nonzero.next().is_none().then_some(value)?
+                cadmpeg_core::decode::exactly_one(nonzero)?
             };
             Some(SectionFunctionFortyThreeAxisDistance {
                 first: first_u.key,

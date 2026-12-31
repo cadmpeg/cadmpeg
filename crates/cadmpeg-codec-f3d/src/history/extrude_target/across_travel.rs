@@ -2,6 +2,7 @@
 //! Drop the plane faces that cannot end an extrusion, because their planes run
 //! along its travel ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
+use crate::design::scope_members::ScopeGroups;
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
@@ -61,11 +62,12 @@ impl ProfileSources<'_> {
         extrusions: &[Extrusion<'_>],
         scopes: &[DesignParameterScope],
     ) -> ProfileNormals {
+        let groups = ScopeGroups::of(self.groups);
         extrusions
             .iter()
             .filter(|extrusion| face_ends(&extrusion.travel.sides).next().is_some())
             .filter_map(|extrusion| {
-                let normal = self.normal(extrusion, scopes)?;
+                let normal = self.normal(extrusion, scopes, &groups)?;
                 Some((extrusion.scope.id.clone(), normal))
             })
             .collect()
@@ -75,17 +77,19 @@ impl ProfileSources<'_> {
         &self,
         extrusion: &Extrusion<'_>,
         scopes: &[DesignParameterScope],
+        groups: &ScopeGroups<'_>,
     ) -> Option<Vector3> {
         let id = extrusion.profile.planar()?.sketch()?;
         let sketch = self.sketches.iter().find(|sketch| sketch.id == *id)?;
         let normal = sketch.frame.normal.get().unit()?;
         let scope = extrusion.scope;
         let stream = native_stream(&scope.id);
-        let group = sole(self.groups.iter().filter(|group| {
-            group.role() == DesignOperandRole::PROFILE
-                && group.scope_record_index == scope.record_index
-                && native_stream(&group.id) == stream
-        }));
+        let group = sole(
+            groups
+                .of_scope(scope)
+                .iter()
+                .filter(|group| group.role() == DesignOperandRole::PROFILE),
+        );
         if let Some(group) = group {
             if let ([_, _], [placed, ..]) = (
                 group.frame.auxiliary_records.as_slice(),
@@ -155,9 +159,12 @@ pub(super) fn refuse(
     if ends_at_adjoining_faces(scope) {
         return refused;
     }
-    let Some(state) =
-        scope_selection_state(scope, input.scope_histories, input.histories, |_, _| true)
-    else {
+    let Some(state) = scope_selection_state(
+        scope,
+        input.scope_histories.of(&scope.id),
+        input.histories,
+        |_, _| true,
+    ) else {
         return refused;
     };
     let history = &input.histories[state.history];

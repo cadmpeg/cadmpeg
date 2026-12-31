@@ -56,8 +56,7 @@ impl SymbolicThreadConstruction {
         field: SymbolicThreadWitness,
         source_offset: u64,
     ) -> Result<Self, &'static str> {
-        source_offset
-            .checked_add(u64_from_index(field.byte_len()))
+        crate::om::checked_relocate(source_offset, field.byte_len())
             .ok_or("source_offset: symbolic-thread witness span overflow")?;
         Ok(Self {
             field,
@@ -100,14 +99,12 @@ pub(super) fn read_construction(
     else {
         return Ok(None);
     };
-    let source_offset = entry_offset
-        .checked_add(u64_from_index(offset))
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{} exceeds its local bound",
-                "NX symbolic thread witness offset"
-            ))
-        })?;
+    let source_offset = crate::om::checked_relocate(entry_offset, offset).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "{} exceeds its local bound",
+            "NX symbolic thread witness offset"
+        ))
+    })?;
     SymbolicThreadConstruction::new(field, source_offset)
         .map(Some)
         .map_err(|_| {

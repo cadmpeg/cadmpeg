@@ -154,6 +154,9 @@ impl EntityRecord {
 pub(crate) struct EntityGraph {
     pub(crate) entities: BTreeMap<u64, EntityRecord>,
     pub(crate) by_type: BTreeMap<String, Vec<u64>>,
+    /// Faces and caps triangulated from this graph with triangles outside
+    /// their outline.
+    pub(crate) off_outline: std::cell::Cell<usize>,
 }
 
 impl EntityGraph {
@@ -887,6 +890,9 @@ fn is_property_entity(upper: &str) -> bool {
             | "IFCMATERIAL"
             | "IFCMATERIALLAYERSET"
             | "IFCMATERIALCONSTITUENTSET"
+            | "IFCMATERIALPROFILE"
+            | "IFCMATERIALPROFILESET"
+            | "IFCMATERIALPROFILESETUSAGE"
             | "IFCSTYLEDITEM"
     )
 }

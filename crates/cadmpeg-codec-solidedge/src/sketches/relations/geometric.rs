@@ -4,60 +4,64 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
+use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
-    Contact, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
+    Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
-use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Tolerance};
+use cadmpeg_ir::design::stated_relation::EntityClass;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::super::current_members::curve_ends;
 use super::dimensions::SavedGeometry;
+use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
-    aligned_to_x, constraint_id, constraint_id_indexed, point_position, MemberOutcome, PointKind,
-    RelationCtx,
+    constraint_id, constraint_id_indexed, point_number_selector, point_position, MemberOutcome,
+    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_START, UNDECIDED,
 };
-use crate::layout::{
-    fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, orientation_2d, pair_relation_2d,
-    symmetric_2d,
-};
+use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, symmetric_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
 
-const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
-const VERT_CLASS: &str = "CLSID_JVert2d";
-const PERPENDICULAR_CLASS: &str = "CLSID_JPerpendicular2d";
-const TANGENT_CLASS: &str = "CLSID_JTangent2d";
-const EQUAL_CLASS: &str = "CLSID_JEqual2d";
-const CONCENTRIC_CLASS: &str = "CLSID_JConcentric2d";
-const PARALLEL_CLASS: &str = "CLSID_JParallel2d";
-const COLINEAR_CLASS: &str = "CLSID_JColinear2d";
-const FIX_CLASS: &str = "CLSID_JFix2d";
-const SYMMETRIC_CLASS: &str = "CLSID_JSymmetric2d";
-const FILLET_CLASS: &str = "CLSID_JFilletCns2d";
-const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
+mod projection;
+
+pub(super) const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
+pub(super) const VERT_CLASS: &str = "CLSID_JVert2d";
+pub(super) const PERPENDICULAR_CLASS: &str = "CLSID_JPerpendicular2d";
+pub(super) const TANGENT_CLASS: &str = "CLSID_JTangent2d";
+pub(super) const EQUAL_CLASS: &str = "CLSID_JEqual2d";
+pub(super) const CONCENTRIC_CLASS: &str = "CLSID_JConcentric2d";
+pub(super) const PARALLEL_CLASS: &str = "CLSID_JParallel2d";
+pub(super) const COLINEAR_CLASS: &str = "CLSID_JColinear2d";
+pub(super) const FIX_CLASS: &str = "CLSID_JFix2d";
+pub(super) const SYMMETRIC_CLASS: &str = "CLSID_JSymmetric2d";
+pub(super) const FILLET_CLASS: &str = "CLSID_JFilletCns2d";
+pub(super) const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
+pub(super) const LINK_CLASS: &str = "LinkCns";
+pub(super) const LINK_2D_CLASS: &str = "CLSID_JLinkCns2d";
 
 const SYM_SEL_LINE: u32 = 0x0;
 const SYM_SEL_CENTER: u32 = 0x4;
 
-const FIX_WHOLE_ENTITY: [u8; 18] = [
-    0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x40,
-    0x00, 0x00,
-];
+/// The point number of a fix relation on a whole curve (§5.5).
+const FIX_NO_POINT: u32 = 0xFFFF_FFFF;
+/// The selector of a fix relation on a whole curve (§5.5).
+const FIX_SEL_WHOLE: u32 = 0x4000;
 
-/// First entry offset and minimum record length of `CLSID_JOffsetCns2d` (§5.5).
-const OFFSET_FIRST_ENTRY: usize = 40;
+/// The length without entries and the first entry offset of each form of
+/// `CLSID_JOffsetCns2d` (§5.5).
+const OFFSET_FORMS: [(usize, usize); 3] = [(42, 40), (40, 40), (36, 36)];
 const OFFSET_ENTRY_LEN: usize = offset_cns_2d_entry::LEN;
-const OFFSET_MIN_LEN: usize = 42;
 
 const EPS_DIST_MM: f64 = 1e-4;
-const EPS_TAN_MM: f64 = 1e-2;
+pub(super) const EPS_TAN_MM: f64 = 1e-2;
 const EPS_OFFSET_MM: f64 = 1e-3;
 const EPS_PARALLEL: f64 = 1e-5;
 const EPS_ANGLE: f64 = 1e-9;
@@ -70,16 +74,17 @@ pub(super) fn project_member(
     let result = match class {
         HORIZ_CLASS => project_orientation(rctx, object, false)?,
         VERT_CLASS => project_orientation(rctx, object, true)?,
-        PERPENDICULAR_CLASS => project_pair(rctx, object, PairKind::Perpendicular)?,
-        TANGENT_CLASS => project_pair(rctx, object, PairKind::Tangent)?,
-        EQUAL_CLASS => project_pair(rctx, object, PairKind::Equal)?,
-        CONCENTRIC_CLASS => project_pair(rctx, object, PairKind::Concentric)?,
-        PARALLEL_CLASS => project_pair(rctx, object, PairKind::Parallel)?,
-        COLINEAR_CLASS => project_pair(rctx, object, PairKind::Collinear)?,
+        PERPENDICULAR_CLASS => project_pair(rctx, class, object, PairKind::Perpendicular)?,
+        TANGENT_CLASS => project_pair(rctx, class, object, PairKind::Tangent)?,
+        EQUAL_CLASS => project_pair(rctx, class, object, PairKind::Equal)?,
+        CONCENTRIC_CLASS => project_pair(rctx, class, object, PairKind::Concentric)?,
+        PARALLEL_CLASS => project_pair(rctx, class, object, PairKind::Parallel)?,
+        COLINEAR_CLASS => project_pair(rctx, class, object, PairKind::Collinear)?,
         FIX_CLASS => project_fix(rctx, object)?,
         SYMMETRIC_CLASS => project_symmetric(rctx, object)?,
         FILLET_CLASS => project_fillet(rctx, object)?,
         OFFSET_CLASS => project_offset(rctx, object)?,
+        LINK_CLASS | LINK_2D_CLASS => projection::project_link(rctx, object)?,
         _ => return Ok(None),
     };
     Ok(Some(result))
@@ -95,32 +100,100 @@ enum PairKind {
     Collinear,
 }
 
+// Solid Edge geometric pairs accept bounded `Line` only, not `InfiniteLine`
+// (narrower than `EntityClass::suits_line`).
 fn is_line(curve: &PlanarCurve) -> bool {
     matches!(curve, PlanarCurve::Line { .. })
 }
 
 fn is_circular(curve: &PlanarCurve) -> bool {
-    matches!(curve, PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+    EntityClass::from(curve).suits_circle()
 }
 
 fn is_circular_or_elliptic(curve: &PlanarCurve) -> bool {
-    is_circular(curve) || matches!(curve, PlanarCurve::Ellipse { .. })
+    EntityClass::from(curve).suits_concentric()
 }
 
 fn is_curve(curve: &PlanarCurve) -> bool {
-    !matches!(curve, PlanarCurve::Point(_))
+    EntityClass::from(curve).suits_curve()
 }
 
-/// Whether the saved curves miss `relation` by more than its tolerance and
-/// more than `slack`. A relation that they do not decide is not missed.
-fn misses(
+/// Whether the saved curves have `relation` within its tolerance or within
+/// `slack`. `None` where they do not decide it.
+fn agreement(
     relation: &SketchRelation<Planar>,
     shape: impl Fn(&Operand<Planar>) -> Option<Shape>,
     slack: f64,
-) -> bool {
+) -> Option<bool> {
     relation
         .residual(shape, None, &SavedGeometry)
-        .is_some_and(|residual| !residual.holds() && residual.off() > slack)
+        .filter(|residual| !residual.off().is_nan())
+        .map(|residual| residual.holds() || residual.off() <= slack)
+}
+
+/// [`agreement`] for the pairs that a [`Shape`] does not decide: a line along a
+/// radius of a circle, and curves that are tangent at an end they share.
+fn further_agreement(kind: PairKind, a: &PlanarCurve, b: &PlanarCurve) -> Option<bool> {
+    match kind {
+        PairKind::Perpendicular => {
+            let (line, circle) = if is_line(a) { (a, b) } else { (b, a) };
+            let center = circle.center()?.get();
+            Shape::point([center.u, center.v])
+                .meets(Shape::of_planar(line)?, &SavedGeometry)
+                .map(Residual::holds)
+        }
+        PairKind::Tangent => tangent_at_shared_end(a, b),
+        _ => None,
+    }
+}
+
+/// Whether two curves have parallel tangents at an end that they share. `None`
+/// where they share no end.
+pub(super) fn tangent_at_shared_end(a: &PlanarCurve, b: &PlanarCurve) -> Option<bool> {
+    let mut tangent = None;
+    for (first, second) in shared_ends(a, b) {
+        let from = end_direction(a, first)?;
+        let to = end_direction(b, second)?;
+        let sine =
+            (from.0 * to.1 - from.1 * to.0).abs() / (from.0.hypot(from.1) * to.0.hypot(to.1));
+        if sine <= SavedGeometry.angle(0.0) {
+            return Some(true);
+        }
+        tangent = sine.is_finite().then_some(false);
+    }
+    tangent
+}
+
+/// A tangent of a curve at one of its ends, of any length and sense.
+fn end_direction(curve: &PlanarCurve, end: PointKind) -> Option<(f64, f64)> {
+    let last = end == PointKind::End;
+    let between = |from: Point2, to: Point2| (to.u - from.u, to.v - from.v);
+    match curve {
+        PlanarCurve::Line { start, end } => Some(between(start.get(), end.get())),
+        PlanarCurve::Arc { start, end, .. }
+        | PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        } => {
+            let angle = if last { end.get() } else { start.get() };
+            let conjugate = curve.conic_point(angle + FRAC_PI_2)?;
+            Some(between(curve.center()?.get(), conjugate.get()))
+        }
+        PlanarCurve::Nurbs(spline) => {
+            let rows = spline.pole_rows();
+            let poles = rows.raw_points();
+            let at = if last { poles.last() } else { poles.first() };
+            let at = *at?;
+            let apart = |pole: &&Point2| (pole.u - at.u).hypot(pole.v - at.v) > EPS_DIST_MM;
+            let next = if last {
+                poles.iter().rev().find(apart)
+            } else {
+                poles.iter().find(apart)
+            };
+            Some(between(at, *next?))
+        }
+        _ => None,
+    }
 }
 
 fn project_orientation(
@@ -128,24 +201,11 @@ fn project_orientation(
     object: &Object<'_>,
     vertical: bool,
 ) -> Result<MemberOutcome, CodecError> {
-    let b = object.bytes;
-    if b.len() != orientation_2d::LEN {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
-    let (Some(entity), Some(ref_entity), Some(dx), Some(dy)) = (
-        View::u32_le_at(b, orientation_2d::ENTITY),
-        View::u32_le_at(b, orientation_2d::REF_ENTITY),
-        View::f64_le_at(b, orientation_2d::DIR_X),
-        View::f64_le_at(b, orientation_2d::DIR_Y),
-    ) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    };
-    if ref_entity != 0 {
-        return Ok(MemberOutcome::Unread("non-zero reference entity"));
-    }
-    if !aligned_to_x(dx, dy) {
-        return Ok(MemberOutcome::Unread("rotated reference direction"));
-    }
+    let operands::Orientation { line: entity, form } =
+        match operands::orientation(rctx, object.bytes) {
+            Ok(operands) => operands,
+            Err(reason) => return Ok(MemberOutcome::Unread(reason)),
+        };
     let Some((id, curve)) = rctx.sketch.curves.get(&entity) else {
         return Ok(MemberOutcome::Unread(
             rctx.missing_operand_reason(&[entity]),
@@ -165,10 +225,14 @@ fn project_orientation(
             b: None,
         }
     };
-    if misses(&relation, |_| Shape::of_planar(curve), 0.0) {
-        return Ok(MemberOutcome::Disagrees(
-            "the saved line does not have the direction",
-        ));
+    match agreement(&relation, |_| Shape::of_planar(curve), 0.0) {
+        Some(false) => {
+            return Ok(MemberOutcome::Disagrees(
+                "the saved line does not have the direction",
+            ));
+        }
+        None if form == Form::Short => return Ok(MemberOutcome::Unread(UNDECIDED)),
+        Some(true) | None => {}
     }
     rctx.emit(
         constraint_id(rctx.source_profile, object.id),
@@ -180,18 +244,17 @@ fn project_orientation(
 
 fn project_pair(
     rctx: &mut RelationCtx<'_, '_>,
+    class: &str,
     object: &Object<'_>,
     kind: PairKind,
 ) -> Result<MemberOutcome, CodecError> {
-    let b = object.bytes;
-    if b.len() != pair_relation_2d::LEN {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
-    let (Some(first), Some(second)) = (
-        View::u32_le_at(b, pair_relation_2d::FIRST),
-        View::u32_le_at(b, pair_relation_2d::SECOND),
-    ) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
+    let operands::CurvePair {
+        first,
+        second,
+        form,
+    } = match operands::curve_pair(rctx, class, object.bytes) {
+        Ok(operands) => operands,
+        Err(reason) => return Ok(MemberOutcome::Unread(reason)),
     };
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing pair"));
@@ -200,7 +263,10 @@ fn project_pair(
         rctx.sketch.curves.contains_key(&first),
         rctx.sketch.curves.contains_key(&second),
     );
-    if has_first ^ has_second && matches!(kind, PairKind::Collinear | PairKind::Tangent) {
+    if form == Form::Full
+        && has_first ^ has_second
+        && matches!(kind, PairKind::Collinear | PairKind::Tangent)
+    {
         let (curve_member, proxy_member, proxy_first) = if has_first {
             (first, second, false)
         } else {
@@ -302,10 +368,18 @@ fn project_pair(
         PairKind::Tangent => EPS_TAN_MM,
         _ => 0.0,
     };
-    if misses(&relation, shape, slack) {
-        return Ok(MemberOutcome::Disagrees(
-            "the saved curves do not have the relation",
-        ));
+    let mut agrees = agreement(&relation, shape, slack);
+    if form == Form::Short {
+        agrees = agrees.or_else(|| further_agreement(kind, ca, cb));
+    }
+    match agrees {
+        Some(false) => {
+            return Ok(MemberOutcome::Disagrees(
+                "the saved curves do not have the relation",
+            ));
+        }
+        None if form == Form::Short => return Ok(MemberOutcome::Unread(UNDECIDED)),
+        Some(true) | None => {}
     }
     rctx.emit(
         constraint_id(rctx.source_profile, object.id),
@@ -323,44 +397,93 @@ fn project_fix(
     if b.len() != fix_2d::LEN {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     }
-    let Some(entity) = View::u32_le_at(b, fix_2d::ENTITY) else {
+    let (Some(entity), Some(number), Some(repeated), Some(selector)) = (
+        View::u32_le_at(b, fix_2d::ENTITY),
+        View::u32_le_at(b, fix_2d::POINT),
+        View::u32_le_at(b, fix_2d::POINT_REPEAT),
+        View::u32_le_at(b, fix_2d::SELECTOR),
+    ) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let whole = b.get(fix_2d::TAIL..fix_2d::LEN) == Some(&FIX_WHOLE_ENTITY[..]);
-    if !whole {
-        if fix_2d::TAIL
-            .checked_add(4)
-            .and_then(|start| b.get(start..fix_2d::LEN))
-            != Some(&FIX_WHOLE_ENTITY[4..])
-        {
-            return Ok(MemberOutcome::Unread("unsupported fix selector"));
-        }
-        let kind = match View::u32_le_at(b, fix_2d::TAIL) {
-            Some(0) => PointKind::Start,
-            Some(1) => PointKind::End,
-            _ => return Ok(MemberOutcome::Unread("unsupported fix selector")),
-        };
-        if !rctx
-            .sketch
-            .curves
-            .get(&entity)
-            .is_some_and(|(_, curve)| is_line(curve))
-        {
-            return Ok(MemberOutcome::Unread("unsupported fix operand"));
-        }
-        let Some(plan) = rctx.keypoints.plan_canonical(rctx.sketch, entity, kind) else {
-            return Ok(MemberOutcome::Unread("unsupported fix selector"));
-        };
-        let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
-        rctx.emit(
-            constraint_id(rctx.source_profile, object.id),
-            "project Solid Edge sketch point fix",
-            SketchRelation::Fixed {
-                of: Operand::Entity(point),
-            },
-        )?;
-        return Ok(MemberOutcome::Emitted);
+    if b.get(fix_2d::ZERO..fix_2d::POINT_REPEAT) != Some(&fix_2d::ZERO_VALUE[..]) {
+        return Ok(MemberOutcome::Unread("unsupported fix selector"));
     }
+    match (number, repeated, selector) {
+        (FIX_NO_POINT, FIX_NO_POINT, FIX_SEL_WHOLE) => project_curve_fix(rctx, object, entity),
+        (0 | 1, FIX_NO_POINT, FIX_SEL_WHOLE) => {
+            let Some((_, curve @ PlanarCurve::Line { .. })) = rctx.sketch.curves.get(&entity)
+            else {
+                return Ok(MemberOutcome::Unread("unsupported fix operand"));
+            };
+            let Some(selector) = point_number_selector(curve, number) else {
+                return Ok(MemberOutcome::Unread("unsupported fix selector"));
+            };
+            project_point_fix(rctx, object, entity, selector, true)
+        }
+        _ if number == repeated => {
+            let Some((_, curve)) = rctx.sketch.curves.get(&entity) else {
+                return Ok(MemberOutcome::Unread(
+                    rctx.missing_operand_reason(&[entity]),
+                ));
+            };
+            if fixed_point_selector(curve, number) != Some(selector) {
+                return Ok(MemberOutcome::Unread("unsupported fix selector"));
+            }
+            let assumed = !matches!(
+                curve,
+                PlanarCurve::Line { .. } | PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }
+            );
+            project_point_fix(rctx, object, entity, selector, assumed)
+        }
+        _ => Ok(MemberOutcome::Unread("unsupported fix selector")),
+    }
+}
+
+/// The keypoint selector that agrees with the point number of a fix relation on
+/// `curve`. An elliptical arc numbers its points as a circular arc (§5.5).
+fn fixed_point_selector(curve: &PlanarCurve, number: u32) -> Option<u32> {
+    match (curve, number) {
+        (PlanarCurve::Ellipse { .. }, 0) => Some(SEL_CENTER),
+        (PlanarCurve::Ellipse { range: Some(_), .. }, 1) => Some(SEL_START),
+        (PlanarCurve::Ellipse { range: Some(_), .. }, 2) => Some(SEL_END),
+        _ => point_number_selector(curve, number),
+    }
+}
+
+/// State one point of a curve as fixed. `assumed` marks a point number that is
+/// read by an assumption (§5.5).
+fn project_point_fix(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+    entity: u32,
+    selector: u32,
+    assumed: bool,
+) -> Result<MemberOutcome, CodecError> {
+    let Some(plan) = rctx.keypoints.plan(rctx.sketch, entity, selector) else {
+        return Ok(MemberOutcome::Unread("unsupported fix selector"));
+    };
+    let point = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
+    rctx.emit(
+        constraint_id(rctx.source_profile, object.id),
+        "project Solid Edge sketch point fix",
+        SketchRelation::Fixed {
+            of: Operand::Entity(point),
+        },
+    )?;
+    if assumed {
+        let count = &mut rctx.out.assumed_fixed_points;
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("assumed fixed point count overflows"))?;
+    }
+    Ok(MemberOutcome::Emitted)
+}
+
+fn project_curve_fix(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+    entity: u32,
+) -> Result<MemberOutcome, CodecError> {
     let Some((id, _)) = rctx.sketch.curves.get(&entity) else {
         return Ok(MemberOutcome::Unread(
             rctx.missing_operand_reason(&[entity]),
@@ -385,7 +508,7 @@ fn reflect_across_line(point: (f64, f64), origin: (f64, f64), unit: (f64, f64)) 
     (2.0 * fx - point.0, 2.0 * fy - point.1)
 }
 
-fn symmetric_curves(
+pub(super) fn symmetric_curves(
     axis: &PlanarCurve,
     a: &PlanarCurve,
     b: &PlanarCurve,
@@ -505,6 +628,30 @@ fn symmetric_curves(
     }
 }
 
+/// Whether `selector` names the class of the two mirrored curves.
+pub(super) fn symmetric_operands(
+    selector: u32,
+    a: &PlanarCurve,
+    b: &PlanarCurve,
+) -> Result<(), &'static str> {
+    let fits = match selector {
+        SYM_SEL_LINE => is_line(a) && is_line(b),
+        SYM_SEL_CENTER => matches!(
+            (a, b),
+            (PlanarCurve::Circle { .. }, PlanarCurve::Circle { .. })
+                | (PlanarCurve::Arc { .. }, PlanarCurve::Arc { .. })
+                | (PlanarCurve::Ellipse { .. }, PlanarCurve::Ellipse { .. })
+                | (PlanarCurve::Point(_), PlanarCurve::Point(_))
+        ),
+        _ => return Err("unsupported symmetry selector"),
+    };
+    if fits {
+        Ok(())
+    } else {
+        Err("unsupported operand type")
+    }
+}
+
 fn project_symmetric(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
@@ -543,23 +690,8 @@ fn project_symmetric(
     if !is_line(c_ax) {
         return Ok(MemberOutcome::Unread("unsupported operand type"));
     }
-    let selector_ok = match selector {
-        SYM_SEL_LINE => is_line(c_a) && is_line(c_b),
-        SYM_SEL_CENTER => {
-            !is_line(c_a)
-                && !is_line(c_b)
-                && matches!(
-                    (c_a, c_b),
-                    (PlanarCurve::Circle { .. }, PlanarCurve::Circle { .. })
-                        | (PlanarCurve::Arc { .. }, PlanarCurve::Arc { .. })
-                        | (PlanarCurve::Ellipse { .. }, PlanarCurve::Ellipse { .. })
-                        | (PlanarCurve::Point(_), PlanarCurve::Point(_))
-                )
-        }
-        _ => return Ok(MemberOutcome::Unread("unsupported symmetry selector")),
-    };
-    if !selector_ok {
-        return Ok(MemberOutcome::Unread("unsupported operand type"));
+    if let Err(reason) = symmetric_operands(selector, c_a, c_b) {
+        return Ok(MemberOutcome::Unread(reason));
     }
     match symmetric_curves(c_ax, c_a, c_b) {
         Ok(true) => {}
@@ -582,7 +714,7 @@ fn project_symmetric(
     Ok(MemberOutcome::Emitted)
 }
 
-fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static str> {
+pub(super) fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static str> {
     let PlanarCurve::Arc { center, .. } = arc else {
         return Err("unsupported operand type");
     };
@@ -654,20 +786,45 @@ fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static
 }
 
 fn shared_end_pair(ca: &PlanarCurve, cb: &PlanarCurve) -> Option<(PointKind, PointKind)> {
-    let [a0, a1] = curve_ends(ca).ok()??;
-    let [b0, b1] = curve_ends(cb).ok()??;
-    let cands = [
+    shared_ends(ca, cb).first().copied()
+}
+
+/// The ends of `ca` that are at an end of `cb`, each with that end.
+fn shared_ends(ca: &PlanarCurve, cb: &PlanarCurve) -> Vec<(PointKind, PointKind)> {
+    let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(ca), curve_ends(cb)) else {
+        return Vec::new();
+    };
+    [
         (a0, PointKind::Start, b0, PointKind::Start),
         (a0, PointKind::Start, b1, PointKind::End),
         (a1, PointKind::End, b0, PointKind::Start),
         (a1, PointKind::End, b1, PointKind::End),
-    ];
-    for (pa, ka, pb, kb) in cands {
-        if (pa.0 - pb.0).hypot(pa.1 - pb.1) <= EPS_DIST_MM {
-            return Some((ka, kb));
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .filter(|(pa, _, pb, _)| (pa.0 - pb.0).hypot(pa.1 - pb.1) <= EPS_DIST_MM)
+    .map(|(_, ka, _, kb)| (ka, kb))
+    .collect()
+}
+
+/// The contact of two sketch curves at an end that they share. `None` where they
+/// share no end or where one of them is not in the sketch.
+pub(super) fn end_contact(
+    rctx: &mut RelationCtx<'_, '_>,
+    (first, first_curve): (u32, &PlanarCurve),
+    (second, second_curve): (u32, &PlanarCurve),
+) -> Result<Option<Contact<Planar>>, CodecError> {
+    let Some((k1, k2)) = shared_end_pair(first_curve, second_curve) else {
+        return Ok(None);
+    };
+    let (Some(first), Some(second)) = (
+        rctx.keypoints.plan_canonical(rctx.sketch, first, k1),
+        rctx.keypoints.plan_canonical(rctx.sketch, second, k2),
+    ) else {
+        return Ok(None);
+    };
+    let first = rctx.keypoints.realize(rctx.ctx, first, rctx.out)?;
+    let second = rctx.keypoints.realize(rctx.ctx, second, rctx.out)?;
+    Ok(Some(Contact::Ends([first, second])))
 }
 
 fn project_fillet(
@@ -712,26 +869,8 @@ fn project_fillet(
         }
     }
     let (id_a, id_arc, id_b) = (id_a.clone(), id_arc.clone(), id_b.clone());
-    let mut end_contact = |first_id: u32,
-                           first_curve: &PlanarCurve,
-                           second_id: u32,
-                           second_curve: &PlanarCurve|
-     -> Result<Option<Contact<Planar>>, CodecError> {
-        let Some((k1, k2)) = shared_end_pair(first_curve, second_curve) else {
-            return Ok(None);
-        };
-        let (Some(p1), Some(p2)) = (
-            rctx.keypoints.plan_canonical(rctx.sketch, first_id, k1),
-            rctx.keypoints.plan_canonical(rctx.sketch, second_id, k2),
-        ) else {
-            return Ok(None);
-        };
-        let e1 = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
-        let e2 = rctx.keypoints.realize(rctx.ctx, p2, rctx.out)?;
-        Ok(Some(Contact::Ends([e1, e2])))
-    };
-    let contact_a = end_contact(first, ca, arc, carc)?;
-    let contact_b = end_contact(arc, carc, second, cb)?;
+    let contact_a = end_contact(rctx, (first, ca), (arc, carc))?;
+    let contact_b = end_contact(rctx, (arc, carc), (second, cb))?;
     for (id1, id2, contact, idx) in [
         (id_a, id_arc.clone(), contact_a, 0_u32),
         (id_arc, id_b, contact_b, 1_u32),
@@ -819,132 +958,15 @@ fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
     }
 }
 
-fn same_planar_curve(a: &PlanarCurve, b: &PlanarCurve) -> bool {
-    let close = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= EPS_OFFSET_MM;
-    match (a, b) {
-        (PlanarCurve::Line { start: a0, end: a1 }, PlanarCurve::Line { start: b0, end: b1 }) => {
-            let (a0, a1, b0, b1) = (a0.get(), a1.get(), b0.get(), b1.get());
-            (close((a0.u, a0.v), (b0.u, b0.v)) && close((a1.u, a1.v), (b1.u, b1.v)))
-                || (close((a0.u, a0.v), (b1.u, b1.v)) && close((a1.u, a1.v), (b0.u, b0.v)))
-        }
-        (
-            PlanarCurve::Circle {
-                center: ac,
-                radius: ar,
-            },
-            PlanarCurve::Circle {
-                center: bc,
-                radius: br,
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            close((ac.u, ac.v), (bc.u, bc.v)) && (ar.get() - br.get()).abs() <= EPS_OFFSET_MM
-        }
-        (
-            PlanarCurve::Arc {
-                center: ac,
-                radius: ar,
-                ..
-            },
-            PlanarCurve::Arc {
-                center: bc,
-                radius: br,
-                ..
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            if !close((ac.u, ac.v), (bc.u, bc.v)) || (ar.get() - br.get()).abs() > EPS_OFFSET_MM {
-                return false;
-            }
-            let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(a), curve_ends(b)) else {
-                return false;
-            };
-            let ends_match = (close(a0, b0) && close(a1, b1)) || (close(a0, b1) && close(a1, b0));
-            match (
-                ends_match,
-                point_position(a, PointKind::Midpoint),
-                point_position(b, PointKind::Midpoint),
-            ) {
-                (true, Some(ma), Some(mb)) => close(ma, mb),
-                _ => false,
-            }
-        }
-        _ => false,
-    }
-}
-
-fn project_proxy_offset(rctx: &mut RelationCtx<'_, '_>, raw_pairs: &[(u32, u32)]) -> MemberOutcome {
-    let mut entries = Vec::with_capacity(raw_pairs.len());
-    for &(src, dst) in raw_pairs {
-        let Some((id_d, cd)) = rctx.sketch.curves.get(&dst) else {
-            return MemberOutcome::Unread(rctx.missing_operand_reason(&[src, dst]));
-        };
-        if !is_curve(cd) {
-            return MemberOutcome::Unread("unsupported operand type");
-        }
-        if rctx.out.derived.contains_key(id_d) {
-            return MemberOutcome::Unread("conflicting derived operand");
-        }
-        let Some(projected) = origin_proxy::resolve_projected_curve(
-            rctx.cluster,
-            rctx.types,
-            &rctx.sketch.frame,
-            src,
-        ) else {
-            return MemberOutcome::Unread("proxy operand");
-        };
-        let exact = same_planar_curve(&projected.curve, cd);
-        entries.push((id_d.clone(), cd, projected, exact));
-    }
-    if entries.iter().all(|(_, _, _, exact)| *exact) {
-        for (id_d, _, projected, _) in entries {
-            rctx.out.derived.insert(
-                id_d,
-                Derivation::new(DerivationMode::Project, projected.source),
-            );
-        }
-        return MemberOutcome::Emitted;
-    }
-    let mut distances = Vec::with_capacity(entries.len());
-    for (_, cd, projected, _) in &entries {
-        let Some(dist) = signed_offset(&projected.curve, cd) else {
-            return MemberOutcome::Disagrees("offset pair is not parallel or concentric");
-        };
-        distances.push(dist);
-    }
-    let Some(&first) = distances.first() else {
-        return MemberOutcome::Unread("unexpected record length");
-    };
-    if distances
-        .iter()
-        .any(|&d| !d.is_finite() || (d - first).abs() > EPS_OFFSET_MM)
-    {
-        if distances
-            .iter()
-            .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
-        {
-            return MemberOutcome::Unread("offset pairs have conflicting signed directions");
-        }
-        return MemberOutcome::Disagrees("offset pairs have unequal distances");
-    }
-    if first.abs() <= EPS_OFFSET_MM {
-        return MemberOutcome::Unread("offset pair endpoints do not match");
-    }
-    let Some(length) = Length::new(first) else {
-        return MemberOutcome::Unread("invalid offset distance");
-    };
-    for (id_d, _, projected, _) in entries {
-        rctx.out.derived.insert(
-            id_d,
-            Derivation::new(
-                DerivationMode::Offset {
-                    distance: Dimension::Literal(length),
-                },
-                projected.source,
-            ),
-        );
-    }
-    MemberOutcome::Emitted
+/// The entries of a `CLSID_JOffsetCns2d` record of any form.
+pub(super) fn offset_rows(bytes: &[u8]) -> Option<&[u8]> {
+    OFFSET_FORMS.iter().find_map(|&(bare_len, first_entry)| {
+        crate::counted_rows(bytes, offset_cns_2d::COUNT, first_entry, OFFSET_ENTRY_LEN)
+            .map(|(rows, _)| rows)
+            .filter(|rows| {
+                !rows.is_empty() && rows.len().checked_add(bare_len) == Some(bytes.len())
+            })
+    })
 }
 
 fn project_offset(
@@ -952,15 +974,7 @@ fn project_offset(
     object: &Object<'_>,
 ) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
-    let Some((rows, _)) = crate::counted_rows(
-        b,
-        offset_cns_2d::COUNT,
-        OFFSET_FIRST_ENTRY,
-        OFFSET_ENTRY_LEN,
-    )
-    .filter(|(rows, _)| {
-        !rows.is_empty() && rows.len().checked_add(OFFSET_MIN_LEN) == Some(b.len())
-    }) else {
+    let Some(rows) = offset_rows(b) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
     let Some(count) = rows.len().checked_div(OFFSET_ENTRY_LEN) else {
@@ -1001,7 +1015,7 @@ fn project_offset(
         raw_pairs.push((src, dst));
     }
     if proxy_sources == count {
-        return Ok(project_proxy_offset(rctx, &raw_pairs));
+        return projection::project_proxy_offset(rctx, object, &raw_pairs);
     }
     if sketch_sources != count {
         return Ok(MemberOutcome::Unread(
@@ -1035,21 +1049,44 @@ fn project_offset(
     let Some(&first) = distances.first() else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if distances
+    let same_sign = distances
         .iter()
-        .any(|&d| !d.is_finite() || (d - first).abs() > EPS_OFFSET_MM)
-    {
-        if distances
+        .all(|&d| d.is_finite() && (d - first).abs() <= EPS_OFFSET_MM);
+    if !same_sign {
+        if !distances
             .iter()
             .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
         {
-            return Ok(MemberOutcome::Unread(
-                "offset pairs have conflicting signed directions",
+            return Ok(MemberOutcome::Disagrees(
+                "offset pairs have unequal distances",
             ));
         }
-        return Ok(MemberOutcome::Disagrees(
-            "offset pairs have unequal distances",
-        ));
+        let Some(primary) = Length::new(first) else {
+            return Ok(MemberOutcome::Unread("invalid offset distance"));
+        };
+        let Some(opposite) = Length::new(-first) else {
+            return Ok(MemberOutcome::Unread("invalid offset distance"));
+        };
+        let mut aligned = Vec::new();
+        let mut reversed = Vec::new();
+        for (pair, &dist) in pairs.into_iter().zip(&distances) {
+            if (dist - first).abs() <= EPS_OFFSET_MM {
+                aligned.push(pair);
+            } else {
+                reversed.push(pair);
+            }
+        }
+        for (idx, group, length) in [(0_u32, aligned, primary), (1_u32, reversed, opposite)] {
+            rctx.emit(
+                constraint_id_indexed(rctx.source_profile, object.id, idx),
+                "project Solid Edge sketch offset constraint",
+                SketchRelation::Offset(SketchOffset {
+                    pairs: group,
+                    ..SketchOffset::new(Dimension::Literal(length))
+                }),
+            )?;
+        }
+        return Ok(MemberOutcome::Emitted);
     }
     let Some(length) = Length::new(first) else {
         return Ok(MemberOutcome::Unread("invalid offset distance"));

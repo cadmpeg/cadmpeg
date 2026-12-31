@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
@@ -462,7 +463,12 @@ fn decode_sketch_visibilities_with_frames(
         if names.is_empty() {
             "no sketch lists it".to_owned()
         } else {
-            format!("sketches {} list it", names.join(", "))
+            format!(
+                "sketches {} list it",
+                names
+                    .iter()
+                    .collect::<crate::loss::named_records::NamedRecords>()
+            )
         }
     };
     let refuse = |refused: Vec<(u64, CodecError)>,
@@ -2103,15 +2109,13 @@ pub(crate) fn decode_sketch_relations(
                 (&mut final_ones, given_up),
             )?;
         }
-        if !final_ones.is_empty() {
-            losses.push(F3dLossCode::SketchRelationFinalByteAssumed.note_records(
+        losses.extend(F3dLossCode::SketchRelationFinalByteAssumed.note_records_if_any(
                 &final_ones,
                 &format!(
                     "sketch relation(s) in {} store 1 in their final byte; their members, mask and return order are read as for 0.",
                     entry.name
                 ),
             ));
-        }
     }
     Ok(out)
 }
@@ -2489,7 +2493,10 @@ fn decode_sketch_points_with_frames(
                     frame.design_type.version
                 ))
             })?;
-            let (u, v) = (decoded.coordinates[0] * 10.0, decoded.coordinates[1] * 10.0);
+            let (u, v) = (
+                decoded.coordinates[0] * DESIGN_LENGTH_TO_MILLIMETRE,
+                decoded.coordinates[1] * DESIGN_LENGTH_TO_MILLIMETRE,
+            );
             let backlink = decoded
                 .owner_reference
                 .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
@@ -2810,7 +2817,10 @@ fn read_text_placement(payload: &[u8], cursor: &mut usize) -> Option<FrameTextPl
     if mirrored {
         return Some(FrameTextPlacement::Mirrored);
     }
-    let anchor = Point2::new(at(0, 3)? * 10.0, at(1, 3)? * 10.0);
+    let anchor = Point2::new(
+        at(0, 3)? * DESIGN_LENGTH_TO_MILLIMETRE,
+        at(1, 3)? * DESIGN_LENGTH_TO_MILLIMETRE,
+    );
     let anchor = FinitePoint2::new(anchor)?;
     Some(FrameTextPlacement::Planar(TextPlacement {
         anchor,
@@ -2882,7 +2892,8 @@ fn read_sketch_text_metrics(
     } else {
         after_font
     };
-    let height = PositiveLength::new(View::f64_le_at(payload, height_at)? * 10.0)?;
+    let height =
+        PositiveLength::new(View::f64_le_at(payload, height_at)? * DESIGN_LENGTH_TO_MILLIMETRE)?;
     *cursor = height_at.checked_add(8)?;
     Some((color, font_family, height))
 }
@@ -3183,11 +3194,9 @@ fn skip_txt_tag_outline(payload: &[u8], cursor: &mut usize) -> Option<()> {
         remaining(*cursor)?,
     )?;
     *cursor = cursor.checked_add(lines.checked_mul(TXT_TAG_OUTLINE_LINE)?)?;
-    let end = cursor.checked_add(2)?;
-    if payload.get(*cursor..end)? != [0; 2] {
+    if cadmpeg_core::bytes::take_at(payload, cursor, 2)? != [0; 2] {
         return None;
     }
-    *cursor = end;
     Some(())
 }
 
@@ -3209,8 +3218,8 @@ fn decode_txt_tag_sketch_text_tail(
     let neutral_orientation = payload.get(cursor..cursor.checked_add(2)?)? == [0; 2];
     cursor = cursor.checked_add(2)?;
     let anchor = Point2::new(
-        View::f64_le_at(payload, cursor)? * 10.0,
-        View::f64_le_at(payload, cursor.checked_add(8)?)? * 10.0,
+        View::f64_le_at(payload, cursor)? * DESIGN_LENGTH_TO_MILLIMETRE,
+        View::f64_le_at(payload, cursor.checked_add(8)?)? * DESIGN_LENGTH_TO_MILLIMETRE,
     );
     let anchor = FinitePoint2::new(anchor)?;
     let anchor_run = if class_version < TXT_TAG_ANCHOR_MEMBER_VERSION {
@@ -3547,7 +3556,7 @@ fn decode_sketch_point_members(
         View::f64_le_at(payload, cursor)?,
         View::f64_le_at(payload, cursor.checked_add(8)?)?,
     ];
-    let depth = View::f64_le_at(payload, cursor.checked_add(16)?)? * 10.0;
+    let depth = View::f64_le_at(payload, cursor.checked_add(16)?)? * DESIGN_LENGTH_TO_MILLIMETRE;
     cursor = cursor.checked_add(24)?;
     let selector = View::u64_le_at(payload, cursor)?;
     let state = *payload.get(cursor.checked_add(8)?)?;
@@ -4090,7 +4099,7 @@ const CONIC_REFERENCE_SLOTS: usize = 5;
 /// Largest difference of the shape ratio that the weights of a conic give from
 /// its stored shape ratio.
 const CONIC_SHAPE_RATIO_TOLERANCE: f64 = 1.0e-9;
-const SKETCH_CURVE_BASE_TYPE: (&str, &str) = ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
+use crate::metastream::SKETCH_CURVE_BASE_TYPE;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SketchCurveClass {
@@ -4349,25 +4358,19 @@ fn decode_sketch_curve_identities_with_frames(
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
-    if !unread_fixed.is_empty() {
-        let scope = ids::native_scope(stream);
-        losses.push(F3dLossCode::SketchFixedLineUnprojected.note_records(
-            &unread_fixed,
-            &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
-        ));
-    }
-    if !assumed_spline_layout.is_empty() {
-        losses.push(F3dLossCode::SketchSplineLayoutAssumed.note_records(
+    let scope = ids::native_scope(stream);
+    losses.extend(F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
+        &unread_fixed,
+        &format!("sketch curve(s) in {scope} store the fixed byte `1` but are neither circular curves nor lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."),
+    ));
+    losses.extend(F3dLossCode::SketchSplineLayoutAssumed.note_records_if_any(
             &assumed_spline_layout,
             &format!("sketch spline(s) in {stream} store a u32 other than 0 and 5 after the fit tolerance, a run of references that f3d.md §3.1 does not settle, or a value that is not usable at its place; each is read in the form that its other values fit (DR-4614)."),
         ));
-    }
-    if !typed_reference_curves.is_empty() {
-        losses.push(F3dLossCode::SketchTypedReferenceCurveAssumed.note_records(
+    losses.extend(F3dLossCode::SketchTypedReferenceCurveAssumed.note_records_if_any(
             &typed_reference_curves,
             &format!("sketch line(s), circle(s), arc(s), or ellipse(s) in {stream} store an inline-typed reference after their identity properties; each is assumed to store its values after that reference (DR-4614)."),
         ));
-    }
     for (code, curves, what) in [
         (
             F3dLossCode::SketchFixedLineAssumed,
@@ -4380,26 +4383,20 @@ fn decode_sketch_curve_identities_with_frames(
             "circular sketch curve(s)",
         ),
     ] {
-        if !curves.is_empty() {
-            let scope = ids::native_scope(stream);
-            losses.push(code.note_records(
-                curves,
-                &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
-            ));
-        }
+        let scope = ids::native_scope(stream);
+        losses.extend(code.note_records_if_any(
+            curves,
+            &format!("{what} in {scope} store the fixed byte `1` and a display colour other than the colour that f3d.md §3.1 gives for a fixed curve; each is read as a fixed curve."),
+        ));
     }
-    if !open_construction.is_empty() {
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note_records(
+    losses.extend(F3dLossCode::SketchCurveTailConstructionAssumed.note_records_if_any(
             &open_construction,
             &format!("sketch curve(s) in {stream} store construction value 2, whose meaning is open (DR-463); each is read as profile geometry."),
         ));
-    }
-    if !unread_members.is_empty() {
-        losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note_records(
+    losses.extend(F3dLossCode::SketchCurveTailConstructionAssumed.note_records_if_any(
             &unread_members,
             &format!("sketch curve(s) in {stream} do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."),
         ));
-    }
     Ok(out)
 }
 
@@ -4848,11 +4845,12 @@ struct SketchCurveMembers {
 const FIXED_CURVE_COLOUR: [f32; 3] = [0.0, 0.4, 0.0];
 
 fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
-    let mut rows = meta.types.iter().filter(|row| {
-        row.module == SKETCH_CURVE_BASE_TYPE.1 && row.is_type(SKETCH_CURVE_BASE_TYPE.0)
-    });
-    let version = rows.next()?.version;
-    rows.next().is_none().then_some(version)
+    crate::metastream::sole_type_version(
+        meta.types
+            .iter()
+            .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+        (SKETCH_CURVE_BASE_TYPE.0, Some(SKETCH_CURVE_BASE_TYPE.1)),
+    )
 }
 
 struct CurveMembersHead {
@@ -5209,11 +5207,12 @@ fn decode_arc_fields<const N: usize, const R: usize>(
         return Ok(None);
     };
     for radius in &mut radii {
-        *radius = PositiveLength::new(radius.get() * 10.0).ok_or_else(|| {
-            crate::design::text::malformed_design(format_args!(
-                "F3D sketch {kind} at byte {record_at} overflows millimetres"
-            ))
-        })?;
+        *radius =
+            PositiveLength::new(radius.get() * DESIGN_LENGTH_TO_MILLIMETRE).ok_or_else(|| {
+                crate::design::text::malformed_design(format_args!(
+                    "F3D sketch {kind} at byte {record_at} overflows millimetres"
+                ))
+            })?;
     }
     Ok(Some(ArcFields {
         center: scale_sketch_point(center, record_at, kind)?,
@@ -5268,7 +5267,11 @@ fn scale_sketch_point(
 
 fn scaled_sketch_point(point_centimetres: FinitePoint3) -> Option<FinitePoint3> {
     let point = point_centimetres.get();
-    FinitePoint3::new(Point3::new(point.x * 10.0, point.y * 10.0, point.z * 10.0))
+    FinitePoint3::new(Point3::new(
+        point.x * DESIGN_LENGTH_TO_MILLIMETRE,
+        point.y * DESIGN_LENGTH_TO_MILLIMETRE,
+        point.z * DESIGN_LENGTH_TO_MILLIMETRE,
+    ))
 }
 
 fn unread_geometry_offset(
@@ -5559,7 +5562,7 @@ fn admit_source_sketch_nurbs(
     let Some(fit_tolerance_cm) = NonNegativeLength::new(fit_tolerance_cm) else {
         return Ok(None);
     };
-    let fit_tolerance_mm = fit_tolerance_cm.get() * 10.0;
+    let fit_tolerance_mm = fit_tolerance_cm.get() * DESIGN_LENGTH_TO_MILLIMETRE;
     let Some(fit_tolerance_mm) = NonNegativeLength::new(fit_tolerance_mm) else {
         return Err(crate::design::text::malformed_design(format_args!(
             "F3D sketch NURBS at byte {record_at} fit tolerance overflows millimetres"

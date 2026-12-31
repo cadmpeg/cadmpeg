@@ -67,8 +67,7 @@ impl<'a> Points<'a> {
                 at.entities
                     .iter()
                     .map(|entity| entity.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             ))
         }));
         Ok(Self {
@@ -315,5 +314,9 @@ impl SketchPlaces<Planar> for Points<'_> {
 
     fn class(&self, id: &SketchEntityId) -> Option<EntityClass> {
         self.curve(id).map(EntityClass::from)
+    }
+
+    fn bounded(&self, id: &SketchEntityId) -> Option<bool> {
+        self.curve(id).map(PlanarCurve::is_bounded)
     }
 }

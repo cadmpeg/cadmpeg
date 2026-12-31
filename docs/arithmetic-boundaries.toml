@@ -866,7 +866,6 @@ modules = [
     "src/f3z/member_keys.rs",
     "src/f3z/merge.rs",
     "src/f3z/merge/pose_passes.rs",
-    "src/f3z/native_ids.rs",
     "src/f3z/session.rs",
     "src/f3z/session/memory.rs",
     "src/f3z_observer.rs",
@@ -918,6 +917,7 @@ modules = [
     "src/materials/face_entries.rs",
     "src/materials/occurrences.rs",
     "src/metastream.rs",
+    "src/native_ids.rs",
     "src/paramesh.rs",
     "src/report.rs",
     "src/scan.rs",
@@ -1231,6 +1231,9 @@ modules = [
     "src/xml.rs",
 ]
 
+[cadmpeg-codec-mjcf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+
 [cadmpeg-codec-nwd]
 modules = [
     "src/header.rs",
@@ -1424,10 +1427,72 @@ modules = [
 
 [cadmpeg-codec-prc]
 modules = [
+    "src/bits/double.rs",
+    "src/bits/mod.rs",
+    "src/bits/schema.rs",
+    "src/bodies/compress.rs",
+    "src/bodies/compressed.rs",
+    "src/bodies/compressed_geom.rs",
+    "src/bodies/mod.rs",
+    "src/bodies/plain.rs",
     "src/container.rs",
     "src/decode.rs",
-    "src/pdf.rs",
+    "src/ids.rs",
+    "src/looks/apply.rs",
+    "src/looks/bind.rs",
+    "src/looks/mod.rs",
+    "src/looks/pictures.rs",
+    "src/looks/resolve.rs",
+    "src/looks/textures.rs",
+    "src/meshes/mod.rs",
+    "src/meshes/normals.rs",
+    "src/meshes/solid.rs",
+    "src/meshes/wire.rs",
+    "src/model/common.rs",
+    "src/model/geom.rs",
+    "src/model/geomz.rs",
+    "src/model/globals.rs",
+    "src/model/mod.rs",
+    "src/model/tess.rs",
+    "src/model/tree.rs",
+    "src/notes/drawing.rs",
+    "src/notes/fonts.rs",
+    "src/notes/kinds.rs",
+    "src/notes/links.rs",
+    "src/notes/mod.rs",
+    "src/notes/semantic.rs",
+    "src/notes/text.rs",
     "src/prc.rs",
+    "src/product/attributes.rs",
+    "src/product/graphics.rs",
+    "src/product/items.rs",
+    "src/product/layers.rs",
+    "src/product/mod.rs",
+    "src/product/node_path.rs",
+    "src/product/place.rs",
+    "src/product/views.rs",
+    "src/product/walk.rs",
+    "src/read/common.rs",
+    "src/read/extra_geometry.rs",
+    "src/read/geom/curves.rs",
+    "src/read/geom/mod.rs",
+    "src/read/geom/surfaces.rs",
+    "src/read/geomz/brep.rs",
+    "src/read/geomz/curves.rs",
+    "src/read/geomz/mod.rs",
+    "src/read/geomz/nurbs.rs",
+    "src/read/globals.rs",
+    "src/read/mod.rs",
+    "src/read/model_file.rs",
+    "src/read/tess/arrays.rs",
+    "src/read/tess/compressed.rs",
+    "src/read/tess/markup.rs",
+    "src/read/tess/mod.rs",
+    "src/read/tess/plain.rs",
+    "src/read/tess/wire.rs",
+    "src/read/tree.rs",
+    "src/space.rs",
+    "src/views/mod.rs",
 ]
 
 [cadmpeg-codec-pvz]
@@ -1613,6 +1678,7 @@ modules = [
     "src/brep/entity.rs",
     "src/brep/patch.rs",
     "src/brep/site.rs",
+    "src/brep/stored_face.rs",
     "src/brep/xt_host.rs",
     "src/cam/records.rs",
     "src/carchive/face_moves.rs",
@@ -1890,7 +1956,9 @@ modules = [
     "src/sketches/relations.rs",
     "src/sketches/relations/dimensions.rs",
     "src/sketches/relations/geometric.rs",
+    "src/sketches/relations/operands.rs",
     "src/sketches/relations/origin_proxy.rs",
+    "src/sketches/relations/projected.rs",
     "src/slots.rs",
     "src/sp_curve.rs",
     "src/spatial_sketch.rs",
@@ -1979,11 +2047,16 @@ modules = [
 
 [cadmpeg-codec-u3d]
 modules = [
+    "src/bitstream.rs",
     "src/container.rs",
     "src/decode.rs",
-    "src/pdf.rs",
+    "src/pdf_views.rs",
+    "src/texture.rs",
     "src/u3d.rs",
 ]
+
+[cadmpeg-codec-urdf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
 
 [cadmpeg-codec-usd]
 modules = [
@@ -2287,6 +2360,7 @@ modules = [
 [cadmpeg-mechanism]
 modules = [
     "src/mass.rs",
+    "src/model_file.rs",
     "src/parts.rs",
 ]
 
@@ -2318,6 +2392,23 @@ modules = [
     "src/xt/lane.rs",
     "src/xt/layout_profile.rs",
     "src/xt/record.rs",
+]
+
+[cadmpeg-pdf]
+modules = [
+    "src/crypto.rs",
+    "src/decrypt.rs",
+    "src/document.rs",
+    "src/filters.rs",
+    "src/lex.rs",
+    "src/lib.rs",
+    "src/lzw.rs",
+    "src/model3d.rs",
+    "src/object.rs",
+    "src/predictor.rs",
+    "src/summary.rs",
+    "src/views.rs",
+    "src/xref.rs",
 ]
 
 [cadmpeg-protein]

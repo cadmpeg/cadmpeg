@@ -3,6 +3,7 @@
 
 mod sketch;
 
+use crate::carchive::rules::frame::stored_frame;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use std::cell::OnceCell;
@@ -402,25 +403,10 @@ fn mirror_plane_tail_end(tail: &[u8]) -> Option<usize> {
         let nx = View::f64_le_at(tail, body_start.checked_add(56)?)?;
         let ny = View::f64_le_at(tail, body_start.checked_add(64)?)?;
         let nz = View::f64_le_at(tail, body_start.checked_add(72)?)?;
-        let norm = (nx * nx + ny * ny + nz * nz).sqrt();
-        if !norm.is_finite() || (norm - 1.0).abs() > EPS_MIRROR_PLANE_NORMAL {
-            return None;
-        }
-        let transform_count = match tail.get(body_start.checked_add(80)?).copied() {
-            Some(0) => 3usize,
-            Some(1) => 12,
-            _ => return None,
-        };
-        let transforms_at = body_start.checked_add(81)?;
-        if !finite_f64s(tail, transforms_at, transform_count) {
-            return None;
-        }
-        let scale_offset = transforms_at.checked_add(transform_count.checked_mul(8)?)?;
-        let end = scale_offset.checked_add(29)?;
-        (View::f64_le_at(tail, scale_offset)
-            .is_some_and(|scale| scale.to_bits() == 1.0_f64.to_bits())
-            && tail.get(scale_offset.checked_add(8)?..end) == Some(&[0u8; 21][..]))
-        .then_some(end)
+        crate::axis_tail::unit_direction_within([nx, ny, nz], 2.0 * EPS_MIRROR_PLANE_NORMAL)?;
+        let frame = stored_frame(tail, body_start.checked_add(80)?)?;
+        let end = frame.end.checked_add(21)?;
+        (tail.get(frame.end..end) == Some(&[0u8; 21][..])).then_some(end)
     })
 }
 

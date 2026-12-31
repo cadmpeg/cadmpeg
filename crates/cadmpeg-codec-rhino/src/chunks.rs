@@ -485,14 +485,6 @@ pub(crate) fn checked_count_bytes(
     Ok(bytes)
 }
 
-pub(crate) fn bounded_count(
-    reader: &crate::chunks::BoundedReader<'_>,
-    count: i32,
-    width: usize,
-) -> Result<usize, FramingError> {
-    crate::chunks::checked_count_bytes(count, width, reader.remaining(), 1 << 16, reader.position())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChecksumKind {
     Crc16,
@@ -672,6 +664,37 @@ pub(crate) fn chunk_at(
     })
 }
 
+#[derive(Clone, Copy)]
+enum ChunkForm {
+    Long,
+    ShortZero,
+}
+
+fn require_chunk(chunk: &Chunk, typecode: u32, form: ChunkForm) -> Result<(), FramingError> {
+    let (valid, expected) = match form {
+        ChunkForm::Long => (!chunk.short(), "long"),
+        ChunkForm::ShortZero => (chunk.short() && chunk.value()? == 0, "short zero"),
+    };
+    if chunk.typecode != typecode || !valid {
+        return Err(FramingError::structural(
+            chunk.header_start,
+            format!(
+                "expected {expected} chunk {typecode:#x}, got {:#x}",
+                chunk.typecode
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_long(chunk: &Chunk, typecode: u32) -> Result<(), FramingError> {
+    require_chunk(chunk, typecode, ChunkForm::Long)
+}
+
+pub(crate) fn require_short_zero(chunk: &Chunk, typecode: u32) -> Result<(), FramingError> {
+    require_chunk(chunk, typecode, ChunkForm::ShortZero)
+}
+
 pub(crate) fn long_chunk_at(
     bytes: &[u8],
     offset: usize,
@@ -681,10 +704,8 @@ pub(crate) fn long_chunk_at(
     message: impl Into<String>,
 ) -> Result<Chunk, FramingError> {
     let chunk = chunk_at(bytes, offset, end, archive, false)?;
-    let wrong = chunk.typecode != typecode || chunk.short();
-    if wrong {
-        return Err(FramingError::structural(chunk.header_start, message));
-    }
+    require_long(&chunk, typecode)
+        .map_err(|_| FramingError::structural(chunk.header_start, message))?;
     Ok(chunk)
 }
 
@@ -741,6 +762,18 @@ pub(crate) fn open_long_chunk(
     let chunk = long_chunk_at(bytes, offset, end, archive, typecode, message)?;
     let reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
     Ok((chunk, reader))
+}
+
+pub(crate) fn open_versioned_chunk(
+    bytes: &[u8],
+    offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
+    let chunk = chunk_at(bytes, offset, end, archive, false)?;
+    let mut reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
+    let version = (reader.i32()?, reader.i32()?);
+    Ok((chunk, reader, version))
 }
 
 pub(crate) fn open_versioned_anonymous(
@@ -829,7 +862,7 @@ pub(crate) fn checksum_note(
     checksum_note_ranges(data, chunk, &direct)
 }
 
-fn checksum_note_ranges<I, R>(
+pub(crate) fn checksum_note_ranges<I, R>(
     data: &[u8],
     chunk: &Chunk,
     ranges: I,
@@ -1083,12 +1116,12 @@ pub(crate) fn visit_children_through_class_end(
         children.push(child.range());
         reader.advance_past(&child)?;
         if child.typecode == TCODE_CLASS_END {
-            if !child.short() || child.value()? != 0 {
-                return Err(FramingError::structural(
+            require_short_zero(&child, TCODE_CLASS_END).map_err(|_| {
+                FramingError::structural(
                     start,
                     format!("{context} class end must be a short zero chunk"),
-                ));
-            }
+                )
+            })?;
             return Ok(children);
         }
         visit(&child)?;
@@ -1107,15 +1140,14 @@ pub(crate) fn validate_eof(
         return Err(FramingError::MissingEof);
     }
     let chunk = chunk_at(bytes, offset, bytes.len(), archive, false)?;
+    require_long(&chunk, TCODE_ENDOFFILE).map_err(|_| FramingError::MissingEof)?;
     let body = chunk.body();
-    if chunk.typecode != TCODE_ENDOFFILE
-        || chunk.short()
-        || body.len()
-            < if archive.uses_eight_byte_values() {
-                8
-            } else {
-                4
-            }
+    if body.len()
+        < if archive.uses_eight_byte_values() {
+            8
+        } else {
+            4
+        }
     {
         return Err(FramingError::MissingEof);
     }

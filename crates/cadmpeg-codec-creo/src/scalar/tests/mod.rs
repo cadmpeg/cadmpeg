@@ -449,6 +449,11 @@ fn pcurve_stream_reads_a4_ec_and_signed_angular_constants() {
         decode_stateful_scalar_run(&a4, 0, None, &cache, StatefulScalarKind::Pcurve),
         Some((expected_a4, 1, 7))
     );
+    // Second-coordinate lane maps 0xa4 to 0xbf2b + 0xa4 = 0xbfcf per docs/formats/creo_prt.md:2230.
+    assert_eq!(
+        super::decode_tabulated_cylinder_second_coordinate(&a4, 0, &cache),
+        Some((f64::from_bits(0xbfcf_8000_0000_0000), 7))
+    );
     assert_eq!(
         decode_stateful_scalar_run(&a4[..6], 0, None, &cache, StatefulScalarKind::Pcurve),
         None

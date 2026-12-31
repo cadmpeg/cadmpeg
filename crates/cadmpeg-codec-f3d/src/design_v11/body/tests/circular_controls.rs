@@ -39,14 +39,69 @@ fn a_circular_pattern_states_its_compute_option_and_seed_kind() {
             features.noted(F3dLossCode::FeaturePatternOptimizedComputeAssumed),
             option == 0
         );
-        let PatternSeeds::Features { method: stated, .. } = &pattern(&features).seeds else {
+        let features = pattern(&features);
+        let PatternSeeds::Features { method: stated, .. } = &features.seeds else {
             panic!("expected feature seeds")
         };
         assert_eq!(*stated, Some(method));
+        assert!(features.native_options.is_empty());
+        assert!(features.source_settings.is_empty());
     }
     let bodies = stated(1, 2, DesignOperandRole::BODIES_B);
     assert!(!bodies.noted(F3dLossCode::FeaturePatternPayloadSeedUnconfirmed));
     assert_eq!(pattern(&bodies).source_settings.len(), 1);
     let faces = stated(1, 0, DesignOperandRole::BODIES_B);
     assert!(faces.noted(F3dLossCode::FeaturePatternPayloadSeedUnconfirmed));
+}
+
+/// A circular pattern with the stored Compute `option`, or without a read
+/// payload.
+fn circular_compute(option: Option<u32>) -> DesignParameterScope {
+    let mut scope = circular_with(3, 1.5, option.map(|_| (false, Vec::new())), false);
+    let DesignScopePayloadMut::CPattern(Some(stored)) = scope.payload_mut() else {
+        panic!("circular pattern scope")
+    };
+    stored.compute_option = option.map(|value| Located { value, offset: 0 });
+    scope
+}
+
+#[test]
+fn the_compute_option_of_a_circular_pattern_stays_a_setting_of_body_and_face_seeds() {
+    let name = cadmpeg_ir::codec_name!("f3d:compute_option");
+    for option in 0..=2 {
+        let stored = NativeOption::Integer(Dimension::Literal(i64::from(option)));
+        for role in [DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B] {
+            let stated = Document::new([circular_compute(Some(option))])
+                .groups([group(0, 100, &[101], role)])
+                .stated();
+            assert!(!stated.noted(F3dLossCode::FeaturePatternOptimizedComputeAssumed));
+            let FeatureOperation::Pattern(pattern) = &stated.operation else {
+                panic!("expected a pattern")
+            };
+            match &pattern.seeds {
+                PatternSeeds::Faces(_) => {
+                    assert_eq!(pattern.native_options.get(&name), Some(&stored));
+                    assert!(!pattern.source_settings.contains_key(&name));
+                }
+                PatternSeeds::Bodies { .. } => {
+                    assert_eq!(pattern.source_settings.get(&name), Some(&stored));
+                    assert!(!pattern.native_options.contains_key(&name));
+                }
+                PatternSeeds::Features { .. } => panic!("expected geometric seeds"),
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unread_circular_payload_does_not_state_the_compute_option() {
+    let stated = Document::new([circular_compute(None)])
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_B)])
+        .stated();
+    assert!(stated.marked && stated.lost("the Compute option"));
+    let FeatureOperation::Pattern(pattern) = &stated.operation else {
+        panic!("expected a pattern")
+    };
+    assert!(pattern.native_options.is_empty());
+    assert!(pattern.source_settings.is_empty());
 }

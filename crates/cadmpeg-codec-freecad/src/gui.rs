@@ -33,7 +33,7 @@ use cadmpeg_ir::SourceProvenance;
 use crate::brep::ShapePayloadMeta;
 use crate::loss::FreecadLossCode;
 use crate::native::{
-    parse_bool, GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord, ObjectRecord,
+    property_bool_word, GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord, ObjectRecord,
     PropertyRecord,
 };
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
@@ -41,10 +41,7 @@ use color::{convert_packed_alpha, decode_color};
 use lists::validate_gui_list_payloads;
 use material::MaterialElement;
 use native_records::{append_native_provider, gui_state};
-use plan::{
-    binding_id, object_appearance_id, provider_identity_key, push_body_update, AppearancePlan,
-    Assignment, PlanStart,
-};
+use plan::{binding_id, object_appearance_id, provider_identity_key, AppearancePlan, PlanStart};
 use primitive_style::{
     transfer_primitive_appearance, PrimitiveAppearanceSource, PrimitiveSize, PrimitiveStyle,
 };
@@ -399,7 +396,7 @@ fn transfer_schema_one(
         let visibility = values
             .get("Visibility")
             .and_then(|value| value.attribute("value"))
-            .and_then(parse_bool);
+            .and_then(property_bool_word);
         let transparency = values
             .get("Transparency")
             .and_then(|value| value.attribute("value"))
@@ -433,13 +430,9 @@ fn transfer_schema_one(
             .map(|(_, payload)| *payload)
             .collect::<Vec<_>>();
         let body_ids = bodies_under(&lookups.topology.bodies, ir, shape_payloads.iter().copied());
-        for body_id in &body_ids {
-            push_body_update(
-                &mut plan,
-                body_id,
-                visibility.map_or(Assignment::Keep, |visible| Assignment::Set(Some(visible))),
-                Ok(shape_color),
-            )?;
+        if let Some(visible) = visibility {
+            plan.body_visibility
+                .extend(body_ids.iter().map(|id| (id.clone(), visible)));
         }
         if let Some(file) = values
             .get("DiffuseColor")

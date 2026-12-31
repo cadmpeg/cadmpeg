@@ -9,7 +9,7 @@ use super::parameter_classes::{
 };
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjects;
-use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX};
+use super::RELATION_INSTANCE_ID_PREFIX;
 use crate::archive::compound_opening;
 use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
@@ -23,6 +23,7 @@ use crate::records::{
 };
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
+use crate::word::short_class_index;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -489,8 +490,9 @@ impl<'l> TokenRelations<'l> {
             payload,
             start.checked_add(class_prefix::PARAMETER_CLASS_TOKEN)?,
         )?;
-        (is_class_token(relation) && zero == 0 && is_class_token(parameter))
-            .then_some((relation & 0x7fff, parameter & 0x7fff))
+        short_class_index(relation)
+            .zip(short_class_index(parameter))
+            .filter(|_| zero == 0)
     }
 
     /// The family and class of the relation instance that the display
@@ -1489,9 +1491,7 @@ impl<'a> RelationOperandIndex<'a> {
             }
         }
         for entities in feature_entities.values_mut() {
-            entities.sort_unstable_by(|left, right| {
-                (left.offset(), left.ordinal()).cmp(&(right.offset(), right.ordinal()))
-            });
+            super::endpoints::sort_markers_by_position(entities);
         }
         Self {
             scalar_values,
@@ -1901,19 +1901,16 @@ fn shifted_value_only_scalar_layout(payload: &[u8], trailer_offset: usize) -> bo
 pub(super) fn compact_scalar_layout(payload: &[u8], trailer_offset: usize) -> bool {
     !shifted_value_only_scalar_layout(payload, trailer_offset)
         && slice_at(payload, trailer_offset, 0, 3) == Some(&[0, 0, 0])
-        && slice_at(payload, trailer_offset, 7, 21)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice_at(payload, trailer_offset, 7, 21) == Some(&[0; 14])
         && slice_at(payload, trailer_offset, 21, 27) == Some(&[1, 0, 0, 0, 2, 0])
-        && slice_at(payload, trailer_offset, 28, 35)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice_at(payload, trailer_offset, 28, 35) == Some(&[0; 7])
         && slice_at(payload, trailer_offset, 39, 43) == Some(&[0xff; 4])
         && slice_at(payload, trailer_offset, 47, 51) == Some(&[0xff; 4])
 }
 
 pub(super) fn legacy_scalar_layout(payload: &[u8], trailer_offset: usize) -> bool {
     slice_at(payload, trailer_offset, 0, 3) == Some(&[0, 0, 0])
-        && slice_at(payload, trailer_offset, 7, 24)
-            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice_at(payload, trailer_offset, 7, 24) == Some(&[0; 17])
         && slice_at(payload, trailer_offset, 24, 30) == Some(&[0x0f, 0, 0, 0, 2, 0])
 }
 

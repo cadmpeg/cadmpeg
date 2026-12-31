@@ -58,3 +58,33 @@ fn spindle_torus_boundary_pcurve_retains_the_signed_ring_branch() {
         assert!(point.z.abs() < 1.0e-12);
     }
 }
+
+#[test]
+fn revolution_boundary_pcurve_scales_on_axis_threshold_at_large_coordinates() {
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    ));
+    let axis = RevolutionAxis {
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0e8, 0.0, 0.0))
+            .expect("finite origin"),
+        direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+            .expect("axis direction"),
+    };
+    let pcurve = revolution_boundary_pcurve(
+        &surface,
+        [1.0e8 + 1.0e-7, 0.0, 0.0],
+        &axis,
+        &"large coordinate revolution boundary",
+        &mut crate::lane_refusal::LaneRefusals::new(),
+    )
+    .expect("compute pcurve");
+    assert!(
+        pcurve.is_none(),
+        "on-axis roundoff at large coordinates must not emit a microscopic circle pcurve"
+    );
+}

@@ -21,10 +21,10 @@ use super::terminations::{
 };
 use super::{is_class_token, CLASS_MARKER, LEGACY_SKETCH_MARKER};
 use crate::brep::feature_source::FeatureSourceId;
+use crate::carchive::rules::feature::body_id_list_len;
 use crate::classification::{
     classify_type_token, native_object_class, FeatureClass, NativeClassKind,
 };
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::variable_fillet_dimension_index_for_feature;
 use crate::records::{
@@ -32,7 +32,9 @@ use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
     FeatureInputSurfaceSelection, SketchInputKind,
 };
+use crate::stored::marker_header;
 use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_core::CodecError;
 use std::{
     cell::LazyCell,
@@ -1631,22 +1633,17 @@ pub(crate) fn component_vector_markers(
 /// The cell count and the selector of the component vector whose marker is at
 /// `marker`. The payload can hold that many cells in their shortest form.
 pub(crate) fn component_vector_at(payload: &[u8], marker: usize) -> Option<(usize, [u8; 4])> {
+    let count = marker_header(payload, marker).filter(|count| *count != 0)?;
     let start = marker.checked_sub(vector::COMPONENT_MARKER)?;
     let cells = start.checked_add(vector::LEN)?;
-    let header = payload.get(start..cells)?;
-    if header[vector::COMPONENT_MARKER..vector::MARKER_TAIL] != MARKER_VALUE
-        || header[vector::MARKER_TAIL..] != [0, 0]
-    {
-        return None;
-    }
-    let count = View::u32_le_at(header, vector::CELL_COUNT).filter(|count| *count != 0)?;
     let count = bounded_len(
         u64::from(count),
         size_of::<u16>(),
         payload.len().checked_sub(cells)?,
     )?;
-    let selector = header[vector::SELECTION_ROLE..vector::SELECTOR].try_into();
-    Some((count, selector.ok()?))
+    let selector = payload
+        .get(start.checked_add(vector::SELECTION_ROLE)?..start.checked_add(vector::SELECTOR)?)?;
+    Some((count, selector.try_into().ok()?))
 }
 
 const COMPACT_COMPONENT_PATH_GAPS: &[usize] = &[0, 2, 4, 6, 8, 10, 12];
@@ -1951,17 +1948,11 @@ fn surface_chains(
     range: Range<usize>,
     prefixes: &HashSet<[u8; 4]>,
 ) -> Vec<SurfaceChain> {
-    let searched = payload.get(range.clone()).unwrap_or_default();
     let mut signatures = prefixes
         .iter()
         .flat_map(|prefix| {
-            let finder = memchr::memmem::Finder::new(prefix);
-            let mut from = 0_usize;
-            std::iter::from_fn(move || {
-                let at = from.checked_add(finder.find(searched.get(from..)?)?)?;
-                from = at.checked_add(1)?;
-                Some((range.start.checked_add(at)?, *prefix))
-            })
+            crate::word::matching_offsets(payload, prefix, range.clone(), |_| true)
+                .map(move |offset| (offset, *prefix))
         })
         .collect::<Vec<_>>();
     signatures.sort_unstable();
@@ -2001,7 +1992,7 @@ pub(crate) fn generated_surface_identities(
     let prefixes = lane
         .classes
         .iter()
-        .filter(|class| class.name.ends_with("SurfIdRep_c"))
+        .filter(|class| crate::word::is_surf_id_rep_class(&class.name))
         .filter_map(|class| {
             let class_len = 6_usize.checked_add(class.name.len())?;
             let body = usize::try_from(class.offset).ok()?.checked_add(class_len)?;
@@ -2110,6 +2101,19 @@ impl CompactEdgePath {
             Some(_) => Self::Ambiguous,
             None => Self::Unresolved,
         }
+    }
+
+    /// Every path that the bytes at `marker` can hold, with the owner that its trailer names.
+    fn readings(payload: &[u8], marker: usize) -> Vec<ComponentPathReference> {
+        if let Some(references) = compact_component_reference_list_at(payload, marker) {
+            let references = references.into_iter();
+            return references
+                .map(|reference| ComponentPathReference(reference, None))
+                .collect();
+        }
+        edge_vector_count(payload, marker)
+            .map(|count| compact_edge_component_path_candidates(payload, marker, count))
+            .unwrap_or_default()
     }
 
     pub(crate) fn components(
@@ -2626,20 +2630,16 @@ fn compact_body_selection_vector(
         {
             continue;
         }
-        let Some(count) = relative
-            .checked_add(12)
-            .and_then(|at| View::u32_le_at(payload, at))
-            .and_then(|count| usize::try_from(count).ok())
-        else {
+        let Some(list) = relative.checked_add(12) else {
+            continue;
+        };
+        let Some(list_len) = View::u32_le_at(payload, list).and_then(body_id_list_len) else {
             continue;
         };
         let Some(ids_start) = relative.checked_add(16) else {
             continue;
         };
-        let Some(ids_end) = count
-            .checked_mul(4)
-            .and_then(|byte_len| ids_start.checked_add(byte_len))
-        else {
+        let Some(ids_end) = list.checked_add(list_len) else {
             continue;
         };
         let Some(sentinel_end) = ids_end.checked_add(4) else {

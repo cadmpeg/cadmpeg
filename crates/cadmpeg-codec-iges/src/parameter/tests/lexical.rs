@@ -281,8 +281,7 @@ fn parallel_back_pointer_and_trailing_analysis_match_serial() {
         super::super::assemble(&scan, &directory, &quarantined_directory, &global).unwrap();
     assert_eq!(assembly.records.len(), 4300);
 
-    let dir_map: std::collections::BTreeMap<u32, &crate::directory::DirectoryEntry> =
-        directory.iter().map(|e| (e.sequence, e)).collect();
+    let dir_map = crate::directory::seq_index(&directory);
     let rec_map: std::collections::BTreeMap<u32, &super::ParameterRecord> = assembly
         .records
         .iter()

@@ -17,6 +17,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -449,8 +450,7 @@ fn orient_outward(vertices: &[[f64; 3]], planes: &mut [Plane]) -> Option<()> {
     let center = centroid(vertices)?;
     for plane in planes {
         let toward = sub(center, plane.origin);
-        let gap =
-            toward[0] * plane.normal[0] + toward[1] * plane.normal[1] + toward[2] * plane.normal[2];
+        let gap = cadmpeg_ir::math::array::dot(toward, plane.normal);
         if !gap.is_finite() || ulps(gap.abs(), center, plane.origin) <= COPLANAR_ULPS {
             return None;
         }
@@ -513,8 +513,7 @@ fn face_rings(
         }
         let newell = polygon_normal(&polygon)?;
         let length = distance(newell, [0.0, 0.0, 0.0]);
-        let alignment =
-            newell[0] * plane.normal[0] + newell[1] * plane.normal[1] + newell[2] * plane.normal[2];
+        let alignment = cadmpeg_ir::math::array::dot(newell, plane.normal);
         if !alignment.is_finite() || alignment.abs() <= NEWELL_PARALLEL * length {
             return None;
         }
@@ -529,10 +528,12 @@ fn face_rings(
         }
         rings.push(ring);
     }
-    if senses
-        .iter()
-        .any(|pair| pair.len() != 2 || pair.first().copied() == pair.get(1).copied())
-    {
+    // Each edge needs two uses that run opposite ways.
+    let opposed = |uses: &Vec<bool>| {
+        let pair = disjoint_set::opposed_pair(uses.iter().map(|&along| ((), along)));
+        pair.is_some_and(|((), (), same)| !same)
+    };
+    if !senses.iter().all(opposed) {
         return None;
     }
     Some(rings)
@@ -634,15 +635,7 @@ pub(super) fn unit(value: [f64; 3]) -> Option<[f64; 3]> {
     Some([raw.x, raw.y, raw.z])
 }
 
-pub(super) fn sub(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-}
-
-pub(super) use cadmpeg_ir::math::array::cross;
-
-pub(super) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-}
+use cadmpeg_ir::math::array::{cross, sub};
 
 fn area_vector([a, b, c]: &Triangle) -> [f64; 3] {
     cross(sub(*b, *a), sub(*c, *a))

@@ -100,7 +100,8 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             super::error(
                 findings,
                 id,
-                cadmpeg_ir::rule!("process.toolpath-repeats-operation-feature-configuration-toolpath", 
+                cadmpeg_ir::rule!(
+                    "process.toolpath-repeats-operation-feature-configuration-toolpath",
                     "toolpath repeats the operation, feature, and configuration of toolpath {first}"
                 ),
             );
@@ -117,7 +118,8 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
                     super::error(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("process.toolpath-names-no-configuration-setup-scope", 
+                        cadmpeg_ir::rule!(
+                            "process.toolpath-names-no-configuration-setup-scope",
                             "toolpath names {configuration}, which is no configuration of its setup's scope"
                         ),
                     );
@@ -209,7 +211,8 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
                     super::error(
                         findings,
                         id,
-                        cadmpeg_ir::rule!("process.process-state-names-no-configuration-setup", 
+                        cadmpeg_ir::rule!(
+                            "process.process-state-names-no-configuration-setup",
                             "process state names {configuration}, which is no configuration of its setup's scope"
                         ),
                     );
@@ -246,6 +249,17 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             );
         }
     }
+}
+
+fn is_material_removal(definition: &cadmpeg_ir::design::feature::FeatureDefinition) -> bool {
+    matches!(
+        &definition.operation,
+        FeatureOperation::MaterialRemoval
+            | FeatureOperation::Unresolved {
+                family: OperationFamily::MaterialRemoval,
+                ..
+            }
+    )
 }
 
 fn check_state_feature(
@@ -285,15 +299,7 @@ fn check_state_feature(
         let Some(definition) = records.design.definition_in(record, configuration, None) else {
             return;
         };
-        let removal = matches!(
-            &definition.operation,
-            FeatureOperation::MaterialRemoval
-                | FeatureOperation::Unresolved {
-                    family: OperationFamily::MaterialRemoval,
-                    ..
-                }
-        );
-        if !removal {
+        if !is_material_removal(definition) {
             super::error(
                 findings,
                 id,
@@ -436,20 +442,23 @@ fn check_material_removal(records: &ProcessRecords<'_>, findings: &mut Vec<Findi
     let mut named: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for state in &records.ir.process.states {
         if let (ProcessStateOf::Removal(operation), Some(feature)) = (&state.of, &state.feature) {
-            named
-                .entry(feature.as_str())
-                .or_default()
-                .insert(operation.as_str());
+            let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
+            let removal = records
+                .design
+                .features
+                .get(feature.as_str())
+                .and_then(|listed| records.design.definition_in(listed, configuration, None))
+                .is_some_and(is_material_removal);
+            if removal {
+                named
+                    .entry(feature.as_str())
+                    .or_default()
+                    .insert(operation.as_str());
+            }
         }
     }
     for (feature, operations) in named {
-        let removal = records.design.features.get(feature).is_some_and(|listed| {
-            matches!(
-                listed.definition.operation,
-                FeatureOperation::MaterialRemoval
-            )
-        });
-        if removal && operations.len() > 1 {
+        if operations.len() > 1 {
             super::error(
                 findings,
                 feature,

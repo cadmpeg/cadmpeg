@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{PrimaryEnd, PrimaryRead, PrimaryRecords, StopReason};
-use crate::test_support::transmit::{transmit_header_of, transmit_prefix};
-use crate::test_support::with_decode_context;
+use crate::test_support::transmit::{declared_node, transmit_header_of, transmit_prefix};
+use crate::test_support::{encoded_xmt, with_decode_context};
 
 mod membership;
 
@@ -298,29 +298,28 @@ fn primary_extended_identity_is_not_a_first_use_escape() {
 #[test]
 fn primary_unknown_scalar_stops_without_resynchronizing() {
     with_decode_context(|_ctx| {
-        for scalar in *b"qt" {
-            let mut bytes = header(13006, true);
-            bytes.extend(edge(true, 11));
-            let start = bytes.len();
-            bytes.extend_from_slice(&[0, 250, 1, 3]);
-            bytes.extend_from_slice(b"NEW");
-            bytes.push(4);
-            bytes.extend_from_slice(b"Node");
-            bytes.push(6);
-            bytes.extend_from_slice(b"opaque");
-            bytes.extend_from_slice(&[0, 0, 0, 1, 1, scalar, 0, 12]);
-            bytes.extend(edge(false, 13));
-            bytes.extend(END);
-            let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
-            assert_eq!(parsed.records.len(), 1);
-            assert_eq!(
-                parsed.end,
-                PrimaryEnd::Stopped {
-                    offset: start,
-                    reason: StopReason::UnsupportedScalar
-                }
-            );
-        }
+        let scalar = b'q';
+        let mut bytes = header(13006, true);
+        bytes.extend(edge(true, 11));
+        let start = bytes.len();
+        bytes.extend_from_slice(&[0, 250, 1, 3]);
+        bytes.extend_from_slice(b"NEW");
+        bytes.push(4);
+        bytes.extend_from_slice(b"Node");
+        bytes.push(6);
+        bytes.extend_from_slice(b"opaque");
+        bytes.extend_from_slice(&[0, 0, 0, 1, 1, scalar, 0, 12]);
+        bytes.extend(edge(false, 13));
+        bytes.extend(END);
+        let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        assert_eq!(parsed.records.len(), 1);
+        assert_eq!(
+            parsed.end,
+            PrimaryEnd::Stopped {
+                offset: start,
+                reason: StopReason::UnsupportedScalar
+            }
+        );
     });
 }
 
@@ -372,6 +371,91 @@ fn primary_empty_tag_values_preserves_following_group() {
                 assert_eq!(parsed.groups().len(), 1);
                 assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
             }
+        }
+    });
+}
+
+fn tag_values(first: bool, identity: u32, count: u32, values: &[u32]) -> Vec<u8> {
+    let payload: Vec<u8> = values.iter().copied().flat_map(encoded_xmt).collect();
+    let program: &[u8] = if first { &[255] } else { &[] };
+    declared_node(88, program, count, identity, &payload)
+}
+
+#[test]
+fn primary_tag_values_take_the_width_of_each_reference() {
+    with_decode_context(|_ctx| {
+        for version in [11004, 13006] {
+            for embedded in [false, true] {
+                for (values, width) in [
+                    (&[7, 1, 9][..], 6),
+                    (&[40_000][..], 4),
+                    (&[7, 40_000, 32_767, 32_768][..], 12),
+                ] {
+                    let mut bytes = header(version, embedded);
+                    let start = bytes.len();
+                    let count = u32::try_from(values.len()).unwrap();
+                    bytes.extend(tag_values(embedded, 2, count, values));
+                    let end = bytes.len();
+                    bytes.extend(group(embedded, 3, 4));
+                    bytes.extend(END);
+                    let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
+                    assert_eq!(parsed.records.len(), 2);
+                    assert_eq!(parsed.records[0].range, start..end);
+                    assert_eq!(parsed.records[0].fields[0], end - width..end);
+                    assert_eq!(parsed.groups().len(), 1);
+                    assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn primary_tag_values_past_the_stream_are_refused() {
+    with_decode_context(|_ctx| {
+        for (count, values) in [
+            (4, &[7, 9, 11][..]),
+            (u32::MAX, &[7, 9, 11][..]),
+            (2, &[7, 0][..]),
+        ] {
+            let mut bytes = header(13006, true);
+            bytes.extend(edge(true, 11));
+            let start = bytes.len();
+            bytes.extend(tag_values(true, 12, count, values));
+            let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            assert_eq!(parsed.records.len(), 1);
+            assert_eq!(
+                parsed.end,
+                PrimaryEnd::Stopped {
+                    offset: start,
+                    reason: StopReason::IncompleteField
+                }
+            );
+        }
+    });
+}
+
+#[test]
+fn primary_declared_tag_scalar_is_one_reference() {
+    with_decode_context(|_ctx| {
+        for value in [21, 40_000] {
+            let mut bytes = header(13006, true);
+            let start = bytes.len();
+            bytes.extend_from_slice(&[0, 250, 1, 3]);
+            bytes.extend_from_slice(b"NEW");
+            bytes.push(4);
+            bytes.extend_from_slice(b"Node");
+            bytes.push(5);
+            bytes.extend_from_slice(b"label");
+            bytes.extend_from_slice(&[0, 0, 0, 1, 1, b't', 0, 12]);
+            bytes.extend(encoded_xmt(value));
+            let end = bytes.len();
+            bytes.extend(edge(true, 13));
+            bytes.extend(END);
+            let parsed = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            assert_eq!(parsed.records.len(), 2);
+            assert_eq!(parsed.records[0].range, start..end);
+            assert!(matches!(parsed.end, PrimaryEnd::Terminated { .. }));
         }
     });
 }
@@ -730,5 +814,44 @@ fn strip_user_fields_removes_per_node_trailer_and_flags_nonzero_words() {
 
     let mut truncated = with_nonzero;
     truncated.truncate(truncated.len() - 5);
-    assert!(super::strip_user_fields(&truncated).unwrap().is_none());
+    let partial = super::strip_user_fields(&truncated)
+        .unwrap()
+        .expect("strip_user_fields keeps complete nodes before an early stop");
+    assert_eq!(partial.user_field_words, uf_words);
+    assert!(partial.any_nonzero);
+    assert!(partial.bytes.len() > header_end);
+    assert!(partial.bytes.len() < plain.len());
+}
+
+#[test]
+fn neutral_binary_user_fields_frame_in_primary_records() {
+    let nodes = closed_sheet();
+    let plain = described(": TRANSMIT FILE created by test", &nodes);
+    let parsed = PrimaryRecords::read(&plain).unwrap().unwrap();
+    let header_end = crate::stream::read(&plain, crate::stream::TransmitForm::Transmit)
+        .unwrap()
+        .body_offset();
+    let uf_words = 2u32;
+    let mut with_uf = plain[..header_end - 4].to_vec();
+    with_uf.extend_from_slice(&uf_words.to_be_bytes());
+    let mut cursor = header_end;
+    let mut first = true;
+    for node in parsed.nodes() {
+        let end = node.range().end;
+        with_uf.extend_from_slice(&plain[cursor..end]);
+        let mut trailer = vec![0u8; usize::try_from(uf_words).unwrap() * 4];
+        if first {
+            trailer[3] = 7;
+            first = false;
+        }
+        with_uf.extend_from_slice(&trailer);
+        cursor = end;
+    }
+    with_uf.extend_from_slice(&END);
+
+    let framed = PrimaryRecords::read(&with_uf)
+        .unwrap()
+        .expect("PrimaryRecords::read frames neutral-binary streams with user_fields > 0");
+    assert!(framed.is_terminated());
+    assert_eq!(framed.records().len(), parsed.records().len());
 }

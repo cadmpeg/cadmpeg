@@ -317,7 +317,7 @@ fn the_state_before_a_split_is_an_evaluation() {
         .expect("inventor namespace")
         .arenas()
         .iter()
-        .find(|(name, _)| name.as_str() == HISTORY_STATES)
+        .find(|(name, _)| name.as_str() == crate::native::arena::HISTORY_STATES)
         .expect("history states")
         .1;
     let [record] = records.as_slice() else {
@@ -379,7 +379,7 @@ fn history_states(ir: &CadIr) -> Vec<String> {
         .namespace_any("inventor")
         .into_iter()
         .flat_map(cadmpeg_ir::NativeNamespace::arenas)
-        .filter(|(name, _)| name.as_str() == HISTORY_STATES)
+        .filter(|(name, _)| name.as_str() == crate::native::arena::HISTORY_STATES)
         .flat_map(|(_, records)| records.iter().map(|record| record.id().to_owned()))
         .collect()
 }
@@ -466,6 +466,89 @@ fn spline(bytes: &[u8]) -> UnknownRecord {
         bytes.to_vec(),
         Vec::new(),
     )
+}
+
+#[test]
+fn a_bound_face_colour_leaves_a_state_equal_to_the_current_geometry() {
+    use cadmpeg_ir::ids::{FaceId, RegionId, ShellId};
+    use cadmpeg_ir::topology::{Color, Face, FaceLoops, Region, Sense, Shell};
+
+    // One face of body 7, which the current geometry and each state hold.
+    let face = mint::<FaceId>("inventor:brep:entity#10");
+    let region = mint::<RegionId>("inventor:brep:entity#8");
+    let shell = mint::<ShellId>("inventor:brep:entity#9");
+    let mut shared = spline_state().geometry;
+    shared.bodies = vec![body(7)];
+    shared
+        .regions
+        .push(Region::new(region.clone(), body(7).id, vec![shell.clone()]));
+    shared.shells.push(Shell::new(shell.clone(), region));
+    shared.faces.push(Face::new(
+        face.clone(),
+        shell,
+        shared.surfaces[0].id.clone(),
+        Sense::Forward,
+        FaceLoops::Unspecified { loops: Vec::new() },
+    ));
+    let colours = std::collections::HashMap::from([(face, Color::from_rgba8(255, 0, 0, 255))]);
+    let project = |bodies: &[HeldBody], features, active, mut geometry: Topology| {
+        let mut ir = part(features);
+        ir.geometry = shared.clone();
+        geometry.bodies.extend(shared.bodies.clone());
+        geometry.regions.clone_from(&shared.regions);
+        geometry.shells.clone_from(&shared.shells);
+        geometry.faces.clone_from(&shared.faces);
+        geometry.surfaces.clone_from(&shared.surfaces);
+        let mut states = BTreeMap::from([(
+            0,
+            StateRecords {
+                geometry,
+                unknowns: vec![spline(&[1, 2, 3])],
+                ..StateRecords::default()
+            },
+        )]);
+        crate::decode::colour_state_faces(&ir.geometry.faces, &mut states, &colours);
+        let (losses, _) = project_with_evidence(
+            &mut ir,
+            Evidence {
+                bodies,
+                active,
+                features: &[],
+                states: &states,
+            },
+            Vec::new(),
+        );
+        assert!(losses.is_empty(), "{losses:?}");
+        ir
+    };
+
+    // The state at the current position is the current geometry.
+    let held = project(
+        &[history_body("base", 0, false, 7)],
+        vec![extrude("a", 0), stored("base", 1)],
+        Some(StateRef {
+            ordinal: 0,
+            state_id: 12,
+        }),
+        Topology::default(),
+    );
+    assert_eq!(history_states(&held), [ids(0).1]);
+
+    // The state before the split also holds body 9, and its delta lists no face.
+    let before = project(
+        &[history_body("s", 0, true, 9)],
+        vec![extrude("a", 0), sketch("k", 1), split("s", 2)],
+        None,
+        Topology {
+            bodies: vec![body(9)],
+            ..Topology::default()
+        },
+    );
+    let [evaluation] = before.design.evaluations.as_slice() else {
+        panic!("one evaluation: {:?}", before.design.evaluations);
+    };
+    let delta = &evaluation.content.as_ref().expect("content").delta;
+    assert!(delta.records.faces.is_empty(), "{:?}", delta.records.faces);
 }
 
 #[test]

@@ -7,25 +7,23 @@
 //! decoded assembly makes for a component further down.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, BTreeSet};
+use crate::word::{class_tag_at, LONG_TAG_WORD};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 
+use crate::declaration::declaration_at;
 use crate::framed_string::read_framed_string;
 use crate::loss::SldprtLossCode;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 use super::AssemblyProjection;
 
-/// Marker that opens a framed string.
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// Marker that opens a class declaration, and one that ends a reference.
-const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 const FOUR_SET: [u8; 4] = [0xff; 4];
-/// The bit of an object tag that marks a reference to a declared class.
-const CLASS_REFERENCE_BIT: u16 = 0x8000;
 /// The shortest and the longest class name.
 const CLASS_NAME: std::ops::RangeInclusive<usize> = 4..=61;
 /// The most components on one path.
@@ -92,23 +90,6 @@ fn starts_with(bytes: &[u8], at: usize, mark: &[u8]) -> bool {
     bytes.get(at..).is_some_and(|rest| rest.starts_with(mark))
 }
 
-/// The class that a declaration at `at` names, and the offset after it.
-fn declaration(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-    if !starts_with(bytes, at, &NEW_CLASS) {
-        return None;
-    }
-    let length = usize::from(word(bytes, at.checked_add(4)?)?);
-    let start = at.checked_add(6)?;
-    let end = start.checked_add(length)?;
-    let name = bytes.get(start..end)?;
-    let valid = CLASS_NAME.contains(&length)
-        && !name.first()?.is_ascii_digit()
-        && name
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
-    valid.then_some((name, end))
-}
-
 /// The framed string at `at` and the offset after it, or `None` where there is
 /// none that is valid.
 fn text(
@@ -148,18 +129,18 @@ impl<'a> Archive<'a> {
                     continue;
                 }
             }
-            let found = if let Some((class, body)) = declaration(bytes, at) {
+            let declared = declaration_at(bytes, at)
+                .filter(|found| CLASS_NAME.contains(&found.name.len()))
+                .and_then(|found| Some((found.name.as_bytes(), found.body()?)));
+            let found = if let Some((class, body)) = declared {
                 last = last.checked_add(1).ok_or_else(|| {
                     CodecError::malformed("SolidWorks configuration manager class count overflows")
                 })?;
                 classes.insert(last, class);
                 Some((class, body))
             } else {
-                let body = at.checked_add(2);
-                word(bytes, at)
-                    .filter(|tag| tag & CLASS_REFERENCE_BIT != 0)
-                    .and_then(|tag| classes.get(&u32::from(tag & !CLASS_REFERENCE_BIT)))
-                    .zip(body)
+                class_tag_at(bytes, at)
+                    .and_then(|(index, body)| classes.get(&index).zip(Some(body)))
                     .filter(|(class, body)| opens(bytes, *body, class, &classes))
                     .map(|(class, body)| (*class, body))
             };
@@ -185,7 +166,7 @@ impl<'a> Archive<'a> {
     fn is_short(&self) -> bool {
         self.objects
             .last_key_value()
-            .is_none_or(|(last, _)| *last < u32::from(CLASS_REFERENCE_BIT - 1))
+            .is_none_or(|(last, _)| *last < u32::from(LONG_TAG_WORD))
     }
 
     /// The object of `class` that `at` states, in place or by its index, and
@@ -291,9 +272,8 @@ fn opens(bytes: &[u8], at: usize, class: &[u8], classes: &Classes<'_>) -> bool {
         LIST => View::u32_le_at(bytes, at).is_some_and(|count| count != 0 && count < MAX_PATH),
         CONTEXT | CHAIN => starts_with(bytes, at, &[0, 0]),
         FEATURE | FEATURE_OBJECT => word(bytes, at).is_some_and(|word| word != 0),
-        STATE_OWNER => word(bytes, at)
-            .filter(|tag| tag & CLASS_REFERENCE_BIT != 0)
-            .and_then(|tag| classes.get(&u32::from(tag & !CLASS_REFERENCE_BIT)))
+        STATE_OWNER => class_tag_at(bytes, at)
+            .and_then(|(index, _)| classes.get(&index))
             .is_some_and(|class| *class == STATE),
         _ => true,
     }
@@ -562,19 +542,15 @@ struct Instances<'a> {
 
 impl<'a> Instances<'a> {
     fn of(projection: &'a AssemblyProjection) -> Self {
-        let mut owners = BTreeMap::new();
-        for definition in &projection.definitions {
-            for occurrence in &definition.occurrences {
-                owners.insert(occurrence.as_str(), definition.id.as_str());
-            }
-        }
+        let owners: HashMap<_, _> =
+            cadmpeg_ir::products::first_listing(&projection.definitions, |definition| {
+                &definition.occurrences
+            });
         let mut named = BTreeMap::new();
         for (index, occurrence) in projection.occurrences.iter().enumerate() {
-            if let (Some(owner), Some(name)) =
-                (owners.get(occurrence.id.as_str()), &occurrence.name)
-            {
+            if let (Some(owner), Some(name)) = (owners.get(&occurrence.id), &occurrence.name) {
                 named
-                    .entry((*owner, name.as_str()))
+                    .entry((owner.id.as_str(), name.as_str()))
                     .and_modify(|index| *index = None)
                     .or_insert(Some(index));
             }

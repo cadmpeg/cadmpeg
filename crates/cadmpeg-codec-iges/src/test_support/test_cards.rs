@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use std::fmt::Write as _;
 
 pub(crate) const CARD_COLUMNS: usize = 80;
-pub(crate) const CARD_DATA_COLUMNS: usize = 72;
+pub(crate) const CARD_DATA_COLUMNS: usize = crate::card::CardWidth::GLOBAL.columns();
 pub(crate) const CARD_LINE_BYTES: usize = CARD_COLUMNS + 1;
 
 pub(crate) fn card(data: &[u8], section: u8, sequence: u32) -> Vec<u8> {

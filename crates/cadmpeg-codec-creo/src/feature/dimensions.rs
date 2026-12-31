@@ -4,7 +4,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::psb::{array_header, complete_compact, consume_if, expect, framing};
+use crate::psb::{
+    self, array_header, complete_compact, consume_if, expect, framing, skip_class_ref,
+};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -90,8 +92,8 @@ pub(crate) fn dimensions_with_losses(
     base: usize,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<ModelDimension> {
-    let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
-    let (Some(field), None) = (fields.next(), fields.next()) else {
+    let fields = find_iter(payload, DIM_ARRAY_FIELD);
+    let Some(field) = cadmpeg_core::decode::exactly_one(fields) else {
         return Vec::new();
     };
     match slots_with_error(payload, field) {
@@ -116,10 +118,8 @@ pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
 }
 
 pub(crate) fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
-    let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
-    let (Some(field), None) = (fields.next(), fields.next()) else {
-        return None;
-    };
+    let fields = find_iter(payload, DIM_ARRAY_FIELD);
+    let field = cadmpeg_core::decode::exactly_one(fields)?;
     slots_with_error(payload, field).ok()
 }
 
@@ -159,11 +159,10 @@ fn sole_dimension_of_kind(
     feature_id: u32,
     kind: u32,
 ) -> Option<PositiveReal> {
-    let mut owned = dimensions
+    let owned = dimensions
         .iter()
         .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == kind);
-    let row = owned.next()?;
-    owned.next().is_none().then_some(())?;
+    let row = cadmpeg_core::decode::exactly_one(owned)?;
     PositiveReal::new(row.value?)
 }
 
@@ -190,8 +189,7 @@ fn slots_with_error(
     let mut layout = None;
     for slot in 0..count {
         while view.unread().first() == Some(&CLASS_REFERENCE) {
-            view.skip(1).ok_or(slot)?;
-            complete_compact(&mut view).ok_or(slot)?;
+            skip_class_ref(&mut view, complete_compact).ok_or(slot)?;
         }
         let start = view.position();
         match *view.unread().first().ok_or(slot)? {
@@ -276,8 +274,8 @@ fn prototype_fields(view: &mut View<'_>) -> Option<(ModelDimension, Layout)> {
     };
     expect(view, b"\xe0\x01attr_arr\x00")?;
     framing(view)?;
-    expect(view, &[0xf8])?;
-    let attributes = view.counted(u64::from(complete_compact(view)?), 1)?.get();
+    let attributes = crate::psb::array_count(view, complete_compact)?;
+    let attributes = view.counted(u64::from(attributes), 1)?.get();
     attribute_values(view, attributes)?;
     expect(view, b"\xe0\x00dim_dat_ptr\x00")?;
     labeled_byte(view, COMPOUND_OPEN)?;
@@ -326,10 +324,7 @@ fn later_symbol(payload: &[u8], from: usize, slot: usize, last: bool) -> Option<
 
 fn positional_fields(view: &mut View<'_>, layout: Layout) -> Option<ModelDimension> {
     expect(view, &[COMPOUND_OPEN])?;
-    if view.unread().first() == Some(&CLASS_REFERENCE) {
-        view.skip(1)?;
-        complete_compact(view)?;
-    }
+    skip_class_ref(view, complete_compact)?;
     let offset = view.position();
     if layout.form == ElementForm::NamedItem {
         expect(view, NAMED_ITEM_FIELDS)?;
@@ -373,11 +368,7 @@ fn attribute_values(view: &mut View<'_>, count: usize) -> Option<()> {
 }
 
 fn optional_token(view: &mut View<'_>) -> Option<()> {
-    match view.unread() {
-        [0xf1 | 0xf3, ..] => view.skip(1),
-        [0xf4, 0x04, ..] => view.skip(2),
-        _ => Some(()),
-    }
+    psb::skip_wrapper(view, &[0xf1, 0xf3], &[0x04])
 }
 
 fn value(view: &mut View<'_>) -> Option<f64> {
@@ -386,13 +377,9 @@ fn value(view: &mut View<'_>) -> Option<f64> {
         0x0d => Some(0.25),
         0x0e => Some(0.5),
         0x00..=0x02 if view.unread().first() == Some(&0x0e) => {
-            view.skip(1)?;
-            let mut raw = 0.5_f64.to_be_bytes();
-            let low = usize::from(head).checked_add(1)?;
-            raw.get_mut(8_usize.checked_sub(low)?..)?
-                .copy_from_slice(view.take(low)?);
-            // endian-exception: reconstructed-scalar
-            Some(f64::from_be_bytes(raw))
+            crate::scalar::replaced_constant(head, view, |selector| {
+                (selector == 0x0e).then_some(0.5)
+            })
         }
         _ => crate::scalar::frame_scalar(head, view),
     }

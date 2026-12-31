@@ -4,42 +4,37 @@
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{
-    before_named_string, class_ends_with, is_version, isclass, objat, two_handle_at, M12345,
-    TWO_HANDLE_RUN,
+    before_named_string, is_version, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN,
 };
-use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
 use crate::layout::three_sentinel_box_block as sentinel_box;
+use crate::stored::{marker_count, marker_header};
 use crate::word::LONG_TAG_WORD;
+use cadmpeg_core::mfc_string::text_range;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
-const REFERENCE_HOP_LIMIT: u32 = 4096;
 
 pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
-    let (Some(form), Some(zero_word), Some(hop_count), Some(marker), Some(zero_tail)) = (
+    let (Some(form), Some(zero_word), Some(marker)) = (
         at.checked_add(header::FORM),
         at.checked_add(header::ZERO_WORD),
-        at.checked_add(header::HOP_COUNT),
         at.checked_add(header::MARKER),
-        at.checked_add(header::ZERO_TAIL),
     ) else {
         return false;
     };
     r.pu32(form).ok() == Some(header::FORM_VALUE)
         && r.pu32(zero_word).ok() == Some(header::ZERO_WORD_VALUE)
-        && r.pu32(hop_count)
-            .is_ok_and(|count| count <= REFERENCE_HOP_LIMIT)
-        && r.eq(marker, &header::MARKER_VALUE)
-        && r.pu16(zero_tail).ok() == Some(header::ZERO_TAIL_VALUE)
+        && marker_header(r.b, marker).is_some_and(|count| count <= crate::word::REFERENCE_HOP_LIMIT)
 }
 
-pub(crate) fn is_id_rep_class(class: &str) -> bool {
-    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
-}
+use crate::word::is_id_rep_class;
 
 pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
-    class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])
+    super::feature::class_name_at(r, at)
+        .ok()
+        .flatten()
+        .is_some_and(|class| is_id_rep_class(&class))
 }
 
 fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
@@ -137,11 +132,8 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     let [mut from, _] = r.hop_marks();
     let result = ref_inner(r, &mut from);
     if edge && result.is_ok() {
-        let cnt_at = h
-            .checked_add(8)
-            .ok_or_else(|| bad("edge ref count offset"))?;
         let marker = marker_at.ok_or_else(|| bad("edge ref marker offset"))?;
-        let entries = r.pu32(cnt_at)?;
+        let entries = marker_count(r.b, marker).ok_or_else(|| bad("edge ref count"))?;
         r.note_edge_ref(marker, entries, from);
     }
     if pushed {
@@ -166,15 +158,13 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
         .checked_add(VERTEX_HEADER)
         .ok_or_else(|| bad("ref vertex offset"))?;
     let marker = h.checked_add(20).ok_or_else(|| bad("ref marker offset"))?;
-    let cnt_at = h.checked_add(8).ok_or_else(|| bad("ref count offset"))?;
     let kind2 =
         r.eq(h, &[2, 0, 0, 0]) || super::feature::isclass(r, vertex_at, &["moVertexRef_c"])?;
     r.skip(if kind2 { VERTEX_HEADER } else { 38 });
-    if !r.eq(marker, &header::MARKER_VALUE) {
+    let Some(cnt) = marker_count(r.b, marker) else {
         return Err(bad("no marker"));
-    }
-    let cnt = r.pu32(cnt_at)?;
-    if cnt > REFERENCE_HOP_LIMIT {
+    };
+    if cnt > crate::word::REFERENCE_HOP_LIMIT {
         return Err(bad("count"));
     }
     if kind2 {

@@ -12,6 +12,7 @@ use super::treatment_candidates::shared_support_edges;
 use crate::design::edge_resolve::group_edges::{
     GroupEdges, Treatment, TreatmentSet, TreatmentSize,
 };
+use crate::design::scope_histories::HistoryDraft;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -684,8 +685,7 @@ fn inferred_edge_notes(at: &str, candidates: &[Candidate]) -> Option<Vec<LossNot
                     }
                 )
             })
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<crate::loss::named_records::NamedRecords>();
         let kept = candidates
             .iter()
             .take(selected)
@@ -699,7 +699,7 @@ fn inferred_edge_notes(at: &str, candidates: &[Candidate]) -> Option<Vec<LossNot
             ),
             slots => format!(
                 " The transition keeps the higher-ranked candidates at slots {}, and the reading skips them because it assumes that the transition deletes the rounded edge.",
-                slots.join(", ")
+                slots.iter().collect::<crate::loss::named_records::NamedRecords>()
             ),
         };
         notes.push(F3dLossCode::HistoricalFilletEdgeAmbiguous.note(format!(
@@ -725,8 +725,7 @@ fn covering_edge_note(at: &str, shared: &[SharedEdge]) -> LossNote {
                 }
             )
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<crate::loss::named_records::NamedRecords>();
     F3dLossCode::HistoricalFilletEdgeCovering.note(format!(
         "{at} is inferred from the blend geometry, because the blend's supports share {} edges along its axis. The reading assumes the following about the rounded edge. It is the one shared edge whose span between its end points covers the blend's axial extent within 1e-6 mm at each end. Its interior sample point lies more than 1e-6 mm beyond the radius from the axis line. The transition deletes it. The reading also assumes that the blend consumes the other shared edges within its axial extent that the transition deletes. Shared edges within the axial extent in slot order: {status}.",
         shared.len()
@@ -745,7 +744,7 @@ pub(crate) struct TreatmentBlendBindings {
 pub(crate) fn bind_treatment_edges(
     treatments: &mut [Treatment<'_>],
     histories: &mut [AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> TreatmentBlendBindings {
     let partial_groups = treatments
         .iter()
@@ -763,7 +762,7 @@ pub(crate) fn bind_treatment_edges(
         .map(|treatment| {
             super::face_selections::scope_selection_state(
                 treatment.scope,
-                scope_histories,
+                scope_histories.of(&treatment.scope.id),
                 histories,
                 |_, _| false,
             )
@@ -776,7 +775,7 @@ pub(crate) fn bind_treatment_edges(
             if state.is_none() {
                 super::face_selections::unbound_selection_candidates(
                     treatment.scope,
-                    scope_histories,
+                    scope_histories.of(&treatment.scope.id),
                     histories,
                 )
             } else {
@@ -955,7 +954,7 @@ pub(crate) fn bind_treatment_edges(
                     candidates.len(),
                     if covering_only == 1 { "history" } else { "histories" },
                 ),
-            }));
+            }).with_entity(treatment.feature.as_str()));
             if let Some(history) = histories.get(*history) {
                 inferred_scope_histories.push((treatment.scope.id.clone(), history.id.clone()));
             }

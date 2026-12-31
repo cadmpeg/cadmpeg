@@ -909,7 +909,9 @@ fn parasolid_records_rewrite_into_framed_neutral_transmits() {
             .iter()
             .filter(|record| record.kernel == crate::tree::Kernel::Parasolid)
         {
-            let neutral = cadmpeg_parasolid::native::to_neutral(record.bytes.window()).unwrap();
+            let native = cadmpeg_parasolid::native::read(record.bytes.window()).unwrap();
+            assert_eq!(native.stop, None, "{name}");
+            let neutral = native.binary;
             let framed = cadmpeg_parasolid::records::PrimaryRecords::read(&neutral)
                 .unwrap()
                 .unwrap();
@@ -1669,8 +1671,9 @@ fn legacy_scene_decodes_smartpaint_item_seven_appearance() {
         .is_ok());
 }
 
-#[test]
-fn legacy_scene_decodes_display_facet_mesh_item_ten() {
+/// Decodes a legacy scene whose part has one display facet polygon through
+/// `corners`.
+fn decode_legacy_facet(corners: &[[f32; 2]]) -> cadmpeg_ir::codec::DecodeResult {
     let sat = minimal_sat_plane();
     let mut sd = vec![0u8; 32];
     let facet_start = u64::try_from(sd.len()).unwrap();
@@ -1683,26 +1686,30 @@ fn legacy_scene_decodes_display_facet_mesh_item_ten() {
         0x47, 0x8f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x46,
     ]);
-    for word in [1_u32, 0x0500, 3, 3, 1, 4, 3, 0] {
-        facet.extend_from_slice(&word.to_le_bytes());
-    }
-    for (p, n) in [
-        ([0.0_f32, 0.0, 0.0], [0.0_f32, 0.0, 1.0]),
-        ([0.01, 0.0, 0.0], [0.0, 0.0, 1.0]),
-        ([0.0, 0.01, 0.0], [0.0, 0.0, 1.0]),
+    let arity = u16::try_from(corners.len()).unwrap();
+    let words = arity + 1;
+    for word in [
+        1_u32,
+        0x0500,
+        3,
+        u32::from(arity),
+        1,
+        u32::from(words),
+        3,
+        0,
     ] {
-        for c in p {
-            facet.extend_from_slice(&c.to_le_bytes());
-        }
-        for c in n {
-            facet.extend_from_slice(&c.to_le_bytes());
-        }
-    }
-    for word in [0xc003_u16, 0x8000, 0x8001, 0x8002] {
         facet.extend_from_slice(&word.to_le_bytes());
     }
-    facet.extend_from_slice(&[0_u8; 4]);
-    for triple in [[0_u16, 0, 0], [4, 4, 0]] {
+    for [x, y] in corners {
+        for c in [*x, *y, 0.0, 0.0, 0.0, 1.0] {
+            facet.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for word in std::iter::once(0xc000 | arity).chain((0..arity).map(|at| 0x8000 | at)) {
+        facet.extend_from_slice(&word.to_le_bytes());
+    }
+    facet.extend_from_slice(&vec![0_u8; usize::from(words)]);
+    for triple in [[0_u16, 0, 0], [words, words, 0]] {
         for word in triple {
             facet.extend_from_slice(&word.to_le_bytes());
         }
@@ -1761,9 +1768,26 @@ fn legacy_scene_decodes_display_facet_mesh_item_ten() {
         (crate::container::SHAPE_CONTENTS, &sc),
         (crate::container::SHAPE_DATA, &sd),
     ]);
-    let result = IronCadCodec
+    IronCadCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn a_self_crossing_display_facet_keeps_its_triangles_and_is_reported() {
+    let result = decode_legacy_facet(&[[0.0, 0.0], [0.04, 0.04], [0.04, 0.0], [0.0, 0.02]]);
+    let cadmpeg_ir::tessellation::TessellationMesh::ShadedList { triangles, .. } =
+        result.ir().model.tessellations[0].mesh()
+    else {
+        panic!("expected ShadedList mesh");
+    };
+    assert_eq!(triangles.len(), 2);
+    assert_eq!(count(&result, IronCadLossCode::FaceCutApproximated), 1);
+}
+
+#[test]
+fn legacy_scene_decodes_display_facet_mesh_item_ten() {
+    let result = decode_legacy_facet(&[[0.0, 0.0], [0.01, 0.0], [0.0, 0.01]]);
     let model = &result.ir().model;
     assert_eq!(model.tessellations.len(), 1);
     match model.tessellations[0].mesh() {

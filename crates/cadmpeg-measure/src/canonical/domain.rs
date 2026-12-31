@@ -232,7 +232,9 @@ impl<'ir> Carrier<'ir> {
                             .as_ref()
                             .and_then(|spine| owners.curve(spine.as_str()))
                             .ok_or("the spine of a zero-radius blend support does not resolve")?;
-                        *slot = Some(CanalSupport::Edge(edge));
+                        let edge = CurveChart::new(&owners.index, edge, body)
+                            .map_err(|_| "a zero-radius blend support spine has no chart")?;
+                        *slot = Some(CanalSupport::Edge(Box::new(edge)));
                         continue;
                     }
                     return Err("a blend support is a blend of nonzero radius");
@@ -253,6 +255,8 @@ impl<'ir> Carrier<'ir> {
         let [Some(first), Some(second)] = supports else {
             return Err("a blend support is absent");
         };
+        let spine = CurveChart::new(&owners.index, spine, body)
+            .map_err(|_| "the blend spine has no chart")?;
         Ok(CanalChart {
             blend: std::ptr::from_ref(blend).addr(),
             spine,
@@ -377,7 +381,7 @@ fn directrix_parameters(
     body: Placement,
 ) -> Option<DirectrixParameters> {
     let curve = owners.curve(directrix.as_str())?;
-    let chart = CurveChart::new(curve, body).ok()?;
+    let chart = CurveChart::new(&owners.index, curve, body).ok()?;
     if matches!(chart.shape, super::curve::CurveShape::Unsupported(_)) {
         return None;
     }
@@ -450,13 +454,17 @@ pub(crate) fn sampled_blend_facing_away(
     if blend.native().is_some() || constant_radius(blend).is_none_or(|radius| radius == 0.0) {
         return Ok(geometry);
     }
-    let domain = |knots: &[f64], degree: u32, count: usize| -> Option<[f64; 2]> {
-        let degree = usize::try_from(degree).ok()?;
-        Some([*knots.get(degree)?, *knots.get(count)?])
-    };
     let (Some([u_low, u_high]), Some([v_low, v_high])) = (
-        domain(fit.u_knots().as_slice(), fit.u_degree(), fit.u_count()),
-        domain(fit.v_knots().as_slice(), fit.v_degree(), fit.v_count()),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+            fit.u_degree(),
+            fit.u_knots().as_slice(),
+            fit.u_count(),
+        ),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+            fit.v_degree(),
+            fit.v_knots().as_slice(),
+            fit.v_count(),
+        ),
     ) else {
         return Ok(geometry);
     };

@@ -70,10 +70,8 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut attributes = build_source_attributes(&parsed, ctx.container_only());
 
     let mut ir = CadIr::empty();
-    let transferred = if ctx.container_only() {
-        false
-    } else {
-        let emitted = lower::lower(ctx, &parsed, &mut ir, &mut losses)?;
+    if !ctx.container_only() {
+        lower::lower(ctx, &parsed, &mut ir, &mut losses)?;
         attributes.insert(
             cadmpeg_core::nonblank_const!("idf.lowered_sketch_count"),
             ir.design.sketches.len().to_string(),
@@ -86,15 +84,21 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             cadmpeg_core::nonblank_const!("idf.lowered_occurrence_count"),
             ir.model.occurrences.len().to_string(),
         );
-        emitted
-    };
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("idf.lowered_body_count"),
+            ir.geometry.bodies.len().to_string(),
+        );
+    }
 
     ir.source = Some(SourceMeta::classified(
         dialect::layers(parsed.header.file_kind, parsed.header.version, declared),
         attributes,
     ));
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,

@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::pmdc::class_offsets::{
+    DEGREE_TYPE, DIMENSIONLESS_TYPE, MILLIMETRE_TYPE, SECOND_DEGREE_TYPE, UNITLESS_TYPE,
+};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -69,26 +72,11 @@ pub(crate) const ASSEMBLY_END_MARKER_TYPE: [u8; 16] = [
 pub(crate) const ASSEMBLY_FEATURE_ITEM_TYPE: [u8; 16] = [
     0xd9, 0xc0, 0x19, 0x6b, 0xd5, 0x11, 0x6a, 0xcd, 0x10, 0x00, 0x1d, 0x97, 0x99, 0x49, 0x09, 0xb5,
 ];
-const MILLIMETRE_TYPE: [u8; 16] = [
-    0xbc, 0x20, 0x41, 0x62, 0xd2, 0x11, 0x9b, 0x0b, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
-];
 const METRE_TYPE: [u8; 16] = expression_id(0xf8a7_79f5);
 const INCH_TYPE: [u8; 16] = expression_id(0xf8a7_79f6);
 const FOOT_TYPE: [u8; 16] = expression_id(0xf8a7_79f7);
 const RADIAN_TYPE: [u8; 16] = [
     0xf2, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
-];
-const DEGREE_TYPE: [u8; 16] = [
-    0xf0, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
-];
-const SECOND_DEGREE_TYPE: [u8; 16] = [
-    0xf6, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
-];
-const DIMENSIONLESS_TYPE: [u8; 16] = [
-    0x23, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
-];
-const UNITLESS_TYPE: [u8; 16] = [
-    0x22, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
 ];
 const KILOGRAM_TYPE: [u8; 16] = expression_id(0xf8a7_79f1);
 const SECOND_TYPE: [u8; 16] = [
@@ -148,12 +136,14 @@ impl DocumentDisplayUnits {
 }
 
 fn display_unit(dimension: PmDcUnitDimension, code: i64) -> Option<DisplayUnit> {
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, In, Mm, Rad};
+    let cm = Cm.canonical().0;
     let (symbol, scale_to_internal, settled) = match (dimension, code) {
         (PmDcUnitDimension::Length, 11268) => ("cm", 1.0, false),
-        (PmDcUnitDimension::Length, 11269) => ("mm", 0.1, true),
-        (PmDcUnitDimension::Length, 11272) => ("in", 2.54, true),
-        (PmDcUnitDimension::Angle, 11278) => ("rad", 1.0, true),
-        (PmDcUnitDimension::Angle, 11279) => ("deg", std::f64::consts::PI / 180.0, true),
+        (PmDcUnitDimension::Length, 11269) => ("mm", Mm.canonical().0 / cm, true),
+        (PmDcUnitDimension::Length, 11272) => ("in", In.canonical().0 / cm, true),
+        (PmDcUnitDimension::Angle, 11278) => ("rad", Rad.canonical().0, true),
+        (PmDcUnitDimension::Angle, 11279) => ("deg", Deg.canonical().0, true),
         _ => return None,
     };
     Some(DisplayUnit {
@@ -1812,18 +1802,31 @@ pub(crate) fn is_parameter_support_type(type_id: [u8; 16]) -> bool {
 }
 
 pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
+    use cadmpeg_ir::design::units::UnitSymbol;
     match type_id {
-        MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("mm", 0.1))),
+        MILLIMETRE_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId("mm", 1.0 / UnitSymbol::Cm.canonical().0),
+        )),
         METRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::Magnitude)),
-        INCH_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("in", 2.54))),
+        INCH_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId(
+                "in",
+                UnitSymbol::In.canonical().0 / UnitSymbol::Cm.canonical().0,
+            ),
+        )),
         FOOT_TYPE => Some((
             PmDcUnitDimension::Length,
-            BaseUnitScale::TypeId("ft", 30.48),
+            BaseUnitScale::TypeId(
+                "ft",
+                UnitSymbol::Ft.canonical().0 / UnitSymbol::Cm.canonical().0,
+            ),
         )),
         RADIAN_TYPE => Some((PmDcUnitDimension::Angle, BaseUnitScale::TypeId("rad", 1.0))),
         DEGREE_TYPE | SECOND_DEGREE_TYPE => Some((
             PmDcUnitDimension::Angle,
-            BaseUnitScale::TypeId("deg", std::f64::consts::PI / 180.0),
+            BaseUnitScale::TypeId("deg", UnitSymbol::Deg.canonical().0),
         )),
         DIMENSIONLESS_TYPE => Some((
             PmDcUnitDimension::Dimensionless,

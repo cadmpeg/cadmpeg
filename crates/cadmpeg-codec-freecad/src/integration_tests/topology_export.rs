@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::display::DisplayIndex;
 use std::io::Cursor;
 
 use cadmpeg_ir::appearance::AppearanceTarget;
@@ -81,12 +82,17 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
         .unwrap();
     assert_eq!(decoded.ir().geometry.bodies.len(), 2);
     assert_eq!(decoded.ir().geometry.faces.len(), 9);
+    let display = DisplayIndex::of(decoded.ir());
     let placed_body = decoded
         .ir()
         .geometry
         .bodies
         .iter()
-        .find(|body| body.color.is_some_and(|color| color.b.get() == 1.0))
+        .find(|body| {
+            display
+                .color(&body.id)
+                .is_some_and(|color| color.b.get() == 1.0)
+        })
         .unwrap();
     assert!(placed_body.transform.is_none());
     let placed_definition = decoded
@@ -120,11 +126,12 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
             .bodies
             .iter()
             .find(|body| {
-                body.color
+                display
+                    .color(&body.id)
                     .is_some_and(|color| color.r == expected.r && color.b == expected.b)
             })
             .unwrap();
-        let actual = body.color.unwrap();
+        let actual = display.color(&body.id).unwrap();
         for (actual, expected) in [
             actual.r.get(),
             actual.g.get(),
@@ -146,8 +153,8 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
         .model
         .occurrences
         .iter()
-        .find(|item| item.id.as_str() == "fcstd:model:occurrence#Occurrence0:instance")
-        .expect("the written App::Link occurrence");
+        .find(|item| item.id.as_str() == "fcstd:model:occurrence#Product0:container")
+        .expect("the written App::Part of the prototype");
     for (actual, expected) in instance
         .transform
         .unwrap()
@@ -236,17 +243,20 @@ fn an_occurrence_that_mirrors_is_left_out_of_the_export_with_a_loss() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let written = |index: usize| {
-        let id = format!("fcstd:model:occurrence#Occurrence{index}:instance");
-        decoded
-            .ir()
-            .model
-            .occurrences
-            .iter()
-            .any(|occurrence| occurrence.id.as_str() == id)
-    };
-    assert!(!written(0));
-    assert!(written(1));
+    let placed = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.prototype.as_str().contains("#Product0:"))
+        .map(|occurrence| occurrence.transform)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        placed,
+        [Some(cadmpeg_test_support::assembly::translation(
+            25.0, 0.0, 0.0
+        ))]
+    );
 }
 
 #[test]
@@ -347,6 +357,7 @@ fn topology_export_states_the_display_of_a_bound_appearance() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().geometry.bodies[0].color, red);
+    let body = &decoded.ir().geometry.bodies[0];
+    assert_eq!(DisplayIndex::of(decoded.ir()).color(&body.id), red);
     assert_eq!(decoded.ir().geometry.bodies[0].visible, Some(false));
 }

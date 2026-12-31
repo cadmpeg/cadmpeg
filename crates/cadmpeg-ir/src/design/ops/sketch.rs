@@ -37,6 +37,7 @@ use crate::geometry::analytic::LineCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
+use crate::math::Vector3;
 use crate::scalar::IncreasingParameterInterval;
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};
@@ -361,6 +362,34 @@ pub struct SketchEntity<S: SketchSpace> {
 
 arena_record!(SketchEntity<Planar>, DesignSketchEntity, id);
 
+impl SketchEntity<Planar> {
+    /// The id of the anchor of the sketch text `text`, where the source
+    /// names no point of its own.
+    #[must_use]
+    pub fn text_anchor_id(text: &SketchEntityId) -> Option<SketchEntityId> {
+        SketchEntityId::mint(format!("{text}:anchor")).ok()
+    }
+
+    /// The point `id` at `at` that anchors the sketch text `text`:
+    /// construction geometry.
+    #[must_use]
+    pub fn text_anchor(
+        id: SketchEntityId,
+        text: SketchEntityId,
+        sketch: SketchId,
+        at: FinitePoint2,
+    ) -> Self {
+        Self {
+            roles: vec![EntityRole {
+                of: text,
+                role: DefiningRole::Anchor,
+            }],
+            construction: Some(true),
+            ..Self::new(id, sketch, EntityDefinition::Free(PlanarCurve::Point(at)))
+        }
+    }
+}
+
 arena_record!(SketchEntity<Spatial>, DesignSpatialSketchEntity, id);
 
 /// An entity's curve: free geometry that the constraints position, or a
@@ -634,6 +663,49 @@ pub enum PlanarCurve {
     Spatial(SpatialCurve),
 }
 
+impl SpatialCurve {
+    /// Whether this curve is bounded (not a point or an unranged analytic
+    /// carrier).
+    #[must_use]
+    pub const fn is_bounded(&self) -> bool {
+        match self {
+            Self::Bounded(curve) => {
+                curve.range.is_some()
+                    || matches!(
+                        curve.carrier,
+                        InlineCurve::Nurbs(_)
+                            | InlineCurve::Polyline(_)
+                            | InlineCurve::Transformed { .. }
+                    )
+            }
+            Self::Point(_) => false,
+        }
+    }
+}
+
+impl PlanarCurve {
+    /// Whether this curve is bounded (not a point, infinite line, or full
+    /// conic).
+    #[must_use]
+    pub const fn is_bounded(&self) -> bool {
+        match self {
+            Self::Line { .. }
+            | Self::Arc { .. }
+            | Self::Ellipse { range: Some(_), .. }
+            | Self::Parabola { range: Some(_), .. }
+            | Self::Hyperbola { range: Some(_), .. }
+            | Self::Nurbs(_) => true,
+            Self::Spatial(curve) => curve.is_bounded(),
+            Self::Point(_)
+            | Self::InfiniteLine { .. }
+            | Self::Circle { .. }
+            | Self::Ellipse { range: None, .. }
+            | Self::Parabola { range: None, .. }
+            | Self::Hyperbola { range: None, .. } => false,
+        }
+    }
+}
+
 /// The axes of an ellipse. Its point at the parameter `t` is the center plus
 /// `radii[0]` times `cos t` along the direction at `angle`, plus `radii[1]`
 /// times `sin t` along that direction turned a quarter counterclockwise.
@@ -721,11 +793,17 @@ impl BoundedCurve {
     /// parameter. `None` where the two points have no distance.
     #[must_use]
     pub fn segment(start: FinitePoint3, end: FinitePoint3) -> Option<Self> {
-        let along = end.get().vector_from(start.get());
-        let direction = UnitVector3::normalized_nonzero(FiniteVector3::new(along)?)?;
+        Self::along(start, end.get().vector_from(start.get()))
+    }
+
+    /// The line from `origin` over `span`, with the length from `origin` as its
+    /// parameter. `None` where `span` has no length.
+    #[must_use]
+    pub fn along(origin: FinitePoint3, span: Vector3) -> Option<Self> {
+        let direction = UnitVector3::normalized_nonzero(FiniteVector3::new(span)?)?;
         Some(Self {
-            carrier: InlineCurve::Line(LineCurve::new(start, direction)),
-            range: Some(IncreasingParameterInterval::new([0.0, along.norm()])?),
+            carrier: InlineCurve::Line(LineCurve::new(origin, direction)),
+            range: Some(IncreasingParameterInterval::new([0.0, span.norm()])?),
         })
     }
 }
@@ -828,6 +906,15 @@ pub struct Derivation {
         deserialize_with = "deserialize_link"
     )]
     pub link: Option<LinkState>,
+}
+
+impl Derivation {
+    /// The [`Self::piece`] of result `index` of a source that has `results`
+    /// results, in stored order.
+    #[must_use]
+    pub fn piece_of(index: usize, results: usize) -> Option<u32> {
+        (results > 1).then(|| u32::try_from(index).ok()).flatten()
+    }
 }
 
 /// How a derived entity is computed from its source.

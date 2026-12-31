@@ -201,11 +201,12 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     if !name.is_ascii() {
         return None;
     }
-    let end = at.checked_add(prefix)?;
-    if body.get(at..end)?.iter().any(|b| *b != 0) {
+    if cadmpeg_core::bytes::take_at(body, &mut at, prefix)?
+        .iter()
+        .any(|b| *b != 0)
+    {
         return None;
     }
-    at = end;
     let deps = View::u32_le_at(body, at)?;
     at = at.checked_add(4)?;
     bounded_len(u64::from(deps), 1, body.len().checked_sub(at)?)?;
@@ -441,6 +442,78 @@ pub(crate) fn parse_history(body: &[u8], version: u32) -> Option<PoseHistory> {
     });
     let history = matches.next()?;
     matches.next().is_none().then_some(history)
+}
+
+/// The operation of the final entry of each operation table that gives a pose.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct LastOperations {
+    /// By stream and record of the placed occurrence, then by the occurrence
+    /// path of the table. `None` where several tables store one path.
+    by_target: BTreeMap<(String, u64), BTreeMap<Vec<u64>, Option<u64>>>,
+}
+
+impl LastOperations {
+    pub(crate) fn read(scan: &crate::container::ContainerScan<'_>) -> Result<Self, CodecError> {
+        let numbers = occurrence_numbers(scan)?;
+        let mut last = Self::default();
+        for_each_table(scan, |stream, _, record| {
+            if let Some(history) = record.and_then(|(version, body)| parse_history(body, version)) {
+                last.add(
+                    cadmpeg_f3d_native::ids::native_scope(stream),
+                    &history,
+                    &numbers,
+                );
+            }
+            Ok(())
+        })?;
+        Ok(last)
+    }
+
+    /// Adds the table with the poses `history` of the Design stream with the
+    /// native scope `stream`.
+    pub(crate) fn add(
+        &mut self,
+        stream: String,
+        history: &PoseHistory,
+        numbers: &BTreeMap<u32, u64>,
+    ) {
+        let path = if history.path_record_indices.is_empty() {
+            let records = history.path_numbers.iter();
+            records.map(|number| numbers.get(number).copied()).collect()
+        } else {
+            Some(history.path_record_indices.clone())
+        };
+        let entry = history
+            .cursor
+            .and_then(|cursor| history.entries.get(cursor));
+        let (Some(path), Some(entry)) = (path, entry.filter(|entry| !entry.removed())) else {
+            return;
+        };
+        let Some(&target) = path.last() else {
+            return;
+        };
+        self.by_target
+            .entry((stream, target))
+            .or_default()
+            .entry(path)
+            .and_modify(|operation| *operation = None)
+            .or_insert(Some(entry.operation_record_index));
+    }
+
+    /// The last operation that gave the occurrence `placement` of `stream` a
+    /// pose: that of the table whose path is the placement alone, or else of
+    /// the only table that names it.
+    pub(crate) fn of(&self, stream: &str, placement: u64) -> Option<u64> {
+        let tables = self.by_target.get(&(stream.to_owned(), placement))?;
+        if let Some(operation) = tables.get([placement].as_slice()) {
+            return *operation;
+        }
+        let mut operations = tables.values();
+        match (operations.next(), operations.next()) {
+            (Some(operation), None) => *operation,
+            _ => None,
+        }
+    }
 }
 
 fn class_tag(body: &[u8]) -> Option<&str> {

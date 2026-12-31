@@ -3,15 +3,10 @@
     "ir": {
       "design": {
         "arrangements": [],
-        "cable_routes": [],
-        "configuration_rules": [],
         "configurations": [],
-        "contact_sets": [],
         "containers": [],
         "evaluations": [],
         "features": [],
-        "motion_studies": [],
-        "motion_traces": [],
         "names": [],
         "parameters": [],
         "programs": [],
@@ -24,8 +19,7 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": [],
-        "welds": []
+        "spreadsheets": []
       },
       "fragment": false,
       "geometry": {
@@ -187,7 +181,6 @@
           }
         ],
         "rigid_bodies": [],
-        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -502,6 +495,18 @@
           },
           "message": "The Parasolid stream at stream@120 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "assembly.external-components-not-opened",
+              "kind": "assembly_components_external",
+              "namespace": "nx"
+            }
+          },
+          "message": "EXTREFSTREAM names external part(s) that are not opened",
+          "severity": "warning"
         }
       ],
       "notes": [
@@ -550,30 +555,6 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
-          },
-          "nx:s0:crv#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:pt#0": {
-            "fields": {
-              "position": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:surf#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:surf#1": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
           }
         },
         "provenance": {

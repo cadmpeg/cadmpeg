@@ -496,7 +496,9 @@ impl Node {
             at += 1;
             pointer::read_at(bytes, &mut at)?;
             let body_type = *bytes.get(at)?;
-            matches!(body_type, 1 | 2 | 3 | 6).then_some(())?;
+            crate::records::stored_body_kind(body_type)
+                .is_some()
+                .then_some(())?;
             at += 2;
             skip_sequence_at(bytes, &mut at, 7)?;
             body_resolution_plausible(size, linear).then_some((linear, body_type))
@@ -1422,8 +1424,8 @@ impl Graph {
         }
     }
 
-    /// Mark the bytes inside complete numeric attribute records (types 81, 82
-    /// and 83) that end at a record boundary (`parasolid.md` §4.1). Their
+    /// Mark the bytes inside complete numeric attribute records (types 81, 82,
+    /// 83 and 88) that end at a record boundary (`parasolid.md` §4.1). Their
     /// references, counts and values can read as node tags, and a tag match
     /// there can otherwise take the bytes of the node that follows or
     /// duplicate a real node's identity.
@@ -1434,7 +1436,7 @@ impl Graph {
     ) -> Vec<bool> {
         let mut interior: Vec<_> = stream.iter().map(|_| false).collect();
         for pos in 0..stream.len() {
-            if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53)) {
+            if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53 | 0x58)) {
                 continue;
             }
             let is_node_index = pos.checked_sub(2).is_some_and(|start| {

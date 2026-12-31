@@ -17,8 +17,9 @@ use crate::surface::{
     sole_held_axis, unique_surface_row, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem,
     SurfaceKind, SurfaceParameterRecord, SurfaceRow,
 };
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::unique_btree_index;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -105,10 +106,7 @@ impl FeatureSectionTransform {
 
     /// Right-handed normal derived from the section axes.
     pub(crate) fn normal(&self) -> [f64; 3] {
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(self.u_axis)
-                .cross(cadmpeg_ir::math::Vector3::from(self.v_axis)),
-        )
+        crate::vecmath::cross(self.u_axis, self.v_axis)
     }
 
     pub(crate) fn normal_vector(&self) -> Vector3 {
@@ -301,20 +299,14 @@ fn generated_cylinder_section_transform(
             {
                 continue;
             }
-            let normal_cross_model = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(model)),
-            );
+            let normal_cross_model = crate::vecmath::cross(normal, model);
             let u_axis = std::array::from_fn(|index| {
                 (local[0] * model[index] - local[1] * normal_cross_model[index]) / local_squared
             });
             let Some(u_axis) = normalize(u_axis) else {
                 continue;
             };
-            let v_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-            );
+            let v_axis = crate::vecmath::cross(normal, u_axis);
             let origin = std::array::from_fn(|index| {
                 first.1[index] - first.0[0] * u_axis[index] - first.0[1] * v_axis[index]
             });
@@ -469,10 +461,7 @@ fn generated_planar_section_transform(
                         (-second.0[0] * first_normal[axis] + first.0[0] * second_normal[axis])
                             / determinant
                     });
-                    let normal = <[f64; 3]>::from(
-                        cadmpeg_ir::math::Vector3::from(u_axis)
-                            .cross(cadmpeg_ir::math::Vector3::from(v_axis)),
-                    );
+                    let normal = crate::vecmath::cross(u_axis, v_axis);
                     let cap_alignment = dot(normal, caps[0].0);
                     if !close(cap_alignment.abs(), 1.0) {
                         continue;
@@ -626,15 +615,14 @@ fn sole_local_system(
     definition: &FeatureDefinition,
     accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
-    let mut frames = definition
+    let frames = definition
         .parameter_frames
         .iter()
         .filter(|frame| {
             frame.kind == FeatureParameterFrameKind::LocalSystem && accepted(frame.owner)
         })
         .filter_map(|frame| frame.decoded_values.as_ref());
-    let values = *frames.next()?;
-    frames.next().is_none().then_some(values)
+    exactly_one(frames).copied()
 }
 
 fn reference_flip_for_reference(
@@ -752,9 +740,7 @@ fn definition_local_frame_transform(
     let u_axis = normalize(stored_u_axis)?;
     let normal = normalize(stored_axis)?;
     (dot(u_axis, normal).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(normal, u_axis);
     ((dot(v_axis, v_axis) - 1.0).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
     let stored = FeatureSectionTransform::new(
         definition.identity.id(),
@@ -907,10 +893,7 @@ fn feature_generated_plane_equation(
         let magnitude = dot(direction, direction).sqrt();
         (magnitude > EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
         let direction = scale(direction, magnitude.recip());
-        let normal = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(direction)
-                .cross(cadmpeg_ir::math::Vector3::from(transform.normal())),
-        );
+        let normal = crate::vecmath::cross(direction, transform.normal());
         let magnitude = dot(normal, normal).sqrt();
         (magnitude > EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
         let normal = scale(normal, magnitude.recip());
@@ -1002,7 +985,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .count();
     (datum_tables == 1).then_some(())?;
-    let mut tables = entity_tables
+    let tables = entity_tables
         .iter()
         .filter(|table| table.feature_id == feature_id)
         .filter(|table| {
@@ -1012,11 +995,10 @@ fn zero_offset_standard_section_plane_equation(
                 .map(crate::feature::entity::FeatureEntityTableEntry::class_id)
                 .eq([204, 203, 200, 200])
         });
-    let table = tables.next()?;
-    tables.next().is_none().then_some(())?;
+    let table = cadmpeg_core::decode::exactly_one(tables)?;
     let cap_id = table.entries[1].entity_id;
     let cap = plane_equation(cap_id, sources)?;
-    let mut candidates = sources.datums.iter().filter_map(|datum| {
+    let candidates = sources.datums.iter().filter_map(|datum| {
         let equation = SignedPlaneEquation::of_datum(datum);
         let cap_alignment = dot(equation.normal, cap.normal).abs();
         let reference_alignment = dot(equation.normal, reference.normal).abs();
@@ -1024,8 +1006,7 @@ fn zero_offset_standard_section_plane_equation(
             && reference_alignment <= EPS_PLACEMENT_EXACT_GEOMETRY)
             .then_some(equation)
     });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let candidate = cadmpeg_core::decode::exactly_one(candidates)?;
     let aligned_cap_offset = if dot(candidate.normal, cap.normal).is_sign_negative() {
         -cap.offset
     } else {
@@ -1138,10 +1119,7 @@ fn two_plane_frame(
         add(reference.normal, scale(sketch.normal, -cosine)),
         denominator.sqrt().recip(),
     );
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(sketch.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(sketch.normal, u_axis);
     if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
         return None;
     }
@@ -1320,7 +1298,8 @@ fn reference_section_transform(
 
 /// The frame of one section: the complete stored frame, else the frame that the
 /// generated faces prove, else the frame of its reference planes, else the
-/// stored axes of the definition.
+/// stored axes of the definition. The last two do not hold for a section that a
+/// feature placement can move.
 fn section_transform(
     definition: &FeatureDefinition,
     definitions: &[FeatureDefinition],
@@ -1329,6 +1308,16 @@ fn section_transform(
     entity_tables: &[FeatureEntityTable],
 ) -> Option<FeatureSectionTransform> {
     let generated = || generated_section_transform(definition, sources, entity_tables);
+    if let Some(section) = definition
+        .section_3d
+        .as_ref()
+        .filter(|_| stored::has_feature_placement(definition))
+    {
+        return stored::location(definition, section)
+            .ok()
+            .flatten()
+            .or_else(generated);
+    }
     let Some((section, sketch_id)) = definition
         .section_3d
         .as_ref()

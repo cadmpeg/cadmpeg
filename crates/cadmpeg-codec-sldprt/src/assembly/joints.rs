@@ -48,10 +48,9 @@ use crate::stored::NATIVE_TO_IR;
 
 use super::mates::sides::MateSide;
 use super::mates::{MateAlignment, MateRecord};
+use super::{same_placement, EPS_SAME_TRANSLATION_MM};
 
 const EPS_DIRECTION_LENGTH: f64 = 1e-12;
-const EPS_FRAME_TRANSLATION: f64 = 1e-6;
-const EPS_FRAME_ROTATION: f64 = 1e-9;
 
 #[derive(Debug, Default)]
 pub(super) struct Joints {
@@ -172,16 +171,15 @@ impl Tree {
         ])?;
         let first = self
             .by_x
-            .partition_point(|(x, _)| x - tx < -EPS_FRAME_TRANSLATION);
+            .partition_point(|(x, _)| x - tx < -EPS_SAME_TRANSLATION_MM);
         sole(
             self.by_x[first..]
                 .iter()
-                .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
+                .take_while(|(x, _)| x - tx <= EPS_SAME_TRANSLATION_MM)
                 .map(|&(_, index)| &self.paths[index])
                 .filter(|path| {
-                    path.world.is_some_and(|world| {
-                        world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
-                    })
+                    path.world
+                        .is_some_and(|world| same_placement(world, stated))
                 }),
         )
     }
@@ -584,7 +582,7 @@ impl Form {
     /// itself (§6.7, Connectors): every connector of a rigid joint, each
     /// entity of a tangent joint but a plane that another entity touches, and an
     /// entity of a concentric joint that has no axis. `planar` states that
-    /// every entity of the joint is a plane.
+    /// both entities that the joint relates are planes.
     fn entity(&self, kind: EntityKind, planar: bool) -> bool {
         match self {
             Self::Pairwise(Pairwise::Rigid) => true,
@@ -698,6 +696,7 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
     }
     let planar = operands
         .iter()
+        .take(2)
         .all(|operand| operand.kind == EntityKind::Plane);
     let connect = |index: usize| match operands.get(index) {
         Some(operand) => operand.connector(form.entity(operand.kind, planar)),

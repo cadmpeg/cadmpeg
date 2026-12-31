@@ -202,6 +202,84 @@ fn fillet_edge_radii_are_decoded_per_edge() {
 }
 
 #[test]
+fn fillet_and_chamfer_with_tangent_chain_true_stay_native() {
+    for (kind, extra) in [
+        ("fillet", ("radius", json!("2 mm"))),
+        ("chamfer", ("distance", json!("2 mm"))),
+    ] {
+        let mut feature = json!({
+            "id": 3,
+            "name": kind,
+            "type": kind,
+            "edges": [[10.0, 0.0, 5.0]],
+            "edge_names": ["F2:side:c1|F2:top"],
+            "tangent_chain": true
+        });
+        feature[extra.0] = extra.1;
+        let (operations, codes) = dressed(&[feature]);
+        assert_eq!(operations[2]["kind"], "native", "{kind}: {operations:?}");
+        assert!(operations[2]["value"]["native_options"]
+            .as_object()
+            .unwrap()
+            .contains_key("solidcraft:tangent_chain"));
+        assert!(codes.contains(&SolidcraftLossCode::HistoryUndecoded.kind().to_string()));
+    }
+}
+
+#[test]
+fn fillet_keeps_valid_edges_when_one_edge_name_is_unreadable() {
+    let (operations, codes) = dressed(&[json!({
+        "id": 3,
+        "name": "Fillet",
+        "type": "fillet",
+        "edges": [[10.0, 0.0, 5.0], [20.0, 5.0, 5.0]],
+        "edge_names": ["F2:side:c1|F2:top", "bad_edge"],
+        "radius": "2 mm",
+        "tangent_chain": false
+    })]);
+    let picks = &operations[2]["value"]["sets"][0]["edges"]["picks"];
+    assert_eq!(picks["kind"], "named", "{picks}");
+    let members = picks["value"].as_array().unwrap();
+    assert_eq!(members.len(), 2, "{members:?}");
+    assert_eq!(members[0]["target"]["kind"], "entity");
+    assert_eq!(members[1]["target"]["kind"], "native");
+    assert_eq!(members[1]["native"]["value"]["value"], "bad_edge");
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
+}
+
+#[test]
+fn loft_keeps_unread_slot_for_unreadable_section() {
+    let document = json!({
+        "format": "solidcraft/87",
+        "name": "PartialLoft",
+        "units": "mm",
+        "params": [],
+        "features": [
+            {"id": 1, "name": "S1", "suppressed": false, "type": "sketch",
+             "plane": {"type": "origin", "name": "XY"},
+             "sketch": {"points": [{"id": "p1", "pos": [0.0, 0.0]}],
+                        "curves": [{"id": "c1", "type": "circle", "center": 0, "radius": 5.0}]}},
+            {"id": 2, "name": "S2", "suppressed": false, "type": "sketch",
+             "plane": {"type": "offset", "base": "XY", "offset": 10.0},
+             "sketch": {"points": [{"id": "p1", "pos": [0.0, 0.0]}],
+                        "curves": [{"id": "c1", "type": "circle", "center": 0, "radius": 3.0}]}},
+            {"id": 3, "name": "Loft1", "suppressed": false, "type": "loft",
+             "sections": [
+                 {"sketch": 1, "profiles": {"type": "all"}},
+                 {"sketch": 999, "profiles": {"type": "all"}},
+                 {"sketch": 2, "profiles": {"type": "all"}}
+             ]}
+        ]
+    });
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let op = &features(&bytes)[2]["definition"]["operation"];
+    assert_eq!(op["kind"], "loft", "{op}");
+    let sections = op["value"]["sections"].as_array().unwrap();
+    assert_eq!(sections.len(), 3, "{sections:?}");
+    assert_eq!(sections[1]["form"]["picks"]["kind"], "unread");
+}
+
+#[test]
 fn extrude_fillet_regenerates_after_stripping_source() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let document = json!({"format": "solidcraft/87", "name": "Regen", "units": "mm",
@@ -268,6 +346,95 @@ fn sided_curves_profile_decodes_as_typed_or_reports_loss() {
         "sided_curves should decode as sketch_region: {ops:?}"
     );
     assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
+
+#[test]
+fn sweep_sided_curves_profile_decodes_as_typed_region() {
+    let document = json!({"format": "solidcraft/87", "name": "SweepProf", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "ProfileSketch", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [10.0, 0.0]},
+             {"id": "p3", "pos": [10.0, 10.0]}, {"id": "p4", "pos": [0.0, 10.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 2, "name": "PathSketch", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XZ"},
+         "sketch": {"points": [
+             {"id": "q1", "pos": [5.0, 0.0]}, {"id": "q2", "pos": [5.0, 20.0]}],
+          "curves": [{"id": "l1", "type": "line", "a": 0, "b": 1}]}},
+        {"id": 3, "name": "Sweep1", "suppressed": false, "type": "sweep", "sketch": 1,
+         "profiles": {"type": "sided_curves", "loops": [[
+             {"curve": "c1", "side": "left"}, {"curve": "c2", "side": "left"},
+             {"curve": "c3", "side": "left"}, {"curve": "c4", "side": "left"}]]},
+         "path_sketch": 2, "path": ["l1"], "operation": "new_body"}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    assert_eq!(
+        ops[2]["definition"]["operation"]["kind"], "sweep",
+        "{ops:?}"
+    );
+    let kind = ops[2]["definition"]["operation"]["value"]["section"]["picks"]["value"][0]["target"]
+        ["kind"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing section target kind: {}", ops[2]));
+    assert_eq!(
+        kind, "sketch_region",
+        "sweep sided_curves should decode as sketch_region: {ops:?}"
+    );
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
+
+#[test]
+fn fabrication_sided_curves_profiles_decode_as_typed_regions() {
+    let profile = json!({"type": "sided_curves", "loops": [[
+        {"curve": "c1", "side": "left"}, {"curve": "c2", "side": "left"},
+        {"curve": "c3", "side": "left"}, {"curve": "c4", "side": "left"}]]});
+    let document = json!({"format": "solidcraft/87", "name": "FabProf", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Box1", "suppressed": false, "type": "box",
+         "corner": [0.0, 0.0, 0.0], "length": "20 mm", "width": "20 mm", "height": "4 mm",
+         "operation": "new_body"},
+        {"id": 2, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [2.0, 2.0]}, {"id": "p2", "pos": [18.0, 2.0]},
+             {"id": "p3", "pos": [18.0, 18.0]}, {"id": "p4", "pos": [2.0, 18.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 3, "name": "Vents", "suppressed": false, "type": "cell_grid", "sketch": 2,
+         "profiles": profile.clone(), "mode": "cut", "shape": "hexagon", "size": "4 mm",
+         "dot_grid": "hexagonal", "web": "1 mm", "clip": "snap", "through_all": true,
+         "direction": "positive", "targets": ["Body1"]},
+        {"id": 4, "name": "Bend", "suppressed": false, "type": "living_hinge", "sketch": 2,
+         "profiles": profile, "slot_length": "8 mm", "bridge": "1 mm",
+         "row_spacing": "2 mm", "clip": "run_out", "targets": ["Body1"]},
+        {"id": 5, "name": "Missing", "suppressed": false, "type": "living_hinge", "sketch": 2,
+         "profiles": {"type": "sided_curves", "loops": [[{"curve": "nope", "side": "left"}]]},
+         "slot_length": "8 mm", "bridge": "1 mm", "row_spacing": "2 mm", "clip": "run_out",
+         "targets": ["Body1"]}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    for (index, op_kind) in [(2, "cell_field"), (3, "living_hinge")] {
+        let op = &ops[index]["definition"]["operation"];
+        assert_eq!(op["kind"], op_kind, "{op}");
+        let kind = op["value"]["region"]["picks"]["value"][0]["target"]["kind"]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing region target kind: {op}"));
+        assert_eq!(kind, "sketch_region", "{op}");
+    }
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
 }
 
 #[test]

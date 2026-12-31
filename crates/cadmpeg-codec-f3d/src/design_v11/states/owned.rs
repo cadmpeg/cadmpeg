@@ -2,12 +2,13 @@
 //! The states that a timeline item with no scope tail takes from the scopes
 //! it owns, each in the history of the component of its scope.
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
-use super::{before, scope_history, History, Kind, Part, Tail};
+use super::{before, unique_or_scope_history, History, Kind, Part, Tail};
 use crate::design_v11::records::Records;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
@@ -69,7 +70,7 @@ impl<'a> Items<'a> {
         }
     }
 
-    pub(super) fn new(records: &'a Records, histories: &'a HashMap<String, String>) -> Self {
+    pub(super) fn new(records: &'a Records, histories: &'a ScopeHistories) -> Self {
         let scopes = &records.design_parameter_scopes;
         let items = timeline_items(&records.design_feature_timelines);
         let stream_of =
@@ -304,7 +305,7 @@ fn joined(reasons: BTreeSet<String>) -> String {
 fn state<'a>(
     component: Component,
     scopes: &[&'a DesignParameterScope],
-    histories: &'a HashMap<String, String>,
+    histories: &'a ScopeHistories,
 ) -> Owned<'a> {
     let last = scopes
         .iter()
@@ -316,8 +317,7 @@ fn state<'a>(
         });
     let mut bound = scopes
         .iter()
-        .filter_map(|scope| histories.get(&scope.id))
-        .map(String::as_str)
+        .filter_map(|scope| histories.of(&scope.id))
         .collect::<BTreeSet<_>>()
         .into_iter();
     let history = bound.next().filter(|_| bound.next().is_none());
@@ -356,8 +356,7 @@ fn place(
             "the scope tail that stores state {state} flags it as rolled back or as holding no current result"
         ));
     }
-    let storing = (0..histories.len()).filter(|at| histories[*at].states.contains_key(&state));
-    let history = scope_history(histories, &owned.tail, storing).ok_or_else(|| {
+    let history = unique_or_scope_history(histories, &owned.tail, state).map_err(|_| {
         format!("the history that stores state {state} of a scope that it owns is not known")
     })?;
     let states = &histories[history].states;

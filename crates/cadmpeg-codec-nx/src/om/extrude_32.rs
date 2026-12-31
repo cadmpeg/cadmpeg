@@ -40,21 +40,18 @@ impl<B> Extrude32Frame<B> {
             .and_then(|at| at.checked_add(atoms_len))
             .ok_or("source_offset: extrusion branch end overflows")?;
         let second_offset = first_offset
-            .checked_add(super::branch_items::byte_len_sum(
-                first.as_slice(),
-                |(t, _)| t.raw().len(),
-            ))
+            .checked_add(super::compact::byte_len_sum(first.as_slice(), |(t, _)| {
+                t.raw().len()
+            }))
             .and_then(|at| at.checked_add(2_u64))
             .ok_or("source_offset: extrusion branch end overflows")?;
         let terminal_offset = second_offset
-            .checked_add(super::branch_items::byte_len_sum(
-                second.as_slice(),
-                |(t, _)| t.raw().len(),
-            ))
+            .checked_add(super::compact::byte_len_sum(second.as_slice(), |(t, _)| {
+                t.raw().len()
+            }))
             .and_then(|at| at.checked_add(2_u64))
             .ok_or("source_offset: extrusion branch end overflows")?;
-        terminal_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(terminal.raw().len()))
+        super::checked_relocate(terminal_offset, terminal.raw().len())
             .and_then(|at| at.checked_add(2_u64))
             .ok_or("source_offset: extrusion branch end overflows")?;
         Ok(Self {
@@ -149,15 +146,9 @@ fn compact_positions<B>(
     members: &BranchItems<(CompactIndexAtom, B)>,
     at: u64,
 ) -> impl Iterator<Item = (CompactIndexAtom, &B, u64)> + Clone {
-    members
-        .as_slice()
-        .iter()
-        .scan(at, |cursor, (token, binding)| {
-            let offset = *cursor;
-            *cursor =
-                cursor.checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))?;
-            Some((*token, binding, offset))
-        })
+    super::reference_index::token_offsets(members.as_slice(), at, |(token, _)| token.raw().len())
+        .zip(members.as_slice())
+        .map(|(offset, (token, binding))| (*token, binding, offset))
 }
 
 pub(crate) fn extrude_payload_32_branch(

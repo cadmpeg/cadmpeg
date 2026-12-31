@@ -20,10 +20,12 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::disjoint_set::{root, roots, union_to_least};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
-use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, counterclockwise_sweep};
+use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength};
 use cadmpeg_ir::string_values::string_values;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,15 +57,11 @@ impl Points {
             .is_some_and(|stored| (stored[0] - u).hypot(stored[1] - v) <= POINT_ROLE_AGREEMENT_MM)
     }
 
-    fn weld(
-        &mut self,
-        welds: &BTreeMap<usize, usize>,
-        entities: &mut SketchEntityMap,
-        curves: &mut [Value],
-    ) {
-        if !welds.is_empty() {
+    fn weld(&mut self, welds: Vec<usize>, entities: &mut SketchEntityMap, curves: &mut [Value]) {
+        let welds = roots(welds);
+        if welds.iter().enumerate().any(|(index, &root)| index != root) {
             self.reindex(entities, curves, |index, indices| {
-                welds.get(&index).map(|&earlier| indices[earlier])
+                (welds[index] != index).then(|| indices[welds[index]])
             });
         }
     }
@@ -147,19 +145,12 @@ impl Points {
     }
 }
 
-fn welded(welds: &BTreeMap<usize, usize>, mut point: usize) -> usize {
-    while let Some(&earlier) = welds.get(&point) {
-        point = earlier;
-    }
-    point
-}
-
-fn weld(welds: &mut BTreeMap<usize, usize>, a: usize, b: usize) -> bool {
-    let (a, b) = (welded(welds, a), welded(welds, b));
-    if a != b {
-        welds.insert(a.max(b), a.min(b));
-    }
-    a != b
+/// Welds point `a` to point `b` in the forest of the welded points, under the
+/// earlier one, and reports whether they were apart.
+fn weld(welds: &mut [usize], a: usize, b: usize) -> bool {
+    let apart = root(welds, a) != root(welds, b);
+    union_to_least(welds, a, b);
+    apart
 }
 
 /// The bits of `point`, equal for equal points.
@@ -202,9 +193,10 @@ fn free_ends(
 fn assume_joints(
     ends: &[CurveEnd],
     entities: &SketchEntityMap,
+    point_count: usize,
     constraints: &mut Vec<Value>,
 ) -> usize {
-    let mut joined = BTreeMap::new();
+    let mut joined: Vec<usize> = (0..point_count).collect();
     for constraint in constraints.iter().filter(|c| c["type"] == "coincident") {
         if let (Some(p), Some(q)) = (
             indexed_point(&constraint["p"]),
@@ -510,17 +502,27 @@ fn round_carriers(points: &[[f64; 2]], curves: &[Value]) -> Vec<Carrier> {
 }
 
 fn on_carrier(carrier: &Carrier, point: [f64; 2]) -> bool {
-    let du = point[0] - carrier.center[0];
-    let dv = point[1] - carrier.center[1];
-    let radial = du.hypot(dv);
-    if (radial - carrier.radius).abs() > CARRIER_SNAP_MM || radial == 0.0 {
+    let (Some(center), Some(radius)) = (
+        FinitePoint2::new(Point2::new(carrier.center[0], carrier.center[1])),
+        PositiveLength::new(carrier.radius),
+    ) else {
         return false;
-    }
-    let Some((start, sweep)) = carrier.span else {
-        return true;
     };
-    let margin = CARRIER_SNAP_MM / carrier.radius;
-    angle_in_sweep(dv.atan2(du), start, start + sweep, margin)
+    let curve = match carrier.span {
+        None => PlanarCurve::Circle { center, radius },
+        Some((start, sweep)) => {
+            let (Some(start), Some(end)) = (Angle::new(start), Angle::new(start + sweep)) else {
+                return false;
+            };
+            PlanarCurve::Arc {
+                center,
+                radius,
+                start,
+                end,
+            }
+        }
+    };
+    curve.passes_through(Point2::new(point[0], point[1]), CARRIER_SNAP_MM)
 }
 
 /// Millimetres. Two round carriers count as the same circle when their centers
@@ -1330,14 +1332,15 @@ fn constraint(
             use cadmpeg_ir::design::options::NativeOption;
             let op_type = &kind.as_str()["solidcraft:".len()..];
             let fields_key = cadmpeg_ir::codec_name!("solidcraft:operand_fields");
-            let Some(NativeOption::Text(Dimension::Literal(field_list))) =
-                native_options.get(&fields_key)
+            let Some(field_list) = native_options
+                .get(&fields_key)
+                .and_then(NativeOption::literal_text)
             else {
                 return Err(refuse(&format!(
                     "{op_type} is missing solidcraft:operand_fields"
                 )));
             };
-            let fields: Vec<_> = field_list.as_str().split(',').collect();
+            let fields: Vec<_> = field_list.split(',').collect();
             if fields.len() != operands.len() {
                 return Err(refuse(&format!(
                     "{op_type} operand field count does not match operands"
@@ -2180,7 +2183,7 @@ pub(super) fn record(
     let ends = free_ends(&entities, &outputs, &curves, &points.0);
     snap_line_ends_onto_rounds(&mut points.0, &curves, &fixed_points);
     let mut constraints = Vec::new();
-    let mut welds = BTreeMap::new();
+    let mut welds: Vec<usize> = (0..points.0.len()).collect();
     let offsets = offset::lower_all(
         &Construct {
             source,
@@ -2202,7 +2205,7 @@ pub(super) fn record(
         })
         .collect();
     pattern::join_copies(&copied, &entities, &points.0, &mut welds);
-    points.weld(&welds, &mut entities, &mut curves);
+    points.weld(welds, &mut entities, &mut curves);
     let mut patterns = Vec::new();
     for entry in relations {
         let relation = &entry.relation;
@@ -2238,7 +2241,7 @@ pub(super) fn record(
             done => done?,
         }
     }
-    let assumed = assume_joints(&ends, &entities, &mut constraints);
+    let assumed = assume_joints(&ends, &entities, points.0.len(), &mut constraints);
     if assumed > 0 {
         lineage.losses.borrow_mut().push(
             crate::loss::SolidcraftLossCode::WriterSketchJointAssumed.note(format!(

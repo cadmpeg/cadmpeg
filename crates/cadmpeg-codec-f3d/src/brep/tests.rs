@@ -203,7 +203,8 @@ fn a_body_group_links_its_design_id_and_tells_whether_it_states_its_length() {
                 })
                 .collect(),
         );
-        let read = body_link_groups(&attribute).unwrap();
+        let (read, malformed) = body_link_groups(&attribute).unwrap();
+        assert!(!malformed);
         assert_eq!(
             read.iter()
                 .map(|group| (
@@ -706,4 +707,166 @@ fn generic_tag_payload_retains_token_integer() {
             assert_eq!(tags[0].design_references, [-302]);
         }
     }
+}
+
+#[test]
+fn groups_with_an_empty_token_leave_the_other_groups_and_one_counted_loss() {
+    let tag_group = |length: i64, token: &str, reference: i64| {
+        [
+            AttributeValue::Integer(length),
+            AttributeValue::String(token.into()),
+            AttributeValue::Integer(0),
+            AttributeValue::Integer(1),
+            AttributeValue::Integer(reference),
+            AttributeValue::Integer(0),
+        ]
+    };
+    let attribute = |face: &str, groups: [[AttributeValue; 6]; 2]| {
+        generic_tag_attribute(
+            AttributeTarget::Face(FaceId::mint(face).unwrap()),
+            (3, 3),
+            2,
+            groups.concat(),
+        )
+    };
+    let brep = Brep::from_asm(AsmBrep {
+        attributes: vec![
+            attribute(
+                "f3d:test:face#1",
+                [tag_group(0, "", 302), tag_group(2, "97", 303)],
+            ),
+            attribute(
+                "f3d:test:face#2",
+                [tag_group(0, "", 302), tag_group(0, "", 304)],
+            ),
+            attribute(
+                "f3d:test:face#3",
+                [tag_group(1, " ", 302), tag_group(2, "97", 303)],
+            ),
+        ],
+        ..AsmBrep::default()
+    })
+    .unwrap();
+    let tags = brep.persistent_subentity_tags.iter();
+    assert_eq!(
+        tags.map(|tag| (tag.token.as_str(), tag.ordinal))
+            .collect::<Vec<_>>(),
+        [("97", 0)]
+    );
+    let losses = brep.framing_losses.iter();
+    assert_eq!(
+        losses
+            .map(|loss| (loss.code.clone(), loss.count))
+            .collect::<Vec<_>>(),
+        [
+            (
+                crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind(),
+                Some(1)
+            ),
+            (
+                crate::loss::F3dLossCode::PersistentSubentityTagUnnamed.kind(),
+                Some(3)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn malformed_generic_tag_group_records_framing_loss() {
+    let malformed = generic_tag_attribute(
+        AttributeTarget::Face(FaceId::mint("f3d:test:face#1").unwrap()),
+        (3, 3),
+        1,
+        vec![
+            AttributeValue::Integer(7),
+            AttributeValue::String("97".into()),
+            AttributeValue::Integer(1),
+            AttributeValue::Integer(1),
+            AttributeValue::Integer(-302),
+            AttributeValue::Integer(0),
+            // Trailing extra integer invalidates the group payload.
+            AttributeValue::Integer(99),
+        ],
+    );
+    let brep = Brep::from_asm(AsmBrep {
+        attributes: vec![malformed.clone()],
+        ..AsmBrep::default()
+    })
+    .unwrap();
+    assert!(brep.persistent_subentity_tags.is_empty());
+    assert!(
+        brep.framing_losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "expected PersistentSubentityTagUnreadable loss, got {:?}",
+        brep.framing_losses
+    );
+
+    // Negative group_count must also be flagged as malformed, not dropped silently.
+    let negative = generic_tag_attribute(
+        AttributeTarget::Face(FaceId::mint("f3d:test:face#2").unwrap()),
+        (3, 3),
+        -1,
+        Vec::new(),
+    );
+    let brep = Brep::from_asm(AsmBrep {
+        attributes: vec![negative],
+        ..AsmBrep::default()
+    })
+    .unwrap();
+    assert!(
+        brep.framing_losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "negative group_count should emit PersistentSubentityTagUnreadable, got {:?}",
+        brep.framing_losses
+    );
+
+    // model_graph with ModelingHistory (without native f3d) also collects the loss.
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let graph = super::model_graph(
+        &ctx,
+        AsmBrep {
+            attributes: vec![malformed],
+            ..AsmBrep::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        graph
+            .framing_losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "model_graph with ModelingHistory should emit PersistentSubentityTagUnreadable, got {:?}",
+        graph.framing_losses
+    );
+
+    // body_link_groups reports negative group_count as malformed.
+    let negative_body = generic_tag_attribute(
+        AttributeTarget::Body(BodyId::mint("f3d:test:body#1").unwrap()),
+        (3, 3),
+        -1,
+        Vec::new(),
+    );
+    let (groups, malformed) = body_link_groups(&negative_body).unwrap();
+    assert!(groups.is_empty() && malformed);
+    let brep = Brep::from_asm(AsmBrep {
+        attributes: vec![negative_body.clone()],
+        ..AsmBrep::default()
+    })
+    .unwrap();
+    assert!(
+        brep.framing_losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.kind()),
+        "Brep::from_asm should collect negative body group_count loss, got {:?}",
+        brep.framing_losses
+    );
 }

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::disjoint_set::flips;
+use cadmpeg_ir::disjoint_set::{flips, opposed_pair};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{
@@ -30,9 +30,9 @@ use cadmpeg_ir::CadIr;
 
 use super::mesh::circle_form;
 use super::{
-    centroid, cross, distance, endpoint_box_matches, fit_plane, parse_count, parse_point_row,
-    point_bounds, point_run_id, polygon_normal, sub, unit, vertex_index, DisplaySpine,
-    PointRunModel, MIN_ROW_BYTES,
+    centroid, distance, endpoint_box_matches, fit_plane, parse_count, parse_point_row,
+    point_bounds, point_run_id, polygon_normal, unit, vertex_index, DisplaySpine, PointRunModel,
+    MIN_ROW_BYTES,
 };
 use crate::boundary_roles::{outer_boundary, project_source_point, OuterBoundary};
 use crate::face_family::FaceFamilies;
@@ -44,6 +44,7 @@ use crate::families::standard::records::{
 };
 use crate::nurbs::LaneRefusals;
 use crate::wire::records::vertex_table;
+use cadmpeg_ir::math::array::{cross, sub};
 
 pub(super) const CARRIER_TOL: f64 = 2.0e-3;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
@@ -452,12 +453,12 @@ fn fit_circle_curve(row: &[[f64; 3]]) -> Option<CurveForm> {
     let ab = sub(b, a);
     let ac = sub(c, a);
     let normal = cross(ab, ac);
-    let nn = normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2];
+    let nn = cadmpeg_ir::math::array::dot(normal, normal);
     if nn <= 1.0e-18 {
         return None;
     }
-    let ab2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-    let ac2 = ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2];
+    let ab2 = cadmpeg_ir::math::array::dot(ab, ab);
+    let ac2 = cadmpeg_ir::math::array::dot(ac, ac);
     let term = [
         ab2 * ac[0] - ac2 * ab[0],
         ab2 * ac[1] - ac2 * ab[1],
@@ -637,7 +638,7 @@ fn assign_face_senses(
         let samples = loop_samples(outer, rows)?;
         let newell = polygon_normal(&samples)?;
         let normal = sense_normal(face, newell)?;
-        let alignment = newell[0] * normal[0] + newell[1] * normal[1] + newell[2] * normal[2];
+        let alignment = cadmpeg_ir::math::array::dot(newell, normal);
         if !alignment.is_finite() || alignment == 0.0 {
             return None;
         }
@@ -649,7 +650,7 @@ fn assign_face_senses(
 fn sense_normal(face: &FaceCarrier, newell: [f64; 3]) -> Option<[f64; 3]> {
     let length = distance(newell, [0.0; 3]);
     if let Some(normal) = normal_of(face.aabb_center, &face.geometry) {
-        let alignment = newell[0] * normal[0] + newell[1] * normal[1] + newell[2] * normal[2];
+        let alignment = cadmpeg_ir::math::array::dot(newell, normal);
         if alignment.is_finite() && alignment.abs() > NEWELL_PARALLEL * length {
             return Some(normal);
         }
@@ -661,11 +662,10 @@ fn sense_normal(face: &FaceCarrier, newell: [f64; 3]) -> Option<[f64; 3]> {
         .copied()
         .fold(0.0_f64, f64::max)
         .max(1.0);
-    let offset = [
-        face.aabb_center[0] + direction[0] * step,
-        face.aabb_center[1] + direction[1] * step,
-        face.aabb_center[2] + direction[2] * step,
-    ];
+    let offset = cadmpeg_ir::math::array::add(
+        face.aabb_center,
+        cadmpeg_ir::math::array::scale(direction, step),
+    );
     normal_of(offset, &face.geometry)
 }
 
@@ -680,10 +680,7 @@ fn orient_shell(faces: &mut [FaceCycles], ends: &[(usize, usize)]) -> Option<()>
     }
     let pairs = uses
         .iter()
-        .map(|uses| match uses[..] {
-            [(first, along), (second, other)] => Some((first, second, along == other)),
-            _ => None,
-        })
+        .map(|uses| opposed_pair(uses.iter().copied()))
         .collect::<Option<Vec<_>>>()?;
     let unfixed = faces.iter().map(|_| None).collect::<Vec<_>>();
     let found = flips(&unfixed, pairs);
@@ -726,7 +723,7 @@ fn orient_loop(ring: &mut [CoedgeUse], samples: &[[f64; 3]], face: &FaceCarrier)
     let Some(normal) = normal_of(center, &face.geometry) else {
         return;
     };
-    let alignment = newell[0] * normal[0] + newell[1] * normal[1] + newell[2] * normal[2];
+    let alignment = cadmpeg_ir::math::array::dot(newell, normal);
     if !alignment.is_finite() || alignment.abs() <= NEWELL_PARALLEL * length {
         return;
     }

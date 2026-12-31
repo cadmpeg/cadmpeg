@@ -1852,14 +1852,14 @@ impl<'a> Builder<'a> {
             &self.tables,
             cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.context),
         )?;
+        self.tables.collapsed_curveless_coedges = self
+            .tables
+            .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
         self.tables.implicit_outer_bounds =
             self.implicit_outer_bounds_parallel(workers, &support_feet)?;
         self.tables.seam_rings =
             self.tables
                 .seam_rings_parallel(self.context, workers, &support_feet)?;
-        self.tables.collapsed_curveless_coedges = self
-            .tables
-            .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
         self.tables.zero_area_faces = self.tables.find_zero_area_faces();
         self.tables.turned_spheres = sphere_frame::turned_spheres(&self.tables);
         Ok(())
@@ -2620,7 +2620,7 @@ impl<'a> Builder<'a> {
         let mut base_styled_items: FastMap<u64, Ref> = FastMap::default();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
-            let Meshed::Definition { color: own, .. } = &mesh.of else {
+            let Some((_, (own, _))) = cadmpeg_ir::display::mesh_display(mesh) else {
                 continue;
             };
             if own.is_none() && !display.bindings(&mesh.id).is_empty() {
@@ -3305,6 +3305,13 @@ impl<'a> Builder<'a> {
                 format!("instance path '{path}' names no occurrence of the document; its bodies and placement were not applied"),
             );
         }
+        if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::DependencyCycleBroken.note(
+            "STEP",
+            "breaks cyclic product-definition occurrence references",
+            graph.cyclic_occurrences.iter().map(OccurrenceId::as_str),
+        ) {
+            self.losses.push(loss);
+        }
         for (definition, bodies) in &graph.omitted {
             if !bodies.is_empty() && !graph.suppressed_definitions.contains(definition) {
                 self.loss(
@@ -3402,6 +3409,7 @@ impl<'a> Builder<'a> {
         }
         let mut representation_placements = HashMap::<ProductDefinitionId, Vec<Ref>>::new();
         let mut occurrence_placements = HashMap::<OccurrenceId, OccurrencePlacement>::new();
+        let mut unplaced_occurrences = Vec::<OccurrenceId>::new();
         for occurrence in &occurrences {
             let Some(parent_product) = owners
                 .get(&occurrence.id)
@@ -3416,6 +3424,9 @@ impl<'a> Builder<'a> {
             let Some(&from) = product_origins.get(child_product) else {
                 continue;
             };
+            if occurrence.transform.is_none() {
+                unplaced_occurrences.push(occurrence.id.clone());
+            }
             let transform = occurrence.transform.unwrap_or_default();
             if let Some(frame) = transform.proper_rigid_frame() {
                 let rows = transform.rows();
@@ -3577,6 +3588,13 @@ impl<'a> Builder<'a> {
                 .get(&occurrence.id)
                 .map_or(0, |(_, position)| *position)
         });
+        if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "STEP",
+            "places occurrences without a stated placement at the origin",
+            unplaced_occurrences.iter().map(OccurrenceId::as_str),
+        ) {
+            self.losses.push(loss);
+        }
         let mut child_counts = HashMap::<ProductDefinitionId, usize>::new();
         for product in &products {
             if product.kind == Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly)
@@ -6638,6 +6656,8 @@ impl Builder<'_> {
                         .as_deref()
                         .is_some_and(|schema| schema != "step_surface_style")
                     || appearance.category.is_some()
+                    || !appearance.textures.is_empty()
+                    || appearance.library_id.is_some()
                     || !appearance.properties.is_empty()
                     || alpha_unwritable
                     || bindings.is_empty()
@@ -6656,18 +6676,22 @@ impl Builder<'_> {
                 ),
             );
         }
-        let lossy_binding_metadata = self
+        let mut lossy_binding_ids: Vec<&str> = self
             .ir
             .model
             .appearance_bindings
             .iter()
-            .filter(|binding| !binding.channels.is_empty())
-            .count();
-        if lossy_binding_metadata > 0 {
+            .filter(|binding| !binding.channels.is_empty() || binding.precedence.is_some())
+            .map(|binding| binding.id.as_str())
+            .collect();
+        if !lossy_binding_ids.is_empty() {
+            lossy_binding_ids.sort_unstable();
             self.loss(
                 StepLossCode::AppearanceBindingMetadataReduced,
                 format!(
-                    "{lossy_binding_metadata} appearance binding(s) carry source object or channel metadata not represented in STEP"
+                    "{} appearance binding(s) carry source object, channel, or precedence metadata not represented in STEP: {}",
+                    lossy_binding_ids.len(),
+                    listed(&lossy_binding_ids)
                 ),
             );
         }

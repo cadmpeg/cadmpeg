@@ -14,10 +14,14 @@ pub(crate) enum PrincipalPlane {
 impl PrincipalPlane {
     pub(crate) const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
 
+    /// The source ordinals of the built-in planes, in the order of [`Self::ALL`].
+    pub(crate) const ORDINALS: [u32; 3] = [2, 3, 4];
+
     pub(crate) fn from_ordinal(ordinal: u32) -> Option<Self> {
         Self::ALL
-            .get(usize::try_from(ordinal.checked_sub(2)?).ok()?)
-            .copied()
+            .into_iter()
+            .zip(Self::ORDINALS)
+            .find_map(|(plane, stated)| (stated == ordinal).then_some(plane))
     }
 }
 
@@ -235,20 +239,18 @@ pub(crate) enum TreeNodeRole {
 }
 
 pub(crate) fn are_variants(left: &str, right: &str) -> bool {
-    let kind = |name| match name {
-        "moBossThin_c" | "moCutThin_c" => NativeClassKind::Extrusion,
-        _ => native_object_class(name),
-    };
-    let left = kind(left);
+    let left = native_object_class(left);
     matches!(
         left,
         NativeClassKind::Extrusion | NativeClassKind::ProfileFeature
-    ) && left == kind(right)
+    ) && left == native_object_class(right)
 }
 
 pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
     match name {
-        "moExtrusion_c" | "moICE_c" | "moCut_c" => NativeClassKind::Extrusion,
+        "moExtrusion_c" | "moICE_c" | "moCut_c" | "moBossThin_c" | "moCutThin_c" => {
+            NativeClassKind::Extrusion
+        }
         "moExtruRefSurface_c" => NativeClassKind::SurfaceExtrusion,
         "Fillet_c" => NativeClassKind::Fillet,
         "Chamfer_c" => NativeClassKind::Chamfer,
@@ -650,6 +652,30 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_triplet_at_the_first_source_ids_has_principal_plane_identity() {
+        let triplet = |first: u32| {
+            [0, 1, 2].map(|offset| Feature {
+                source_id: FeatureSource::from_value(first + offset),
+                ..feature("Feature", "Plane", "Plane", Some("moRefPlane_c"))
+            })
+        };
+        let roles = |planes: &[Feature]| {
+            planes
+                .iter()
+                .map(|plane| principal_plane_with_siblings(plane, planes))
+                .collect::<Vec<_>>()
+        };
+        let named = [
+            Some(PrincipalPlane::Front),
+            Some(PrincipalPlane::Top),
+            Some(PrincipalPlane::Right),
+        ];
+        assert_eq!(roles(&triplet(1)), named);
+        assert_eq!(roles(&triplet(2)), named);
+        assert_eq!(roles(&triplet(3)), [None; 3]);
+    }
+
+    #[test]
     fn conflicting_native_identities_are_not_classified() {
         assert_eq!(
             classify(&feature(
@@ -660,5 +686,19 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn thin_extrusion_classes_are_extrusions() {
+        for class in ["moBossThin_c", "moCutThin_c"] {
+            assert_eq!(
+                super::native_object_class(class),
+                super::NativeClassKind::Extrusion
+            );
+            assert_eq!(
+                classify(&feature("Feature", "arbitrary", "Custom", Some(class))),
+                Some(FeatureClass::Extrude)
+            );
+        }
     }
 }

@@ -53,7 +53,57 @@ impl From<&CylinderSurface> for CylinderEquation {
     }
 }
 
+impl From<&crate::surface::PositionalCylinderFrame> for CylinderEquation {
+    fn from(frame: &crate::surface::PositionalCylinderFrame) -> Self {
+        Self {
+            origin: frame.frame().origin(),
+            axis: frame.frame().axis(),
+            ref_direction: frame.frame().ref_direction(),
+            radius: frame.radius().get(),
+        }
+    }
+}
+
 impl CylinderEquation {
+    /// Whether two stored cylinders have the same oriented frame, radius, and
+    /// axis line within `tolerance` (relative to coordinate and radius scale).
+    pub(in crate::decode) fn same_oriented_frame(&self, other: &Self, tolerance: f64) -> bool {
+        let close = |a: [f64; 3], b: [f64; 3]| {
+            a.into_iter()
+                .zip(b)
+                .all(|(l, r)| (l - r).abs() <= tolerance * l.abs().max(r.abs()).max(1.0))
+        };
+        let (Some(axis), Some(other_axis)) =
+            (unit_direction(self.axis), unit_direction(other.axis))
+        else {
+            return false;
+        };
+        let (Some(ref_dir), Some(other_ref)) = (
+            unit_direction(self.ref_direction),
+            unit_direction(other.ref_direction),
+        ) else {
+            return false;
+        };
+        let scale = self
+            .origin
+            .into_iter()
+            .chain(other.origin)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        let radius_scale = self.radius.abs().max(other.radius.abs()).max(1.0);
+        close((*axis.as_raw()).into(), (*other_axis.as_raw()).into())
+            && close((*ref_dir.as_raw()).into(), (*other_ref.as_raw()).into())
+            && (self.radius - other.radius).abs() <= tolerance * radius_scale
+            && parallel::lines(
+                (Point3::from(self.origin), axis),
+                (Point3::from(other.origin), other_axis),
+                tolerance,
+            )
+            .is_some_and(|(sense, distance)| {
+                sense == cadmpeg_ir::topology::Sense::Forward && distance <= tolerance * scale
+            })
+    }
+
     /// Whether two stored cylinders are one: their radii agree and their axes
     /// are one line.
     pub(in crate::decode) fn is_same(&self, other: &Self) -> bool {
@@ -352,10 +402,7 @@ fn carrier_quadric(carrier: CarrierEquation) -> Option<QuadricEquation> {
             if dot(axis, x_axis).abs() > EPS_ORTHO {
                 return None;
             }
-            let y_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(axis)
-                    .cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-            );
+            let y_axis = crate::vecmath::cross(axis, x_axis);
             let slope = cone.half_angle.tan();
             let x_projection = outer_product(x_axis, x_axis);
             let y_projection = outer_product(y_axis, y_axis);
@@ -436,10 +483,7 @@ pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 
                 let a = planes[first];
                 let b = planes[second];
                 let c = planes[third];
-                let b_cross_c = <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(b.normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(c.normal)),
-                );
+                let b_cross_c = crate::vecmath::cross(b.normal, c.normal);
                 let determinant = dot(a.normal, b_cross_c);
                 if determinant.abs() <= EPS_AGREE {
                     continue;
@@ -449,14 +493,8 @@ pub(in crate::decode) fn solve_planes(planes: &[PlaneEquation]) -> Option<[f64; 
                     dot(b.normal, b.origin),
                     dot(c.normal, c.origin),
                 ];
-                let c_cross_a = <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(c.normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(a.normal)),
-                );
-                let a_cross_b = <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(a.normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(b.normal)),
-                );
+                let c_cross_a = crate::vecmath::cross(c.normal, a.normal);
+                let a_cross_b = crate::vecmath::cross(a.normal, b.normal);
                 let point = [0, 1, 2].map(|axis| {
                     (distances[0] * b_cross_c[axis]
                         + distances[1] * c_cross_a[axis]
@@ -1370,14 +1408,10 @@ pub(in crate::decode) fn intersect_plane_with_two_quadrics(
         2
     };
     let reference = reference_axes[index];
-    let Some(u_axis) = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(reference)),
-    )) else {
+    let Some(u_axis) = normalize(crate::vecmath::cross(normal, reference)) else {
         return Ok(Vec::new());
     };
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(normal, u_axis);
     let Some(first_quadric) = carrier_quadric(first) else {
         return Ok(Vec::new());
     };
@@ -1498,20 +1532,14 @@ pub(in crate::decode) fn intersect_plane_with_circle(
     else {
         return Vec::new();
     };
-    let direction = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(plane_normal)
-            .cross(cadmpeg_ir::math::Vector3::from(circle_normal)),
-    );
+    let direction = crate::vecmath::cross(plane_normal, circle_normal);
     let sine = direction[0].hypot(direction[1]).hypot(direction[2]);
     if sine <= EPS_PLANE_CIRCLE_PARALLEL {
         return Vec::new();
     }
     let radius = radius.get();
     let direction = direction.map(|value| value / sine);
-    let radial_direction = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(circle_normal)
-            .cross(cadmpeg_ir::math::Vector3::from(direction)),
-    );
+    let radial_direction = crate::vecmath::cross(circle_normal, direction);
     let relative = std::array::from_fn(|index| plane.origin[index] - center[index]);
     let distance = dot(plane_normal, relative) / sine;
     let Some(parameters) = line_circle_intersections(

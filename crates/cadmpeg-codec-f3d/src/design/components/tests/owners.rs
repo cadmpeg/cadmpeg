@@ -216,6 +216,7 @@ fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
                 carrier_record_index: 98,
                 frame_bytes: Vec::new().into(),
                 transform: Some(rows(6.0).try_into().unwrap()),
+                last_operation_record_index: None,
                 superseded: false,
             });
         if owner.is_none() {
@@ -290,6 +291,7 @@ fn a_component_path_outranks_an_owner_that_only_a_sourced_frame_places() {
                 carrier_record_index: 98,
                 frame_bytes: Vec::new().into(),
                 transform: Some(rows.try_into().unwrap()),
+                last_operation_record_index: None,
                 superseded: false,
             });
         let projection =
@@ -401,6 +403,7 @@ fn an_unreached_owner_keeps_its_occurrence_beside_a_sourced_frame() {
         carrier_record_index: 98,
         frame_bytes: Vec::new().into(),
         transform: Some(rows.try_into().unwrap()),
+        last_operation_record_index: None,
         superseded: false,
     });
     let [alone, both] = [&carriers[..1], &carriers[..]].map(|occurrences| {
@@ -879,4 +882,31 @@ fn a_roster_body_that_the_definition_of_its_component_does_not_hold_stays_unreso
         &projection,
         F3dLossCode::ComponentBodyOwnerRosterAssumed
     ));
+}
+
+#[test]
+fn owner_placement_prefers_non_superseded_current_pose() {
+    let (mut carriers, components) = nested_fixture();
+    carriers.pop();
+    let mut rows = crate::xref::IDENTITY_ROWS;
+    rows[0][3] = 42.0;
+    carriers[0].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
+        carrier_record_index: 900,
+        frame_bytes: Vec::new().into(),
+        transform: Some(rows.try_into().unwrap()),
+        superseded: false,
+        last_operation_record_index: None,
+    });
+    let sources = super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &carriers,
+        paths: &[],
+        components: &components,
+        body_bindings: &[],
+        bodies: None,
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    };
+    let placed = super::super::owners::placement(&sources, super::STREAM, COMPONENT_ROOT).unwrap();
+    assert_eq!(placed.rows()[0][3], 420.0);
 }

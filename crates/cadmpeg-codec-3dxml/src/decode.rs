@@ -10,8 +10,10 @@ use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
+use cadmpeg_ir::ids::{AppearanceBindingId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
@@ -20,13 +22,22 @@ use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::container::{
     self, collect_manifest_declared, collect_model_declared, insert_attribute, OpenedSource,
-    RepPayloadKind, MAX_ROOT_XML_BYTES,
+    RepPayloadKind, MAX_AUX_XML_BYTES, MAX_REP_XML_BYTES, MAX_ROOT_XML_BYTES,
 };
 use crate::loss::ThreeDxmlLossCode;
+use crate::materials::{MaterialCatalog, MaterialStats};
+use crate::tessellation::{self, AppearanceCache, ParsedXmlRep, RepLowerSink};
+use crate::views;
 use crate::xml::{self, ModelInventory, RepRefRecord};
 
 // resource-cap: MAX_PROBED_REP_MEMBERS = 4
 const MAX_PROBED_REP_MEMBERS: usize = 256;
+
+// resource-cap: MAX_DECODED_XML_REPS = 4
+const MAX_DECODED_XML_REPS: usize = 4096;
+
+// resource-cap: MAX_AUX_XML_DOCS = 4
+const MAX_AUX_XML_DOCS: usize = 64;
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
@@ -34,7 +45,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
     let mut declared: Vec<(NonBlankString, String)> = Vec::new();
 
-    let (dialect, inventory, archive_counts) = match &opened.source {
+    let (dialect, inventory, archive_counts, archive_ctx) = match &opened.source {
         OpenedSource::Archive {
             snapshot,
             manifest_member,
@@ -67,7 +78,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 manifest.as_deref(),
                 inventory.as_ref(),
             );
-            (dialect, inventory, Some(counts))
+            let root_member = manifest
+                .as_deref()
+                .and_then(|info| info.root_member.as_deref());
+            (
+                dialect,
+                inventory,
+                Some(counts),
+                Some((snapshot, root_member)),
+            )
         }
         OpenedSource::StandaloneXml { view } => {
             let inventory = if ctx.container_only() {
@@ -76,7 +95,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 read_standalone_root_document(ctx, *view, &mut losses)?
             };
             let dialect = container::classify_standalone_dialect(inventory.as_ref());
-            (dialect, inventory, None)
+            (dialect, inventory, None, None)
         }
     };
 
@@ -87,14 +106,58 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     let mut ir = CadIr::empty();
     let mut structure_stats = ProductStructureStats::default();
+    let mut tess_stats = TessellationStats::default();
+    let mut mat_stats = MaterialStats::default();
     if !ctx.container_only() {
+        let mut appearances = AppearanceCache::default();
         if let Some(inventory) = &inventory {
-            structure_stats = build_product_structure(ctx, inventory, &mut ir)?;
+            let (stats, graph) = build_product_structure(ctx, inventory, &mut ir)?;
+            structure_stats = stats;
+
+            tess_stats = lower_representations(
+                ctx,
+                archive_ctx.map(|(snap, _)| snap),
+                inventory,
+                &graph,
+                &mut appearances,
+                &mut ir,
+                &mut losses,
+            )?;
+
+            let catalog = load_material_catalog(
+                ctx,
+                archive_ctx,
+                inventory,
+                &mut ir,
+                &mut mat_stats,
+                &mut losses,
+            )?;
+            let mut view_sink = ViewApplySink {
+                graph: &graph,
+                catalog: &catalog,
+                appearances: &mut appearances,
+                ir: &mut ir,
+                mat_stats: &mut mat_stats,
+                losses: &mut losses,
+            };
+            apply_default_view_properties(ctx, inventory, &mut view_sink)?;
+            let root_def_id = graph
+                .root_def_index
+                .and_then(|idx| ir.model.product_definitions.get(idx))
+                .map(|def| def.id.clone());
+            views::lower_viewpoints(ctx, &inventory.viewpoints, root_def_id.as_ref(), &mut ir)?;
+            // If all material domains in the catalog resolved cleanly and we had no failures,
+            // keep has_opaque_material_payload accurate.
+            if !catalog.opaque_domain_ids.is_empty() {
+                mat_stats.has_opaque_material_payload = true;
+            }
         }
         emit_losses(
             inventory.as_ref(),
             archive_counts.as_ref(),
             &structure_stats,
+            &tess_stats,
+            &mat_stats,
             &mut losses,
         );
     }
@@ -102,7 +165,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     ir.source = Some(SourceMeta::classified(dialect.layers(declared), attributes));
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
 
     Ok(Decoded {
@@ -148,12 +214,15 @@ impl ArchiveMemberCounts {
             increment_u64(&mut counts.total);
             let name = &entry.name;
             if container::has_extension(name, "3drep") {
-                increment_u64(&mut counts.representations);
+                let mut is_xml_techrep = false;
                 if probe_payloads && probed < MAX_PROBED_REP_MEMBERS {
                     probed = probed.checked_add(1).unwrap_or(probed);
                     match container::probe_rep_payload_kind(ctx, root, entry)? {
                         Some(RepPayloadKind::XmlTessellated) => {
                             increment_u64(&mut counts.xml_3drep);
+                        }
+                        Some(RepPayloadKind::XmlTechrep) => {
+                            is_xml_techrep = true;
                         }
                         Some(RepPayloadKind::BinaryCatiaV5V6) => {
                             increment_u64(&mut counts.binary_catia_3drep);
@@ -167,6 +236,9 @@ impl ArchiveMemberCounts {
                         }
                         None => {}
                     }
+                }
+                if !is_xml_techrep {
+                    increment_u64(&mut counts.representations);
                 }
             } else if container::has_extension(name, "cgr") {
                 increment_u64(&mut counts.representations);
@@ -218,6 +290,29 @@ impl ArchiveMemberCounts {
 struct ProductStructureStats {
     dangling_links: u64,
     cyclic_links: u64,
+}
+
+#[derive(Debug, Default)]
+struct ProductGraphMaps {
+    def_index_by_xml_id: BTreeMap<String, usize>,
+    occ_index_by_xml_id: BTreeMap<String, usize>,
+    root_def_index: Option<usize>,
+}
+
+#[derive(Debug, Default)]
+struct TessellationStats {
+    decoded_xml_rep_decls: u64,
+    decoded_xml_rep_members: BTreeSet<String>,
+    missing_or_failed_xml_reps: u64,
+}
+
+struct ViewApplySink<'a> {
+    graph: &'a ProductGraphMaps,
+    catalog: &'a MaterialCatalog,
+    appearances: &'a mut AppearanceCache,
+    ir: &'a mut CadIr,
+    mat_stats: &'a mut MaterialStats,
+    losses: &'a mut Vec<LossNote>,
 }
 
 fn record_manifest_attributes(
@@ -649,10 +744,11 @@ fn build_product_structure(
     ctx: &DecodeContext<'_>,
     inventory: &ModelInventory,
     ir: &mut CadIr,
-) -> Result<ProductStructureStats, CodecError> {
+) -> Result<(ProductStructureStats, ProductGraphMaps), CodecError> {
     let mut stats = ProductStructureStats::default();
+    let mut graph = ProductGraphMaps::default();
     if inventory.product_refs.is_empty() {
-        return Ok(stats);
+        return Ok((stats, graph));
     }
 
     // Deduplicate product references by XML id, preserving document order.
@@ -838,7 +934,12 @@ fn build_product_structure(
         ctx.charge_entities(1, "3DXML product occurrence")?;
         defs[parent_idx].occurrences.push(occ_id);
         adjacency[parent_idx].push(child_idx);
+        let occ_pos = ir.model.occurrences.len();
         ir.model.occurrences.push(occurrence);
+        graph
+            .occ_index_by_xml_id
+            .entry(inst.id.clone())
+            .or_insert(occ_pos);
     }
 
     for def in &mut defs {
@@ -855,7 +956,491 @@ fn build_product_structure(
     ir.model.product_definitions.push(root_def);
     ir.model.product_definitions.extend(defs);
 
+    for (xml_id, orig_idx) in id_to_index {
+        let final_idx = match orig_idx.cmp(&root_idx) {
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Less => orig_idx.checked_add(1).unwrap_or(orig_idx),
+            std::cmp::Ordering::Greater => orig_idx,
+        };
+        graph
+            .def_index_by_xml_id
+            .insert(xml_id.to_owned(), final_idx);
+    }
+    graph.root_def_index = Some(0);
+
+    Ok((stats, graph))
+}
+
+fn lower_representations(
+    ctx: &DecodeContext<'_>,
+    snapshot: Option<&ArchiveSnapshot<'_>>,
+    inventory: &ModelInventory,
+    graph: &ProductGraphMaps,
+    appearances: &mut AppearanceCache,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<TessellationStats, CodecError> {
+    let mut stats = TessellationStats::default();
+    let Some(root_def_idx) = graph.root_def_index else {
+        // Standalone XML with inline XMLRepresentation and no ProductStructure:
+        // skip attaching meshes unless a product definition owns them.
+        return Ok(stats);
+    };
+
+    let rep_by_id: BTreeMap<&str, &RepRefRecord> = inventory
+        .rep_refs
+        .iter()
+        .map(|rep| (rep.id.as_str(), rep))
+        .collect();
+
+    // Group rep references by owning ProductDefinition index.
+    let mut rep_assignments: Vec<(usize, &RepRefRecord)> = Vec::new();
+    let mut seen_rep_ids: BTreeSet<&str> = BTreeSet::new();
+    for inst_rep in &inventory.rep_instances {
+        let (Some(owner_xml), Some(rep_xml)) = (
+            inst_rep.aggregated_by.as_deref(),
+            inst_rep.instance_of.as_deref(),
+        ) else {
+            continue;
+        };
+        let (Some(&def_idx), Some(&rep)) = (
+            graph.def_index_by_xml_id.get(owner_xml),
+            rep_by_id.get(rep_xml),
+        ) else {
+            continue;
+        };
+        seen_rep_ids.insert(rep.id.as_str());
+        rep_assignments.push((def_idx, rep));
+    }
+
+    // Track parsed XML reps by lowercased archive member name so shared .3DRep
+    // members are expanded and parsed at most once.
+    let mut parsed_cache: BTreeMap<String, Option<ParsedXmlRep>> = BTreeMap::new();
+    let mut decoded_count: usize = 0;
+
+    // 1. Lower inline <XMLRepresentation> elements first.
+    for (inline_idx, inline_rep) in inventory.inline_xml_reps.iter().enumerate() {
+        if decoded_count >= MAX_DECODED_XML_REPS {
+            losses.push(
+                ThreeDxmlLossCode::TessellationInvalid
+                    .note("XML representation decode count cap reached"),
+            );
+            break;
+        }
+        let Some(next) = decoded_count.checked_add(1) else {
+            break;
+        };
+        decoded_count = next;
+
+        let owner_idx = inline_rep
+            .owner_rep_id
+            .as_deref()
+            .and_then(|rid| {
+                rep_assignments
+                    .iter()
+                    .find(|(_, rep)| rep.id == rid)
+                    .map(|(def_idx, _)| *def_idx)
+            })
+            .unwrap_or(root_def_idx);
+        let label = inline_rep
+            .owner_rep_id
+            .as_deref()
+            .unwrap_or("inline_xml_rep");
+        if let Some(parsed) = tessellation::parse_xml_rep_str(ctx, &inline_rep.xml, label, losses)?
+        {
+            let owner_id = ir.model.product_definitions[owner_idx].id.clone();
+            let mut body_ids = Vec::new();
+            let mut sink = RepLowerSink {
+                appearances,
+                ir,
+                losses,
+            };
+            tessellation::lower_parsed_rep(
+                ctx,
+                &parsed,
+                &owner_id,
+                &mut body_ids,
+                &format!("inline_{inline_idx}"),
+                &mut sink,
+            )?;
+            ir.model.product_definitions[owner_idx]
+                .bodies
+                .extend(body_ids);
+            if inline_rep.owner_rep_id.is_some()
+                && (!parsed.meshes.is_empty() || !parsed.polylines.is_empty() || !parsed.had_errors)
+            {
+                increment_u64(&mut stats.decoded_xml_rep_decls);
+            } else if parsed.had_errors {
+                increment_u64(&mut stats.missing_or_failed_xml_reps);
+            }
+        } else {
+            increment_u64(&mut stats.missing_or_failed_xml_reps);
+        }
+    }
+
+    // 2. Lower archive-referenced XML tessellated .3DRep members.
+    let Some(snapshot) = snapshot else {
+        return Ok(stats);
+    };
+
+    let inline_rep_ids: BTreeSet<&str> = inventory
+        .inline_xml_reps
+        .iter()
+        .filter_map(|item| item.owner_rep_id.as_deref())
+        .collect();
+
+    for (assign_idx, (def_idx, rep)) in rep_assignments.into_iter().enumerate() {
+        if inline_rep_ids.contains(rep.id.as_str()) {
+            continue;
+        }
+        let is_declared_xml_tess = rep
+            .format
+            .as_deref()
+            .is_some_and(xml::is_xml_tessellated_format);
+        if rep
+            .format
+            .as_deref()
+            .is_some_and(xml::is_binary_tessellation_format)
+            || rep.is_authored
+        {
+            continue;
+        }
+        let Some(target) = rep.associated_file.as_deref() else {
+            continue;
+        };
+        if !is_declared_xml_tess && !container::has_extension(target, "3drep") {
+            continue;
+        }
+        if decoded_count >= MAX_DECODED_XML_REPS {
+            losses.push(
+                ThreeDxmlLossCode::TessellationInvalid
+                    .note("XML representation decode count cap reached"),
+            );
+            increment_u64(&mut stats.missing_or_failed_xml_reps);
+            continue;
+        }
+        let Some(entry) = container::resolve_member_name(snapshot, target) else {
+            if is_declared_xml_tess {
+                increment_u64(&mut stats.missing_or_failed_xml_reps);
+                losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
+                    "referenced tessellated representation `{target}` is missing from the archive"
+                )));
+            }
+            continue;
+        };
+        let cache_key = entry.name.to_ascii_lowercase();
+        let entry_name = entry.name.clone();
+        if !parsed_cache.contains_key(&cache_key) {
+            let parsed = read_and_parse_xml_rep_member(
+                ctx,
+                snapshot,
+                &entry_name,
+                is_declared_xml_tess,
+                losses,
+            )?;
+            parsed_cache.insert(cache_key.clone(), parsed);
+        }
+        if let Some(Some(parsed)) = parsed_cache.get(&cache_key) {
+            let Some(next) = decoded_count.checked_add(1) else {
+                break;
+            };
+            decoded_count = next;
+            let owner_id = ir.model.product_definitions[def_idx].id.clone();
+            let mut body_ids = Vec::new();
+            let mut sink = RepLowerSink {
+                appearances,
+                ir,
+                losses,
+            };
+            tessellation::lower_parsed_rep(
+                ctx,
+                parsed,
+                &owner_id,
+                &mut body_ids,
+                &format!("r{assign_idx}"),
+                &mut sink,
+            )?;
+            ir.model.product_definitions[def_idx]
+                .bodies
+                .extend(body_ids);
+            if !parsed.meshes.is_empty() || !parsed.polylines.is_empty() || !parsed.had_errors {
+                increment_u64(&mut stats.decoded_xml_rep_decls);
+                stats.decoded_xml_rep_members.insert(cache_key);
+            } else {
+                increment_u64(&mut stats.missing_or_failed_xml_reps);
+            }
+        } else if is_declared_xml_tess {
+            increment_u64(&mut stats.missing_or_failed_xml_reps);
+        }
+    }
+
     Ok(stats)
+}
+
+fn read_and_parse_xml_rep_member(
+    ctx: &DecodeContext<'_>,
+    snapshot: &ArchiveSnapshot<'_>,
+    member_name: &str,
+    required_xml: bool,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<ParsedXmlRep>, CodecError> {
+    let Some(entry) = snapshot.entry(member_name) else {
+        return Ok(None);
+    };
+    if entry.encrypted
+        || entry.uncompressed_size > MAX_REP_XML_BYTES
+        || !matches!(
+            entry.compression,
+            ZipCompression::Stored | ZipCompression::Deflate | ZipCompression::Zstd
+        )
+    {
+        if required_xml {
+            losses.push(ThreeDxmlLossCode::TessellationInvalid.note(format!(
+                "`{member_name}` exceeds admission bounds or uses an unsupported compression method"
+            )));
+        }
+        return Ok(None);
+    }
+    let view = match snapshot.open(ctx, member_name) {
+        Ok(view) => view,
+        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+        Err(error) => {
+            if required_xml {
+                losses.push(
+                    ThreeDxmlLossCode::TessellationInvalid
+                        .note(format!("`{member_name}` could not be expanded: {error}")),
+                );
+            }
+            return Ok(None);
+        }
+    };
+    let bytes = view.window();
+    if !xml::looks_like_xml_rep_prefix(bytes) && !xml::looks_like_xml_doctype_prefix(bytes) {
+        // Binary UVR/CGR payload stored under a .3DRep member.
+        if required_xml {
+            losses.push(ThreeDxmlLossCode::AuthoredTessellationOpaque.note(format!(
+                "`{member_name}` is not an XML `<XMLRepresentation>` payload"
+            )));
+        }
+        return Ok(None);
+    }
+    tessellation::parse_xml_rep_bytes(ctx, bytes, member_name, losses)
+}
+
+fn load_material_catalog(
+    ctx: &DecodeContext<'_>,
+    archive_ctx: Option<(&ArchiveSnapshot<'_>, Option<&str>)>,
+    inventory: &ModelInventory,
+    ir: &mut CadIr,
+    mat_stats: &mut MaterialStats,
+    losses: &mut Vec<LossNote>,
+) -> Result<MaterialCatalog, CodecError> {
+    let mut catalog = MaterialCatalog::default();
+    let archive_snapshot = archive_ctx.map(|(snap, _)| snap);
+    catalog.ingest_inventory(ctx, archive_snapshot, "", inventory, mat_stats, losses)?;
+
+    let Some((snapshot, root_member)) = archive_ctx else {
+        return Ok(catalog);
+    };
+
+    let mut aux_targets: Vec<String> = Vec::new();
+    for prop in &inventory.default_view_properties {
+        if let Some(mat_ref) = &prop.material_ref {
+            if let Some(doc) = &mat_ref.document {
+                if !aux_targets.iter().any(|t| t.eq_ignore_ascii_case(doc)) {
+                    aux_targets.push(doc.clone());
+                }
+            }
+        }
+    }
+    for dom in &inventory.material_domains {
+        for link in &dom.texture_links {
+            if let Some(doc) = &link.target.document {
+                if container::has_extension(doc, "3dxml")
+                    && !aux_targets.iter().any(|t| t.eq_ignore_ascii_case(doc))
+                {
+                    aux_targets.push(doc.clone());
+                }
+            }
+        }
+    }
+    for default_name in ["CATMaterialRef.3dxml", "CATRepImage.3dxml"] {
+        if container::resolve_member_name(snapshot, default_name).is_some()
+            && !aux_targets
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(default_name))
+        {
+            aux_targets.push(default_name.to_owned());
+        }
+    }
+
+    let mut loaded: usize = 0;
+    let mut cursor: usize = 0;
+    while cursor < aux_targets.len() {
+        let target = aux_targets[cursor].clone();
+        let Some(next_cursor) = cursor.checked_add(1) else {
+            break;
+        };
+        cursor = next_cursor;
+        if loaded >= MAX_AUX_XML_DOCS {
+            break;
+        }
+        if root_member.is_some_and(|root| root.eq_ignore_ascii_case(&target)) {
+            continue;
+        }
+        let Some(entry) = container::resolve_member_name(snapshot, &target) else {
+            continue;
+        };
+        if entry.encrypted
+            || entry.uncompressed_size > MAX_AUX_XML_BYTES
+            || !matches!(
+                entry.compression,
+                ZipCompression::Stored | ZipCompression::Deflate | ZipCompression::Zstd
+            )
+        {
+            mat_stats.has_opaque_material_payload = true;
+            continue;
+        }
+        let entry_name = entry.name.clone();
+        let view = match snapshot.open(ctx, &entry_name) {
+            Ok(view) => view,
+            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+            Err(error) => {
+                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                    "auxiliary material/image document `{entry_name}` could not be expanded: {error}"
+                )));
+                mat_stats.has_opaque_material_payload = true;
+                continue;
+            }
+        };
+        match xml::parse_model_xml(ctx, view.window()) {
+            Ok(aux_inv) => {
+                let Some(next) = loaded.checked_add(1) else {
+                    break;
+                };
+                loaded = next;
+                let doc_key = entry_name.to_ascii_lowercase();
+                for dom in &aux_inv.material_domains {
+                    for link in &dom.texture_links {
+                        if let Some(doc) = &link.target.document {
+                            if container::has_extension(doc, "3dxml")
+                                && !aux_targets.iter().any(|t| t.eq_ignore_ascii_case(doc))
+                            {
+                                aux_targets.push(doc.clone());
+                            }
+                        }
+                    }
+                }
+                catalog.ingest_inventory(
+                    ctx,
+                    Some(snapshot),
+                    &doc_key,
+                    &aux_inv,
+                    mat_stats,
+                    losses,
+                )?;
+            }
+            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+            Err(error) => {
+                losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(format!(
+                    "auxiliary material/image document `{entry_name}` could not be parsed: {error}"
+                )));
+                mat_stats.has_opaque_material_payload = true;
+            }
+        }
+    }
+
+    catalog.extract_all_rep_images(ctx, Some(snapshot), ir, mat_stats, losses)?;
+    Ok(catalog)
+}
+
+fn apply_default_view_properties(
+    ctx: &DecodeContext<'_>,
+    inventory: &ModelInventory,
+    sink: &mut ViewApplySink<'_>,
+) -> Result<(), CodecError> {
+    if inventory.default_view_properties.is_empty() {
+        return Ok(());
+    }
+    let graph = sink.graph;
+    let catalog = sink.catalog;
+    let appearances = &mut *sink.appearances;
+    let ir = &mut *sink.ir;
+    let mat_stats = &mut *sink.mat_stats;
+    let losses = &mut *sink.losses;
+
+    // Track last resolved appearance per occurrence so duplicate bindings are never emitted.
+    let mut occ_appearance: BTreeMap<usize, cadmpeg_ir::ids::AppearanceId> = BTreeMap::new();
+
+    for prop in &inventory.default_view_properties {
+        if prop.invalid_color {
+            losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(
+                "`<DefaultViewProperty>` contains an invalid `<SurfaceAttributes>` RGBA color",
+            ));
+        }
+
+        let Some(leaf_xml_id) = prop.occurrence_path.last() else {
+            continue;
+        };
+        let Some(&occ_idx) = graph.occ_index_by_xml_id.get(leaf_xml_id) else {
+            continue;
+        };
+
+        if let Some(vis) = prop.visible {
+            ir.model.occurrences[occ_idx].visible = Some(vis);
+        }
+
+        let app_id = if let Some(mat_ref) = &prop.material_ref {
+            let doc_key = mat_ref
+                .document
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            let (mat_name, mut spec) =
+                catalog.resolve_material(&doc_key, &mat_ref.fragment, mat_stats);
+            // GraphicProperties RGBA color overrides material domain color.
+            if let Some(override_color) = prop.color {
+                spec.color = Some(override_color);
+            }
+            let mat_key = if doc_key.is_empty() {
+                mat_ref.fragment.clone()
+            } else {
+                format!("{doc_key}#{}", mat_ref.fragment)
+            };
+            Some(appearances.ensure_material(
+                ir,
+                ctx,
+                "3DXMLMaterialRef",
+                &mat_key,
+                mat_name.as_deref(),
+                &spec,
+            )?)
+        } else if let Some(color) = prop.color {
+            appearances.ensure_color(ir, ctx, "3DXMLRGBAColorType", color, None)?
+        } else {
+            None
+        };
+
+        if let Some(app_id) = app_id {
+            occ_appearance.insert(occ_idx, app_id);
+        }
+    }
+
+    for (occ_idx, app_id) in occ_appearance {
+        let occ_id = ir.model.occurrences[occ_idx].id.clone();
+        let bind_id =
+            AppearanceBindingId::mint(format!("3dxml:model:appearance_binding#dv{occ_idx}"))
+                .map_err(|err| {
+                    CodecError::malformed(format!("invalid appearance binding id: {err}"))
+                })?;
+        let mut binding =
+            AppearanceBinding::new(bind_id, AppearanceTarget::Occurrence(occ_id), app_id);
+        binding.precedence = Some(AppearancePrecedence::Outer);
+        ctx.charge_entities(1, "3DXML DefaultView appearance binding")?;
+        ir.model.appearance_bindings.push(binding);
+    }
+
+    Ok(())
 }
 
 fn reaches(adjacency: &[Vec<usize>], start: usize, goal: usize) -> bool {
@@ -911,6 +1496,8 @@ fn emit_losses(
     inventory: Option<&ModelInventory>,
     archive_counts: Option<&ArchiveMemberCounts>,
     structure_stats: &ProductStructureStats,
+    tess_stats: &TessellationStats,
+    mat_stats: &MaterialStats,
     losses: &mut Vec<LossNote>,
 ) {
     let authored_member_count =
@@ -941,10 +1528,17 @@ fn emit_losses(
     }
 
     let rep_member_count = archive_counts.map_or(0, |counts| counts.representations);
+    let decoded_xml_members = u64_from_index(tess_stats.decoded_xml_rep_members.len());
+    let undecoded_rep_members = rep_member_count.checked_sub(decoded_xml_members);
     let rep_decl_count = inventory.map_or(0, ModelInventory::total_rep_ref_count);
-    if rep_member_count > 0 || rep_decl_count > 0 {
+    let undecoded_rep_decls = rep_decl_count.checked_sub(tess_stats.decoded_xml_rep_decls);
+    let has_undecoded_members = undecoded_rep_members.is_some_and(|n| n > 0);
+    let has_undecoded_decls = undecoded_rep_decls.is_some_and(|n| n > 0);
+    if has_undecoded_members || has_undecoded_decls || tess_stats.missing_or_failed_xml_reps > 0 {
         losses.push(ThreeDxmlLossCode::BodyDecodePending.note(format!(
-            "3DXML representation geometry ({rep_decl_count} representation declaration(s), {rep_member_count} representation archive member(s)) is not decoded into neutral geometry"
+            "3DXML representation geometry ({} undecoded representation declaration(s), {} undecoded representation archive member(s)) is not decoded into neutral geometry",
+            undecoded_rep_decls.unwrap_or(0),
+            undecoded_rep_members.unwrap_or(0)
         )));
     }
 
@@ -971,20 +1565,17 @@ fn emit_losses(
     }
 
     let mat_ref_count = inventory.map_or(0, |inv| inv.material_ref_count);
-    let rep_img_count = inventory.map_or(0, |inv| inv.rep_image_count);
-    let default_view = inventory.is_some_and(ModelInventory::has_default_view);
-    let aux_3dxml = archive_counts.map_or(0, |counts| counts.auxiliary_3dxml);
     let catmaterial = archive_counts.map_or(0, |counts| counts.catmaterial);
     let image_members = archive_counts.map_or(0, |counts| counts.images);
-    if mat_ref_count > 0
-        || rep_img_count > 0
-        || default_view
-        || aux_3dxml > 1
+    let resolved_images = u64_from_index(mat_stats.resolved_image_members.len());
+    let unresolved_images = image_members > resolved_images;
+    if mat_stats.has_opaque_material_payload
         || catmaterial > 0
-        || image_members > 0
+        || unresolved_images
+        || (mat_ref_count > 0 && inventory.is_some_and(|inv| inv.material_domains.is_empty()))
     {
         losses.push(ThreeDxmlLossCode::MaterialDecodePending.note(
-            "3DXML/3DXC material, texture, and appearance definitions are not decoded into neutral materials",
+            "3DXML/3DXC opaque material domains, texture images, or unresolved material definitions are not fully decoded into neutral materials",
         ));
     }
 }

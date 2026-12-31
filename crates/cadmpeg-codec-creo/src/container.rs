@@ -59,8 +59,9 @@ use crate::reference::{
     self, ReferenceCircle, ReferenceConic, ReferenceEllipse, ReferenceLine, UnreadRow,
 };
 use crate::surface::{
-    self, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem, SurfaceContourRecord,
-    SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow, TabulatedCylinderCurveReplay,
+    self, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem, PrototypeFieldRefusal,
+    SurfaceContourRecord, SurfaceParameterRecord, SurfacePrototypeRecord, SurfaceRow,
+    TabulatedCylinderCurveReplay,
 };
 use crate::topology::{
     self, FaceComponent, HalfEdge, HalfEdgeVertexIncidence, Loop, TopologicalVertex,
@@ -384,8 +385,8 @@ pub(crate) struct SurfaceScan {
     pub(crate) prototype_count: usize,
     pub(crate) prototype_records: Vec<SurfacePrototypeRecord>,
     pub(crate) nonvisible_prototype_records: Vec<SurfacePrototypeRecord>,
-    pub(crate) prototype_field_refusals: Vec<String>,
-    pub(crate) nonvisible_prototype_field_refusals: Vec<String>,
+    pub(crate) prototype_field_refusals: Vec<PrototypeFieldRefusal>,
+    pub(crate) nonvisible_prototype_field_refusals: Vec<PrototypeFieldRefusal>,
     pub(crate) legacy_carriers: Vec<crate::legacy_geometry::LegacySurfaceCarrier>,
     pub(crate) legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns,
 }
@@ -448,7 +449,7 @@ pub(crate) struct CurveVisibility {
 impl CurveScan {
     /// The only visible topology row with `id`; an id on two rows names neither.
     pub(crate) fn topology_row(&self, id: u32) -> Option<&CurveTopologyRow> {
-        crate::uniqueness::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
+        cadmpeg_core::decode::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
     }
 
     pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
@@ -1288,13 +1289,9 @@ fn read_array_count(region: &[u8], label: &[u8]) -> Result<Option<u32>, CodecErr
                 for _ in 0..3 {
                     match region.get(p) {
                         Some(&psb::token::ARRAY_OPEN) => {
-                            let count_at = p.checked_add(1).ok_or_else(|| {
-                                CodecError::malformed("geometry census offset overflow")
+                            let (count, _) = psb::array_count_at(region, p).ok_or_else(|| {
+                                CodecError::malformed("incomplete geometry census count")
                             })?;
-                            let (count, _) =
-                                psb::compact_int(region, count_at).ok_or_else(|| {
-                                    CodecError::malformed("incomplete geometry census count")
-                                })?;
                             let Some(sum) = total.checked_add(count) else {
                                 return Err(CodecError::malformed(format!(
                                     "creo `{}` namespace array at offset {pos} declares {count} \
@@ -1350,9 +1347,13 @@ fn unit_system_from_length_scale_mm(
     let millimetres = scale.get();
     if (millimetres - 1.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
         legacy::PrincipalUnitSystem::MillimeterNewtonSecond
-    } else if (millimetres - 10.0).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+    } else if (millimetres - cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0).abs()
+        <= EPS_UNIT_SCALE_AGREEMENT
+    {
         legacy::PrincipalUnitSystem::CentimeterGramSecond
-    } else if (millimetres - 25.4).abs() <= EPS_UNIT_SCALE_AGREEMENT {
+    } else if (millimetres - cadmpeg_ir::design::units::UnitSymbol::In.canonical().0).abs()
+        <= EPS_UNIT_SCALE_AGREEMENT
+    {
         legacy::PrincipalUnitSystem::InchPoundMassSecond
     } else {
         legacy::PrincipalUnitSystem::LegacyLengthScale(scale)
@@ -1683,7 +1684,7 @@ fn surface_prototype_count(sections: &[ScannedSection<'_>]) -> usize {
 fn surface_prototypes_per_section<'a, 'data: 'a>(
     ctx: &DecodeContext<'_>,
     sections: impl Iterator<Item = &'a ScannedSection<'data>>,
-    refusals: &mut crate::lane_refusal::LaneRefusals,
+    refusals: &mut Vec<PrototypeFieldRefusal>,
 ) -> Result<Vec<Vec<SurfacePrototypeRecord>>, CodecError> {
     sections
         .map(|section| surface::named_prototype_records(ctx, section.region, refusals))
@@ -2082,10 +2083,7 @@ fn structural_feature_ids(
                 from = start;
                 continue;
             };
-            let count_at = start
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("parent-feature offset overflow"))?;
-            let (count, mut cursor) = psb::compact_int(payload, count_at)
+            let (count, mut cursor) = psb::array_count_at(payload, start)
                 .ok_or_else(|| CodecError::malformed("incomplete parent-feature count"))?;
             for _ in 0..count {
                 let (id, next) = psb::packed_compact_int(payload, cursor)
@@ -2194,30 +2192,60 @@ fn feature_row_has_model_identity(
                             !registered_feature_schema_class(schema_class)
                         })))
         })
-        || reference_names.iter().any(|reference| {
-            let Some(name) = std::str::from_utf8(&reference.name_bytes).ok() else {
-                return false;
-            };
-            let numbered_family = |family: &str| {
-                [" id ", " ID "].into_iter().any(|separator| {
-                    name.strip_prefix(family)
-                        .and_then(|suffix| suffix.strip_prefix(separator))
-                        .and_then(|ordinal| ordinal.parse::<u32>().ok())
-                        == Some(reference.feature_id)
-                })
-            };
-            let named_datum = matches!(name, "Datum Plane" | "Bezugsebene")
-                || numbered_family("Datum Plane")
-                || numbered_family("Bezugsebene")
-                || name.strip_prefix("DTM").is_some_and(|ordinal| {
-                    !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-                });
-            reference.feature_id == row.feature_id
-                && (row.root_schema_class == Some(SchemaClass::Section)
-                    || (row.root_schema_class == Some(SchemaClass::DatumPlane) && named_datum)
-                    || (row.root_schema_class == Some(SchemaClass::CoordinateSystem)
-                        && name == "PRT_CSYS_DEF"))
-        })
+        || reference_names
+            .iter()
+            .filter(|reference| reference.selects_operation())
+            .any(|reference| {
+                let Some(name) = std::str::from_utf8(&reference.name_bytes).ok() else {
+                    return false;
+                };
+                let numbered_family = |family: &str| {
+                    [" id ", " ID "].into_iter().any(|separator| {
+                        name.strip_prefix(family)
+                            .and_then(|suffix| suffix.strip_prefix(separator))
+                            .and_then(|ordinal| ordinal.parse::<u32>().ok())
+                            == Some(reference.feature_id)
+                    })
+                };
+                let named_datum = matches!(name, "Datum Plane" | "Bezugsebene")
+                    || numbered_family("Datum Plane")
+                    || numbered_family("Bezugsebene")
+                    || name.strip_prefix("DTM").is_some_and(|ordinal| {
+                        !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+                    });
+                reference.feature_id == row.feature_id
+                    && (row.root_schema_class == Some(SchemaClass::Section)
+                        || (row.root_schema_class == Some(SchemaClass::DatumPlane) && named_datum)
+                        || (row.root_schema_class == Some(SchemaClass::CoordinateSystem)
+                            && name == "PRT_CSYS_DEF"))
+            })
+}
+
+/// The features that a datum definition row or an active-entity group names,
+/// each with the schema class of its feature row.
+fn datum_feature_owners(
+    sections: &[ScannedSection<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> BTreeSet<(u32, crate::feature::schema::SchemaClass)> {
+    use crate::feature::schema::SchemaClass;
+    let regions = |name: &'static str| {
+        sections
+            .iter()
+            .filter(move |section| section.section.name() == name)
+            .map(|section| section.region)
+    };
+    let mut owners = BTreeSet::new();
+    for region in regions("FeatDefsDtm") {
+        for (feature, class) in datum::definitions::owners(region, losses) {
+            owners.insert((feature, SchemaClass::from(class)));
+        }
+    }
+    for group in regions("ActEntity").flat_map(datum::entities::groups) {
+        for class in group.classes() {
+            owners.insert((group.feature, SchemaClass::from(*class)));
+        }
+    }
+    owners
 }
 
 fn feature_entity_tables(
@@ -2414,13 +2442,10 @@ fn feature_definitions_and_replays(
             definition
         }));
         if section.section.name() == "DEPDB_DATA" {
-            let mut recipe_operations = feature::operations::operations(payload)
+            let recipe_operations = feature::operations::operations(payload)
                 .into_iter()
                 .filter(|operation| operation.recipe.resolved().is_some());
-            if let Some(operation) = recipe_operations
-                .next()
-                .filter(|_| recipe_operations.next().is_none())
-            {
+            if let Some(operation) = cadmpeg_core::decode::exactly_one(recipe_operations) {
                 if let Some(mut definition) = feature::definitions::depdb_section_definition(
                     payload,
                     Some(operation.feature_id),
@@ -2510,7 +2535,10 @@ fn section_owner_ranges<'a>(
     Ok(ranges)
 }
 
-fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureReferenceName> {
+fn feature_reference_names(
+    sections: &[ScannedSection<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Vec<FeatureReferenceName> {
     let mut records = Vec::new();
     for section in sections
         .iter()
@@ -2518,6 +2546,13 @@ fn feature_reference_names(sections: &[ScannedSection<'_>]) -> Vec<FeatureRefere
     {
         let section_bytes = section.region;
         let decoded = feature::operations::reference_names(section_bytes);
+        let incomplete = feature::operations::lists::incomplete(section_bytes);
+        if incomplete != 0 {
+            losses.push(crate::loss::CreoLossCode::ReferenceListIncomplete.note(format!(
+                "MdlRefInfo section at offset {} has {incomplete} feature reference list(s) that break off before their stored count; the later entries are unread",
+                section.section.offset()
+            )));
+        }
         records.extend(decoded.into_iter().map(|mut record| {
             add_offset(&mut record.offset, section.section.offset());
             record
@@ -2728,15 +2763,11 @@ fn assembly_scan(
         return assembly::features::component_features(&framing.persistence)
             .map(assembly::Components::Features);
     }
-    let mut tables = sections
+    let tables = sections
         .iter()
         .filter(|section| section.section.name() == "NeuAsmSld")
         .filter_map(|section| assembly::member_table(section.region)?.at(section.section.offset()));
-    let table = tables.next()?;
-    tables
-        .next()
-        .is_none()
-        .then_some(assembly::Components::Table(table))
+    cadmpeg_core::decode::exactly_one(tables).map(assembly::Components::Table)
 }
 
 fn placement_outline_planes(
@@ -3212,13 +3243,13 @@ pub(crate) fn scan_bytes<'a>(
         surface::cross_section_rows_with_packed_readings,
         &mut local_work_cap_losses,
     );
-    let mut nonvisible_prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut nonvisible_prototype_refusals = Vec::new();
     let nonvisible_prototypes_per_section = surface_prototypes_per_section(
         ctx,
         nonvisible_geometry_sections.iter(),
         &mut nonvisible_prototype_refusals,
     )?;
-    let mut prototype_refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut prototype_refusals = Vec::new();
     let model_prototypes_per_section = surface_prototypes_per_section(
         ctx,
         model_geometry_sections.iter(),
@@ -3509,9 +3540,10 @@ pub(crate) fn scan_bytes<'a>(
         .collect::<Vec<_>>();
     model_dimensions.sort_by_key(|row| row.offset);
     let feature_operations = feature::operations::project_states(&feature_operation_states);
-    let feature_reference_names = feature_reference_names(sections);
+    let feature_reference_names = feature_reference_names(sections, &mut local_work_cap_losses);
     let structural_feature_ids =
         structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;
+    let datum_feature_owners = datum_feature_owners(sections, &mut local_work_cap_losses);
     let candidate_feature_ids = candidate_feature_ids(
         &structural_feature_ids,
         feature_operations
@@ -3520,7 +3552,13 @@ pub(crate) fn scan_bytes<'a>(
             .chain(
                 feature_reference_names
                     .iter()
+                    .filter(|reference| reference.selects_operation())
                     .map(|reference| reference.feature_id),
+            )
+            .chain(
+                datum_feature_owners
+                    .iter()
+                    .map(|(feature_id, _)| *feature_id),
             ),
     );
     let unlisted_feature_rows = rows_of_streams(
@@ -3530,12 +3568,14 @@ pub(crate) fn scan_bytes<'a>(
     );
     let mut feature_rows = feature_rows(sections, &candidate_feature_ids);
     feature_rows.retain(|row| {
-        feature_row_has_model_identity(
-            row,
-            &structural_feature_ids,
-            &feature_operations,
-            &feature_reference_names,
-        )
+        row.root_schema_class
+            .is_some_and(|class| datum_feature_owners.contains(&(row.feature_id, class)))
+            || feature_row_has_model_identity(
+                row,
+                &structural_feature_ids,
+                &feature_operations,
+                &feature_reference_names,
+            )
     });
     let feature_ids = complete_feature_ids(
         structural_feature_ids,
@@ -3750,7 +3790,7 @@ pub(crate) fn scan_bytes<'a>(
             .and_then(|framing| legacy_geom_depend_value(&framing.persistence, "first_quilt_ptr"))
     });
 
-    let hole_places = crate::uniqueness::exactly_one(
+    let hole_places = cadmpeg_core::decode::exactly_one(
         sections
             .iter()
             .filter(|section| section.section.name() == "FeatDefs"),
@@ -3811,8 +3851,8 @@ pub(crate) fn scan_bytes<'a>(
             prototype_count: surface_prototype_count,
             prototype_records: surface_prototype_records,
             nonvisible_prototype_records: nonvisible_surface_prototype_records,
-            prototype_field_refusals: prototype_refusals.take_records(),
-            nonvisible_prototype_field_refusals: nonvisible_prototype_refusals.take_records(),
+            prototype_field_refusals: prototype_refusals,
+            nonvisible_prototype_field_refusals: nonvisible_prototype_refusals,
             legacy_chart_signs: crate::legacy_geometry::LegacyChartSigns::new(
                 &legacy_geometry.carriers,
             ),

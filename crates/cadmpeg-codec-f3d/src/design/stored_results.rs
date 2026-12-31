@@ -11,7 +11,6 @@ use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
-use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::derived_base::{
     projected_derived_base_group, timeline_items,
 };
@@ -31,54 +30,50 @@ pub(crate) struct Producer<'a> {
     pub(crate) history_bindings: Option<Vec<&'a DesignBodyBinding>>,
 }
 
+/// The bodies that the records of the scopes of a timeline name.
+#[derive(Debug)]
+pub(crate) struct StoredResults<'a> {
+    /// The scopes that are features. A body history can also give their bodies.
+    pub(crate) producers: Vec<Producer<'a>>,
+    /// The linked scopes that released their position, by scope id. They are
+    /// parts of the feature of their item, and only their records give bodies.
+    pub(crate) released: Vec<(&'a str, Vec<BodyId>)>,
+}
+
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
     ordinals: &ScopeOrder<'_>,
     rows: &BodyRows<'a>,
-) -> Vec<Producer<'a>> {
+) -> StoredResults<'a> {
     let items = timeline_items(timelines);
-    scopes
-        .iter()
-        .filter(|scope| {
-            native_stream(&scope.id).is_some_and(|stream| {
-                ordinals
-                    .positions
-                    .contains_key(&(stream, scope.record_index))
-            })
-        })
-        .map(|scope| {
+    let authored = ordinals.authored_positions();
+    let mut producers = Vec::new();
+    let mut released = Vec::new();
+    for scope in scopes {
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let key = (stream, scope.record_index);
+        if ordinals.positions.contains_key(&key) {
             let group = projected_derived_base_group(scope, scopes, &ordinals.positions, &items);
-            Producer {
+            producers.push(Producer {
                 scope,
                 id: neutral_feature_id(scope),
                 results: results(scope, group.as_deref(), rows),
                 history_bindings: history_bindings(scope, rows),
                 group,
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn body_producers(native: &cadmpeg_f3d_native::native::F3dNative) -> HashSet<FeatureId> {
-    let scopes = &native.design_parameter_scopes;
-    let timelines = &native.design_feature_timelines;
-    read(
-        scopes,
-        timelines,
-        &super::features::ordinals(scopes, timelines),
-        &BodyRows::new(&native.design_body_bindings),
-    )
-    .into_iter()
-    .filter(|producer| {
-        !producer.scope.output_bodies.is_empty()
-            || producer
-                .results
-                .as_ref()
-                .is_some_and(|results| !results.is_empty())
-    })
-    .map(|producer| producer.id)
-    .collect()
+            });
+        } else if ordinals.released.contains_key(&key) {
+            let group = projected_derived_base_group(scope, scopes, &authored, &items);
+            let named = results(scope, group.as_deref(), rows);
+            released.extend(named.map(|bodies| (scope.id.as_str(), bodies)));
+        }
+    }
+    StoredResults {
+        producers,
+        released,
+    }
 }
 
 fn results(
@@ -97,10 +92,7 @@ fn results(
         }
         DesignFeatureKind::BaseFeature => {
             let construction = scope.base_feature_construction()?;
-            same_component_copies(scope, construction, rows)
-                .map(|(_, copies)| copies)
-                .or_else(|| cross_component_copies(scope, construction, rows))
-                .or_else(|| bound_bodies(scope, construction.body_entity_suffixes(), rows))
+            bound_bodies(scope, construction.body_entity_suffixes(), rows)
         }
         _ => None,
     }
@@ -155,75 +147,4 @@ pub(crate) fn bound_bodies(
     rows: &BodyRows<'_>,
 ) -> Option<Vec<BodyId>> {
     bound_bodies_in_stream(rows, scope_stream(scope), suffixes)
-}
-
-pub(crate) fn same_component_copies(
-    scope: &DesignParameterScope,
-    construction: &DesignBaseFeatureConstruction,
-    rows: &BodyRows<'_>,
-) -> Option<(Vec<BodyId>, Vec<BodyId>)> {
-    let stream = scope_stream(scope);
-    let current_body = |suffix: u64| {
-        let binding = rows.row(stream, suffix)?;
-        let component = binding.component_owner.as_ref()?.component_for(suffix)?;
-        Some((binding.body.as_ref()?, component))
-    };
-    let sources = construction.copy_source_suffixes();
-    let copies = construction.body_entity_suffixes();
-    if sources.len() == 0 || sources.len() != copies.len() {
-        return None;
-    }
-    let mut source_bodies = Vec::new();
-    let mut copy_bodies = Vec::new();
-    let mut component = None;
-    for (source, copy) in sources.zip(copies) {
-        let (source_body, source_component) = current_body(source)?;
-        let (copy_body, copy_component) = current_body(copy)?;
-        if source_component != copy_component
-            || *component.get_or_insert(source_component) != source_component
-        {
-            return None;
-        }
-        source_bodies.push(source_body.clone());
-        copy_bodies.push(copy_body.clone());
-    }
-    (distinct(&source_bodies)
-        && distinct(&copy_bodies)
-        && !copy_bodies.iter().any(|copy| source_bodies.contains(copy)))
-    .then_some((source_bodies, copy_bodies))
-}
-
-pub(crate) fn cross_component_copies(
-    scope: &DesignParameterScope,
-    construction: &DesignBaseFeatureConstruction,
-    rows: &BodyRows<'_>,
-) -> Option<Vec<BodyId>> {
-    let stream = scope_stream(scope);
-    let binding = |suffix: u64| rows.row(stream, suffix);
-    let sources = construction.copy_source_suffixes();
-    let copies = construction.body_entity_suffixes();
-    if sources.len() == 0 || sources.len() != copies.len() {
-        return None;
-    }
-    let mut copy_bodies = Vec::new();
-    let mut component = None;
-    for copy in copies {
-        let binding = binding(copy)?;
-        let copy_component = binding.component_owner.as_ref()?.component_for(copy)?;
-        if *component.get_or_insert(copy_component) != copy_component {
-            return None;
-        }
-        copy_bodies.push(binding.body.as_ref()?.clone());
-    }
-    let component = component?;
-    for source in sources {
-        let source_component = binding(source)?
-            .component_owner
-            .as_ref()?
-            .component_for(source)?;
-        if source_component == component {
-            return None;
-        }
-    }
-    distinct(&copy_bodies).then_some(copy_bodies)
 }

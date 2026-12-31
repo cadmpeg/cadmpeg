@@ -14,8 +14,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::color::decode_color;
 use super::lists::GuiMaterial;
 use super::plan::{
-    binding_id, object_appearance_id, provider_identity_key, push_body_update,
-    shape_material_appearance_id, AppearancePlan, Assignment, Retired,
+    binding_id, object_appearance_id, provider_identity_key, shape_material_appearance_id,
+    AppearancePlan, Retired,
 };
 use super::shape_index::{bodies_under, displayed_shape_payload, GuiLookups};
 use super::subelements::{Spread, Subelement, Subelements};
@@ -82,7 +82,9 @@ pub(super) fn transfer_shape_appearances(
         let has_target = !body_ids.is_empty() || !occurrences.is_empty();
         let faces = Subelements::of(object_id, Subelement::Face, lookups)?;
         let spread = match faces.spread(materials.len()) {
-            Spread::Mismatch { mapped } if mapped > 0 && is_uniform(materials) && has_target => {
+            Spread::Mismatch { mapped, .. }
+                if mapped > 0 && is_uniform(materials) && has_target =>
+            {
                 Spread::Whole
             }
             Spread::NoShape | Spread::Each if !occurrences.is_empty() && is_uniform(materials) => {
@@ -94,15 +96,15 @@ pub(super) fn transfer_shape_appearances(
             Spread::Whole => retired.retire(object_appearance_id(&provider_key)?),
             Spread::Each => {}
             Spread::NoShape => continue,
-            Spread::Mismatch { mapped } => {
+            Spread::Mismatch { mapped, slots } => {
+                let detail = super::subelements::mismatch_detail(mapped, slots, "Face subelements");
                 push_gui_appearance_loss(
                     losses,
                     FreecadLossCode::AppearanceTopologyColorCountMismatch,
                     format_args!(
-                        "FCStd provider {} ShapeAppearance material count {} does not match {} mapped Face subelements; native material list retained and neutral face override withheld",
+                        "FCStd provider {} ShapeAppearance material count {} does not match {detail}; native material list retained and neutral face override withheld",
                         provider.name,
-                        materials.len(),
-                        mapped
+                        materials.len()
                     ),
                     property_record_provenance(property),
                 );
@@ -133,13 +135,6 @@ pub(super) fn transfer_shape_appearances(
                     }
                 } else {
                     for (body_index, body) in body_ids.iter().enumerate() {
-                        push_body_update(
-                            plan,
-                            body,
-                            Assignment::Keep,
-                            decode_color(material.diffuse, Some(material.transparency.get()))
-                                .map(Some),
-                        )?;
                         let id = binding_id(format_args!(
                             "fcstd:appearance:binding#shape-material:{provider_key}:{body_index}"
                         ))?;

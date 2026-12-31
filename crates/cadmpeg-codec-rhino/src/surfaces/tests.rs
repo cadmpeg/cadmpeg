@@ -138,15 +138,16 @@ fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
     }
 }
 
-pub(crate) fn surface_payload(
-    u_order: i32,
-    v_order: i32,
-    u_count: i32,
-    v_count: i32,
+pub(crate) fn surface_payload_with_poles(
+    orders: [i32; 2],
+    counts: [i32; 2],
     rational: bool,
     u_knots: &[f64],
     v_knots: &[f64],
+    poles: &[[f64; 4]],
 ) -> Vec<u8> {
+    let [u_order, v_order] = orders;
+    let [u_count, v_count] = counts;
     let mut bytes = vec![0x10];
     push_i32(&mut bytes, 3);
     push_i32(&mut bytes, i32::from(rational));
@@ -160,17 +161,38 @@ pub(crate) fn surface_payload(
     push_knots(&mut bytes, u_knots);
     push_knots(&mut bytes, v_knots);
     push_i32(&mut bytes, u_count * v_count);
-    for i in 0..u_count {
-        for j in 0..v_count {
-            push_f64(&mut bytes, f64::from(i));
-            push_f64(&mut bytes, f64::from(j));
-            push_f64(&mut bytes, 0.0);
-            if rational {
-                push_f64(&mut bytes, f64::from(i + j + 1));
-            }
+    for pole in poles {
+        let count = if rational { 4 } else { 3 };
+        for value in &pole[..count] {
+            push_f64(&mut bytes, *value);
         }
     }
     bytes
+}
+
+pub(crate) fn surface_payload(
+    u_order: i32,
+    v_order: i32,
+    u_count: i32,
+    v_count: i32,
+    rational: bool,
+    u_knots: &[f64],
+    v_knots: &[f64],
+) -> Vec<u8> {
+    let mut poles = Vec::new();
+    for i in 0..u_count {
+        for j in 0..v_count {
+            poles.push([f64::from(i), f64::from(j), 0.0, f64::from(i + j + 1)]);
+        }
+    }
+    surface_payload_with_poles(
+        [u_order, v_order],
+        [u_count, v_count],
+        rational,
+        u_knots,
+        v_knots,
+        &poles,
+    )
 }
 
 pub(crate) fn plane_payload(version: u8, bad_frame: bool, bad_range: bool) -> Vec<u8> {
@@ -376,15 +398,12 @@ fn clipping_plane_decodes_plane_carrier_and_all_v8_suffix_items() {
             plane: plane_surface,
             ..
         },
-        derived,
-        ..
     } = decoded
     else {
         panic!("typed plane carrier");
     };
     let origin = plane_surface.origin();
     assert_eq!(*origin, Point3::new(25.4, 50.8, 76.199_999_999_999_99));
-    assert!(derived);
 
     let invalid = clipping_plane_payload(false);
     let error = decode(
@@ -847,6 +866,32 @@ fn numerical_followup_plane_map_retains_finite_extrapolated_controls() {
     assert!(result.is_finite());
     assert!((result / 1.2e308 - 1.).abs() < 16. * f64::EPSILON);
     assert_eq!(super::map_parameter(0.5, [0., 1.], [-1e308, 1e308]), 0.);
+}
+
+#[test]
+fn scaled_sum_basepoint_reports_error_at_first_byte() {
+    let mut bytes = vec![0x10];
+    let offset = bytes.len();
+    for value in [1.0e308_f64, 0.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+    let err = super::read_sum(
+        &mut reader,
+        crate::test_support::millimeter_scale(10.0),
+        0,
+        &|_, _| panic!("unexpected curve callback"),
+    )
+    .expect_err("overflowing sum basepoint");
+    assert!(
+        matches!(
+            err,
+            crate::geometry_error::GeometryError::Malformed(
+                crate::chunks::FramingError::Unsupported { offset: reported, .. }
+            ) if reported == offset
+        ),
+        "expected offset {offset}, got {err:?}"
+    );
 }
 
 const EPS_PERIODIC_PERTURBATION: f64 = 1.0e-8;

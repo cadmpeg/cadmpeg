@@ -8,7 +8,8 @@ use super::discriminators::SurfaceBranchMode;
 use super::operation_record::OperationPayload;
 use super::reference_index::{token_offsets, PayloadIndexToken};
 use cadmpeg_core::decode::u64_from_index;
-use serde::{Deserialize, Deserializer, Serialize};
+use cadmpeg_ir::native::bytes::NativeBytes;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
@@ -20,9 +21,9 @@ pub(crate) enum SurfaceFamily {
     Form50 = 0x50,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct SurfaceSuffix(cadmpeg_ir::native::bytes::NativeBytes);
+pub(crate) struct SurfaceSuffix(#[serde(deserialize_with = "deserialize_suffix")] NativeBytes);
 
 impl SurfaceSuffix {
     pub(crate) fn new(bytes: Vec<u8>) -> Result<Self, &'static str> {
@@ -38,15 +39,12 @@ impl SurfaceSuffix {
     }
 }
 
-impl<'de> Deserialize<'de> for SurfaceSuffix {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(
-            cadmpeg_ir::native::bytes::NativeBytes::<Vec<u8>>::deserialize(deserializer)?
-                .into_inner(),
-        )
-        .map_err(serde::de::Error::custom)
-    }
-}
+cadmpeg_core::validated_field!(
+    deserialize_suffix,
+    NativeBytes => NativeBytes,
+    |bytes: NativeBytes| (1..=5).contains(&bytes.len()).then_some(bytes),
+    "surface suffix must contain 1 through 5 bytes"
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceBranch<B> {
@@ -70,31 +68,31 @@ impl<B> SurfaceBranch<B> {
         terminal: (PayloadIndexToken, B),
         suffix: SurfaceSuffix,
     ) -> Result<Self, &'static str> {
-        let member_start = offset
-            .checked_add(3)
-            .ok_or("source_offset: surface branch frame overflows")?;
-        let token_bytes =
-            super::branch_items::byte_len_sum(members.as_slice(), |(t, _)| t.raw().len());
+        const ERR: &str = "source_offset: surface branch frame overflows";
+        let member_start = offset.checked_add(3).ok_or(ERR)?;
         let state_bytes = if witnessed {
             u64::from(members.declared_count())
                 .checked_add(5)
-                .ok_or("source_offset: surface branch frame overflows")?
+                .ok_or(ERR)?
         } else {
             5
         };
-        let terminal_relative = 3_u64
-            .checked_add(token_bytes)
-            .and_then(|v| v.checked_add(state_bytes))
+        let fixed_before_terminal = 3_u64
+            .checked_add(state_bytes)
             .and_then(|v| v.checked_add(3))
-            .ok_or("source_offset: surface branch frame overflows")?;
-        let terminal_offset = offset
-            .checked_add(terminal_relative)
-            .ok_or("source_offset: surface branch frame overflows")?;
-        let end_offset = terminal_offset
-            .checked_add(u64_from_index(terminal.0.raw().len()))
-            .and_then(|v| v.checked_add(1))
-            .and_then(|v| v.checked_add(u64_from_index(suffix.0.len())))
-            .ok_or("source_offset: surface branch frame overflows")?;
+            .ok_or(ERR)?;
+        let terminal_offset = super::reference_index::checked_token_frame_end(
+            offset,
+            fixed_before_terminal,
+            members.as_slice().iter().map(|(t, _)| Some(t)),
+            ERR,
+        )?;
+        let end_offset = super::reference_index::checked_token_frame_end(
+            terminal_offset,
+            crate::om::checked_relocate(1_u64, suffix.0.len()).ok_or(ERR)?,
+            std::iter::once(Some(&terminal.0)),
+            ERR,
+        )?;
         Ok(Self {
             offset,
             member_start,
@@ -293,7 +291,7 @@ impl<'a> BranchPathSearch<'a> {
                                 .is_some_and(|r| self.path_counts.get(&(next, r)) == Some(&1))
                         }
                 })?;
-            let offset = u64_from_index(payload_offset).checked_add(u64_from_index(at))?;
+            let offset = crate::om::checked_relocate(u64_from_index(payload_offset), at)?;
             let suffix = SurfaceSuffix::new(self.payload.get(frame.end..next)?.to_vec()).ok()?;
             path.push(
                 SurfaceBranch::new(

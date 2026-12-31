@@ -98,6 +98,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::topology_arenas;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -111,7 +112,7 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
-    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    removed_bodies, BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -131,6 +132,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
+use cadmpeg_ir::queries::entities::{overlay, overlay_records};
 #[cfg(test)]
 use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
@@ -172,8 +174,8 @@ use super::stored::consumed as stored_consumed;
 use consumed::{ConsumedTimeline, PlannedWants, RankedWant};
 use memo::{
     estimate_walk_bytes, estimate_walk_bytes_with_trace_estimate, ChangeRef,
-    CompletedSpeculativeWalk, DeferredDelta, DeferredItem, DeferredScopeProjection, DeferredStep,
-    EvaluationHeader, HeadBodiesKey, HistoryWalkKey, HistoryWalkMemo, PendingOutcome,
+    CompletedSpeculativeWalk, DeferredChange, DeferredDelta, DeferredItem, DeferredScopeProjection,
+    DeferredStep, EvaluationHeader, HeadBodiesKey, HistoryWalkKey, HistoryWalkMemo, PendingOutcome,
     ScopeReplayKey, SpeculativeOutcome, StoredChange, StoredSourceMeta, StoredTargetMeta,
     StoredWalk, StoredWalkSteps, WalkArena, WalkId, WorkAccounting, COMMIT_REPLAY_HEADROOM,
     MAX_MANDATORY_CANDIDATE_BYTES,
@@ -1004,11 +1006,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     })
 }
 
-pub(crate) fn owns_states(
-    records: &Records,
-    histories: &HashMap<String, String>,
-    scope: &Scope,
-) -> bool {
+pub(crate) fn owns_states(records: &Records, histories: &ScopeHistories, scope: &Scope) -> bool {
     !owned::Items::new(records, histories)
         .within(&scope.items)
         .is_empty()
@@ -1203,10 +1201,10 @@ fn attempt_with<B: WalkBackend>(
         .iter()
         .filter_map(|((stream, suffix), row)| {
             let body = match row {
-                Some(row) => Some(row.body.as_ref().or_else(|| {
-                    let key = (row.blob_name().to_owned(), row.asm_body_key);
-                    head_consumed.get(&key).filter(|_| row.history_only)
-                })?),
+                Some(row) => Some(super::state_picks::body_identity::pair_body(
+                    &head_consumed,
+                    row,
+                )?),
                 None => None,
             };
             Some(((stream.to_owned(), suffix), body.cloned()))
@@ -1635,7 +1633,6 @@ fn role(operation: &FeatureOperation) -> Role {
             Some(
                 "NewComponent"
                 | "Paste"
-                | "CopyPaste"
                 | "CutPaste"
                 | "BodyToComponent"
                 | "Position"
@@ -1711,9 +1708,7 @@ fn creates<'a>(
         return false;
     };
     match &definition.operation {
-        FeatureOperation::Place(place) => {
-            placed.insert(&place.occurrence) && !super::place::is_cut_paste(place)
-        }
+        FeatureOperation::Place(place) => placed.insert(&place.occurrence) && !place.is_cut_paste(),
         FeatureOperation::PlaceSet(set) => {
             let mut created = true;
             for occurrence in &set.occurrences {
@@ -1804,73 +1799,75 @@ impl Entry<'_> {
     }
 }
 
-fn collect_linked_items<'t>(
+fn linking_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-    mut holder: impl FnMut(&'t str, u64, u64) -> Option<u64>,
 ) -> FastMap<(&'t str, u64), u64> {
     let mut found = FastMap::default();
     for &(stream, item) in items {
-        let linked = tails
-            .get(&(stream, item))
-            .map_or(&[][..], |tail| tail.linked);
-        for &record in linked {
+        for &record in tails.get(&(stream, item)).map_or(&[][..], |t| t.linked) {
             let record = u64::from(record);
-            if let Some(owner) = holder(stream, item, record) {
-                found.insert((stream, record), owner);
+            if record != item && items.contains(&(stream, record)) {
+                found.insert((stream, record), item);
             }
         }
     }
     found
 }
 
-fn linking_items<'t>(
-    tails: &Tails<'t>,
-    items: &FastSet<(&'t str, u64)>,
-) -> FastMap<(&'t str, u64), u64> {
-    collect_linked_items(tails, items, |stream, item, record| {
-        (record != item && items.contains(&(stream, record))).then_some(item)
-    })
+fn bound_step(
+    tails: &Tails<'_>,
+    histories: &[History<'_>],
+    stream: &str,
+    record: u64,
+) -> Option<(usize, i64, Option<i64>)> {
+    let tail = tails.get(&(stream, record))?;
+    match bind(histories, tail, tail.state?) {
+        Kind::Bound {
+            history,
+            state,
+            previous,
+        } => Some((history, state, previous)),
+        _ => None,
+    }
 }
 
-fn part_holder<S: std::hash::BuildHasher>(
+type ItemStep = (usize, i64, Option<i64>, u64);
+
+fn item_steps<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
     linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
-    (stream, item): (&str, u64),
-    record: u64,
-) -> u64 {
-    let step = |record: u64| {
-        let tail = tails.get(&(stream, record))?;
-        match bind(histories, tail, tail.state?) {
-            Kind::Bound {
-                history,
-                state,
-                previous,
-            } => Some((history, state, previous)),
-            _ => None,
-        }
+    stream: &str,
+    item: u64,
+) -> Option<Vec<ItemStep>> {
+    let own = bound_step(tails, histories, stream, item)?;
+    Some(
+        tails
+            .get(&(stream, item))
+            .map_or(&[][..], |tail| tail.linked)
+            .iter()
+            .map(|linked| u64::from(*linked))
+            .filter(|linked| linking.get(&(stream, *linked)) == Some(&item))
+            .filter_map(|linked| Some((bound_step(tails, histories, stream, linked)?, linked)))
+            .chain([(own, item)])
+            .map(|((history, after, first), holder)| (history, after, first, holder))
+            .collect(),
+    )
+}
+
+fn pick_holder(steps: &[ItemStep], history: usize, state: i64, item: u64) -> u64 {
+    let same = || {
+        steps
+            .iter()
+            .filter(|(changed, ..)| *changed == history)
+            .map(|(_, after, first, holder)| (*after, *first, *holder))
     };
-    let (Some(own), Some((history, state, _))) = (step(item), step(record)) else {
-        return item;
-    };
-    let steps = tails
-        .get(&(stream, item))
-        .map_or(&[][..], |tail| tail.linked)
-        .iter()
-        .map(|linked| u64::from(*linked))
-        .filter(|linked| linking.get(&(stream, *linked)) == Some(&item))
-        .filter_map(|linked| Some((step(linked)?, linked)))
-        .chain([(own, item)])
-        .filter(|((changed, ..), _)| *changed == history)
-        .map(|((_, after, first), holder)| (after, first, holder))
-        .collect::<Vec<_>>();
-    steps
-        .iter()
+    same()
         .filter(|(_, first, _)| *first < Some(state))
         .max()
-        .or_else(|| steps.iter().min())
-        .map_or(item, |(.., holder)| *holder)
+        .or_else(|| same().min())
+        .map_or(item, |(.., holder)| holder)
 }
 
 fn part_items<'t>(
@@ -1879,10 +1876,31 @@ fn part_items<'t>(
     linking: &FastMap<(&'t str, u64), u64>,
     histories: &[History<'_>],
 ) -> FastMap<(&'t str, u64), u64> {
-    collect_linked_items(tails, items, |stream, item, record| {
-        (!items.contains(&(stream, record)))
-            .then(|| part_holder(tails, linking, histories, (stream, item), record))
-    })
+    let mut found = FastMap::default();
+    for &(stream, item) in items {
+        let linked = tails
+            .get(&(stream, item))
+            .map_or(&[][..], |tail| tail.linked);
+        let mut steps: Option<Option<Vec<_>>> = None;
+        for &record in linked {
+            let record = u64::from(record);
+            if items.contains(&(stream, record)) {
+                continue;
+            }
+            let owner = match bound_step(tails, histories, stream, record) {
+                Some((history, state, _)) => {
+                    let steps = steps
+                        .get_or_insert_with(|| item_steps(tails, linking, histories, stream, item));
+                    steps
+                        .as_deref()
+                        .map_or(item, |steps| pick_holder(steps, history, state, item))
+                }
+                None => item,
+            };
+            found.insert((stream, record), owner);
+        }
+    }
+    found
 }
 
 fn linked<S: std::hash::BuildHasher>(
@@ -1906,6 +1924,7 @@ fn linked<S: std::hash::BuildHasher>(
         .get(&(entry.stream, item))
         .map_or(&[][..], |tail| tail.linked);
     let mut out = Vec::new();
+    let mut steps: Option<Option<Vec<_>>> = None;
     for &record in scopes {
         let key = (entry.stream, u64::from(record));
         if items.contains(&key) {
@@ -1927,8 +1946,13 @@ fn linked<S: std::hash::BuildHasher>(
                 previous: Some(previous),
                 ..
             } if previous == state => {}
-            Kind::Bound { .. }
-                if part_holder(tails, linking, histories, (entry.stream, item), key.1)
+            Kind::Bound { history, state, .. }
+                if steps
+                    .get_or_insert_with(|| {
+                        item_steps(tails, linking, histories, entry.stream, item)
+                    })
+                    .as_deref()
+                    .map_or(item, |steps| pick_holder(steps, history, state, item))
                     != entry.record => {}
             Kind::Bound { history, state, .. }
                 if matches!(
@@ -2391,25 +2415,12 @@ fn plan_histories(
                 names[history],
                 at[history].map_or_else(|| "no state".to_owned(), |state| format!("state {state}"))
             );
-            let mut affected = BTreeSet::from([history]);
-            let mut open = vec![history];
-            while let Some(found) = open.pop() {
-                for &linked in &links[found] {
-                    if affected.insert(linked) {
-                        open.push(linked);
-                    }
-                }
-            }
+            let affected = affected_histories(links, history);
             let from = set[history];
             let mut removed = Vec::new();
             for (offset, mut item) in (from..).zip(planned.split_off(from)) {
                 let entry = &entries[item.entry];
-                if entry.keeps_states()
-                    || entry
-                        .kind
-                        .parts()
-                        .any(|part| affected.contains(&part.history))
-                {
+                if touches_histories(entry, &affected) {
                     unread.push(entry.feature.clone());
                     removed.push(offset);
                 } else {
@@ -3060,7 +3071,7 @@ fn placed(
             Some(F3dLossCode::HistoryStateInferred.note(format!(
                 "scope {definition}: the state after feature {} is taken to be state {state} of {}: {why}.",
                 entry.feature, histories[history].blob.stream
-            )))
+            )).with_entity(entry.feature.as_str()))
         })
         .collect()
 }
@@ -3241,7 +3252,7 @@ fn tails_assumed(
         }
         losses.push(F3dLossCode::HistoryStateTailAssumed.note(format!(
             "scope {definition}: no timeline position joins the states {} of {}, which it stores after state {state} of feature {feature}. They are the states of scopes that the timeline does not list, or of items whose scope tail is not read; the current state is taken to hold their change.",
-            later.join(", "),
+            later.iter().collect::<crate::loss::named_records::NamedRecords>(),
             history.blob.stream
         )));
     }
@@ -3393,17 +3404,15 @@ fn earlier_states_deferred<'a>(
             for item in items {
                 match item {
                     DeferredItem::Stepped(step) => {
-                        for &change_ref in &step.delta.changes {
-                            if let Some(delta) = arena.delta_ref(change_ref) {
-                                for removed in &delta.removed {
-                                    if let RecordRef::Body(body) = removed {
-                                        held.remove(body);
-                                    }
+                        for change in &step.delta.changes {
+                            if let Some(delta) = change.delta_ref(arena) {
+                                for body in removed_bodies(&delta.removed) {
+                                    held.remove(body);
                                 }
                             }
                         }
-                        for &change_ref in &step.delta.changes {
-                            if let Some(delta) = arena.delta_ref(change_ref) {
+                        for change in &step.delta.changes {
+                            if let Some(delta) = change.delta_ref(arena) {
                                 let inserted = delta
                                     .records
                                     .bodies
@@ -3482,7 +3491,9 @@ fn stop_note(
     (!features.is_empty()).then(|| {
         code.note(format!(
             "scope {definition}: the states after features {} are {outcome}: {}.",
-            features.join(", "),
+            features
+                .iter()
+                .collect::<crate::loss::named_records::NamedRecords>(),
             stop.reason
         ))
     })
@@ -3762,8 +3773,8 @@ fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>
     out
 }
 
-fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> String {
-    items.into_iter().collect::<Vec<_>>().join(", ")
+fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> crate::loss::named_records::NamedRecords {
+    items.into_iter().collect()
 }
 
 enum BlobSource<'s> {
@@ -3828,12 +3839,34 @@ struct History<'s> {
     states: BTreeMap<i64, String>,
 }
 
+fn touches_histories(entry: &Entry<'_>, affected: &BTreeSet<usize>) -> bool {
+    entry.keeps_states()
+        || entry
+            .kind
+            .parts()
+            .any(|part| affected.contains(&part.history))
+}
+
+fn affected_histories(links: &[BTreeSet<usize>], history: usize) -> BTreeSet<usize> {
+    let mut affected = BTreeSet::from([history]);
+    let mut open = vec![history];
+    while let Some(found) = open.pop() {
+        for &linked in &links[found] {
+            if affected.insert(linked) {
+                open.push(linked);
+            }
+        }
+    }
+    affected
+}
+
 struct Chain<'c, 'e> {
     entries: &'c [Entry<'e>],
     planned: &'c [Planned],
     wants: &'c [Vec<Option<RankedWant>>],
     histories: &'c [History<'c>],
     heads: &'c [Option<i64>],
+    links: &'c [BTreeSet<usize>],
 
     held: &'c [BTreeSet<BodyId>],
     owners: &'c [Option<ProductDefinitionId>],
@@ -3994,7 +4027,7 @@ trait WalkBackend {
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError>;
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError>;
 
     fn after_emit(&mut self, _walks: &Self::Walks, _stopped: bool, _consumed: &[usize]) {}
 
@@ -4081,10 +4114,10 @@ impl WalkBackend for EagerBackend<'_> {
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
         let mut backend = EagerEmit::new(walks, chain, self.out);
-        let (stop, _) = reader.emit_with(chain, configuration, marks, carried, &mut backend)?;
-        Ok((stop, Vec::new()))
+        let (stops, _) = reader.emit_with(chain, configuration, marks, carried, &mut backend)?;
+        Ok((stops, Vec::new()))
     }
 
     fn with_stated_bodies(&self, f: impl FnOnce(&FastSet<&BodyId>)) {
@@ -4112,10 +4145,8 @@ impl WalkBackend for EagerBackend<'_> {
             |observe, held, counted| {
                 for evaluation in evaluations {
                     if let Some(content) = &evaluation.content {
-                        for removed in &content.delta.removed {
-                            if let RecordRef::Body(body) = removed {
-                                held.remove(body);
-                            }
+                        for body in content.delta.removed_bodies() {
+                            held.remove(body);
                         }
                         let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
                         held.extend(inserted.filter(counted));
@@ -4220,7 +4251,7 @@ impl WalkBackend for DeferredBackend<'_, '_> {
         configuration: Option<&ConfigurationId>,
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
         let mut emit = DeferredEmit::new(walks, self.arena, chain, self.items, self.stated_bodies);
         reader.emit_with(chain, configuration, marks, carried, &mut emit)
     }
@@ -4556,6 +4587,7 @@ impl<'r> Reader<'r, '_> {
             wants: &planned_wants.rows,
             histories: &histories,
             heads: &heads,
+            links: &links,
             held: &held,
             owners: &owners,
             consumed: &consumed,
@@ -4567,11 +4599,11 @@ impl<'r> Reader<'r, '_> {
             .map(|entry| entry.position)
             .collect::<BTreeSet<_>>();
         let mut marks = Marks::new();
-        let (stop, consumed_changes) =
+        let (stops, consumed_changes) =
             backend.emit(self, &chain, &mut walks, configuration, &mut marks, carried)?;
-        let stopped_emit = stop.is_some();
-        if let Some(stop) = stop {
-            self.losses.extend(stopped(&scope.definition, &stop));
+        let stopped_emit = !stops.is_empty();
+        for stop in &stops {
+            self.losses.extend(stopped(&scope.definition, stop));
         }
         backend.after_emit(&walks, stopped_emit, &consumed_changes);
         backend.with_stated_bodies(|stated_body_refs| {
@@ -5074,12 +5106,11 @@ impl<'r> Reader<'r, '_> {
 
         let recompute_stop = |outcome: &Result<StoredWalkSteps, String>,
                               live_items: &[usize],
-                              index: usize|
+                              _index: usize|
          -> Option<usize> {
-            let head = heads[index].map(RankedWant::empty);
             match outcome {
-                Ok(steps) => steps.stops_at.map(|change| live_items[change]),
-                Err(_) => wants.iter().position(|wants| wants[index] != head),
+                Ok(steps) if steps.stops_chain => steps.stops_at.map(|change| live_items[change]),
+                _ => None,
             }
         };
 
@@ -5151,7 +5182,7 @@ impl<'r> Reader<'r, '_> {
                     ))
                 });
                 let mut stop = Reach::default();
-                stop.walked_stored(&walk, &items, head, wants, index);
+                stop.walked_stored(&walk, &items);
                 Ok(WalkAttempt {
                     walk,
                     items,
@@ -5885,15 +5916,19 @@ fn entry_native_ref(entry: &Entry<'_>, histories: &[History<'_>]) -> Option<Iden
     }
 }
 
-struct FinishContext<'a> {
-    unstepped: &'a BTreeSet<&'a str>,
+type CurrentNamesById<'a> = FastMap<&'a str, Vec<(&'a EntityRef, &'a NameEntry)>>;
+
+struct FinishContext<'a, 's> {
+    unstepped: &'a BTreeSet<&'s str>,
     named: &'a mut BTreeSet<EntityRef>,
-    current: &'a ScopeCurrentView<'a>,
+    current: &'a ScopeCurrentView<'s>,
+    current_names: &'a CurrentNamesById<'s>,
+    unheld_names: &'a mut Vec<&'s str>,
     delta_id: &'a EvaluationId,
     global: &'a Topology,
-    entry: &'a Entry<'a>,
-    inerts: Vec<&'a Entry<'a>>,
-    histories: &'a [History<'a>],
+    entry: &'a Entry<'s>,
+    inerts: Vec<&'a Entry<'s>>,
+    histories: &'a [History<'s>],
     scope: &'a Scope,
     configuration: Option<&'a ConfigurationId>,
     bases: &'a mut BaseChain,
@@ -5911,11 +5946,8 @@ struct EarlierStatesQuery<'a> {
 
 trait EmitBackend {
     type Step;
+    type Change;
     type Carry;
-
-    fn cursors(&self) -> Vec<usize> {
-        Vec::new()
-    }
 
     fn begin_step(&self) -> Self::Step;
 
@@ -5923,22 +5955,33 @@ trait EmitBackend {
 
     fn insert_owner(step: &mut Self::Step, body: BodyId, owner: ProductDefinitionId);
 
-    fn skip_history(&self, at: usize, target: Option<RankedWant>, headed: bool) -> bool;
+    fn walk_ok(&self, at: usize) -> bool;
 
-    fn advance_history(
-        &mut self,
+    fn unnamed_flags(&self) -> Vec<bool>;
+
+    fn check_entry(
+        &self,
         at: usize,
-        target: Option<RankedWant>,
+        cursor: usize,
         stream: &str,
         name: &str,
+    ) -> Result<(&[BodyId], &[BodyId]), String>;
+
+    fn consumed_map(&self, at: usize) -> &FastMap<&BodyId, &(ProductDefinitionId, Rule)>;
+
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change>;
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, global: &Topology) -> Option<Self::Change>;
+
+    fn commit_target(
+        &mut self,
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
         step: &mut Self::Step,
-        diff: impl FnOnce(
-            &mut Self::Step,
-            &FastMap<&BodyId, &(ProductDefinitionId, Rule)>,
-            &[BodyId],
-            &[BodyId],
-        ) -> bool,
-    ) -> Result<(), String>;
+    );
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool;
 
     fn carry_step(
         &self,
@@ -5954,12 +5997,12 @@ trait EmitBackend {
         reader: &mut Reader<'_, '_>,
         step: Self::Step,
         carry: Self::Carry,
-        fin: FinishContext<'_>,
+        fin: FinishContext<'_, '_>,
     ) -> Result<(), CodecError>;
 }
 
 struct DeferredStepState {
-    change_refs: Vec<ChangeRef>,
+    changes: Vec<DeferredChange>,
     owners: BTreeMap<BodyId, Option<ProductDefinitionId>>,
     names: BTreeMap<EntityRef, Option<NameEntry>>,
     source_refs: Vec<TargetRef>,
@@ -5969,8 +6012,7 @@ struct DeferredEmit<'a, 'c> {
     walk_ids: &'a [WalkId],
     arena: &'a WalkArena,
     empty_target: StoredTargetMeta,
-    cursors: Vec<usize>,
-    previous: Vec<(Option<RankedWant>, TargetRef)>,
+    previous: Vec<TargetRef>,
     unnamed: Vec<bool>,
     consumed: Vec<FastMap<&'a BodyId, &'c (ProductDefinitionId, Rule)>>,
     walk_ok: Vec<bool>,
@@ -5990,18 +6032,17 @@ impl<'a, 'c> DeferredEmit<'a, 'c> {
         let mut unnamed = Vec::with_capacity(walk_ids.len());
         let mut consumed = Vec::with_capacity(walk_ids.len());
         let mut walk_ok = Vec::with_capacity(walk_ids.len());
-        for ((&walk_id, head), owners) in walk_ids.iter().zip(chain.heads).zip(chain.consumed) {
-            let target = head.map(RankedWant::empty);
+        for (&walk_id, owners) in walk_ids.iter().zip(chain.consumed) {
             match arena.get(walk_id).map(|w| &w.outcome) {
                 Some(Ok(steps)) => {
                     walk_ok.push(true);
-                    previous.push((target, TargetRef::First(walk_id)));
+                    previous.push(TargetRef::First(walk_id));
                     unnamed.push(steps.unnamed);
                     consumed.push(build_consumed_map(owners, &steps.read.head_consumed));
                 }
                 _ => {
                     walk_ok.push(false);
-                    previous.push((target, TargetRef::Empty));
+                    previous.push(TargetRef::Empty);
                     unnamed.push(false);
                     consumed.push(FastMap::default());
                 }
@@ -6011,7 +6052,6 @@ impl<'a, 'c> DeferredEmit<'a, 'c> {
             walk_ids,
             arena,
             empty_target: StoredTargetMeta::default(),
-            cursors: vec![0; walk_ids.len()],
             previous,
             unnamed,
             consumed,
@@ -6024,15 +6064,12 @@ impl<'a, 'c> DeferredEmit<'a, 'c> {
 
 impl EmitBackend for DeferredEmit<'_, '_> {
     type Step = DeferredStepState;
+    type Change = DeferredChange;
     type Carry = FastMap<String, UnknownId>;
-
-    fn cursors(&self) -> Vec<usize> {
-        self.cursors.clone()
-    }
 
     fn begin_step(&self) -> Self::Step {
         DeferredStepState {
-            change_refs: Vec::new(),
+            changes: Vec::new(),
             owners: BTreeMap::new(),
             names: BTreeMap::new(),
             source_refs: Vec::new(),
@@ -6047,67 +6084,106 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         step.owners.insert(body, Some(owner));
     }
 
-    fn skip_history(&self, at: usize, target: Option<RankedWant>, headed: bool) -> bool {
-        self.previous[at].0 == target && !self.unnamed[at] && (!headed || self.walk_ok[at])
+    fn walk_ok(&self, at: usize) -> bool {
+        self.walk_ok[at]
     }
 
-    fn advance_history(
-        &mut self,
+    fn unnamed_flags(&self) -> Vec<bool> {
+        self.unnamed.clone()
+    }
+
+    fn check_entry(
+        &self,
         at: usize,
-        target: Option<RankedWant>,
+        cursor: usize,
         stream: &str,
         name: &str,
-        step: &mut Self::Step,
-        diff: impl FnOnce(
-            &mut Self::Step,
-            &FastMap<&BodyId, &(ProductDefinitionId, Rule)>,
-            &[BodyId],
-            &[BodyId],
-        ) -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<(&[BodyId], &[BodyId]), String> {
         let walk_id = self.walk_ids[at];
         let steps = match self.arena.get(walk_id).map(|w| &w.outcome) {
             Some(Ok(steps)) => steps,
             Some(Err(reason)) => return Err(format!("the history of {stream}: {reason}")),
             None => return Err(format!("the history of {stream} is not read")),
         };
-        let change_idx = self.cursors[at];
-        let next_ref = match steps.changes.get(change_idx) {
-            Some(StoredChange::Stepped { delta, .. }) => {
-                let change_ref = ChangeRef {
-                    walk: walk_id,
-                    change: change_idx,
-                };
-                self.cursors[at] = change_idx
-                    .checked_add(1)
-                    .ok_or_else(|| format!("state {name} of {stream} cursor overflow"))?;
-                if delta.is_some() {
-                    step.change_refs.push(change_ref);
-                }
-                TargetRef::Change(change_ref)
-            }
+        let next_ref = match steps.changes.get(cursor) {
+            Some(StoredChange::Stepped { .. }) => TargetRef::Change(ChangeRef {
+                walk: walk_id,
+                change: cursor,
+            }),
             Some(StoredChange::Failed(reason)) => {
-                self.cursors[at] = change_idx
-                    .checked_add(1)
-                    .ok_or_else(|| format!("state {name} of {stream} cursor overflow"))?;
                 return Err(format!("state {name} of {stream}: {reason}"));
             }
             None => return Err(format!("state {name} of {stream} is not read")),
         };
-        let before_meta = target_meta(self.arena, &self.empty_target, self.previous[at].1);
-        let next_meta = target_meta(self.arena, &self.empty_target, next_ref);
-        if next_meta.source.is_some() {
-            step.source_refs.push(next_ref);
+        let before = target_meta(self.arena, &self.empty_target, self.previous[at]);
+        let next = target_meta(self.arena, &self.empty_target, next_ref);
+        Ok((&before.bodies, &next.bodies))
+    }
+
+    fn consumed_map(&self, at: usize) -> &FastMap<&BodyId, &(ProductDefinitionId, Rule)> {
+        &self.consumed[at]
+    }
+
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change> {
+        let walk_id = self.walk_ids[at];
+        let steps = self.arena.get(walk_id)?.outcome.as_ref().ok()?;
+        match steps.changes.get(change)? {
+            StoredChange::Stepped { delta: Some(_), .. } => {
+                Some(DeferredChange::Arena(ChangeRef {
+                    walk: walk_id,
+                    change,
+                }))
+            }
+            _ => None,
         }
-        diff(
-            step,
-            &self.consumed[at],
-            &before_meta.bodies,
-            &next_meta.bodies,
-        );
-        self.previous[at] = (target, next_ref);
-        self.unnamed[at] = false;
-        Ok(())
+    }
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, global: &Topology) -> Option<Self::Change> {
+        match changes.len() {
+            0 => None,
+            1 => changes.into_iter().next(),
+            _ => {
+                let folded = fold_compact_deltas(
+                    changes
+                        .iter()
+                        .filter_map(|change| change.delta_ref(self.arena).map(Arc::as_ref)),
+                    global,
+                );
+                Some(DeferredChange::Folded(Arc::new(folded)))
+            }
+        }
+    }
+
+    fn commit_target(
+        &mut self,
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
+        step: &mut Self::Step,
+    ) {
+        if let Some(change) = change {
+            step.changes.push(change);
+        }
+        let tref = TargetRef::Change(ChangeRef {
+            walk: self.walk_ids[at],
+            change: target_index,
+        });
+        if target_meta(self.arena, &self.empty_target, tref)
+            .source
+            .is_some()
+        {
+            step.source_refs.push(tref);
+        }
+        self.previous[at] = tref;
+    }
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool {
+        unstepped.contains(id)
+            || self.previous.iter().any(|&tref| {
+                target_meta(self.arena, &self.empty_target, tref)
+                    .named
+                    .contains(id)
+            })
     }
 
     fn carry_step(
@@ -6125,22 +6201,21 @@ impl EmitBackend for DeferredEmit<'_, '_> {
                     .as_ref()
             })
             .collect::<Vec<_>>();
-        reader.carry_deferred(self.arena, &step.change_refs, &sources, carrying)
+        reader.carry_deferred(self.arena, &step.changes, &sources, carrying)
     }
 
     fn entity_count(&self, step: &Self::Step) -> u64 {
         let mut record_count = 1_usize;
-        for &change_ref in &step.change_refs {
-            if let Some(delta) = self.arena.delta_ref(change_ref) {
-                if let Some(sum) = record_count
+        for change in &step.changes {
+            if let Some(delta) = change.delta_ref(self.arena) {
+                let Some(sum) = record_count
                     .checked_add(delta.records.len())
                     .and_then(|sum| sum.checked_add(delta.removed.len()))
-                {
-                    record_count = sum;
-                } else {
+                else {
                     record_count = usize::MAX;
                     break;
-                }
+                };
+                record_count = sum;
             }
         }
         u64_from_index(record_count)
@@ -6151,7 +6226,7 @@ impl EmitBackend for DeferredEmit<'_, '_> {
         reader: &mut Reader<'_, '_>,
         mut step: Self::Step,
         rewrites: Self::Carry,
-        fin: FinishContext<'_>,
+        fin: FinishContext<'_, '_>,
     ) -> Result<(), CodecError> {
         let sources = step
             .source_refs
@@ -6163,24 +6238,18 @@ impl EmitBackend for DeferredEmit<'_, '_> {
             })
             .collect::<Vec<_>>();
         if !fin.current.names().is_empty() {
-            let holds = |id: &str| {
-                fin.unstepped.contains(id)
-                    || self.previous.iter().any(|(_, tref)| {
-                        target_meta(self.arena, &self.empty_target, *tref)
-                            .named
-                            .contains(id)
-                    })
-            };
+            let holds = |id: &str| self.holds_name(fin.unstepped, id);
             reader.names_deferred(
-                (self.arena, &step.change_refs, fin.global),
+                (self.arena, &step.changes, fin.global),
                 (&mut step.names, fin.named),
-                fin.current,
+                fin.current_names,
+                fin.unheld_names,
                 &holds,
                 fin.delta_id,
             );
         }
         reader.notes_deferred(
-            (self.arena, &step.change_refs, fin.global),
+            (self.arena, &step.changes, fin.global),
             &rewrites,
             fin.current.current(),
             &sources,
@@ -6192,8 +6261,8 @@ impl EmitBackend for DeferredEmit<'_, '_> {
                 acc.checked_add(source.projected_ends)
             })
             .ok_or_else(|| CodecError::malformed("F3D projected endpoint count overflow"))?;
-        for &change_ref in &step.change_refs {
-            if let Some(delta) = self.arena.delta_ref(change_ref) {
+        for change in &step.changes {
+            if let Some(delta) = change.delta_ref(self.arena) {
                 self.stated_bodies_out.extend(
                     delta
                         .records
@@ -6226,7 +6295,7 @@ impl EmitBackend for DeferredEmit<'_, '_> {
                 first,
                 rest: headers_iter.collect(),
                 delta: DeferredDelta {
-                    changes: step.change_refs,
+                    changes: step.changes,
                     owners: step.owners,
                     names: step.names,
                     unknown_rewrites: rewrites,
@@ -6243,8 +6312,8 @@ struct EagerStepState {
 }
 
 struct EagerEmit<'a, 'c> {
-    changes: Vec<Result<std::collections::VecDeque<Change>, &'a str>>,
-    previous: Vec<(Option<RankedWant>, Target)>,
+    changes: Vec<Result<Vec<Option<Change>>, &'a str>>,
+    previous: Vec<Target>,
     unnamed: Vec<bool>,
     consumed: Vec<FastMap<&'a BodyId, &'c (ProductDefinitionId, Rule)>>,
     out: &'a mut Vec<Evaluation>,
@@ -6260,20 +6329,20 @@ impl<'a, 'c> EagerEmit<'a, 'c> {
         let mut previous = Vec::with_capacity(reads.len());
         let mut unnamed = Vec::with_capacity(reads.len());
         let mut consumed = Vec::with_capacity(reads.len());
-        for ((read, head), owners) in reads.iter_mut().zip(chain.heads).zip(chain.consumed) {
-            let target = head.map(RankedWant::empty);
+        for (read, owners) in reads.iter_mut().zip(chain.consumed) {
             match read {
                 Ok(walk) => {
-                    changes.push(Ok(std::collections::VecDeque::from(std::mem::take(
-                        &mut walk.steps.changes,
-                    ))));
-                    previous.push((target, std::mem::take(&mut walk.steps.first)));
+                    changes.push(Ok(std::mem::take(&mut walk.steps.changes)
+                        .into_iter()
+                        .map(Some)
+                        .collect()));
+                    previous.push(std::mem::take(&mut walk.steps.first));
                     unnamed.push(walk.steps.unnamed);
                     consumed.push(build_consumed_map(owners, &walk.read.head_consumed));
                 }
                 Err(reason) => {
                     changes.push(Err(reason.as_str()));
-                    previous.push((target, Target::default()));
+                    previous.push(Target::default());
                     unnamed.push(false);
                     consumed.push(FastMap::default());
                 }
@@ -6291,6 +6360,7 @@ impl<'a, 'c> EagerEmit<'a, 'c> {
 
 impl EmitBackend for EagerEmit<'_, '_> {
     type Step = EagerStepState;
+    type Change = StateDelta;
     type Carry = ();
 
     fn begin_step(&self) -> Self::Step {
@@ -6308,50 +6378,80 @@ impl EmitBackend for EagerEmit<'_, '_> {
         step.delta.owners.insert(body, Some(owner));
     }
 
-    fn skip_history(&self, at: usize, target: Option<RankedWant>, headed: bool) -> bool {
-        self.previous[at].0 == target && !self.unnamed[at] && (!headed || self.changes[at].is_ok())
+    fn walk_ok(&self, at: usize) -> bool {
+        self.changes[at].is_ok()
     }
 
-    fn advance_history(
-        &mut self,
+    fn unnamed_flags(&self) -> Vec<bool> {
+        self.unnamed.clone()
+    }
+
+    fn check_entry(
+        &self,
         at: usize,
-        target: Option<RankedWant>,
+        cursor: usize,
         stream: &str,
         name: &str,
-        step: &mut Self::Step,
-        diff: impl FnOnce(
-            &mut Self::Step,
-            &FastMap<&BodyId, &(ProductDefinitionId, Rule)>,
-            &[BodyId],
-            &[BodyId],
-        ) -> bool,
-    ) -> Result<(), String> {
-        let steps = match &mut self.changes[at] {
+    ) -> Result<(&[BodyId], &[BodyId]), String> {
+        let steps = match &self.changes[at] {
             Ok(steps) => steps,
             Err(reason) => return Err(format!("the history of {stream}: {reason}")),
         };
-        let next = match steps.pop_front() {
-            Some(Change::Stepped(mut change, next)) => {
-                merge(&mut step.delta, &mut change);
-                next
-            }
+        let next = match steps.get(cursor).and_then(Option::as_ref) {
+            Some(Change::Stepped(_, next)) => next,
             Some(Change::Failed(reason)) => {
-                return Err(format!("state {name} of {stream}: {reason}"))
+                return Err(format!("state {name} of {stream}: {reason}"));
             }
             None => return Err(format!("state {name} of {stream} is not read")),
         };
-        if next.source.is_some() {
-            step.source_indices.push(at);
+        Ok((&self.previous[at].bodies, &next.bodies))
+    }
+
+    fn consumed_map(&self, at: usize) -> &FastMap<&BodyId, &(ProductDefinitionId, Rule)> {
+        &self.consumed[at]
+    }
+
+    fn take_change(&mut self, at: usize, change: usize) -> Option<Self::Change> {
+        let Ok(steps) = &mut self.changes[at] else {
+            return None;
+        };
+        match steps.get_mut(change).and_then(Option::as_mut) {
+            Some(Change::Stepped(delta, _)) => Some(std::mem::take(&mut **delta)),
+            _ => None,
         }
-        diff(
-            step,
-            &self.consumed[at],
-            &self.previous[at].1.bodies,
-            &next.bodies,
-        );
-        self.previous[at] = (target, next);
-        self.unnamed[at] = false;
-        Ok(())
+    }
+
+    fn fold_changes(&self, changes: Vec<Self::Change>, _global: &Topology) -> Option<Self::Change> {
+        match changes.len() {
+            0 => None,
+            1 => changes.into_iter().next(),
+            _ => Some(fold_deltas(changes)),
+        }
+    }
+
+    fn commit_target(
+        &mut self,
+        at: usize,
+        target_index: usize,
+        change: Option<Self::Change>,
+        step: &mut Self::Step,
+    ) {
+        if let Some(mut delta) = change {
+            merge(&mut step.delta, &mut delta);
+        }
+        let Ok(steps) = &mut self.changes[at] else {
+            return;
+        };
+        if let Some(Change::Stepped(_, next)) = steps.get_mut(target_index).and_then(Option::take) {
+            if next.source.is_some() {
+                step.source_indices.push(at);
+            }
+            self.previous[at] = next;
+        }
+    }
+
+    fn holds_name(&self, unstepped: &BTreeSet<&str>, id: &str) -> bool {
+        unstepped.contains(id) || self.previous.iter().any(|target| target.named.contains(id))
     }
 
     fn carry_step(
@@ -6363,7 +6463,7 @@ impl EmitBackend for EagerEmit<'_, '_> {
         let sources = step
             .source_indices
             .iter()
-            .filter_map(|&at| self.previous[at].1.source.as_ref())
+            .filter_map(|&at| self.previous[at].source.as_ref())
             .collect::<Vec<_>>();
         reader.carry(&mut step.delta, &sources, carrying)
     }
@@ -6384,25 +6484,20 @@ impl EmitBackend for EagerEmit<'_, '_> {
         reader: &mut Reader<'_, '_>,
         mut step: Self::Step,
         (): Self::Carry,
-        fin: FinishContext<'_>,
+        fin: FinishContext<'_, '_>,
     ) -> Result<(), CodecError> {
         let sources = step
             .source_indices
             .iter()
-            .filter_map(|&at| self.previous[at].1.source.as_ref())
+            .filter_map(|&at| self.previous[at].source.as_ref())
             .collect::<Vec<_>>();
         if !fin.current.names().is_empty() {
-            let holds = |id: &str| {
-                fin.unstepped.contains(id)
-                    || self
-                        .previous
-                        .iter()
-                        .any(|(_, target)| target.named.contains(id))
-            };
+            let holds = |id: &str| self.holds_name(fin.unstepped, id);
             reader.names(
                 &mut step.delta,
                 fin.named,
-                fin.current,
+                fin.current_names,
+                fin.unheld_names,
                 &holds,
                 fin.delta_id,
             );
@@ -6451,7 +6546,7 @@ impl Reader<'_, '_> {
         marks: &mut Marks,
         carried: &mut Vec<UnknownRecord>,
         backend: &mut E,
-    ) -> Result<(Option<Stop>, Vec<usize>), CodecError> {
+    ) -> Result<(Vec<Stop>, Vec<usize>), CodecError> {
         let scope = self.scope;
         let current = chain.current;
         let unstepped = if current.names().is_empty() {
@@ -6471,6 +6566,17 @@ impl Reader<'_, '_> {
                 })
                 .collect::<BTreeSet<_>>()
         };
+        let mut current_names: CurrentNamesById<'_> = FastMap::default();
+        let mut unheld_names = Vec::new();
+        for (entity, entry) in current.names() {
+            current_names
+                .entry(entity.id())
+                .or_default()
+                .push((entity, entry));
+            if !backend.holds_name(&unstepped, entity.id()) {
+                unheld_names.push(entity.id());
+            }
+        }
         let mut entries = current
             .owners()
             .iter()
@@ -6502,10 +6608,23 @@ impl Reader<'_, '_> {
             .map(|(entry_idx, candidate)| (candidate.position, entry_idx))
             .collect();
         inert_entries.sort_by_key(|&(pos, entry_idx)| (pos, std::cmp::Reverse(entry_idx)));
+        let mut plan_target: Vec<Option<RankedWant>> = chain
+            .heads
+            .iter()
+            .map(|h| h.map(RankedWant::empty))
+            .collect();
+        let mut plan_cursor = vec![0_usize; chain.histories.len()];
+        let mut emitted_cursor = vec![0_usize; chain.histories.len()];
+        let mut unnamed = backend.unnamed_flags();
         let mut after_scratch = FastSet::default();
         let mut earlier_scratch = FastSet::default();
-        for (index, planned) in chain.planned.iter().enumerate() {
+        let mut stopped_histories = BTreeSet::new();
+        let mut stops = Vec::new();
+        'items: for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
+            if !stopped_histories.is_empty() && touches_histories(entry, &stopped_histories) {
+                continue;
+            }
             let inerts: Vec<_> = match prev_position {
                 Some(upper) if !inert_entries.is_empty() => {
                     let start = inert_entries.partition_point(|&(pos, _)| pos <= entry.position);
@@ -6519,45 +6638,54 @@ impl Reader<'_, '_> {
                 _ => Vec::new(),
             };
             if bases.room() <= u64_from_index(inerts.len()) {
-                return Ok((
-                    Some(chain.stop(
-                        index,
-                        format!(
-                            "the state chain ceiling {} is reached",
-                            limits.max_state_chain_depth
-                        ),
-                    )),
-                    backend.cursors(),
+                stops.push(chain.stop(
+                    index,
+                    format!(
+                        "the state chain ceiling {} is reached",
+                        limits.max_state_chain_depth
+                    ),
                 ));
+                return Ok((stops, emitted_cursor));
             }
-            let mut step = backend.begin_step();
-            let mut marking = Vec::new();
-            for (at, target) in chain.wants[index].iter().enumerate() {
-                if backend.skip_history(at, *target, headed[at].is_some()) {
+            let mut pending = Vec::new();
+            let mut step_failed = false;
+            for (at, &target) in chain.wants[index].iter().enumerate() {
+                if stopped_histories.contains(&at) {
                     continue;
                 }
+                let needs = plan_target[at] != target
+                    || unnamed[at]
+                    || (headed[at].is_some() && !backend.walk_ok(at));
+                if needs {
+                    plan_cursor[at] = plan_cursor[at]
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("F3D state cursor overflow"))?;
+                    plan_target[at] = target;
+                    unnamed[at] = false;
+                }
+                let range = emitted_cursor[at]..plan_cursor[at];
+                let Some(last) = range.clone().next_back() else {
+                    continue;
+                };
                 let history = &chain.histories[at];
                 let name = target.as_ref().map_or_else(
                     || "empty".to_owned(),
                     |target| stored_states::stored_id(target.state).to_string(),
                 );
-                let mut owner_error = None;
-                let advanced = backend.advance_history(
-                    at,
-                    *target,
-                    history.blob.stream,
-                    &name,
-                    &mut step,
-                    |step, consumed, before, next| {
+                let checked = backend
+                    .check_entry(at, last, history.blob.stream, &name)
+                    .and_then(|(before, next)| {
                         after_scratch.clear();
                         after_scratch.extend(next.iter().cloned());
-                        for body in before.iter().filter(|body| !after_scratch.contains(*body)) {
-                            if entries.remove(body).is_some() {
-                                E::remove_owner(step, body.clone());
-                            }
-                        }
+                        let removed = before
+                            .iter()
+                            .filter(|body| !after_scratch.contains(*body))
+                            .cloned()
+                            .collect::<Vec<_>>();
                         earlier_scratch.clear();
                         earlier_scratch.extend(before.iter().cloned());
+                        let consumed = backend.consumed_map(at);
+                        let mut added = Vec::new();
                         for body in next.iter().filter(|body| !earlier_scratch.contains(*body)) {
                             let owner = if chain.held[at].contains(body) {
                                 current.owners().get(body).map(|owner| (owner, None))
@@ -6569,34 +6697,79 @@ impl Reader<'_, '_> {
                                     .map(|owner| (owner, Some(Rule::Assumed)))
                             };
                             let Some((owner, rule)) = owner else {
-                                owner_error = Some(format!(
+                                return Err(format!(
                                     "the owner of body {body} of {} is not known",
                                     history.blob.stream
                                 ));
-                                return false;
                             };
-                            if let Some(rule) = rule {
-                                marking.push(((at, rule, owner.clone()), body.clone()));
-                            }
-                            if *owner != scope.definition {
-                                E::insert_owner(step, body.clone(), owner.clone());
-                                entries.insert(body.clone(), owner.clone());
-                            }
+                            added.push((body.clone(), owner.clone(), rule));
                         }
-                        true
-                    },
-                );
-                if let Err(reason) = advanced {
-                    return Ok((Some(chain.stop(index, reason)), backend.cursors()));
+                        Ok((removed, added))
+                    });
+                match checked {
+                    Ok((removed, added)) => pending.push((at, range, last, removed, added)),
+                    Err(reason) => {
+                        let affected = affected_histories(chain.links, at);
+                        stopped_histories.extend(&affected);
+                        stops.push(Stop {
+                            reason,
+                            features: chain.planned[index..]
+                                .iter()
+                                .map(|planned| &chain.entries[planned.entry])
+                                .filter(|entry| touches_histories(entry, &affected))
+                                .map(|entry| entry.feature.clone())
+                                .collect(),
+                        });
+                        if touches_histories(entry, &affected) {
+                            step_failed = true;
+                        }
+                    }
                 }
-                if let Some(reason) = owner_error {
-                    return Ok((Some(chain.stop(index, reason)), backend.cursors()));
+            }
+            if step_failed {
+                continue 'items;
+            }
+            let mut step = backend.begin_step();
+            let mut marking = Vec::new();
+            for (at, range, last, removed, added) in pending {
+                if stopped_histories.contains(&at) {
+                    continue;
                 }
+                for body in removed {
+                    if entries.remove(&body).is_some() {
+                        E::remove_owner(&mut step, body);
+                    }
+                }
+                for (body, owner, rule) in added {
+                    if let Some(rule) = rule {
+                        marking.push(((at, rule, owner.clone()), body.clone()));
+                    }
+                    if owner != scope.definition {
+                        E::insert_owner(&mut step, body.clone(), owner.clone());
+                        entries.insert(body, owner);
+                    }
+                }
+                emitted_cursor[at] = range.end;
+                let change = if range.len() == 1 {
+                    backend.take_change(at, range.start)
+                } else {
+                    let mut raw = Vec::with_capacity(range.len());
+                    for idx in range {
+                        if let Some(change) = backend.take_change(at, idx) {
+                            raw.push(change);
+                        }
+                    }
+                    backend.fold_changes(raw, &carrying.ir.geometry)
+                };
+                backend.commit_target(at, last, change, &mut step);
             }
             let held = carrying.carried.len();
             let carry_result = match backend.carry_step(self, &mut step, &mut carrying)? {
                 Ok(rewrites) => rewrites,
-                Err(reason) => return Ok((Some(chain.stop(index, reason)), backend.cursors())),
+                Err(reason) => {
+                    stops.push(chain.stop(index, reason));
+                    return Ok((stops, emitted_cursor));
+                }
             };
             let owing =
                 attach_bound(&carrying.carried[held..]).and_then(|cost| owed.checked_add(cost));
@@ -6608,16 +6781,11 @@ impl Reader<'_, '_> {
                 Some(owing) => owed = owing,
                 None => {
                     carrying.carried.truncate(held);
-                    return Ok((
-                        Some(
-                            chain.stop(
-                                index,
-                                "its native records do not fit the retained-byte allowance left"
-                                    .to_owned(),
-                            ),
-                        ),
-                        backend.cursors(),
+                    stops.push(chain.stop(
+                        index,
+                        "its native records do not fit the retained-byte allowance left".to_owned(),
                     ));
+                    return Ok((stops, emitted_cursor));
                 }
             }
             let count = backend.entity_count(&step);
@@ -6626,7 +6794,8 @@ impl Reader<'_, '_> {
                     .map(Ok)
             })? {
                 carrying.carried.truncate(held);
-                return Ok((Some(chain.stop(index, reason)), backend.cursors()));
+                stops.push(chain.stop(index, reason));
+                return Ok((stops, emitted_cursor));
             }
             let delta_owner = inerts.first().copied().unwrap_or(entry);
             let delta_id = evaluation_id(delta_owner.stream, delta_owner.record)?;
@@ -6638,6 +6807,8 @@ impl Reader<'_, '_> {
                     unstepped: &unstepped,
                     named: &mut named,
                     current,
+                    current_names: &current_names,
+                    unheld_names: &mut unheld_names,
                     delta_id: &delta_id,
                     global: &carrying.ir.geometry,
                     entry,
@@ -6653,7 +6824,7 @@ impl Reader<'_, '_> {
             }
             prev_position = Some(entry.position);
         }
-        Ok((None, backend.cursors()))
+        Ok((stops, emitted_cursor))
     }
 
     /// Pushes the loss of each admission note of `sources` whose record
@@ -6790,15 +6961,15 @@ impl Reader<'_, '_> {
 
     fn notes_deferred(
         &mut self,
-        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
+        (arena, changes, global_geometry): (&WalkArena, &[DeferredChange], &Topology),
         rewrites: &FastMap<String, UnknownId>,
         current: &Current<'_>,
         sources: &[&StoredSourceMeta],
         evaluation: &EvaluationId,
     ) -> Result<(), CodecError> {
         let mut helices = HashSet::<&str>::new();
-        for &change_ref in change_refs {
-            if let Some(delta) = arena.delta_ref(change_ref) {
+        for change in changes {
+            if let Some(delta) = change.delta_ref(arena) {
                 for edit in &delta.records.procedural_curves {
                     let curve = edit.resolve(&global_geometry.procedural_curves);
                     if matches!(curve.definition(), ProceduralCurveDefinition::Helix(_)) {
@@ -6809,8 +6980,8 @@ impl Reader<'_, '_> {
         }
         if !helices.is_empty() {
             let mut has_stated_helix = false;
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     if !current
                         .stated_compact(&delta.records, global_geometry, &helices)
                         .is_empty()
@@ -6842,8 +7013,8 @@ impl Reader<'_, '_> {
         }
         let mut stated_ids = FastSet::<String>::default();
         if rewrites.is_empty() {
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     for id in current.stated_compact(&delta.records, global_geometry, &noted) {
                         stated_ids.insert(id.to_owned());
                     }
@@ -6854,8 +7025,8 @@ impl Reader<'_, '_> {
                 .iter()
                 .map(|(k, v)| (k.as_str(), v.clone()))
                 .collect();
-            for &change_ref in change_refs {
-                if let Some(delta) = arena.delta_ref(change_ref) {
+            for change in changes {
+                if let Some(delta) = change.delta_ref(arena) {
                     let mut cloned = delta.records.to_topology(global_geometry);
                     rewrite_unknown_references(&mut cloned, &lookup)?;
                     for id in stated(&cloned, current, &noted) {
@@ -6878,7 +7049,7 @@ impl Reader<'_, '_> {
     fn carry_deferred(
         &self,
         arena: &WalkArena,
-        change_refs: &[ChangeRef],
+        changes: &[DeferredChange],
         sources: &[&StoredSourceMeta],
         carrying: &mut Carrying<'_, '_>,
     ) -> Result<Result<FastMap<String, UnknownId>, String>, CodecError> {
@@ -6893,7 +7064,7 @@ impl Reader<'_, '_> {
         let refs = collect_deferred_refs(
             self.ctx,
             arena,
-            change_refs,
+            changes,
             sources.len(),
             &carrying.ir.geometry,
             &held,
@@ -6903,14 +7074,25 @@ impl Reader<'_, '_> {
 
     fn apply_names(
         &mut self,
-        changed: &[&str],
-        names_delta: &mut BTreeMap<EntityRef, Option<NameEntry>>,
-        named: &mut BTreeSet<EntityRef>,
-        current: &ScopeCurrentView<'_>,
+        (changed, removed): (&[&str], &[&str]),
+        (current_names, unheld_names): (&CurrentNamesById<'_>, &mut Vec<&str>),
+        (names_delta, named): (
+            &mut BTreeMap<EntityRef, Option<NameEntry>>,
+            &mut BTreeSet<EntityRef>,
+        ),
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        for (entity, entry) in current.names() {
+        let mut touched = Vec::new();
+        for &id in changed.iter().chain(removed).chain(unheld_names.iter()) {
+            if let Some(entries) = current_names.get(id) {
+                touched.extend(entries.iter().copied());
+            }
+        }
+        unheld_names.clear();
+        touched.sort_unstable_by_key(|(entity, _)| *entity);
+        touched.dedup_by_key(|(entity, _)| *entity);
+        for (entity, entry) in touched {
             let held = holds(entity.id());
             if held && !named.contains(entity) {
                 names_delta.insert(entity.clone(), Some(entry.clone()));
@@ -6929,46 +7111,56 @@ impl Reader<'_, '_> {
 
     fn names_deferred(
         &mut self,
-        (arena, change_refs, global_geometry): (&WalkArena, &[ChangeRef], &Topology),
+        (arena, changes, global_geometry): (&WalkArena, &[DeferredChange], &Topology),
         (names_delta, named): (
             &mut BTreeMap<EntityRef, Option<NameEntry>>,
             &mut BTreeSet<EntityRef>,
         ),
-        current: &ScopeCurrentView<'_>,
+        current_names: &CurrentNamesById<'_>,
+        unheld_names: &mut Vec<&str>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        if current.names().is_empty() {
+        if current_names.is_empty() {
             return;
         }
         let mut changed = Vec::new();
-        for &change_ref in change_refs {
-            if let Some(delta) = arena.delta_ref(change_ref) {
+        let mut removed = Vec::new();
+        for change in changes {
+            if let Some(delta) = change.delta_ref(arena) {
                 (&delta.records, global_geometry).for_each_id(|id| changed.push(id));
+                removed.extend(delta.removed.iter().map(RecordRef::id));
             }
         }
         changed.sort_unstable();
         changed.dedup();
-        self.apply_names(&changed, names_delta, named, current, holds, evaluation);
+        self.apply_names(
+            (&changed, &removed),
+            (current_names, unheld_names),
+            (names_delta, named),
+            holds,
+            evaluation,
+        );
     }
 
     fn names(
         &mut self,
         delta: &mut StateDelta,
         named: &mut BTreeSet<EntityRef>,
-        current: &ScopeCurrentView<'_>,
+        current_names: &CurrentNamesById<'_>,
+        unheld_names: &mut Vec<&str>,
         holds: &dyn Fn(&str) -> bool,
         evaluation: &EvaluationId,
     ) {
-        if current.names().is_empty() {
+        if current_names.is_empty() {
             return;
         }
         let changed = sorted_topology_ids(&delta.records);
+        let removed = delta.removed.iter().map(RecordRef::id).collect::<Vec<_>>();
         self.apply_names(
-            &changed,
-            &mut delta.names,
-            named,
-            current,
+            (&changed, &removed),
+            (current_names, unheld_names),
+            (&mut delta.names, named),
             holds,
             evaluation,
         );
@@ -7415,14 +7607,14 @@ struct CarryPlan {
 fn collect_deferred_refs(
     ctx: &DecodeContext<'_>,
     arena: &WalkArena,
-    change_refs: &[ChangeRef],
+    changes: &[DeferredChange],
     source_count: usize,
     global_geometry: &Topology,
     held: &FastMap<&str, &UnknownRecord>,
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut refs = BTreeSet::new();
-    for &change_ref in change_refs {
-        if let Some(delta) = arena.delta_ref(change_ref) {
+    for change in changes {
+        if let Some(delta) = change.delta_ref(arena) {
             if source_count == 1 {
                 if let Some(cached) = &delta.referenced {
                     refs.extend(cached.iter().cloned());
@@ -7544,34 +7736,20 @@ impl Reach {
     }
 
     #[cfg(test)]
-    fn walked(
-        &mut self,
-        walk: &Result<Walk, String>,
-        items: &[usize],
-        head: Option<RankedWant>,
-        wants: &[Vec<Option<RankedWant>>],
-        at: usize,
-    ) {
+    fn walked(&mut self, walk: &Result<Walk, String>, items: &[usize]) {
         let stop = match walk {
-            Ok(walk) => walk.steps.stops_at.map(|change| items[change]),
-            Err(_) => wants.iter().position(|wants| wants[at] != head),
+            Ok(walk) if walk.steps.stops_chain => walk.steps.stops_at.map(|change| items[change]),
+            _ => None,
         };
         if let Some(stop) = stop {
             self.0 = self.0.min(stop);
         }
     }
 
-    fn walked_stored(
-        &mut self,
-        walk: &Result<StoredWalkSteps, String>,
-        items: &[usize],
-        head: Option<RankedWant>,
-        wants: &[Vec<Option<RankedWant>>],
-        at: usize,
-    ) {
+    fn walked_stored(&mut self, walk: &Result<StoredWalkSteps, String>, items: &[usize]) {
         let stop = match walk {
-            Ok(steps) => steps.stops_at.map(|change| items[change]),
-            Err(_) => wants.iter().position(|wants| wants[at] != head),
+            Ok(steps) if steps.stops_chain => steps.stops_at.map(|change| items[change]),
+            _ => None,
         };
         if let Some(stop) = stop {
             self.0 = self.0.min(stop);
@@ -7598,6 +7776,66 @@ fn targets(
         }
     }
     (out, items)
+}
+
+fn extend_removed(out: &mut Vec<RecordRef>, next: Vec<RecordRef>) {
+    if next.is_empty() {
+        return;
+    }
+    if out.is_empty() {
+        *out = next;
+        return;
+    }
+    let mut seen: FastSet<String> = out.iter().map(|r| r.id().to_owned()).collect();
+    for rem in next {
+        if seen.insert(rem.id().to_owned()) {
+            out.push(rem);
+        }
+    }
+}
+
+fn fold_deltas(deltas: impl IntoIterator<Item = StateDelta>) -> StateDelta {
+    let mut iter = deltas.into_iter();
+    let Some(mut out) = iter.next() else {
+        return StateDelta::default();
+    };
+    for next in iter {
+        let removed_ids: FastSet<&str> = next.removed.iter().map(RecordRef::id).collect();
+        overlay(&mut out.records, next.records, &|id| {
+            removed_ids.contains(id)
+        });
+        extend_removed(&mut out.removed, next.removed);
+    }
+    out
+}
+
+fn fold_compact_deltas<'a>(
+    deltas: impl IntoIterator<Item = &'a CompactChangeDelta>,
+    global: &Topology,
+) -> CompactChangeDelta {
+    let mut iter = deltas.into_iter();
+    let Some(first) = iter.next() else {
+        return CompactChangeDelta::default();
+    };
+    let mut out = first.clone();
+    out.referenced = None;
+    for next in iter {
+        let removed_ids: FastSet<&str> = next.removed.iter().map(RecordRef::id).collect();
+        macro_rules! fold {
+            ($($field:ident $arm:ident),*) => {$(
+                overlay_records(
+                    &mut out.records.$field,
+                    next.records.$field.clone(),
+                    &|id| removed_ids.contains(id),
+                    global.$field.as_slice(),
+                    |edit, arena| edit.resolve(arena).record_identity(),
+                );
+            )*};
+        }
+        topology_arenas!(fold);
+        extend_removed(&mut out.removed, next.removed.clone());
+    }
+    out
 }
 
 fn merge(delta: &mut StateDelta, change: &mut StateDelta) {
@@ -7710,37 +7948,48 @@ fn scope_history(
     candidates.find(|index| is_history_of_blob(bound, histories[*index].name))
 }
 
-fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
+fn unique_or_scope_history(
+    histories: &[History<'_>],
+    tail: &Tail<'_>,
+    state: i64,
+) -> Result<usize, Vec<usize>> {
     let stored = histories
         .iter()
         .enumerate()
         .filter(|(_, history)| history.states.contains_key(&state))
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
-    let history = match stored.as_slice() {
-        [] if state == 0
-            && histories.iter().any(|history| {
-                history
-                    .states
-                    .contains_key(&stored_states::UNNUMBERED_HEAD)
-            }) =>
-        {
-            return Kind::Unresolved(
-                "it stores the state id 0, which is the identity of a history head that no item is taken to commit"
-                    .to_owned(),
-            )
+    match stored.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(stored),
+        _ => scope_history(histories, tail, stored.iter().copied()).ok_or(stored),
+    }
+}
+
+fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
+    let history = match unique_or_scope_history(histories, tail, state) {
+        Ok(history) => history,
+        Err(stored) if stored.is_empty() => {
+            if state == 0
+                && histories
+                    .iter()
+                    .any(|history| history.states.contains_key(&stored_states::UNNUMBERED_HEAD))
+            {
+                return Kind::Unresolved(
+                    "it stores the state id 0, which is the identity of a history head that no item is taken to commit"
+                        .to_owned(),
+                );
+            }
+            return Kind::Unresolved(format!("the file stores no state {state}"));
         }
-        [] => return Kind::Unresolved(format!("the file stores no state {state}")),
-        [one] => Some(*one),
-        _ => scope_history(histories, tail, stored.iter().copied()),
-    };
-    let Some(history) = history else {
-        return Kind::Ambiguous {
-            state,
-            stored,
-            previous: tail.previous,
-            contested: None,
-        };
+        Err(stored) => {
+            return Kind::Ambiguous {
+                state,
+                stored,
+                previous: tail.previous,
+                contested: None,
+            };
+        }
     };
     Kind::Bound {
         history,
@@ -8046,13 +8295,8 @@ pub(super) trait TopologyIdView<'a> {
 }
 
 impl<'a> TopologyIdView<'a> for &'a Topology {
-    fn for_each_id(self, mut f: impl FnMut(&'a str)) {
-        macro_rules! run {
-            ($($field:ident $arm:ident),*) => {
-                $(for record in &self.$field { f(record.record_identity()); })*
-            };
-        }
-        topology_arenas!(run);
+    fn for_each_id(self, f: impl FnMut(&'a str)) {
+        self.identities().for_each(f);
     }
 }
 

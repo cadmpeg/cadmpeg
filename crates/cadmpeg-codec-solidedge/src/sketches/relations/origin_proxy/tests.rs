@@ -728,7 +728,7 @@ fn resolves_projected_2d_arc_and_offset_headers_and_rejects_invalid() {
             flags: 0x2000,
             body: dup_arc,
         },
-        // Reference-plane header carrying a line marker (must be rejected).
+        // Reference-plane header carrying a line marker.
         Object {
             id: 305,
             form: 0,
@@ -761,15 +761,14 @@ fn resolves_projected_2d_arc_and_offset_headers_and_rejects_invalid() {
         other => panic!("expected arc, got {other:?}"),
     }
 
-    let line = super::resolve_projected_curve(&cluster, &types, &frame, 301).expect("alt line");
-    assert!(matches!(line.curve, PlanarCurve::Line { .. }));
-
-    // Existing resolve_projected_line stays restricted to EDGE_PROXY_HEADER and
-    // PROFILE_SET_PROXY_HEADER.
-    assert!(super::resolve_projected_line(&cluster, &types, &frame, 301).is_none());
+    for id in [301, 305] {
+        let line = super::resolve_projected_curve(&cluster, &types, &frame, id).expect("line");
+        assert!(matches!(line.curve, PlanarCurve::Line { .. }));
+        assert!(super::resolve_projected_line(&cluster, &types, &frame, id).is_none());
+    }
 
     // Negative controls.
-    for bad in [302, 303, 304, 305] {
+    for bad in [302, 303, 304] {
         assert!(
             super::resolve_projected_curve(&cluster, &types, &frame, bad).is_none(),
             "expected proxy {bad} to be rejected"
@@ -782,7 +781,7 @@ fn header_bytes([kind, tag, layout]: super::ProxyHeader, variant: u8) -> [u8; 5]
 }
 
 #[test]
-fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
+fn an_older_variant_gives_only_the_embedded_curve_of_a_known_tag() {
     let headers = [
         super::EDGE_PROXY_HEADER,
         super::EDGE_PROXY_ALT_HEADER,
@@ -790,10 +789,20 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
         super::PROFILE_PROXY_HEADER,
         super::PROFILE_SET_PROXY_HEADER,
     ];
+    let headers = headers.into_iter().chain([
+        [0x02, 0x46, 0x02],
+        [0x02, 0x42, 0x00],
+        [0x02, 0x42, 0xFF],
+        [0x04, 0x49, 0x00],
+        [0x04, 0x48, 0x00],
+        [0x04, 0x48, 0x01],
+        [0x04, 0x48, 0x02],
+        [0x04, 0x48, 0x03],
+        [0x0B, 0x07, 0x00],
+    ]);
     let variants = [(0x80, true), (0x8F, true), (0x93, true), (0x02, false)];
     let cases: Vec<_> = headers
-        .iter()
-        .flat_map(|header| variants.map(|(variant, resolves)| (*header, variant, resolves)))
+        .flat_map(|header| variants.map(|(variant, resolves)| (header, variant, resolves)))
         .zip(400_u32..)
         .collect();
     let objects: Vec<_> = cases
@@ -821,7 +830,7 @@ fn projected_curves_resolve_for_every_variant_with_the_high_bit() {
     for ((header, variant, resolves), id) in cases {
         assert_eq!(
             super::resolve_projected_curve(&cluster, &types, &frame, id).is_some(),
-            resolves,
+            resolves || header != [0x02, 0x42, 0x00],
             "header {header:?}, variant {variant:#04x}"
         );
         if header == super::PROFILE_SET_PROXY_HEADER {

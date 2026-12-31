@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primitive feature-local to document-model frame admission.
 
-use crate::attachment::support_property;
-use crate::native::{property, stored_property, ObjectRecord, PropertyRecord};
+use crate::native::{property, stored_property, support_property, ObjectRecord, PropertyRecord};
 use crate::product::ParentMap;
 use cadmpeg_ir::transform::Transform;
 use std::collections::{HashMap, HashSet};

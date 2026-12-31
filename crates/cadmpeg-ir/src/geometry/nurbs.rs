@@ -161,10 +161,7 @@ impl KnotVector {
     }
 
     pub(super) fn reverse_negated(&mut self) {
-        self.0.reverse();
-        for knot in &mut self.0 {
-            *knot = -*knot;
-        }
+        crate::scalar::arithmetic::reverse_negated_knots(&mut self.0);
     }
 
     pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {
@@ -872,13 +869,18 @@ impl<P> NurbsPoles<P> {
 
     /// Rational weights in pole order, absent on a polynomial curve.
     #[must_use]
-    pub fn weights(&self) -> Option<Vec<f64>> {
+    pub(super) fn checked_weights(&self) -> Option<Vec<NonZeroReal>> {
         match self {
             Self::Polynomial { .. } => None,
-            Self::Rational { points } => {
-                Some(points.iter().map(|pole| pole.weight.get()).collect())
-            }
+            Self::Rational { points } => Some(points.iter().map(|pole| pole.weight).collect()),
         }
+    }
+
+    /// Rational weights in pole order, absent on a polynomial curve.
+    #[must_use]
+    pub fn weights(&self) -> Option<Vec<f64>> {
+        self.checked_weights()
+            .map(|weights| weights.into_iter().map(NonZeroReal::get).collect())
     }
 
     /// Reverse the pole order.
@@ -1910,6 +1912,24 @@ impl NurbsSurface {
         self.inner.v_periodic
     }
 
+    /// Reverse the v parameter axis within its knot range. Each point keeps
+    /// its u, and the oriented normal stays: `normal_reversed` changes with the
+    /// natural normal. The surface stays unchanged when a reflected knot is not
+    /// finite.
+    pub fn reverse_v_parameterization(&mut self) -> Option<()> {
+        let knots = &self.inner.v_knots;
+        let start = knots.finite_knot(0)?;
+        let end = knots.finite_knot(knots.as_slice().len().checked_sub(1)?)?;
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.v_knots.reverse_reflected(start, end)?;
+        match &mut inner.poles {
+            NurbsPoleGrid::Polynomial { rows } => rows.iter_mut().for_each(|row| row.reverse()),
+            NurbsPoleGrid::Rational { rows } => rows.iter_mut().for_each(|row| row.reverse()),
+        }
+        inner.normal_reversed = !inner.normal_reversed;
+        Some(())
+    }
+
     /// Exchange the u and v parameter axes and transpose pole storage.
     /// The natural normal changes sign; `normal_reversed` remains unchanged.
     pub fn transpose_parameter_axes(&mut self) {
@@ -2234,6 +2254,16 @@ impl<P: CurvePole> crate::schema::rewrite::typed::RewriteIdentities for SplineCu
     ) -> Result<(), cadmpeg_core::CodecError> {
         Ok(())
     }
+    fn visit_typed_references(
+        &self,
+        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        _visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), cadmpeg_core::CodecError>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        Ok(())
+    }
 
     fn rewrite_identities(
         self,
@@ -2434,12 +2464,7 @@ where
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        match &self.inner.poles {
-            NurbsPoles::Polynomial { .. } => None,
-            NurbsPoles::Rational { points } => {
-                Some(points.iter().map(|pole| pole.weight).collect())
-            }
-        }
+        self.inner.poles.checked_weights()
     }
 
     /// Whether the curve is periodic.

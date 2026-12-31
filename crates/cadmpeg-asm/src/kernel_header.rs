@@ -8,6 +8,10 @@ use cadmpeg_ir::units::Tolerances;
 
 use crate::units::tolerance_length;
 
+/// First save-format version that requires an `End-of-ASM-data` or
+/// `End-of-ACIS-data` end record (`docs/formats/asm.md`).
+pub const FIRST_TERMINATOR_SAVE_FORMAT: u32 = 106;
+
 /// The kernel family of a stream: the magic of a binary stream names it, and
 /// the end line of a text stream does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

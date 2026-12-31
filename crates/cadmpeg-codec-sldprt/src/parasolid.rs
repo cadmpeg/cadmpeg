@@ -286,11 +286,15 @@ fn single_wrapped_stream(
     let Some(frame_at) = magic_at.checked_add(WRAPPED_PAYLOAD_MAGIC.len()) else {
         return Ok(Wrapped::None);
     };
-    let Some(frame) = ZlibFrame::at(payload, frame_at)
-        .filter(|frame| !frame.is_empty() && frame.member.end <= payload.len())
-    else {
-        return Ok(Wrapped::None);
+    let Some(frame) = ZlibFrame::at(payload, frame_at) else {
+        return Ok(Wrapped::Unread(magic_at..payload.len()));
     };
+    if frame.is_empty() {
+        return Ok(Wrapped::None);
+    }
+    if frame.member.end > payload.len() {
+        return Ok(Wrapped::Unread(magic_at..payload.len()));
+    }
     let member_end = frame.member.end;
     match inflate_kernel_frame(ctx, payload, &frame)? {
         Some(bytes) => extracted_stream(
@@ -325,7 +329,7 @@ fn chained_wrapped_stream(
         return Ok(Wrapped::None);
     };
     if section_end > payload.len() {
-        return Ok(Wrapped::None);
+        return Ok(Wrapped::Unread(chain_len_at..payload.len()));
     }
 
     let Some(mut frame_at) = magic_at.checked_add(WRAPPED_PAYLOAD_MAGIC.len()) else {
@@ -459,7 +463,7 @@ impl ZlibFrame {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.uncompressed_size == 0 || self.member.is_empty()
+        self.uncompressed_size == 0 && self.member.is_empty()
     }
 
     /// The offset after the member, where the next frame starts.
@@ -483,7 +487,7 @@ impl ZlibFrame {
     }
 }
 
-fn inflate_kernel_frame(
+pub(crate) fn inflate_kernel_frame(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     frame: &ZlibFrame,

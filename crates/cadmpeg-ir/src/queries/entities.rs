@@ -4,8 +4,9 @@
 //! (§5.4, §5.5).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::borrow::{Borrow, Cow};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{BuildHasher, Hash};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::parallelism::Schedule;
@@ -54,14 +55,7 @@ pub(crate) fn record_refs(topology: &Topology) -> Vec<RecordRef> {
 }
 
 pub fn ids(topology: &Topology) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    macro_rules! collect {
-        ($($field:ident $arm:ident),*) => {
-            $(found.extend(topology.$field.iter().map(|record| record.record_identity().to_owned()));)*
-        };
-    }
-    topology_arenas!(collect);
-    found
+    topology.identities().map(str::to_owned).collect()
 }
 
 pub(crate) fn select(topology: &Topology, keep: &BTreeSet<String>) -> Topology {
@@ -191,28 +185,128 @@ fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
         .collect()
 }
 
-pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
+/// An arena that records are written into: one topology's own, or a shared one
+/// that is copied when it is first written.
+pub(crate) trait Records<T> {
+    type Held: Borrow<T> + From<T>;
+
+    fn held(&self) -> &[Self::Held];
+
+    fn held_mut(&mut self) -> &mut Vec<Self::Held>;
+}
+
+impl<T> Records<T> for Vec<T> {
+    type Held = T;
+
+    fn held(&self) -> &[T] {
+        self
+    }
+
+    fn held_mut(&mut self) -> &mut Vec<T> {
+        self
+    }
+}
+
+/// Writes `record` over the one at `slot`, or else after the records, and
+/// returns its place. A record equal to the one held is not written.
+pub(crate) fn write_record<T, A>(arena: &mut A, slot: Option<usize>, record: Cow<'_, T>) -> usize
+where
+    T: PartialEq + Clone,
+    A: Records<T>,
+{
+    let Some(slot) = slot else {
+        let slot = arena.held().len();
+        arena.held_mut().push(record.into_owned().into());
+        return slot;
+    };
+    if arena.held()[slot].borrow() != &*record {
+        arena.held_mut()[slot] = record.into_owned().into();
+    }
+    slot
+}
+
+/// Writes each record of `incoming` over the record of its identity, which
+/// `at` places, or else after the records. `id` gives the identity of a record
+/// read in `context`.
+pub(crate) fn upsert_records<'r, T, A, K, S, C>(
+    arena: &mut A,
+    at: &mut HashMap<K, usize, S>,
+    incoming: impl IntoIterator<Item = Cow<'r, T>>,
+    context: &C,
+    id: impl for<'a> Fn(&'a T, &'a C) -> &'a str,
+) where
+    T: PartialEq + Clone + 'r,
+    A: Records<T>,
+    K: Borrow<str> + for<'a> From<&'a str> + Eq + Hash,
+    S: BuildHasher,
+    C: ?Sized,
+{
+    for record in incoming {
+        if let Some(&slot) = at.get(id(&record, context)) {
+            write_record(arena, Some(slot), record);
+        } else {
+            let key = K::from(id(&record, context));
+            let slot = write_record(arena, None, record);
+            at.insert(key, slot);
+        }
+    }
+}
+
+/// Drops each record of `arena` whose identity `removed` names, then writes
+/// each of `incoming` over the record of its identity, else after the records.
+/// `id` gives the identity of a record read in `context`.
+#[doc(hidden)]
+pub fn overlay_records<T: PartialEq + Clone, C: ?Sized>(
+    arena: &mut Vec<T>,
+    incoming: Vec<T>,
+    removed: &dyn Fn(&str) -> bool,
+    context: &C,
+    id: impl for<'a> Fn(&'a T, &'a C) -> &'a str + Copy,
+) {
+    arena.retain(|record| !removed(id(record, context)));
+    if arena.is_empty() {
+        *arena = incoming;
+        return;
+    }
+    if incoming.is_empty() {
+        return;
+    }
+    let written: Vec<usize> = {
+        let wanted: HashSet<&str, FastBuildHasher> =
+            incoming.iter().map(|record| id(record, context)).collect();
+        let held = arena.iter().enumerate();
+        held.filter_map(|(slot, record)| wanted.contains(id(record, context)).then_some(slot))
+            .collect()
+    };
+    let mut at: HashMap<String, usize, FastBuildHasher> = written
+        .into_iter()
+        .map(|slot| (id(&arena[slot], context).to_owned(), slot))
+        .collect();
+    let incoming = incoming.into_iter().map(Cow::Owned);
+    upsert_records(arena, &mut at, incoming, context, id);
+}
+
+/// [`overlay_records`] over every arena of `topology`.
+#[doc(hidden)]
+pub fn overlay(topology: &mut Topology, records: Topology, removed: &dyn Fn(&str) -> bool) {
     macro_rules! merge {
         ($($field:ident $arm:ident),*) => {
             $(
-                if !records.$field.is_empty() {
-                    let mut at: BTreeMap<String, usize> = topology.$field.iter().enumerate()
-                        .map(|(index, record)| (record.record_identity().to_owned(), index))
-                        .collect();
-                    for record in records.$field {
-                        match at.get(record.record_identity()) {
-                            Some(&index) => topology.$field[index] = record,
-                            None => {
-                                at.insert(record.record_identity().to_owned(), topology.$field.len());
-                                topology.$field.push(record);
-                            }
-                        }
-                    }
-                }
+                overlay_records(
+                    &mut topology.$field,
+                    records.$field,
+                    removed,
+                    &(),
+                    |record, ()| record.record_identity(),
+                );
             )*
         };
     }
     topology_arenas!(merge);
+}
+
+pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
+    overlay(topology, records, &|_| false);
 }
 
 pub(crate) fn reached(
@@ -363,6 +457,7 @@ impl<'t> ExtentIndex<'t> {
             self.topology,
             &self.graph.record_slots,
             &walked.visited,
+            None,
         ))
     }
 
@@ -402,18 +497,21 @@ impl Topology {
             let walked = graph.walk(bodies)?;
             (graph.record_slots, walked.visited)
         };
-        let mut slots = record_slots.into_iter();
+        let mut slots = record_slots.as_slice();
         let mut extent = Self::default();
         macro_rules! take {
             ($($field:ident $arm:ident),*) => {
-                $(extent.$field = self.$field
-                    .into_iter()
-                    .zip(slots.by_ref())
-                    .filter_map(|(record, slot)| slot_visited(&visited, slot).then_some(record))
-                    .collect();)*
+                $(
+                    let Some((arena, rest)) = slots.split_at_checked(self.$field.len()) else {
+                        return Ok(extent);
+                    };
+                    slots = rest;
+                    extent.$field = selected(self.$field, arena, &visited, None).collect();
+                )*
             };
         }
         topology_arenas!(take);
+        debug_assert!(slots.is_empty());
         Ok(extent)
     }
 }
@@ -818,17 +916,53 @@ impl<'t> ReachGraph<'t> {
         })
     }
 
+    fn visit_children(&self, idx: usize, mut push: impl FnMut(u32)) -> Result<(), EditError> {
+        let mut edge = self.head[idx];
+        while edge != u32::MAX {
+            let e_idx = usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
+            push(self.child_slots[e_idx]);
+            edge = self.next[e_idx];
+        }
+        Ok(())
+    }
+
+    fn visit_named(
+        &self,
+        ctx: &DecodeContext<'_>,
+        slot: u32,
+        idx: usize,
+        mut push: impl FnMut(u32),
+    ) -> Result<(), CodecError> {
+        let Indexed { record, parent } = self.indexed[idx];
+        record.names(ctx, &mut |text| {
+            if parent == Some(text) {
+                return Ok(());
+            }
+            if let Some(&named_slot) = self.slots.get(text) {
+                if self.replaced.is_empty() || !self.replaced.contains(&(slot, named_slot)) {
+                    push(named_slot);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// The slots that the record at `slot` reaches in one step: its children
+    /// and the records it names.
+    fn visit_neighbours(
+        &self,
+        ctx: &DecodeContext<'_>,
+        slot: u32,
+        mut push: impl FnMut(u32),
+    ) -> Result<(), EditError> {
+        let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
+        self.visit_children(idx, &mut push)?;
+        self.visit_named(ctx, slot, idx, push).map_err(malformed)
+    }
+
     fn walk<'b>(&self, bodies: impl IntoIterator<Item = &'b BodyId>) -> Result<Walked, EditError> {
         use std::sync::atomic::{AtomicU64, Ordering};
-        let Self {
-            slots,
-            indexed,
-            replaced,
-            head,
-            next,
-            child_slots,
-            ..
-        } = self;
+        let Self { slots, indexed, .. } = self;
         let workers = cadmpeg_core::parallelism();
         if workers >= 2 && indexed.len() >= 65_536 {
             let mut hashed = 0_usize;
@@ -867,31 +1001,9 @@ impl<'t> ReachGraph<'t> {
                         DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
                     let mut next_frontier = Vec::new();
                     for slot in frontier.drain(..) {
-                        let idx = usize::try_from(slot)
-                            .map_err(|_| malformed("dense index out of range"))?;
-                        let mut edge = head[idx];
-                        while edge != u32::MAX {
-                            let e_idx = usize::try_from(edge)
-                                .map_err(|_| malformed("dense index out of range"))?;
-                            try_visit(child_slots[e_idx], &mut next_frontier);
-                            edge = next[e_idx];
-                        }
-                        let Indexed { record, parent } = indexed[idx];
-                        record
-                            .names(&ctx, &mut |text| {
-                                if parent == Some(text) {
-                                    return Ok(());
-                                }
-                                if let Some(&named_slot) = slots.get(text) {
-                                    if replaced.is_empty()
-                                        || !replaced.contains(&(slot, named_slot))
-                                    {
-                                        try_visit(named_slot, &mut next_frontier);
-                                    }
-                                }
-                                Ok(())
-                            })
-                            .map_err(malformed)?;
+                        self.visit_neighbours(&ctx, slot, |found| {
+                            try_visit(found, &mut next_frontier);
+                        })?;
                     }
                     reached.extend_from_slice(&next_frontier);
                     frontier = next_frontier;
@@ -922,31 +1034,9 @@ impl<'t> ReachGraph<'t> {
                                 .map_err(malformed)?;
                             let mut local = Vec::new();
                             for &slot in &frontier[start..end] {
-                                let idx = usize::try_from(slot)
-                                    .map_err(|_| malformed("dense index out of range"))?;
-                                let mut edge = head[idx];
-                                while edge != u32::MAX {
-                                    let e_idx = usize::try_from(edge)
-                                        .map_err(|_| malformed("dense index out of range"))?;
-                                    try_visit(child_slots[e_idx], &mut local);
-                                    edge = next[e_idx];
-                                }
-                                let Indexed { record, parent } = indexed[idx];
-                                record
-                                    .names(&ctx, &mut |text| {
-                                        if parent == Some(text) {
-                                            return Ok(());
-                                        }
-                                        if let Some(&named_slot) = slots.get(text) {
-                                            if replaced.is_empty()
-                                                || !replaced.contains(&(slot, named_slot))
-                                            {
-                                                try_visit(named_slot, &mut local);
-                                            }
-                                        }
-                                        Ok(())
-                                    })
-                                    .map_err(malformed)?;
+                                self.visit_neighbours(&ctx, slot, |found| {
+                                    try_visit(found, &mut local);
+                                })?;
                             }
                             Ok(local)
                         });
@@ -989,28 +1079,7 @@ impl<'t> ReachGraph<'t> {
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).map_err(malformed)?;
         let walked = walk_reach(indexed.len(), 0, seeds, |slot, push| {
-            let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-            let mut edge = head[idx];
-            while edge != u32::MAX {
-                let e_idx =
-                    usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
-                push(child_slots[e_idx]);
-                edge = next[e_idx];
-            }
-            let Indexed { record, parent } = indexed[idx];
-            record
-                .names(&ctx, &mut |text| {
-                    if parent == Some(text) {
-                        return Ok(());
-                    }
-                    if let Some(&named_slot) = slots.get(text) {
-                        if replaced.is_empty() || !replaced.contains(&(slot, named_slot)) {
-                            push(named_slot);
-                        }
-                    }
-                    Ok(())
-                })
-                .map_err(malformed)
+            self.visit_neighbours(&ctx, slot, push)
         })?;
         Ok(Walked {
             visited: walked.visited,
@@ -1058,31 +1127,20 @@ fn reach_in_blocks<'t>(
         });
     }
 
-    let ReachGraph {
-        slots,
-        indexed,
-        ids,
-        record_slots,
-        replaced,
-        head,
-        next,
-        child_slots,
-        mut hashed,
-    } = graph;
-    let count = record_slots.len();
-    let mut visited: Vec<u64> = std::iter::repeat_n(0_u64, num_slots.div_ceil(64)).collect();
-    let mut stack: Vec<u32> = Vec::with_capacity(bodies.len());
+    let count = graph.record_slots.len();
+    let mut seeds: Vec<u32> = Vec::with_capacity(bodies.len());
+    let mut hashed = graph.hashed;
     for body in bodies {
         hashed = hashed
             .checked_add(1_usize)
             .ok_or_else(|| malformed("topology hash count overflow"))?;
-        if let Some(&slot) = slots.get(body.as_str()) {
-            stack.push(slot);
+        if let Some(&slot) = graph.slots.get(body.as_str()) {
+            seeds.push(slot);
         }
     }
-    let mut reached_count = 0_usize;
 
-    let blocks = indexed
+    let blocks = graph
+        .indexed
         .chunks(block)
         .enumerate()
         .map(|(chunk_idx, slice)| {
@@ -1100,23 +1158,13 @@ fn reach_in_blocks<'t>(
         let mut ends = Vec::with_capacity(slice.len());
         let mut names = Vec::new();
         let mut failed = Vec::new();
-        for (at, Indexed { record, parent }) in slice.iter().enumerate() {
-            let slot_index = block_start
+        for at in 0..slice.len() {
+            let slot_idx = block_start
                 .checked_add(at)
                 .ok_or_else(|| CodecError::malformed("dense index exceeds u32"))?;
-            let my_slot = cadmpeg_core::decode::id_from_index(slot_index)
+            let my_slot = cadmpeg_core::decode::id_from_index(slot_idx)
                 .ok_or_else(|| CodecError::malformed("dense index exceeds u32"))?;
-            let visited = record.names(&ctx, &mut |text| {
-                if *parent == Some(text) {
-                    return Ok(());
-                }
-                if let Some(&named_slot) = slots.get(text) {
-                    if replaced.is_empty() || !replaced.contains(&(my_slot, named_slot)) {
-                        names.push(named_slot);
-                    }
-                }
-                Ok(())
-            });
+            let visited = graph.visit_named(&ctx, my_slot, slot_idx, |named| names.push(named));
             if let Err(error) = visited {
                 failed.push((at, error));
                 ctx = session()?;
@@ -1140,17 +1188,8 @@ fn reach_in_blocks<'t>(
         .collect::<Result<Vec<_>, _>>()
         .map_err(malformed)?;
 
-    while let Some(slot) = stack.pop() {
+    let walked = walk_reach(num_slots, 0, seeds, |slot, push| {
         let idx = usize::try_from(slot).map_err(|_| malformed("dense index out of range"))?;
-        let word = idx >> 6;
-        let mask = 1_u64 << (idx & 63);
-        if (visited[word] & mask) != 0 {
-            continue;
-        }
-        visited[word] |= mask;
-        reached_count = reached_count
-            .checked_add(1_usize)
-            .ok_or_else(|| malformed("reached record count overflow"))?;
         let blk_idx = idx
             .checked_div(block)
             .ok_or_else(|| malformed("dense block size is zero"))?;
@@ -1163,21 +1202,19 @@ fn reach_in_blocks<'t>(
                 return Err(malformed(error));
             }
         }
-        let mut edge = head[idx];
-        while edge != u32::MAX {
-            let e_idx = usize::try_from(edge).map_err(|_| malformed("dense index out of range"))?;
-            stack.push(child_slots[e_idx]);
-            edge = next[e_idx];
-        }
+        graph.visit_children(idx, &mut *push)?;
         let start = at.checked_sub(1).map_or(0, |before| blk.ends[before]);
-        stack.extend_from_slice(&blk.names[start..blk.ends[at]]);
-    }
+        for &named_slot in &blk.names[start..blk.ends[at]] {
+            push(named_slot);
+        }
+        Ok(())
+    })?;
     Ok(Reach {
-        slots,
-        ids,
-        record_slots,
-        visited,
-        whole: reached_count == num_slots,
+        slots: graph.slots,
+        ids: graph.ids,
+        record_slots: graph.record_slots,
+        visited: walked.visited,
+        whole: walked.reached.len() == num_slots,
         hashed,
     })
 }
@@ -1191,35 +1228,6 @@ struct NamedBlock {
 }
 
 type Named = Result<NamedBlock, CodecError>;
-
-fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) -> Topology {
-    let mut selected = Topology::default();
-    let mut offset = 0_usize;
-    macro_rules! copy {
-        ($($field:ident $arm:ident),*) => {
-            $(
-                let len = topology.$field.len();
-                let Some(end) = offset.checked_add(len) else {
-                    return selected;
-                };
-                let Some(arena_slots) = record_slots.get(offset..end) else {
-                    return selected;
-                };
-                offset = end;
-                selected.$field = topology.$field
-                    .iter()
-                    .zip(arena_slots)
-                    .filter_map(|(record, &slot)| slot_visited(visited, slot).then(|| record.clone()))
-                    .collect();
-            )*
-        };
-    }
-    topology_arenas!(copy);
-    if offset != record_slots.len() {
-        return selected;
-    }
-    selected
-}
 
 /// Which arena of [`Topology`] a [`GlobalRowHandle`] addresses, in canonical
 /// [`topology_arenas!`] order.
@@ -1445,13 +1453,37 @@ fn empty_local_to_global() -> Box<[Vec<usize>; TopologyArena::COUNT]> {
     Box::new(std::array::from_fn(|_| Vec::new()))
 }
 
-fn select_records_with_map(
+/// The records of one arena whose slot, in `slots`, `visited` holds, in arena
+/// order. `map` receives the place of each.
+fn selected<'v, R>(
+    records: impl IntoIterator<Item = R> + 'v,
+    slots: &'v [u32],
+    visited: &'v [u64],
+    mut map: Option<&'v mut Vec<usize>>,
+) -> impl Iterator<Item = R> + 'v {
+    records
+        .into_iter()
+        .zip(slots)
+        .enumerate()
+        .filter_map(move |(place, (record, &slot))| {
+            slot_visited(visited, slot).then(|| {
+                if let Some(map) = map.as_mut() {
+                    map.push(place);
+                }
+                record
+            })
+        })
+}
+
+/// The records of `topology` whose slot `visited` holds, in arena order, and
+/// for each arena the place in `topology` of each, where `map` is given.
+fn select_records(
     topology: &Topology,
     record_slots: &[u32],
     visited: &[u64],
-) -> (Topology, Box<[Vec<usize>; TopologyArena::COUNT]>) {
-    let mut selected = Topology::default();
-    let mut map = empty_local_to_global();
+    mut map: Option<&mut [Vec<usize>; TopologyArena::COUNT]>,
+) -> Topology {
+    let mut chosen = Topology::default();
     let mut offset = 0_usize;
     let mut arena_idx = 0_usize;
     macro_rules! copy {
@@ -1459,37 +1491,27 @@ fn select_records_with_map(
             $(
                 let len = topology.$field.len();
                 let Some(end) = offset.checked_add(len) else {
-                    return (selected, map);
+                    return chosen;
                 };
                 let Some(arena_slots) = record_slots.get(offset..end) else {
-                    return (selected, map);
+                    return chosen;
                 };
                 offset = end;
-                let arena_map = &mut map[arena_idx];
+                let arena_map = map.as_mut().map(|map| &mut map[arena_idx]);
                 let Some(next_arena_idx) = arena_idx.checked_add(1_usize) else {
-                    return (selected, map);
+                    return chosen;
                 };
                 arena_idx = next_arena_idx;
-                selected.$field = topology.$field
-                    .iter()
-                    .enumerate()
-                    .zip(arena_slots)
-                    .filter_map(|((global_index, record), &slot)| {
-                        slot_visited(visited, slot).then(|| {
-                            arena_map.push(global_index);
-                            record.clone()
-                        })
-                    })
+                chosen.$field = selected(&topology.$field, arena_slots, visited, arena_map)
+                    .cloned()
                     .collect();
             )*
         };
     }
     topology_arenas!(copy);
     debug_assert_eq!(arena_idx, TopologyArena::COUNT);
-    if offset != record_slots.len() {
-        return (selected, map);
-    }
-    (selected, map)
+    debug_assert_eq!(offset, record_slots.len());
+    chosen
 }
 
 fn slot_visited(visited: &[u64], slot: u32) -> bool {
@@ -1551,7 +1573,9 @@ impl<'t> Reach<'t> {
             }));
             return (topology.clone(), map);
         }
-        select_records_with_map(topology, &self.record_slots, &self.visited)
+        let mut map = empty_local_to_global();
+        let selected = select_records(topology, &self.record_slots, &self.visited, Some(&mut map));
+        (selected, map)
     }
 
     fn held_ids(&self) -> Vec<&'t str> {
@@ -1661,10 +1685,9 @@ pub(crate) fn compose(
         .iter()
         .map(|record| record.id().to_owned())
         .collect();
-    if !second_removed.is_empty() {
-        records.retain_records(&|id| !second_removed.contains(id));
-    }
-    upsert(&mut records, second.records.clone());
+    overlay(&mut records, second.records.clone(), &|id| {
+        second_removed.contains(id)
+    });
     let inserted = ids(&records);
     let mut removed = Vec::new();
     let mut seen = BTreeSet::new();
@@ -1756,10 +1779,7 @@ impl CadIr {
     }
 
     pub(super) fn body_owner(&self, body: &BodyId) -> Option<&ProductDefinitionId> {
-        self.model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.bodies.contains(body))
+        crate::products::body_owner(&self.model.product_definitions, body)
             .map(|definition| &definition.id)
     }
 
@@ -1859,11 +1879,9 @@ impl CadIr {
         scope: &ProductDefinitionId,
         at: &Position,
     ) -> Option<&CurrentState> {
-        self.design
-            .design_scope(scope)?
-            .current
-            .iter()
-            .find(|current| &current.at == at)
+        let scope = self.design.design_scope(scope)?;
+        let place = scope.current_place(at).ok()??;
+        Some(&scope.current[place])
     }
 
     pub(crate) fn base_state(
@@ -1909,14 +1927,16 @@ impl CadIr {
         };
         let mut state = match base {
             StateBase::Current(at) => {
-                let mut holders = self.design.scopes.iter().filter_map(|scope| {
-                    let current = scope.current.iter().find(|current| &current.at == at)?;
-                    Some((scope, current))
-                });
-                let (scope, current) = holders.next()?;
-                if holders.next().is_some() {
-                    return None;
+                let mut holder = None;
+                for scope in &self.design.scopes {
+                    let Some(place) = scope.current_place(at).ok()? else {
+                        continue;
+                    };
+                    if holder.replace((scope, &scope.current[place])).is_some() {
+                        return None;
+                    }
                 }
+                let (scope, current) = holder?;
                 self.extent(&scope.definition, current).ok()?
             }
             StateBase::Empty => State::default(),

@@ -13,8 +13,8 @@ Universal 3D (U3D, ECMA-363 4th Edition) data appears in two container forms:
 
 A 3D PDF embeds a U3D stream in one of two PDF stream structures:
 
-- **3D stream annotation:** A PDF indirect stream object whose top-level stream dictionary specifies `/Subtype /U3D` (typically paired with `/Type /3D`). The stream body is either stored uncompressed (no `/Filter` or an empty `/Filter []`) or compressed with a single `/Filter /FlateDecode` (or `/Filter [/FlateDecode]`) zlib stream.
-- **RichMedia / embedded file stream:** A PDF indirect stream object stored uncompressed or with `/Filter /FlateDecode` whose decoded payload opens with a valid ECMA-363 File Header Block (`U3D\0`).
+- **3D stream annotation:** A PDF indirect stream object whose top-level stream dictionary specifies `/Subtype /U3D` (typically paired with `/Type /3D`). The stream body is stored uncompressed or with a `/Filter` chain (§1.3).
+- **RichMedia / embedded file stream:** A PDF indirect stream object stored uncompressed or with a `/Filter` chain (§1.3), whose decoded payload opens with a valid ECMA-363 File Header Block (`U3D\0`).
 
 PDF files that contain neither a `/Subtype /U3D` stream nor an embedded stream opening with a valid U3D File Header Block (including ordinary 2D PDFs and PRC-only 3D PDFs with `/Subtype /PRC`) are outside the U3D format.
 
@@ -29,6 +29,14 @@ Alongside `/Subtype /U3D` streams, 3D PDF containers carry ISO 32000-1 §13.6 in
 Stream, annotation, view, node, and cross-section identity follows owning PDF object numbers `(obj, gen)` and indirect references resolved over the document object index regardless of object order. Missing or failed targets are reported explicitly without substituting another readable stream or view. In mixed containers, non-U3D 3D payloads (such as `/Subtype /PRC` or other `/Type /3D` subtypes) are recorded separately from U3D streams.
 
 When comparing a selected 3D PDF view against an external product assembly (such as a STEP AP242 delivery), association requires explicit persistent-ID mappings. Matching filenames, part labels, camera display names, callout text, or spatial proximity never establish or reattach an occurrence association. Exact geometry, semantic PMI, and occurrence association losses are tracked separately. The U3D codec is currently decode-only and refuses unsupported lossless write requests.
+
+### 1.3 PDF container
+
+- Objects are located with cross-reference tables, cross-reference streams, hybrid `/XRefStm` files, `/Prev` update chains, and `/Type /ObjStm` object streams. If the cross-reference data is missing or damaged, the objects are found by a scan of the file, and the decode reports the loss `pdf.xref-rebuilt`.
+- The stream filters are `FlateDecode`, `LZWDecode`, `ASCIIHexDecode`, `ASCII85Decode`, `RunLengthDecode`, and `Crypt`, with TIFF and PNG predictors. A U3D stream with a different filter is not read.
+- A document encrypted by the standard security handler is read if the empty user password opens it (RC4 or AES). A document that requires a password is not read.
+- Embedded files that are not 3D models are not decoded. `inspect` lists them, and the decode reports the loss `pdf.attachment-not-decoded` with the name and kind of each one.
+- The stream payload ends at the file size that its U3D header declares.
 
 ## 2. U3D binary framing
 
@@ -81,15 +89,29 @@ When `meta_data_size > 0`, the Meta Data section starts with `pair_count: u32` f
 | `0xFFFFFF23` | Light Node | Scene graph light instance referencing a Light Resource. |
 | `0xFFFFFF24` | View Node | Scene graph camera instance referencing a View Resource. |
 | `0xFFFFFF31` | CLOD Mesh Declaration | Mesh max counts, shading descriptions, CLOD resolution bounds, quantization parameters, and skeleton bone count. |
-| `0xFFFFFF36` | Point Set Declaration | Point cloud counts and shading/quantization metadata. |
-| `0xFFFFFF37` | Line Set Declaration | Line set counts and shading/quantization metadata. |
-| `0xFFFFFF3B` | CLOD Base Mesh Continuation | Uncompressed base positions, normals, colors, texture coordinates, and base face corner indices (raw `u32` in No Compression mode; arithmetic-coded otherwise). |
-| `0xFFFFFF3C` | CLOD Progressive Mesh Continuation | Arithmetic-coded vertex-split progressive mesh refinement blocks. |
-| `0xFFFFFF3E` | Point Set Continuation | Point set geometry continuation block. |
-| `0xFFFFFF3F` | Line Set Continuation | Line set geometry continuation block. |
-| `0xFFFFFF41`–`0xFFFFFF46` | Modifier Blocks | 2D Glyph, Subdivision, Animation, Bone Weight, Shading, and CLOD modifiers. |
-| `0xFFFFFF51`–`0xFFFFFF56`, `0xFFFFFF5C` | Resource Blocks | Light, View, Lit Texture Shader, Material, Texture Declaration, Motion, and Texture Continuation resources. |
+| `0xFFFFFF36` | Point Set Declaration | Point cloud counts, optional normal counts, shading descriptions, and inverse quantization metadata. |
+| `0xFFFFFF37` | Line Set Declaration | Line set counts, optional normal counts, shading descriptions, and inverse quantization metadata. |
+| `0xFFFFFF3B` | CLOD Base Mesh Continuation | Base positions, normals, diffuse colors, texture coordinates (UV channel 0), face corner indices, and per-face `shading_id`s (raw `u32` in No Compression mode; ECMA-363 §9.10 adaptive arithmetic-coded otherwise). |
+| `0xFFFFFF3C` | CLOD Progressive Mesh Continuation | Vertex-split progressive mesh refinement blocks (split position index, dequantized position delta, normal additions, new faces, updated face corners, and UV channel 0 diffs). |
+| `0xFFFFFF3E` | Point Set Continuation | Point set geometry continuation block (uncompressed or arithmetic-coded predicted positions/normals/shading IDs), lowered to CADIR `PointCloud`. |
+| `0xFFFFFF3F` | Line Set Continuation | Line set geometry continuation block (uncompressed or arithmetic-coded predicted endpoints/segments), lowered to CADIR wire `Body` (`Edge` + `LineCurve`). |
+| `0xFFFFFF41`–`0xFFFFFF44`, `0xFFFFFF46` | Modifier Blocks | 2D Glyph, Subdivision, Animation, Bone Weight, and CLOD modifiers (reported as unsupported modifiers). |
+| `0xFFFFFF45` | Shading Modifier | Per-`shading_id` shader list mapping attached to a modifier chain for binding materials to whole meshes or per-face `TessellationTriangleGroup` partitions. |
+| `0xFFFFFF51`–`0xFFFFFF52`, `0xFFFFFF56` | Light, View, Motion Resources | Light, View, and Motion resource blocks. |
+| `0xFFFFFF53` | Lit Texture Shader | Shader attributes, alpha test/blend settings, shader channels, material reference, and texture layer references lowered onto CADIR `Appearance::textures` when backed by embedded PNG/JPEG assets. |
+| `0xFFFFFF54` | Material Resource | Ambient, diffuse, specular, emissive RGB triples, reflectivity, and opacity lowered to CADIR `Appearance` records. |
+| `0xFFFFFF55` | Texture Declaration | ECMA-363 §9.8.5 texture metadata (name, dimensions, image type, continuation descriptors with compression code `1`=24-bit JPEG, `2`=PNG, `3`=8-bit JPEG, `4`=TIFF, channel masks, byte count, and external URL flag). |
+| `0xFFFFFF5C` | Texture Continuation | ECMA-363 §9.8.6 embedded image payload bytes validated by magic signature and stored as CADIR `Asset` records (external URLs, TIFF, missing continuations, and corrupt signatures emit `u3d/shading.resources-pending`). |
 
 ### 3.1 Node transform convention
 
 ECMA-363 §9.5.1 stores each parent transform as 16 `f32` values `m[0..16]` in row-vector convention (`v' = v * M`), placing translation in `m[12..15]` and `1.0` in `m[15]`. Converting to CADIR's column-vector affine matrix transposes the upper-left 3x3 block and scales `m[12..15]` by `units_scaling_factor * 1000.0` (millimeters per U3D unit).
+
+### 3.2 Adaptive arithmetic bitstream (§9.10)
+
+Compressed continuation blocks (`!PROFILE_NO_COMPRESSION`) decode through a bounded 16-bit adaptive arithmetic coder over bit-reversed 32-bit little-endian words (`u32::reverse_bits`):
+
+- Interval registers `high`, `low`, and `code` operate over `0x0000..=0xFFFF` with `HALF = 0x8000`, `QUARTER = 0x4000`, and `NOT_THREE_QUARTER = 0x3FFF` for E1/E2/E3 (underflow) renormalization.
+- Context IDs `>= 0x0400` (`STATIC_FULL + N`) read raw `N`-bit unsigned values.
+- Dynamic contexts `< 0x0400` maintain adaptive symbol histograms initialized with escape symbol `0` (count `1`). Unseen values emit escape `0` followed by a uniform 4-byte symbol value, then insert the value. When cumulative frequency reaches `0x1FFF`, all counts halve while remaining `>= 1`.
+- Bounds enforce maximum context count, symbol count, EOF zero-flush bits, and a per-continuation `WorkBudget`.

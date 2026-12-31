@@ -27,10 +27,11 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
-use crate::framed_string::text_range;
+use crate::carchive::rules::frame::stored_frame;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
+use cadmpeg_core::mfc_string::text_range;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
@@ -40,10 +41,14 @@ const DATA_CLASS: &str = "moMirrorCompFeatData_c";
 const WORD_ARRAY_CLASS: &str = "su_CDWordArray";
 const PATTERN_COMPONENT_CLASS: &str = "moReferencePattern_c";
 const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
+// The flag, the rotation and the translation of the record are a stored frame.
+const _: () = assert!(
+    stored_plane::ROTATION == stored_plane::FLAG + 1
+        && stored_plane::TRANSLATION == stored_plane::ROTATION + 9 * size_of::<f64>()
+);
+
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
-const EPS_RESULT_ROTATION: f64 = 1e-9;
-const EPS_RESULT_TRANSLATION: f64 = 1e-6;
 
 #[derive(Debug, Clone)]
 pub(super) struct RootInstance {
@@ -137,35 +142,13 @@ fn near(a: f64, b: f64, tolerance: f64) -> bool {
 fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     let point = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::POINT)?)?;
     let normal = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::NORMAL)?)?;
-    if !near(dot(normal, normal), 1.0, EPS_PLANE_FRAME) {
-        return None;
-    }
-    let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
-    let frame = at.checked_add(stored_plane::ROTATION)?;
-    let (columns, translation, scale) = match flag {
-        0 => (
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            View::f64s_le_at::<3>(bytes, frame)?,
-            frame.checked_add(24)?,
-        ),
-        1 => {
-            let rows = [
-                View::f64s_le_at::<3>(bytes, frame)?,
-                View::f64s_le_at::<3>(bytes, frame.checked_add(24)?)?,
-                View::f64s_le_at::<3>(bytes, frame.checked_add(48)?)?,
-            ];
-            let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
-            (
-                [column(0), column(1), column(2)],
-                View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::TRANSLATION)?)?,
-                at.checked_add(stored_plane::SCALE)?,
-            )
-        }
-        _ => return None,
-    };
-    if View::f64_le_at(bytes, scale)?.to_bits() != 1.0_f64.to_bits() {
-        return None;
-    }
+    crate::axis_tail::unit_direction_within(normal, EPS_PLANE_FRAME)?;
+    let frame = stored_frame(bytes, at.checked_add(stored_plane::FLAG)?)?;
+    let columns = frame.rotation.map_or(
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        |[a, b, c, d, e, f, g, h, i]| [[a, d, g], [b, e, h], [c, f, i]],
+    );
+    let translation = frame.translation;
     let orthonormal =
         Transform::from_columns(columns.map(Vector3::from))?.rigid_deviation() <= EPS_PLANE_FRAME;
     let offset = [0, 1, 2].map(|i| point[i] - translation[i]);
@@ -221,7 +204,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let feature = View::u32_le_at(bytes, link_end)?;
-    let mut instance = crate::framed_string::encode_units(&name)?;
+    let mut instance = cadmpeg_core::mfc_string::encode_units(&name)?;
     let at = instance.len();
     instance.extend_from_slice(&feature.to_le_bytes());
     let window_len = instance.len().checked_add(2)?;
@@ -249,9 +232,8 @@ fn is_mirror_copy(
     seed: Transform,
     result: Transform,
 ) -> bool {
-    mirrored_placement(plane, Some(orientation), seed, result).is_some_and(|placement| {
-        result.agrees_with(placement, EPS_RESULT_TRANSLATION, EPS_RESULT_ROTATION)
-    })
+    mirrored_placement(plane, Some(orientation), seed, result)
+        .is_some_and(|placement| super::same_placement(result, placement))
 }
 
 fn operands(

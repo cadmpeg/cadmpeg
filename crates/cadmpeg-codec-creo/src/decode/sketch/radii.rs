@@ -2,6 +2,7 @@
 //! Resolved section radii and intersection carriers.
 
 use super::axis::SectionAxis;
+use super::equations_coordinate::approximately_equal;
 
 use crate::feature::definitions::VariableType;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +20,7 @@ use super::equations_coordinate::{
     section_equation_function_six_distance_values, section_equation_radius_dimensions,
 };
 use super::equations_scalar::{
-    active_rows, next_connected_component, section_equation_radial_constraints,
+    active_rows, linked_groups, section_equation_radial_constraints,
     section_equation_scalar_equality_components, section_relation_radius_scalar_values,
 };
 use super::geometry::{
@@ -45,13 +46,6 @@ fn append_radius_candidate(candidates: &mut BTreeMap<u32, Vec<f64>>, radius_id: 
     values.push(value);
 }
 
-fn link_radii(adjacency: &mut BTreeMap<u32, BTreeSet<u32>>, first: u32, second: u32) {
-    for (radius_id, neighbor) in [(first, second), (second, first)] {
-        let neighbors = adjacency.entry(radius_id).or_default();
-        neighbors.insert(neighbor);
-    }
-}
-
 #[cfg(test)]
 pub(in crate::decode) fn resolved_section_radii(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -75,6 +69,8 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             append_radius_candidate(&mut candidates, segment.radius_ref, radius);
         }
     }
+    let mut invalid_scalar_radius_ids = BTreeSet::new();
+    let mut radius_lanes = BTreeMap::<u32, Vec<crate::feature::definitions::ScalarLane>>::new();
     for row in definition
         .variables
         .iter()
@@ -82,12 +78,17 @@ pub(in crate::decode) fn section_radii_with_coordinates(
         .flat_map(|table| &table.rows)
     {
         if row.variable_type == VariableType::Radius {
-            if let Some(value) = row
-                .value
-                .value()
-                .filter(|value| value.is_finite() && *value > 0.0)
-            {
-                append_radius_candidate(&mut candidates, row.key, value);
+            radius_lanes.entry(row.key).or_default().push(row.value);
+        }
+    }
+    for (key, lanes) in radius_lanes {
+        match crate::feature::definitions::reconcile_scalar_rows(lanes.into_iter()) {
+            Ok(Some(value)) if value.get() > 0.0 => {
+                append_radius_candidate(&mut candidates, key, value.get());
+            }
+            Ok(_) => {}
+            Err(()) => {
+                invalid_scalar_radius_ids.insert(key);
             }
         }
     }
@@ -232,7 +233,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             append_radius_candidate(&mut candidates, radius_id, radius);
         }
     }
-    let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut links = Vec::new();
     let mut invalid_scalar_radius_ids = BTreeSet::new();
     if let Some(variables) = definition
         .variables
@@ -265,7 +266,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             let mut previous = None;
             for &(_, radius_id) in &component {
                 if let Some(first) = previous {
-                    link_radii(&mut adjacency, first, radius_id);
+                    links.push((first, radius_id));
                 }
                 previous = Some(radius_id);
             }
@@ -286,7 +287,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
         };
         match (first_radius, second_radius) {
             (SectionRadiusSource::Reference(first), SectionRadiusSource::Reference(second)) => {
-                link_radii(&mut adjacency, first, second);
+                links.push((first, second));
             }
             (SectionRadiusSource::Reference(reference), SectionRadiusSource::Value(value))
             | (SectionRadiusSource::Value(value), SectionRadiusSource::Reference(reference)) => {
@@ -295,14 +296,8 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             (SectionRadiusSource::Value(_), SectionRadiusSource::Value(_)) => {}
         }
     }
-    let mut remaining = BTreeSet::new();
-    for radius_id in candidates.keys().chain(adjacency.keys()) {
-        remaining.insert(*radius_id);
-    }
     let mut radii = BTreeMap::new();
-    while let Some(component) = next_connected_component(&mut remaining, |radius_id| {
-        adjacency.get(radius_id).into_iter().flatten().copied()
-    }) {
+    for component in linked_groups(candidates.keys().copied(), &links) {
         if component
             .iter()
             .any(|radius_id| invalid_scalar_radius_ids.contains(radius_id))
@@ -325,7 +320,6 @@ pub(in crate::decode) fn section_radii_with_coordinates(
                 radii.insert(*radius_id, value);
             }
         }
-        remaining.retain(|radius_id| !component.contains(radius_id));
     }
     radii
 }
@@ -394,7 +388,7 @@ fn unique_section_radius_arc(
     center: u32,
 ) -> Option<&crate::feature::definitions::FeatureSegment> {
     let table = definition.segments.as_ref()?;
-    let mut matching = table.rows.ordinary().filter(|segment| {
+    let matching = table.rows.ordinary().filter(|segment| {
         matches!(
             segment.kind,
             crate::feature::definitions::FeatureSegmentKind::Arc(_)
@@ -404,8 +398,7 @@ fn unique_section_radius_arc(
                 || segment.point_ids() == [second_point, first_point])
             && table.rows.get(segment.external_id).is_some()
     });
-    let segment = matching.next()?;
-    matching.next().is_none().then_some(segment)
+    cadmpeg_core::decode::exactly_one(matching)
 }
 
 #[derive(Clone, Copy)]
@@ -494,8 +487,7 @@ fn section_fixed_coordinate_line_carrier(
     ) else {
         return None;
     };
-    let scale = first.abs().max(second.abs()).max(1.0);
-    ((first - second).abs() <= EPS_RADIUS_AGREEMENT * scale)
+    approximately_equal(first, second)
         .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
         .flatten()
 }
@@ -540,9 +532,8 @@ pub(in crate::decode) fn section_axis_reference_line_geometry(
         };
         (values().count() == expected_value_count).then_some(())?;
         let value = values().next()?;
-        let scale = values().map(f64::abs).fold(value.abs().max(1.0), f64::max);
         values()
-            .all(|candidate| (candidate - value).abs() <= EPS_RADIUS_AGREEMENT * scale)
+            .all(|candidate| approximately_equal(candidate, value))
             .then_some(())?;
         section_axis_aligned_reference_line(fixed_coordinate, value)
     })()
@@ -562,6 +553,26 @@ pub(in crate::decode) fn section_segment_intersection_carrier_with_missing_line(
         segment,
         missing_line,
     ) {
+        if let SectionGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } = geometry
+        {
+            if let Some(stored) = segment.radius_ref.and_then(|key| radii.get(&key).copied()) {
+                if !approximately_equal(radius.get(), stored) {
+                    return None;
+                }
+                let radius = PositiveLength::new(stored)?;
+                return Some(SectionGeometry::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                });
+            }
+        }
         return Some(geometry);
     }
     if let Some(geometry) = section_proven_axis_line_carrier(definition, variable_points, segment) {
@@ -586,10 +597,9 @@ pub(in crate::decode) fn trim_segment_id(
     let trim_table = definition.trim_entities.as_ref()?;
     trim_table.has_complete_bucket_frame().then_some(())?;
     let trim_ids = trim_table.unique_external_ids()?;
-    let Some(segment_table) = &definition.segments else {
+    let Some(segment_table) = definition.segments.as_ref() else {
         return Some(row.external_id);
     };
-    let trim_rows = &trim_table.rows;
     trim_ids.contains(&row.external_id).then_some(())?;
     if segment_table.unique_segment(row.external_id).is_some() {
         return Some(row.external_id);
@@ -604,11 +614,12 @@ pub(in crate::decode) fn trim_segment_id(
             .ordinary()
             .map(|segment| segment.external_id)
     };
-    let segment_ids = ordinary().collect::<std::collections::BTreeSet<_>>();
+    let segment_ids = ordinary().collect::<BTreeSet<_>>();
     let unmatched_segment =
-        crate::uniqueness::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
-    let unmatched_row = crate::uniqueness::exactly_one(
-        trim_rows
+        cadmpeg_core::decode::exactly_one(ordinary().filter(|id| !trim_ids.contains(id)));
+    let unmatched_row = cadmpeg_core::decode::exactly_one(
+        trim_table
+            .rows
             .iter()
             .filter(|trim| !segment_ids.contains(&trim.external_id)),
     );

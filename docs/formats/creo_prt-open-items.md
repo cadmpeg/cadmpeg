@@ -1006,9 +1006,8 @@ by the `entities_to_hide` array followed by `rigid_data`. Named and nameless
 compact section frames also admit the four positional successor fields.
 Named placement-array transforms and the section-location field have separate
 owners. A complete array without a type-20 row does not refuse the section
-frame. Positional
-copied-feature transforms still require an enclosing owner and a complete
-motion join; an unresolved copy keeps the section unplaced.
+frame. The one type-20 row of a positional or labelled array moves the section
+location, and the placement record of the same feature must confirm the result.
 
 **Need.** Identify the enclosing record of each such frame before a consumer
 uses it.
@@ -1369,9 +1368,34 @@ conflict with an independently established model-feature definition.
 
 **Question.** Which Creo feature-input records carry the defining constraints and references of a datum plane, datum coordinate system, placed hole position, and revolve axis?
 
-**Known.** The decoder reads the resolved frame of a datum plane or coordinate system, the resolved point of a directed hole placement, and the resolved axis of a revolve. In v11 design projection, each construction carries one unread input (`Picks::Unread`) beside its resolved value so the element is never stated as a fixed element without constraints.
+**Known.** The decoder reads the resolved frame of a datum plane or coordinate system, the resolved point of a directed hole placement, and the resolved axis of a revolve. In v11 design projection, a construction with unread defining inputs carries one unread input (`Picks::Unread`) beside its resolved value so the element is never stated as a fixed element without constraints.
+
+`FeatDefsDtm` stores class-923 plane, class-926 axis, and class-931 point
+tables. A row stores twelve local-system scalars and indexed transforms.
+Plane and axis transforms repeat the row frame. Principal-plane, signed-offset,
+and signed two-plane alignment instructions store their type, scalar, and
+nullable parent identifier. Types 702 and 703 relate axes to cylinders and
+planes. Point instruction groups contain 801, 48, 48, 803, 803.
+Coordinate-system records store twelve frame scalars and their owning feature.
+Their axis order is an assumption where transposition changes the matrix.
+Types 98 and 535 need separate placement rules. Other datum instruction
+combinations have no complete checked construction rule. An instruction
+boundary found through an unread pick payload is an assumption with
+`feature.datum-record-boundary-assumed`.
 
 **Need.** Feature records whose datum constraints, hole-placement dimensions, and revolve-axis references resolve to prior entities, so the v11 constructions state their real inputs in place of the unread input. Controlled hole saves must vary the placement reference and reverse the drilling sense separately, on a blind hole and on a through hole. The straight class-911 `00 d0 10 00 00` parameter-choice production states through all. Other depth-choice productions require complete ownership and start/termination semantics before projection. The compact simple-hole table names no placement face. The keyed definition frame supplies the stored drilling sense when its axis agrees with the geometry; otherwise the compact-cylinder path still records `feature.hole-direction-assumed`. The resolved frame does not state the position dimensions or their reference bindings. Compare the defining references with the resolved position and direction; these references are required to complete both constructions.
+
+Save datum planes through an edge, normal or parallel to a face, at an angle,
+midway between parents, and mirrored. Reverse each reference and angle sense
+separately. Compare the parent references and both stored frame copies. Save
+point supports with both offset signs and vary each support parameter
+separately. Save a coordinate system with independent rotations about all
+three axes and translations along all three axes. Compare the matrix with
+its transpose and the defining references. Save a datum spline through
+separately owned points and vary its end constraints and parameters to
+establish component ownership and its complete editable definition. Save a
+multi-reference datum with populated pick arrays; vary one pick at a time and
+compare its array shape and instruction boundaries.
 
 ### DE-40. Chamfer dimension forms other than one distance
 
@@ -2475,7 +2499,7 @@ the placement instructions, `moved_comp`, and `bom_count`.
 
 **Question.** Which bytes place a class-923 datum plane whose `NovisGeom` plane row states no prototype or a prototype `local_sys` that the plane-frame rule does not admit, or whose feature owns no plane row?
 
-**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar runs and a positional frame. The ten expanded envelope slots can all be zero while the frame has a nonzero origin. Such an outline and frame do not state one agreed plane. A complete counted plane row with a valid matrix and an agreeing outline supplies its stored plane directly. Some datum features own no plane row at all. A parent table can identify more than one resolved plane with different normals. Two zero scalar slots do not select a normal or identify a signed distance constraint. A body plane through the origin does not supply that reference selector. A prototype outside a complete counted row bound has no unique row association; a bound prototype still requires an admitted `local_sys` frame.
+**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. Section 8.13 also places a datum from agreeing `FeatDefsDtm` frame copies and reads checked principal-plane, signed-offset, and two-plane alignment inputs. Other instruction combinations retain unread inputs. A later `NovisGeom` plane row of a datum feature can hold two scalar runs and a positional frame. The ten expanded envelope slots can all be zero while the frame has a nonzero origin. Such an outline and frame do not state one agreed plane. A complete counted plane row with a valid matrix and an agreeing outline supplies its stored plane directly. Some datum features own no plane row at all. A parent table can identify more than one resolved plane with different normals. Two zero scalar slots do not select a normal or identify a signed distance constraint. A body plane through the origin does not supply that reference selector. A prototype outside a complete counted row bound has no unique row association; a bound prototype still requires an admitted `local_sys` frame.
 
 **Need.** Separate controlled saves for an absent owned plane row, an all-zero `NovisGeom` envelope with a nonzero frame origin, and a prototype frame outside the admitted plane-frame grammar. Build one datum parallel to one resolved parent plane. Save at zero offset and at two distinct signed offsets with the parent fixed. Then translate only the parent and save again. Compare the datum definition, dimension owner, parent-reference table, counted plane-row bounds, prototype frame, and body-face plane equations. Repeat with the datum normal reversed and with a second parent constraint. These changes must distinguish an absolute plane coordinate from a signed parent-relative distance and identify the reference that selects the parent and its orientation.
 

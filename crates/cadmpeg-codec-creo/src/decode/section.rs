@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 pub(super) mod relation;
 
@@ -297,10 +297,12 @@ pub(super) fn note_construction_inferred(
     sketch: &SketchId,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let note = crate::loss::CreoLossCode::FeatureSectionConstructionInferred.note(format!(
+    let note = crate::loss::CreoLossCode::FeatureSectionConstructionInferred
+        .note(format!(
         "Sketch {sketch} assumes class from profile membership for rows without a stored class, \
          or construction for points incident only to construction rows"
-    ));
+    ))
+        .with_entity(sketch.as_str());
     if !losses.contains(&note) {
         losses.push(note);
     }

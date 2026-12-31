@@ -7,11 +7,14 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::transform::Turn;
 
 use super::super::geometry::{prefers_cartesian_trim, trim_selectors, GeometryData};
 use super::super::{RecordExt, ValueExt};
 use super::angles::AngleUnits;
-use super::frame::{rotate_about, unit, Frame};
+use super::frame::{unit, Frame};
 use crate::parse::{Exchange, RawRecord, Value};
 
 #[derive(Debug, Clone, Copy)]
@@ -54,7 +57,9 @@ impl Segment {
                 start,
                 sweep,
                 ..
-            } => rotate_about(start, center, normal, sweep * fraction),
+            } => UnitVector3::normalized(normal).map_or(start, |axis| {
+                Turn::new(axis, sweep * fraction).point(center, start)
+            }),
         }
     }
 
@@ -387,16 +392,7 @@ fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
 }
 
 fn signed_area_2d(polygon: &[[f64; 2]]) -> f64 {
-    let Some((&first, rest)) = polygon.split_first() else {
-        return 0.0;
-    };
-    let mut total = 0.0;
-    let mut prev = first;
-    for &next in rest {
-        total += prev[0] * next[1] - next[0] * prev[1];
-        prev = next;
-    }
-    total + (prev[0] * first[1] - first[0] * prev[1])
+    polygon_area_twice(polygon).map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 pub(super) const PROFILE_RELATIVE_RESOLUTION: f64 = 1.0e-7;
@@ -761,7 +757,10 @@ impl Circle {
 
     fn parameter_of(&self, point: Point3) -> f64 {
         let offset = point.vector_from(self.frame.origin);
-        offset.dot(self.frame.y).atan2(offset.dot(self.frame.x))
+        cadmpeg_ir::numeric::planar::planar_angle(
+            offset.dot(self.frame.x),
+            offset.dot(self.frame.y),
+        )
     }
 }
 

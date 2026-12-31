@@ -28,7 +28,7 @@ pub(super) fn followers(
         Some(_) => scope
             .history_state_id()
             .is_some_and(|state| scope.previous_history_state_id() != Some(state)),
-        None => stateless && edits_bodies(&item.kind()),
+        None => stateless,
     };
     linked
         .into_iter()
@@ -49,29 +49,10 @@ fn places_linked_scopes_itself(kind: &DesignFeatureKind) -> bool {
     )
 }
 
-fn edits_bodies(kind: &DesignFeatureKind) -> bool {
-    !matches!(
-        kind,
-        DesignFeatureKind::Sketch
-            | DesignFeatureKind::Assemble
-            | DesignFeatureKind::AsBuilt
-            | DesignFeatureKind::MotionLink
-            | DesignFeatureKind::GeometricRelationship
-            | DesignFeatureKind::JointOrigin
-            | DesignFeatureKind::CoordinateSystem
-            | DesignFeatureKind::WorkPlane
-            | DesignFeatureKind::WorkAxis
-            | DesignFeatureKind::WorkPoint
-            | DesignFeatureKind::Canvas
-            | DesignFeatureKind::Decal
-            | DesignFeatureKind::Native(_)
-    )
-}
-
-pub(crate) fn release_parts<'a>(
+pub(crate) fn release_parts<'a, 'h>(
     order: &mut ScopeOrder<'a>,
     scopes: &'a [DesignParameterScope],
-    histories: &HashMap<String, String>,
+    history_of: impl Fn(&str) -> Option<&'h str>,
 ) {
     if order.leaders.is_empty() {
         return;
@@ -92,11 +73,10 @@ pub(crate) fn release_parts<'a>(
             None if items.contains(&key) => scope.record_index,
             None => continue,
         };
-        if let (Some(history), Some(position)) =
-            (histories.get(&scope.id), order.positions.get(&key))
+        if let (Some(history), Some(position)) = (history_of(&scope.id), order.positions.get(&key))
         {
             changes
-                .entry((stream, item, history.as_str()))
+                .entry((stream, item, history))
                 .or_default()
                 .push((*position, key, scope));
         }
@@ -112,8 +92,7 @@ pub(crate) fn release_parts<'a>(
         }
         for (_, key, _) in &*members {
             if order.leaders.remove(key).is_some() {
-                // discarded-value: a linked scope with an item has a position.
-                let _ = order.positions.remove(key);
+                order.released.extend(order.positions.remove_entry(key));
             }
         }
     }

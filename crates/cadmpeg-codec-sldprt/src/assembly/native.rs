@@ -14,7 +14,7 @@ use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::ExternalDocument;
 
 use crate::loss::SldprtLossCode;
@@ -84,15 +84,18 @@ impl NativeAssembly {
             if !streams.insert(tree.stream.as_str()) {
                 continue;
             }
-            let part = Part::at("sldprt", TREE_PART, 0, tree.stored, [ArenaClass::Model])
-                .named(tree.stream.as_str())
-                .in_stream(tree.stream.clone())
-                .digest_only();
-            assembly.given_up.push(ctx.give_up_part(
-                part,
+            crate::container::give_up_stream_digest_part(
+                ctx,
+                crate::container::DigestPart {
+                    stream: &tree.stream,
+                    stored: tree.stored,
+                    kind: TREE_PART,
+                    arena: ArenaClass::Model,
+                },
                 cause,
                 CodecError::Malformed(message.to_owned()),
-            )?);
+                &mut assembly.given_up,
+            )?;
         }
         Ok(assembly)
     }
@@ -284,7 +287,9 @@ impl NativeAssembly {
 #[derive(Debug)]
 pub(super) struct NativeDefinition {
     id: ProductDefinitionId,
-    kind: ProductDefinitionKind,
+    kind: Option<ProductDefinitionKind>,
+    /// Whether the members of the definition are not known.
+    unstated_members: bool,
     root: bool,
     source_name: Option<String>,
     bodies_site: Option<String>,
@@ -298,11 +303,26 @@ impl NativeDefinition {
         );
         Some(Self {
             id,
-            kind: ProductDefinitionKind::Assembly,
+            kind: Some(ProductDefinitionKind::Assembly),
+            unstated_members: false,
             root: false,
             source_name,
             bodies_site: None,
         })
+    }
+
+    /// A component model whose document has no readable path. Its instances
+    /// share it.
+    pub(super) fn unlinked_model(model: &str) -> Self {
+        let key = IdentityKey::encode_segment("model").dash(IdentityKey::encode_segment(model));
+        Self {
+            id: ProductDefinitionId::compose(&unresolved_namespace(), key),
+            kind: None,
+            unstated_members: true,
+            root: false,
+            source_name: None,
+            bodies_site: None,
+        }
     }
 
     pub(super) fn solved_model(
@@ -313,7 +333,8 @@ impl NativeDefinition {
         let key = IdentityKey::try_new(model).ok()?.dash(occurrence.clone());
         Some(Self {
             id: ProductDefinitionId::compose(&solved_definition_namespace(), key),
-            kind: ProductDefinitionKind::Assembly,
+            kind: Some(ProductDefinitionKind::Assembly),
+            unstated_members: false,
             root: false,
             source_name,
             bodies_site: None,
@@ -322,7 +343,7 @@ impl NativeDefinition {
 
     pub(super) fn with_bodies_from(mut self, site: String) -> Self {
         self.bodies_site = Some(site);
-        self.kind = ProductDefinitionKind::Part;
+        self.kind = Some(ProductDefinitionKind::Part);
         self
     }
 
@@ -341,7 +362,10 @@ impl NativeDefinition {
         } else {
             ProductDefinition::new(self.id, Storage::Embedded)
         };
-        definition.kind = Some(self.kind);
+        definition.kind = self.kind;
+        if self.unstated_members {
+            definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        }
         definition.source_name = self.source_name;
         definition
     }

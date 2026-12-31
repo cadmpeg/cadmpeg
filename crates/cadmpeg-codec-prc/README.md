@@ -4,7 +4,7 @@ Read-only decoder for standalone ISO 14739-1 PRC (`.prc`) streams and 3D PDF (`.
 
 <!-- generated: capability prc -->
 
-Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)).
+Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)).
 
 <!-- /generated: capability prc -->
 

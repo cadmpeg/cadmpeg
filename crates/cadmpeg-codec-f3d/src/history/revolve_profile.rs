@@ -6,12 +6,11 @@
 //! the side of the axis on which the boundary of the face lies directs the
 //! axis.
 
-use std::collections::HashMap;
+use crate::design::scope_histories::ScopeHistories;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::feature_project::revolve::runs_against_plane;
-use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::revolutions::Revolution;
 use cadmpeg_f3d_native::history_records::face_points::FacePoints;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
@@ -21,27 +20,20 @@ const EPS_SAME_NORMAL: f64 = 1.0e-9;
 
 pub(crate) fn orient_face_profiles(
     revolutions: &mut [Revolution<'_>],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     histories: &[AsmHistory],
     tolerances: (f64, f64),
 ) {
     for revolution in revolutions {
-        let (
-            Some(axis),
-            Some(PlanarProfileRef::HistoricalFaces {
-                state_id, slots, ..
-            }),
-        ) = (
-            revolution.axis.as_ref(),
-            revolution.profile.as_ref().and_then(ProfileRef::planar),
-        )
+        let (Some(axis), Some((state_id, slots))) =
+            (revolution.axis.as_ref(), revolution.side_faces.as_ref())
         else {
             continue;
         };
         let axis = (axis.origin.get(), *axis.direction.as_raw());
         let Some(state) = super::face_selections::scope_selection_state(
             revolution.scope,
-            scope_histories,
+            scope_histories.of(&revolution.scope.id),
             histories,
             |_, _| false,
         ) else {

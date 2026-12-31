@@ -7,7 +7,7 @@
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat, skip_counted_ptrs};
 use crate::declaration::{declaration_at, Declaration};
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 /// The first `swVersion` whose marker block writes a leading u32.
 const MARKER_COUNTED_SINCE: u32 = 12_000;
@@ -120,10 +120,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     let part_version = r.u32()?;
     let head = named(r)?;
     if r.u32()? != 0 {
-        let folders = r.u16()?;
-        for _ in 0..folders {
-            r.ptr(None)?;
-        }
+        super::feature::skip_counted_ptrs(r, u16::MAX, "part folder count")?;
         if !isclass(r, r.p, &["moVisualProperties_c"])? {
             if let Some(at) = (0..FOLDER_TAIL_REACH)
                 .filter_map(|k| r.p.checked_add(k))
@@ -471,7 +468,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
             let lead_at = r.p.checked_add(12).filter(|&at| at < r.len());
             if lead_at.is_none_or(|lead_at| {
                 r.eq(lead_at, &STRING_MARKER)
-                    || crate::framed_string::text_range(r.b, lead_at)
+                    || cadmpeg_core::mfc_string::text_range(r.b, lead_at)
                         .is_some_and(|lead| lead.end >= r.len() || r.eq(lead.end, &STRING_MARKER))
             }) {
                 Stop::End(r.p)
@@ -631,10 +628,13 @@ fn appearance(r: &mut Reader<'_>, unpadded: bool) -> Res<()> {
     if r.u32()? != 0 {
         visual_body(r)?;
     }
-    r.st.reference.unpadded_face = unpadded;
-    let face = r.ptr(None);
-    r.st.reference.unpadded_face = false;
-    face?;
+    super::with_flag(
+        r,
+        |st| st.reference.unpadded_face,
+        |st, v| st.reference.unpadded_face = v,
+        unpadded,
+        |r| r.ptr(None),
+    )?;
     r.u32()?;
     r.ptr(None)?;
     r.skip(12);
@@ -1272,11 +1272,13 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
             return Ok(());
         }
     }
-    r.cstring()?;
-    if r.eq(r.p, &STRING_MARKER) {
+    // A variable's value string stands before its name.
+    if cadmpeg_core::mfc_string::text_range(r.b, r.p)
+        .is_some_and(|value| r.eq(value.end, &STRING_MARKER))
+    {
         r.cstring()?;
     }
-    r.skip(crate::layout::equation_token_words::LEN);
+    wordtoken(r)?;
     Ok(())
 }
 
@@ -1286,7 +1288,7 @@ pub(crate) fn wordtoken(r: &mut Reader<'_>) -> Res<V> {
     let (range, _, end) = crate::equation::token_body_at(r.b, r.p).ok_or_else(|| {
         if r.p >= r.len()
             || r.eq(r.p, &STRING_MARKER)
-            || crate::framed_string::text_range(r.b, r.p).is_some()
+            || cadmpeg_core::mfc_string::text_range(r.b, r.p).is_some()
         {
             Stop::End(r.p)
         } else {
@@ -1314,6 +1316,7 @@ pub(crate) fn reldimension(r: &mut Reader<'_>) -> Res<V> {
                 r.restore(saved);
                 break;
             }
+            // Keeps the classes and objects counted so far: a later tag can name them.
             Err(Stop::Bad(_) | Stop::Unknown(_))
                 if r.p > name || r.find(DECLARATION, r.p, name).is_none() =>
             {
@@ -1438,15 +1441,24 @@ pub(crate) fn form_tool(r: &mut Reader<'_>) -> Res<V> {
     }
     let root = r.counter;
     r.bump_counter()?;
+    let prev_root = r.st.part.root;
+    let prev_header = r.st.part.header;
     r.st.part.root = Some(root);
     r.st.part.header = true;
-    let word = r.u32()?;
-    let header = r.ptr(Some(&["moHeader_c"]))?;
-    Ok(V::map([
-        ("root", V::from(root)),
-        ("word", V::from(word)),
-        ("header", V::from(header)),
-    ]))
+    let result = (|| {
+        let word = r.u32()?;
+        let header = r.ptr(Some(&["moHeader_c"]))?;
+        Ok(V::map([
+            ("root", V::from(root)),
+            ("word", V::from(word)),
+            ("header", V::from(header)),
+        ]))
+    })();
+    if result.is_err() {
+        r.st.part.root = prev_root;
+        r.st.part.header = prev_header;
+    }
+    result
 }
 
 const FAVORITE_ITEMS: u16 = 4096;
@@ -1470,10 +1482,7 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     );
     if (fewest..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many item objects, as in a history folder.
-        r.skip(2);
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, FAVORITE_ITEMS, "item count")?;
         return Ok(n);
     }
     r.expect_zeros(4, "")?;
@@ -1492,13 +1501,7 @@ pub(crate) fn selset(r: &mut Reader<'_>) -> Res<V> {
     r.cstring()?;
     r.expect_bytes(&[0xff; 4], "selection set -1")?;
     let name = r.cstring()?;
-    let k = r.u16()?;
-    if k > FAVORITE_ITEMS {
-        return Err(bad("selection set item count"));
-    }
-    for _ in 0..k {
-        r.ptr(None)?;
-    }
+    skip_counted_ptrs(r, FAVORITE_ITEMS, "selection set item count")?;
     Ok(V::from(name))
 }
 
@@ -1507,10 +1510,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
     let k = r.pu16(r.p)?;
     if (1..=FAVORITE_ITEMS).contains(&k) && r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
         // A u16 count and that many selection sets.
-        r.skip(2);
-        for _ in 0..k {
-            r.ptr(None)?;
-        }
+        skip_counted_ptrs(r, FAVORITE_ITEMS, "selection set count")?;
         return Ok(n);
     }
     r.expect_bytes(&[0, 0], "")?;
@@ -1521,7 +1521,7 @@ pub(crate) fn selfolder(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests {
     use super::{visual_body, wordtoken};
-    use crate::carchive::reader::Stop;
+    use crate::carchive::reader::{Reader, Stop};
     use crate::test_support::carchive::read_with;
 
     #[test]
@@ -1563,6 +1563,29 @@ mod tests {
                 assert_eq!(visual_body(r), Err(Stop::End(0)), "{bytes:?}");
             });
         }
+    }
+
+    #[test]
+    fn reldimension_keeps_the_class_that_a_failed_pointer_declared() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut bytes = vec![0; 4];
+        crate::declaration::push_declaration(&mut bytes, 1, "moDimRefWrapper_c").unwrap();
+        bytes.extend(1.0_f64.to_le_bytes());
+        crate::declaration::push_declaration(&mut bytes, 1, "moNoSuchClass_c").unwrap();
+        bytes.extend([0xff, 0xfe, 0xff, 2, b'"', 0, b'D', 0, 1, 0, 0, 0]);
+        let later = bytes.len();
+        bytes.extend(0x8003_u16.to_le_bytes());
+        let mut r = Reader::new(
+            &ctx,
+            &bytes,
+            0,
+            std::collections::HashMap::default(),
+            1,
+            None,
+        );
+        super::reldimension(&mut r).unwrap();
+        r.p = later;
+        assert!(matches!(r.ptr(None), Err(Stop::Unknown(class)) if &*class == "moNoSuchClass_c"));
     }
 
     #[test]

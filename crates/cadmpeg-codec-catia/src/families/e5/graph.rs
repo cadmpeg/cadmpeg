@@ -9,6 +9,7 @@ use std::ops::ControlFlow;
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::decode::{unique_index, View};
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
@@ -1376,10 +1377,14 @@ fn parse_bounds(record: &Record<'_>) -> Option<E5Bounds> {
 }
 
 fn parse_pcurve(record: &Record<'_>) -> Option<E5Pcurve> {
-    parse_pcurve_payload(record.class, record.payload)
+    parse_pcurve_payload(record.class, record.payload, None)
 }
 
-pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve> {
+pub(super) fn parse_pcurve_payload(
+    class: u8,
+    payload: &[u8],
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Option<E5Pcurve> {
     if payload.first() != Some(&0x81) {
         return None;
     }
@@ -1393,7 +1398,7 @@ pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve
         0x98 => parse_conic_pcurve(surface, &mut view, true),
         0x9b => parse_function_pcurve(surface, &mut view),
         0xa0 => parse_jet_pcurve(payload, position, surface),
-        0xaa => parse_nurbs_pcurve(payload, position, surface),
+        0xaa => parse_nurbs_pcurve(payload, position, surface, refusal),
         _ => None,
     }
 }
@@ -1402,7 +1407,7 @@ pub(super) fn parse_pcurve_payload(class: u8, payload: &[u8]) -> Option<E5Pcurve
 pub(in crate::families) fn chart_curve(circle: bool, payload: &[u8]) -> Option<ChartCurve> {
     let raw = |pair: [FiniteReal; 2]| pair.map(FiniteReal::get);
     let class = if circle { 0x97 } else { 0x96 };
-    let pcurve = parse_pcurve_payload(class, payload)?;
+    let pcurve = parse_pcurve_payload(class, payload, None)?;
     let shape = match pcurve.kind {
         E5PcurveKind::Line { origin, direction } => ChartShape::Line {
             origin: raw(origin),
@@ -1528,7 +1533,12 @@ fn parse_function_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> 
 
 const E5_NURBS_PCURVE_TAIL_BYTES: usize = super::limit_program::CurveLimits::LEN;
 
-fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5Pcurve> {
+fn parse_nurbs_pcurve(
+    payload: &[u8],
+    position: usize,
+    surface: u32,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
+) -> Option<E5Pcurve> {
     let mut view = View::over_retained(payload);
     view.seek(position)?;
     let rational = match view.u16_le()? {
@@ -1580,9 +1590,25 @@ fn parse_nurbs_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E
         control_points.push(point);
     }
     let weights = if rational {
-        let weights = read_finite_lane(&mut view, control_count)?;
-        if weights.iter().any(|weight| weight.get() <= 0.0) {
-            return None;
+        let raw_weights = read_lane(&mut view, control_count, 8, View::f64_le)?;
+        let mut weights = Vec::with_capacity(raw_weights.len());
+        for (index, weight) in raw_weights.into_iter().enumerate() {
+            let valid = FiniteReal::new(weight).filter(|w| w.get() > 0.0);
+            let Some(valid) = valid else {
+                if let Some(refusal) = refusal {
+                    crate::nurbs::note_refusal::<()>(
+                        Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
+                            field: "e5 0xaa pcurve weights".to_owned(),
+                            index,
+                            weight,
+                        }),
+                        refusal,
+                        format_args!("e5 0xaa NURBS pcurve on surface {surface}"),
+                    );
+                }
+                return None;
+            };
+            weights.push(valid);
         }
         Some(weights)
     } else {
@@ -1658,29 +1684,13 @@ fn parse_jet_pcurve(payload: &[u8], position: usize, surface: u32) -> Option<E5P
     let range_values = (|| Some([finite_f64_le(&mut view)?, finite_f64_le(&mut view)?]))()?;
     let first_knot = knots.first()?.get();
     let final_knot = knots.last()?.get();
-    let end_multiplicity = degree.checked_add(1_u32)?;
-    let last_site = site_count.checked_sub(1_usize)?;
-    let expected_sum = u32::try_from(site_count)
-        .ok()
-        .and_then(|count| count.checked_mul(3_u32))
-        .and_then(|interior| end_multiplicity.checked_add(interior))?;
     if !view.is_empty()
-        || knots.windows(2).any(|pair| pair[0] >= pair[1])
-        || multiplicities
-            .iter()
-            .enumerate()
-            .any(|(index, multiplicity)| {
-                *multiplicity
-                    != if site_count == 1 || index == 0 || index == last_site {
-                        end_multiplicity
-                    } else {
-                        3
-                    }
-            })
-        || multiplicities
-            .iter()
-            .try_fold(0_u32, |sum, multiplicity| sum.checked_add(*multiplicity))
-            != Some(expected_sum)
+        || !crate::nurbs::is_quintic_jet(
+            knots.iter().map(|knot| knot.get()),
+            &multiplicities,
+            true,
+            &[3],
+        )
         || !crate::math::range_in_knots(range_values.map(FiniteReal::get), [first_knot, final_knot])
     {
         return None;
@@ -1732,9 +1742,10 @@ fn contradictory_faces(faces: &[E5Face]) -> Vec<u32> {
             }
         }
     }
-    let contradiction_pair = |edge_uses: &[(u32, Sign)]| match edge_uses {
-        [(one, sense), (other, opposite)] if sense == opposite => Some([*one, *other]),
-        _ => None,
+    let contradiction_pair = |edge_uses: &[(u32, Sign)]| {
+        let along = |&(face, sense)| (face, sense == Sign::Positive);
+        let (one, other, same) = disjoint_set::opposed_pair(edge_uses.iter().map(along))?;
+        same.then_some([one, other])
     };
     let mut contradictions = HashMap::<u32, usize>::new();
     let mut ranked = BTreeSet::<(usize, u32)>::new();

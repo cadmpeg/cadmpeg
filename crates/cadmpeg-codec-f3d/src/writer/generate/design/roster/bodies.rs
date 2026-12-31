@@ -9,11 +9,11 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use super::super::frames::{Bind, DesignRecords};
 use super::super::{Culprit, RecordFailure};
 use super::component::{Assets, MATERIAL, MATERIAL_LIBRARY};
-use super::fixed::DATA_MODEL_OBJECT;
 use super::{
     count, BodyIndices, Context, RosterBody, AGGREGATE, ALTERNATE_OWNERS, ASSET_MANAGER,
     ASSET_SETTINGS, BODIES_ROOT, BODY_MAP, CONTEXT, DESIGN_COMPANION, DESIGN_OWNER,
@@ -32,8 +32,8 @@ const UNIT_BOX: [f64; 6] = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
 
 pub(super) fn stream_basenames(ctx: &Context<'_>) -> [String; 2] {
     [
-        format!("BREP.{}.smbh", ctx.values.lower_guid("history-stream")),
-        format!("BREP.{}.smb", ctx.values.lower_guid("snapshot-stream")),
+        ctx.values.guid_basename("BREP", "history-stream", "smbh"),
+        ctx.values.guid_basename("BREP", "snapshot-stream", "smb"),
     ]
 }
 
@@ -264,7 +264,7 @@ fn node(
     body: u32,
     scope: u32,
 ) -> Result<(), CodecError> {
-    let object = ctx.class(DATA_MODEL_OBJECT)?;
+    let object = ctx.class(DATA_MODEL_BASE_TYPE_GUID)?;
     out.record(&ctx.class_of(record)?, record)
         .zeros(10)
         .lp_utf16(guid)?

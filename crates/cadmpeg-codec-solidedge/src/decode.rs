@@ -380,6 +380,11 @@ pub(crate) fn decode(
         )?;
         untyped_material.charge(&design_bodies, &ir, &mut body.losses);
         GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
+        let root_psm = psm_parsed
+            .as_ref()
+            .ok()
+            .map(|(parsed, types, _)| (parsed, *types));
+        crate::dynamic_attrs::project(ctx, &member, root_psm, &design_bodies, &mut ir)?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending
@@ -427,7 +432,7 @@ pub(crate) fn decode(
     ir.tolerances = precision::part_tolerances(precisions);
     body.losses
         .extend(container::deviation_losses(&snapshot, &unopened));
-    body.transfer = DecodeTransfer::at(ctx.depth(), !ir.geometry.bodies.is_empty());
+    body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_geometry_besides_display_meshes());
     Ok(Decoded {
         ir,
         body,
@@ -793,11 +798,17 @@ impl Partitions {
                     assumed.schema, assumed.lists
                 )));
             }
-            if !records.is_terminated() {
-                partition_losses.push(SolidEdgeLossCode::PartitionIncomplete.note(format!(
-                    "partition node framing stopped at {}",
-                    records.stop_offset().unwrap_or(0)
-                )));
+            let unread = records.unread_losses();
+            if let Some(words) = unread.nonzero_user_fields {
+                partition_losses.push(
+                    SolidEdgeLossCode::PartitionIncomplete.note(
+                        cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words),
+                    ),
+                );
+            }
+            if unread.stop_offset.is_some() {
+                partition_losses
+                    .push(SolidEdgeLossCode::PartitionIncomplete.note(unread.stop_clause()));
             }
             let stream = u32::try_from(ordinal)
                 .map_err(|_| Cause::Undecoded.error("too many partition streams"))?;

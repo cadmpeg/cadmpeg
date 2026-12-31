@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind component-local construction history to neutral product definitions.
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
@@ -23,6 +24,7 @@ use crate::design::decode::{
     sketch_owners,
 };
 use crate::design::features;
+use crate::design::made::{Made, MadeBodies};
 use crate::design::parameters::Parameter;
 use crate::design::sketches::Sketches;
 use crate::design::stored_results;
@@ -59,12 +61,13 @@ struct Owned {
 pub(crate) struct AttachInputs<'a> {
     pub(crate) sketches: &'a Sketches,
     pub(crate) parameters: &'a [Parameter],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
-    pub(crate) inactive_outputs: &'a BTreeSet<String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
+    pub(crate) made: &'a MadeBodies,
     pub(crate) history_owners: &'a HashMap<String, HistoryPairOwner>,
 }
 
 struct Sources<'a> {
+    made: &'a MadeBodies,
     sketches: &'a Sketches,
     definitions: &'a [ProductDefinition],
     bodies: &'a [Body],
@@ -166,7 +169,10 @@ fn changed_histories(
     native
         .design_parameter_scopes
         .iter()
-        .filter(|scope| inputs.inactive_outputs.contains(&scope.id))
+        .filter(|scope| {
+            let made = inputs.made.of(&scope.id);
+            matches!(made, Made::Changed { inactive: true, .. })
+        })
         .filter(|scope| {
             scope
                 .history_state_id()
@@ -174,7 +180,7 @@ fn changed_histories(
                 .is_some_and(|(state, previous)| state != previous)
         })
         .filter_map(|scope| {
-            let history = inputs.scope_histories.get(&scope.id)?;
+            let history = inputs.scope_histories.of(&scope.id)?;
             let blob = historical_brep_source(history)?;
             let owner = blobs
                 .get(&(native_stream(&scope.id)?, blob))
@@ -248,6 +254,7 @@ pub(crate) fn attach(
         inputs,
     );
     let sources = Sources {
+        made: inputs.made,
         sketches,
         definitions: &ir.model.product_definitions,
         bodies: &ir.geometry.bodies,
@@ -311,7 +318,7 @@ fn state(owned: &[Owned], scopes: &mut [DesignParameterScope]) {
     }
 }
 
-fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
+fn features(native: &F3dNative, sketches: &Sketches, made: &MadeBodies) -> Vec<Owned> {
     let scopes = &native.design_parameter_scopes;
     let timelines = &native.design_feature_timelines;
     let ordinals = features::ordinals(scopes, timelines);
@@ -329,31 +336,31 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
         .iter()
         .map(|sketch| &sketch.id)
         .collect::<FastSet<_>>();
-    let positions = scopes
+    let rows = BodyRows::new(&native.design_body_bindings);
+    let mut features = scopes
         .iter()
         .enumerate()
-        .map(|(position, scope)| (scope.id.as_str(), position))
-        .collect::<FastMap<_, _>>();
-    let rows = BodyRows::new(&native.design_body_bindings);
-    let mut features = stored_results::read(scopes, timelines, &ordinals, &rows)
-        .into_iter()
-        .map(|producer| {
-            let placed = placed.remove(producer.scope.id.as_str());
-            let outputs = producer
-                .results
-                .clone()
-                .unwrap_or_else(|| producer.scope.output_bodies.clone());
-            let consumed = consumed_body(native, producer.scope)
+        .filter(|(_, scope)| {
+            native_stream(&scope.id).is_some_and(|stream| {
+                ordinals
+                    .positions
+                    .contains_key(&(stream, scope.record_index))
+            })
+        })
+        .map(|(position, scope)| {
+            let placed = placed.remove(scope.id.as_str());
+            let made = made.of(&scope.id);
+            let outputs = made.bodies().unwrap_or_default().to_vec();
+            let consumed = consumed_body(native, scope)
                 .filter(|consumed| outputs.iter().any(|body| body != *consumed))
                 .cloned();
-            let recorded = if producer.results.is_some() || producer.history_bindings.is_some() {
-                outputs.clone()
-            } else {
-                combine_results(native, &rows, producer.scope)
+            let recorded = match made {
+                Made::Named(_) | Made::NamedInHistory(_) => outputs.clone(),
+                Made::Changed { .. } | Made::Unread => combine_results(native, &rows, scope),
             };
             Owned {
-                scope: positions[producer.scope.id.as_str()],
-                id: producer.id,
+                scope: position,
+                id: crate::record_ids::neutral_feature_id(scope),
                 owner: None,
                 outputs,
                 sketch: placed.clone().filter(|sketch| planar.contains(sketch)),
@@ -441,10 +448,10 @@ fn read(
     native: &F3dNative,
     sources: &Sources<'_>,
     parameters: &[Parameter],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Owned>, CodecError> {
-    let mut features = features(native, sources.sketches);
+    let mut features = features(native, sources.sketches, sources.made);
     let timeline = features
         .iter()
         .map(|feature| feature.scope)
@@ -694,7 +701,14 @@ fn read(
         }
     }
     if !moved.is_empty() {
-        let inputs = inputs::read(native, sources.sketches, &features, parameters, losses)?;
+        let inputs = inputs::read(
+            native,
+            sources.sketches,
+            &features,
+            parameters,
+            scope_histories,
+            losses,
+        )?;
         follow_consumed_inputs(
             &mut features,
             native,
@@ -713,7 +727,7 @@ fn follow_consumed_inputs(
     consumed: &[BTreeSet<usize>],
     mut moved: Vec<(usize, ProductDefinitionId)>,
     sources: &Sources<'_>,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) {
     if moved.is_empty() {
         return;
@@ -737,7 +751,7 @@ fn follow_consumed_inputs(
                 || component_context::is_joint(scope)
                 || scope.kind_name() == "CutPaste"
                 || names_component(sources.components.get(&scope.id))
-                || features[feature].stated && scope_histories.contains_key(&scope.id)
+                || features[feature].stated && scope_histories.of(&scope.id).is_some()
             {
                 continue;
             }
@@ -940,17 +954,17 @@ fn unbound_owner(
 fn follow_body_histories(
     native: &F3dNative,
     stored: &HashMap<String, StoredOwner>,
-    bound: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     owners: &mut FastMap<usize, Option<ProductDefinitionId>>,
 ) -> BTreeSet<usize> {
     let mut moved = BTreeSet::new();
-    if bound.is_empty() {
+    if scope_histories.is_empty() {
         return moved;
     }
     let mut by_history = BTreeMap::<(&str, &str), Vec<(i64, usize)>>::new();
     for (position, scope) in native.design_parameter_scopes.iter().enumerate() {
         let (Some(history), Some(state), Some(stream)) = (
-            bound.get(&scope.id),
+            scope_histories.of(&scope.id),
             scope.history_state_id(),
             native_stream(&scope.id),
         ) else {
@@ -958,7 +972,7 @@ fn follow_body_histories(
         };
         if owners.contains_key(&position) && !component_context::is_joint(scope) {
             by_history
-                .entry((stream, history.as_str()))
+                .entry((stream, history))
                 .or_default()
                 .push((state, position));
         }

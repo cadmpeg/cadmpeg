@@ -308,21 +308,24 @@ fn omitted_records(ir: &CadIr, error: &CodecError) -> Vec<LossNote> {
 fn free_records(ir: &CadIr) -> BTreeSet<&str> {
     let uses = Uses::new(ir);
     let geometry = &ir.geometry;
-    geometry
-        .points
+    let bodies = geometry
+        .bodies
         .iter()
-        .map(|record| record.id.as_str())
-        .chain(geometry.curves.iter().map(|record| record.id.as_str()))
-        .chain(geometry.surfaces.iter().map(|record| record.id.as_str()))
-        .chain(geometry.pcurves.iter().map(|record| record.id.as_str()))
-        .chain(geometry.vertices.iter().map(|record| record.id.as_str()))
-        .chain(geometry.edges.iter().map(|record| record.id.as_str()))
-        .chain(geometry.coedges.iter().map(|record| record.id.as_str()))
-        .chain(geometry.loops.iter().map(|record| record.id.as_str()))
-        .chain(geometry.faces.iter().map(|record| record.id.as_str()))
-        .chain(geometry.shells.iter().map(|record| record.id.as_str()))
-        .chain(geometry.regions.iter().map(|record| record.id.as_str()))
-        .filter(|id| !uses.bodies.contains_key(id))
+        .map(|body| body.id.as_str())
+        .collect::<BTreeSet<_>>();
+    let surface_owners = geometry.procedural_surface_owners();
+    let curve_owners = geometry.procedural_curve_owners();
+    let used = |id: &str| uses.bodies.contains_key(id);
+    geometry
+        .identities()
+        .filter(|id| {
+            // A body walk reaches a construction only through its carrier.
+            let carrier = surface_owners
+                .get(id)
+                .map(cadmpeg_ir::ids::SurfaceId::as_str)
+                .or_else(|| curve_owners.get(id).map(cadmpeg_ir::ids::CurveId::as_str));
+            !bodies.contains(id) && !used(id) && !carrier.is_some_and(used)
+        })
         .collect()
 }
 

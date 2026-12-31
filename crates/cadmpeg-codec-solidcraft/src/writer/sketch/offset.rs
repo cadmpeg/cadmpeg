@@ -110,7 +110,7 @@ enum Support {
 fn join_centers(
     ctx: &Construct<'_>,
     centers: [Option<usize>; 2],
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
 ) -> Result<Point2, CodecError> {
     let [Some(a), Some(b)] = centers else {
         return Err(refuse("offset needs a center"));
@@ -143,7 +143,7 @@ fn piece(
     source: &EntityIndices,
     output: &EntityIndices,
     distance: f64,
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
 ) -> Result<Piece, CodecError> {
     let missing = || refuse("offset needs a line or arc");
     let point = |index: usize| {
@@ -230,13 +230,12 @@ fn intersections(first: Support, second: Support) -> Vec<Point2> {
         (Support::Line { start, end }, Support::Circle { center, radius })
         | (Support::Circle { center, radius }, Support::Line { start, end }) => {
             let [start, end, center] = [start, end, center].map(math::Point2::from);
-            match planar::line_circle_intersections(start, end, center, radius) {
-                Some(crossings) => crossings.map(|(_, point)| Some(point.into())),
-                None => [
-                    planar::line_circle_touch(start, end, center, radius, OFFSET_AGREEMENT_MM)
-                        .map(|(_, point)| point.into()),
-                    None,
-                ],
+            match planar::line_circle_contacts(start, end, center, radius, OFFSET_AGREEMENT_MM) {
+                planar::LineCircleContacts::Crossings(crossings) => {
+                    crossings.map(|(_, point)| Some(point.into()))
+                }
+                planar::LineCircleContacts::Touch(_, point) => [Some(point.into()), None],
+                planar::LineCircleContacts::None => [None, None],
             }
         }
         (
@@ -272,11 +271,7 @@ fn intersections(first: Support, second: Support) -> Vec<Point2> {
     }
 }
 
-fn joint(
-    first: &Piece,
-    second: &Piece,
-    welds: &mut BTreeMap<usize, usize>,
-) -> Result<Point2, CodecError> {
+fn joint(first: &Piece, second: &Piece, welds: &mut [usize]) -> Result<Point2, CodecError> {
     let a = first.endpoints[1];
     let b = second.endpoints[0];
     if first.actual[1].distance(second.actual[0]) > OFFSET_AGREEMENT_MM {
@@ -337,7 +332,7 @@ pub(super) fn lower_all(
     ctx: &Construct<'_>,
     offsets: &[&SketchOffset<Planar>],
     drivers: &BTreeMap<&SketchEntityId, Driver>,
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
     constraints: &mut Vec<Value>,
 ) -> Result<Vec<Value>, CodecError> {
     let sources = |index: usize| {
@@ -384,7 +379,7 @@ pub(super) fn lower_all(
 fn lower(
     ctx: &Construct<'_>,
     offset: &SketchOffset<Planar>,
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
     constraints: &mut Vec<Value>,
 ) -> Result<Value, CodecError> {
     let (value, param, reverse) = match &offset.distance {
@@ -563,6 +558,14 @@ mod tests {
             (line(4.0), 2),
         ] {
             assert_eq!(intersections(circle(0.0), second).len(), count);
+        }
+    }
+
+    #[test]
+    fn a_near_tangent_inside_and_outside_is_one_point() {
+        for x in [5.0 + 1.0e-12, 5.0 - 1.0e-12] {
+            let points = intersections(circle(0.0), line(x));
+            assert_eq!(points.len(), 1, "x={x}");
         }
     }
 }

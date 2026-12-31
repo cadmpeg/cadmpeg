@@ -21,12 +21,15 @@ use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
+use crate::brep;
+use crate::design;
 use crate::dialect;
 use crate::loss::SlvsLossCode;
 use crate::parser::{
     self, EntityRecord, ParsedSlvs, ENTITY_ARC, ENTITY_CIRCLE, ENTITY_LINE_SEGMENT,
     ENTITY_WORKPLANE, GROUP_LINKED, MAX_PARSE_WORK,
 };
+use crate::style;
 
 /// Maximum analytic entity curves transferred into `CadIr.geometry.curves`.
 // resource-cap: MAX_TRANSFERRED_CURVES = 2
@@ -115,12 +118,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     }
 
     let mut ir = CadIr::empty();
-    let mut transferred_model = false;
-
     if !ctx.container_only() {
         populate_type_attributes(&parsed, &mut attributes)?;
 
         let links = parser::collect_linked_files(&parsed.groups);
+        let root_id = ProductDefinitionId::mint("slvs:model:product-definition#root").ok();
+        let mut has_root_def = false;
         if !links.is_empty() {
             attributes.insert(
                 cadmpeg_core::nonblank_const!("slvs.linked_file_count"),
@@ -139,13 +142,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 }
             }
             if !ir.model.assets.is_empty() {
-                if let Ok(root_id) = ProductDefinitionId::mint("slvs:model:product-definition#root")
-                {
-                    ir.model.product_definitions.push(ProductDefinition::root(
-                        root_id,
-                        ExternalDocument::default(),
-                    ));
-                    transferred_model = true;
+                if let Some(rid) = root_id.clone() {
+                    ir.model
+                        .product_definitions
+                        .push(ProductDefinition::root(rid, ExternalDocument::default()));
+                    has_root_def = true;
                 }
             }
             losses.push(SlvsLossCode::LinkUnresolved.note(format!(
@@ -172,42 +173,85 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )));
         }
 
-        if !parsed.groups.is_empty() || !parsed.requests.is_empty() || !parsed.params.is_empty() {
-            losses.push(SlvsLossCode::DesignPending.note(format!(
-                "{} group(s), {} request(s), and {} param(s) inspected; parametric design-history lowering is pending",
-                parsed.groups.len(),
-                parsed.requests.len(),
-                parsed.params.len()
-            )));
+        // Lower cached rational Bézier B-rep surfaces and curves.
+        let brep_summary = brep::lower_cached_brep(&parsed, &mut ir, &mut losses)?;
+        if brep_summary.lowered_surfaces > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.lowered_surface_count"),
+                brep_summary.lowered_surfaces.to_string(),
+            );
         }
-        if !parsed.constraints.is_empty() {
-            losses.push(SlvsLossCode::ConstraintsPending.note(format!(
-                "{} constraint record(s) inspected; sketch constraint lowering is pending",
-                parsed.constraints.len()
-            )));
+        if brep_summary.lowered_curves > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.lowered_curve_count"),
+                brep_summary.lowered_curves.to_string(),
+            );
         }
-        if !parsed.surfaces.is_empty() {
-            losses.push(SlvsLossCode::SurfacePending.note(format!(
-                "{} cached Surface patch(es) ({} control point(s), {} trim(s)) inspected; B-rep surface transfer is pending",
-                parsed.surfaces.len(),
-                parsed.total_surface_ctrls,
-                parsed.total_surface_trims
-            )));
+        if brep_summary.trimmed_faces > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.trimmed_face_count"),
+                brep_summary.trimmed_faces.to_string(),
+            );
         }
-        if !parsed.curves.is_empty() || validated_curves > 0 {
+        if brep_summary.solid_bodies > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.solid_body_count"),
+                brep_summary.solid_bodies.to_string(),
+            );
+        }
+        if brep_summary.sheet_bodies > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.sheet_body_count"),
+                brep_summary.sheet_bodies.to_string(),
+            );
+        }
+
+        // Lower Style records into Appearance and PresentationLayer records.
+        style::lower_styles(&parsed, &mut ir, &mut losses)?;
+
+        // Lower Groups, Params, Sketches, Features, and verified Constraints.
+        let needs_design = !parsed.groups.is_empty()
+            || !parsed.params.is_empty()
+            || !parsed.requests.is_empty()
+            || !parsed.constraints.is_empty();
+        if needs_design {
+            if let Some(rid) = root_id.clone() {
+                let design_summary = design::lower_design(&parsed, &rid, &mut ir, &mut losses)?;
+                if design_summary.transferred_any && !has_root_def {
+                    ir.model
+                        .product_definitions
+                        .push(ProductDefinition::root(rid, ExternalDocument::default()));
+                    has_root_def = true;
+                }
+                if design_summary.unlowered_curve_entities > 0 {
+                    losses.push(SlvsLossCode::CurvePending.note(format!(
+                        "{} validated analytic entity curve(s) not attached to a lowered sketch",
+                        design_summary.unlowered_curve_entities
+                    )));
+                }
+            }
+        } else if validated_curves > 0 {
             losses.push(SlvsLossCode::CurvePending.note(format!(
-                "{} cached Curve record(s) ({} control point(s), {} sampled point(s)) and {} validated analytic entity curve(s) inspected; owning sketch/edge transfer is pending",
-                parsed.curves.len(),
-                parsed.total_curve_ctrls,
-                parsed.total_curve_points,
-                validated_curves
+                "{validated_curves} validated analytic entity curve(s) inspected; no owning sketch group present"
             )));
         }
-        if !parsed.styles.is_empty() {
-            losses.push(SlvsLossCode::StylePending.note(format!(
-                "{} custom Style record(s) inspected; appearance/layer transfer is pending",
-                parsed.styles.len()
-            )));
+
+        // Register lowered B-rep bodies on the root ProductDefinition.
+        if !ir.geometry.bodies.is_empty() {
+            if !has_root_def {
+                if let Some(rid) = root_id {
+                    ir.model
+                        .product_definitions
+                        .push(ProductDefinition::root(rid, ExternalDocument::default()));
+                }
+            }
+            let body_ids: Vec<_> = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
+            if let Some(root_def) = ir.model.product_definitions.first_mut() {
+                root_def.bodies.extend(body_ids);
+            }
+            if !ir.design.scopes.is_empty() {
+                ir.separate_unproduced_bodies();
+            }
         }
     }
 
@@ -216,7 +260,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes,
     ));
     let source_fidelity = SourceFidelity::for_root(root);
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred_model));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,

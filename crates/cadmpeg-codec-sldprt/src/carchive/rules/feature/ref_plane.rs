@@ -198,90 +198,102 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     if byref {
-        r.st.sk.set_byref(true);
-        let refs = (|| {
-            let mut refs = byref_refs(r);
-            while let Ok(count) = refs {
-                if let Some(end) = bare_face_end(r)? {
-                    // A face written without its reference class, in its in-context form: the last
-                    // reference.
-                    r.p = end;
-                    refs = Ok(count.checked_add(1).ok_or_else(|| bad("reference count"))?);
-                    break;
-                }
-                let bare =
-                    r.p.checked_add(46)
-                        .is_some_and(|at| r.zeros(at, PLANE_REF_BARE_ZEROS))
-                        && r.p
-                            .checked_add(const { 46 + PLANE_REF_BARE_ZEROS + 24 })
-                            .is_some_and(|at| objat(r, at));
-                if handle_only_at(r) && (r.p.checked_add(58).is_some_and(|at| r.ffs(at, 4)) || bare)
-                {
-                    // The handle block and the point.
-                    handle_only(r)?;
-                    if sketch::box_plane_at(r, r.p)? {
-                        // The face's plane in the box form, then zero bytes and u32 `1` before the
-                        // next object.
-                        sketch::box_plane(r)?;
-                        if let Some(z) = (0..=PLANE_REF_BOX_TAIL).find(|&z| {
-                            r.zeros(r.p, z)
-                                && r.p.checked_add(z).is_some_and(|at| {
-                                    at.checked_add(4)
-                                        .is_some_and(|end| r.eq(at, &[1, 0, 0, 0]) && objat(r, end))
-                                })
-                        }) {
-                            let skip = z.checked_add(4).ok_or_else(|| bad("plane ref box tail"))?;
-                            r.skip(skip);
-                        }
+        let start = r.p;
+        let refs = super::super::with_flag(
+            r,
+            |st| st.sk.byref(),
+            |st, v| st.sk.set_byref(v),
+            true,
+            |r| {
+                let mut refs = byref_refs(r);
+                while let Ok(count) = refs {
+                    if let Some(end) = bare_face_end(r)? {
+                        // A face written without its reference class, in its in-context form: the last
+                        // reference.
+                        r.p = end;
                         refs = Ok(count.checked_add(1).ok_or_else(|| bad("reference count"))?);
                         break;
                     }
-                    f64s(r, 3)?;
-                    let next_count = count.checked_add(1).ok_or_else(|| bad("reference count"))?;
-                    refs = if objat(r, r.p) && super::next_named_object(r, r.p, 1)?.is_none() {
-                        byref_refs(r).and_then(|more| {
-                            next_count
-                                .checked_add(more)
-                                .ok_or_else(|| bad("reference count"))
-                        })
+                    let bare =
+                        r.p.checked_add(46)
+                            .is_some_and(|at| r.zeros(at, PLANE_REF_BARE_ZEROS))
+                            && r.p
+                                .checked_add(const { 46 + PLANE_REF_BARE_ZEROS + 24 })
+                                .is_some_and(|at| objat(r, at));
+                    if handle_only_at(r)
+                        && (r.p.checked_add(58).is_some_and(|at| r.ffs(at, 4)) || bare)
+                    {
+                        // The handle block and the point.
+                        handle_only(r)?;
+                        if sketch::box_plane_at(r, r.p)? {
+                            // The face's plane in the box form, then zero bytes and u32 `1` before the
+                            // next object.
+                            sketch::box_plane(r)?;
+                            if let Some(z) = (0..=PLANE_REF_BOX_TAIL).find(|&z| {
+                                r.zeros(r.p, z)
+                                    && r.p.checked_add(z).is_some_and(|at| {
+                                        at.checked_add(4).is_some_and(|end| {
+                                            r.eq(at, &[1, 0, 0, 0]) && objat(r, end)
+                                        })
+                                    })
+                            }) {
+                                let skip =
+                                    z.checked_add(4).ok_or_else(|| bad("plane ref box tail"))?;
+                                r.skip(skip);
+                            }
+                            refs =
+                                Ok(count.checked_add(1).ok_or_else(|| bad("reference count"))?);
+                            break;
+                        }
+                        f64s(r, 3)?;
+                        let next_count =
+                            count.checked_add(1).ok_or_else(|| bad("reference count"))?;
+                        refs = if objat(r, r.p) && super::next_named_object(r, r.p, 1)?.is_none() {
+                            byref_refs(r).and_then(|more| {
+                                next_count
+                                    .checked_add(more)
+                                    .ok_or_else(|| bad("reference count"))
+                            })
+                        } else {
+                            Ok(next_count)
+                        };
+                        continue;
+                    }
+                    if r.zeros(r.p, 4)
+                        && r.p
+                            .checked_add(4)
+                            .is_some_and(|at| super::axis::tail_at(r, at))
+                    {
+                        // The axis of a line reference: its values can hold the bytes of a class tag.
+                        break;
+                    }
+                    let gap = if r.p.checked_add(24).is_some_and(|at| r.zeros(at, 4))
+                        && r.p.checked_add(28).is_some_and(|at| objat(r, at))
+                    {
+                        4
+                    } else if r.p.checked_add(24).is_some_and(|at| objat(r, at)) {
+                        // The point, with no u32 `0`, before the next reference.
+                        0
                     } else {
-                        Ok(next_count)
+                        break;
                     };
-                    continue;
+                    if objat(r, r.p) {
+                        break;
+                    }
+                    f64s(r, 3)?;
+                    r.skip(gap);
+                    refs = byref_refs(r).and_then(|more| {
+                        count
+                            .checked_add(more)
+                            .ok_or_else(|| bad("reference count"))
+                    });
                 }
-                if r.zeros(r.p, 4)
-                    && r.p
-                        .checked_add(4)
-                        .is_some_and(|at| super::axis::tail_at(r, at))
-                {
-                    // The axis of a line reference: its values can hold the bytes of a class tag.
-                    break;
-                }
-                let gap = if r.p.checked_add(24).is_some_and(|at| r.zeros(at, 4))
-                    && r.p.checked_add(28).is_some_and(|at| objat(r, at))
-                {
-                    4
-                } else if r.p.checked_add(24).is_some_and(|at| objat(r, at)) {
-                    // The point, with no u32 `0`, before the next reference.
-                    0
-                } else {
-                    break;
-                };
-                if objat(r, r.p) {
-                    break;
-                }
-                f64s(r, 3)?;
-                r.skip(gap);
-                refs = byref_refs(r).and_then(|more| {
-                    count
-                        .checked_add(more)
-                        .ok_or_else(|| bad("reference count"))
-                });
-            }
-            refs
-        })();
-        r.st.sk.set_byref(false);
-        let refs = refs?;
+                refs
+            },
+        )?;
+        if last == Some("moRefAtAngleData_c") {
+            note_angled_plane(r, start);
+        }
         let done = V::map([
             ("pt", V::List(pt)),
             ("M", m),
@@ -654,28 +666,28 @@ pub(super) fn bare_face_end(r: &mut Reader<'_>) -> Res<Option<usize>> {
     {
         return Ok(None);
     }
-    let snapshot = r.snapshot();
-    r.skip(2);
-    r.ptr(None)?;
-    if context_component_at(r, r.p, false) {
-        r.skip(4);
+    r.form(|r| {
+        r.skip(2);
         r.ptr(None)?;
-        if r.zeros(r.p, BARE_FACE_CONTEXT_ZEROS)
-            && r.p
-                .checked_add(BARE_FACE_CONTEXT_ZEROS)
-                .is_some_and(|at| r.ffs(at, 4))
-        {
-            const CONTEXT_SKIP: usize = BARE_FACE_CONTEXT_ZEROS + 4;
-            r.skip(CONTEXT_SKIP);
-            f64s(r, BARE_FACE_PLANE_VALUES)?;
-            if let Some(end) = frame_end(r, r.p) {
-                r.p = end;
-                return Ok(Some(end));
+        if context_component_at(r, r.p, false) {
+            r.skip(4);
+            r.ptr(None)?;
+            if r.zeros(r.p, BARE_FACE_CONTEXT_ZEROS)
+                && r.p
+                    .checked_add(BARE_FACE_CONTEXT_ZEROS)
+                    .is_some_and(|at| r.ffs(at, 4))
+            {
+                const CONTEXT_SKIP: usize = BARE_FACE_CONTEXT_ZEROS + 4;
+                r.skip(CONTEXT_SKIP);
+                f64s(r, BARE_FACE_PLANE_VALUES)?;
+                if let Some(end) = frame_end(r, r.p) {
+                    r.p = end;
+                    return Ok(Some(end));
+                }
             }
         }
-    }
-    r.restore(snapshot);
-    Ok(None)
+        Ok(None)
+    })
 }
 
 fn byref_refs(r: &mut Reader<'_>) -> Res<usize> {
@@ -815,6 +827,12 @@ pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
         }
         slots.push(V::from(slot));
     }
+    push_plane(r, start, references);
+    Ok(V::List(slots))
+}
+
+/// Keep `references` for the last plane whose object stands before `start`.
+fn push_plane(r: &mut Reader<'_>, start: usize, references: Vec<WalkedPlaneReference>) {
     let mut planes = r.trace.iter().rev().filter(|object| object.at < start);
     let plane = planes.find(|object| &*object.class == "moRefPlane_c");
     let named = plane.and_then(|plane| Some((plane.at, r.names.get(&plane.at)?.clone())));
@@ -826,7 +844,39 @@ pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
             references,
         });
     }
-    Ok(V::List(slots))
+}
+
+/// Keep the two references of a plane at an angle (`moRefAtAngleData_c`), which stand from `start`
+/// on: the plane or face that the angle is from, and the line in the plane.
+pub(crate) fn note_angled_plane(r: &mut Reader<'_>, start: usize) {
+    let entities = r.entities_in(start..r.p);
+    // The walk can read further objects as references of the plane.
+    let [Some(from), line, ..] = &entities[..] else {
+        return;
+    };
+    let reads = r.entity_reads.iter();
+    let mut reads = reads.filter(|(end, _)| *end > start);
+    let second = reads.nth(1).map_or(start, |(end, _)| *end);
+    let mut lines = r.lines.iter();
+    let held = lines
+        .find(|held| (start..second).contains(&held.at))
+        .copied();
+    if line.is_none() && held.is_none() {
+        return;
+    }
+    let references = vec![
+        WalkedPlaneReference {
+            relation: Some(PlaneRelation::DimensionAngle),
+            entity: Some(from.clone()),
+            line: None,
+        },
+        WalkedPlaneReference {
+            relation: Some(PlaneRelation::Coincident),
+            entity: line.clone(),
+            line: held.filter(|_| line.is_none()),
+        },
+    ];
+    push_plane(r, start, references);
 }
 
 /// The reference that the geometry object `slot`, read from `at` on, holds. `None` for a null slot
@@ -851,6 +901,7 @@ fn plane_reference(r: &Reader<'_>, at: usize, slot: &Ptr) -> Option<WalkedPlaneR
     Some(WalkedPlaneReference {
         relation,
         entity: r.entity_in(at..r.p),
+        line: None,
     })
 }
 
@@ -877,18 +928,40 @@ const PLANE_GEOM_BLOB_TAIL_REACH: usize = 1024;
 /// The zero bytes a two-sentinel handle block writes after its version from `swVersion` 9000.
 const PLANE_GEOM_VERSION_GAP: usize = 8;
 
+fn plane_geom_blob_offset(r: &Reader<'_>, at: usize) -> Option<usize> {
+    (0..=PLANE_GEOM_BLOB_LEAD).find(|&z| {
+        let Some(blob_at) = at.checked_add(z) else {
+            return false;
+        };
+        let Some(hdr_at) = blob_at.checked_add(BLOB_ZLIB_HEADER_AT) else {
+            return false;
+        };
+        isblob(r, blob_at).unwrap_or(false) && r.byte(hdr_at).is_ok_and(|b| b == ZLIB_HEADER)
+    })
+}
+
 fn plane_geom_values_at(r: &Reader<'_>, at: usize) -> bool {
     plane_geom_point_at(r, at)
         || sketch::box_plane_at(r, at).unwrap_or(false)
-        || (0..=PLANE_GEOM_BLOB_LEAD).any(|z| {
-            let Some(blob_at) = at.checked_add(z) else {
-                return false;
-            };
-            let Some(hdr_at) = blob_at.checked_add(BLOB_ZLIB_HEADER_AT) else {
-                return false;
-            };
-            isblob(r, blob_at).unwrap_or(false) && r.byte(hdr_at).is_ok_and(|b| b == ZLIB_HEADER)
-        })
+        || plane_geom_blob_offset(r, at).is_some()
+}
+
+fn skip_context_geo_frame(
+    r: &mut Reader<'_>,
+    reach: usize,
+    overflow_msg: &str,
+    missing_msg: &str,
+) -> Res<()> {
+    let geo_limit = r.p.checked_add(reach).ok_or_else(|| bad(overflow_msg))?;
+    if geo_end_found(r, r.p, geo_limit) {
+        geo_frame(r, reach)?;
+    } else {
+        let Some(next) = next_object_tag(r, r.p)? else {
+            return Err(bad(missing_msg));
+        };
+        r.jump(next)?;
+    }
+    Ok(())
 }
 
 /// Whether a plane geometry's point form stands at `at`: three f64, two non-zero f64, 24 zero
@@ -908,10 +981,13 @@ pub(crate) fn plane_geom_point_at(r: &Reader<'_>, at: usize) -> bool {
 }
 
 pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
-    r.st.sk.set_mirror(true);
-    let rf = r.ptr(None);
-    r.st.sk.set_mirror(false);
-    let rf = rf?;
+    let rf = super::super::with_flag(
+        r,
+        |st| st.sk.mirror(),
+        |st, v| st.sk.set_mirror(v),
+        true,
+        |r| r.ptr(None),
+    )?;
     if !rf.is_null() && objat(r, r.p) {
         let inline = V::from(rf.is_obj());
         return Ok(V::map([
@@ -927,17 +1003,12 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
         // The in-context form: a context component and the face's geometry.
         r.skip(4);
         r.ptr(None)?;
-        let geo_limit =
-            r.p.checked_add(700)
-                .ok_or_else(|| bad("plane geometry: reach overflow"))?;
-        if geo_end_found(r, r.p, geo_limit) {
-            geo_frame(r, 700)?;
-        } else {
-            let Some(next) = next_object_tag(r, r.p)? else {
-                return Err(bad("plane geometry: no trailer"));
-            };
-            r.jump(next)?;
-        }
+        skip_context_geo_frame(
+            r,
+            700,
+            "plane geometry: reach overflow",
+            "plane geometry: no trailer",
+        )?;
         return Ok(V::map([("ref", V::from(rf)), ("v", V::None)]));
     }
     let one0 = [1, 0, 0, 0, 0, 0, 0, 0];
@@ -1015,15 +1086,7 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
             // No box and frame: four zero bytes before the u32 `0`, the two
             // f64 and the frame block.
             r.skip(4);
-        } else if let Some(z) = (0..=PLANE_GEOM_BLOB_LEAD).find(|&z| {
-            let Some(blob_at) = r.p.checked_add(z) else {
-                return false;
-            };
-            let Some(hdr_at) = blob_at.checked_add(BLOB_ZLIB_HEADER_AT) else {
-                return false;
-            };
-            isblob(r, blob_at).unwrap_or(false) && r.byte(hdr_at).is_ok_and(|b| b == ZLIB_HEADER)
-        }) {
+        } else if let Some(z) = plane_geom_blob_offset(r, r.p) {
             // A curve: values, its compressed body and values up to the next object.
             let values = r.slice(r.p, z).to_vec();
             r.skip(z);
@@ -1268,17 +1331,12 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
             // The in-context form: a context component and the face's geometry.
             r.skip(4);
             r.ptr(None)?;
-            let geo_limit =
-                r.p.checked_add(700)
-                    .ok_or_else(|| bad("plane axis geometry: reach overflow"))?;
-            if geo_end_found(r, r.p, geo_limit) {
-                geo_frame(r, 700)?;
-            } else {
-                let Some(next) = next_object_tag(r, r.p)? else {
-                    return Err(bad("plane axis geometry: no trailer"));
-                };
-                r.jump(next)?;
-            }
+            skip_context_geo_frame(
+                r,
+                700,
+                "plane axis geometry: reach overflow",
+                "plane axis geometry: no trailer",
+            )?;
             planes.push(V::from(plane));
             continue;
         }

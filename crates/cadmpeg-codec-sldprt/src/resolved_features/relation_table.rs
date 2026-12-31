@@ -29,8 +29,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::stored::NATIVE_TO_IR;
-use crate::word::{CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{is_class_token, short_class_index, tag_at, LONG_TAG_WORD};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
@@ -50,7 +49,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::assembly::is_supplemental_config_lane;
-use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
+use super::markers::sketch_marker_offsets;
 use super::measure;
 use super::sketch_lists::{external_pointer, point_record};
 use super::sketch_projection::is_profile_stream_sketch;
@@ -280,10 +279,9 @@ fn bump_count<K: Ord>(counts: &mut BTreeMap<K, usize>, key: K) {
 /// `+5`, and `f32` −1 at `+13`. The two middle bytes are `ff ff` in most
 /// records and `04 00` in construction lines kept in a line array.
 fn marker_at(payload: &[u8], offset: usize) -> bool {
-    sketch_marker_prefix_at(payload, offset)
+    super::markers::has_sketch_marker_head(payload, offset)
         && slice_at(payload, offset, 5, 9) == Some(&[0xff; 4])
         && slice_at(payload, offset, 11, 13) == Some(&[0xff; 2])
-        && slice_at(payload, offset, 13, 17) == Some(&[0x00, 0x00, 0x80, 0xbf])
 }
 
 fn curve_body(payload: &[u8], offset: usize) -> bool {
@@ -345,18 +343,12 @@ pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand
                 (HandleTag::Declared(declared.name.to_owned()), body)
             }
             LONG_TAG_WORD => {
-                let Some(index_at) = offset.checked_add(2) else {
+                let Some(tag) = tag_at(payload, offset) else {
                     break;
                 };
-                let Some(index) = View::u32_le_at(payload, index_at) else {
-                    break;
-                };
-                let Some(next) = offset.checked_add(6) else {
-                    break;
-                };
-                (HandleTag::Wide(index), next)
+                (HandleTag::Wide(tag.raw), tag.end)
             }
-            tag if tag & CLASS_TAG_BIT != 0 => {
+            tag if is_class_token(tag) => {
                 let Some(next) = offset.checked_add(2) else {
                     break;
                 };
@@ -506,12 +498,9 @@ pub(crate) fn lane_tables(payload: &[u8]) -> Vec<SketchTable> {
 
 fn point_cells(payload: &[u8], record: usize) -> Vec<RowOperand> {
     for tag_at in [64_usize, 56] {
-        if let Some(end_tag) = tag_at.checked_add(2) {
-            if slice_at(payload, record, tag_at, end_tag) == Some(&[0x1e, 0]) {
-                if let Some(cells_at) = record.checked_add(tag_at).and_then(|at| at.checked_add(22))
-                {
-                    return handle_cells(payload, cells_at).0;
-                }
+        if super::markers::tagged_point_tag_at(payload, record, tag_at) {
+            if let Some(cells_at) = record.checked_add(tag_at).and_then(|at| at.checked_add(22)) {
+                return handle_cells(payload, cells_at).0;
             }
         }
     }
@@ -691,7 +680,7 @@ pub(crate) fn operand_kind(
 ) -> Option<ArrayKind> {
     let class = match &operand.tag {
         HandleTag::Declared(name) => Some(name),
-        HandleTag::Class(tag) => classes.and_then(|classes| classes.get(&(tag & !CLASS_TAG_BIT))),
+        HandleTag::Class(tag) => short_class_index(*tag).and_then(|index| classes?.get(&index)),
         HandleTag::Wide(_) => None,
     };
     match class {
@@ -729,17 +718,9 @@ fn point_coordinates(payload: &[u8], record: usize) -> Option<[f64; 2]> {
     if curve_body(payload, record) {
         return None;
     }
-    for tag_at in [64_usize, 56] {
-        if let Some(end_tag) = tag_at.checked_add(2) {
-            if slice_at(payload, record, tag_at, end_tag) == Some(&[0x1e, 0]) {
-                let base = record.checked_add(tag_at)?;
-                let u = View::f64_le_at(payload, base.checked_add(2)?)?;
-                let v = View::f64_le_at(payload, base.checked_add(10)?)?;
-                return (u.is_finite() && v.is_finite()).then_some([u, v]);
-            }
-        }
-    }
-    None
+    super::markers::tagged_point_pair_at(payload, record, 64)
+        .or_else(|| super::markers::tagged_point_pair_at(payload, record, 56))
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 
 /// The curves of one sketch block by the point slots they name: end points at
@@ -871,15 +852,14 @@ fn point_locus_on_curves(
     records: &RecordEntities<'_>,
 ) -> Option<SketchLocus> {
     let record = sketch.record(ArrayKind::Point, slot)?;
-    let [u, v] = point_coordinates(payload, record)?;
-    let target = [u * NATIVE_TO_IR, v * NATIVE_TO_IR];
-    let tolerance = RELATIVE_TOLERANCE * target[0].abs().max(target[1].abs()).max(1.0);
+    let target = super::grid::native_millimetres(point_coordinates(payload, record)?)?;
+    let tolerance = RELATIVE_TOLERANCE * target.u.abs().max(target.v.abs()).max(1.0);
     for &curve in curves.by_slot.get(&slot)? {
         let Some(entity) = records.entity(curve) else {
             continue;
         };
         for (at, role) in sketch_entity_locus_points(entity).into_iter().flatten() {
-            if (at.u - target[0]).abs() <= tolerance && (at.v - target[1]).abs() <= tolerance {
+            if (at.u - target.u).abs() <= tolerance && (at.v - target.v).abs() <= tolerance {
                 return Some(SketchLocus::from((entity.id(), role)));
             }
         }
@@ -1184,13 +1164,12 @@ fn holds(
     definition: &SketchConstraintDefinitionInput,
     entities: &HashMap<&SketchEntityId, &SketchEntity>,
 ) -> bool {
-    let (_, relation) = definition.stated();
     let entity = |id: &SketchEntityId| entities.get(id).copied();
-    let reach = measure::reach(&relation, entity);
     if let Some(mirrored) = splines_mirror(definition, entity) {
         return mirrored;
     }
-    measure::residual(&relation, None, entity, &SolvedRow { reach }).is_some_and(Residual::holds)
+    measure::definition_residual(definition, entity, |reach| SolvedRow { reach })
+        .is_some_and(Residual::holds)
 }
 
 /// Whether the line of a symmetry of two splines maps each control point of one onto that of the

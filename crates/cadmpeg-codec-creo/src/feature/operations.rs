@@ -289,37 +289,72 @@ pub(crate) struct FeatureReferenceName {
     pub(crate) name_bytes: Vec<u8>,
     pub(crate) own_reference_id: u32,
     pub(crate) reference_type: u32,
-    /// Byte offset of the `f7 0x71` entry header.
+    /// The class in the `f7 <class>` before the entry. Only the first entry of
+    /// a list and an entry outside a list have one.
+    pub(crate) header_class: Option<u32>,
+    /// Byte offset of the `f7` before the entry, or of the entry without one.
     pub(crate) offset: usize,
 }
 
-pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
-    (0..payload.len())
-        .filter_map(|offset| reference_name(payload, offset))
-        .collect()
+impl FeatureReferenceName {
+    /// Whether the name can choose an operation or give a feature row its model
+    /// identity. A display name is free text, so names of other entries only
+    /// label a step.
+    pub(crate) fn selects_operation(&self) -> bool {
+        const OPERATION_NAME_CLASS: u32 = 0x71;
+        self.header_class == Some(OPERATION_NAME_CLASS)
+    }
 }
 
-fn reference_name(payload: &[u8], offset: usize) -> Option<FeatureReferenceName> {
-    let row = payload.get(offset..)?;
-    let after_class = row.strip_prefix(&[psb::token::ENTITY_REF, 0x71])?;
-    let (own_reference_id, next) = psb::compact_int(after_class, 0)?;
-    let (reference_type, next) = psb::compact_int(after_class, next)?;
-    let (feature_id, name_start) = psb::compact_int(after_class, next)?;
+/// The feature names in the reference lists of `payload`, and in the entries
+/// that follow a class header outside a list.
+pub(crate) fn reference_names(payload: &[u8]) -> Vec<FeatureReferenceName> {
+    let mut names = Vec::new();
+    let mut cursor = 0_usize;
+    while cursor < payload.len() {
+        let end = if let Some((listed, end)) = lists::names_at(payload, cursor) {
+            names.extend(listed);
+            Some(end)
+        } else if let Some((name, end)) = reference_name(payload, cursor) {
+            names.push(name);
+            Some(end)
+        } else {
+            cursor.checked_add(1)
+        };
+        let Some(end) = end else {
+            break;
+        };
+        cursor = end;
+    }
+    names
+}
+
+/// The entry after the class header at `offset`, and the offset after it.
+fn reference_name(payload: &[u8], offset: usize) -> Option<(FeatureReferenceName, usize)> {
+    (payload.get(offset) == Some(&psb::token::ENTITY_REF)).then_some(())?;
+    let (class, next) = psb::compact_int(payload, offset.checked_add(1)?)?;
+    let (own_reference_id, next) = psb::compact_int(payload, next)?;
+    let (reference_type, next) = psb::compact_int(payload, next)?;
+    let (feature_id, name_start) = psb::compact_int(payload, next)?;
     (feature_id != 0).then_some(())?;
-    let name = after_class.get(name_start..)?;
-    let name = &name[..name.iter().take(256).position(|byte| *byte == 0)?];
+    let name = payload.get(name_start..)?;
+    let name = name.get(..name.iter().take(256).position(|byte| *byte == 0)?)?;
     (!name.is_empty() && !name.iter().any(u8::is_ascii_control)).then_some(())?;
-    let (first_close, next) = psb::compact_int(
-        after_class,
-        name_start.checked_add(name.len())?.checked_add(1)?,
-    )?;
-    let (second_close, _) = psb::compact_int(after_class, next)?;
-    ([first_close, second_close] == [own_reference_id; 2]).then(|| FeatureReferenceName {
-        feature_id,
-        name_bytes: name.to_vec(),
-        own_reference_id,
-        reference_type,
-        offset,
+    let (first_close, next) =
+        psb::compact_int(payload, name_start.checked_add(name.len())?.checked_add(1)?)?;
+    let (second_close, end) = psb::compact_int(payload, next)?;
+    ([first_close, second_close] == [own_reference_id; 2]).then(|| {
+        (
+            FeatureReferenceName {
+                feature_id,
+                name_bytes: name.to_vec(),
+                own_reference_id,
+                reference_type,
+                header_class: Some(class),
+                offset,
+            },
+            end,
+        )
     })
 }
 
@@ -445,11 +480,10 @@ fn item_name_after_timestamp(
     separator: usize,
 ) -> Option<usize> {
     const TIMESTAMP_END_CANDIDATES: usize = TIMESTAMP_YEAR_MAX_BYTES + 1;
-    let mut ends = (family_start..=separator)
+    let ends = (family_start..=separator)
         .take(TIMESTAMP_END_CANDIDATES)
         .filter(|end| timestamp_ends_at(payload, *end));
-    let end = ends.next()?;
-    ends.next().is_none().then_some(end)
+    cadmpeg_core::decode::exactly_one(ends)
 }
 
 /// Decode every NUL-terminated `<Kind> id <N>` operation state and bounded
@@ -637,4 +671,5 @@ pub(crate) fn project_states(states: &[FeatureOperationState]) -> Vec<FeatureOpe
 #[cfg(test)]
 mod tests {
     mod item_names;
+    mod reference_lists;
 }

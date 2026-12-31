@@ -368,14 +368,13 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                             .ok_or("tool: the selected datum plane is unresolved")?,
                     ))
                 } else {
-                    SplitTool::Geometry {
-                        tools: picks::selected_in(source, tool, context.state(source).as_deref())?,
-                        extend: Some(if source.flag("extendToCompletion")? {
-                            ToolExtension::Extended { method: None }
-                        } else {
-                            ToolExtension::Off
-                        }),
-                    }
+                    let tools = picks::selected_in(source, tool, context.state(source).as_deref())?;
+                    let extend = if source.flag("extendToCompletion")? {
+                        ToolExtension::Extended { method: None }
+                    } else {
+                        ToolExtension::Off
+                    };
+                    SplitTool::of(tools, Some(extend))
                 },
                 method: Some(method),
                 kept: Some(kept),

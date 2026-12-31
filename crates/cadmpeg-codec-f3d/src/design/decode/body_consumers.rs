@@ -19,7 +19,6 @@ use crate::design::decode::scopes::base_feature::{
     BODY_TO_COMPONENT_TYPE_GUID, PASTE_BODIES_TYPE_GUID,
 };
 use crate::design::decode::text::fixed_guid_end;
-use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::loss::F3dLossCode;
@@ -153,8 +152,7 @@ fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -
             Some(item) => format!("{scope} (at timeline item {item})"),
             None => scope.to_string(),
         })
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<crate::loss::named_records::NamedRecords>();
     F3dLossCode::ConsumedBodyEndAssumed.note(format!(
         "Design body {entity} in {stream}: the consumed-body run of scope(s) {scopes} omits the body, and no other timeline item is known to consume it. The body is assumed to end at the first of these scopes in timeline order (DR-4445A)."
     ))
@@ -721,10 +719,7 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
 }
 
 pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u64> {
-    meta.types
-        .iter()
-        .filter(|kind| selected(kind.type_guid.as_str()))
-        .flat_map(|kind| kind.entities.values().copied())
+    meta.entities_matching(move |kind| selected(kind.type_guid.as_str()))
         .collect()
 }
 
@@ -749,10 +744,7 @@ pub(super) struct NodeReferences {
 
 pub(super) fn node_references(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<NodeReferences> {
     let record = bytes.get(frame.start..frame.member_end)?;
-    let payload = super::presentation::parse_browser_node_from_guid(
-        record,
-        node_prefix::GUID_CODE_UNIT_COUNT,
-    )?;
+    let payload = super::presentation::parse_browser_node_payload(record)?;
     Some(NodeReferences {
         hidden: payload.hidden,
         entity: payload.entity_suffix,

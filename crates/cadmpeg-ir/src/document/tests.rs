@@ -820,7 +820,7 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
 }
 
 #[test]
-fn model_wire_writes_every_model_arena() {
+fn an_empty_model_wire_omits_only_the_added_arena() {
     let value = json::to_value(super::Model::default()).unwrap();
     let written: std::collections::BTreeSet<&str> = value
         .as_object()
@@ -830,27 +830,36 @@ fn model_wire_writes_every_model_arena() {
         .collect();
     let expected: std::collections::BTreeSet<&str> = super::ArenaName::ALL
         .iter()
-        .filter(|arena| arena.home() == super::ArenaHome::Model)
+        .filter(|arena| arena.home() == super::ArenaHome::Model && arena.key() != "saved_views")
         .map(|arena| arena.key())
         .collect();
     assert_eq!(written, expected);
 }
 
 #[test]
+fn the_arenas_added_to_version_11_are_omitted_while_empty() {
+    let omitted: Vec<&str> = ArenaName::ALL
+        .iter()
+        .filter(|arena| arena.omitted_while_empty())
+        .map(|arena| arena.as_str())
+        .collect();
+    assert_eq!(
+        omitted,
+        [
+            "saved_views",
+            "design.welds",
+            "design.cable_routes",
+            "design.motion_studies",
+            "design.motion_traces",
+            "design.contact_sets",
+            "design.configuration_rules",
+        ]
+    );
+}
+
+#[test]
 fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
     use crate::native::NativeRecord;
-    use cadmpeg_core::decode::Spool;
-
-    #[derive(Debug, Default)]
-    struct Buffer(std::cell::RefCell<Vec<u8>>);
-    impl Spool for Buffer {
-        fn restart(&self) {
-            self.0.borrow_mut().clear();
-        }
-        fn append(&self, bytes: &[u8]) {
-            self.0.borrow_mut().extend_from_slice(bytes);
-        }
-    }
 
     let mut ir = unit_cube().unwrap();
     let mut records = Vec::new();
@@ -884,14 +893,17 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
         Some(cadmpeg_core::json!([[1, 0.0]]))
     );
     let expected = crate::hash::finite_json::to_canonical_json_string(&serial).unwrap();
-    let spool = Buffer::default();
-    let (rendered, bounds) = crate::document_digest::spooled_canonical_json(&ir, &spool).unwrap();
+    let (rendered, bounds) =
+        crate::document_digest::spooled_canonical_json(&ir, &cadmpeg_core::decode::MemorySpool)
+            .unwrap();
     assert!(bounds.records.is_empty() && bounds.outside.is_empty());
     assert_eq!(
-        rendered.content_digest().to_string(),
+        rendered.content_digest.to_string(),
         crate::hash::sha256_hex(expected.as_bytes())
     );
-    assert_eq!(spool.0.into_inner(), expected.as_bytes());
+    let mut spooled = Vec::new();
+    rendered.into_payload().write_to(&mut spooled).unwrap();
+    assert_eq!(spooled.strip_suffix(b"\n"), Some(expected.as_bytes()));
 }
 
 #[test]
@@ -930,4 +942,79 @@ fn repeated_ids_parallel_matches_serial() {
         };
         assert_eq!(keys(parallel_rep), keys(serial_rep), "{differing:?}");
     }
+}
+
+#[test]
+fn occurrence_references_include_arrangement_feature_override_definitions() {
+    use crate::design::configuration::{Arrangement, FeatureStateOverride, Overrides};
+    use crate::design::feature::{FeatureDefinition, FeatureOperation};
+    use crate::design::ids::{ArrangementId, FeatureId};
+    use crate::design::options::NativeOption;
+    use crate::design::selection::{Anchor, OccurrencePath, PathStep, Picked, Selection, StepRef};
+    use crate::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+    let occurrence = OccurrenceId::mint("test:model:occurrence#1").unwrap();
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))]);
+    let mut operation = FeatureOperation::native(crate::codec_name!("test:override"));
+    if let FeatureOperation::Native { native_options, .. } = &mut operation {
+        native_options.insert(
+            crate::codec_name!("test:target"),
+            NativeOption::Selection(Selection::one(Anchor::Input, Picked::component(path))),
+        );
+    }
+    let mut overrides = Overrides::default();
+    overrides.features.insert(
+        FeatureId::mint("test:model:feature#1").unwrap(),
+        FeatureStateOverride {
+            definition: Some(FeatureDefinition::new(operation)),
+            ..FeatureStateOverride::new()
+        },
+    );
+    let mut ir = CadIr::empty();
+    ir.design.arrangements.push(Arrangement::new(
+        ArrangementId::mint("test:model:arrangement#1").unwrap(),
+        ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+        overrides,
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let mut seen = Vec::new();
+    ir.design
+        .visit_occurrence_references(&ctx, &mut |id| {
+            seen.push(id.to_owned());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, vec![occurrence.as_str().to_owned()]);
+}
+
+#[test]
+fn a_mesh_that_is_geometry_counts_where_a_display_mesh_does_not() {
+    use crate::ids::{ProductDefinitionId, TessellationId};
+    use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
+
+    let definition = || ProductDefinitionId::mint("test:model:definition#0").expect("identity");
+    let with_mesh = |of| {
+        let mut ir = CadIr::empty();
+        let mesh = TessellationMesh::List {
+            vertices: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        };
+        let id = TessellationId::mint("test:model:tessellation#0").expect("identity");
+        let tessellation = Tessellation::new(id, mesh, Vec::new()).expect("mesh");
+        ir.model.tessellations.push(tessellation.with_of(of));
+        ir
+    };
+    let display = with_mesh(Meshed::Display {
+        definition: definition(),
+    });
+    assert!(!display.has_geometry_besides_display_meshes());
+    let owned = with_mesh(Meshed::definition(definition()));
+    assert!(owned.has_geometry_besides_display_meshes());
 }

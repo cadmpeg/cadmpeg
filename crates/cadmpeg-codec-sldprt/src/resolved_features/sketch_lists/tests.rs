@@ -183,14 +183,14 @@ fn a_spline_reads_with_each_word_that_the_layout_admits_before_its_knots() {
     let ends = memchr::memmem::find(&payload, &ends).unwrap();
     let word = ends + 16 + 8;
     assert_eq!(payload[word..word + 4], 9_u32.to_le_bytes());
-    for admitted in [9_u32, 11, 13, 15] {
+    for admitted in [1_u32, 9, 11, 13, 15] {
         payload[word..word + 4].copy_from_slice(&admitted.to_le_bytes());
         let spline = read(&payload, record, &millimetres);
         assert!(matches!(spline, Some(Ok(_))), "{admitted}");
     }
     for other in [0_u32, 7] {
         payload[word..word + 4].copy_from_slice(&other.to_le_bytes());
-        assert!(spline_conflict(&payload, record).contains("9, 11, 13 or 15"));
+        assert!(spline_conflict(&payload, record).contains("1, 9, 11, 13 or 15"));
     }
 }
 
@@ -807,4 +807,68 @@ fn a_point_array_holds_the_points_of_a_text_and_of_mask_10() {
     let helpers = points.map(|at| helper_record(&payload, &lists, at, None));
     assert_eq!(helpers[0], Some(Helper::Stated));
     assert_eq!(helpers[1], helpers[2]);
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": the object of a projected line can hold the records
+/// of another sketch. The lines after it are lines of the sketch around it.
+#[test]
+fn a_line_after_the_object_of_a_projected_line_ends_on_the_points_of_its_own_sketch() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let places = [[0.0, 0.0], [0.01, 0.0], [0.0, 0.01]];
+    let points = places.map(|[u, v]| point(&mut payload, u, v));
+    header(&mut payload, 3);
+    let first = curve(&mut payload, 0, 1, 0, None);
+    let projected = curve(&mut payload, 0, 0, 0, None);
+    let object = projected + head::OBJECT_POINTER;
+    payload[object..object + 2].copy_from_slice(&0x8021_u16.to_le_bytes());
+    header(&mut payload, 2);
+    let held = [[0.05, 0.0], [0.06, 0.0]].map(|[u, v]| point(&mut payload, u, v));
+    header(&mut payload, 1);
+    let inner = curve(&mut payload, 0, 1, 0, None);
+    point(&mut payload, 0.07, 0.0);
+    let last = curve(&mut payload, 1, 2, 0, None);
+    let later = curve(&mut payload, 0, 1, 0, None);
+
+    let lists = SketchRecordLists::new(&payload);
+    let ends = |line, [a, b]: [usize; 2]| {
+        assert_eq!(lists.curve_points(&payload, line), Some([Some(a), Some(b)]));
+    };
+    ends(first, [points[0], points[1]]);
+    ends(inner, held);
+    ends(last, [points[1], points[2]]);
+    // The count of the lines leaves no place for another.
+    ends(later, held);
+}
+
+#[test]
+fn passing_handles_knot_span_exceeding_f64_max() {
+    let spline = super::SplineRecord {
+        degree: 1,
+        knots: vec![-1.0e308, -1.0e308, 1.0e308, 1.0e308],
+        poles: vec![[0.0, 0.0], [1.0, 0.0]],
+        fit: Vec::new(),
+    };
+    let at = super::passing(&spline, [0.5, 0.0], -1.0e308)
+        .expect("passing parameter on span wider than f64::MAX");
+    assert!(at.is_finite(), "at={at}");
+    assert!(at.abs() < 1.0e292, "expected parameter near 0, got {at}");
+}
+
+/// `docs/formats/sldprt.md` §2.3: a record of curve type `0` with a fit-point list is a spline.
+#[test]
+fn a_record_of_curve_type_0_with_a_fit_point_list_is_a_spline() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let typed = read(&payload, record, &millimetres);
+    let typed = typed.expect("a listed record").expect("a spline").geometry;
+    let sense = record + CURRENT_FIELDS + SENSE;
+    payload[sense..sense + 4].copy_from_slice(&0_i32.to_le_bytes());
+    let untyped = read(&payload, record, &millimetres);
+    assert_eq!(
+        untyped
+            .expect("a listed record")
+            .expect("a spline")
+            .geometry,
+        typed
+    );
 }

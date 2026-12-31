@@ -11,6 +11,7 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::configuration::FeatureStateOverride;
 use super::construction::{kinds, Construction};
 use super::dimension::Dimension;
 use super::names::CodecName;
@@ -35,10 +36,10 @@ use super::ops::surface::{
     UnsewFaces,
 };
 use super::ops::swept::{Extrude, HelicalSweep, Loft, Primitive, Revolve, Rib, Sweep};
-use super::options::{Boolean, NativeOptions, SolidOutput};
+use super::options::{Boolean, BooleanOp, NativeOptions, SolidOutput};
 use super::selection::{DefinitionRef, SetSelection};
-use crate::design::ids::FeatureId;
 use crate::design::ids::SpreadsheetId;
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::ids::{SketchId, SpatialSketchId};
 use crate::ids::TessellationId;
 use crate::ids::{BodyId, Identity, ProductDefinitionId};
@@ -193,7 +194,60 @@ impl Feature {
     /// configurations and the parameters.
     #[must_use]
     pub fn is_stateless(&self) -> bool {
-        self.is_suppressed() || self.definition.operation.cannot_change_state()
+        self.definition
+            .stateless_where(self.is_suppressed().then_some(true))
+    }
+
+    /// The definition that applies where `states`, nearest first, are what
+    /// the levels of a configuration state for the feature (§5.11).
+    pub fn definition_under<'a>(
+        &'a self,
+        states: impl IntoIterator<Item = &'a FeatureStateOverride>,
+    ) -> &'a FeatureDefinition {
+        states
+            .into_iter()
+            .find_map(|state| state.definition.as_ref())
+            .unwrap_or(&self.definition)
+    }
+
+    /// Whether the feature is suppressed under `states`: what the nearest
+    /// states, else its own `suppressed`, where `bound` gives a parameter's
+    /// Boolean value. `None` where the document states no suppression or does
+    /// not give the value of the parameter.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of `bound`.
+    pub fn suppressed_under<'a, E>(
+        &self,
+        states: impl IntoIterator<Item = &'a FeatureStateOverride>,
+        bound: impl FnOnce(&ParameterId) -> Result<Option<bool>, E>,
+    ) -> Result<Option<bool>, E> {
+        if let Some(own) = states.into_iter().find_map(|state| state.suppressed) {
+            return Ok(Some(own));
+        }
+        Ok(match &self.suppressed {
+            None => None,
+            Some(Dimension::Literal(value)) => Some(*value),
+            Some(Dimension::Parameter(parameter)) => bound(parameter)?,
+            Some(Dimension::Negated(parameter)) => bound(parameter)?.map(|value| !value),
+        })
+    }
+
+    /// Whether the feature is stateless under `states` (§5.4, D34, D35): it
+    /// is suppressed there, or the operation of the definition that applies
+    /// there cannot change a state.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of `bound`.
+    pub fn stateless_under<'a, E>(
+        &'a self,
+        states: impl Iterator<Item = &'a FeatureStateOverride> + Clone,
+        bound: impl FnOnce(&ParameterId) -> Result<Option<bool>, E>,
+    ) -> Result<bool, E> {
+        let suppressed = self.suppressed_under(states.clone(), bound)?;
+        Ok(self.definition_under(states).stateless_where(suppressed))
     }
 }
 
@@ -246,6 +300,16 @@ pub struct FeatureDefinition {
         deserialize_with = "deserialize_fuzzy_tolerance"
     )]
     pub fuzzy_tolerance: Option<FuzzyTolerance>,
+}
+
+impl FeatureDefinition {
+    /// Whether a feature of this definition is stateless (§5.4), where
+    /// `suppressed` is what is known of its suppression: it is suppressed, or
+    /// the operation cannot change a state.
+    #[must_use]
+    pub fn stateless_where(&self, suppressed: Option<bool>) -> bool {
+        suppressed == Some(true) || self.operation.cannot_change_state()
+    }
 }
 
 /// The Boolean tolerance a feature carries.
@@ -1038,6 +1102,31 @@ impl FeatureOperation {
     /// The output that [`Self::solid_output`] gives, to change it.
     pub fn solid_output_mut(&mut self) -> Option<&mut SolidOutput> {
         built!(self, &mut).solid()
+    }
+
+    /// Promote a leading `Boolean::Apply { op: BooleanOp::Join, .. }` on a
+    /// solid, thicken, or boundary-fill output to `Boolean::NewBody`, returning
+    /// the exactness field path to mark `Exactness::Inferred`.
+    pub fn promote_leading_new_body(&mut self) -> Option<&'static str> {
+        const OUTPUT: &str = "definition.operation.value.output.boolean";
+        const BOOLEAN: &str = "definition.operation.value.boolean";
+        let (boolean, field) = match self {
+            Self::Thicken(op) => (&mut op.boolean, BOOLEAN),
+            Self::BoundaryFill(op) => (&mut op.boolean, BOOLEAN),
+            _ => (&mut self.solid_output_mut()?.boolean, OUTPUT),
+        };
+        if matches!(
+            boolean,
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            })
+        ) {
+            *boolean = Some(Boolean::NewBody);
+            Some(field)
+        } else {
+            None
+        }
     }
 
     /// The `Boolean` field of the operation's result.

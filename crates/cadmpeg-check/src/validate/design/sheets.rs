@@ -10,21 +10,21 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 use cadmpeg_ir::design::configuration::Arrangement;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
 use cadmpeg_ir::design::ops::sheet_metal::{Flange, Hem, SheetMetalKind};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Thickness};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, SetSelection};
+use cadmpeg_ir::design::selection::{PickTarget, SetSelection};
 use cadmpeg_ir::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
-use super::ops::picks::share_pick;
+use super::ops::picks::{self, share_pick};
 use cadmpeg_ir::queries::design::MemberKey;
 
 pub(super) const fn named_rule(kind: &SheetMetalKind) -> Option<&SheetMetalRuleId> {
@@ -76,18 +76,12 @@ impl<'a> Reading<'a> {
     /// Whether a feature is suppressed; `None` where that is a dimension
     /// that is not literal (§10, Bounded values), or is not known.
     pub(super) fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
-        match index
-            .records
-            .feature_overrides(&feature.id, self.configuration, self.arrangement)?
-            .into_iter()
-            .find_map(|stated| stated.suppressed)
-        {
-            Some(suppressed) => Some(suppressed),
-            None => feature
-                .suppressed
-                .as_ref()
-                .map_or(Some(false), Dimension::literal),
-        }
+        let states =
+            index
+                .records
+                .feature_overrides(&feature.id, self.configuration, self.arrangement)?;
+        let Ok(stated) = feature.suppressed_under(states, |_| Ok::<_, Infallible>(None));
+        stated.or_else(|| feature.suppressed.is_none().then_some(false))
     }
 }
 
@@ -160,14 +154,13 @@ pub(super) fn entering<'a>(
 }
 
 fn whole_results(delete: &DeleteBodies) -> Vec<&str> {
-    let Picks::Named(picks) = &delete.bodies.picks else {
+    let Some(picks) = picks::named(&delete.bodies) else {
         return Vec::new();
     };
     if delete.retain != Some(Retention::DeleteSelected) {
         return Vec::new();
     }
     picks
-        .as_slice()
         .iter()
         .filter_map(|pick| match (&pick.context, &pick.target) {
             (None, PickTarget::FeatureResult(feature)) if pick.resolved.is_none() => {

@@ -235,6 +235,7 @@ dependencies = [
 name = "cadmpeg-codec-dxf"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-asm",
  "cadmpeg-core",
  "cadmpeg-ir",
 ]
@@ -384,6 +385,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-mjcf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mechanism",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-nwd"
 version = "0.7.19"
 dependencies = [
@@ -459,7 +470,9 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "memchr",
+ "cadmpeg-pdf",
+ "crc32fast",
+ "flate2",
 ]
 
 [[package]]
@@ -658,7 +671,17 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
- "memchr",
+ "cadmpeg-pdf",
+]
+
+[[package]]
+name = "cadmpeg-codec-urdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mechanism",
+ "roxmltree",
 ]
 
 [[package]]
@@ -802,6 +825,7 @@ dependencies = [
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
  "cadmpeg-codec-kompas",
+ "cadmpeg-codec-mjcf",
  "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
@@ -825,6 +849,7 @@ dependencies = [
  "cadmpeg-codec-svg",
  "cadmpeg-codec-topsolid",
  "cadmpeg-codec-u3d",
+ "cadmpeg-codec-urdf",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",
@@ -835,6 +860,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "cadmpeg-pdf",
  "cadmpeg-protein",
  "crc32fast",
  "flate2",
@@ -891,6 +917,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-mechanism"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-measure",
+ "cadmpeg-tessellate",
+]
+
+[[package]]
 name = "cadmpeg-parasolid"
 version = "0.7.19"
 dependencies = [
@@ -900,6 +936,18 @@ dependencies = [
  "cadmpeg-lower",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-pdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "memchr",
+ "sha2",
+ "thiserror",
 ]
 
 [[package]]

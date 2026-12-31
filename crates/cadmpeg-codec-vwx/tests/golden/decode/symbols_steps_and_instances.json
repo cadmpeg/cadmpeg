@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -94,8 +91,6 @@
           "id": "vwx:design:feature#u102030405060708090a0b0c0d0e0000c.sketch"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [
         [
           {
@@ -287,8 +282,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -1808,7 +1802,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1926,6 +1919,18 @@
           }
         },
         "message": "1 non-unit symbol axis scale(s) are not fully verified across 3 design groups",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "appearance.palette-color-unresolved",
+            "kind": "appearance_reduced",
+            "namespace": "vwx"
+          }
+        },
+        "message": "2 class or object fill/pen palette color index lookup(s) had no entry in the document palette",
         "severity": "warning"
       },
       {

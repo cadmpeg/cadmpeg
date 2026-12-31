@@ -4,6 +4,7 @@
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
+use crate::design::made::MadeBodies;
 use crate::design::parameters::Parameter;
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
@@ -126,6 +127,25 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
     };
     let (index, _) = candidates.pop()?;
     candidates.is_empty().then_some(index)
+}
+
+pub(crate) fn apply_cell_updates<'a>(
+    parameters: &mut BTreeMap<ParameterId, OwnParameter>,
+    updates: impl IntoIterator<Item = (&'a ParameterId, Option<&'a str>, Option<&'a CellValue>)>,
+    clear_missing: bool,
+) {
+    for (id, expression, value) in updates {
+        let Some(parameter) = parameters.get_mut(id) else {
+            continue;
+        };
+        if let Some(text) = expression {
+            parameter.cell.expression.clear();
+            parameter.cell.expression.push_str(text);
+        }
+        if clear_missing || value.is_some() {
+            parameter.cell.value = value.cloned();
+        }
+    }
 }
 
 pub(crate) struct ConfigurationTargets<'a> {
@@ -536,11 +556,11 @@ fn read_row(
 }
 
 /// State on each scope the suppression that the active row supplies: the row
-/// supplies the state of a feature whose records do not decide it and which is
-/// not of `producers` (f3d.md §1.2). Returns these states by feature.
+/// supplies the state of a feature whose records do not decide it and which
+/// makes no body (f3d.md §1.2). Returns these states by feature.
 pub(crate) fn configure(
     native: &mut cadmpeg_f3d_native::native::F3dNative,
-    producers: &HashSet<cadmpeg_ir::design::ids::FeatureId>,
+    made: &MadeBodies,
 ) -> BTreeMap<cadmpeg_ir::design::ids::FeatureId, bool> {
     let mut configured = BTreeMap::new();
     let documents = native.design_configurations.iter().collect::<Vec<_>>();
@@ -573,7 +593,7 @@ pub(crate) fn configure(
             continue;
         };
         let feature = crate::record_ids::neutral_feature_id(scope);
-        if scope.stated_suppression().is_none() && !producers.contains(&feature) {
+        if scope.stated_suppression().is_none() && !made.of(&scope.id).makes_a_body() {
             scope.configured_suppression = Some(!computed);
             configured.insert(feature, !computed);
         }

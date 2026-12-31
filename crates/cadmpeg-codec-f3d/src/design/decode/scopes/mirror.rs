@@ -3,14 +3,17 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_members::ScopeGroups;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use crate::container::ContainerScan;
-use crate::design::decode::meta::stream_types_by_entity;
+use crate::design::decode::meta::StreamTypesIndex;
 use crate::design::decode::operands::entity_selections::selection_plane_frame;
-use crate::design::decode::operands::face_operand_frames::parse_face_operand;
+use crate::design::decode::operands::face_operand_frames::{
+    parse_face_operand_with_index, RecipeIndex,
+};
 use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::scopes::shared_frames::{located_flag, marked_record_reference};
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
@@ -139,6 +142,9 @@ pub(crate) fn bind_mirror_constructions(
     recipes: &[ConstructionRecipe],
 ) -> Result<(), CodecError> {
     let mut types_by_stream = HashMap::new();
+    let stream_types_index = std::cell::OnceCell::new();
+    let recipe_index = std::cell::OnceCell::new();
+    let scope_index = ScopeGroups::of(groups);
     for index in 0..scopes.len() {
         if design_feature_family(&scopes[index].kind()) != Some(DesignFeatureFamily::Mirror) {
             continue;
@@ -153,19 +159,14 @@ pub(crate) fn bind_mirror_constructions(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let scope_record_index = scopes[index].record_index;
-        let scope_groups = || {
-            groups.iter().filter(|group| {
-                native_stream(&group.id) == Some(stream.as_str())
-                    && group.scope_record_index == scope_record_index
-            })
-        };
-        let seed_groups =
-            mirror_seed_group(&scopes[index].kind(), &scope_groups().collect::<Vec<_>>());
-        let plane_groups = unique_match(groups.iter().filter(|group| {
-            native_stream(&group.id) == Some(stream.as_str())
-                && group.scope_record_index == scope_record_index
-                && group.role() == DesignOperandRole::ROLE_0X5
-        }));
+        let scope_groups = scope_index.at(Some(stream.as_str()), scope_record_index);
+        let seed_groups = mirror_seed_group(&scopes[index].kind(), scope_groups);
+        let plane_groups = unique_match(
+            scope_groups
+                .iter()
+                .copied()
+                .filter(|group| group.role() == DesignOperandRole::ROLE_0X5),
+        );
         let (UniqueMatch::One(seed_group), UniqueMatch::One(plane_group)) =
             (seed_groups, plane_groups)
         else {
@@ -211,7 +212,7 @@ pub(crate) fn bind_mirror_constructions(
                 .and_then(|record_index| headers_by_record.get(&(stream.as_str(), *record_index)))
                 .map(|next| next.byte_offset)
                 .filter(|next| *next > plane_header.byte_offset);
-            parse_face_operand(
+            parse_face_operand_with_index(
                 ctx,
                 bytes,
                 &records,
@@ -223,16 +224,18 @@ pub(crate) fn bind_mirror_constructions(
                     next_byte_offset,
                     header: plane_header,
                 },
-                recipes,
+                recipe_index.get_or_init(|| RecipeIndex::new(recipes)),
             )
             .transpose()?
             .is_some()
         };
         let plane_frame = {
             let records = scan.design_record_offsets(&entry.name)?;
-            let stream_types = types_by_stream
-                .entry(stream.clone())
-                .or_insert_with(|| stream_types_by_entity(types, &entry.name));
+            let stream_types = types_by_stream.entry(stream.clone()).or_insert_with(|| {
+                stream_types_index
+                    .get_or_init(|| StreamTypesIndex::new(types))
+                    .by_entity(&entry.name)
+            });
             selection_plane_frame(bytes, &records, plane_header, stream_types)
         };
         let (plane_scope_record_index, plane_selection_record_index) =
@@ -335,6 +338,7 @@ pub(crate) fn bind_mirror_combine(
     types: &[SegmentType],
 ) -> Result<(), CodecError> {
     let mut types_by_stream = HashMap::new();
+    let stream_types_index = std::cell::OnceCell::new();
     for scope in scopes {
         if scope.mirror_construction().is_none() {
             continue;
@@ -348,9 +352,11 @@ pub(crate) fn bind_mirror_combine(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let records = scan.design_record_offsets(&entry.name)?;
-        let stream_types = types_by_stream
-            .entry(stream)
-            .or_insert_with(|| stream_types_by_entity(types, &entry.name));
+        let stream_types = types_by_stream.entry(stream).or_insert_with(|| {
+            stream_types_index
+                .get_or_init(|| StreamTypesIndex::new(types))
+                .by_entity(&entry.name)
+        });
         let combine = mirror_combine(bytes, &records, scope, stream_types);
         if let Some(construction) = scope.mirror_construction_mut() {
             construction.combine = combine;

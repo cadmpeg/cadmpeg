@@ -85,7 +85,6 @@ impl DecodeContext<'_> {
                     self.scan_diagnostic(source_order, &warning);
                 }
                 self.append_link(source_order, curve.as_str())?;
-                self.geometry_transferred = true;
                 self.pending_details.push(PendingDetail {
                     source_order,
                     key,
@@ -164,7 +163,7 @@ impl DecodeContext<'_> {
         }
         for sheet in self.layouts.sheets(ctx)? {
             if !self.state_drawing(&sheet, false)? {
-                self.scan_warnings_for_class(
+                self.report.warn(
                     "layout",
                     format_args!("sheet {} rejected by IR validation", sheet.id),
                 );
@@ -263,6 +262,9 @@ impl DecodeContext<'_> {
         let Some(mut dimension) = self.decoded_payload(source_order, "dimension", decoded)? else {
             return Ok(());
         };
+        for warning in std::mem::take(&mut dimension.warnings) {
+            self.scan_diagnostic(source_order, &warning);
+        }
         if matches!(
             object.class_uuid,
             dimensions::V5_LINEAR
@@ -277,6 +279,7 @@ impl DecodeContext<'_> {
                 self.report.typed_losses.extend(repeated_userdata(
                     &object.userdata,
                     class,
+                    crate::class_wrapper::UserdataSource::Any,
                     format_args!("{label} object at offset {}", object.range.start),
                     "first serialized record wins",
                 ));
@@ -316,9 +319,8 @@ impl DecodeContext<'_> {
                 one_unit: self.layouts.one_unit(self.neutral_scale()),
             },
         );
-        let projected = match projected {
+        let projected = match crate::loss::admit_non_resource(projected)? {
             Ok(projected) => projected,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => {
                 self.scan_warning(source_order, format_args!("{error}"));
                 return Ok(());

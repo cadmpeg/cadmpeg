@@ -178,6 +178,7 @@ impl Inputs<'_> {
                 position = next;
             }
             position <= earlier_notes
+                // message-text: a note that repeats word for word tells the reader nothing new
                 || stated.insert((note.code.to_string(), note.message.clone()))
         });
         Ok(())

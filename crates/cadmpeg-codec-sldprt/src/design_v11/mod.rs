@@ -50,6 +50,7 @@ mod units;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::brep::attrib::NativeIdentity;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -67,7 +68,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ExternalDocument;
@@ -119,6 +120,9 @@ pub(crate) struct Part<'a> {
     /// that the file saves for the active configuration.
     pub(crate) saved_solids: Option<usize>,
     pub(crate) persistent: Persistent<'a>,
+    /// The wrapped face lists of faces that no current body holds; only
+    /// other configurations name those faces.
+    pub(crate) held_wrapped: &'a [NativeIdentity<FaceId>],
     pub(crate) body_modifiers: &'a [(String, u32)],
     /// The Imported feature that owns the bodies of each imported-body site, by
     /// site key (spec §3.3).
@@ -314,6 +318,7 @@ pub(crate) fn project(
         mut bodies,
         saved_solids,
         persistent,
+        held_wrapped,
         body_modifiers,
         local_body_owners,
         length,
@@ -479,7 +484,16 @@ pub(crate) fn project(
     let part_version = scan.and_then(crate::dialect::part_version);
     let body_thicknesses =
         crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes, &votes);
-    let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);
+    let mut overridden =
+        sheet_metal::overridden_templates(histories, &templates, &body_thicknesses, &base_flanges);
+    for template in &mut overridden {
+        template.thickness = template
+            .body
+            .as_deref()
+            .and_then(|body| timeline.features_by_record.get(body))
+            .and_then(|body| entries.owned(body, sheet_metal::BODY_THICKNESS))
+            .cloned();
+    }
     let restated = sheet_metal::restatements(histories, |record| {
         let Some(owner) = timeline.features_by_record.get(record) else {
             return Vec::new();
@@ -532,7 +546,7 @@ pub(crate) fn project(
                         .map_or(&read.nodes[..], Vec::as_slice),
                     histories,
                     lane,
-                    (form_padding, part_version),
+                    (form_padding, part_version, length),
                     witnessed,
                     &mut votes,
                 )?,
@@ -545,7 +559,7 @@ pub(crate) fn project(
         &read.nodes,
         histories,
         lanes,
-        (form_padding, part_version),
+        (form_padding, part_version, length),
         witnessed,
         &mut votes,
     )?;
@@ -735,6 +749,7 @@ pub(crate) fn project(
         &brep,
         &edge_flange::Inputs {
             edge_flanges: &edge_flanges,
+            edges: &typed.flange_edges,
             rules: &sheet_metal_rules,
             templates: &templates,
             parameters: &parameters,
@@ -872,11 +887,13 @@ pub(crate) fn project(
                 stored: &read.configurations,
                 current: &bodies,
                 given_up: given_up_configurations,
+                held_wrapped,
             };
             let mut states = states::configuration_states(ctx, ir, &scope, &names, losses)?;
             let caps = states::between::Caps {
                 sketches: &sketches.records,
                 entities: &sketches.entities,
+                evaluated_ends: &sketches.evaluated_ends,
                 generators: names.generators(),
                 producers: timeline
                     .features
@@ -992,6 +1009,11 @@ pub(crate) fn project(
                     .collect(),
                 configuration: configurations.active.as_ref(),
                 current: (&at, &bodies),
+                current_status: if stale {
+                    cadmpeg_ir::design::evaluation::EvaluationStatus::Stale
+                } else {
+                    cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                },
                 faces: &ir.geometry.faces,
                 alone,
             };

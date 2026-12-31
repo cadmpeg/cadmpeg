@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated, STREAM};
+use crate::design::scope_histories::ScopeHistories;
+use crate::design_v11::body::tests::{
+    group, picks, referring, scope, scope_at, Document, Stated, STREAM,
+};
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
 use cadmpeg_core::serde_erase::json;
@@ -75,6 +78,41 @@ fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
         let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
         assert!(stated.complete() && stated.noted(F3dLossCode::ThreadEndAssumed));
         assert_eq!(end(&stated), text(name));
+    }
+}
+
+#[test]
+fn a_counted_thread_states_each_of_its_faces() {
+    let mut stored = construction();
+    stored.extended = None;
+    stored.full_length = None;
+    stored.face_group_record_indices = vec![100, 110];
+    let pairs = [100, 101, 110, 111];
+    let groups = || [group(0, 100, &[101], FACES), group(2, 110, &[111], FACES)];
+    for form in [
+        DesignThreadForm::StandardLegacy,
+        DesignThreadForm::StandardCompact,
+    ] {
+        stored.form = form;
+        let document = |references: &[u32]| {
+            Document::new([referring(
+                scope(DesignScopePayload::Thread(Some(stored.clone()))),
+                references,
+            )])
+            .groups(groups())
+        };
+        let faces = |stated: &Stated| picks(&stated_thread(stated).face).len();
+        let stated = document(&pairs).stated();
+        assert_eq!(faces(&stated), 2);
+        assert_eq!(stated_thread(&stated).spec.length, Some(ThreadLength::Full));
+        let stated = document(&[100, 101, 110, 111, 20, 30])
+            .owners([(20, 0.0), (30, 1.2)])
+            .stated();
+        assert_eq!(faces(&stated), 2);
+        assert!(matches!(
+            stated_thread(&stated).spec.length,
+            Some(ThreadLength::Blind(_))
+        ));
     }
 }
 
@@ -191,7 +229,7 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     let unprojected = |operation: &FeatureOperation,
                        scopes: &[&DesignParameterScope],
                        suppressed: [bool; 2],
-                       histories: [Option<&HashMap<String, String>>; 2]| {
+                       histories: [Option<&ScopeHistories>; 2]| {
         let [hole, thread] = [scopes[0], scopes[1]];
         let records = crate::design_v11::records::Records {
             design_parameter_scopes: scopes.iter().map(|scope| (*scope).clone()).collect(),
@@ -231,12 +269,16 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     assert!(unprojected(&with_thread, &pair, [false; 2], [None; 2]).is_empty());
     assert!(unprojected(&with_thread, &idle, [true; 2], [None; 2]).is_empty());
     let bound = |thread_history: &str| {
-        HashMap::from([
+        crate::test_support::history::settled_histories([
             (hole.id.clone(), "history a".to_owned()),
             (thread.id.clone(), thread_history.to_owned()),
         ])
     };
-    let [same, other, none] = [bound("history a"), bound("history b"), HashMap::new()];
+    let [same, other, none] = [
+        bound("history a"),
+        bound("history b"),
+        ScopeHistories::default(),
+    ];
     for histories in [[Some(&same), None], [Some(&none), Some(&same)]] {
         assert!(unprojected(&with_thread, &pair, [false; 2], histories).is_empty());
     }
@@ -604,6 +646,57 @@ fn scalar_fallback_reports_loss_for_thread() {
         untyped.noted(F3dLossCode::FeatureParameterUnitAssumed),
         "expected FeatureParameterUnitAssumed for thread, got: {:?}",
         untyped.losses
+    );
+}
+
+#[test]
+fn scalar_disagreeing_with_parameter_value_is_not_silently_bound() {
+    let mut stored = construction();
+    stored.full_length = Some(false);
+    let mut doc = document(&stored).owners([(20, 0.0), (30, 1.2)]);
+    let native_ref = "f3d:Design/BulkStream.dat:parameter#30".to_owned();
+    let parameter_id =
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#30").unwrap();
+    let mut parameter = cadmpeg_ir::design::parameter::DesignParameter::new(
+        parameter_id,
+        cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
+        cadmpeg_ir::design::parameter::ParameterDefinition::Unset,
+    );
+    parameter.owner = Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+        doc.id(),
+    ));
+    parameter.native_ref = cadmpeg_ir::native::native_record_id(native_ref.clone());
+    parameter.kind = Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+        cadmpeg_ir::design::units::Quantity::LENGTH,
+    ));
+    parameter.value = Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+        cadmpeg_ir::scalar::FiniteReal::new(7.0).unwrap(),
+    ));
+    doc.parameters.push(parameter);
+    doc.places.insert(
+        native_ref,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), 10),
+            owner_index: 30,
+            ordinal: 0,
+            evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.2).unwrap(),
+        },
+    );
+    let stated = doc.stated();
+    let FeatureOperation::Thread(thread) = &stated.operation else {
+        panic!("expected thread")
+    };
+    assert_eq!(
+        thread.spec.length,
+        Some(ThreadLength::Blind(Dimension::Literal(
+            PositiveLength::new(12.0).unwrap()
+        ))),
+        "expected literal 12.0 mm when parameter disagrees with stored 1.2 cm owner, got {:?}",
+        thread.spec.length
+    );
+    assert!(
+        !stated.losses.is_empty(),
+        "expected a loss when scalar owner disagrees with parameter value"
     );
 }
 

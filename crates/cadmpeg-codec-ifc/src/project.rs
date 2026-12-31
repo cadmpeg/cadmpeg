@@ -11,50 +11,51 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, AttributeId, OccurrenceId, ProductDefinitionId,
-    TessellationId,
+    AppearanceId, AttributeId, MassPropertiesId, OccurrenceId, PhysicalMaterialId,
+    ProductDefinitionId, TessellationId,
 };
 use cadmpeg_ir::part21::strings::DirectText;
+use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
+use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
 use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::ExternalDocument;
 
+use crate::annotations::{decode_grid_axes, emit_presentation_layers, LayerTargetMap, WireEmitCtx};
 use crate::geometry::{
     decode_product_shape, decode_representation_items, relative_transform, DecodedItem,
     PlacementResolver, RawMesh, RepDecodeState,
 };
 use crate::loss::IfcLossCode;
+use crate::materials_styles::{
+    emit_body_binding, emit_occ_binding, emit_tess_binding, ensure_physical_material,
+    index_material_properties, index_material_styles, index_styled_items,
+    resolve_effective_material, resolve_type_style, MaterialInfo,
+};
+use crate::openings::{try_subtract_host_openings, OpeningResult, OpeningSubtractInput};
 use crate::parse::{
     decode_non_empty_string, is_product_entity, is_spatial_entity, EntityGraph, EntityRecord,
     IfcValue,
 };
 use crate::units::{self, UnitFactors};
 
-#[derive(Debug, Clone)]
-struct StyleInfo {
-    style_id: u64,
-    name: Option<String>,
-    color: Color,
-}
+// resource-cap: MAX_COMPLEX_PROP_DEPTH = 1
+const MAX_COMPLEX_PROP_DEPTH: usize = 16;
 
-#[derive(Debug, Clone, Default)]
-struct MaterialInfo {
-    name: Option<String>,
-    category: Option<String>,
-    layers: Vec<String>,
-    constituents: Vec<String>,
-    style: Option<StyleInfo>,
+#[derive(Debug, Default)]
+struct VoidFillLinks {
+    voided_by: BTreeMap<u64, BTreeSet<u64>>,
+    voids_element: BTreeMap<u64, BTreeSet<u64>>,
+    filled_by: BTreeMap<u64, BTreeSet<u64>>,
+    fills_opening: BTreeMap<u64, BTreeSet<u64>>,
 }
 
 /// Projects `graph` into a finalized `CadIr` document.
@@ -70,10 +71,13 @@ pub(crate) fn project_to_ir(
     let project_id = graph.ids_of_type("IFCPROJECT").first().copied();
     let unit_factors = units::resolve_units(graph, project_id, direct, losses);
 
-    // 1. Collect all spatial and product nodes.
+    // 1. Collect all spatial, product, grid, and annotation nodes.
     let mut node_ids: BTreeSet<u64> = BTreeSet::new();
     for (&id, rec) in &graph.entities {
-        if is_spatial_entity(&rec.type_name) || is_product_entity(&rec.type_name) {
+        if is_spatial_entity(&rec.type_name)
+            || is_product_entity(&rec.type_name)
+            || is_grid_or_annotation(&rec.type_name)
+        {
             node_ids.insert(id);
         }
     }
@@ -113,10 +117,12 @@ pub(crate) fn project_to_ir(
         }
     }
 
-    // 4. Index styles, material styles, types, property sets, and materials.
+    // 4. Index styles, material styles, material properties, types, property sets, materials, and void/fill links.
     let style_by_geom_item = index_styled_items(graph, direct, losses);
     let material_style_by_mat = index_material_styles(graph, &style_by_geom_item, direct, losses);
+    let material_props_by_mat = index_material_properties(graph, project_id, direct, losses);
     let (types_by_obj, psets_by_obj, material_by_obj) = index_semantic_relations(graph, losses);
+    let void_fill = index_void_fill_relations(graph);
 
     // 5. Compute world placement transforms for all nodes.
     let mut placements = PlacementResolver::new(graph, unit_factors.length_to_mm);
@@ -143,12 +149,14 @@ pub(crate) fn project_to_ir(
     }
 
     let mut emitted_appearances: BTreeMap<u64, AppearanceId> = BTreeMap::new();
+    let mut emitted_phys_mats: BTreeMap<u64, PhysicalMaterialId> = BTreeMap::new();
     let mut mapped_defs: BTreeMap<u64, ProductDefinition> = BTreeMap::new();
     let mut unsupported_geom: BTreeMap<String, usize> = BTreeMap::new();
     let mut emitted_occ_ids: BTreeSet<OccurrenceId> = BTreeSet::new();
     let mut bound_targets: BTreeSet<String> = BTreeSet::new();
     let mut map_queue: Vec<(u64, usize)> = Vec::new();
     let mut queued_maps: BTreeSet<u64> = BTreeSet::new();
+    let mut layer_targets = LayerTargetMap::default();
 
     // 7. Create ProductDefinitions and decode each node's shape & attributes.
     for &id in &node_ids {
@@ -187,7 +195,7 @@ pub(crate) fn project_to_ir(
             direct,
             losses,
         );
-        let type_style = resolve_type_style(graph, type_ids, &style_by_geom_item, direct, losses);
+        let type_style = resolve_type_style(graph, type_ids, &style_by_geom_item);
         let fallback_style =
             type_style.or_else(|| resolved_material.as_ref().and_then(|m| m.style.clone()));
 
@@ -196,6 +204,7 @@ pub(crate) fn project_to_ir(
             graph,
             units: &unit_factors,
             psets_by_obj: &psets_by_obj,
+            void_fill: &void_fill,
             direct,
             def_id: &def_id,
             def_key: &def_key,
@@ -209,31 +218,135 @@ pub(crate) fn project_to_ir(
             losses,
         )?;
 
-        // Decode product geometry items.
-        if let Some(shape_id) = product_shape_ref(rec) {
-            let mut rep_state = RepDecodeState {
-                graph,
-                length_to_mm: unit_factors.length_to_mm,
-                visiting_maps: BTreeSet::new(),
-                losses,
-                unsupported_counts: &mut unsupported_geom,
-            };
-            let decoded_items = decode_product_shape(shape_id, &mut rep_state);
-            for item in decoded_items {
-                match item {
-                    DecodedItem::Mesh { item_id, mesh } => {
-                        let Some(tess_id) = emit_tessellation(
-                            ctx,
+        // Project IFCMATERIALPROPERTIES -> PhysicalMaterial + MassProperties binding.
+        if let Some(mat_info) = &resolved_material {
+            if let Some(mat_ifc_id) = mat_info.primary_ifc_id {
+                if let Some(mprops) = material_props_by_mat.get(&mat_ifc_id) {
+                    if !mprops.is_empty() {
+                        let phys_id = ensure_physical_material(
                             &mut ir,
-                            &format!("mesh-{id}-{item_id}"),
-                            &def_id,
-                            def.source_name.as_deref(),
-                            mesh,
-                            losses,
-                        )?
-                        else {
-                            continue;
-                        };
+                            &mut emitted_phys_mats,
+                            mat_ifc_id,
+                            mat_info.name.as_deref(),
+                            mprops,
+                        )?;
+                        let mp_id = MassPropertiesId::mint(format!(
+                            "ifc:model:mass_properties#mp-{id}-{mat_ifc_id}"
+                        ))
+                        .map_err(|e| CodecError::malformed(format_args!("mass_props id: {e}")))?;
+                        let mut mp = MassProperties::new(
+                            mp_id,
+                            PhysicsTarget::Definition {
+                                definition: def_id.clone(),
+                            }
+                            .into(),
+                        );
+                        mp.material = Some(phys_id);
+                        ctx.charge_entities(1, "IFC mass properties")?;
+                        ir.model.mass_properties.push(mp);
+                    }
+                }
+            }
+        }
+
+        // Decode IFCGRID axes as named wire bodies with AxisTag PMI notes.
+        if rec.type_name == "IFCGRID" {
+            let mut wctx = WireEmitCtx {
+                ctx,
+                ir: &mut ir,
+                graph,
+                owner_def_id: &def_id,
+                owner_name: def.source_name.as_deref(),
+                length_to_mm: unit_factors.length_to_mm,
+                angle_to_rad: unit_factors.angle_to_rad,
+                direct,
+                losses,
+            };
+            let grid_bodies = decode_grid_axes(rec, &mut layer_targets, &mut wctx)?;
+            def.bodies.extend(grid_bodies);
+        }
+
+        // Suppress opaque void solid geometry on IFCOPENINGELEMENTs that void a host element.
+        let is_hosted_opening = rec.type_name == "IFCOPENINGELEMENT"
+            && void_fill
+                .voids_element
+                .get(&id)
+                .is_some_and(|hosts| !hosts.is_empty());
+
+        // Decode product geometry items (attempting IFCRELVOIDSELEMENT opening subtraction on hosts).
+        if !is_hosted_opening {
+            let host_world = world_tf_by_entity.get(&id).copied().flatten();
+            let opening_res = if let Some(opening_ids) = void_fill.voided_by.get(&id) {
+                let open_input = OpeningSubtractInput {
+                    graph,
+                    host_rec: rec,
+                    host_world,
+                    opening_ids,
+                    length_to_mm: unit_factors.length_to_mm,
+                    angle_to_rad: unit_factors.angle_to_rad,
+                    host_name: def.source_name.as_deref(),
+                };
+                try_subtract_host_openings(
+                    ctx,
+                    &mut ir,
+                    &open_input,
+                    |oid| world_tf_by_entity.get(&oid).copied().flatten(),
+                    losses,
+                )?
+            } else {
+                OpeningResult::Unchanged
+            };
+
+            match opening_res {
+                OpeningResult::ExactBrep {
+                    rep_id,
+                    item_id,
+                    body_id,
+                } => {
+                    def.bodies.push(body_id.clone());
+                    layer_targets.record(
+                        item_id,
+                        rep_id,
+                        PresentationItem::Body {
+                            body: body_id.clone(),
+                        },
+                    );
+                    let style = style_by_geom_item
+                        .get(&item_id)
+                        .cloned()
+                        .or_else(|| fallback_style.clone());
+                    if let Some(style_info) = style {
+                        emit_body_binding(
+                            &mut ir,
+                            &mut emitted_appearances,
+                            &mut bound_targets,
+                            &format!("bind-body-{id}-{item_id}"),
+                            body_id,
+                            &style_info,
+                        )?;
+                    }
+                }
+                OpeningResult::BooleanMesh {
+                    rep_id,
+                    item_id,
+                    mesh,
+                } => {
+                    if let Some(tess_id) = emit_tessellation(
+                        ctx,
+                        &mut ir,
+                        &format!("mesh-{id}-{item_id}"),
+                        &def_id,
+                        def.source_name.as_deref(),
+                        mesh,
+                        losses,
+                    )? {
+                        layer_targets.record(
+                            item_id,
+                            rep_id,
+                            PresentationItem::Tessellation {
+                                tessellation: tess_id.clone(),
+                            },
+                        );
                         let style = style_by_geom_item
                             .get(&item_id)
                             .cloned()
@@ -249,48 +362,179 @@ pub(crate) fn project_to_ir(
                             )?;
                         }
                     }
-                    DecodedItem::Mapped {
-                        item_id,
-                        map_id,
-                        transform,
-                    } => {
-                        if queued_maps.insert(map_id) {
-                            map_queue.push((map_id, 1));
-                        }
-                        let map_def_id = ProductDefinitionId::mint(format!(
-                            "ifc:model:product_definition#map-{map_id}"
-                        ))
-                        .map_err(|e| CodecError::malformed(format_args!("map def id: {e}")))?;
-                        let occ_id = OccurrenceId::mint(format!(
-                            "ifc:model:occurrence#mapocc-{id}-{item_id}"
-                        ))
-                        .map_err(|e| CodecError::malformed(format_args!("map occ id: {e}")))?;
-                        if emitted_occ_ids.insert(occ_id.clone()) {
-                            let mut occ =
-                                Occurrence::new(occ_id.clone(), map_def_id, Some(transform));
-                            occ.name.clone_from(&def.source_name);
-                            ctx.charge_entities(1, "IFC mapped occurrence")?;
-                            ir.model.occurrences.push(occ);
-                            def.occurrences.push(occ_id.clone());
-                            // Instance style on IFCMAPPEDITEM overrides mapped definition style.
-                            if let Some(style_info) = style_by_geom_item.get(&item_id) {
-                                emit_occ_binding(
-                                    &mut ir,
-                                    &mut emitted_appearances,
-                                    &mut bound_targets,
-                                    &format!("bind-occ-{id}-{item_id}"),
-                                    occ_id,
-                                    style_info,
-                                )?;
-                            } else if let Some(style_info) = &fallback_style {
-                                emit_occ_binding(
-                                    &mut ir,
-                                    &mut emitted_appearances,
-                                    &mut bound_targets,
-                                    &format!("bind-occ-{id}-{item_id}"),
-                                    occ_id,
-                                    style_info,
-                                )?;
+                }
+                OpeningResult::Unchanged => {
+                    if let Some(shape_id) = product_shape_ref(rec) {
+                        let owner_name = def.source_name.clone();
+                        let mut rep_state = RepDecodeState {
+                            ctx,
+                            ir: &mut ir,
+                            owner_def_id: &def_id,
+                            owner_tag: &def_key,
+                            owner_name: owner_name.as_deref(),
+                            graph,
+                            length_to_mm: unit_factors.length_to_mm,
+                            angle_to_rad: unit_factors.angle_to_rad,
+                            direct,
+                            visiting_maps: BTreeSet::new(),
+                            losses,
+                            unsupported_counts: &mut unsupported_geom,
+                            _marker: std::marker::PhantomData,
+                        };
+                        let decoded_items = decode_product_shape(shape_id, &mut rep_state)?;
+                        for item in decoded_items {
+                            match item {
+                                DecodedItem::Mesh {
+                                    rep_id,
+                                    item_id,
+                                    mesh,
+                                } => {
+                                    let Some(tess_id) = emit_tessellation(
+                                        ctx,
+                                        &mut ir,
+                                        &format!("mesh-{id}-{item_id}"),
+                                        &def_id,
+                                        def.source_name.as_deref(),
+                                        mesh,
+                                        losses,
+                                    )?
+                                    else {
+                                        continue;
+                                    };
+                                    layer_targets.record(
+                                        item_id,
+                                        rep_id,
+                                        PresentationItem::Tessellation {
+                                            tessellation: tess_id.clone(),
+                                        },
+                                    );
+                                    let style = style_by_geom_item
+                                        .get(&item_id)
+                                        .cloned()
+                                        .or_else(|| fallback_style.clone());
+                                    if let Some(style_info) = style {
+                                        emit_tess_binding(
+                                            &mut ir,
+                                            &mut emitted_appearances,
+                                            &mut bound_targets,
+                                            &format!("bind-tess-{id}-{item_id}"),
+                                            tess_id,
+                                            &style_info,
+                                        )?;
+                                    }
+                                }
+                                DecodedItem::Brep {
+                                    rep_id,
+                                    item_id,
+                                    body_id,
+                                } => {
+                                    def.bodies.push(body_id.clone());
+                                    layer_targets.record(
+                                        item_id,
+                                        rep_id,
+                                        PresentationItem::Body {
+                                            body: body_id.clone(),
+                                        },
+                                    );
+                                    let style = style_by_geom_item
+                                        .get(&item_id)
+                                        .cloned()
+                                        .or_else(|| fallback_style.clone());
+                                    if let Some(style_info) = style {
+                                        emit_body_binding(
+                                            &mut ir,
+                                            &mut emitted_appearances,
+                                            &mut bound_targets,
+                                            &format!("bind-body-{id}-{item_id}"),
+                                            body_id,
+                                            &style_info,
+                                        )?;
+                                    }
+                                }
+                                DecodedItem::PointCloud {
+                                    rep_id,
+                                    item_id,
+                                    point_cloud_id,
+                                } => {
+                                    layer_targets.record(
+                                        item_id,
+                                        rep_id,
+                                        PresentationItem::PointCloud {
+                                            point_cloud: point_cloud_id,
+                                        },
+                                    );
+                                }
+                                DecodedItem::TextNote {
+                                    rep_id,
+                                    item_id,
+                                    pmi_id,
+                                } => {
+                                    layer_targets.record(
+                                        item_id,
+                                        rep_id,
+                                        PresentationItem::Pmi { annotation: pmi_id },
+                                    );
+                                }
+                                DecodedItem::Mapped {
+                                    rep_id,
+                                    item_id,
+                                    map_id,
+                                    transform,
+                                } => {
+                                    if queued_maps.insert(map_id) {
+                                        map_queue.push((map_id, 1));
+                                    }
+                                    let map_def_id = ProductDefinitionId::mint(format!(
+                                        "ifc:model:product_definition#map-{map_id}"
+                                    ))
+                                    .map_err(|e| {
+                                        CodecError::malformed(format_args!("map def id: {e}"))
+                                    })?;
+                                    let occ_id = OccurrenceId::mint(format!(
+                                        "ifc:model:occurrence#mapocc-{id}-{item_id}"
+                                    ))
+                                    .map_err(|e| {
+                                        CodecError::malformed(format_args!("map occ id: {e}"))
+                                    })?;
+                                    if emitted_occ_ids.insert(occ_id.clone()) {
+                                        let mut occ = Occurrence::new(
+                                            occ_id.clone(),
+                                            map_def_id,
+                                            Some(transform),
+                                        );
+                                        occ.name.clone_from(&def.source_name);
+                                        ctx.charge_entities(1, "IFC mapped occurrence")?;
+                                        ir.model.occurrences.push(occ);
+                                        def.occurrences.push(occ_id.clone());
+                                        layer_targets.record(
+                                            item_id,
+                                            rep_id,
+                                            PresentationItem::Occurrence {
+                                                occurrence: occ_id.clone(),
+                                            },
+                                        );
+                                        // Instance style on IFCMAPPEDITEM overrides mapped definition style.
+                                        if let Some(style_info) = style_by_geom_item.get(&item_id) {
+                                            emit_occ_binding(
+                                                &mut ir,
+                                                &mut emitted_appearances,
+                                                &mut bound_targets,
+                                                &format!("bind-occ-{id}-{item_id}"),
+                                                occ_id,
+                                                style_info,
+                                            )?;
+                                        } else if let Some(style_info) = &fallback_style {
+                                            emit_occ_binding(
+                                                &mut ir,
+                                                &mut emitted_appearances,
+                                                &mut bound_targets,
+                                                &format!("bind-occ-{id}-{item_id}"),
+                                                occ_id,
+                                                style_info,
+                                            )?;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -319,17 +563,31 @@ pub(crate) fn project_to_ir(
             if let Some(rep_id) = map_rec.ref_arg(1) {
                 let mut visiting_maps = BTreeSet::new();
                 visiting_maps.insert(map_id);
+                let map_name = map_def.source_name.clone();
+                let map_tag = format!("map-{map_id}");
                 let mut rep_state = RepDecodeState {
+                    ctx,
+                    ir: &mut ir,
+                    owner_def_id: &map_def_id,
+                    owner_tag: &map_tag,
+                    owner_name: map_name.as_deref(),
                     graph,
                     length_to_mm: unit_factors.length_to_mm,
+                    angle_to_rad: unit_factors.angle_to_rad,
+                    direct,
                     visiting_maps,
                     losses,
                     unsupported_counts: &mut unsupported_geom,
+                    _marker: std::marker::PhantomData,
                 };
-                let items = decode_representation_items(rep_id, depth, &mut rep_state);
+                let items = decode_representation_items(rep_id, depth, &mut rep_state)?;
                 for item in items {
                     match item {
-                        DecodedItem::Mesh { item_id, mesh } => {
+                        DecodedItem::Mesh {
+                            rep_id,
+                            item_id,
+                            mesh,
+                        } => {
                             let Some(tess_id) = emit_tessellation(
                                 ctx,
                                 &mut ir,
@@ -342,6 +600,13 @@ pub(crate) fn project_to_ir(
                             else {
                                 continue;
                             };
+                            layer_targets.record(
+                                item_id,
+                                rep_id,
+                                PresentationItem::Tessellation {
+                                    tessellation: tess_id.clone(),
+                                },
+                            );
                             if let Some(style_info) = style_by_geom_item.get(&item_id) {
                                 emit_tess_binding(
                                     &mut ir,
@@ -353,7 +618,56 @@ pub(crate) fn project_to_ir(
                                 )?;
                             }
                         }
+                        DecodedItem::Brep {
+                            rep_id,
+                            item_id,
+                            body_id,
+                        } => {
+                            map_def.bodies.push(body_id.clone());
+                            layer_targets.record(
+                                item_id,
+                                rep_id,
+                                PresentationItem::Body {
+                                    body: body_id.clone(),
+                                },
+                            );
+                            if let Some(style_info) = style_by_geom_item.get(&item_id) {
+                                emit_body_binding(
+                                    &mut ir,
+                                    &mut emitted_appearances,
+                                    &mut bound_targets,
+                                    &format!("bind-mapbody-{map_id}-{item_id}"),
+                                    body_id,
+                                    style_info,
+                                )?;
+                            }
+                        }
+                        DecodedItem::PointCloud {
+                            rep_id,
+                            item_id,
+                            point_cloud_id,
+                        } => {
+                            layer_targets.record(
+                                item_id,
+                                rep_id,
+                                PresentationItem::PointCloud {
+                                    point_cloud: point_cloud_id,
+                                },
+                            );
+                        }
+                        DecodedItem::TextNote {
+                            rep_id,
+                            item_id,
+                            pmi_id,
+                        } => {
+                            layer_targets.record(
+                                item_id,
+                                rep_id,
+                                PresentationItem::Pmi { annotation: pmi_id },
+                            );
+                        }
                         DecodedItem::Mapped {
+                            rep_id,
                             item_id,
                             map_id: child_map_id,
                             transform,
@@ -378,6 +692,13 @@ pub(crate) fn project_to_ir(
                                 ir.model.occurrences.push(occ);
                                 map_def.occurrences.push(occ_id.clone());
                                 map_def.kind = Some(ProductDefinitionKind::Assembly);
+                                layer_targets.record(
+                                    item_id,
+                                    rep_id,
+                                    PresentationItem::Occurrence {
+                                        occurrence: occ_id.clone(),
+                                    },
+                                );
                                 if let Some(style_info) = style_by_geom_item.get(&item_id) {
                                     emit_occ_binding(
                                         &mut ir,
@@ -487,7 +808,10 @@ pub(crate) fn project_to_ir(
         ir.model.product_definitions.push(map_def);
     }
 
-    // 11. Emit summarized losses for unsupported geometry representation items.
+    // 11. Emit presentation layers from IFCPRESENTATIONLAYERASSIGNMENT / WITHSTYLE and IFCGRID.
+    emit_presentation_layers(ctx, &mut ir, graph, &layer_targets, direct, losses)?;
+
+    // 12. Emit summarized losses for unsupported geometry representation items.
     for (type_name, count) in unsupported_geom {
         losses.push(IfcLossCode::GeometryUnsupported.note(format!(
             "{count} unsupported geometry representation item(s) of type {type_name} skipped"
@@ -495,7 +819,14 @@ pub(crate) fn project_to_ir(
     }
 
     ir.finalize();
+    if let Some(message) = cadmpeg_tessellate::outside_outline(graph.off_outline.get()) {
+        losses.push(IfcLossCode::GeometryInvalid.note(message));
+    }
     Ok((ir, unit_factors))
+}
+
+fn is_grid_or_annotation(upper: &str) -> bool {
+    matches!(upper, "IFCGRID" | "IFCANNOTATION")
 }
 
 fn collect_hierarchy_edges(
@@ -699,222 +1030,6 @@ fn emit_tessellation(
     }
 }
 
-fn ensure_appearance(
-    ir: &mut CadIr,
-    emitted: &mut BTreeMap<u64, AppearanceId>,
-    style: &StyleInfo,
-) -> Result<AppearanceId, CodecError> {
-    if let Some(existing) = emitted.get(&style.style_id) {
-        return Ok(existing.clone());
-    }
-    let id = AppearanceId::mint(format!("ifc:model:appearance#style-{}", style.style_id))
-        .map_err(|e| CodecError::malformed(format_args!("appearance id: {e}")))?;
-    let mut app = Appearance::of_color(id.clone(), "IfcSurfaceStyleRendering", style.color);
-    app.name.clone_from(&style.name);
-    ir.model.appearances.push(app);
-    emitted.insert(style.style_id, id.clone());
-    Ok(id)
-}
-
-fn emit_tess_binding(
-    ir: &mut CadIr,
-    emitted: &mut BTreeMap<u64, AppearanceId>,
-    bound_targets: &mut BTreeSet<String>,
-    key: &str,
-    tess_id: TessellationId,
-    style: &StyleInfo,
-) -> Result<(), CodecError> {
-    if !bound_targets.insert(tess_id.as_str().to_owned()) {
-        return Ok(());
-    }
-    let app_id = ensure_appearance(ir, emitted, style)?;
-    let bind_id = AppearanceBindingId::mint(format!("ifc:model:appearance_binding#{key}"))
-        .map_err(|e| CodecError::malformed(format_args!("binding id: {e}")))?;
-    ir.model.appearance_bindings.push(AppearanceBinding::new(
-        bind_id,
-        AppearanceTarget::Tessellation(tess_id),
-        app_id,
-    ));
-    Ok(())
-}
-
-fn emit_occ_binding(
-    ir: &mut CadIr,
-    emitted: &mut BTreeMap<u64, AppearanceId>,
-    bound_targets: &mut BTreeSet<String>,
-    key: &str,
-    occ_id: OccurrenceId,
-    style: &StyleInfo,
-) -> Result<(), CodecError> {
-    if !bound_targets.insert(occ_id.as_str().to_owned()) {
-        return Ok(());
-    }
-    let app_id = ensure_appearance(ir, emitted, style)?;
-    let bind_id = AppearanceBindingId::mint(format!("ifc:model:appearance_binding#{key}"))
-        .map_err(|e| CodecError::malformed(format_args!("binding id: {e}")))?;
-    let mut binding = AppearanceBinding::new(bind_id, AppearanceTarget::Occurrence(occ_id), app_id);
-    binding.precedence = Some(AppearancePrecedence::Outer);
-    ir.model.appearance_bindings.push(binding);
-    Ok(())
-}
-
-fn index_styled_items(
-    graph: &EntityGraph,
-    direct: DirectText,
-    losses: &mut Vec<LossNote>,
-) -> BTreeMap<u64, StyleInfo> {
-    let mut map = BTreeMap::new();
-    for &styled_id in graph.ids_of_type("IFCSTYLEDITEM") {
-        let Some(rec) = graph.get(styled_id) else {
-            continue;
-        };
-        let Some(geom_id) = rec.ref_arg(0) else {
-            continue;
-        };
-        let Some(styles) = rec.list_arg(1) else {
-            continue;
-        };
-        if let Some(info) = extract_surface_style_from_list(graph, styles, direct, losses) {
-            map.insert(geom_id, info);
-        }
-    }
-    map
-}
-
-fn index_material_styles(
-    graph: &EntityGraph,
-    style_by_geom_item: &BTreeMap<u64, StyleInfo>,
-    direct: DirectText,
-    losses: &mut Vec<LossNote>,
-) -> BTreeMap<u64, StyleInfo> {
-    let mut map = BTreeMap::new();
-    for &mdr_id in graph.ids_of_type("IFCMATERIALDEFINITIONREPRESENTATION") {
-        let Some(mdr) = graph.get(mdr_id) else {
-            continue;
-        };
-        let Some(reps) = mdr.list_arg(2) else {
-            continue;
-        };
-        let Some(mat_id) = mdr.ref_arg(3) else {
-            continue;
-        };
-        for rep_val in reps {
-            let Some(rep_id) = rep_val.as_ref_id() else {
-                continue;
-            };
-            let Some(rep) = graph.get(rep_id) else {
-                continue;
-            };
-            if rep.type_name != "IFCSTYLEDREPRESENTATION" {
-                continue;
-            }
-            let Some(items) = rep.list_arg(3) else {
-                continue;
-            };
-            for item_val in items {
-                let Some(item_id) = item_val.as_ref_id() else {
-                    continue;
-                };
-                if let Some(info) = style_by_geom_item.get(&item_id) {
-                    map.insert(mat_id, info.clone());
-                    break;
-                }
-                if let Some(item_rec) = graph.get(item_id) {
-                    if item_rec.type_name == "IFCSTYLEDITEM" {
-                        if let Some(styles) = item_rec.list_arg(1) {
-                            if let Some(info) =
-                                extract_surface_style_from_list(graph, styles, direct, losses)
-                            {
-                                map.insert(mat_id, info);
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    map
-}
-
-fn extract_surface_style_from_list(
-    graph: &EntityGraph,
-    styles: &[IfcValue],
-    direct: DirectText,
-    losses: &mut Vec<LossNote>,
-) -> Option<StyleInfo> {
-    for val in styles {
-        let Some(id) = val.as_ref_id() else {
-            continue;
-        };
-        let Some(rec) = graph.get(id) else {
-            continue;
-        };
-        match rec.type_name.as_str() {
-            "IFCPRESENTATIONSTYLEASSIGNMENT" => {
-                if let Some(inner) = rec.list_arg(0) {
-                    if let Some(found) =
-                        extract_surface_style_from_list(graph, inner, direct, losses)
-                    {
-                        return Some(found);
-                    }
-                }
-            }
-            "IFCSURFACESTYLE" => {
-                let style_name = rec.string_arg(0, direct, losses);
-                let Some(elem_list) = rec.list_arg(2) else {
-                    continue;
-                };
-                for elem_val in elem_list {
-                    let Some(elem_id) = elem_val.as_ref_id() else {
-                        continue;
-                    };
-                    let Some(elem) = graph.get(elem_id) else {
-                        continue;
-                    };
-                    if elem.type_name == "IFCSURFACESTYLERENDERING"
-                        || elem.type_name == "IFCSURFACESTYLESHADING"
-                    {
-                        let Some(col_id) = elem.ref_arg(0) else {
-                            continue;
-                        };
-                        let Some(col_rec) = graph.get(col_id) else {
-                            continue;
-                        };
-                        if col_rec.type_name != "IFCCOLOURRGB" {
-                            continue;
-                        }
-                        let (Some(r), Some(g), Some(b)) = (
-                            col_rec.number_arg(1),
-                            col_rec.number_arg(2),
-                            col_rec.number_arg(3),
-                        ) else {
-                            continue;
-                        };
-                        let transparency = elem.number_arg(1).unwrap_or(0.0).clamp(0.0, 1.0);
-                        let alpha = 1.0 - transparency;
-                        let Some(color) = Color::new(
-                            r.clamp(0.0, 1.0),
-                            g.clamp(0.0, 1.0),
-                            b.clamp(0.0, 1.0),
-                            alpha,
-                        ) else {
-                            continue;
-                        };
-                        return Some(StyleInfo {
-                            style_id: elem_id,
-                            name: style_name,
-                            color,
-                        });
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 type SemanticRelations = (
     BTreeMap<u64, Vec<u64>>,
     BTreeMap<u64, Vec<u64>>,
@@ -986,187 +1101,57 @@ fn index_semantic_relations(graph: &EntityGraph, losses: &mut Vec<LossNote>) -> 
     (types_by_obj, psets_by_obj, material_by_obj)
 }
 
-fn resolve_type_style(
-    graph: &EntityGraph,
-    type_ids: &[u64],
-    style_by_geom_item: &BTreeMap<u64, StyleInfo>,
-    _direct: DirectText,
-    _losses: &mut Vec<LossNote>,
-) -> Option<StyleInfo> {
-    for &type_id in type_ids {
-        let Some(type_rec) = graph.get(type_id) else {
+fn index_void_fill_relations(graph: &EntityGraph) -> VoidFillLinks {
+    let mut links = VoidFillLinks::default();
+    for &rel_id in graph.ids_of_type("IFCRELVOIDSELEMENT") {
+        let Some(rel) = graph.get(rel_id) else {
             continue;
         };
-        // IFCTYPEPRODUCT.RepresentationMaps is arg 6.
-        let Some(rep_maps) = type_rec.list_arg(6) else {
+        if let (Some(elem_id), Some(opening_id)) = (rel.ref_arg(4), rel.ref_arg(5)) {
+            links
+                .voided_by
+                .entry(elem_id)
+                .or_default()
+                .insert(opening_id);
+            links
+                .voids_element
+                .entry(opening_id)
+                .or_default()
+                .insert(elem_id);
+        }
+    }
+    for &rel_id in graph.ids_of_type("IFCRELFILLSELEMENT") {
+        let Some(rel) = graph.get(rel_id) else {
             continue;
         };
-        for map_val in rep_maps {
-            let Some(map_id) = map_val.as_ref_id() else {
-                continue;
-            };
-            let Some(map_rec) = graph.get(map_id) else {
-                continue;
-            };
-            let Some(rep_id) = map_rec.ref_arg(1) else {
-                continue;
-            };
-            let Some(rep) = graph.get(rep_id) else {
-                continue;
-            };
-            if let Some(items) = rep.list_arg(3) {
-                for item_val in items {
-                    if let Some(item_id) = item_val.as_ref_id() {
-                        if let Some(style) = style_by_geom_item.get(&item_id) {
-                            return Some(style.clone());
-                        }
-                    }
-                }
-            }
+        if let (Some(opening_id), Some(fill_id)) = (rel.ref_arg(4), rel.ref_arg(5)) {
+            links
+                .filled_by
+                .entry(opening_id)
+                .or_default()
+                .insert(fill_id);
+            links
+                .fills_opening
+                .entry(fill_id)
+                .or_default()
+                .insert(opening_id);
         }
     }
-    None
+    links
 }
 
-fn resolve_effective_material(
-    graph: &EntityGraph,
-    obj_id: u64,
-    type_ids: &[u64],
-    material_by_obj: &BTreeMap<u64, u64>,
-    material_style_by_mat: &BTreeMap<u64, StyleInfo>,
-    direct: DirectText,
-    losses: &mut Vec<LossNote>,
-) -> Option<MaterialInfo> {
-    let mat_id = material_by_obj.get(&obj_id).copied().or_else(|| {
-        type_ids
-            .iter()
-            .find_map(|tid| material_by_obj.get(tid).copied())
-    })?;
-    decode_material_info(graph, mat_id, material_style_by_mat, direct, losses)
-}
-
-fn decode_material_info(
-    graph: &EntityGraph,
-    mat_id: u64,
-    material_style_by_mat: &BTreeMap<u64, StyleInfo>,
-    direct: DirectText,
-    losses: &mut Vec<LossNote>,
-) -> Option<MaterialInfo> {
-    let rec = graph.get(mat_id)?;
-    let mut info = MaterialInfo {
-        style: material_style_by_mat.get(&mat_id).cloned(),
-        ..MaterialInfo::default()
-    };
-    match rec.type_name.as_str() {
-        "IFCMATERIAL" => {
-            info.name = rec.string_arg(0, direct, losses);
-            info.category = rec.string_arg(2, direct, losses);
-            Some(info)
-        }
-        "IFCMATERIALLAYERSETUSAGE" => {
-            let set_id = rec.ref_arg(0)?;
-            let mut inner =
-                decode_material_info(graph, set_id, material_style_by_mat, direct, losses)?;
-            if inner.style.is_none() {
-                inner.style = info.style;
-            }
-            Some(inner)
-        }
-        "IFCMATERIALLAYERSET" => {
-            info.name = rec.string_arg(1, direct, losses);
-            if let Some(layer_refs) = rec.list_arg(0) {
-                for lref in layer_refs {
-                    let Some(lid) = lref.as_ref_id() else {
-                        continue;
-                    };
-                    let Some(layer) = graph.get(lid) else {
-                        continue;
-                    };
-                    if layer.type_name != "IFCMATERIALLAYER" {
-                        continue;
-                    }
-                    let mat_name = layer
-                        .ref_arg(0)
-                        .and_then(|mid| graph.get(mid))
-                        .and_then(|m| m.string_arg(0, direct, losses));
-                    if info.style.is_none() {
-                        info.style = layer
-                            .ref_arg(0)
-                            .and_then(|mid| material_style_by_mat.get(&mid).cloned());
-                    }
-                    if let Some(name) = mat_name {
-                        if let Some(thickness) = layer.number_arg(1) {
-                            info.layers.push(format!("{name}:{thickness}"));
-                        } else {
-                            info.layers.push(name);
-                        }
-                    }
-                }
-            }
-            Some(info)
-        }
-        "IFCMATERIALCONSTITUENTSET" => {
-            info.name = rec.string_arg(0, direct, losses);
-            if let Some(const_refs) = rec.list_arg(2) {
-                for cref in const_refs {
-                    let Some(cid) = cref.as_ref_id() else {
-                        continue;
-                    };
-                    let Some(c) = graph.get(cid) else {
-                        continue;
-                    };
-                    if c.type_name != "IFCMATERIALCONSTITUENT" {
-                        continue;
-                    }
-                    let cname = c.string_arg(0, direct, losses);
-                    let mname = c
-                        .ref_arg(2)
-                        .and_then(|mid| graph.get(mid))
-                        .and_then(|m| m.string_arg(0, direct, losses));
-                    if info.style.is_none() {
-                        info.style = c
-                            .ref_arg(2)
-                            .and_then(|mid| material_style_by_mat.get(&mid).cloned());
-                    }
-                    match (cname, mname) {
-                        (Some(cn), Some(mn)) => info.constituents.push(format!("{cn}={mn}")),
-                        (Some(cn), None) => info.constituents.push(cn),
-                        (None, Some(mn)) => info.constituents.push(mn),
-                        (None, None) => {}
-                    }
-                }
-            }
-            Some(info)
-        }
-        "IFCMATERIALLIST" => {
-            if let Some(mat_refs) = rec.list_arg(0) {
-                for mref in mat_refs {
-                    let Some(mid) = mref.as_ref_id() else {
-                        continue;
-                    };
-                    if info.style.is_none() {
-                        info.style = material_style_by_mat.get(&mid).cloned();
-                    }
-                    if let Some(m) = graph.get(mid).and_then(|m| m.string_arg(0, direct, losses)) {
-                        info.layers.push(m);
-                    }
-                }
-            }
-            Some(info)
-        }
-        other => {
-            losses.push(IfcLossCode::MaterialUnsupported.note(format!(
-                "unsupported material association entity {other} #{mat_id}"
-            )));
-            None
-        }
-    }
+fn format_ref_set(ids: &BTreeSet<u64>) -> String {
+    ids.iter()
+        .map(|id| format!("#{id}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 struct AttrContext<'a> {
     graph: &'a EntityGraph,
     units: &'a UnitFactors,
     psets_by_obj: &'a BTreeMap<u64, Vec<u64>>,
+    void_fill: &'a VoidFillLinks,
     direct: DirectText,
     def_id: &'a ProductDefinitionId,
     def_key: &'a str,
@@ -1272,6 +1257,38 @@ fn emit_entity_attributes(
                 AttributeValue::String(mat.constituents.join("; ")),
             );
         }
+        if !mat.profiles.is_empty() {
+            attrs.insert(
+                "ifc.material.profiles".to_owned(),
+                AttributeValue::String(mat.profiles.join("; ")),
+            );
+        }
+    }
+
+    // Void and fill relationship metadata.
+    if let Some(ids) = ctx.void_fill.voided_by.get(&rec.id) {
+        attrs.insert(
+            "ifc.voided_by".to_owned(),
+            AttributeValue::String(format_ref_set(ids)),
+        );
+    }
+    if let Some(ids) = ctx.void_fill.voids_element.get(&rec.id) {
+        attrs.insert(
+            "ifc.voids_element".to_owned(),
+            AttributeValue::String(format_ref_set(ids)),
+        );
+    }
+    if let Some(ids) = ctx.void_fill.filled_by.get(&rec.id) {
+        attrs.insert(
+            "ifc.filled_by".to_owned(),
+            AttributeValue::String(format_ref_set(ids)),
+        );
+    }
+    if let Some(ids) = ctx.void_fill.fills_opening.get(&rec.id) {
+        attrs.insert(
+            "ifc.fills_opening".to_owned(),
+            AttributeValue::String(format_ref_set(ids)),
+        );
     }
 
     for (seq, (name, value)) in attrs.into_iter().enumerate() {
@@ -1307,25 +1324,20 @@ fn collect_property_definition(
             let Some(props) = pdef.list_arg(4) else {
                 return;
             };
+            let mut visiting = BTreeSet::new();
+            let mut prop_ctx = PropCtx {
+                graph,
+                units,
+                direct,
+                visiting: &mut visiting,
+                out,
+                losses,
+            };
             for prop_val in props {
                 let Some(prop_id) = prop_val.as_ref_id() else {
                     continue;
                 };
-                let Some(prop) = graph.get(prop_id) else {
-                    continue;
-                };
-                if prop.type_name != "IFCPROPERTYSINGLEVALUE" {
-                    continue;
-                }
-                let Some(prop_name) = prop.string_arg(0, direct, losses) else {
-                    continue;
-                };
-                let Some(nominal) = prop.arg(2) else {
-                    continue;
-                };
-                if let Some(val) = decode_property_value(nominal, units, direct, losses) {
-                    out.insert(format!("{set_name}.{prop_name}"), val);
-                }
+                collect_property_item(&mut prop_ctx, prop_id, &set_name, 0);
             }
         }
         "IFCELEMENTQUANTITY" => {
@@ -1345,19 +1357,23 @@ fn collect_property_definition(
                 let Some(raw) = q.number_arg(3) else {
                     continue;
                 };
+                let q_units = units.with_override(graph, q.ref_arg(2), direct);
                 let val = match q.type_name.as_str() {
                     "IFCQUANTITYLENGTH" => {
-                        AttributeValue::quantity(raw * units.length_to_mm, Quantity::LENGTH)
+                        AttributeValue::quantity(raw * q_units.length_to_mm, Quantity::LENGTH)
                     }
                     "IFCQUANTITYAREA" => {
-                        AttributeValue::quantity(raw * units.area_to_mm2, Quantity::AREA)
+                        AttributeValue::quantity(raw * q_units.area_to_mm2, Quantity::AREA)
                     }
                     "IFCQUANTITYVOLUME" => AttributeValue::quantity(
-                        raw * units.volume_to_mm3,
+                        raw * q_units.volume_to_mm3,
                         Quantity::of(3, 0, 0, 0),
                     ),
                     "IFCQUANTITYWEIGHT" => {
-                        AttributeValue::quantity(raw * units.mass_to_kg, Quantity::of(0, 1, 0, 0))
+                        AttributeValue::quantity(raw * q_units.mass_to_kg, Quantity::of(0, 1, 0, 0))
+                    }
+                    "IFCQUANTITYTIME" => {
+                        AttributeValue::quantity(raw * q_units.time_to_s, Quantity::of(0, 0, 0, 1))
                     }
                     "IFCQUANTITYCOUNT" => q
                         .arg(3)
@@ -1372,6 +1388,154 @@ fn collect_property_definition(
             }
         }
         _ => {}
+    }
+}
+
+struct PropCtx<'a> {
+    graph: &'a EntityGraph,
+    units: &'a UnitFactors,
+    direct: DirectText,
+    visiting: &'a mut BTreeSet<u64>,
+    out: &'a mut BTreeMap<String, AttributeValue>,
+    losses: &'a mut Vec<LossNote>,
+}
+
+fn collect_property_item(ctx: &mut PropCtx<'_>, prop_id: u64, prefix: &str, depth: usize) {
+    let graph = ctx.graph;
+    let units = ctx.units;
+    let direct = ctx.direct;
+    if depth >= MAX_COMPLEX_PROP_DEPTH || !ctx.visiting.insert(prop_id) {
+        return;
+    }
+    let Some(prop) = graph.get(prop_id) else {
+        ctx.visiting.remove(&prop_id);
+        return;
+    };
+    let Some(prop_name) = prop.string_arg(0, direct, ctx.losses) else {
+        ctx.visiting.remove(&prop_id);
+        return;
+    };
+    let key = format!("{prefix}.{prop_name}");
+    match prop.type_name.as_str() {
+        "IFCPROPERTYSINGLEVALUE" => {
+            if let Some(nominal) = prop.arg(2) {
+                let eff_units = units.with_override(graph, prop.ref_arg(3), direct);
+                if let Some(val) = decode_property_value(nominal, &eff_units, direct, ctx.losses) {
+                    ctx.out.insert(key, val);
+                }
+            }
+        }
+        "IFCPROPERTYENUMERATEDVALUE" => {
+            if let Some(items) = prop.list_arg(2) {
+                let decoded: Vec<AttributeValue> = items
+                    .iter()
+                    .filter_map(|v| decode_property_value(v, units, direct, ctx.losses))
+                    .collect();
+                if decoded.len() == 1 {
+                    if let Some(only) = decoded.into_iter().next() {
+                        ctx.out.insert(key, only);
+                    }
+                } else if !decoded.is_empty() {
+                    let joined = decoded
+                        .iter()
+                        .map(format_attr_value)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    ctx.out.insert(key, AttributeValue::String(joined));
+                }
+            }
+        }
+        "IFCPROPERTYLISTVALUE" => {
+            if let Some(items) = prop.list_arg(2) {
+                let eff_units = units.with_override(graph, prop.ref_arg(3), direct);
+                let decoded: Vec<AttributeValue> = items
+                    .iter()
+                    .filter_map(|v| decode_property_value(v, &eff_units, direct, ctx.losses))
+                    .collect();
+                if decoded.len() == 1 {
+                    if let Some(only) = decoded.into_iter().next() {
+                        ctx.out.insert(key, only);
+                    }
+                } else if !decoded.is_empty() {
+                    let joined = decoded
+                        .iter()
+                        .map(format_attr_value)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    ctx.out.insert(key, AttributeValue::String(joined));
+                }
+            }
+        }
+        "IFCPROPERTYBOUNDEDVALUE" => {
+            let eff_units = units.with_override(graph, prop.ref_arg(4), direct);
+            if let Some(upper) = prop.arg(2) {
+                if let Some(val) = decode_property_value(upper, &eff_units, direct, ctx.losses) {
+                    ctx.out.insert(format!("{key}.UpperBound"), val);
+                }
+            }
+            if let Some(lower) = prop.arg(3) {
+                if let Some(val) = decode_property_value(lower, &eff_units, direct, ctx.losses) {
+                    ctx.out.insert(format!("{key}.LowerBound"), val);
+                }
+            }
+            if let Some(setpoint) = prop.arg(5) {
+                if let Some(val) = decode_property_value(setpoint, &eff_units, direct, ctx.losses) {
+                    ctx.out.insert(format!("{key}.SetPoint"), val);
+                }
+            }
+        }
+        "IFCPROPERTYTABLEVALUE" => {
+            let def_units = units.with_override(graph, prop.ref_arg(5), direct);
+            let val_units = units.with_override(graph, prop.ref_arg(6), direct);
+            let defining = prop.list_arg(2).unwrap_or(&[]);
+            let defined = prop.list_arg(3).unwrap_or(&[]);
+            let count = defining.len().max(defined.len());
+            let mut pairs = Vec::new();
+            for i in 0..count {
+                let k_str = defining
+                    .get(i)
+                    .and_then(|v| decode_property_value(v, &def_units, direct, ctx.losses))
+                    .map(|v| format_attr_value(&v));
+                let v_str = defined
+                    .get(i)
+                    .and_then(|v| decode_property_value(v, &val_units, direct, ctx.losses))
+                    .map(|v| format_attr_value(&v));
+                match (k_str, v_str) {
+                    (Some(k), Some(v)) => pairs.push(format!("{k}={v}")),
+                    (Some(k), None) => pairs.push(k),
+                    (None, Some(v)) => pairs.push(v),
+                    (None, None) => {}
+                }
+            }
+            if !pairs.is_empty() {
+                ctx.out
+                    .insert(key, AttributeValue::String(pairs.join("; ")));
+            }
+        }
+        "IFCCOMPLEXPROPERTY" => {
+            if let Some(children) = prop.list_arg(3) {
+                if let Some(next_depth) = depth.checked_add(1) {
+                    for child in children {
+                        if let Some(child_id) = child.as_ref_id() {
+                            collect_property_item(ctx, child_id, &key, next_depth);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    ctx.visiting.remove(&prop_id);
+}
+
+fn format_attr_value(val: &AttributeValue) -> String {
+    match val {
+        AttributeValue::String(s) | AttributeValue::Reference(s) => s.clone(),
+        AttributeValue::Boolean(b) => b.to_string(),
+        AttributeValue::Integer(i) => i.to_string(),
+        AttributeValue::Float(f) => format!("{}", f.get()),
+        AttributeValue::Quantity { value, .. } => format!("{}", value.get()),
+        _ => format!("{val:?}"),
     }
 }
 
@@ -1418,6 +1582,9 @@ fn decode_property_value(
                 }
                 "IFCPLANEANGLEMEASURE" | "IFCPOSITIVEPLANEANGLEMEASURE" => {
                     return AttributeValue::quantity(r * units.angle_to_rad, Quantity::ANGLE);
+                }
+                "IFCTIMEMEASURE" => {
+                    return AttributeValue::quantity(r * units.time_to_s, Quantity::of(0, 0, 0, 1));
                 }
                 _ => *r,
             };

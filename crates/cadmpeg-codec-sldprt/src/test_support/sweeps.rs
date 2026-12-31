@@ -51,6 +51,16 @@ pub(crate) fn sweep_operand(
     (contact, source, options)
 }
 
+/// Gives the 105 bytes of sweep options `options` the form that holds a twist.
+pub(crate) fn put_sweep_twist(options: &mut [u8], twist: f64, turns: f64) {
+    options[4] = 8;
+    options[34] = 2;
+    options[56..60].copy_from_slice(&1u32.to_le_bytes());
+    options[60..64].copy_from_slice(&1u32.to_le_bytes());
+    options[64..72].copy_from_slice(&twist.to_le_bytes());
+    options[72..80].copy_from_slice(&turns.to_le_bytes());
+}
+
 pub(crate) fn put_component_reference(
     payload: &mut [u8],
     prefix: usize,

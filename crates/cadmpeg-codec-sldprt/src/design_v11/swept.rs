@@ -15,6 +15,7 @@ use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
@@ -43,11 +44,15 @@ pub(super) struct Context<'a> {
     pub(super) spatial: &'a [super::sketch::spatial::Restated],
     pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     pub(super) entities: &'a [SketchEntity<Planar>],
+    /// The ends of each planar curve that states none, as evaluated.
+    pub(super) evaluated_ends: &'a HashMap<SketchEntityId, [FinitePoint2; 2]>,
     pub(super) merged: &'a [(SketchEntity<Planar>, SketchEntityId)],
     pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
     /// Each point that a record of a planar sketch states, with its helper kind.
     pub(super) point_records:
         &'a HashMap<SketchEntityId, Option<crate::design_read::sketches::Helper>>,
+    /// The curves that are pieces of the carrier of another curve of their sketch.
+    pub(super) pieces: HashSet<SketchEntityId>,
     pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     /// The entities that their sketch deleted.
     pub(super) deleted: &'a HashSet<SketchEntityId>,

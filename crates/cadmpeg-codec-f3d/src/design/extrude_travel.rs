@@ -24,7 +24,7 @@ use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExtrudeTravel {
@@ -352,9 +352,7 @@ impl<P> Numbers<P> {
             };
             let agrees = |value: f64| {
                 let value = if magnitude { value.abs() } else { value };
-                lane.is_none_or(|lane| {
-                    crate::design::constraints::scalar_close_at(lane, value, eps)
-                })
+                lane.is_none_or(|lane| cadmpeg_ir::scalar::scalar_close_at(lane, value, eps))
             };
             match held(role, quantity) {
                 Held::Absent => lane.map(|value| Stored {

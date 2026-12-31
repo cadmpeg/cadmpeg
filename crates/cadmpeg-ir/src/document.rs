@@ -20,12 +20,10 @@ use std::hash::Hash;
 
 #[cfg(test)]
 use crate::brep::{CurveWire, SurfaceWire};
-#[cfg(test)]
-use crate::ids::{CurveId, SurfaceId};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 #[cfg(test)]
-use serde::ser::{SerializeMap, SerializeSeq, SerializeStruct};
+use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext, Omissions};
@@ -40,7 +38,7 @@ use crate::native::unknown::NativeUnknownRecord;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
 use crate::subd::SubdSurface;
-use crate::tessellation::Tessellation;
+use crate::tessellation::{Meshed, Tessellation};
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
@@ -112,7 +110,7 @@ macro_rules! classified_arena_registry {
             solver_settings: $crate::physics::solver::SolverSettings, model, model, "Solver settings arena.", [];
             declared_measures: $crate::declared_measures::DeclaredMeasure, model, model, "Declared measure arena.", [];
             point_clouds: $crate::point_cloud::PointCloud, model, model, "Point cloud arena.", [];
-            saved_views: $crate::views::SavedView, model, model, "Saved view arena.", [];
+            saved_views: $crate::views::SavedView, model, model, "Saved view arena.", [serde(default, skip_serializing_if = "Vec::is_empty")];
             scopes: $crate::design::scope::DesignScope, design, design, "The design scopes, one per product definition that has a design.", [];
             containers: $crate::design::container::Container, design, design, "The ordered and unordered containers of the scopes' histories.", [];
             features: $crate::design::feature::Feature, design, design, "The features of the scopes' histories.", [];
@@ -130,12 +128,12 @@ macro_rules! classified_arena_registry {
             arrangements: $crate::design::configuration::Arrangement, design, design, "The arrangements of the scopes' occurrences.", [];
             publications: $crate::design::configuration::Publication, design, design, "The publications: named entry points into the scopes.", [];
             evaluations: $crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states, and aliases of current states.", [];
-            welds: $crate::design::weld::Weld, design, design, "The welds of the scopes.", [];
-            cable_routes: $crate::design::route::CableRoute, design, design, "The cable routes of the scopes.", [];
-            motion_studies: $crate::design::motion::MotionStudy, design, design, "The motion studies of the scopes.", [];
-            motion_traces: $crate::design::motion::MotionTrace, design, design, "The curves that points trace under a motion.", [];
-            contact_sets: $crate::design::motion::ContactSet, design, design, "The contact sets of the scopes.", [];
-            configuration_rules: $crate::design::configuration_rules::ConfigurationRules, design, design, "The conditional configuration rules, one list per scope that has rules.", [];
+            welds: $crate::design::weld::Weld, design, design, "The welds of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            cable_routes: $crate::design::route::CableRoute, design, design, "The cable routes of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            motion_studies: $crate::design::motion::MotionStudy, design, design, "The motion studies of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            motion_traces: $crate::design::motion::MotionTrace, design, design, "The curves that points trace under a motion.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            contact_sets: $crate::design::motion::ContactSet, design, design, "The contact sets of the scopes.", [serde(default, skip_serializing_if = "Vec::is_empty")];
+            configuration_rules: $crate::design::configuration_rules::ConfigurationRules, design, design, "The conditional configuration rules, one list per scope that has rules.", [serde(default, skip_serializing_if = "Vec::is_empty")];
             setups: $crate::process::setup::Setup, process, process, "The setups: placements of workpieces on a machine.", [];
             operations: $crate::process::operation::Operation, process, process, "The operations and modifiers of the setups.", [];
             features: $crate::process::feature::MachiningFeature, process, process, "The machining features.", [];
@@ -475,6 +473,7 @@ macro_rules! declare_design {
         #[serde(deny_unknown_fields)]
         pub struct Design {
             $(
+                $(#[$attribute])*
                 #[doc = $doc]
                 pub $field: Vec<$ty>,
             )*
@@ -488,7 +487,7 @@ macro_rules! declare_design {
         /// Every design arena borrowed in canonical identity order.
         #[derive(Serialize)]
         pub(crate) struct SortedDesign<'a> {
-            $(#[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
             names: &'a crate::design::names::NameTable,
         }
 
@@ -497,7 +496,7 @@ macro_rules! declare_design {
         #[derive(Serialize)]
         #[serde(rename = "Design")]
         struct DesignWriteWire<'a> {
-            $(#[serde(serialize_with = "crate::arena_records::records")] $field: &'a Vec<$ty>,)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: &'a Vec<$ty>,)*
             names: &'a crate::design::names::NameTable,
         }
 
@@ -764,6 +763,18 @@ macro_rules! assert_arena_records {
     };
 }
 
+/// Whether the canonical form omits an arena with these registry attributes
+/// while it is empty (§3.6). The one attribute that the registry states omits it.
+macro_rules! omitted_while_empty {
+    () => {
+        false
+    };
+    ($attribute:meta) => {
+        true
+    };
+}
+pub(crate) use omitted_while_empty;
+
 macro_rules! declare_arena_name {
     ($($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         /// Name of a registered neutral arena.
@@ -811,6 +822,16 @@ macro_rules! declare_arena_name {
             #[must_use]
             pub const fn home(self) -> ArenaHome {
                 self.home
+            }
+
+            /// Whether the canonical form omits this arena while it is empty.
+            /// A home that does not hold such an arena states an empty one.
+            #[must_use]
+            pub fn omitted_while_empty(self) -> bool {
+                $(if self.key == stringify!($field) && self.home.as_str() == stringify!($home) {
+                    return omitted_while_empty!($($attribute),*);
+                })*
+                false
             }
 
             /// Parse an arena name.
@@ -1112,102 +1133,19 @@ pub(crate) struct GeometrySnapshot<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     kind: &'a str,
-    curves: ProceduralCurveRows<'a>,
-    surfaces: ProceduralSurfaceRows<'a>,
+    curves: Vec<crate::brep::ProceduralWire<'a, Curve>>,
+    surfaces: Vec<crate::brep::ProceduralWire<'a, Surface>>,
 }
 
 #[cfg(test)]
-struct SurfaceRows<'a>(&'a [Surface]);
+struct WireRows<'a, T, W>(&'a [T], fn(&'a T) -> W);
 
 #[cfg(test)]
-impl Serialize for SurfaceRows<'_> {
+impl<T, W: Serialize> Serialize for WireRows<'_, T, W> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for surface in self.0 {
-            sequence.serialize_element(&SurfaceWire(surface))?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct CurveRows<'a>(&'a [Curve]);
-
-#[cfg(test)]
-impl Serialize for CurveRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for curve in self.0 {
-            sequence.serialize_element(&CurveWire(curve))?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct ProceduralSurfaceRows<'a>(Vec<(Option<&'a SurfaceId>, &'a ProceduralSurface)>);
-
-#[cfg(test)]
-impl Serialize for ProceduralSurfaceRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Row<'a> {
-            owner: &'a SurfaceId,
-            procedural: &'a ProceduralSurface,
-        }
-        impl Serialize for Row<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut state = serializer.serialize_struct("ProceduralSurfaceRow", 4)?;
-                state.serialize_field("id", &self.procedural.id)?;
-                state.serialize_field("surface", self.owner)?;
-                state.serialize_field("definition", self.procedural.definition())?;
-                if let Some(bounds) = self.procedural.record_bounds() {
-                    state.serialize_field("record_bounds", &bounds)?;
-                }
-                state.end()
-            }
-        }
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for &(owner, procedural) in &self.0 {
-            let owner = owner.ok_or_else(|| {
-                serde::ser::Error::custom(format_args!(
-                    "procedural surface {} has no unique owning surface",
-                    procedural.id
-                ))
-            })?;
-            sequence.serialize_element(&Row { owner, procedural })?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct ProceduralCurveRows<'a>(Vec<(Option<&'a CurveId>, &'a ProceduralCurve)>);
-
-#[cfg(test)]
-impl Serialize for ProceduralCurveRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Row<'a> {
-            owner: &'a CurveId,
-            procedural: &'a ProceduralCurve,
-        }
-        impl Serialize for Row<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut state = serializer.serialize_struct("ProceduralCurveRow", 3)?;
-                state.serialize_field("id", &self.procedural.id)?;
-                state.serialize_field("curve", self.owner)?;
-                state.serialize_field("definition", self.procedural.definition())?;
-                state.end()
-            }
-        }
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for &(owner, procedural) in &self.0 {
-            let owner = owner.ok_or_else(|| {
-                serde::ser::Error::custom(format_args!(
-                    "procedural curve {} has no unique owning curve",
-                    procedural.id
-                ))
-            })?;
-            sequence.serialize_element(&Row { owner, procedural })?;
+        for item in self.0 {
+            sequence.serialize_element(&(self.1)(item))?;
         }
         sequence.end()
     }
@@ -1220,7 +1158,7 @@ impl Serialize for GeometrySnapshot<'_> {
         let mut map = serializer.serialize_map(Some(16))?;
         map.serialize_entry("bodies", &geometry.bodies)?;
         map.serialize_entry("coedges", &geometry.coedges)?;
-        map.serialize_entry("curves", &CurveRows(&geometry.curves))?;
+        map.serialize_entry("curves", &WireRows(&geometry.curves, CurveWire))?;
         map.serialize_entry("edges", &geometry.edges)?;
         map.serialize_entry("faces", &geometry.faces)?;
         map.serialize_entry("kind", self.kind)?;
@@ -1231,7 +1169,7 @@ impl Serialize for GeometrySnapshot<'_> {
         map.serialize_entry("procedural_surfaces", &self.surfaces)?;
         map.serialize_entry("regions", &geometry.regions)?;
         map.serialize_entry("shells", &geometry.shells)?;
-        map.serialize_entry("surfaces", &SurfaceRows(&geometry.surfaces))?;
+        map.serialize_entry("surfaces", &WireRows(&geometry.surfaces, SurfaceWire))?;
         map.serialize_entry("tessellations", self.tessellations)?;
         map.serialize_entry("vertices", &geometry.vertices)?;
         map.end()
@@ -1286,7 +1224,10 @@ impl Topology {
             let owners = self.procedural_curve_owners();
             self.procedural_curves
                 .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .map(|procedural| crate::brep::ProceduralWire::<Curve> {
+                    owner: owners.get(procedural.id.as_str()),
+                    procedural,
+                })
                 .collect()
         };
         let surfaces = if self.procedural_surfaces.is_empty() {
@@ -1295,15 +1236,18 @@ impl Topology {
             let owners = self.procedural_surface_owners();
             self.procedural_surfaces
                 .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .map(|procedural| crate::brep::ProceduralWire::<Surface> {
+                    owner: owners.get(procedural.id.as_str()),
+                    procedural,
+                })
                 .collect()
         };
         GeometrySnapshot {
             geometry: self,
             tessellations: &model.tessellations,
             kind,
-            curves: ProceduralCurveRows(curves),
-            surfaces: ProceduralSurfaceRows(surfaces),
+            curves,
+            surfaces,
         }
     }
 }
@@ -2112,6 +2056,20 @@ impl CadIr {
         self.geometry.has_transferred_geometry()
             || !self.model.tessellations.is_empty()
             || !self.model.point_clouds.is_empty()
+    }
+
+    /// Returns whether the document holds geometry that no display mesh
+    /// stands for: a geometry carrier, a point cloud, or a mesh that is itself
+    /// geometry of its definition.
+    #[must_use]
+    pub fn has_geometry_besides_display_meshes(&self) -> bool {
+        self.geometry.has_transferred_geometry()
+            || !self.model.point_clouds.is_empty()
+            || self
+                .model
+                .tessellations
+                .iter()
+                .any(|tessellation| matches!(tessellation.of, Meshed::Definition { .. }))
     }
 
     /// Strict parser for tests that refuses any addition to the document.

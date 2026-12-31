@@ -83,6 +83,7 @@ struct Totals {
     t_junction_splits: usize,
     crack_merged_points: usize,
     fine_weld_bodies: usize,
+    nesting_budget_exhausted_bodies: usize,
     reversed_bodies: Vec<String>,
     reversed_components: usize,
 }
@@ -1174,6 +1175,11 @@ pub(super) fn emit(
                     usize::from(summary.fine_weld),
                     "fine weld body total overflow",
                 )?;
+                bump_by(
+                    &mut totals.nesting_budget_exhausted_bodies,
+                    usize::from(summary.nesting_budget_exhausted > 0),
+                    "exhausted nesting body total overflow",
+                )?;
                 if summary.reversed {
                     totals.reversed_bodies.push(name.clone());
                     bump_by(
@@ -1377,6 +1383,12 @@ pub(super) fn emit(
         clauses.push(format!(
             "{} bodies welded finer to keep features as thin as the weld tolerance",
             totals.fine_weld_bodies
+        ));
+    }
+    if totals.nesting_budget_exhausted_bodies > 0 {
+        clauses.push(format!(
+            "{} bodies hit the nesting ray-test budget; remaining shells were left unnested",
+            totals.nesting_budget_exhausted_bodies
         ));
     }
     let repairs = if clauses.is_empty() {
@@ -2166,5 +2178,107 @@ mod tests {
             run_with_limit(exact - 1, true),
             Err(CodecError::ResourceLimit(_))
         ));
+    }
+
+    #[test]
+    fn mirrored_single_part_preserves_outward_winding_and_normals() {
+        let mirror = [
+            -1.0_f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        let face_normals: [[f32; 3]; 6] = [
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ];
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0")
+            .open("part")
+            .modelling_matrix(&mirror)
+            .open("/include library/shared/body0");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close()
+            .include("/include library/shared/body0")
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            let mut raw = vec![b'S', 0x0e];
+            raw.extend_from_slice(&u32::try_from(idx).unwrap().to_le_bytes());
+            raw.push(0);
+            raw.extend_from_slice(&u32::try_from(points.len()).unwrap().to_le_bytes());
+            for point in &points {
+                for component in point {
+                    raw.extend_from_slice(&component.to_le_bytes());
+                }
+            }
+            let mut list = vec![8_u8];
+            for strip in &strips {
+                list.push(u8::try_from(strip.len()).unwrap());
+                for &vertex in strip {
+                    list.push(u8::try_from(vertex).unwrap());
+                }
+            }
+            raw.push(1);
+            raw.extend_from_slice(&u32::try_from(list.len()).unwrap().to_le_bytes());
+            raw.extend_from_slice(&list);
+            raw.push(17);
+            for _ in 0..points.len() {
+                for component in face_normals[idx] {
+                    raw.extend_from_slice(&component.to_le_bytes());
+                }
+            }
+            raw.push(0);
+            s.raw(&raw);
+        }
+        s.separator().trailer_and_end();
+
+        let (ir, losses) = decode(&part_package(&s.into_bytes()));
+        assert!(
+            !losses.iter().any(|l| l.message.contains("were reversed")),
+            "mirrored body should already face outward: {losses:?}"
+        );
+        let tess = &ir.model.tessellations[0];
+        let positions = tess.vertices();
+        let normals = tess.vertex_normals();
+        assert_eq!(normals.len(), positions.len());
+        let origin = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
+        let mut signed_volume = 0.0_f64;
+        for [a, b, c] in tess.triangles() {
+            let p = |idx: u32| positions[usize::try_from(idx).unwrap()].get();
+            let (pa, pb, pc) = (p(a), p(b), p(c));
+            let face_normal = pb.vector_from(pa).cross(pc.vector_from(pa));
+            let vn = normals[usize::try_from(a).unwrap()].get();
+            assert!(
+                vn.dot(face_normal) > 0.0,
+                "vertex normal {vn:?} disagrees with geometric normal {face_normal:?}"
+            );
+            signed_volume += pa
+                .vector_from(origin)
+                .dot(pb.vector_from(origin).cross(pc.vector_from(origin)))
+                / 6.0;
+        }
+        assert!(
+            (signed_volume - 1000.0).abs() < 1e-3,
+            "expected outward volume +1000, got {signed_volume}"
+        );
     }
 }

@@ -42,6 +42,7 @@ use cadmpeg_ir::design::regions::{Arrangement, EPS_CUT_MM};
 use cadmpeg_ir::design::selection::{
     Anchor, BoundaryUse, OrderedSelection, PickTarget, Picked, SketchRegion,
 };
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
@@ -291,6 +292,7 @@ impl<'a> InPlaneSketch<'a> {
             None,
             &mut notes,
         )?;
+        resolution.profile_work.note_skips_of(&work);
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) =
             &planar.profile
         else {
@@ -310,12 +312,11 @@ impl<'a> InPlaneSketch<'a> {
             return Ok(());
         };
         let feature = &extrusion.feature;
-        let kept = format!("Feature {feature} keeps its profile as ");
-        losses.retain(|loss| loss.code != unresolved || !loss.message.starts_with(&kept));
+        losses.retain(|loss| loss.code != unresolved || !loss.is_about(feature));
         losses.extend(notes);
         losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
             "Feature {feature} selects regions between the curves of a spatial Sketch that lie on the Sketch plane; its stored selection names pieces of these curves, and no curve off the plane is read as a boundary (DR-780)."
-        )));
+        )).with_entity(feature.as_str()));
         resolution.profile_work.count_notes_of(&work);
         extrusion.profile = profile;
         extrusion.inferred = true;
@@ -428,21 +429,13 @@ impl<'a> InPlaneSketch<'a> {
     /// The pieces in the order of their loops. `None` where the open pieces do
     /// not close, or where more than two of them meet at one joint.
     fn pieces(&self, bounds: &[Bound], reach: f64) -> Option<Vec<DesignSpatialProfilePiece>> {
-        let mut joints = Vec::<Point2>::new();
-        let mut joint = |point: Point2| {
-            let near = |held: &Point2| (held.u - point.u).hypot(held.v - point.v) <= reach;
-            joints.iter().position(near).unwrap_or_else(|| {
-                let index = joints.len();
-                joints.push(point);
-                index
-            })
-        };
         let (open, closed): (Vec<_>, Vec<_>) =
             bounds.iter().partition(|bound| bound.ends.is_some());
-        let ends: Vec<[usize; 2]> = open
-            .iter()
-            .filter_map(|bound| bound.ends)
-            .map(|[start, end]| [joint(start), joint(end)])
+        let points = open.iter().filter_map(|bound| bound.ends).flatten();
+        let ends: Vec<[usize; 2]> = PointGrid::<_, 2>::of(reach, points)
+            .joints()
+            .chunks_exact(2)
+            .map(|ends| [ends[0], ends[1]])
             .collect();
         let found = loops(&ends);
         if !found.loose.is_empty() || !found.branched.is_empty() {
