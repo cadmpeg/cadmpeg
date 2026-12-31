@@ -1006,9 +1006,8 @@ by the `entities_to_hide` array followed by `rigid_data`. Named and nameless
 compact section frames also admit the four positional successor fields.
 Named placement-array transforms and the section-location field have separate
 owners. A complete array without a type-20 row does not refuse the section
-frame. Positional
-copied-feature transforms still require an enclosing owner and a complete
-motion join; an unresolved copy keeps the section unplaced.
+frame. The one type-20 row of a positional or labelled array moves the section
+location, and the placement record of the same feature must confirm the result.
 
 **Need.** Identify the enclosing record of each such frame before a consumer
 uses it.
