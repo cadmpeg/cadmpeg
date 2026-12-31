@@ -109,13 +109,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
             (!pins.is_empty()).then(|| format!("{} (pin {})", occurrence.id, list(pins)))
         })
         .collect::<Vec<_>>();
-    if !unframed.is_empty() {
-        losses.push(F3dLossCode::AssemblyOccurrencePinFrameNative.note(format!(
-            "{} nested occurrence(s) are stated grounded because a pin holds each one in place against the whole design, along the occurrence path of the pin's native option; they are not grounded to their parent component, and the grounding states no frame and applies to each placement of the component that holds the occurrence: {}",
-            unframed.len(),
-            unframed.join(", ")
-        )));
-    }
+    losses.extend(F3dLossCode::AssemblyOccurrencePinFrameNative.note_named_list(&unframed, "nested occurrence(s) are stated grounded because a pin holds each one in place against the whole design, along the occurrence path of the pin's native option; they are not grounded to their parent component, and the grounding states no frame and applies to each placement of the component that holds the occurrence"));
     let spans = ir.spanned_definitions_of_scopes();
     for scope in &mut ir.design.scopes {
         let Some(spanned) = spans.get(scope.definition.as_str()) else {

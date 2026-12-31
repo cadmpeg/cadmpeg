@@ -395,9 +395,7 @@ impl<'a> FixedObjectTable<'a> {
             .checked_add(cadmpeg_core::decode::index_from_u32(
                 *self.offsets.get(index.checked_add(1)?)?,
             ))?;
-        let file_offset = self
-            .section_file_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(start))?;
+        let file_offset = super::checked_relocate(self.section_file_offset, start)?;
         Some((self.section.get(start..end)?, file_offset))
     }
 
