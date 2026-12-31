@@ -5204,7 +5204,7 @@ fn consolidated_class5b5c_records(
         (left.source_index, left.source_offset).cmp(&(right.source_index, right.source_offset))
     });
     let mut output = Vec::new();
-    for record in control_records.into_iter() {
+    for record in control_records {
         let value = CatiaConsolidatedClass5b5cRecord {
             id: consolidated_id("class5b5c-record", u64_from_index(record.frame.pos)),
             frame: record.frame.into(),
@@ -5339,9 +5339,7 @@ fn consolidated_reference_lists(
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedReferenceList>, CodecError> {
     let mut lists = Vec::new();
-    for list in
-        crate::families::b2::records::b2_reference_lists_from_records(bytes, records).into_iter()
-    {
+    for list in crate::families::b2::records::b2_reference_lists_from_records(bytes, records) {
         let value = CatiaConsolidatedReferenceList {
             id: consolidated_id("reference-list", u64_from_index(list.pos)),
             byte_offset: u64_from_index(list.pos),
@@ -5378,7 +5376,7 @@ fn consolidated_pcurves(
         .collect::<Vec<_>>();
     pcurves.sort_by_key(|(left, _)| left.pos);
     let mut native = Vec::new();
-    for (pcurve, family) in pcurves.into_iter() {
+    for (pcurve, family) in pcurves {
         let (knots, points, first_derivatives, second_derivatives) = pcurve.native_lanes();
         let value = CatiaConsolidatedPcurve {
             id: consolidated_id("pcurve", u64_from_index(pcurve.pos)),
