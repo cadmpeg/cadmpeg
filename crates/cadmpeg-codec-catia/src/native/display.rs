@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::entity_record::CatiaEntityRecord;
 use super::feature_tree::compact_entries;
+use super::paired_records::entities_by_graph;
 use super::properties::Properties;
 use super::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaValueBlock};
 use crate::classes::is_sketch;
@@ -361,13 +362,7 @@ pub(crate) struct BlockDisplay<'n> {
 
 impl<'n> BlockDisplay<'n> {
     pub(crate) fn all(native: &'n CatiaNative) -> Vec<Self> {
-        let mut entities = BTreeMap::<&str, Vec<&CatiaEntityRecord>>::new();
-        for entity in &native.entity_records {
-            entities
-                .entry(entity.object_graph.as_str())
-                .or_default()
-                .push(entity);
-        }
+        let mut entities = entities_by_graph(&native.entity_records);
         for records in entities.values_mut() {
             records.sort_by_key(|entity| entity.ordinal);
         }

@@ -14,7 +14,7 @@ use cadmpeg_ir::scalar::OrthonormalFrame3;
 
 use crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
-use crate::native::paired_records::{entities_by_graph, pair_in_graph};
+use crate::native::paired_records::{pair_in_graph, GraphIndex};
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
 use crate::object_graph::ModelingGraphScope;
 use crate::wire::source_frame::{compact, framed, identity};
@@ -712,24 +712,19 @@ pub(super) fn plans(
         return Ok((Vec::new(), 0));
     }
     let linear_tolerance = ENDPOINT_TOLERANCE.min(linear_tolerance);
-    let by_graph = entities_by_graph(&native.entity_records);
-    let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
-    let mut catalogs = std::collections::BTreeMap::new();
-    for item in &native.catalogs {
-        cadmpeg_core::decode::insert_unique(&mut catalogs, item.id.as_str(), item);
-    }
+    let index = GraphIndex::new(native);
     let unique_graphs = cadmpeg_core::decode::unique_keys(
         native.object_graphs.iter().map(|graph| graph.id.as_str()),
     );
-    let catalog =
-        |graph: &CatiaObjectGraph| catalogs.get(graph.catalog.as_deref()?).copied().flatten();
     let fill_count: usize = native
         .object_graphs
         .iter()
         .filter(|graph| scope.contains(&graph.id))
-        .filter_map(|graph| catalog(graph).map(|catalog| (graph, catalog)))
+        .filter_map(|graph| index.catalog(graph).map(|catalog| (graph, catalog)))
         .map(|(graph, catalog)| {
-            records(&graph.id)
+            index
+                .entities(&graph.id)
+                .iter()
                 .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
                 .count()
         })
@@ -757,10 +752,12 @@ pub(super) fn plans(
         if !scope.contains(&graph.id) {
             continue;
         }
-        let Some(catalog) = catalog(graph) else {
+        let Some(catalog) = index.catalog(graph) else {
             continue;
         };
-        let graph_fills = records(&graph.id)
+        let entities = index.entities(&graph.id);
+        let graph_fills = entities
+            .iter()
             .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
             .count();
         if graph_fills == 0 {
@@ -780,9 +777,6 @@ pub(super) fn plans(
                 graph_fills,
                 "outer sheet refused fill count overflow",
             )?;
-            continue;
-        };
-        let Some(entities) = by_graph.get(graph.id.as_str()) else {
             continue;
         };
         let graph = Graph {

@@ -23,7 +23,7 @@ use cadmpeg_ir::topology::Unstated;
 use super::source::{entry, same_entity_frame};
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::named_records::NamedRecords;
-use crate::native::paired_records::{entities_by_graph, pair_in_graph};
+use crate::native::paired_records::{pair_in_graph, GraphIndex};
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
 use crate::object_graph::ModelingGraphScope;
 use crate::wire::source_frame::{compact, framed, identity};
@@ -1272,27 +1272,18 @@ pub(crate) fn transfer(
 ) -> Result<Transfer, CodecError> {
     let mut stats = Transfer::default();
     let mut candidate_count = 0_usize;
-    let by_graph = entities_by_graph(&native.entity_records);
-    let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
-    let catalogs = native
-        .catalogs
-        .iter()
-        .rev()
-        .map(|c| (&c.id, c))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let index = GraphIndex::new(native);
     for root in native
         .object_graphs
         .iter()
         .filter(|g| scope.contains(g.id.as_str()))
     {
-        let Some(catalog) = root
-            .catalog
-            .as_ref()
-            .and_then(|id| catalogs.get(id).copied())
-        else {
+        let Some(catalog) = index.catalog(root) else {
             continue;
         };
-        let count = records(&root.id)
+        let count = index
+            .entities(&root.id)
+            .iter()
             .filter(|e| {
                 matches!(
                     inline_type(e, catalog),
@@ -1324,14 +1315,12 @@ pub(crate) fn transfer(
             .iter()
             .filter(|g| scope.contains(g.id.as_str()))
         {
-            let Some(catalog) = root
-                .catalog
-                .as_ref()
-                .and_then(|id| catalogs.get(id).copied())
-            else {
+            let Some(catalog) = index.catalog(root) else {
                 continue;
             };
-            let candidates = records(&root.id)
+            let entities = index.entities(&root.id);
+            let candidates = entities
+                .iter()
                 .filter(|entity| {
                     matches!(
                         inline_type(entity, catalog),
@@ -1342,9 +1331,6 @@ pub(crate) fn transfer(
             if candidates == 0 {
                 continue;
             }
-            let Some(entities) = by_graph.get(root.id.as_str()) else {
-                continue;
-            };
             let graph = Graph {
                 root,
                 catalog,
