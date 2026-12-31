@@ -111,6 +111,15 @@ fn masked(mut value: serde_json::Value) -> serde_json::Value {
                 *item = masked(item.take());
             }
         }
+        Value::String(name)
+            if name.contains("topology-signature:")
+                || name.contains("design-dimension-recipe-record#")
+                || name.contains(":sldprt:brep:edge#") && name.as_bytes()[0].is_ascii_digit()
+                || name.starts_with("shapr3d:body:shapr3d:")
+                || name.starts_with("shapr3d:face:shapr3d:") =>
+        {
+            *name = "source".into();
+        }
         _ => {}
     }
     value
