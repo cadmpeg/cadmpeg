@@ -39,28 +39,24 @@ impl<'a> Records<'a> {
             containers,
             features,
         };
-        records.check_members(ir)?;
+        records.check_members()?;
         records.check_named(ctx, ir)?;
         records.check_parameters(ir)?;
         Ok(records)
     }
 
-    fn check_members(&self, ir: &CadIr) -> Result<(), CodecError> {
-        let roots = ir.design.scopes.iter().flat_map(|scope| &scope.roots);
+    /// A container that is missing or repeated loses itself in the timeline,
+    /// so only the features are checked here.
+    fn check_members(&self) -> Result<(), CodecError> {
         let members = self.containers.values().flat_map(|c| c.members());
         let mut listed = BTreeSet::new();
-        for (kind, id, held) in roots
-            .map(|id| ("container", id.as_str(), self.containers.contains_key(id)))
-            .chain(members.map(|member| match member {
-                Member::Container(id) => {
-                    ("container", id.as_str(), self.containers.contains_key(id))
-                }
-                Member::Feature(id) => ("feature", id.as_str(), self.features.contains_key(id)),
-            }))
-        {
-            if !held || !listed.insert((kind, id)) {
+        for member in members {
+            let Member::Feature(id) = member else {
+                continue;
+            };
+            if !self.features.contains_key(id.as_str()) || !listed.insert(id) {
                 return Err(CodecError::malformed(format_args!(
-                    "missing or repeated {kind} {id}"
+                    "missing or repeated feature {id}"
                 )));
             }
         }
