@@ -72,7 +72,10 @@ fn documents(
     let mut losses = Vec::new();
     let stored = crate::design::features::read(
         scopes,
-        &crate::design::features::ordinals(scopes, timelines),
+        &crate::design::features::ordinals(
+            scopes,
+            crate::design::test_support::order_of(timelines),
+        ),
         &[],
         &mut Vec::new(),
     );

@@ -138,7 +138,7 @@ impl Document {
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
-                    &native.design_feature_timelines,
+                    native.order_records(),
                 ),
                 annotation_frames: &native.design_dimension_annotation_frames,
                 presentation_frames: &native.design_dimension_presentation_frames,

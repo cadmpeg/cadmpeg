@@ -319,7 +319,7 @@ pub(crate) fn project(
     let history = ctx.depth() < DecodeDepth::Design || ctx.wants(Product::ModelingHistory);
     let timelines = &records.design_feature_timelines;
     let scope_records = records.design_parameter_scopes.as_slice();
-    let mut ordinals = features::ordinals(scope_records, timelines);
+    let mut ordinals = features::ordinals(scope_records, records.order_records());
     for histories in walk
         .map(|walk| walk.scope_histories)
         .into_iter()
@@ -1374,10 +1374,8 @@ fn unlinked_derive_tails(
 
 impl<'a> StateTailsIndex<'a> {
     pub(crate) fn new(records: &'a Records) -> Self {
-        let derived = derived_base_result_scopes(
-            &records.design_parameter_scopes,
-            &records.design_feature_timelines,
-        );
+        let derived =
+            derived_base_result_scopes(&records.design_parameter_scopes, records.order_records());
         let mut entries = Vec::with_capacity(records.design_parameter_scopes.len());
         let mut threads_by_hole: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>> =
             HashMap::default();

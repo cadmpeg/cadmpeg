@@ -667,7 +667,7 @@ fn design_projection_gaps(
     let authored_scopes = readable(
         crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
-            &native.design_feature_timelines,
+            native.order_records(),
         ),
     )?;
     let unplaced_linked_scopes = authored_scopes
@@ -1262,10 +1262,7 @@ fn report_design_projection_gaps(
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Emboss
     };
     let positioned = if native.design_parameter_scopes.iter().any(is_emboss) {
-        crate::design::features::scope_ids(
-            &native.design_parameter_scopes,
-            &native.design_feature_timelines,
-        )
+        crate::design::features::scope_ids(&native.design_parameter_scopes, native.order_records())
     } else {
         std::collections::HashSet::new()
     };
@@ -2222,14 +2219,13 @@ impl<'a> F3dDecodeSession<'a> {
         &mut self,
         prereqs: &prereqs::ProductPrereqs,
     ) -> Result<(), CodecError> {
-        let Ok(timelines) = &prereqs.design_feature_timelines else {
+        if prereqs.feature_timelines().is_none() {
             return Ok(());
-        };
+        }
         match design_intent::decode_scope_images(
             self.ctx,
             self.scan,
             prereqs,
-            timelines,
             &self.ir.model.assets,
         ) {
             Ok(design_intent::ProjectedImages {
@@ -2298,7 +2294,6 @@ impl<'a> F3dDecodeSession<'a> {
                 self.ctx,
                 self.scan,
                 prereqs,
-                prereqs.feature_timelines().unwrap_or_default(),
                 &model.assets,
             );
         }
@@ -2719,7 +2714,7 @@ impl<'a> F3dDecodeSession<'a> {
         }
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,
-            prereqs.feature_timelines().unwrap_or_default(),
+            prereqs.order_records(),
             prereqs
                 .xref_table()
                 .map(|table| table.references.as_slice())

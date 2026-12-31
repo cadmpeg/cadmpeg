@@ -320,8 +320,7 @@ fn state(owned: &[Owned], scopes: &mut [DesignParameterScope]) {
 
 fn features(native: &F3dNative, sketches: &Sketches, made: &MadeBodies) -> Vec<Owned> {
     let scopes = &native.design_parameter_scopes;
-    let timelines = &native.design_feature_timelines;
-    let ordinals = features::ordinals(scopes, timelines);
+    let ordinals = features::ordinals(scopes, native.order_records());
     let mut placed = features::read(
         scopes,
         &ordinals,

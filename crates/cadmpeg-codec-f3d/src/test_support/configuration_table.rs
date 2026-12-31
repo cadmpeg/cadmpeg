@@ -263,8 +263,7 @@ pub(crate) fn rows(ir: &cadmpeg_ir::CadIr) -> Vec<crate::design::configurations:
     use crate::design::configurations::StatedTargets;
     let native = crate::test_support::native_fixture::f3d_native(ir);
     let scopes = &native.design_parameter_scopes;
-    let timelines = &native.design_feature_timelines;
-    let ordinals = crate::design::features::ordinals(scopes, timelines);
+    let ordinals = crate::design::features::ordinals(scopes, native.order_records());
     let parameters = crate::design::parameters::read(
         &crate::design::parameters::Inputs {
             parameters: &native.design_parameters,
@@ -441,7 +440,7 @@ impl Natives {
                 scopes: &native.design_parameter_scopes,
                 ordinals: crate::design::features::ordinals(
                     &native.design_parameter_scopes,
-                    &native.design_feature_timelines,
+                    native.order_records(),
                 ),
                 annotation_frames: &native.design_dimension_annotation_frames,
                 presentation_frames: &native.design_dimension_presentation_frames,

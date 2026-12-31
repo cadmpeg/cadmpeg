@@ -118,7 +118,10 @@ fn a_group_folder_holds_the_linked_scopes_of_its_items() {
     let timelines = [timeline(STREAM, 0, &[10, 20, 30])];
     let stored = crate::design::features::read(
         &scopes,
-        &crate::design::features::ordinals(&scopes, &timelines),
+        &crate::design::features::ordinals(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+        ),
         &[],
         &mut Vec::new(),
     );
@@ -233,7 +236,10 @@ fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
             .map(|(scope, history)| (scope.id.as_str(), history))
             .collect::<HashMap<_, _>>();
         let timelines = [timeline(STREAM, 0, &[10])];
-        let mut ordinals = crate::design::features::ordinals(&scopes, &timelines);
+        let mut ordinals = crate::design::features::ordinals(
+            &scopes,
+            crate::design::test_support::order_of(&timelines),
+        );
         crate::design::feature_project::linked_items::release_parts(
             &mut ordinals,
             &scopes,
@@ -268,7 +274,10 @@ fn a_configuration_cell_of_an_item_names_its_linked_features() {
     ];
     let [item, linked] = [0, 1].map(|at| crate::record_ids::neutral_feature_id(&scopes[at]));
     let timelines = [timeline(STREAM, 0, &[10])];
-    let ordinals = crate::design::features::ordinals(&scopes, &timelines);
+    let ordinals = crate::design::features::ordinals(
+        &scopes,
+        crate::design::test_support::order_of(&timelines),
+    );
     let features = crate::design::features::linked_features(&scopes, &ordinals);
     assert_eq!(
         features,

@@ -96,7 +96,6 @@ fn producers<'a>(features: &[FeatureRow], scopes: &'a [DesignParameterScope]) ->
 /// that the body history changes.
 pub(crate) fn made_bodies(native: &cadmpeg_f3d_native::native::F3dNative) -> MadeBodies {
     let scopes = &native.design_parameter_scopes;
-    let timelines = &native.design_feature_timelines;
     let changed = scopes
         .iter()
         .filter(|scope| !scope.output_bodies.is_empty())
@@ -110,8 +109,8 @@ pub(crate) fn made_bodies(native: &cadmpeg_f3d_native::native::F3dNative) -> Mad
         });
     let named = crate::design::stored_results::read(
         scopes,
-        timelines,
-        &crate::design::features::ordinals(scopes, timelines),
+        native.order_records(),
+        &crate::design::features::ordinals(scopes, native.order_records()),
         &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(
             &native.design_body_bindings,
         ),
