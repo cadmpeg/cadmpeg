@@ -6,6 +6,7 @@ use super::findings_of;
 use crate::design::test_support::parameter_owner_wire;
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::identity::RecordedValue;
 use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterDraft, DesignParameterOwner,
     DesignParameterOwnerWire, DesignParameterSource,
@@ -88,4 +89,21 @@ fn a_counted_owner_stores_the_whole_part_of_its_parameter() {
             "{frame_length} {value} {stored}"
         );
     }
+}
+
+#[test]
+fn a_text_owner_as_short_as_a_counted_owner_stores_no_count() {
+    let wire = |frame_length| DesignParameterOwnerWire {
+        frame_length,
+        ..parameter_owner_wire(STREAM, 40, OWNER)
+    };
+    let empty = RecordedValue {
+        value: String::new(),
+        offset: 44,
+    };
+    let text = DesignParameterOwner::from_text_parts(wire(100), empty).unwrap();
+    assert!(!text.stores_count());
+    assert!(DesignParameterOwner::try_from(wire(100))
+        .unwrap()
+        .stores_count());
 }
