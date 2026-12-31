@@ -226,6 +226,42 @@ pub(super) fn face_operand_support_candidates<'a>(
     candidates
 }
 
+pub(super) fn fill_complete_face_edges(
+    edges: &mut Vec<i64>,
+    visit: impl FnOnce(&mut dyn FnMut(i64) -> Option<()>) -> Option<()>,
+) -> Option<()> {
+    edges.clear();
+    visit(&mut |edge| {
+        edges.push(edge);
+        Some(())
+    })?;
+    edges.sort_unstable();
+    edges.dedup();
+    Some(())
+}
+
+pub(super) fn complete_face_boundary_edges<'a>(
+    faces: &[cadmpeg_ir::ids::FaceId],
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<Vec<i64>> {
+    let boundaries = topology_queries.boundaries.get(
+        topology,
+        cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
+    );
+    let mut edges = Vec::new();
+    let mut face_edges = Vec::new();
+    for face in faces.iter().filter_map(|face| stable_ref(face.as_str())) {
+        fill_complete_face_edges(&mut face_edges, |push| {
+            boundaries.visit_complete_edges(face, push)
+        })?;
+        edges.extend_from_slice(&face_edges);
+    }
+    edges.sort_unstable_by(Ord::cmp);
+    edges.dedup();
+    Some(edges)
+}
+
 pub(super) fn face_boundary_edges<'a>(
     faces: &[cadmpeg_ir::ids::FaceId],
     topology: &'a AsmHistoricalTopology,

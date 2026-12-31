@@ -28,7 +28,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NameEntry, NameTable, NativeName, TopoName};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
+    Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -36,7 +36,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, Loft,
-    LoftShape, Revolve, Section, SectionForm,
+    LoftShape, Revolve, Section,
 };
 use cadmpeg_ir::design::options::{
     state_option, BodyForm, Boolean, BooleanOp, Hand, NativeOption, NativeOptions, SolidOutput,
@@ -856,10 +856,10 @@ impl ShapesDecoder<'_, '_, '_> {
                 section_frame,
                 std::slice::from_ref(shape),
             )?;
-            sections.push(Section::new(SectionForm::Profile(OrderedSelection::one(
+            sections.push(Section::of(OrderedSelection::one(
                 Anchor::Input,
                 Picked::new(PickTarget::Sketch(s_id)),
-            ))));
+            )));
         }
         let has_body = self.bodies_by_rec.contains_key(&rec.index())
             || self.has_parasolid_body_child(rec.index());
@@ -1214,18 +1214,15 @@ impl ShapesDecoder<'_, '_, '_> {
                             .cloned()
                             .unwrap_or_else(|| picked_native("edges")),
                     );
-                    FeatureOperation::Fillet(Box::new(Fillet {
-                        sets: vec![FilletSet::Edges {
-                            edges,
-                            section: FilletSection {
-                                size,
-                                ..FilletSection::new()
-                            },
-                            spine: None,
-                            hold: [None, None],
-                        }],
-                        ..Fillet::new(BlendControls::new())
-                    }))
+                    FeatureOperation::Fillet(Box::new(Fillet::single_set(FilletSet::Edges {
+                        edges,
+                        section: FilletSection {
+                            size,
+                            ..FilletSection::new()
+                        },
+                        spine: None,
+                        hold: [None, None],
+                    })))
                 } else {
                     inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
                     inc_usize(

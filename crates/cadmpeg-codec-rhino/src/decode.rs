@@ -86,11 +86,9 @@ impl From<cadmpeg_core::CodecError> for CandidateError {
 
 impl From<crate::geometry_error::GeometryError> for CandidateError {
     fn from(error: crate::geometry_error::GeometryError) -> Self {
-        match error {
-            crate::geometry_error::GeometryError::Codec(error @ CodecError::ResourceLimit(_)) => {
-                Self::Codec(error)
-            }
-            error => Self::Admission(error.to_string()),
+        match error.unless_limit() {
+            Err(error) => Self::Codec(error),
+            Ok(error) => Self::Admission(error.to_string()),
         }
     }
 }
@@ -174,9 +172,21 @@ struct Failure {
     reason: String,
 }
 
+/// A warning of the decode phases, in the form the report gives it.
+#[derive(Clone, Debug)]
+enum PhaseWarning {
+    /// The report states the loss as it is.
+    Loss {
+        code: RhinoLossCode,
+        message: String,
+    },
+    /// The report states one loss for each family.
+    Grouped { family: String, detail: String },
+}
+
 #[derive(Clone, Debug, Default)]
 struct ReportBuckets {
-    phase_warnings: Diagnostics,
+    phase_warnings: Vec<PhaseWarning>,
     phase_losses: Vec<LossNote>,
     typed_losses: Vec<LossNote>,
 }
@@ -201,6 +211,13 @@ impl ReportBuckets {
         self.phase_warnings.truncate(checkpoint.phase_warnings);
         self.phase_losses.truncate(checkpoint.phase_losses);
         self.typed_losses.truncate(checkpoint.typed_losses);
+    }
+
+    fn warn(&mut self, family: impl std::fmt::Display, detail: impl std::fmt::Display) {
+        self.phase_warnings.push(PhaseWarning::Grouped {
+            family: family.to_string(),
+            detail: detail.to_string(),
+        });
     }
 }
 
@@ -879,6 +896,15 @@ impl<'a> DecodeContext<'a> {
                     &mut self.mesh_budget,
                 );
                 if let Some(mesh) = self.decoded_payload(source_order, "mesh", decoded)? {
+                    self.report
+                        .typed_losses
+                        .extend(crate::class_wrapper::repeated_userdata(
+                            &object.userdata,
+                            crate::subd::SUBD_MESH_PROXY_USERDATA,
+                            UserdataSource::Any,
+                            format_args!("mesh object at offset {}", object.range.start),
+                            "first serialized record wins",
+                        ));
                     let proxy = userdata_records(
                         &object.userdata,
                         crate::subd::SUBD_MESH_PROXY_USERDATA,
@@ -996,6 +1022,7 @@ impl<'a> DecodeContext<'a> {
             .extend(crate::class_wrapper::repeated_userdata(
                 &object.userdata,
                 crate::hatch::V5_HATCH_EXTRA,
+                UserdataSource::Any,
                 format_args!("hatch object at offset {}", object.range.start),
                 "last valid serialized record wins",
             ));
@@ -1004,6 +1031,7 @@ impl<'a> DecodeContext<'a> {
             .extend(crate::class_wrapper::repeated_userdata(
                 &object.userdata,
                 crate::hatch::GRADIENT_COLOR_DATA,
+                UserdataSource::Any,
                 format_args!("hatch object at offset {}", object.range.start),
                 "first serialized record wins",
             ));
@@ -1015,12 +1043,7 @@ impl<'a> DecodeContext<'a> {
             &mut hatch,
         ) {
             for error in errors {
-                if let crate::geometry_error::GeometryError::Codec(
-                    error @ CodecError::ResourceLimit(_),
-                ) = error
-                {
-                    return Err(error);
-                }
+                let error = error.unless_limit()?;
                 self.scan_coded_warning(
                     source_order,
                     Some(RhinoLossCode::ObjectDecodeDiagnostic),
@@ -1073,6 +1096,13 @@ impl<'a> DecodeContext<'a> {
         let Some(native) = self.built_native(source_order, "hatch", native)? else {
             return Ok(());
         };
+        for (index, hatch_loop) in hatch.loops.iter().enumerate() {
+            hatch_loop.curve.append_warnings(
+                self.expand.ctx(),
+                &mut hatch.warnings,
+                Some(format_args!("hatch loop {index}")),
+            )?;
+        }
         let hatch_loops = hatch.loops;
         let session = self.expand.ctx();
         let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
@@ -1121,10 +1151,8 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Option<T>, cadmpeg_core::CodecError> {
         match decoded {
             Ok(value) => return Ok(Some(value)),
-            Err(crate::geometry_error::GeometryError::Codec(
-                error @ CodecError::ResourceLimit(_),
-            )) => return Err(error),
             Err(error) => {
+                let error = error.unless_limit()?;
                 self.mark_failed(
                     source_order,
                     error.cause(),
@@ -1368,9 +1396,8 @@ impl<'a> DecodeContext<'a> {
         label: &str,
         native: Result<PendingNative, cadmpeg_core::CodecError>,
     ) -> Result<Option<PendingNative>, cadmpeg_core::CodecError> {
-        match native {
+        match crate::loss::admit_non_resource(native)? {
             Ok(native) => Ok(Some(native)),
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => {
                 self.mark_failed(
                     source_order,
@@ -1929,10 +1956,13 @@ impl<'a> DecodeContext<'a> {
             }
         }
         if !lost_tolerances.is_empty() {
-            self.report.phase_warnings.push(format_args!(
-                "instance: {} tolerance(s) left the finite range under placement scaling and were cleared",
-                lost_tolerances.len()
-            ));
+            self.report.warn(
+                "instance",
+                format_args!(
+                    "{} tolerance(s) left the finite range under placement scaling and were cleared",
+                    lost_tolerances.len()
+                ),
+            );
         }
         for mesh in before
             .added_mut::<Tessellation>(ir)
@@ -1962,9 +1992,10 @@ impl<'a> DecodeContext<'a> {
             subd.cage =
                 crate::subd::placed(&subd.cage, transform).map_err(|error| error.to_string())?;
             if subd.cage.symmetries().len() < symmetries {
-                self.report.phase_warnings.push(format_args!(
-                    "instance of a SubD with a symmetry: symmetry omitted; the placement is not a similarity"
-                ));
+                self.report.warn(
+                    "instance of a SubD with a symmetry",
+                    "symmetry omitted; the placement is not a similarity",
+                );
             }
 
             let id = subd.id.as_str().to_string();
@@ -2027,7 +2058,10 @@ impl<'a> DecodeContext<'a> {
             self.annotations = annotations.build();
             if !omitted.is_empty() {
                 links.retain(|link| !omitted.contains(link));
-                self.report.phase_warnings.push(format_args!("instance: transformed procedural definition omitted; exact solved carrier retained"));
+                self.report.warn(
+                    "instance",
+                    "transformed procedural definition omitted; exact solved carrier retained",
+                );
                 self.drop_expansion_links(&omitted)?;
             }
         }
@@ -2135,11 +2169,10 @@ impl<'a> DecodeContext<'a> {
                 .push(RhinoLossCode::EnumerationValueDegraded.note(format_args!("{diagnostic}")));
         }
         for content in unmapped {
-            // The text before the colon groups the warnings, so each kind of
-            // content keeps its own loss.
-            self.report.phase_warnings.push(format_args!(
-                "SubD with {content}: the neutral cage does not hold it"
-            ));
+            self.report.warn(
+                format_args!("SubD with {content}"),
+                "the neutral cage does not hold it",
+            );
         }
         let Some(object) = self.scan.objects.get(source_order) else {
             return Ok(false);
@@ -2389,25 +2422,15 @@ impl<'a> DecodeContext<'a> {
 
         losses.append(&mut self.report.phase_losses);
         let mut phase_families = BTreeMap::<String, (usize, String)>::new();
-        for diagnostic in &self.report.phase_warnings {
-            if let Some(code) = diagnostic.code {
-                losses.push(code.note(format_args!("{}", diagnostic.message)));
-                continue;
-            }
-            let warning = &diagnostic.message;
-            let (family, detail) = warning
-                .split_once(':')
-                .map_or(("rhino", warning.as_str()), |(family, detail)| {
-                    (family, detail.trim())
-                });
-            if !phase_families.contains_key(family) {
-                let family_key = family.to_owned();
-                let first_detail = detail.to_owned();
-                phase_families.insert(family_key, (0, first_detail));
-            }
-            let entry = phase_families.get_mut(family).ok_or_else(|| {
-                cadmpeg_core::CodecError::malformed("Rhino warning family group missing")
-            })?;
+        for warning in std::mem::take(&mut self.report.phase_warnings) {
+            let (family, detail) = match warning {
+                PhaseWarning::Loss { code, message } => {
+                    losses.push(code.note(format_args!("{message}")));
+                    continue;
+                }
+                PhaseWarning::Grouped { family, detail } => (family, detail),
+            };
+            let entry = phase_families.entry(family).or_insert((0, detail));
             entry.0 = entry.0.checked_add(1).ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("Rhino warning family count overflow")
             })?;
@@ -2593,12 +2616,15 @@ impl<'a> DecodeContext<'a> {
 
             let retained = self.source_record(id, range.clone())?;
             self.opaque_records.push(retained);
-            self.report.phase_warnings.push_coded(RhinoLossCode::HistoryGeometryNotTransferred, format_args!(
-                "history record at source range {}..{} retained as complete source for {} unit binding",
-                range.start,
-                range.end,
-                binding.label()
-            ));
+            self.report.phase_warnings.push(PhaseWarning::Loss {
+                code: RhinoLossCode::HistoryGeometryNotTransferred,
+                message: format!(
+                    "history record at source range {}..{} retained as complete source for {} unit binding",
+                    range.start,
+                    range.end,
+                    binding.label()
+                ),
+            });
         }
         Ok(())
     }
@@ -2635,12 +2661,34 @@ impl<'a> DecodeContext<'a> {
         code: Option<RhinoLossCode>,
         message: std::fmt::Arguments<'_>,
     ) {
-        let class = self.scan.objects[source_order]
+        let class = self.object_class(source_order);
+        match code {
+            Some(code) => self.report.phase_warnings.push(PhaseWarning::Loss {
+                code,
+                message: format!("{class}: {message}"),
+            }),
+            None => self.report.warn(class, message),
+        }
+    }
+
+    fn object_class(&self, source_order: usize) -> crate::wire::Uuid {
+        self.scan.objects[source_order]
             .class_uuid()
-            .unwrap_or_else(crate::wire::Uuid::nil);
-        self.report
-            .phase_warnings
-            .push_coded(code, format_args!("{class}: {message}"));
+            .unwrap_or_else(crate::wire::Uuid::nil)
+    }
+
+    /// Reports `warnings`, whose text names the record they come from.
+    fn record_warnings(&mut self, source_order: usize, warnings: Diagnostics) {
+        let class = self.object_class(source_order);
+        for warning in warnings {
+            match warning.code {
+                Some(code) => self.report.phase_warnings.push(PhaseWarning::Loss {
+                    code,
+                    message: warning.message,
+                }),
+                None => self.report.warn(class, warning.message),
+            }
+        }
     }
 
     fn scan_warning(&mut self, source_order: usize, message: std::fmt::Arguments<'_>) {
@@ -2664,12 +2712,6 @@ impl<'a> DecodeContext<'a> {
             diagnostic.code,
             format_args!("{}", diagnostic.message),
         );
-    }
-
-    fn scan_warnings_for_class(&mut self, class: &str, message: std::fmt::Arguments<'_>) {
-        self.report
-            .phase_warnings
-            .push(format_args!("{class}: {message}"));
     }
 
     fn note_entity_cap(&mut self) {
@@ -2740,9 +2782,7 @@ impl<'a> DecodeContext<'a> {
                     Ok(()) => self.append_link(source_order, body_id.as_str())?,
                     Err(CandidateError::Codec(error)) => return Err(error),
                     Err(error) => {
-                        self.report
-                            .phase_warnings
-                            .push(format!("point candidate rejected: {error}"));
+                        self.report.warn("point candidate rejected", error);
                         return Ok(false);
                     }
                 }
@@ -2751,9 +2791,9 @@ impl<'a> DecodeContext<'a> {
                 let crate::curves::PointCloud {
                     points, warnings, ..
                 } = cloud;
-                self.report
-                    .phase_warnings
-                    .append_prefixed(warnings, format_args!("{}", identity.record_id()));
+                let mut named = Diagnostics::new();
+                named.append_prefixed(warnings, format_args!("{}", identity.record_id()));
+                self.record_warnings(source_order, named);
                 if points.is_empty() {
                     self.scan_warning(
                         source_order,
@@ -2796,19 +2836,19 @@ impl<'a> DecodeContext<'a> {
                     Ok(()) => self.append_link(source_order, body_id.as_str())?,
                     Err(CandidateError::Codec(error)) => return Err(error),
                     Err(error) => {
-                        self.report
-                            .phase_warnings
-                            .push(format!("point-cloud candidate rejected: {error}"));
+                        self.report.warn("point-cloud candidate rejected", error);
                         return Ok(false);
                     }
                 }
             }
             crate::curves::DecodedGeometry::Curve { curve } => {
+                let mut named = Diagnostics::new();
                 curve.append_warnings(
                     self.expand.ctx(),
-                    &mut self.report.phase_warnings,
+                    &mut named,
                     Some(&identity.record_id()),
                 )?;
+                self.record_warnings(source_order, named);
                 let session = self.expand.ctx();
                 let form = self
                     .instance_selection
@@ -2850,9 +2890,7 @@ impl<'a> DecodeContext<'a> {
                     Ok(link) => link,
                     Err(CandidateError::Codec(error)) => return Err(error),
                     Err(error) => {
-                        self.report
-                            .phase_warnings
-                            .push(format!("curve candidate rejected: {error}"));
+                        self.report.warn("curve candidate rejected", error);
                         return Ok(false);
                     }
                 };
@@ -2879,9 +2917,7 @@ impl<'a> DecodeContext<'a> {
                             Ok(()) => self.append_link(source_order, surface_id.as_str())?,
                             Err(CandidateError::Codec(error)) => return Err(error),
                             Err(error) => {
-                                self.report
-                                    .phase_warnings
-                                    .push(format!("surface candidate rejected: {error}"));
+                                self.report.warn("surface candidate rejected", error);
                                 return Ok(false);
                             }
                         }
@@ -2890,13 +2926,15 @@ impl<'a> DecodeContext<'a> {
                         geometry,
                         definition,
                     } => {
+                        let mut named = Diagnostics::new();
                         for child in definition.children() {
                             child.append_warnings(
                                 self.expand.ctx(),
-                                &mut self.report.phase_warnings,
+                                &mut named,
                                 Some(&identity.record_id()),
                             )?;
                         }
+                        self.record_warnings(source_order, named);
                         return self.commit_procedural_surface(
                             source_order,
                             key.as_str(),
@@ -2955,9 +2993,10 @@ impl<'a> DecodeContext<'a> {
             Ok(links) => links,
             Err(CandidateError::Codec(error)) => return Err(error),
             Err(findings) => {
-                self.report.phase_warnings.push(format_args!(
-                    "procedural-surface: candidate rejected by IR validation: {findings}"
-                ));
+                self.report.warn(
+                    "procedural-surface",
+                    format_args!("candidate rejected by IR validation: {findings}"),
+                );
                 return Ok(false);
             }
         };
@@ -3125,9 +3164,7 @@ impl<'a> DecodeContext<'a> {
             Ok(()) => {}
             Err(CandidateError::Codec(error)) => return Err(error),
             Err(error) => {
-                self.report
-                    .phase_warnings
-                    .push(format!("mesh candidate rejected: {error}"));
+                self.report.warn("mesh candidate rejected", error);
                 return Ok(false);
             }
         }
@@ -3135,9 +3172,9 @@ impl<'a> DecodeContext<'a> {
             loss.message = format!("{}: {}", identity.record_id(), loss.message);
             self.report.phase_losses.push(loss);
         }
-        self.report
-            .phase_warnings
-            .append_prefixed(mesh.warnings, format_args!("{}", identity.record_id()));
+        let mut named = Diagnostics::new();
+        named.append_prefixed(mesh.warnings, format_args!("{}", identity.record_id()));
+        self.record_warnings(source_order, named);
         let display = self.object_display(identity);
         self.mesh_bodies.insert(
             id.clone(),
@@ -3323,10 +3360,8 @@ impl<'a> DecodeContext<'a> {
                     }
                 }
             }
-            Err(crate::geometry_error::GeometryError::Codec(
-                error @ CodecError::ResourceLimit(_),
-            )) => return Err(error),
             Err(error) => {
+                let error = error.unless_limit()?;
                 self.mark_failed(
                     source_order,
                     error.cause(),
@@ -5803,15 +5838,15 @@ fn transform_curve(
         (None, SolvedCurveGeometry::Circle(_)) => {
             let decoded =
                 crate::decoded_curve::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
-            let exact =
-                crate::nurbs_join::exact_nurbs(&decoded, 0).map_err(|error| match error {
-                    crate::geometry_error::GeometryError::Codec(
-                        error @ CodecError::ResourceLimit(_),
-                    ) => ReferenceFailure::Codec(error),
-                    other => ReferenceFailure::Semantic(format!(
-                        "analytic instance curve conversion failed: {other}"
-                    )),
-                })?;
+            let exact = crate::nurbs_join::exact_nurbs(&decoded, 0).map_err(|error| {
+                error
+                    .unless_limit()
+                    .map_or_else(ReferenceFailure::Codec, |other| {
+                        ReferenceFailure::Semantic(format!(
+                            "analytic instance curve conversion failed: {other}"
+                        ))
+                    })
+            })?;
             placed_curve(transform, &SolvedCurveGeometry::Nurbs(exact.curve))
                 .ok_or_else(|| refused(NON_FINITE_PLACEMENT))?
         }
@@ -6080,7 +6115,7 @@ pub(crate) fn decode(
             }
         }
         Err(crate::history::ProjectionError::Codec(error)) => return Err(error),
-        Err(crate::history::ProjectionError::Admission(error)) => context.scan_warnings_for_class(
+        Err(crate::history::ProjectionError::Admission(error)) => context.report.warn(
             "history",
             format_args!("history projection rejected atomically: {error}"),
         ),

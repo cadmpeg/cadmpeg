@@ -19,7 +19,7 @@ use cadmpeg_ir::pmi::{
     PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::CadIr;
 use roxmltree::Node;
 
@@ -41,6 +41,16 @@ pub(crate) struct QifPmiExtras {
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct QifCompositeSegment {
+    pub(crate) tolerance_value: Option<f64>,
+    pub(crate) datum_ref_frame_id: Option<u64>,
+    pub(crate) material_condition: Option<String>,
+    pub(crate) zone_shape: Option<String>,
+    pub(crate) projected_zone_present: bool,
+    pub(crate) projected_zone_length: Option<f64>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct QifCharDefExtra {
     pub(crate) unit_id: Option<u64>,
     pub(crate) unit_name: Option<String>,
@@ -51,6 +61,10 @@ pub(crate) struct QifCharDefExtra {
     pub(crate) min_value: Option<f64>,
     pub(crate) max_value: Option<f64>,
     pub(crate) datum_ref_frame_id: Option<u64>,
+    pub(crate) projected_zone_present: bool,
+    pub(crate) projected_zone_length: Option<f64>,
+    pub(crate) composite_of_id: Option<u64>,
+    pub(crate) composite_segments: Vec<QifCompositeSegment>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -58,6 +72,7 @@ pub(crate) struct QifCharNomExtra {
     pub(crate) unit_id: Option<u64>,
     pub(crate) unit_name: Option<String>,
     pub(crate) feature_nominal_ids: Vec<u64>,
+    pub(crate) composite_of_id: Option<u64>,
 }
 
 /// Output of semantic PMI lowering.
@@ -184,6 +199,41 @@ pub(crate) fn parse_characteristics_extras(node: Node<'_, '_>, extras: &mut QifP
                             });
                     extra.datum_ref_frame_id =
                         child_node(item, "DatumReferenceFrameId").and_then(xml::parse_id_ref_child);
+                    let (pz_present, pz_len) = parse_projected_zone(item);
+                    extra.projected_zone_present = pz_present;
+                    extra.projected_zone_length = pz_len;
+                    extra.composite_of_id = parse_composite_of_id(item);
+                    for sub in item.children().filter(Node::is_element) {
+                        if matches!(
+                            sub.tag_name().name(),
+                            "CompositeSegment" | "LowerSegment" | "CompositeLowerSegment"
+                        ) {
+                            let (seg_pz_present, seg_pz_len) = parse_projected_zone(sub);
+                            extra.composite_segments.push(QifCompositeSegment {
+                                tolerance_value: child_finite(
+                                    sub,
+                                    &["ToleranceValue", "Tolerance"],
+                                ),
+                                datum_ref_frame_id: child_node(sub, "DatumReferenceFrameId")
+                                    .and_then(xml::parse_id_ref_child),
+                                material_condition: child_text_or_enum(
+                                    sub,
+                                    "MaterialCondition",
+                                    "MaterialModifierEnum",
+                                )
+                                .or_else(|| {
+                                    child_text_or_enum(
+                                        sub,
+                                        "MaterialModifier",
+                                        "MaterialModifierEnum",
+                                    )
+                                }),
+                                zone_shape: parse_zone_shape_child(sub),
+                                projected_zone_present: seg_pz_present,
+                                projected_zone_length: seg_pz_len,
+                            });
+                        }
+                    }
 
                     if let Some(tol) = child_node(item, "Tolerance") {
                         extra.plus_tolerance =
@@ -240,12 +290,14 @@ pub(crate) fn parse_characteristics_extras(node: Node<'_, '_>, extras: &mut QifP
                     {
                         feature_nominal_ids.push(fnid);
                     }
+                    let composite_of_id = parse_composite_of_id(item);
                     extras.char_nom_extras.insert(
                         id,
                         QifCharNomExtra {
                             unit_id,
                             unit_name,
                             feature_nominal_ids,
+                            composite_of_id,
                         },
                     );
                 }
@@ -381,6 +433,10 @@ pub(crate) fn lower_pmi(
 
     let mut covered_nominals: BTreeSet<u64> = BTreeSet::new();
     let mut covered_defs: BTreeSet<u64> = BTreeSet::new();
+    let mut pending_composite_links: Vec<(PmiId, u64)> = Vec::new();
+    let mut emitted_by_key: BTreeMap<u64, (PmiId, GeometricToleranceKind)> = BTreeMap::new();
+    let mut emitted_by_def: BTreeMap<u64, (PmiId, GeometricToleranceKind)> = BTreeMap::new();
+    let mut emitted_by_nom: BTreeMap<u64, (PmiId, GeometricToleranceKind)> = BTreeMap::new();
 
     for item in &exchange.characteristics.items {
         let nom = item
@@ -422,6 +478,10 @@ pub(crate) fn lower_pmi(
                 primary_rad_per_unit,
                 ir,
                 result: &mut result,
+                pending_composite_links: &mut pending_composite_links,
+                emitted_by_key: &mut emitted_by_key,
+                emitted_by_def: &mut emitted_by_def,
+                emitted_by_nom: &mut emitted_by_nom,
             },
             CharEntry {
                 key_id: item.id,
@@ -460,6 +520,10 @@ pub(crate) fn lower_pmi(
                 primary_rad_per_unit,
                 ir,
                 result: &mut result,
+                pending_composite_links: &mut pending_composite_links,
+                emitted_by_key: &mut emitted_by_key,
+                emitted_by_def: &mut emitted_by_def,
+                emitted_by_nom: &mut emitted_by_nom,
             },
             CharEntry {
                 key_id: nom.id,
@@ -485,6 +549,10 @@ pub(crate) fn lower_pmi(
                 primary_rad_per_unit,
                 ir,
                 result: &mut result,
+                pending_composite_links: &mut pending_composite_links,
+                emitted_by_key: &mut emitted_by_key,
+                emitted_by_def: &mut emitted_by_def,
+                emitted_by_nom: &mut emitted_by_nom,
             },
             CharEntry {
                 key_id: def.id,
@@ -497,6 +565,14 @@ pub(crate) fn lower_pmi(
         );
     }
 
+    wire_composite_links(
+        &pending_composite_links,
+        &emitted_by_key,
+        &emitted_by_def,
+        &emitted_by_nom,
+        ir,
+    );
+
     result
 }
 
@@ -508,6 +584,10 @@ struct CharLowerCtx<'a> {
     primary_rad_per_unit: Option<f64>,
     ir: &'a mut CadIr,
     result: &'a mut PmiLowerResult,
+    pending_composite_links: &'a mut Vec<(PmiId, u64)>,
+    emitted_by_key: &'a mut BTreeMap<u64, (PmiId, GeometricToleranceKind)>,
+    emitted_by_def: &'a mut BTreeMap<u64, (PmiId, GeometricToleranceKind)>,
+    emitted_by_nom: &'a mut BTreeMap<u64, (PmiId, GeometricToleranceKind)>,
 }
 
 struct CharEntry<'a> {
@@ -589,6 +669,15 @@ fn lower_characteristic_entry(ctx: &mut CharLowerCtx<'_>, entry: CharEntry<'_>) 
         if let Some(m) = mat_raw.and_then(map_tolerance_modifier) {
             modifiers.push(m);
         }
+        if let Some(extra) = def_extra {
+            if extra.projected_zone_present {
+                let length = extra
+                    .projected_zone_length
+                    .and_then(|v| PositiveLength::new(v * mm_scale));
+                modifiers.retain(|m| !matches!(m, ToleranceModifier::ProjectedZone { .. }));
+                modifiers.push(ToleranceModifier::ProjectedZone { length });
+            }
+        }
 
         let mut zones = Vec::new();
         let zone_raw = def
@@ -600,10 +689,10 @@ fn lower_characteristic_entry(ctx: &mut CharLowerCtx<'_>, entry: CharEntry<'_>) 
 
         let pmi_id = ids::pmi_characteristic(key_id);
         let mut ann = PmiAnnotation::new(
-            pmi_id,
-            targets,
+            pmi_id.clone(),
+            targets.clone(),
             PmiDefinition::GeometricTolerance {
-                tolerance: geom_kind,
+                tolerance: geom_kind.clone(),
                 magnitude: Some(magnitude),
                 defined_unit: None,
                 defined_area_unit: None,
@@ -622,6 +711,84 @@ fn lower_characteristic_entry(ctx: &mut CharLowerCtx<'_>, entry: CharEntry<'_>) 
             .map(str::to_owned);
         ann.native_ref = Some(ids::native_record("characteristics", 0));
         ir.model.pmi.push(ann);
+
+        ctx.emitted_by_key
+            .entry(key_id)
+            .or_insert_with(|| (pmi_id.clone(), geom_kind.clone()));
+        if let Some(d) = def {
+            ctx.emitted_by_def
+                .entry(d.id)
+                .or_insert_with(|| (pmi_id.clone(), geom_kind.clone()));
+        }
+        if let Some(n) = nom {
+            ctx.emitted_by_nom
+                .entry(n.id)
+                .or_insert_with(|| (pmi_id.clone(), geom_kind.clone()));
+        }
+        if let Some(parent_ref) = nom_extra
+            .and_then(|e| e.composite_of_id)
+            .or_else(|| def_extra.and_then(|e| e.composite_of_id))
+        {
+            ctx.pending_composite_links
+                .push((pmi_id.clone(), parent_ref));
+        }
+
+        if let Some(extra) = def_extra {
+            for (seg_idx, seg) in extra.composite_segments.iter().enumerate() {
+                let Some(seg_tol_raw) = seg.tolerance_value else {
+                    continue;
+                };
+                let Some(seg_mag) = PmiValue::new(seg_tol_raw * mm_scale, PmiQuantity::Length)
+                    .and_then(PmiMagnitude::new)
+                else {
+                    continue;
+                };
+                let Some(seg_idx_u64) = u64::try_from(seg_idx).ok() else {
+                    continue;
+                };
+                let seg_drf = seg
+                    .datum_ref_frame_id
+                    .and_then(|id| drf_map.get(&id).cloned());
+                let mut seg_modifiers = Vec::new();
+                if let Some(m) = seg
+                    .material_condition
+                    .as_deref()
+                    .and_then(map_tolerance_modifier)
+                {
+                    seg_modifiers.push(m);
+                }
+                if seg.projected_zone_present {
+                    let length = seg
+                        .projected_zone_length
+                        .and_then(|v| PositiveLength::new(v * mm_scale));
+                    seg_modifiers.retain(|m| !matches!(m, ToleranceModifier::ProjectedZone { .. }));
+                    seg_modifiers.push(ToleranceModifier::ProjectedZone { length });
+                }
+                let mut seg_zones = Vec::new();
+                if let Some(form) = seg.zone_shape.as_deref().and_then(map_zone_form) {
+                    seg_zones.push(ToleranceZone::new(form));
+                }
+                let mut seg_ann = PmiAnnotation::new(
+                    ids::pmi_composite_segment(key_id, seg_idx_u64),
+                    targets.clone(),
+                    PmiDefinition::GeometricTolerance {
+                        tolerance: geom_kind.clone(),
+                        magnitude: Some(seg_mag),
+                        defined_unit: None,
+                        defined_area_unit: None,
+                        defined_area_second_unit: None,
+                        datum_system: seg_drf,
+                        modifiers: seg_modifiers,
+                        displacement: None,
+                        maximum_upper: None,
+                        composite_of: Some(pmi_id.clone()),
+                        zones: seg_zones,
+                    },
+                );
+                seg_ann.native_ref = Some(ids::native_record("characteristics", 0));
+                ir.model.pmi.push(seg_ann);
+            }
+        }
         return;
     }
 
@@ -878,6 +1045,7 @@ fn resolve_feature_item_targets(
 
 fn strip_characteristic_suffix(raw: &str) -> String {
     let trimmed = raw.trim();
+    let mut stem = trimmed;
     for suffix in [
         "CharacteristicDefinition",
         "CharacteristicNominal",
@@ -885,11 +1053,13 @@ fn strip_characteristic_suffix(raw: &str) -> String {
         "CharacteristicMeasurement",
         "Characteristic",
     ] {
-        if let Some(stem) = trimmed.strip_suffix(suffix) {
-            return stem.to_ascii_lowercase();
+        if let Some(stripped) = stem.strip_suffix(suffix) {
+            stem = stripped;
+            break;
         }
     }
-    trimmed.to_ascii_lowercase()
+    let lower = stem.to_ascii_lowercase();
+    lower.strip_suffix("tolerance").unwrap_or(&lower).to_owned()
 }
 
 fn map_geometric_tolerance_kind(raw: &str) -> Option<GeometricToleranceKind> {
@@ -899,16 +1069,22 @@ fn map_geometric_tolerance_kind(raw: &str) -> Option<GeometricToleranceKind> {
         "circularity" | "roundness" => Some(GeometricToleranceKind::Roundness),
         "cylindricity" => Some(GeometricToleranceKind::Cylindricity),
         "coaxiality" => Some(GeometricToleranceKind::Coaxiality),
-        "lineprofile" | "profileofaline" => Some(GeometricToleranceKind::LineProfile),
-        "surfaceprofile" | "profileofasurface" => Some(GeometricToleranceKind::SurfaceProfile),
+        "lineprofile" | "profileofaline" | "profileline" => {
+            Some(GeometricToleranceKind::LineProfile)
+        }
+        "surfaceprofile" | "profileofasurface" | "profilesurface" => {
+            Some(GeometricToleranceKind::SurfaceProfile)
+        }
         "angularity" => Some(GeometricToleranceKind::Angularity),
         "perpendicularity" => Some(GeometricToleranceKind::Perpendicularity),
         "parallelism" => Some(GeometricToleranceKind::Parallelism),
-        "position" | "trueposition" => Some(GeometricToleranceKind::Position),
+        "position" | "trueposition" | "positional" => Some(GeometricToleranceKind::Position),
         "concentricity" => Some(GeometricToleranceKind::Concentricity),
         "symmetry" => Some(GeometricToleranceKind::Symmetry),
-        "circularrunout" | "runout" => Some(GeometricToleranceKind::CircularRunout),
-        "totalrunout" => Some(GeometricToleranceKind::TotalRunout),
+        "circularrunout" | "runout" | "runoutcircular" => {
+            Some(GeometricToleranceKind::CircularRunout)
+        }
+        "totalrunout" | "runouttotal" => Some(GeometricToleranceKind::TotalRunout),
         _ => None,
     }
 }
@@ -962,6 +1138,19 @@ fn map_tolerance_modifier(raw: &str) -> Option<ToleranceModifier> {
         "TANGENT_PLANE" | "TANGENTPLANE" => Some(ToleranceModifier::TangentPlane),
         "COMMON_ZONE" | "COMMONZONE" => Some(ToleranceModifier::CommonZone),
         "STATISTICAL" => Some(ToleranceModifier::StatisticalTolerance),
+        "ALL_AROUND" | "ALLAROUND" => Some(ToleranceModifier::AllAround),
+        "CONTINUOUS_FEATURES" | "CF" => Some(ToleranceModifier::ContinuousFeatures),
+        "UNITED_FEATURE" | "UF" => Some(ToleranceModifier::UnitedFeature),
+        "SEPARATE_REQUIREMENT" | "SEP_REQT" => Some(ToleranceModifier::SeparateRequirement),
+        "EACH_ELEMENT" | "EACHELEMENT" => Some(ToleranceModifier::EachElement),
+        "EACH_RADIAL_ELEMENT" => Some(ToleranceModifier::EachRadialElement),
+        "RECIPROCITY" | "RECIPROCITY_REQUIREMENT" => {
+            Some(ToleranceModifier::ReciprocityRequirement)
+        }
+        "ANY_CROSS_SECTION" | "ACS" => Some(ToleranceModifier::AnyCrossSection),
+        "PROJECTED" | "PROJECTED_ZONE" | "PROJECTEDTOLERANCEZONE" | "P" => {
+            Some(ToleranceModifier::ProjectedZone { length: None })
+        }
         _ => NonBlankString::new(raw).map(|text| {
             ToleranceModifier::Native(NativeName::text(cadmpeg_ir::codec_id!("qif"), text))
         }),
@@ -1001,4 +1190,113 @@ fn child_finite(node: Node<'_, '_>, names: &[&str]) -> Option<f64> {
         }
     }
     None
+}
+
+fn parse_zone_shape_child(node: Node<'_, '_>) -> Option<String> {
+    child_node(node, "ZoneShape").and_then(|z| {
+        z.children()
+            .find(Node::is_element)
+            .map(|e| xml::trimmed_text(e).unwrap_or_else(|| e.tag_name().name().to_owned()))
+            .or_else(|| xml::trimmed_text(z))
+    })
+}
+
+fn parse_projected_zone(node: Node<'_, '_>) -> (bool, Option<f64>) {
+    if let Some(pz) =
+        child_node(node, "ProjectedToleranceZone").or_else(|| child_node(node, "ProjectedZone"))
+    {
+        let length = child_finite(pz, &["Length", "Height", "Value", "ProjectedLength"])
+            .or_else(|| xml::trimmed_text(pz).and_then(|s| xml::parse_finite_f64(&s)))
+            .or_else(|| {
+                pz.attribute("length")
+                    .or_else(|| pz.attribute("projectedLength"))
+                    .and_then(xml::parse_finite_f64)
+            })
+            .filter(|&v| v > 0.0);
+        return (true, length);
+    }
+    if let Some(attr) = node
+        .attribute("projectedLength")
+        .and_then(xml::parse_finite_f64)
+        .filter(|&v| v > 0.0)
+    {
+        return (true, Some(attr));
+    }
+    (false, None)
+}
+
+fn parse_composite_of_id(node: Node<'_, '_>) -> Option<u64> {
+    child_node(node, "CompositeOf")
+        .or_else(|| child_node(node, "CompositeParentId"))
+        .or_else(|| child_node(node, "UpperSegmentId"))
+        .and_then(xml::parse_id_ref_child)
+}
+
+fn wire_composite_links(
+    pending: &[(PmiId, u64)],
+    by_key: &BTreeMap<u64, (PmiId, GeometricToleranceKind)>,
+    by_def: &BTreeMap<u64, (PmiId, GeometricToleranceKind)>,
+    by_nom: &BTreeMap<u64, (PmiId, GeometricToleranceKind)>,
+    ir: &mut CadIr,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let mut index_by_id: BTreeMap<PmiId, usize> = BTreeMap::new();
+    let mut parent_map: BTreeMap<PmiId, PmiId> = BTreeMap::new();
+    for (idx, ann) in ir.model.pmi.iter().enumerate() {
+        index_by_id.insert(ann.id.clone(), idx);
+        if let PmiDefinition::GeometricTolerance {
+            composite_of: Some(parent),
+            ..
+        } = &ann.definition
+        {
+            parent_map.insert(ann.id.clone(), parent.clone());
+        }
+    }
+    for (child_id, parent_ref) in pending {
+        let Some((parent_id, parent_kind)) = by_key
+            .get(parent_ref)
+            .or_else(|| by_def.get(parent_ref))
+            .or_else(|| by_nom.get(parent_ref))
+        else {
+            continue;
+        };
+        if child_id == parent_id || creates_composite_cycle(&parent_map, child_id, parent_id) {
+            continue;
+        }
+        let Some(&idx) = index_by_id.get(child_id) else {
+            continue;
+        };
+        if let Some(PmiDefinition::GeometricTolerance {
+            tolerance,
+            composite_of,
+            ..
+        }) = ir.model.pmi.get_mut(idx).map(|a| &mut a.definition)
+        {
+            if tolerance == parent_kind && composite_of.is_none() {
+                *composite_of = Some(parent_id.clone());
+                parent_map.insert(child_id.clone(), parent_id.clone());
+            }
+        }
+    }
+}
+
+fn creates_composite_cycle(
+    parent_map: &BTreeMap<PmiId, PmiId>,
+    child_id: &PmiId,
+    candidate_parent: &PmiId,
+) -> bool {
+    let mut cursor = Some(candidate_parent);
+    let mut visited = BTreeSet::new();
+    while let Some(node) = cursor {
+        if node == child_id {
+            return true;
+        }
+        if !visited.insert(node.clone()) {
+            return true;
+        }
+        cursor = parent_map.get(node);
+    }
+    false
 }

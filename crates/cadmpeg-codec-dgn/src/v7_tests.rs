@@ -907,9 +907,9 @@ fn lowers_full_3d_v7_ft_units_with_zero_losses_and_zero_findings() {
 #[test]
 fn reports_elements_pending_honestly_for_unsupported_and_malformed_v7_elements() {
     let mut doc = build_v7_tcb(true, 10, 100, *b"MM", *b"UM", [0.0, 0.0, 0.0]);
-    // Unsupported Type 18 (3D Surface) and Type 19 (3D Solid)
-    doc.extend_from_slice(&finish_element(18, 1, false, 1, &[0_u8; 8]));
-    doc.extend_from_slice(&finish_element(19, 1, false, 1, &[0_u8; 8]));
+    // Unsupported Type 33 (Dimension) and Type 87 (Extended)
+    doc.extend_from_slice(&finish_element(33, 1, false, 1, &[0_u8; 8]));
+    doc.extend_from_slice(&finish_element(87, 1, false, 1, &[0_u8; 8]));
     // Malformed Type 3 Line (too short) and Type 6 Shape (only 2 vertices)
     doc.extend_from_slice(&finish_element(3, 1, false, 1, &[0_u8; 4]));
     doc.extend_from_slice(&build_linestring_or_shape_3d(

@@ -46,12 +46,10 @@ fn top_level_objects_do_not_count_toward_the_instance_entity_limit() {
             context
                 .decode_geometry()
                 .expect("top-level objects ignore the instance entity limit");
-            assert!(!context
-                .report
-                .phase_warnings
-                .messages()
-                .any(|message| message
-                    .contains("document instance entity budget exceeded (MAX_INSTANCE_ENTITIES)")));
+            assert!(!super::warns(
+                &context,
+                "document instance entity budget exceeded (MAX_INSTANCE_ENTITIES)"
+            ));
             assert_eq!(context.expansion_budget.entities, 0);
             context.session.document().clone()
         })
@@ -82,11 +80,7 @@ fn assert_instance_member_skipped(
         select_instance_member(&mut context);
         context.decode_geometry().expect(expectation);
         assert!(is_left_out(context.session.document()));
-        assert!(context
-            .report
-            .phase_warnings
-            .messages()
-            .any(|message| message.contains(warning)));
+        assert!(super::warns(&context, warning));
         assert_eq!(expand.ctx().resource_refusal(), None);
     });
 }
@@ -187,10 +181,6 @@ fn mesh_commit_rejects_candidate_with_invalid_body_owner() {
         };
         assert!(!context.commit_mesh(0, decoded).expect("commit_mesh"));
         assert!(context.session.document().model.tessellations.is_empty());
-        assert!(context
-            .report
-            .phase_warnings
-            .messages()
-            .any(|message| message.contains("mesh candidate rejected")));
+        assert!(super::warns(&context, "mesh candidate rejected"));
     });
 }

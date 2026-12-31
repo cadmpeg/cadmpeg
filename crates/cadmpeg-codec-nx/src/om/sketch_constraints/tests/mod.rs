@@ -11,6 +11,8 @@ use crate::om::model_objects::OmSectionSpan;
 mod extended;
 mod point_vertices;
 mod ref_vertices;
+mod symmetric;
+mod wave14;
 mod world_vertices;
 
 fn test_line(x1: f64, y1: f64, x2: f64, y2: f64) -> PlanarCurve {

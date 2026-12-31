@@ -25,7 +25,7 @@ mod archive;
 mod derives;
 mod member_keys;
 pub(crate) mod merge;
-pub(crate) mod native_ids;
+pub(crate) use crate::native_ids;
 mod session;
 
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
@@ -1293,7 +1293,7 @@ fn finalize_result(
         projected.marks,
         &projected.chosen_names,
     )?;
-    crate::decode::release_projection_inputs(ctx, token, &mut ir);
+    crate::decode::release_projection_inputs(ctx, token, &mut ir, &mut source_fidelity.annotations);
     if compact {
         crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);
     }
