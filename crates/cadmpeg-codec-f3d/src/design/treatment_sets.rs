@@ -685,6 +685,7 @@ fn by_order<'a>(records: &impl Records<'a>) -> Vec<Bevel<'a>> {
 #[cfg(test)]
 mod tests {
     use super::{rounds, Law, Quantity, Records, Scalar};
+    use cadmpeg_f3d_native::records::feature::fillet_set::DesignFilletScope;
     use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
     use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
 
