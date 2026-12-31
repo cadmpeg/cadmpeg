@@ -8,7 +8,9 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::{Occurrence, ProductDefinition};
 use crate::design::ids::FeatureId;
+use crate::design::nested_override::RepresentationRef;
 use crate::design::selection::OccurrencePath;
 use crate::ids::{BodyId, OccurrenceId};
 use crate::provenance::ExternalDocument;
@@ -141,3 +143,29 @@ pub enum RepresentationDetail {
 
 cadmpeg_core::named_optional_field!(deserialize_content, RepresentationContent, "content");
 cadmpeg_core::named_optional_field!(deserialize_unlisted, MemberAction, "unlisted");
+
+/// The `Listed` content that `occurrence` selects on `prototype`, falling
+/// back to `prototype.default_representation`. Returns `None` for `Full`,
+/// `Members`, `Document`, unstated content, or an unknown name.
+#[must_use]
+pub fn selected_listed_content<'a>(
+    prototype: &'a ProductDefinition,
+    occurrence: &Occurrence,
+) -> Option<&'a ListedContent> {
+    let shown = occurrence
+        .representation
+        .as_ref()
+        .or(prototype.default_representation.as_ref())?;
+    let RepresentationRef::Named(name) = shown else {
+        return None;
+    };
+    let representation = prototype
+        .representations
+        .as_deref()?
+        .iter()
+        .find(|entry| entry.name == *name)?;
+    match &representation.content {
+        Some(RepresentationContent::Listed(listed)) => Some(listed),
+        Some(RepresentationContent::Members(_) | RepresentationContent::Document(_)) | None => None,
+    }
+}

@@ -812,6 +812,133 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
 }
 
 #[test]
+fn listed_representations_lower_to_separate_definitions_and_charge_loss() {
+    use cadmpeg_core::text::NonBlankString;
+
+    use crate::design::nested_override::RepresentationRef;
+    use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+    use crate::products::{
+        ListedContent, Occurrence, ProductDefinition, Representation, RepresentationContent,
+        Storage,
+    };
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let body_a = ir.geometry.bodies[0].id.clone();
+    let mut body_b_val = ir.geometry.bodies[0].clone();
+    let body_b = BodyId::mint("test:geometry:body#second").unwrap();
+    body_b_val.id = body_b.clone();
+    ir.geometry.bodies.push(body_b_val);
+
+    let root_id = ProductDefinitionId::mint("test:model:product#root").unwrap();
+    let studio_id = ProductDefinitionId::mint("test:model:product#studio").unwrap();
+    let occ_a = OccurrenceId::mint("test:model:occurrence#a").unwrap();
+    let occ_b = OccurrenceId::mint("test:model:occurrence#b").unwrap();
+
+    let mut studio = ProductDefinition::new(studio_id.clone(), Storage::Embedded);
+    studio.bodies = vec![body_a.clone(), body_b.clone()];
+    studio.representations = Some(vec![
+        Representation {
+            content: Some(RepresentationContent::Listed(ListedContent {
+                bodies: vec![body_a.clone()],
+                ..ListedContent::new()
+            })),
+            ..Representation::new(NonBlankString::new("box").unwrap())
+        },
+        Representation {
+            content: Some(RepresentationContent::Listed(ListedContent {
+                bodies: vec![body_b.clone()],
+                ..ListedContent::new()
+            })),
+            ..Representation::new(NonBlankString::new("cylinder").unwrap())
+        },
+    ]);
+
+    let mut root = ProductDefinition::new(
+        root_id,
+        Storage::File {
+            document: crate::provenance::ExternalDocument::default(),
+            source: None,
+        },
+    );
+    root.occurrences = vec![occ_a.clone(), occ_b.clone()];
+
+    let mut first = Occurrence::new(occ_a.clone(), studio_id.clone(), None);
+    first.representation = Some(RepresentationRef::Named(
+        NonBlankString::new("box").unwrap(),
+    ));
+    let mut second = Occurrence::new(occ_b.clone(), studio_id.clone(), None);
+    second.representation = Some(RepresentationRef::Named(
+        NonBlankString::new("cylinder").unwrap(),
+    ));
+
+    ir.model.product_definitions = vec![root, studio];
+    ir.model.occurrences = vec![first, second];
+
+    let (lowered, split) = super::lower_listed_representations(&ir).expect("should lower");
+    assert_eq!(split, vec![occ_a.clone(), occ_b.clone()]);
+    assert!(
+        !lowered
+            .model
+            .product_definitions
+            .iter()
+            .any(|def| def.id == studio_id),
+        "unreferenced studio definition should be pruned"
+    );
+    let placed_a = lowered
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.id == occ_a)
+        .unwrap();
+    let placed_b = lowered
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.id == occ_b)
+        .unwrap();
+    assert_ne!(placed_a.prototype, placed_b.prototype);
+    assert_eq!(placed_a.representation, None);
+    assert_eq!(placed_b.representation, None);
+
+    let def_a = lowered
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.id == placed_a.prototype)
+        .unwrap();
+    let def_b = lowered
+        .model
+        .product_definitions
+        .iter()
+        .find(|def| def.id == placed_b.prototype)
+        .unwrap();
+    assert_eq!(def_a.bodies, vec![body_a]);
+    assert_eq!(def_b.bodies, vec![body_b]);
+
+    let plan = F3dCoverageEncoder(ArenaCoverage::Complete)
+        .plan(EncodeInput::new(&ir, None))
+        .unwrap();
+    assert!(
+        plan.report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("shared prototype")),
+        "expected shared-prototype loss, got: {:?}",
+        plan.report().losses
+    );
+
+    let cadir = CadirEncoder.plan(EncodeInput::new(&ir, None)).unwrap();
+    assert!(
+        !cadir
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("shared prototype")),
+        "CADIR export must not lower listed representations"
+    );
+}
+
+#[test]
 fn an_ignored_arena_charges_no_loss_when_it_holds_a_record() {
     let ir = unit_cube().expect("valid unit cube fixture");
     assert_eq!(ir.geometry.bodies.len(), 1);

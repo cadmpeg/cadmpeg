@@ -607,6 +607,6 @@ pub use instance::{decisive_path, instance_bodies, InstanceState};
 
 mod representation;
 pub use representation::{
-    ListedContent, MemberAction, MemberRule, Representation, RepresentationContent,
-    RepresentationDetail, RepresentationMember,
+    selected_listed_content, ListedContent, MemberAction, MemberRule, Representation,
+    RepresentationContent, RepresentationDetail, RepresentationMember,
 };

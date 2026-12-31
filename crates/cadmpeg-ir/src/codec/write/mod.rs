@@ -370,10 +370,225 @@ fn plan_output<E: EncoderBackend>(
     let target = E::TARGET
         .resolve(input.ir, input.target, E::FORMAT)
         .map_err(EncodeError::from_backend)?;
+    let lowered = if E::NAME != CadirEncoder::NAME {
+        lower_listed_representations(input.ir)
+    } else {
+        None
+    };
+    let encode_input = match &lowered {
+        Some((ir, _)) => EncodeInput { ir, ..input },
+        None => input,
+    };
     let body = encoder
-        .plan_resolved(ctx, NativeToken::new(E::FORMAT), input, target.clone())
+        .plan_resolved(
+            ctx,
+            NativeToken::new(E::FORMAT),
+            encode_input,
+            target.clone(),
+        )
         .map_err(EncodeError::from_backend)?;
-    Ok(finish_plan_output::<E>(input, &target, body))
+    let mut planned = finish_plan_output::<E>(input, &target, body);
+    if let Some((_, split)) = lowered {
+        if let Some(loss) = ListedExportLoss::ValueUnwritable.note(
+            E::NAME,
+            "split these occurrences off their shared prototype to keep the content of their listed representation",
+            split.iter().map(crate::ids::OccurrenceId::as_str),
+        ) {
+            planned.0.losses.push(loss);
+        }
+    }
+    Ok(planned)
+}
+
+/// Lowers occurrences selecting a `Listed` representation into occurrences of
+/// dedicated product definitions holding only the listed bodies and
+/// occurrences, for writers whose targets lack representations (CADIR v11 §9).
+fn lower_listed_representations(ir: &CadIr) -> Option<(CadIr, Vec<crate::ids::OccurrenceId>)> {
+    use std::collections::{HashMap, HashSet};
+
+    let has_listed = {
+        let defs: HashMap<&ProductDefinitionId, &ProductDefinition> = ir
+            .model
+            .product_definitions
+            .iter()
+            .map(|def| (&def.id, def))
+            .collect();
+        ir.model.occurrences.iter().any(|occ| {
+            defs.get(&occ.prototype)
+                .is_some_and(|proto| crate::products::selected_listed_content(proto, occ).is_some())
+        })
+    };
+    if !has_listed {
+        return None;
+    }
+
+    let mut out = ir.clone();
+    let was_placed: HashSet<ProductDefinitionId> = out
+        .model
+        .occurrences
+        .iter()
+        .map(|occ| occ.prototype.clone())
+        .collect();
+    let mut existing_defs: HashSet<ProductDefinitionId> = out
+        .model
+        .product_definitions
+        .iter()
+        .map(|def| def.id.clone())
+        .collect();
+    let mut existing_occs: HashSet<crate::ids::OccurrenceId> = out
+        .model
+        .occurrences
+        .iter()
+        .map(|occ| occ.id.clone())
+        .collect();
+    let original_occ_count = out.model.occurrences.len();
+    let mut split = Vec::new();
+    let mut ordinal = 1_usize;
+
+    let mut idx = 0_usize;
+    while idx < out.model.occurrences.len() {
+        if out.model.occurrences.len() >= crate::queries::placed::MAX_PLACED_INSTANCES {
+            break;
+        }
+        let occ = &out.model.occurrences[idx];
+        let Some(proto_pos) = out
+            .model
+            .product_definitions
+            .iter()
+            .position(|def| def.id == occ.prototype)
+        else {
+            idx += 1;
+            continue;
+        };
+        let Some(listed) = crate::products::selected_listed_content(
+            &out.model.product_definitions[proto_pos],
+            occ,
+        ) else {
+            idx += 1;
+            continue;
+        };
+        let listed_bodies = listed.bodies.clone();
+        let listed_occs = listed.occurrences.clone();
+        let proto = out.model.product_definitions[proto_pos].clone();
+
+        let variant_id = loop {
+            let candidate =
+                ProductDefinitionId::mint(format!("{}-rep{ordinal}", proto.id.as_str()));
+            ordinal += 1;
+            if let Ok(id) = candidate {
+                if existing_defs.insert(id.clone()) {
+                    break id;
+                }
+            }
+        };
+
+        let mut new_child_ids = Vec::with_capacity(listed_occs.len());
+        let mut new_children = Vec::with_capacity(listed_occs.len());
+        for child_id in &proto.occurrences {
+            if !listed_occs.contains(child_id) {
+                continue;
+            }
+            let Some(child) = out.model.occurrences.iter().find(|o| o.id == *child_id) else {
+                continue;
+            };
+            let new_child_id = loop {
+                let candidate =
+                    crate::ids::OccurrenceId::mint(format!("{}-rep{ordinal}", child_id.as_str()));
+                ordinal += 1;
+                if let Ok(id) = candidate {
+                    if existing_occs.insert(id.clone()) {
+                        break id;
+                    }
+                }
+            };
+            let mut copy = child.clone();
+            copy.id = new_child_id.clone();
+            new_child_ids.push(new_child_id);
+            new_children.push(copy);
+        }
+
+        let mut variant = proto;
+        variant.id = variant_id.clone();
+        variant.storage = Storage::Embedded;
+        variant.representations = None;
+        variant.default_representation = None;
+        variant.instance_bodies.clear();
+        variant.bodies.retain(|body| listed_bodies.contains(body));
+        variant.occurrences = new_child_ids;
+
+        out.model.product_definitions.push(variant);
+        out.model.occurrences.extend(new_children);
+        if idx < original_occ_count {
+            split.push(out.model.occurrences[idx].id.clone());
+        }
+        out.model.occurrences[idx].prototype = variant_id;
+        out.model.occurrences[idx].representation = None;
+        idx += 1;
+    }
+
+    // Prune previously placed non-root definitions that now have no incoming occurrences.
+    let mut incoming: HashMap<ProductDefinitionId, usize> = HashMap::new();
+    for occ in &out.model.occurrences {
+        *incoming.entry(occ.prototype.clone()).or_insert(0) += 1;
+    }
+    let mut pruned: HashSet<ProductDefinitionId> = HashSet::new();
+    loop {
+        let next: Vec<ProductDefinitionId> = out
+            .model
+            .product_definitions
+            .iter()
+            .filter(|def| {
+                !def.is_root()
+                    && was_placed.contains(&def.id)
+                    && !pruned.contains(&def.id)
+                    && incoming.get(&def.id).copied().unwrap_or(0) == 0
+            })
+            .map(|def| def.id.clone())
+            .collect();
+        if next.is_empty() {
+            break;
+        }
+        let occ_by_id: HashMap<crate::ids::OccurrenceId, ProductDefinitionId> = out
+            .model
+            .occurrences
+            .iter()
+            .map(|occ| (occ.id.clone(), occ.prototype.clone()))
+            .collect();
+        for def_id in next {
+            if let Some(def) = out
+                .model
+                .product_definitions
+                .iter()
+                .find(|d| d.id == def_id)
+            {
+                for child_id in &def.occurrences {
+                    if let Some(target) = occ_by_id.get(child_id) {
+                        if let Some(count) = incoming.get_mut(target) {
+                            *count = count.saturating_sub(1);
+                        }
+                    }
+                }
+            }
+            pruned.insert(def_id);
+        }
+    }
+    if !pruned.is_empty() {
+        let removed_occs: HashSet<crate::ids::OccurrenceId> = out
+            .model
+            .product_definitions
+            .iter()
+            .filter(|def| pruned.contains(&def.id))
+            .flat_map(|def| def.occurrences.iter().cloned())
+            .collect();
+        out.model
+            .product_definitions
+            .retain(|def| !pruned.contains(&def.id));
+        out.model
+            .occurrences
+            .retain(|occ| !removed_occs.contains(&occ.id));
+    }
+
+    Some((out, split))
 }
 
 fn finish_plan_output<E: EncoderBackend>(

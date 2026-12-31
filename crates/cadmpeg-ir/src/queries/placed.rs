@@ -22,7 +22,9 @@ use crate::design::scope::DesignScope;
 use crate::document::CadIr;
 use crate::document::Model;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{instance_bodies, InstanceState, Occurrence, ProductDefinition, Storage};
+use crate::products::{
+    instance_bodies, selected_listed_content, InstanceState, Occurrence, ProductDefinition, Storage,
+};
 use crate::queries::presence::Presence;
 use crate::transform::Transform;
 
@@ -243,9 +245,16 @@ pub fn placed_instances<'ir>(
                 continue;
             };
             let chain: Vec<&OccurrenceId> = path.iter().map(|entry| &entry.id).collect();
-            let shown = instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied())
-                .unwrap_or(&prototype.bodies);
+            let override_bodies =
+                instance_bodies(root, &path, |id| definitions.get(id.as_str()).copied());
+            let listed = selected_listed_content(prototype, last);
+            let shown = override_bodies.unwrap_or(&prototype.bodies);
             for body in shown {
+                if override_bodies.is_none()
+                    && listed.is_some_and(|content| !content.bodies.contains(body))
+                {
+                    continue;
+                }
                 place(
                     body.as_str(),
                     chain.clone(),
@@ -254,6 +263,9 @@ pub fn placed_instances<'ir>(
                 )?;
             }
             for child in owned(prototype, &occurrences).into_iter().rev() {
+                if listed.is_some_and(|content| !content.occurrences.contains(&child.id)) {
+                    continue;
+                }
                 let mut child_path = path.clone();
                 child_path.push(child);
                 pending.push((child_path, placement));
@@ -344,5 +356,91 @@ impl CadIr {
             .filter(|(order, _)| *order != (true, true))
             .min_by_key(|(order, _)| *order)
             .map(|(_, scope)| scope)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::nested_override::RepresentationRef;
+    use crate::products::{ListedContent, Representation, RepresentationContent};
+
+    fn non_blank(text: &str) -> cadmpeg_core::text::NonBlankString {
+        cadmpeg_core::text::NonBlankString::new(text).unwrap()
+    }
+
+    #[test]
+    fn placed_instances_restricts_bodies_to_listed_representation() {
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let body_a = ir.geometry.bodies[0].id.clone();
+        let mut body_b_val = ir.geometry.bodies[0].clone();
+        let body_b = BodyId::mint("test:geometry:body#second").unwrap();
+        body_b_val.id = body_b.clone();
+        ir.geometry.bodies.push(body_b_val);
+
+        let root_id = ProductDefinitionId::mint("test:model:product#root").unwrap();
+        let studio_id = ProductDefinitionId::mint("test:model:product#studio").unwrap();
+        let occ_a = OccurrenceId::mint("test:model:occurrence#a").unwrap();
+        let occ_b = OccurrenceId::mint("test:model:occurrence#b").unwrap();
+
+        let mut studio = ProductDefinition::new(studio_id.clone(), Storage::Embedded);
+        studio.bodies = vec![body_a.clone(), body_b.clone()];
+        studio.representations = Some(vec![
+            Representation {
+                content: Some(RepresentationContent::Listed(ListedContent {
+                    bodies: vec![body_a.clone()],
+                    ..ListedContent::new()
+                })),
+                ..Representation::new(non_blank("box"))
+            },
+            Representation {
+                content: Some(RepresentationContent::Listed(ListedContent {
+                    bodies: vec![body_b.clone()],
+                    ..ListedContent::new()
+                })),
+                ..Representation::new(non_blank("cylinder"))
+            },
+        ]);
+
+        let mut root = ProductDefinition::new(
+            root_id,
+            Storage::File {
+                document: crate::provenance::ExternalDocument::default(),
+                source: None,
+            },
+        );
+        root.occurrences = vec![occ_a.clone(), occ_b.clone()];
+
+        let mut first = Occurrence::new(occ_a.clone(), studio_id.clone(), None);
+        first.representation = Some(RepresentationRef::Named(non_blank("box")));
+        let mut second = Occurrence::new(
+            occ_b.clone(),
+            studio_id,
+            Some(Transform::identity().with_translation(
+                crate::scalar::FiniteVector3::new([0.04, 0.0, 0.0].into()).unwrap(),
+            )),
+        );
+        second.representation = Some(RepresentationRef::Named(non_blank("cylinder")));
+
+        ir.model.product_definitions = vec![root, studio];
+        ir.model.occurrences = vec![first, second];
+
+        let placed = placed_instances(&ir, &mut |_| {}).unwrap();
+        let summary: Vec<_> = placed
+            .iter()
+            .map(|inst| {
+                (
+                    inst.chain.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+                    inst.body.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (vec!["test:model:occurrence#a"], body_a.as_str()),
+                (vec!["test:model:occurrence#b"], body_b.as_str()),
+            ]
+        );
     }
 }
