@@ -159,8 +159,7 @@ pub(super) fn valid_owner_packet(packet: &CatiaConsolidatedOwnerPacket) -> bool 
                     reference_encodings,
                     ..
                 } => {
-                    references.len() >= 5
-                        && references.len() % 2 == 1
+                    crate::families::b2::counted_owner_tail::is_paired_count(references.len())
                         && (adjacent_length
                             && names_next(
                                 node.target_encoding == CatiaFaceNodeTargetEncoding::Compact

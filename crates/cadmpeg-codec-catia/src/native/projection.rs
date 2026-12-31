@@ -152,7 +152,7 @@ pub(crate) fn consolidated_owner_packets(
         );
     }
     for linked in adjacent_counted {
-        if linked.owner.references.len() < 5 || linked.owner.references.len() % 2 == 0 {
+        if !linked.owner.is_paired() {
             continue;
         }
         face_nodes.insert(
