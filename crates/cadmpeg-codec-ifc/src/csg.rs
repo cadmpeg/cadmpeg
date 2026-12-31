@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -963,10 +964,10 @@ fn emit_polys(
         if poly.len() < 3 {
             continue;
         }
-        let i0 = intern(poly[0], verts)?;
-        for pair in poly[1..].windows(2) {
-            let i1 = intern(pair[0], verts)?;
-            let i2 = intern(pair[1], verts)?;
+        for [a, b, c] in fan_indices(poly.iter().copied()) {
+            let i0 = intern(a, verts)?;
+            let i1 = intern(b, verts)?;
+            let i2 = intern(c, verts)?;
             if i0 != i1 && i1 != i2 && i2 != i0 {
                 let p0 = verts[usize::try_from(i0).unwrap_or(0)];
                 let p1 = verts[usize::try_from(i1).unwrap_or(0)];

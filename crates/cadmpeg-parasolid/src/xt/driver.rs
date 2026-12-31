@@ -1062,6 +1062,15 @@ fn decode_stream(
         SupportPass::Defer,
     );
     emitter.emit_swept_and_spun_surfaces(ctx)?;
+    let null_references = emitter.pass.view.graph.null_references();
+    emitter
+        .state
+        .native_facts
+        .extend(null_references.map(|null| XtLoss::CarrierReferenceNull {
+            stream: emitter.pass.si,
+            offset: null.pos,
+            kind: null.record,
+        }));
     let shaded_meshes = emit_meshes(emitter.state, emitter.pass, emitter.carriers)?;
     emitter.resolve_stream_offsets(&saved_offset_carriers, &mut pending_offsets)?;
     for (_, offset) in pending_offsets {

@@ -9,6 +9,7 @@ use crate::layout::{
     ufrx_occurrence_pattern_source as pattern_source,
     ufrx_occurrence_pattern_table as pattern_table,
 };
+use cadmpeg_core::decode::insert_unique;
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -1051,14 +1052,15 @@ pub(crate) struct FamilyMembers {
 impl FamilyMembers {
     pub(crate) fn of(references: &[ExternalReferenceRecord]) -> Self {
         // Whether exactly one reference has the id and that reference is no member.
-        let mut candidates = HashMap::<u32, bool>::new();
+        let mut candidates = HashMap::<u32, Option<bool>>::new();
         for reference in references {
-            candidates
-                .entry(reference.reference_id)
-                .and_modify(|alone| *alone = false)
-                .or_insert(reference.member_value.is_none());
+            insert_unique(
+                &mut candidates,
+                reference.reference_id,
+                reference.member_value.is_none(),
+            );
         }
-        let is_factory = |id: u32| candidates.get(&id) == Some(&true);
+        let is_factory = |id: u32| candidates.get(&id) == Some(&Some(true));
         let mut members = HashMap::<u32, u64>::new();
         for factory in references
             .iter()

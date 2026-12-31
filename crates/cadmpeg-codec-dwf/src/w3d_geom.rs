@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::{strip_indices, StripSwap};
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -445,17 +446,11 @@ fn decode_face_list(
         remaining = remaining
             .checked_sub(count)
             .ok_or("HSF face remaining underflow")?;
-        for (i, window) in strip.windows(3).enumerate() {
+        for triangle in strip_indices(strip.iter().copied(), StripSwap::Leading) {
             if triangles.len() >= MAX_W3D_SHELL_TRIANGLES {
                 return Err("HSF shell triangle count exceeded MAX_W3D_SHELL_TRIANGLES");
             }
-            if let [a, b, c] = *window {
-                triangles.push(if i.is_multiple_of(2) {
-                    [a, b, c]
-                } else {
-                    [b, a, c]
-                });
-            }
+            triangles.push(triangle);
         }
     }
     Ok(triangles)

@@ -15,6 +15,8 @@
 pub(crate) mod curve_references;
 mod nodes;
 
+use cadmpeg_core::collections::insert_agreeing;
+use cadmpeg_core::collections::insert_agreeing_option;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -537,21 +539,9 @@ fn scanned_lanes<'a>(nurbs: &NurbsLayout, bytes: &'a [u8], graph: &Graph) -> Lan
 
 fn merge_payloads<'a>(base: &mut RecordIndex<Payload<'a>>, extra: RecordIndex<Payload<'a>>) {
     for (key, payload) in extra {
-        match base.entry(key) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(payload);
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                let same = match (entry.get(), &payload) {
-                    (Some(current), Some(incoming)) => current.raw == incoming.raw,
-                    (None, None) => true,
-                    _ => false,
-                };
-                if !same {
-                    entry.insert(None);
-                }
-            }
-        }
+        insert_agreeing_option(base, key, payload, |current, incoming| {
+            current.raw == incoming.raw
+        });
     }
 }
 
@@ -587,17 +577,9 @@ fn carrier_payloads<'a>(
 ) -> RecordIndex<Payload<'a>> {
     let mut index = RecordIndex::new();
     for (data, payload) in carriers {
-        index
-            .entry(data)
-            .and_modify(|entry: &mut Option<Payload<'a>>| {
-                if entry
-                    .zip(payload)
-                    .is_none_or(|(current, payload)| current.raw != payload.raw)
-                {
-                    *entry = None;
-                }
-            })
-            .or_insert(payload);
+        insert_agreeing_option(&mut index, data, payload, |current, incoming| {
+            current.raw == incoming.raw
+        });
     }
     index
 }
@@ -703,20 +685,12 @@ fn surface_descriptors<'a>(
             continue;
         };
         if let Some(payload) = inline {
-            match inline_payloads.entry(payload.vertices) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(payload));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if entry
-                        .get()
-                        .as_ref()
-                        .is_none_or(|current| current.raw != payload.raw)
-                    {
-                        entry.insert(None);
-                    }
-                }
-            }
+            insert_agreeing(
+                &mut inline_payloads,
+                payload.vertices,
+                payload,
+                |held, next| held.raw == next.raw,
+            );
         }
 
         cadmpeg_core::decode::insert_unique(&mut index, xmt, descriptor);
