@@ -362,10 +362,8 @@ fn is_valid_path_char(ch: char) -> bool {
 /// The model file names in the UTF-16LE text of `bytes` at each alignment,
 /// then those in its ASCII text.
 fn model_filenames(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
-    let unit = |pair: &[u8; 2]| {
-        char::from_u32(u32::from(u16::from_le_bytes(*pair))).filter(|ch| is_valid_path_char(*ch))
-    };
     let ascii = |byte: &u8| Some(char::from(*byte)).filter(|ch| is_valid_path_char(*ch));
+    let unit = move |[low, high]: &[u8; 2]| ascii(low).filter(|_| *high == 0);
     [0_usize, 1]
         .into_iter()
         .flat_map(move |alignment| {
