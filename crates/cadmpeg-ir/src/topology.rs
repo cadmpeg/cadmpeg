@@ -2442,7 +2442,6 @@ cadmpeg_core::named_optional_field!(
 );
 
 pub mod band_seam;
-pub mod dangling;
 pub mod edge_balance;
 pub mod loop_order;
 pub mod owners;

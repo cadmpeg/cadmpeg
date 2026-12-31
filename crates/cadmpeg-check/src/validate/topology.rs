@@ -20,9 +20,9 @@ pub(super) mod graphs;
 pub(super) mod nested;
 pub(super) mod procedural_owners;
 
+use cadmpeg_ir::index::dangling::Links;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::topology::dangling::Links;
 
 fn ref_error(
     findings: &mut Vec<Finding>,
