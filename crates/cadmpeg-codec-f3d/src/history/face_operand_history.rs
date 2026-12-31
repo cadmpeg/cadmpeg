@@ -555,7 +555,7 @@ fn keep_repeated_names(
                 crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                     "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that it selects; it keeps every face.",
                     operand.id
-                )),
+                )).about(&operand.id),
             );
             RepeatedNames::Exhausted
         }
@@ -610,11 +610,10 @@ fn resolve_face_recipe_with_budget<T>(
     match run(&work) {
         Ok(value) => value,
         Err(cadmpeg_core::decode::BudgetExhausted) => {
-            losses.push(
-                crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                    "Operand {operand_id} exhausted MAX_FACE_RECIPE_MATCH_WORK while {while_doing}; its source recipe is retained.",
-                )),
-            );
+            losses.push(super::deleted_named_face::search_exhausted(
+                operand_id,
+                while_doing,
+            ));
             None
         }
     }
@@ -803,12 +802,12 @@ fn deleted_name_face(
         ) {
             Ok(face) => face,
             Err(cadmpeg_core::decode::BudgetExhausted) => {
-                withdrawals.losses.push(
-                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names that earlier features gave its face; its source recipe is retained.",
-                        operand.id
-                    )),
-                );
+                withdrawals
+                    .losses
+                    .push(super::deleted_named_face::search_exhausted(
+                        &operand.id,
+                        "comparing the names that earlier features gave its face",
+                    ));
                 None
             }
         },
@@ -1695,13 +1694,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         ) {
             Ok(face) => recipe_face = face,
             Err(cadmpeg_core::decode::BudgetExhausted) => {
-                withdrawals.losses.push(
-                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
-                        operand.id,
-                        super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
-                    )),
-                );
+                withdrawals
+                    .losses
+                    .push(super::face_recipe::boundary_search_exhausted(&operand.id));
             }
         }
         if let Some(bound) = recipe_face.filter(|_| {
@@ -1754,12 +1749,12 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                     recipe_face = face;
                     reading = RecipeReading::FeatureSide;
                 }
-                Err(cadmpeg_core::decode::BudgetExhausted) => withdrawals.losses.push(
-                    crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while assigning counted face nodes to the faces of the feature its prefix operands name; its source recipe is retained.",
-                        operand.id
-                    )),
-                ),
+                Err(cadmpeg_core::decode::BudgetExhausted) => {
+                    withdrawals.losses.push(super::deleted_named_face::search_exhausted(
+                        &operand.id,
+                        "assigning counted face nodes to the faces of the feature its prefix operands name",
+                    ));
+                }
             }
         }
     }
@@ -2013,6 +2008,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                 .iter()
                 .chain(&operand.historical_support_contexts),
             topology,
+            topology_queries,
         )?;
         operand.tangent_boundary_edge_slots = continuities.tangent;
         operand.undetermined_continuity_edge_slots = continuities.undetermined;

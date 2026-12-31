@@ -306,6 +306,13 @@ impl BodyNames {
         })
     }
 
+    /// Records one unread body selection.
+    pub(super) fn note_unread(&self) {
+        if let Some(next) = self.unread.get().checked_add(1) {
+            self.unread.set(next);
+        }
+    }
+
     /// The count of the unread selections since the last call.
     pub(super) fn take_unread(&self) -> usize {
         self.unread.take()

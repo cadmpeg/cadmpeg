@@ -14,6 +14,7 @@ mod dressup;
 mod extrude;
 mod flex;
 mod hole;
+mod mold;
 mod offset_witness;
 pub(super) mod outside;
 mod pattern;
@@ -35,6 +36,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
@@ -46,6 +48,8 @@ use super::swept::{changes_body, Context};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::sheet_classes::EDGE_FLANGE_CLASS;
 pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 #[derive(Default)]
@@ -64,6 +68,7 @@ pub(super) struct Out {
     /// The structural members.
     members: Vec<FeatureId>,
     weld_beads: Vec<FeatureId>,
+    molds: Vec<FeatureId>,
     gussets: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
@@ -139,6 +144,8 @@ pub(super) struct Out {
     planar_boundaries: Vec<FeatureId>,
     /// The sweeps whose path is one of two chains of a sketch.
     piece_paths: Vec<FeatureId>,
+    /// The composite curves whose second list holds more references than the first.
+    composite_lists: Vec<FeatureId>,
     extension_methods: Vec<FeatureId>,
     /// The fillets of two distances, whose sides the order gives.
     fillet_distances: Vec<FeatureId>,
@@ -150,6 +157,8 @@ pub(super) struct Out {
     thicken_words: Vec<FeatureId>,
     /// The domes with no option byte set.
     plain_domes: Vec<FeatureId>,
+    /// The ribs whose flags are read.
+    rib_words: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -398,6 +407,15 @@ impl Out {
                 )),
             );
         }
+        for feature in &self.composite_lists {
+            notes.push(
+                SldprtLossCode::DesignCompositeCurveListAssumed.note(format!(
+                "{feature}: the composite curve stores two lists of references that differ, and \
+                 the decoder takes its members from the first; the reading of the second as \
+                 references to earlier curves is assumed (DI-6306)"
+            )),
+            );
+        }
         if !self.centroid_centers.is_empty() {
             let features = self.centroid_centers.iter();
             notes.push(SldprtLossCode::DesignScaleCenterAssumed.note(format!(
@@ -543,6 +561,17 @@ impl Out {
                  keeps, because the features that follow agree with this reading; {} features \
                  rest on it: {}",
                 self.surface_words.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.rib_words.is_empty() {
+            let features = self.rib_words.iter();
+            notes.push(SldprtLossCode::DesignRibWordsAssumed.note(format!(
+                "the flags 0x1, 0x2 and 0x10 of a rib are read as growth along the sketch normal, \
+                 thickness on both sides and growth to the other side of the curves, as the walls \
+                 of ribs in a stored solid lie; the end at which a draft states the thickness is \
+                 not read; {} ribs rest on it: {}",
+                self.rib_words.len(),
                 NamedCount::of(features)
             )));
         }
@@ -749,6 +778,15 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.molds.is_empty() {
+            let features = self.molds.iter();
+            notes.push(SldprtLossCode::DesignMoldOperandNative.note(format!(
+                "{} mold features keep the operands that CADIR has no form for as native options; \
+                 the loops of a shut-off surface stand in one boundary: {}",
+                self.molds.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.weld_beads.is_empty() {
             let features = self.weld_beads.iter();
             notes.push(SldprtLossCode::DesignWeldBeadNative.note(format!(
@@ -768,6 +806,12 @@ impl Out {
         }
         notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
+    }
+
+    /// Adds the sweep paths that the projection `other` of a configuration retains.
+    pub(super) fn retain_paths_of(&mut self, other: &Self) {
+        let paths = other.retained_paths.iter();
+        self.retained_paths.extend(paths.cloned());
     }
 
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
@@ -1073,6 +1117,42 @@ pub(super) fn break_corners(
         }
     }
     stated
+}
+
+/// The edges that the edge records of each edge flange name, for the flanges whose edges all have
+/// names in the design.
+pub(super) fn flange_edges(
+    features: &[Feature],
+    context: &Context<'_>,
+    out: &mut Out,
+) -> BTreeMap<FeatureId, Vec<Picked>> {
+    let geometry_hole_profiles = std::collections::HashMap::new();
+    let mut edges = BTreeMap::new();
+    for feature in features {
+        let Some(record) = context
+            .read
+            .record(feature)
+            .filter(|record| record.input_class.as_deref() == Some(EDGE_FLANGE_CLASS))
+        else {
+            continue;
+        };
+        let Some(stored) = context.read.named(record, ExactProfiles::flange_edges) else {
+            continue;
+        };
+        let reader = Reader {
+            feature,
+            record,
+            context,
+            geometry_hole_profiles: &geometry_hole_profiles,
+            body: true,
+            out: &mut *out,
+        };
+        let picks = stored.into_iter().map(|edge| reader.entity(edge));
+        if let Some(picks) = picks.collect::<Option<Vec<_>>>() {
+            edges.insert(feature.id.clone(), picks);
+        }
+    }
+    edges
 }
 
 fn native_parents(context: &Context<'_>, feature: &Feature, record: &records::Feature) {

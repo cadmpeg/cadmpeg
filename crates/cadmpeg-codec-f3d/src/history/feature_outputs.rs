@@ -105,7 +105,11 @@ fn inserted_body_kind(
     let history = &histories[state.history];
     let before = history.topology(&history.states()[state.previous])?;
     let after = history.topology(&history.states()[state.state])?;
-    inserted_bodies_kind(&before, &after)
+    match inserted_bodies_kind(&before, &after)? {
+        cadmpeg_ir::design::options::BodyForm::Solid => Some(BodyKind::Solid),
+        cadmpeg_ir::design::options::BodyForm::Sheet => Some(BodyKind::Sheet),
+        cadmpeg_ir::design::options::BodyForm::Thin(_) => None,
+    }
 }
 
 pub(crate) struct SourceOutputs {
@@ -291,7 +295,7 @@ pub(crate) fn bind_source_outputs(
                 losses.push(
                     crate::loss::F3dLossCode::FeatureOutputBodyUnbound
                         .note(format!("{} has {UNBOUND_BINDING}", producer.id))
-                        .about(&producer.id),
+                        .with_entity(producer.id.as_str()),
                 );
                 Made::Unread
             }
@@ -423,7 +427,7 @@ fn producer_outputs(
         losses.push(
             crate::loss::F3dLossCode::FeatureOutputBodyUnbound
                 .note(format!("{} has {missing}{UNBOUND_SLOTS}", producer.id))
-                .about(&producer.id)
+                .with_entity(producer.id.as_str())
                 .with_tally(missing),
         );
     }

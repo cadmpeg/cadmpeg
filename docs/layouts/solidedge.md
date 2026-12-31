@@ -844,23 +844,25 @@ Unstated regions:
 
 ## `offset_cns_2d`
 
-Spec §5.5 · layout: byte offsets · size: 12 B
+Spec §5.5 · layout: byte offsets · size: 36 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `count` | `u32` | little | spec | where `N` is the pair |
+| 8 | 4 | `count` | `u32` | little | spec | \| 8 \| `u32` pair count `N` \| |
+| 12 | 8 | `distance` | `f64` | little | spec | \| 12 \| `f64` signed offset distance \| |
+| 32 | 4 | `source_kind` | `u32` | little | spec | \| 32 \| `u32` source kind \| |
 
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
+- `20..32` (12 B): Bytes after the distance.
 
 Cross-checked against code:
 
-- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs` — Entries of CLSID_JOffsetCns2d start at offset 40.
-- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs` — Minimum CLSID_JOffsetCns2d length is 42 bytes.
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs` — Length without entries and first entry offset of the three forms of CLSID_JOffsetCns2d.
 
 ## `offset_cns_2d_entry`
 
@@ -874,6 +876,43 @@ Parsed by:
 | 0 | 4 | `source` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
 | 4 | 4 | `result` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
 | 8 | 4 | `zero` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
+
+## `link_cns_2d`
+
+Spec §5.5 · layout: byte offsets · size: 26 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric/projection.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `source` | `u32` | little | spec | \| 8 \| `u32` identifier of the source proxy \| |
+| 12 | 4 | `result` | `u32` | little | spec | \| 12 \| `u32` identifier of the linked sketch curve \| |
+| 16 | 4 | `curve_kind` | `u32` | little | spec | \| 16 \| `u32` linked curve kind \| |
+| 20 | 6 | `zeros` | `bytes[6]` | little | spec | \| 20 \| six zero bytes \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `link_cns_2d_long`
+
+Spec §5.5 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric/projection.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `source` | `u32` | little | spec | \| 8 \| `u32` identifier of the source proxy \| |
+| 12 | 4 | `result` | `u32` | little | spec | \| 12 \| `u32` identifier of the linked sketch curve \| |
+| 16 | 4 | `curve_kind` | `u32` | little | spec | \| 16 \| `u32` linked curve kind \| |
+| 20 | 6 | `zeros` | `bytes[6]` | little | spec | \| 20 \| six zero bytes \| |
+| 26 | 4 | `last_word` | `u32` | little | spec | \| 26 \| `u32` `0` or `4`, only in the 30-byte form \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
 
 ## `sketch_dim_header`
 
@@ -927,14 +966,16 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 88 | 4 | `short` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
-| 92 | 4 | `compact` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
-| 112 | 4 | `standard` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
+| 88 | 4 | `short` | `u32` | little | spec | \| `88` \| 22 \| |
+| 92 | 4 | `compact` | `u32` | little | spec | \| `92` \| 30 \| |
+| 100 | 4 | `reduced` | `u32` | little | spec | \| `100` \| 38 \| |
+| 112 | 4 | `standard` | `u32` | little | spec | \| `112` \| 38 \| |
 
 Unstated regions:
 
 - `0..88` (88 B): Uninterpreted prefix bytes.
-- `96..112` (16 B): Uninterpreted prefix bytes.
+- `96..100` (4 B): Uninterpreted prefix bytes.
+- `104..112` (8 B): Uninterpreted prefix bytes.
 
 ## `sketch_dim_legacy_operand`
 
@@ -945,8 +986,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
-| 18 | 4 | `point_index` | `u32` | little | spec | A 38-byte legacy operand stores the point index at entry offset 18. |
+| 0 | 4 | `entity` | `u32` | little | spec | Each entry starts with the `u32` curve identifier. |
+| 18 | 4 | `point_index` | `u32` | little | spec | A two-operand record with the count at `112` stores a point index at entry offset 18. |
 
 Unstated regions:
 
@@ -962,11 +1003,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
+| 0 | 4 | `entity` | `u32` | little | spec | Each entry starts with the `u32` curve identifier. |
+| 26 | 4 | `selector` | `u32` | little | spec | An entry of 30 bytes stores the keypoint selector at entry offset 26. |
 
 Unstated regions:
 
-- `4..30` (26 B): Uninterpreted operand bytes.
+- `4..26` (22 B): Uninterpreted operand bytes.
 
 ## `sketch_dim_short_operand`
 
@@ -977,7 +1019,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
+| 0 | 4 | `entity` | `u32` | little | spec | Each entry starts with the `u32` curve identifier. |
 
 Unstated regions:
 
@@ -992,7 +1034,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `reference_line` | `u32` | little | spec | The `u32` eight bytes after that operand names a reference line, |
+| 8 | 4 | `reference_line` | `u32` | little | spec | the `u32` eight bytes after the last operand names a reference line, |
 | 16 | 8 | `value` | `f64` | little | spec | The value starts 16 bytes after the |
 
 Unstated regions:

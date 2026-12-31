@@ -1532,27 +1532,88 @@ tangent arc:
 | 12 | `u32` identifier of the fillet arc |
 | 16 | `u32` identifier of the second curve |
 
-A `CLSID_JOffsetCns2d` object has `42 + 12 * N` bytes, where `N` is the pair
-count at offset 8. `N` entries of 12 bytes follow at offset 40; each entry
+A `CLSID_JOffsetCns2d` object holds `N` pairs of curves:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` pair count `N` |
+| 12 | `f64` signed offset distance |
+| 32 | `u32` source kind |
+
+`N` entries of 12 bytes follow; each entry
 holds a source curve identifier, a result curve identifier and a zero word.
+The object has one of three lengths, and the length states the offset of the
+first entry:
+
+| Length | First entry at |
+| ---: | ---: |
+| `42 + 12 * N` | 40 |
+| `40 + 12 * N` | 40 |
+| `36 + 12 * N` | 36 |
+
+The source kind is `1` for a pair from a projected curve and `0` for an offset
+between two sketch curves. The decoder assumes that the distance is in metres,
+as the other lengths of a profile are, and uses it only to find a zero distance.
 For parallel lines, the signed offset is measured along the source line's left
 normal. For concentric circles or arcs, the signed offset is the source radius
-minus the result radius.
+minus the result radius. Pairs of sketch curves with the same distance on
+opposite sides state one offset relation for each side.
 
 When every source identifier in a `CLSID_JOffsetCns2d` record names a
 `CLSID_JMTopologyProxy` carrying tag `0xC8 0x02 vv 0x42 0x02`,
-`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02`, `0xC8 0x04 vv 0x49 0x02`
-or `0xC8 0x04 vv 0x41 0x06` at offset 16 (or 20 when flags bit `0x80000000` is
+`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02`, `0xC8 0x04 vv 0x49 0x02`,
+`0xC8 0x04 vv 0x41 0x06`, `0xC8 0x02 vv 0x46 0x02`, `0xC8 0x02 vv 0x42 0x00`,
+`0xC8 0x02 vv 0x42 0xFF`, `0xC8 0x04 vv 0x49 0x00`, `0xC8 0x04 vv 0x48 0x00` to
+`0xC8 0x04 vv 0x48 0x03` or `0xC8 0x0B vv 0x07 0x00` at offset 16 (or 20 when flags bit `0x80000000` is
 set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
 ...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
-start/end angle `f64` pair), each destination sketch curve is stated as a
-derived entity. When every pair matches its destination curve within tolerance
-at zero offset, the derivation mode is `Project`. When every pair shares one
-non-zero signed offset along its projected source normal, the derivation mode
-is `Offset` with that signed distance. Mixed source kinds, conflicting
-derivations on one curve, conflicting offset signs and non-matching geometry
-stay unread or disagree. The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
+start/end angle `f64` pair), the decoder compares each destination sketch curve
+with its projected curve. When every pair matches its destination curve within tolerance
+at zero offset, the derivation mode is `Project`. When every pair has the same
+non-zero distance along its projected source normal, on either side, the
+derivation mode is `Offset` with the signed distance of each pair. Mixed source
+kinds, conflicting derivations on one curve and non-matching geometry stay
+unread or disagree.
+
+With source kind `1` and a zero distance, the sketch curve lies on the line or
+the circle of its projected curve, and its ends can be others, because a curve
+can be trimmed or extended after the projection. A derived entity is the whole
+projected curve. Thus a sketch curve with the ends of its projected curve has
+the derivation mode `Project`. A sketch curve with other ends stays a free
+entity. It states a collinear relation, or a concentric and an equal relation,
+to an `Operand::Model` with a native pick that carries the projected curve as a
+witness. The missing derivation charges `sketch.projection-ends-differ`. A
+sketch curve on another line or circle is counted in
+`sketch.relation-disagrees`, and so is a sketch curve with other ends on its
+projected curve when the record states a distance other than zero. With another
+source kind, a proxy pair at distance zero with other ends stays unread.
+
+A `LinkCns` or `CLSID_JLinkCns2d` object has 26 or 30 bytes and links one
+projected curve to one sketch curve at distance zero:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the source proxy |
+| 12 | `u32` identifier of the linked sketch curve |
+| 16 | `u32` linked curve kind |
+| 20 | six zero bytes |
+| 26 | `u32` `0` or `4`, only in the 30-byte form |
+
+| Value | Linked curve kind |
+| ---: | --- |
+| 1 | line |
+| 4 | arc |
+| 5 | elliptical arc |
+
+The source proxy has one of the tags above and one embedded 2D marker. The
+decoder states the link as it states a pair of source kind `1` with a zero
+distance. The decoder assumes that a full circle can have kind `4`. No embedded
+marker of an ellipse or a spline is known, so a link from such a source stays
+unread. Another kind, another length and another value after offset 20 stay
+unread.
+
+The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
 proxy also supplies projected points and lines for `CLSID_JKeyPoint2d`,
 `CLSID_JAlignHz2d` and `CLSID_JAlignVt2d` operands.
 
@@ -1587,10 +1648,10 @@ Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
 Sixteen bytes separate the last operand entry from the stored `f64` value at
 `b + 20 + 38 * n`, in metres for linear, radius and diameter dimensions, and in
 radians for angular dimensions. For diameter kinds `4` and `5`, bit `0x01` of
-offset 15 tells whether that field holds the radius or the diameter; the trailing `f64` immediately before
-the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
-present. With 38-byte operands, bit `0x01` of the state flags is clear for a
-driven dimension. The value after the operands is the measured value. A
+offset 15 tells whether that field holds the radius or the diameter; the
+trailing `f64` immediately before the `0x01 0x00 <kind> <flags>` marker holds
+the diameter in metres when present. Bit `0x01` of the state flags is clear for
+a driven dimension. The value after the operands is the measured value. A
 driving diameter dimension stores the radius there and a driven one the
 diameter. This agrees with the trailing value in the records of kind `4` that
 store one; few of these records have the bit clear. For kind `5` and for a
@@ -1601,23 +1662,61 @@ trailing set value of a driven dimension can be zero and then states no
 diameter. Another trailing value that is not positive keeps the dimension
 unread.
 
-The additional operand-count offsets are `112`, `92` and `88`.
-The shorter operand widths are 30 bytes at count offset 92 and 22 bytes at count offset 88.
-Each additional operand starts with a `u32` curve identifier at entry offset 0.
-A 38-byte legacy operand stores the point index at entry offset 18.
+A record of an older save stores `n` at one of these offsets:
+
+| `b` | Entry length `e` | Point of the curve |
+| ---: | ---: | --- |
+| `112` | 38 | keypoint selector at entry offset 26, or point index at entry offset 18 |
+| `100` | 38 | keypoint selector at entry offset 26 |
+| `92` | 30 | keypoint selector at entry offset 26 |
+| `88` | 22 | none |
+
+The entries start at `b + 4`. Each entry starts with the `u32` curve identifier.
+An entry of 30 bytes stores the keypoint selector at entry offset 26. An entry
+of 22 bytes stores no selector. The value starts 16 bytes after the last
+operand, at `b + 20 + e * n`. The kind and the orientation flags have the same
+offsets in all forms.
+
+A two-operand record with the count at `112` stores a point index at entry offset 18.
 Index `0` selects a line start, circle centre, arc centre or point; index `1`
 selects a line end or arc start; index `2` selects a line midpoint or arc end.
-Arc indices refer to the stored direction. The value starts 16 bytes after the
-last operand. The `u32` eight bytes after that operand names a reference line,
-or is zero. With a reference line, the value is the distance from that line to
-the selected point of the other operand. A nonzero reference must name one of
-the two operands. With no reference line, bit `0x01` at offset 17 selects an
-axis distance; bit `0x04` at offset 11 selects the y axis, otherwise the x axis.
-With bit `0x01` clear, the distance is aligned. The decoder first tests the
-38-byte layouts at the six offsets above, then these additional layouts.
-A two-operand dimension with shorter operands stays unread because its point
-selectors are unresolved. The driving state of a shorter operand form is read
-as driving with `sketch.dimension-driving-assumed` (DR-5496).
+Arc indices refer to the stored direction. In this reading, bit `0x01` at
+offset 17 selects an axis distance; bit `0x04` at offset 11 selects the y axis,
+otherwise the x axis. With bit `0x01` clear, the distance is aligned. If the
+point indices do not give the stored value, the decoder reads the keypoint
+selectors at entry offset 26 and the orientation flags at offset 11. The order
+of these two readings is an assumption (DR-5496). If both readings give the
+stored value at different points, the decoder uses the point indices and charges
+`sketch.dimension-points-assumed`.
+
+At the count offsets `112`, `92` and `88`, the `u32` eight bytes after the last
+operand names a reference line, or is zero. With a reference line, the value is
+the distance from that line to the selected point of the other operand. A
+nonzero reference must name one of the two operands.
+
+A linear dimension with one operand states the length of the line. In an older
+record it can also state the extent of the line along x or y, which the
+orientation flags select. The decoder states the extent only if the value
+agrees with it and does not agree with the length.
+
+A two-operand record with 22-byte entries states a dimension only if the value
+is the distance between two parallel lines, or if both entries name one line
+and the value is its length or its extent. All other two-operand records of
+this form stay unread, because the entries store no selector.
+
+That bit `0x01` at offset 15 is the driving state in the forms with the count at
+`92` and `88` is an assumption (DR-5496). The decoder charges
+`sketch.dimension-driving-assumed` for each dimension that it states from these
+two forms.
+
+The decoder selects a form only if `n` is from 1 to 4, each identifier names an
+object, each object is a curve of the sketch, and the value is a finite number
+inside the record. A linear dimension with two operands can name one topology
+proxy. The decoder first tests the offsets `144`, `140`, `136`, `124`, `120`
+and `104` in this order. The first of these forms that fits is the only
+reading. If none fits, the decoder tests the offsets `112`, `92`, `88` and
+`100` in this order. It uses the first form whose value agrees with the saved geometry. If no value agrees, the first form
+that fits supplies the reason for the refusal.
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal

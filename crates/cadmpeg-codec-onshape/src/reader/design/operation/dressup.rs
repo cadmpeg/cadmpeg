@@ -7,15 +7,15 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferMeasure, ChamferSet, ChamferSize, Cone, DepthTo,
     Fillet, FilletProfile, FilletSection, FilletSet, FilletSize, Hole, HoleBottom, HoleHead,
-    HolePositions, HoleShape, Overflow, ShellFeature, StandardSize, StationAt, Stations,
-    ThreadLength, ThreadSpec, ValueStation,
+    HolePositions, HoleShape, Overflow, ShellFeature, StandardSize, Stations, ThreadLength,
+    ThreadSpec,
 };
 use cadmpeg_ir::design::ops::shared::{Interpolation, Limit};
 use cadmpeg_ir::design::options::{
     Hand, NativeOption, NativeOptions, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picked};
-use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
 
 use super::picks::{self, Mapping};
 use super::{bound, positive_length, Context};
@@ -408,21 +408,11 @@ fn variable_sets(
             FilletSize::Radius(default.clone())
         } else {
             filled |= start.is_none() || end.is_none();
-            let station = |fraction: f64, radius: Option<Dimension<NonNegativeLength>>| {
-                Ok::<_, Refusal>(ValueStation {
-                    value: Some(radius.unwrap_or_else(|| widen(default.clone()))),
-                    ..ValueStation::new(StationAt::Parameter {
-                        along: Along::Edge(picks::selection(vec![seed.clone()])?),
-                        fraction: Some(Dimension::Literal(
-                            Fraction::new(fraction).ok_or("a station fraction is out of range")?,
-                        )),
-                    })
-                })
-            };
+            let ends =
+                [start, end].map(|radius| Some(radius.unwrap_or_else(|| widen(default.clone()))));
             FilletSize::Variable(Stations {
-                points: vec![station(0.0, start)?, station(1.0, end)?],
                 law: Some(Interpolation::Linear),
-                ..Stations::new()
+                ..Stations::between(Along::Edge(picks::selection(vec![seed.clone()])?), ends)
             })
         };
         sets.push(FilletSet::Edges {
@@ -751,7 +741,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
                     source.quantity("tipAngle", Some)?
                 }
             };
-            let bottom = if (tip - std::f64::consts::PI).abs() < DRILL_TIP_ANGLE_TOLERANCE {
+            let bottom = if HoleBottom::is_flat_tip_angle(tip, DRILL_TIP_ANGLE_TOLERANCE) {
                 if preset.is_none() && owned("TipAngle").is_some() {
                     source.usage.remark(
                         "tipAngle",
@@ -793,9 +783,10 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
         let ids = picks::references(source, "scope")?;
         if ids.is_empty() {
             if crate::reader::query::has_unresolved_ids(scope) {
-                source.usage.remark("scope", picks::UNREADABLE);
+                super::unread_targets(source, "scope", scope)
+            } else {
+                Targets::unread(Anchor::Input)
             }
-            Targets::unread(Anchor::Input)
         } else {
             Targets::Selected(picks::native_ids(&ids, Some((source, "scope")))?)
         }

@@ -580,3 +580,21 @@ fn an_angled_plane_keeps_its_plane_and_its_line() {
         });
     }
 }
+
+#[test]
+fn an_edge_record_inside_a_bend_child_belongs_to_the_flange() {
+    let ctx = service_decode_context();
+    let owners = |inner: &'static str| {
+        let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+        for (at, class, name) in [(10, "moEdgeFlange_c", "Flange1"), (20, inner, "Child1")] {
+            reader.open.push((class.into(), at));
+            reader.names.insert(at, name.into());
+        }
+        reader.note_flange_edge(0..0);
+        let edges = reader.flange_edges.into_iter();
+        edges.map(|(owner, _)| owner).collect::<Vec<_>>()
+    };
+    assert_eq!(owners("moOneBend_c"), ["Flange1"]);
+    assert_eq!(owners("moEdgeFlange_c"), ["Child1"]);
+    assert!(owners("moExtrusion_c").is_empty());
+}

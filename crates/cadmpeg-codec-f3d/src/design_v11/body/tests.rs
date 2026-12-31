@@ -1034,8 +1034,11 @@ pub(in crate::design_v11) fn circular_with(
         axis_entity: None,
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
+        compute_option: suppressed.is_some().then_some(Located {
+            value: 1,
+            offset: 0,
+        }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
-        compute_option: None,
         seed_kind: None,
         count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,
@@ -1711,4 +1714,15 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
         panic!("one omission: {losses:?}");
     };
     assert!(loss.message.contains(feature_id.as_str()));
+}
+
+#[test]
+fn outputs_are_rejects_empty_output_bodies() {
+    let document = Document::new([scope_at(DesignScopePayload::Loft(None), SCOPE)]);
+    let scope = &document.records.design_parameter_scopes[0];
+    assert!(scope.output_bodies.is_empty());
+    document.with_read(|read, _, _| {
+        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Solid));
+        assert!(!read.outputs_are(scope, cadmpeg_ir::topology::BodyKind::Sheet));
+    });
 }
