@@ -146,6 +146,7 @@ pub(super) fn read<'n>(
         curves: sketch_curves(&sketches),
         reads: listed_reads(entities.len()),
         read_refused: std::cell::Cell::new(false),
+        missing_record: std::cell::Cell::new(false),
         reached: BTreeSet::new(),
         entered: BTreeSet::new(),
         elements: BTreeMap::new(),

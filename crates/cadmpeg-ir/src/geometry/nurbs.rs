@@ -1912,6 +1912,24 @@ impl NurbsSurface {
         self.inner.v_periodic
     }
 
+    /// Reverse the v parameter axis within its knot range. Each point keeps
+    /// its u, and the oriented normal stays: `normal_reversed` changes with the
+    /// natural normal. The surface stays unchanged when a reflected knot is not
+    /// finite.
+    pub fn reverse_v_parameterization(&mut self) -> Option<()> {
+        let knots = &self.inner.v_knots;
+        let start = knots.finite_knot(0)?;
+        let end = knots.finite_knot(knots.as_slice().len().checked_sub(1)?)?;
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.v_knots.reverse_reflected(start, end)?;
+        match &mut inner.poles {
+            NurbsPoleGrid::Polynomial { rows } => rows.iter_mut().for_each(|row| row.reverse()),
+            NurbsPoleGrid::Rational { rows } => rows.iter_mut().for_each(|row| row.reverse()),
+        }
+        inner.normal_reversed = !inner.normal_reversed;
+        Some(())
+    }
+
     /// Exchange the u and v parameter axes and transpose pole storage.
     /// The natural normal changes sign; `normal_reversed` remains unchanged.
     pub fn transpose_parameter_axes(&mut self) {

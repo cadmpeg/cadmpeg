@@ -425,6 +425,13 @@ impl Length {
     pub const ZERO: Self = Self(0.0);
 }
 
+impl Fraction {
+    /// The start of a chain or a range.
+    pub const ZERO: Self = Self(0.0);
+    /// The end of a chain or a range.
+    pub const ONE: Self = Self(1.0);
+}
+
 impl Angle {
     /// One full turn in radians.
     pub const FULL_TURN: Self = Self(std::f64::consts::TAU);

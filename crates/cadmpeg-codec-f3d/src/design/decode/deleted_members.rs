@@ -143,65 +143,38 @@ fn deleted_members(
         .iter()
         .filter_map(|at| View::u32_le_at(bytes, *at))
         .collect();
-    let mut seen = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
-    let members = absent
-        .iter()
-        .copied()
-        .filter(|index| seen.insert(*index))
-        .filter(|index| table_entry_values.contains(index) && !records.contains_index(*index))
-        .filter(|index| {
-            let needle = index.to_le_bytes();
-            let pivot = needle.iter().position(|&b| b != 0).unwrap_or(0);
-            let anchor = needle[pivot];
-            let Some(tail) = needle
-                .len()
-                .checked_sub(1_usize)
-                .and_then(|last| last.checked_sub(pivot))
-            else {
-                return true;
-            };
-            let mut pos = 0_usize;
-            while pos
-                .checked_add(needle.len())
-                .is_some_and(|end| end <= bytes.len())
-            {
-                let Some(search_start) = pos.checked_add(pivot) else {
+    let mut candidates = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    let mut order = Vec::new();
+    for &index in absent {
+        if table_entry_values.contains(&index)
+            && !records.contains_index(index)
+            && candidates.insert(index, true).is_none()
+        {
+            order.push(index);
+        }
+    }
+    if !candidates.is_empty() {
+        if let Some(last) = bytes.len().checked_sub(4) {
+            for at in 0..=last {
+                let Some(value) = View::u32_le_at(bytes, at) else {
                     break;
                 };
-                let Some(search_end) = bytes.len().checked_sub(tail) else {
-                    break;
-                };
-                let Some(window) = bytes.get(search_start..search_end) else {
-                    break;
-                };
-                let Some(rel) = memchr::memchr(anchor, window) else {
-                    break;
-                };
-                let Some(at) = pos.checked_add(rel) else {
-                    break;
-                };
-                let Some(match_end) = at.checked_add(needle.len()) else {
-                    break;
-                };
-                if bytes.get(at..match_end) == Some(&needle[..]) {
-                    let ok = (at >= frame.start
-                        && at
-                            .checked_add(4_usize)
-                            .is_some_and(|last| last <= frame.end))
-                        || table_entry_offsets.contains(&at);
-                    if !ok {
-                        return false;
+                if let Some(allowed) = candidates.get_mut(&value) {
+                    if *allowed {
+                        let ok = (at >= frame.start
+                            && at.checked_add(4).is_some_and(|end| end <= frame.end))
+                            || table_entry_offsets.contains(&at);
+                        if !ok {
+                            *allowed = false;
+                        }
                     }
-                    pos = match_end;
-                } else {
-                    let Some(next) = at.checked_add(1_usize) else {
-                        break;
-                    };
-                    pos = next;
                 }
             }
-            true
-        })
+        }
+    }
+    let members = order
+        .into_iter()
+        .filter(|index| candidates.get(index).copied() == Some(true))
         .collect::<Vec<_>>();
     let table_bytes = bytes.get(table.offset..table.end)?.to_vec();
     let evidence = table_evidence(&table_bytes, u64_from_index(table.offset))?;
