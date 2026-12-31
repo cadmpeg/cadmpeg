@@ -46,7 +46,7 @@ use cadmpeg_ir::native::Native;
 use cadmpeg_ir::report::export::{ExportReport, FeatureOperationKind, LoweringOutcome};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::ParameterInterval;
-use cadmpeg_ir::scalar::{FinitePoint3, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength, UnitVector2, UnitVector3};
 use cadmpeg_ir::topology::CoedgeUseCurve;
 use cadmpeg_test_support::assembly::two_cubes;
 use cadmpeg_test_support::design;
