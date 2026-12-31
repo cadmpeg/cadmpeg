@@ -13,6 +13,7 @@ use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{portable::Portable, Point2};
+use crate::numeric::planar::ellipse;
 use crate::numeric::planar::segment::{
     angle_in_sweep, counterclockwise_sweep, point_chord_distance, PlanarSegment,
 };
@@ -184,9 +185,8 @@ impl PlanarCurve {
     pub fn conic_point(&self, parameter: f64) -> Option<FinitePoint2> {
         let (origin, [cos, sin], [x, y]) = match self {
             Self::Circle { center, radius } | Self::Arc { center, radius, .. } => {
-                let (sin, cos) = parameter.portable_sin_cos();
-                let radius = radius.get();
-                (center, [1.0, 0.0], [radius * cos, radius * sin])
+                let [place, _] = ellipse::offsets([radius.get(); 2], parameter);
+                (center, [1.0, 0.0], place)
             }
             Self::Ellipse {
                 center,
@@ -194,8 +194,8 @@ impl PlanarCurve {
                 radii: [along, across],
                 ..
             } => {
-                let (sin, cos) = parameter.portable_sin_cos();
-                (center, major.get(), [along.get() * cos, across.get() * sin])
+                let [place, _] = ellipse::offsets([along.get(), across.get()], parameter);
+                (center, major.get(), place)
             }
             Self::Hyperbola {
                 center,

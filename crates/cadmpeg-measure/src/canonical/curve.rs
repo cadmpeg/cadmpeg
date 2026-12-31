@@ -13,6 +13,7 @@ use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use inversion::CurveInverter;
@@ -409,13 +410,10 @@ impl<'ir> CurveChart<'ir> {
                 major,
                 minor,
             } => {
-                let (sine, cosine) = t.sin_cos();
+                let [[x, y], [dx, dy]] = ellipse::offsets([*major, *minor], t);
                 Ok((
-                    offset(
-                        *center,
-                        combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
-                    ),
-                    combine(&[(-major * sine, *e1), (minor * cosine, *e2)]),
+                    offset(*center, combine(&[(x, *e1), (y, *e2)])),
+                    combine(&[(dx, *e1), (dy, *e2)]),
                 ))
             }
             CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
@@ -431,21 +429,9 @@ impl<'ir> CurveChart<'ir> {
 
     pub(crate) fn point(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Point3> {
         match &self.shape {
-            CurveShape::Line { origin, direction } => Ok(offset(*origin, direction.scale(t))),
-            CurveShape::Conic {
-                center,
-                e1,
-                e2,
-                major,
-                minor,
-            } => {
-                let (sine, cosine) = t.sin_cos();
-                Ok(offset(
-                    *center,
-                    combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
-                ))
+            CurveShape::Line { .. } | CurveShape::Conic { .. } | CurveShape::Degenerate { .. } => {
+                Ok(self.point_and_tangent_with_local(eval, t, &mut None)?.0)
             }
-            CurveShape::Degenerate { point } => Ok(*point),
             CurveShape::Evaluated => {
                 let mut local = None;
                 if let Some((point, _)) =
@@ -472,18 +458,9 @@ impl<'ir> CurveChart<'ir> {
 
     pub(crate) fn tangent(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Vector3> {
         match &self.shape {
-            CurveShape::Line { direction, .. } => Ok(*direction),
-            CurveShape::Conic {
-                e1,
-                e2,
-                major,
-                minor,
-                ..
-            } => {
-                let (sine, cosine) = t.sin_cos();
-                Ok(combine(&[(-major * sine, *e1), (minor * cosine, *e2)]))
+            CurveShape::Line { .. } | CurveShape::Conic { .. } | CurveShape::Degenerate { .. } => {
+                Ok(self.point_and_tangent_with_local(eval, t, &mut None)?.1)
             }
-            CurveShape::Degenerate { .. } => Ok(Vector3::new(0.0, 0.0, 0.0)),
             CurveShape::Evaluated => {
                 let mut local = None;
                 if let Some((_, tangent)) =
@@ -525,11 +502,8 @@ impl<'ir> CurveChart<'ir> {
                 minor,
                 ..
             } => {
-                let (sine, cosine) = t.sin_cos();
-                Ok(Some(combine(&[
-                    (-major * cosine, *e1),
-                    (-minor * sine, *e2),
-                ])))
+                let [[x, y], _] = ellipse::offsets([*major, *minor], t);
+                Ok(Some(combine(&[(-x, *e1), (-y, *e2)])))
             }
             CurveShape::Degenerate { .. } | CurveShape::Unsupported(_) => Ok(None),
             CurveShape::Evaluated => {

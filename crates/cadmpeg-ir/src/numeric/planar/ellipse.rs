@@ -9,11 +9,20 @@ use crate::math::portable::Portable;
 use crate::math::Point2;
 use std::f64::consts::TAU;
 
+/// The place of the point at `parameter` from the center, along the major and
+/// the minor direction, and its derivative. The second derivative is the place
+/// reversed.
+#[must_use]
+pub fn offsets([a, b]: [f64; 2], parameter: f64) -> [[f64; 2]; 2] {
+    let (sin, cos) = parameter.portable_sin_cos();
+    [[a * cos, b * sin], [-a * sin, b * cos]]
+}
+
 /// The distance along an ellipse for one radian of its parameter.
 #[must_use]
-pub fn speed([a, b]: [f64; 2], parameter: f64) -> f64 {
-    let (sin, cos) = parameter.portable_sin_cos();
-    (a * sin).portable_hypot(b * cos)
+pub fn speed(radii: [f64; 2], parameter: f64) -> f64 {
+    let [_, [x, y]] = offsets(radii, parameter);
+    x.portable_hypot(y)
 }
 
 /// The parameter in `[0, 2π)` at which an ellipse passes nearest to `point`.
@@ -36,20 +45,18 @@ pub fn parameter(
         (local_y / minor_r).portable_atan2(local_x / major_r)
     };
     let dist2 = |theta: f64| {
-        let (sin, cos) = theta.portable_sin_cos();
-        let ex = major_r * cos - local_x;
-        let ey = minor_r * sin - local_y;
+        let [[x, y], _] = offsets([major_r, minor_r], theta);
+        let ex = x - local_x;
+        let ey = y - local_y;
         ex * ex + ey * ey
     };
     let mut best_d2 = dist2(angle);
     for _ in 0..4 {
-        let (sin, cos) = angle.portable_sin_cos();
-        let rx = major_r * cos - local_x;
-        let ry = minor_r * sin - local_y;
-        let tx = -major_r * sin;
-        let ty = minor_r * cos;
+        let [[x, y], [tx, ty]] = offsets([major_r, minor_r], angle);
+        let rx = x - local_x;
+        let ry = y - local_y;
         let grad = rx * tx + ry * ty;
-        let hess = tx * tx + ty * ty - rx * (major_r * cos) - ry * (minor_r * sin);
+        let hess = tx * tx + ty * ty - rx * x - ry * y;
         let denom = if hess > 0.0 { hess } else { tx * tx + ty * ty };
         if denom <= 0.0 {
             break;
