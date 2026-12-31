@@ -88,6 +88,8 @@ pub(crate) struct WorkspaceItems {
     pub(crate) imported_face_colors: BTreeMap<(i64, i64), MaterialColor>,
     pub(crate) folders: Vec<FolderRecord>,
     pub(crate) units: Option<DocumentUnit>,
+    /// A stored unit setting is there and does not read.
+    pub(crate) units_unread: bool,
     pub(crate) has_unrecognized_calls: bool,
     pub(crate) shared_partitions: usize,
     pub(crate) shared_instances: usize,
@@ -123,6 +125,9 @@ pub(crate) fn read_workspace_items_with_history(
 ) -> Result<WorkspaceItems, CodecError> {
     let mut items = WorkspaceItems {
         units: parse_document_units(settings),
+        units_unread: settings
+            .get("UISerialization")
+            .is_some_and(|raw| !raw.is_empty() && serde_json::from_str::<JsonValue>(raw).is_err()),
         ..WorkspaceItems::default()
     };
 
@@ -792,6 +797,14 @@ pub(crate) fn apply_to_ir(
         });
     }
 
+    if items.units_unread {
+        losses.push(
+            Shapr3dLossCode::DocumentUnitsUnreadable.note(
+                "Settings.UISerialization does not read; the document states no display unit",
+            ),
+        );
+    }
+
     // Attach display units onto the existing root product definition when present.
     if let Some(existing_root) = ir.model.product_definitions.first_mut() {
         if let Some(unit) = items.units {
@@ -1261,6 +1274,24 @@ mod tests {
                 "missing expected loss {code:?}"
             );
         }
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn a_unit_setting_that_does_not_read_is_reported() {
+        let database = sqlite_db_with_tables(&[]);
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, root) = DecodeContext::from_root_bytes(&database, &arena, &policy).unwrap();
+        let db = SqliteDb::open(root, &ctx).unwrap();
+        let settings = BTreeMap::from([("UISerialization".to_owned(), "not JSON".to_owned())]);
+        let items = read_items(&db, &settings);
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut losses = Vec::new();
+        apply_to_ir(&items, &[], &mut ir, &mut losses).unwrap();
+        assert!(losses
+            .iter()
+            .any(|note| Shapr3dLossCode::DocumentUnitsUnreadable.matches(note)));
         ctx.finish_session().unwrap();
     }
 

@@ -356,7 +356,11 @@ fn record_workspace_metadata(
     ];
 
     for (setting_key, attr_key, declared_key) in setting_mappings {
-        if let Some(value) = summary.settings.get(setting_key) {
+        if let Some(value) = summary
+            .settings
+            .get(setting_key)
+            .filter(|value| !value.is_empty() && *value != crate::sqlite::UNREADABLE_SETTING)
+        {
             insert_attribute(attributes, attr_key, value.clone());
             if let Some(declared_key) = declared_key {
                 declared.push((declared_key, value.clone()));

@@ -225,7 +225,7 @@ In `Shapes`, `ShapeName`, `Hidden`, and `ShapeGroupID` are optional schema colum
 
 ### 4.7 Display units
 
-In earlier workspaces, `Settings.UISerialization` holds a UTF-8 JSON object whose `WorkspaceKey.UnitKey` integer identifies the display length unit (`Grid.LockedDensity` is stored in meters). Newer workspaces leave `Settings.UISerialization` empty or absent.
+In earlier workspaces, `Settings.UISerialization` holds a UTF-8 JSON object whose `WorkspaceKey.UnitKey` integer identifies the display length unit (`Grid.LockedDensity` is stored in meters). Newer workspaces leave `Settings.UISerialization` empty or absent. A value that is not JSON states no display unit, and `shapr3d:document.units-unreadable` reports it.
 
 ## 5. Modeling history (`HistoryTreeNodes`)
 

@@ -36,6 +36,7 @@ pub(crate) enum Shapr3dLossCode {
     MaterialFaceUnresolved,
     MaterialColorSpaceAssumed,
     DocumentUnitsAssumed,
+    DocumentUnitsUnreadable,
     FolderStructureNoncanonical,
     SketchRowUnreadable,
     SketchCurveUnsupported,
@@ -160,6 +161,10 @@ impl Shapr3dLossCode {
             Self::MaterialColorSpaceAssumed => (
                 "material.color-space-assumed",
                 LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::DocumentUnitsUnreadable => (
+                "document.units-unreadable",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::DocumentUnitsAssumed => (
                 "document.units-assumed",
