@@ -793,6 +793,9 @@ pub(super) fn decode_work_axis(
                     if !endpoint_targets.insert(target) {
                         continue;
                     }
+                    let registered = registrations
+                        .entities
+                        .version_of(target, POINT_DATA_TYPE_GUID);
                     let mut endpoint = AxisEndpoint {
                         record_index: target,
                         unique_frame: records
