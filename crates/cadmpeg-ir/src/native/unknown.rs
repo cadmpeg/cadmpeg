@@ -129,6 +129,16 @@ pub struct UnknownRecord {
 }
 
 impl UnknownRecord {
+    fn new(id: UnknownId, offset: u64, retention: RawRetainedBytes, links: Vec<String>) -> Self {
+        Self {
+            id,
+            offset,
+            retention,
+            links,
+            untyped: BTreeSet::new(),
+        }
+    }
+
     /// Retains source bytes and derives their length and SHA-256 digest.
     #[must_use]
     pub fn retained(id: UnknownId, offset: u64, data: Vec<u8>, links: Vec<String>) -> Self {
@@ -138,13 +148,7 @@ impl UnknownRecord {
     /// Retains shared source bytes and derives their length and SHA-256 digest.
     #[must_use]
     pub fn retained_arc(id: UnknownId, offset: u64, data: Arc<[u8]>, links: Vec<String>) -> Self {
-        Self {
-            id,
-            offset,
-            retention: RawRetainedBytes::Inline { data },
-            links,
-            untyped: BTreeSet::new(),
-        }
+        Self::new(id, offset, RawRetainedBytes::Inline { data }, links)
     }
 
     /// Records unavailable source bytes by their producer-supplied length and digest.
@@ -156,16 +160,15 @@ impl UnknownRecord {
         sha256: impl Into<String>,
         links: Vec<String>,
     ) -> Self {
-        Self {
+        Self::new(
             id,
             offset,
-            retention: RawRetainedBytes::Digest {
+            RawRetainedBytes::Digest {
                 byte_len,
                 sha256: sha256.into(),
             },
             links,
-            untyped: BTreeSet::new(),
-        }
+        )
     }
 
     /// Marks the record as kept without decoding, with the content classes its

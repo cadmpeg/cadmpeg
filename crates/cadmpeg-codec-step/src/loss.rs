@@ -64,6 +64,7 @@ pub(crate) enum StepLossCode {
     UncertaintyLengthUnresolved,
     DocumentLengthUnitUnresolved,
     DocumentLengthUnitAssumed,
+    DocumentAngleUnitAssumed,
     DocumentAngleUnitUnresolved,
     LineParameterScaleUnresolved,
     TopologyAliasRootNameDropped,
@@ -304,6 +305,136 @@ pub(crate) enum StepLossCode {
     PmiAngleSelectionUnparsed,
     PmiPresentationUnchecked,
     PmiPresentationTextConflict,
+    /// A locally refined spline entity or one of its bases, scales, weights, or knot refs is invalid.
+    LocallyRefinedSplineInvalid,
+    /// A target schema lacks `LOCAL_B_SPLINE` / `LOCALLY_REFINED_SPLINE_*` entities; editability is lost.
+    LocallyRefinedSplineEditabilityLost,
+    /// Shape deviation reported for a fallback curve or surface when local splines are lowered.
+    LocallyRefinedSplineShapeDeviation,
+    /// A locally refined volume cannot be exported to a schema lacking volume entities.
+    LocallyRefinedSplineVolumeOmitted,
+    /// A locally refined spline entity appears in a file whose declared schema lacks it.
+    LocallyRefinedSplineSchemaMismatch,
+    /// A manufacturing operation references a missing or unresolved work-instruction document.
+    OperationDocumentUnresolved,
+    /// A declared action precedence graph contains a cycle.
+    OperationPrecedenceCycle,
+    /// A target schema lacks an operation-to-document or assignment association.
+    OperationAssociationUnavailable,
+    /// A target schema cannot carry an AP242 Edition 4 task-method graph as a usable graph.
+    TaskMethodGraphUnavailable,
+    /// A task-method graph branch or concurrent structure was flattened on export.
+    TaskMethodFlattened,
+    /// A task-method graph element is missing a required exit or method-version link.
+    TaskMethodLinkIncomplete,
+    /// A task-method graph entity appears in a file whose declared schema lacks it.
+    TaskMethodSchemaMismatch,
+    /// A design-recipe expression graph contains a dependency cycle.
+    DesignRecipeExpressionCycle,
+    /// A design-recipe expression references a missing parameter or element.
+    DesignRecipeMissingDependency,
+    /// An unsupported design-recipe expression was kept inert without executing it.
+    DesignRecipeUnsupportedExpressionInert,
+    /// A paired evaluated shape does not match the current design-recipe revision.
+    DesignRecipeStaleEvaluatedShape,
+    /// A procedural design-recipe sequence references a missing or removed operation.
+    DesignRecipeMissingOperationRef,
+    /// A PMI tolerance attachment references a missing or removed recipe operation.
+    DesignRecipeBrokenPmiAttachment,
+    /// Retained opaque recipe data was kept distinct from editable recipe data.
+    DesignRecipeOpaqueRecovery,
+    /// A target schema lacks procedural/variational design-recipe entities.
+    DesignRecipeSchemaUnavailable,
+    /// Design-recipe entities appear in a file whose declared schema lacks them.
+    DesignRecipeSchemaMismatch,
+    /// Overlapping serial-number effectivity intervals make revision selection ambiguous.
+    ConfigurationEffectivityAmbiguous,
+    /// A configuration, effectivity, qualification, or approval references a missing target.
+    ConfigurationMissingTarget,
+    /// A security classification or risk record omits its responsible role or owner.
+    ConfigurationMissingResponsibleRole,
+    /// A security classification scope was narrowed or lost during conversion.
+    ConfigurationScopeLost,
+    /// A packaged delivery member or derivative signature could not be verified.
+    ConfigurationDeliveryUnverified,
+    /// An interface connector version link violates the same-product or endpoint constraint.
+    ConfigurationInterfaceProductMismatch,
+    /// Qualification links were exchanged or targeted an unpermitted entity kind.
+    ConfigurationQualificationChanged,
+    /// An approval assignment targeted an ACTION_METHOD instead of an EXECUTED_ACTION.
+    ConfigurationApprovalWrongTargetType,
+    /// A risk consequence scope violated formation applicability rules.
+    ConfigurationRiskScopeViolation,
+    /// A target schema cannot carry requested configuration-control or E4 governance links.
+    ConfigurationSchemaUnavailable,
+    /// Configuration-control or E4 governance entities appear under an earlier declared schema.
+    ConfigurationSchemaMismatch,
+    /// A kinematic joint is missing a required link or occurrence endpoint.
+    KinematicsMissingEndpoint,
+    /// A joint, limit, marker, constraint, or motion sample declares an unknown or incompatible unit.
+    KinematicsUnknownUnit,
+    /// A joint kind or coupling cannot be represented or evaluated by the codec.
+    KinematicsUnsupportedCoupling,
+    /// An XML actuation declaration violates schema-family rules (e.g. missing Name in DM 3-4 or invalid axis).
+    KinematicsUnsupportedActuation,
+    /// A semantic comparison detected an axis, kind (rotation vs translation), sense, or link mismatch.
+    KinematicsActuationSemanticMismatch,
+    /// A motion trajectory references a missing joint/link or cannot be represented.
+    KinematicsMotionUnrepresentable,
+    /// A kinematic loop is incomplete or references missing joints.
+    KinematicsLoopUnresolved,
+    /// An assembly mating constraint is missing an occurrence endpoint.
+    KinematicsConstraintIncomplete,
+    /// A target schema cannot carry AP242 kinematics or assembly constraints.
+    KinematicsSchemaUnavailable,
+    /// Kinematic or assembly constraint entities appear under a declared schema that lacks them.
+    KinematicsSchemaMismatch,
+    /// A wire endpoint references a missing connector occurrence or contact/pin.
+    HarnessUnresolvedPin,
+    /// A connector occurrence declares a duplicate contact local ID.
+    HarnessDuplicatePinId,
+    /// A wire's supplied cut length is invalid or shorter than its computed route length.
+    HarnessRouteCutLengthDiverged,
+    /// A wire or route references a missing physical route segment or node.
+    HarnessSegmentMissing,
+    /// A bundle, sleeve, protection, clamp, or clip grouping references missing members.
+    HarnessGroupingUnrepresentable,
+    /// A wire or route segment has no lossless mapping on the target schema.
+    HarnessMappingUnsupported,
+    /// A target schema cannot carry AP242 electrical wire harness exchange records.
+    HarnessSchemaUnavailable,
+    /// Electrical wire harness records or XML schema declarations mismatch the declared schema.
+    HarnessSchemaMismatch,
+    /// A build placement references a missing or ambiguous product definition or build platform.
+    AdditiveMissingPlacementTarget,
+    /// A support structure references a missing, ambiguous, or duplicate build placement or support ID.
+    AdditiveAmbiguousSupportTarget,
+    /// A product definition conflates exact B-rep and tessellated shape representation carriers.
+    AdditiveShapeRoleConflated,
+    /// An additive build setup was reduced on export or carries invalid setup parameters.
+    AdditiveSetupReduced,
+    /// A target schema lacks AP242 Edition 3/4 additive manufacturing build setup entities.
+    AdditiveSchemaUnavailable,
+    /// AP242 Edition 3/4 additive manufacturing entities appear under an earlier declared schema.
+    AdditiveSchemaMismatch,
+    /// A laminate ply or sequence layer is missing its material specification.
+    LaminateMissingMaterial,
+    /// A laminate ply or sequence layer is missing a valid local material orientation frame.
+    LaminateMissingFrame,
+    /// A composite instruction targets a missing ply or zone, or uses a duplicate ID.
+    LaminateUnresolvedInstruction,
+    /// A composite instruction references a missing or unsupported occurrence placement.
+    LaminateUnsupportedPlacement,
+    /// Declared composite validation properties or zone thickness disagree with the stack.
+    LaminateValidationMismatch,
+    /// An AP242 E4 point/line/area composite instruction cannot be carried natively by the target schema.
+    LaminateInstructionReduced,
+    /// Composite validation properties are reduced on export to the target schema.
+    LaminatePropertyReduced,
+    /// A target schema lacks AP242 composite laminate table support.
+    LaminateSchemaUnavailable,
+    /// AP242 E4 composite instruction entities appear under an earlier declared schema.
+    LaminateSchemaMismatch,
 }
 }
 
@@ -348,6 +479,7 @@ impl StepLossCode {
             Self::UncertaintyLengthUnresolved => "geometry.uncertainty-length-unresolved",
             Self::DocumentLengthUnitUnresolved => "geometry.document-length-unit-unresolved",
             Self::DocumentLengthUnitAssumed => "geometry.document-length-unit-assumed",
+            Self::DocumentAngleUnitAssumed => "geometry.document-angle-unit-assumed",
             Self::DocumentAngleUnitUnresolved => "geometry.document-angle-unit-unresolved",
             Self::LineParameterScaleUnresolved => "geometry.line-parameter-scale-unresolved",
             Self::TopologyAliasRootNameDropped => "topology.alias-root-name-dropped",
@@ -581,6 +713,87 @@ impl StepLossCode {
             Self::PmiAngleSelectionUnparsed => "pmi.angle-selection-unparsed",
             Self::PmiPresentationUnchecked => "pmi.presentation-unchecked",
             Self::PmiPresentationTextConflict => "pmi.presentation-text-conflict",
+            Self::LocallyRefinedSplineInvalid => "geometry.locally-refined-spline-invalid",
+            Self::LocallyRefinedSplineEditabilityLost => {
+                "geometry.locally-refined-spline-editability-lost"
+            }
+            Self::LocallyRefinedSplineShapeDeviation => {
+                "geometry.locally-refined-spline-shape-deviation"
+            }
+            Self::LocallyRefinedSplineVolumeOmitted => {
+                "geometry.locally-refined-spline-volume-omitted"
+            }
+            Self::LocallyRefinedSplineSchemaMismatch => {
+                "geometry.locally-refined-spline-schema-mismatch"
+            }
+            Self::OperationDocumentUnresolved => "manufacturing.operation-document-unresolved",
+            Self::OperationPrecedenceCycle => "manufacturing.operation-precedence-cycle",
+            Self::OperationAssociationUnavailable => {
+                "manufacturing.operation-association-unavailable"
+            }
+            Self::TaskMethodGraphUnavailable => "manufacturing.task-method-graph-unavailable",
+            Self::TaskMethodFlattened => "manufacturing.task-method-flattened",
+            Self::TaskMethodLinkIncomplete => "manufacturing.task-method-link-incomplete",
+            Self::TaskMethodSchemaMismatch => "manufacturing.task-method-schema-mismatch",
+            Self::DesignRecipeExpressionCycle => "design-recipe.expression-cycle",
+            Self::DesignRecipeMissingDependency => "design-recipe.missing-dependency",
+            Self::DesignRecipeUnsupportedExpressionInert => {
+                "design-recipe.unsupported-expression-inert"
+            }
+            Self::DesignRecipeStaleEvaluatedShape => "design-recipe.stale-evaluated-shape",
+            Self::DesignRecipeMissingOperationRef => "design-recipe.missing-operation-ref",
+            Self::DesignRecipeBrokenPmiAttachment => "design-recipe.broken-pmi-attachment",
+            Self::DesignRecipeOpaqueRecovery => "design-recipe.opaque-recovery",
+            Self::DesignRecipeSchemaUnavailable => "design-recipe.schema-unavailable",
+            Self::DesignRecipeSchemaMismatch => "design-recipe.schema-mismatch",
+            Self::ConfigurationEffectivityAmbiguous => "configuration.effectivity-ambiguous",
+            Self::ConfigurationMissingTarget => "configuration.missing-target",
+            Self::ConfigurationMissingResponsibleRole => "configuration.missing-responsible-role",
+            Self::ConfigurationScopeLost => "configuration.scope-lost",
+            Self::ConfigurationDeliveryUnverified => "configuration.delivery-unverified",
+            Self::ConfigurationInterfaceProductMismatch => {
+                "configuration.interface-product-mismatch"
+            }
+            Self::ConfigurationQualificationChanged => "configuration.qualification-changed",
+            Self::ConfigurationApprovalWrongTargetType => {
+                "configuration.approval-wrong-target-type"
+            }
+            Self::ConfigurationRiskScopeViolation => "configuration.risk-scope-violation",
+            Self::ConfigurationSchemaUnavailable => "configuration.schema-unavailable",
+            Self::ConfigurationSchemaMismatch => "configuration.schema-mismatch",
+            Self::KinematicsMissingEndpoint => "kinematics.missing-endpoint",
+            Self::KinematicsUnknownUnit => "kinematics.unknown-unit",
+            Self::KinematicsUnsupportedCoupling => "kinematics.unsupported-coupling",
+            Self::KinematicsUnsupportedActuation => "kinematics.unsupported-actuation",
+            Self::KinematicsActuationSemanticMismatch => "kinematics.actuation-semantic-mismatch",
+            Self::KinematicsMotionUnrepresentable => "kinematics.motion-unrepresentable",
+            Self::KinematicsLoopUnresolved => "kinematics.loop-unresolved",
+            Self::KinematicsConstraintIncomplete => "kinematics.constraint-incomplete",
+            Self::KinematicsSchemaUnavailable => "kinematics.schema-unavailable",
+            Self::KinematicsSchemaMismatch => "kinematics.schema-mismatch",
+            Self::HarnessUnresolvedPin => "harness.unresolved-pin",
+            Self::HarnessDuplicatePinId => "harness.duplicate-pin-id",
+            Self::HarnessRouteCutLengthDiverged => "harness.route-cut-length-diverged",
+            Self::HarnessSegmentMissing => "harness.segment-missing",
+            Self::HarnessGroupingUnrepresentable => "harness.grouping-unrepresentable",
+            Self::HarnessMappingUnsupported => "harness.mapping-unsupported",
+            Self::HarnessSchemaUnavailable => "harness.schema-unavailable",
+            Self::HarnessSchemaMismatch => "harness.schema-mismatch",
+            Self::AdditiveMissingPlacementTarget => "additive.missing-placement-target",
+            Self::AdditiveAmbiguousSupportTarget => "additive.ambiguous-support-target",
+            Self::AdditiveShapeRoleConflated => "additive.shape-role-conflated",
+            Self::AdditiveSetupReduced => "additive.setup-reduced",
+            Self::AdditiveSchemaUnavailable => "additive.schema-unavailable",
+            Self::AdditiveSchemaMismatch => "additive.schema-mismatch",
+            Self::LaminateMissingMaterial => "laminate.missing-material",
+            Self::LaminateMissingFrame => "laminate.missing-frame",
+            Self::LaminateUnresolvedInstruction => "laminate.unresolved-instruction",
+            Self::LaminateUnsupportedPlacement => "laminate.unsupported-placement",
+            Self::LaminateValidationMismatch => "laminate.validation-mismatch",
+            Self::LaminateInstructionReduced => "laminate.instruction-reduced",
+            Self::LaminatePropertyReduced => "laminate.property-reduced",
+            Self::LaminateSchemaUnavailable => "laminate.schema-unavailable",
+            Self::LaminateSchemaMismatch => "laminate.schema-mismatch",
         }
     }
 
@@ -588,6 +801,7 @@ impl StepLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::ByteAccountingUnclassified
+            | Self::AssemblyChildCountDiffers
             | Self::DocumentLengthUnitUnresolved
             | Self::DocumentAngleUnitUnresolved
             | Self::LineParameterScaleUnresolved
@@ -817,6 +1031,7 @@ impl StepLossCode {
             }
             Self::CsgProfileGapClosed
             | Self::DocumentLengthUnitAssumed
+            | Self::DocumentAngleUnitAssumed
             | Self::AngleUnitFactorCorrected
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
@@ -904,7 +1119,76 @@ impl StepLossCode {
             }
             Self::ProceduralReducedToCarrier
             | Self::HelixFittedToBspline
-            | Self::ProceduralSampledToBspline => LossTaxonomy::ProceduralReduced,
+            | Self::ProceduralSampledToBspline
+            | Self::LocallyRefinedSplineEditabilityLost
+            | Self::LocallyRefinedSplineShapeDeviation
+            | Self::LocallyRefinedSplineVolumeOmitted => LossTaxonomy::ProceduralReduced,
+            Self::LocallyRefinedSplineInvalid | Self::LocallyRefinedSplineSchemaMismatch => {
+                LossTaxonomy::DecodeDiagnostic
+            }
+            Self::OperationDocumentUnresolved
+            | Self::OperationPrecedenceCycle
+            | Self::TaskMethodLinkIncomplete
+            | Self::TaskMethodSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::OperationAssociationUnavailable
+            | Self::TaskMethodGraphUnavailable
+            | Self::TaskMethodFlattened => LossTaxonomy::SourceAssociationOmitted,
+            Self::DesignRecipeExpressionCycle
+            | Self::DesignRecipeMissingDependency
+            | Self::DesignRecipeUnsupportedExpressionInert
+            | Self::DesignRecipeStaleEvaluatedShape
+            | Self::DesignRecipeMissingOperationRef
+            | Self::DesignRecipeBrokenPmiAttachment
+            | Self::DesignRecipeSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::DesignRecipeOpaqueRecovery => LossTaxonomy::RecordNotTyped,
+            Self::DesignRecipeSchemaUnavailable => LossTaxonomy::ParametricRecordOmitted,
+            Self::ConfigurationEffectivityAmbiguous
+            | Self::ConfigurationMissingTarget
+            | Self::ConfigurationMissingResponsibleRole
+            | Self::ConfigurationDeliveryUnverified
+            | Self::ConfigurationInterfaceProductMismatch
+            | Self::ConfigurationQualificationChanged
+            | Self::ConfigurationApprovalWrongTargetType
+            | Self::ConfigurationRiskScopeViolation
+            | Self::ConfigurationSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::ConfigurationScopeLost | Self::ConfigurationSchemaUnavailable => {
+                LossTaxonomy::SourceAssociationOmitted
+            }
+            Self::KinematicsMissingEndpoint
+            | Self::KinematicsUnknownUnit
+            | Self::KinematicsUnsupportedCoupling
+            | Self::KinematicsUnsupportedActuation
+            | Self::KinematicsActuationSemanticMismatch
+            | Self::KinematicsMotionUnrepresentable
+            | Self::KinematicsLoopUnresolved
+            | Self::KinematicsConstraintIncomplete
+            | Self::KinematicsSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::KinematicsSchemaUnavailable => LossTaxonomy::SourceAssociationOmitted,
+            Self::HarnessUnresolvedPin
+            | Self::HarnessDuplicatePinId
+            | Self::HarnessRouteCutLengthDiverged
+            | Self::HarnessSegmentMissing
+            | Self::HarnessGroupingUnrepresentable
+            | Self::HarnessSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::HarnessMappingUnsupported | Self::HarnessSchemaUnavailable => {
+                LossTaxonomy::SourceAssociationOmitted
+            }
+            Self::AdditiveMissingPlacementTarget
+            | Self::AdditiveAmbiguousSupportTarget
+            | Self::AdditiveShapeRoleConflated
+            | Self::AdditiveSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::AdditiveSetupReduced | Self::AdditiveSchemaUnavailable => {
+                LossTaxonomy::SourceAssociationOmitted
+            }
+            Self::LaminateMissingMaterial
+            | Self::LaminateMissingFrame
+            | Self::LaminateUnresolvedInstruction
+            | Self::LaminateUnsupportedPlacement
+            | Self::LaminateValidationMismatch
+            | Self::LaminateSchemaMismatch => LossTaxonomy::DecodeDiagnostic,
+            Self::LaminateInstructionReduced
+            | Self::LaminatePropertyReduced
+            | Self::LaminateSchemaUnavailable => LossTaxonomy::SourceAssociationOmitted,
         }
     }
 
@@ -1017,6 +1301,7 @@ mod tests {
                 "geometry.uncertainty-length-unresolved",
                 "geometry.document-length-unit-unresolved",
                 "geometry.document-length-unit-assumed",
+                "geometry.document-angle-unit-assumed",
                 "geometry.document-angle-unit-unresolved",
                 "geometry.line-parameter-scale-unresolved",
                 "topology.alias-root-name-dropped",
@@ -1232,6 +1517,71 @@ mod tests {
                 "pmi.angle-selection-unparsed",
                 "pmi.presentation-unchecked",
                 "pmi.presentation-text-conflict",
+                "geometry.locally-refined-spline-invalid",
+                "geometry.locally-refined-spline-editability-lost",
+                "geometry.locally-refined-spline-shape-deviation",
+                "geometry.locally-refined-spline-volume-omitted",
+                "geometry.locally-refined-spline-schema-mismatch",
+                "manufacturing.operation-document-unresolved",
+                "manufacturing.operation-precedence-cycle",
+                "manufacturing.operation-association-unavailable",
+                "manufacturing.task-method-graph-unavailable",
+                "manufacturing.task-method-flattened",
+                "manufacturing.task-method-link-incomplete",
+                "manufacturing.task-method-schema-mismatch",
+                "design-recipe.expression-cycle",
+                "design-recipe.missing-dependency",
+                "design-recipe.unsupported-expression-inert",
+                "design-recipe.stale-evaluated-shape",
+                "design-recipe.missing-operation-ref",
+                "design-recipe.broken-pmi-attachment",
+                "design-recipe.opaque-recovery",
+                "design-recipe.schema-unavailable",
+                "design-recipe.schema-mismatch",
+                "configuration.effectivity-ambiguous",
+                "configuration.missing-target",
+                "configuration.missing-responsible-role",
+                "configuration.scope-lost",
+                "configuration.delivery-unverified",
+                "configuration.interface-product-mismatch",
+                "configuration.qualification-changed",
+                "configuration.approval-wrong-target-type",
+                "configuration.risk-scope-violation",
+                "configuration.schema-unavailable",
+                "configuration.schema-mismatch",
+                "kinematics.missing-endpoint",
+                "kinematics.unknown-unit",
+                "kinematics.unsupported-coupling",
+                "kinematics.unsupported-actuation",
+                "kinematics.actuation-semantic-mismatch",
+                "kinematics.motion-unrepresentable",
+                "kinematics.loop-unresolved",
+                "kinematics.constraint-incomplete",
+                "kinematics.schema-unavailable",
+                "kinematics.schema-mismatch",
+                "harness.unresolved-pin",
+                "harness.duplicate-pin-id",
+                "harness.route-cut-length-diverged",
+                "harness.segment-missing",
+                "harness.grouping-unrepresentable",
+                "harness.mapping-unsupported",
+                "harness.schema-unavailable",
+                "harness.schema-mismatch",
+                "additive.missing-placement-target",
+                "additive.ambiguous-support-target",
+                "additive.shape-role-conflated",
+                "additive.setup-reduced",
+                "additive.schema-unavailable",
+                "additive.schema-mismatch",
+                "laminate.missing-material",
+                "laminate.missing-frame",
+                "laminate.unresolved-instruction",
+                "laminate.unsupported-placement",
+                "laminate.validation-mismatch",
+                "laminate.instruction-reduced",
+                "laminate.property-reduced",
+                "laminate.schema-unavailable",
+                "laminate.schema-mismatch",
             ]
         );
     }

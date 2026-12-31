@@ -248,34 +248,25 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
 }
 
 #[test]
-fn the_usd_demand_keeps_joint_output_without_history_or_native_records() {
+fn the_usd_demand_keeps_the_output_without_native_records() {
     use cadmpeg_core::decode::{DecodeDepth, NativeDemand, Product};
     use cadmpeg_ir::codec::write::EncoderBackend;
 
     let demand = crate::UsdCodec::DEMAND;
     assert_eq!(demand.depth(), DecodeDepth::Design);
     assert_eq!(demand.native(), NativeDemand::None);
-    assert!(!demand.wants(Product::ModelingHistory));
-    assert!(!demand.wants(Product::StoredStates));
+    assert!(demand.wants(Product::ModelingHistory));
+    assert!(demand.wants(Product::StoredStates));
 
     let source = decode(include_str!("../../tests/golden/fixtures/physics_arm.usda"));
     let (full, _) = encode(source.ir());
     assert!(full.contains("PhysicsRevoluteJoint"));
     let mut partial = source.ir().clone();
     partial.native = cadmpeg_ir::native::Native::default();
-    partial.omitted_mut().insert(Product::ModelingHistory);
-    partial.omitted_mut().insert(Product::StoredStates);
     let (written, report) = encode(&partial);
     assert_eq!(written, full);
-    assert_eq!(
-        report
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "product.omitted"
-                && loss.severity == cadmpeg_ir::report::Severity::Warning)
-            .count(),
-        2
-    );
+    let mut losses = report.losses.iter();
+    assert!(losses.all(|loss| loss.code.local_code() != "product.omitted"));
 }
 
 #[test]
@@ -503,13 +494,13 @@ fn rounded_coordinates_are_reported() {
 }
 
 #[test]
-fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
+fn a_solid_with_no_tessellation_is_written_as_a_brep_and_a_mesh() {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let (text, report) = encode(&ir);
-    assert!(text.contains("def BrepArray \"Brep\""), "{text}");
+    assert!(text.contains("def PrelimBrep \"Brep\""), "{text}");
     assert!(text.contains("def Mesh"), "{text}");
     assert!(
-        text.contains("customData = { string brepArray = \"Brep\" }"),
+        text.contains("rel cadmpeg:brepMesh:source = </unit_cube/Brep>"),
         "{text}"
     );
     assert!(!has_loss(&report, UsdLossCode::ExportTopologyTessellated));
@@ -1042,18 +1033,13 @@ fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
 
 #[derive(Debug, Default)]
 struct TestSpool {
-    bytes: std::cell::RefCell<Vec<u8>>,
-    restarts: std::cell::Cell<usize>,
+    opened: std::cell::Cell<usize>,
 }
 
 impl cadmpeg_core::decode::Spool for TestSpool {
-    fn restart(&self) {
-        self.bytes.borrow_mut().clear();
-        self.restarts.set(self.restarts.get() + 1);
-    }
-
-    fn append(&self, bytes: &[u8]) {
-        self.bytes.borrow_mut().extend_from_slice(bytes);
+    fn open(&self) -> Box<dyn cadmpeg_core::decode::SpoolStorage> {
+        self.opened.set(self.opened.get() + 1);
+        cadmpeg_core::decode::MemorySpool.open()
     }
 }
 
@@ -1062,7 +1048,7 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::hash::digest::Sha256Digest;
 
-    let check = |ir: &cadmpeg_ir::CadIr, expect_restart: bool| {
+    let check = |ir: &cadmpeg_ir::CadIr, expect_rewrite: bool| {
         let mem_plan = crate::UsdCodec
             .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
             .expect("memory plan");
@@ -1074,19 +1060,20 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
             .plan(
                 EncodeInput::new(ir, None)
                     .with_target(TargetRequest::Explicit("usda-1.0"))
-                    .with_spool(&spool, None),
+                    .with_spool(&spool),
             )
             .expect("spool plan");
-        let spooled_digest = spool_plan.spooled().expect("spooled digest").clone();
-        let got = spool.bytes.borrow().clone();
+        let (spool_report, payload) = spool_plan.into_spooled().expect("spooled payload");
+        assert_eq!(payload.sha256(), &Sha256Digest::digest(&mem_bytes));
+        let mut got = Vec::new();
+        payload.write_to(&mut got).expect("spooled write");
         assert_eq!(got, mem_bytes);
-        assert_eq!(spooled_digest, Sha256Digest::digest(&mem_bytes));
-        assert_eq!(spool_plan.report().losses, mem_report.losses);
-        if expect_restart {
+        assert_eq!(spool_report.losses, mem_report.losses);
+        if expect_rewrite {
             assert!(
-                spool.restarts.get() >= 2,
-                "expected fallback rewrite restart, got {}",
-                spool.restarts.get()
+                spool.opened.get() >= 2,
+                "expected fallback rewrite storage, got {}",
+                spool.opened.get()
             );
         }
     };
@@ -1153,6 +1140,102 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     };
     rel_ir.model.solver_settings.push(rel_settings);
     check(&rel_ir, false);
+
+    let mut tracked_shared = decode(&format!(
+        "#usda 1.0\n\
+         class \"Proto\"\n{{\n\
+             def Mesh \"Part\"\n{{\n        {MESH}\n    }}\n\
+         }}\n\
+         def Xform \"Root\"\n{{\n\
+             def \"I1\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+             def \"I2\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+         }}\n"
+    ))
+    .ir()
+    .clone();
+    let root_occ = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("Root"))
+        .expect("Root occurrence");
+    let root_def = root_occ.prototype.clone();
+    let i1 = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("I1"))
+        .expect("I1 occurrence");
+    let i1_id = i1.id.clone();
+    let proto_def = i1.prototype.clone();
+    bind_color(
+        &mut tracked_shared,
+        AppearanceTarget::Definition(proto_def),
+        "Mat",
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0),
+    );
+    let mut scope = cadmpeg_ir::design::scope::DesignScope::new(root_def);
+    scope.occurrences.insert(
+        i1_id,
+        cadmpeg_ir::design::scope::OccurrenceDesign {
+            grounded: Some(true),
+            ..Default::default()
+        },
+    );
+    tracked_shared.design.scopes.push(scope);
+    check(&tracked_shared, false);
+    let (tracked_text, _) = encode(&tracked_shared);
+    assert!(
+        !tracked_text.contains("over \"Root\""),
+        "unexpected duplicate over spec for Root:\n{tracked_text}"
+    );
+    let proto_pos = tracked_text
+        .find("class \"Prototypes\"")
+        .unwrap_or_else(|| panic!("expected Prototypes class before Root:\n{tracked_text}"));
+    let root_pos = tracked_text
+        .find("def Xform \"Root\"")
+        .unwrap_or_else(|| panic!("expected Root prim:\n{tracked_text}"));
+    assert!(
+        proto_pos < root_pos,
+        "expected class \"Prototypes\" before def Xform \"Root\":\n{tracked_text}"
+    );
+    assert!(
+        tracked_text.contains("defaultPrim = \"Root\""),
+        "expected explicit defaultPrim = \"Root\":\n{tracked_text}"
+    );
+    assert!(
+        tracked_text.contains("rel material:binding = </Root/Looks/Mat>"),
+        "expected prototype material binding to point into /Root/Looks:\n{tracked_text}"
+    );
+    let round = decode(&tracked_text);
+    assert!(
+        round
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after USDA round-trip:\n{tracked_text}"
+    );
+
+    let usdc_plan = crate::UsdCodec
+        .plan(
+            EncodeInput::new(&tracked_shared, None)
+                .with_target(TargetRequest::Explicit("usdc-0.8.0")),
+        )
+        .expect("usdc plan for tracked single-root scene with shared prototypes");
+    let mut usdc_bytes = Vec::new();
+    usdc_plan.write_to(&mut usdc_bytes).expect("usdc write");
+    let usdc_decoded = crate::test_support::decode_bytes(&usdc_bytes);
+    assert!(
+        usdc_decoded
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after USDC round-trip"
+    );
 }
 
 #[test]
@@ -1436,5 +1519,283 @@ fn trim_loops_rejects_multi_pcurve_coedge() {
     assert!(
         super::trims::trim_loops(&index, face, nurbs).is_none(),
         "multi-pcurve coedge must not silently drop its second segment"
+    );
+}
+
+#[test]
+fn instance_bodies_replace_shared_prototype_bodies_in_usd_output() {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let base_body = ir.geometry.bodies[0].id.clone();
+    let mut alt_body = ir.geometry.bodies[0].clone();
+    let alt_id = cadmpeg_ir::ids::BodyId::try_from("test:model:body#alt".to_owned()).unwrap();
+    alt_body.id = alt_id.clone();
+    alt_body.name = Some("AltCube".to_owned());
+    ir.geometry.bodies.push(alt_body);
+    let mut alt_mesh = decode(&format!(
+        "#usda 1.0\ndef Mesh \"AltCube\"\n{{\n        {MESH}\n}}\n"
+    ))
+    .ir()
+    .model
+    .tessellations[0]
+        .clone();
+    alt_mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
+        body: alt_id.clone(),
+        faces: Vec::new(),
+    };
+    ir.model.tessellations.push(alt_mesh);
+
+    let root_id =
+        ProductDefinitionId::try_from("test:model:product-definition#root".to_owned()).unwrap();
+    let part_id =
+        ProductDefinitionId::try_from("test:model:product-definition#part".to_owned()).unwrap();
+    let plain_id = OccurrenceId::try_from("test:model:occurrence#plain".to_owned()).unwrap();
+    let cut_id = OccurrenceId::try_from("test:model:occurrence#cut".to_owned()).unwrap();
+
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = vec![base_body];
+    let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
+    root.occurrences = vec![plain_id.clone(), cut_id.clone()];
+    root.instance_bodies.push(InstanceBodies {
+        bodies: vec![alt_id],
+        ..InstanceBodies::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            cut_id.clone(),
+        ))]))
+    });
+    let mut plain = Occurrence::new(plain_id, part_id.clone(), None);
+    plain.name = Some("Plain".to_owned());
+    let mut cut = Occurrence::new(cut_id, part_id, None);
+    cut.name = Some("Cut".to_owned());
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![plain, cut];
+
+    let (text, _) = encode(&ir);
+    assert!(
+        text.contains("def Xform \"Cut\"") && text.contains("AltCube"),
+        "expected instance_bodies replacement AltCube under Cut:\n{text}"
+    );
+}
+
+#[test]
+fn mirrored_occurrence_transform_round_trips_with_negative_determinant() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::transform::Transform;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let base_body = ir.geometry.bodies[0].id.clone();
+    let root_id =
+        ProductDefinitionId::try_from("test:model:product-definition#root".to_owned()).unwrap();
+    let part_id =
+        ProductDefinitionId::try_from("test:model:product-definition#part".to_owned()).unwrap();
+    let occ_id = OccurrenceId::try_from("test:model:occurrence#mirrored".to_owned()).unwrap();
+
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = vec![base_body];
+    let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
+    root.occurrences = vec![occ_id.clone()];
+    let o = FiniteReal::ZERO;
+    let i = FiniteReal::ONE;
+    let n = FiniteReal::NEG_ONE;
+    let mirror = Transform::from_finite_rows([[n, o, o, o], [o, i, o, o], [o, o, i, o]]);
+    let mut occ = Occurrence::new(occ_id, part_id, Some(mirror));
+    occ.name = Some("Mirrored".to_owned());
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![occ];
+
+    let back = crate::test_support::round_trip(&ir, "usda-1.0");
+    let transform = back
+        .model
+        .occurrences
+        .iter()
+        .find_map(|o| o.transform)
+        .expect("mirrored transform preserved");
+    let rows = transform.affine_rows();
+    assert!((rows[0][0] + 1.0).abs() < 1e-6, "rows={rows:?}");
+    assert!((rows[1][1] - 1.0).abs() < 1e-6, "rows={rows:?}");
+    assert!((rows[2][2] - 1.0).abs() < 1e-6, "rows={rows:?}");
+}
+
+#[test]
+fn mirrored_mesh_preserves_outward_winding_and_normals() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId, TessellationId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+    use cadmpeg_ir::transform::Transform;
+
+    let face_quads: [([f64; 3], [[f64; 3]; 4]); 6] = [
+        (
+            [0.0, 0.0, -1.0],
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+            ],
+        ),
+        (
+            [0.0, 0.0, 1.0],
+            [
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+        ),
+        (
+            [0.0, -1.0, 0.0],
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+            ],
+        ),
+        (
+            [0.0, 1.0, 0.0],
+            [
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 1.0, 0.0],
+            ],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 1.0],
+                [0.0, 1.0, 0.0],
+            ],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            [
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [1.0, 1.0, 1.0],
+                [1.0, 0.0, 1.0],
+            ],
+        ),
+    ];
+    let mut positions = Vec::new();
+    let mut normals = Vec::new();
+    let mut triangles = Vec::new();
+    for (normal, quad) in face_quads {
+        let base = u32::try_from(positions.len()).unwrap();
+        for p in quad {
+            positions.push(FinitePoint3::new(Point3::new(p[0], p[1], p[2])).unwrap());
+            normals
+                .push(FiniteVector3::new(Vector3::new(normal[0], normal[1], normal[2])).unwrap());
+        }
+        triangles.push([base, base + 1, base + 2]);
+        triangles.push([base, base + 2, base + 3]);
+    }
+    let root_id =
+        ProductDefinitionId::try_from("test:model:product-definition#root".to_owned()).unwrap();
+    let part_id =
+        ProductDefinitionId::try_from("test:model:product-definition#part".to_owned()).unwrap();
+    let occ_id = OccurrenceId::try_from("test:model:occurrence#mirrored".to_owned()).unwrap();
+    let tess_id = TessellationId::try_from("test:model:tessellation#cube".to_owned()).unwrap();
+    let mesh = TessellationMesh::from_list_lanes(positions, triangles, Some(normals)).unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let tess = Tessellation::from_parts(tess_id, mesh, Vec::new())
+        .expect("tessellation")
+        .with_of(Meshed::definition(part_id.clone()));
+    ir.model.tessellations.push(tess);
+    let part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    let mut root = ProductDefinition::root(root_id, cadmpeg_ir::ExternalDocument::default());
+    root.occurrences = vec![occ_id.clone()];
+    let (zero, one, neg_one) = (FiniteReal::ZERO, FiniteReal::ONE, FiniteReal::NEG_ONE);
+    let mirror = Transform::from_finite_rows([
+        [neg_one, zero, zero, zero],
+        [zero, one, zero, zero],
+        [zero, zero, one, zero],
+    ]);
+    let mut occ = Occurrence::new(occ_id, part_id, Some(mirror));
+    occ.name = Some("Mirrored".to_owned());
+    ir.model.product_definitions = vec![root, part];
+    ir.model.occurrences = vec![occ];
+
+    let back = crate::test_support::round_trip(&ir, "usda-1.0");
+    let transform = back
+        .model
+        .occurrences
+        .iter()
+        .find_map(|o| o.transform)
+        .expect("mirrored transform preserved");
+    let flipped = transform.orientation().expect("orientation") < 0.0;
+    assert!(flipped, "expected negative-determinant transform");
+    let tess = &back.model.tessellations[0];
+    let back_positions = tess.vertices();
+    let back_normals = tess.vertex_normals();
+    assert_eq!(back_normals.len(), back_positions.len());
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let mut signed_volume = 0.0;
+    for tri in tess.triangles() {
+        let [a, b, c] = if flipped {
+            [tri[0], tri[2], tri[1]]
+        } else {
+            tri
+        };
+        let world_p = |idx: u32| {
+            transform
+                .apply_point(back_positions[usize::try_from(idx).unwrap()].get())
+                .unwrap()
+                .get()
+        };
+        let (pa, pb, pc) = (world_p(a), world_p(b), world_p(c));
+        let face_normal = pb.vector_from(pa).cross(pc.vector_from(pa));
+        let vn = transform
+            .apply_normal(back_normals[usize::try_from(a).unwrap()].get())
+            .unwrap();
+        assert!(
+            vn.as_raw().dot(face_normal) > 0.0,
+            "normal {vn:?} disagrees with face normal {face_normal:?}"
+        );
+        signed_volume += pa
+            .vector_from(origin)
+            .dot(pb.vector_from(origin).cross(pc.vector_from(origin)))
+            / 6.0;
+    }
+    assert!(
+        (signed_volume - 1.0).abs() < 1e-5,
+        "expected outward unit volume, got {signed_volume}"
+    );
+}
+
+#[test]
+fn unplaced_occurrence_charges_loss_naming_its_id() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = vec![body_id];
+    let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+    let occ_id = OccurrenceId::mint("cadir:model:occurrence#unplaced").expect("id");
+    let mut root = ProductDefinition::new(root_id, Storage::Embedded);
+    root.occurrences = vec![occ_id.clone()];
+    ir.model.product_definitions = vec![part, root];
+    ir.model.occurrences = vec![Occurrence::new(occ_id.clone(), part_id, None)];
+    ir.finalize();
+
+    let (_, report) = encode(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.to_string() == "export/value.unwritable"
+                && loss.message.contains(occ_id.as_str())
+        }),
+        "expected ValueUnwritable loss naming {occ_id}, got {:?}",
+        report.losses
     );
 }

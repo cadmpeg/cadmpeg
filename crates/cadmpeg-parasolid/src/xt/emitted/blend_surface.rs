@@ -166,7 +166,8 @@ pub(crate) fn solve(
     })?;
     for stretch in [widened, extent] {
         if let Some(cache) = fit_stretch(stretch, &|| solve_over(ctx, inputs, &spine, stretch))? {
-            let holds = passes_through(ctx, &cache, &spine, stretch.range, inputs.vertices)?;
+            let holds = passes_through(ctx, &cache, &spine, stretch.range, inputs.vertices)?
+                && passes_through(ctx, &cache, &spine, stretch.range, inputs.boundary)?;
             return Ok(Some(SolvedBlend { cache, holds }));
         }
         if widened == extent {
@@ -239,7 +240,7 @@ fn passes_through(
     extent: [f64; 2],
     vertices: &[Point3],
 ) -> Result<bool, CodecError> {
-    let threshold = cache.fit_tolerance + VERTEX_ALLOWANCE;
+    let threshold = (cache.fit_tolerance + VERTEX_ALLOWANCE).min(1.0e-4);
     let miss = largest_miss_within(ctx, cache, spine, extent, vertices, None, Some(threshold))?;
     Ok(miss <= threshold)
 }
@@ -744,7 +745,10 @@ impl Solver<'_, '_> {
             }
         }
         let breaks = kept;
-        let pieces = SEED_PATCHES.div_ceil(breaks.len() - 1).max(1);
+        let Some(spans) = breaks.len().checked_sub(1).filter(|&count| count > 0) else {
+            return Vec::new();
+        };
+        let pieces = SEED_PATCHES.div_ceil(spans).max(1);
         let mut ranges = Vec::new();
         for pair in breaks.windows(2) {
             if let [low, high] = *pair {

@@ -5,6 +5,7 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, EntitySelectionPathResolution, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 
@@ -26,7 +27,7 @@ fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &groups,
+                    groups: &crate::design::scope_members::ScopeGroups::of(&groups),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: selections,
@@ -43,7 +44,7 @@ fn bind(selections: &[DesignProfileCurveSelection]) -> (ProfileRef, usize) {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1.0e-7,
                     angular_tolerance: 1.0e-9,
                     profile_work: &work,

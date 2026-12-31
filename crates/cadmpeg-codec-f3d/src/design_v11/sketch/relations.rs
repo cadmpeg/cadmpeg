@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relations and the dimensions of a planar sketch (§6.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -19,10 +21,10 @@ use cadmpeg_ir::design::stated_relation::{
     Place, SketchLocus, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::scalar::scalar_close;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::points::Points;
-use crate::design::constraints::scalar_close;
 use crate::design::sketches::{
     CircularStep, SketchAxis, SketchCircularPattern, SketchConstraintDefinition as Kind,
     SketchDistanceMeasurement, SketchNativeOperand, SketchOffsetPair,
@@ -397,7 +399,7 @@ fn circular(
 ) -> Option<SketchPattern<Planar>> {
     let total = pattern.angle.get();
     let first = pattern.instances.first()?.angle.get();
-    let runs = pattern.instances.len() + 1;
+    let runs = pattern.instances.len().checked_add(1)?;
     let full = scalar_close(total.abs(), Angle::FULL_TURN.get());
     if pattern.step == CircularStep::PerInstance && !full {
         return None;
@@ -516,7 +518,10 @@ fn axis(
     };
     Some(SketchPatternAxis {
         direction: Some(SketchPatternDirection::Angle(Dimension::Literal(
-            Angle::new((v.atan2(u) + against).rem_euclid(Angle::FULL_TURN.get()))?,
+            Angle::new(f64::rem_euclid(
+                v.atan2(u) + against,
+                Angle::FULL_TURN.get(),
+            ))?,
         ))),
         ..SketchPatternAxis::new(spacing)
     })

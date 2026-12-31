@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch visibility, placement and the frame a sketch is placed on.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::feature::scope_layout::sole;
 use super::identity::{
     require_identity_rows, DesignAffineTransform, DesignEntityId, Located, IDENTITY_MATRIX,
 };
@@ -67,7 +67,9 @@ impl DesignSketchVisibility {
     }
 
     pub fn visible_offset(&self) -> u64 {
-        self.stream_ordinal_offset + 5
+        self.stream_ordinal_offset
+            .checked_add(5)
+            .unwrap_or(self.stream_ordinal_offset)
     }
 }
 
@@ -363,7 +365,7 @@ impl DesignSketchFrame {
                 marked_head::TRANSFORM
             }),
         };
-        Some(self.byte_offset + relative)
+        self.byte_offset.checked_add(relative)
     }
     pub(super) fn paired_byte_offset(&self) -> u64 {
         match self.form {
@@ -379,32 +381,26 @@ impl DesignSketchFrame {
             | DesignSketchFrameForm::MemberExplicit {
                 paired_byte_offset, ..
             } => paired_byte_offset,
-            _ => self.byte_offset + self.frame_length(),
+            _ => self
+                .byte_offset
+                .checked_add(self.frame_length())
+                .unwrap_or(self.byte_offset),
         }
     }
 }
 
 impl DesignSketchPlacement {
-    fn sole_in_stream<'a>(
-        placements: &'a [Self],
-        stream: &str,
-        mut matches: impl FnMut(&Self) -> bool,
-    ) -> Option<&'a Self> {
-        sole(
-            placements.iter().filter(|placement| {
-                native_stream(&placement.id) == Some(stream) && matches(placement)
-            }),
-        )
-    }
-
     pub fn sole_of_sketch<'a>(
         placements: &'a [Self],
         stream: &str,
         entity: &DesignEntityId,
     ) -> Option<&'a Self> {
-        Self::sole_in_stream(placements, stream, |placement| {
-            placement.entity_id == *entity
-        })
+        crate::ids::sole_in_stream(
+            stream,
+            placements,
+            |placement| &placement.id,
+            |placement| placement.entity_id == *entity,
+        )
     }
 
     /// The stream and the entity suffix by which the records of the Sketch name
@@ -421,9 +417,12 @@ impl DesignSketchPlacement {
         stream: &str,
         suffix: u64,
     ) -> Option<&'a Self> {
-        Self::sole_in_stream(placements, stream, |placement| {
-            placement.entity_id.suffix() == suffix
-        })
+        crate::ids::sole_in_stream(
+            stream,
+            placements,
+            |placement| &placement.id,
+            |placement| placement.entity_id.suffix() == suffix,
+        )
     }
 
     pub fn byte_offset(&self) -> u64 {

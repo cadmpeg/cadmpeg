@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 
 #[test]
 fn a_later_timeline_reports_only_built_state_changing_features() {
@@ -260,7 +261,10 @@ fn an_archive_reads_a_combine_in_the_one_history_of_its_document_that_holds_its_
     root_history.id = "f3d:BREP.test:asm-history#1".into();
     let mut member_history = root_history.clone();
     member_history.id = "f3d:A.f3d@BREP.test:asm-history#1".into();
-    let scope_histories = HashMap::from([(combine.id.clone(), root_history.id.clone())]);
+    let scope_histories = crate::test_support::history::settled_histories([(
+        combine.id.clone(),
+        root_history.id.clone(),
+    )]);
     let mut sibling_history = root_history.clone();
     sibling_history.id = "f3d:BREP.sibling:asm-history#1".into();
     let history_owners = HashMap::new();
@@ -280,7 +284,7 @@ fn an_archive_reads_a_combine_in_the_one_history_of_its_document_that_holds_its_
         let scan = crate::container::scan(&ctx, view).expect("the archive scans");
         let fidelity =
             cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b""));
-        let empty = HashMap::new();
+        let empty = ScopeHistories::default();
         let bindings = if bound { &scope_histories } else { &empty };
         let mut decoded = super::super::records::Records {
             design_parameter_scopes: vec![combine.clone()],
@@ -391,7 +395,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
         }],
         ..Default::default()
     };
-    let histories = HashMap::from([
+    let histories = crate::test_support::history::settled_histories([
         (
             item.id.clone(),
             "f3d:member.f3d@BREP:asm-history#0".to_owned(),
@@ -635,7 +639,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
         f_json["scope_record_index"] = cadmpeg_core::json!(30);
         f_op = cadmpeg_core::serde_erase::json::from_value(f_json).unwrap();
 
-        let scope_histories = HashMap::from([
+        let scope_histories = crate::test_support::history::settled_histories([
             (e1.id.clone(), history_id.clone()),
             (e2.id.clone(), history_id.clone()),
             (e3.id.clone(), history_id.clone()),

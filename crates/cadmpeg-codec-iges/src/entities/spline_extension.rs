@@ -5,6 +5,8 @@
 //! value past the end of the knot domain. Its blossom gives the poles that
 //! state the same polynomial over a knot domain that reaches the active range.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
@@ -30,7 +32,7 @@ pub(super) fn extended_curve(
     let mut knots = curve.knots().to_vec();
     let mut lanes = vec![HomogeneousSpline::from(curve).poles().to_vec()];
     let extent = PoleExtent::of(&lanes);
-    extend_lanes(degree, &mut knots, &mut lanes, range);
+    extend_lanes(degree, &mut knots, &mut lanes, range)?;
     extent.admit(&mut lanes, rational)?;
     lanes
         .pop()
@@ -78,10 +80,10 @@ pub(super) fn extended_surface(
     let mut u_knots = surface.u_knots().to_vec();
     let mut v_knots = surface.v_knots().to_vec();
     let mut columns = transposed(&rows);
-    extend_lanes(u_degree, &mut u_knots, &mut columns, u_range);
+    extend_lanes(u_degree, &mut u_knots, &mut columns, u_range).map_err(on_axis("u"))?;
     extent.admit(&mut columns, rational).map_err(on_axis("u"))?;
     let mut rows = transposed(&columns);
-    extend_lanes(v_degree, &mut v_knots, &mut rows, v_range);
+    extend_lanes(v_degree, &mut v_knots, &mut rows, v_range).map_err(on_axis("v"))?;
     extent.admit(&mut rows, rational).map_err(on_axis("v"))?;
     let points = rows
         .iter()
@@ -112,7 +114,13 @@ fn leaves_domain(
     knots: &[f64],
     [start, end]: [f64; 2],
 ) -> Result<bool, RangeOutsideDomain> {
-    let [first, last] = [knots[degree], knots[knots.len() - degree - 1]];
+    let last_index = knots
+        .len()
+        .checked_sub(degree)
+        .and_then(|value| value.checked_sub(1))
+        .ok_or(RangeOutsideDomain)?;
+    let first = *knots.get(degree).ok_or(RangeOutsideDomain)?;
+    let last = *knots.get(last_index).ok_or(RangeOutsideDomain)?;
     if start >= last || end <= first {
         return Err(RangeOutsideDomain);
     }
@@ -184,52 +192,76 @@ fn extend_lanes(
     knots: &mut [f64],
     lanes: &mut [Vec<HomogeneousPole>],
     range: [f64; 2],
-) {
-    extend_start(degree, knots, lanes, range[0]);
+) -> Result<(), RangeOutsideDomain> {
+    extend_start(degree, knots, lanes, range[0])?;
     reflect(knots, lanes);
-    extend_start(degree, knots, lanes, -range[1]);
+    extend_start(degree, knots, lanes, -range[1])?;
     reflect(knots, lanes);
+    Ok(())
 }
 
 fn reflect(knots: &mut [f64], lanes: &mut [Vec<HomogeneousPole>]) {
-    knots.reverse();
-    for knot in knots {
-        *knot = -*knot;
-    }
+    cadmpeg_ir::scalar::arithmetic::reverse_negated_knots(knots);
     for lane in lanes {
         lane.reverse();
     }
 }
 
-fn extend_start(degree: usize, knots: &mut [f64], lanes: &mut [Vec<HomogeneousPole>], start: f64) {
-    if start >= knots[degree] {
-        return;
+fn extend_start(
+    degree: usize,
+    knots: &mut [f64],
+    lanes: &mut [Vec<HomogeneousPole>],
+    start: f64,
+) -> Result<(), RangeOutsideDomain> {
+    if start >= *knots.get(degree).ok_or(RangeOutsideDomain)? {
+        return Ok(());
     }
-    let stated = knots[..=2 * degree].to_vec();
-    knots[..=degree].fill(start);
+    let stated_end = degree.checked_mul(2).ok_or(RangeOutsideDomain)?;
+    let stated = knots.get(..=stated_end).ok_or(RangeOutsideDomain)?.to_vec();
+    knots
+        .get_mut(..=degree)
+        .ok_or(RangeOutsideDomain)?
+        .fill(start);
     for lane in lanes {
-        let span = lane[..=degree].to_vec();
+        let span = lane.get(..=degree).ok_or(RangeOutsideDomain)?.to_vec();
         for (index, pole) in lane.iter_mut().enumerate().take(degree) {
-            *pole = blossom(&stated, &span, &knots[index + 1..=index + degree]);
+            let arg_start = index.checked_add(1).ok_or(RangeOutsideDomain)?;
+            let arg_end = index.checked_add(degree).ok_or(RangeOutsideDomain)?;
+            let arguments = knots.get(arg_start..=arg_end).ok_or(RangeOutsideDomain)?;
+            *pole = blossom(&stated, &span, arguments)?;
         }
     }
+    Ok(())
 }
 
 /// The blossom of the polynomial of the first knot span at `arguments`, one
 /// for each degree.
-fn blossom(knots: &[f64], poles: &[HomogeneousPole], arguments: &[f64]) -> HomogeneousPole {
+fn blossom(
+    knots: &[f64],
+    poles: &[HomogeneousPole],
+    arguments: &[f64],
+) -> Result<HomogeneousPole, RangeOutsideDomain> {
     let degree = arguments.len();
     let mut poles = poles.to_vec();
     for (level, argument) in arguments.iter().enumerate() {
-        for index in (level + 1..=degree).rev() {
-            let low = knots[index];
-            let fraction = (argument - low) / (knots[index + degree - level] - low);
-            poles[index] = std::array::from_fn(|lane| {
-                (1.0 - fraction) * poles[index - 1][lane] + fraction * poles[index][lane]
-            });
+        let start = level.checked_add(1).ok_or(RangeOutsideDomain)?;
+        for index in (start..=degree).rev() {
+            let low = *knots.get(index).ok_or(RangeOutsideDomain)?;
+            let high_index = index
+                .checked_add(degree)
+                .and_then(|value| value.checked_sub(level))
+                .ok_or(RangeOutsideDomain)?;
+            let high = *knots.get(high_index).ok_or(RangeOutsideDomain)?;
+            let fraction = (argument - low) / (high - low);
+            let prev_index = index.checked_sub(1).ok_or(RangeOutsideDomain)?;
+            let prev = *poles.get(prev_index).ok_or(RangeOutsideDomain)?;
+            let curr = *poles.get(index).ok_or(RangeOutsideDomain)?;
+            let slot = poles.get_mut(index).ok_or(RangeOutsideDomain)?;
+            *slot =
+                std::array::from_fn(|lane| (1.0 - fraction) * prev[lane] + fraction * curr[lane]);
         }
     }
-    poles[degree]
+    poles.get(degree).copied().ok_or(RangeOutsideDomain)
 }
 
 #[cfg(test)]

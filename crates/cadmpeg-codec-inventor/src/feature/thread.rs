@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Thread-definition text and exact nominal sizing.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -15,7 +16,7 @@ use crate::record_identity::{Located, RecordPayload};
 pub(crate) const TYPE: [u8; 16] = [
     0x1f, 0x7e, 0x08, 0xa4, 0xd4, 0x11, 0x5f, 0x95, 0x60, 0x00, 0xc6, 0xa4, 0xca, 0xe1, 0xfb, 0xb0,
 ];
-const MILLIMETRES_PER_INCH: f64 = 25.4;
+const MILLIMETRES_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 const MINOR_DIAMETER_TOLERANCE: f64 = 1e-9;
 
 pub(crate) const fn definition_version_supported(version: u8) -> bool {
@@ -133,7 +134,11 @@ pub(crate) struct HoleThreadFields {
 
 impl HoleThreadFields {
     pub(crate) fn is_partial(&self) -> bool {
-        self.standard.is_none() || self.minor_diameter.is_none() || self.pitch.is_none()
+        self.standard.is_none()
+            || self.designation.is_none()
+            || self.class.is_none()
+            || self.minor_diameter.is_none()
+            || self.pitch.is_none()
     }
 }
 
@@ -191,15 +196,15 @@ pub(crate) struct Decimal {
 
 pub(crate) fn parse_decimal(text: &str) -> Option<Decimal> {
     let mut separator = None;
-    let mut digits = 0usize;
+    let mut has_digit = false;
     for (index, byte) in text.bytes().enumerate() {
         match byte {
-            b'0'..=b'9' => digits += 1,
+            b'0'..=b'9' => has_digit = true,
             b'.' | b',' if separator.is_none() => separator = Some((index, byte)),
             _ => return None,
         }
     }
-    if digits == 0 {
+    if !has_digit {
         return None;
     }
     let normalized = if matches!(separator, Some((_, b','))) {
@@ -213,7 +218,13 @@ pub(crate) fn parse_decimal(text: &str) -> Option<Decimal> {
     }
     let ambiguous_comma = matches!(
         separator,
-        Some((index, b',')) if index > 0 && text.len() - index - 1 == 3
+        Some((index, b','))
+            if index > 0
+                && text
+                    .len()
+                    .checked_sub(index)
+                    .and_then(|rest| rest.checked_sub(1))
+                    == Some(3)
     );
     Some(Decimal {
         value,
@@ -338,13 +349,13 @@ impl DefinitionPayload {
 
 pub(crate) fn partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.counted(count, |count| format!(
-        "Transferred {count} Inventor thread annotation(s) with face selections that are native or historical; class, unresolved sizing, handedness, and termination operands remain native."
+        "Transferred {count} Inventor thread annotation(s); class, unresolved sizing, handedness, and termination operands remain native."
     ))
 }
 
 pub(crate) fn hole_partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::InventorLossCode::FeatureHoleThreadPartial.counted(count, |count| format!(
-        "Transferred {count} Inventor tapped-hole thread note(s) with standard, designation, and class; a minor-diameter or pitch reading that fails its check remains native."
+        "Transferred {count} Inventor tapped-hole thread note(s); a blank standard, designation, or class, or a minor-diameter or pitch reading that failed its check, stays native."
     ))
 }
 

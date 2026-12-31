@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face source groups, carriers, and reference headers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::extrude_selections::parse_extrude_identity_member;
 use super::sketch_profiles::parse_sketch_profile;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
+use crate::design::registrations::TRACKED_RECORD_TYPE;
 use crate::layout::{
     indexed_design_record_header as indexed_header,
     sheet_metal_region_carrier_prefix as region_carrier,
@@ -16,6 +18,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
@@ -88,8 +91,9 @@ pub(crate) fn decode_face_source_groups(
                 record_index: paired_record_index,
                 byte_offset: paired_byte_offset,
                 class_tag: paired_class_tag,
-            }) = reference_headers
-                .get(carrier_ordinal + 1)
+            }) = carrier_ordinal
+                .checked_add(1_usize)
+                .and_then(|next| reference_headers.get(next))
                 .and_then(Option::as_ref)
             else {
                 continue;
@@ -279,11 +283,7 @@ impl FaceSourceType {
             Self::Scope => ("7AFA0A65-B53C-472C-ACA4-5C7C0A65001C", "Fusion", &[3, 4, 7]),
             Self::Carrier => ("CAA55628-037B-4D01-9C74-26118F70B63E", "Fusion", &[0]),
             Self::Settings => (SETTINGS_GUID, "Fusion", &[2, 3]),
-            Self::Identity => (
-                "C46D3EEB-40E1-43FA-83DC-9CB204335417",
-                "EntityTracking",
-                &[1],
-            ),
+            Self::Identity => (TRACKED_RECORD_TYPE, "EntityTracking", &[1]),
             Self::SourceGroup => ("2CA5A1CD-C99B-4C9B-91AF-57989148E841", "Fusion", &[1]),
             Self::Profile => ("4BD53E5A-0B3E-45E5-AE8B-02044306485A", "Fusion", &[0]),
         };
@@ -435,7 +435,12 @@ pub(super) fn parse_face_source_carrier_prefix(
         "F3D sheet-metal source-region references",
     )?;
     for (ordinal, slot) in references.iter_mut().enumerate() {
-        let offset = start + layout.source_reference_offset + ordinal * region_reference::LEN;
+        let Some(offset) = start
+            .checked_add(layout.source_reference_offset)
+            .and_then(|base| base.checked_add(ordinal.checked_mul(region_reference::LEN)?))
+        else {
+            return Ok(None);
+        };
         let Some(record) = marked_face_source_reference(bytes, offset) else {
             return Ok(None);
         };
@@ -467,18 +472,12 @@ pub(super) fn indexed_operand_recipes(
     indexed
 }
 
-pub(super) fn indexed_operand_headers(
-    headers: &[DesignRecordHeader],
-) -> HashMap<(&str, u32), &DesignRecordHeader> {
-    let mut indexed = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        indexed.insert(key, header);
-    }
-    indexed
+/// The last header for each stream and record index. An id [`native_stream`]
+/// cannot read is absent.
+pub(crate) type OperandHeaderIndex<'a> = FastMap<(&'a str, u32), &'a DesignRecordHeader>;
+
+pub(crate) fn indexed_operand_headers(headers: &[DesignRecordHeader]) -> OperandHeaderIndex<'_> {
+    crate::design::index_by_stream_record(headers, |header| (&header.id, header.record_index))
 }
 
 pub(super) fn referenced_operand_faces(

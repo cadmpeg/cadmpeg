@@ -25,34 +25,29 @@ const CIRCLE_ATTACH: f64 = std::f64::consts::FRAC_PI_4;
 const REFLEX_ANGLE: &str =
     "Fusion's angular dimension holds the angle between two lines of at most a half turn";
 const HALF_TURN: f64 = std::f64::consts::PI;
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 /// The decimals of a driven dimension's display text (f3d-open-items.md
 /// DR-917).
 pub(in crate::writer::generate::design) const DRIVEN_DECIMALS: usize = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = u64, method = mask)]
 pub(in crate::writer::generate::design) enum DimensionKind {
+    #[wire(code = 0x4000)]
     Aligned,
+    #[wire(code = 0x40_0000)]
     Horizontal,
+    #[wire(code = 0x80_0000)]
     Vertical,
+    #[wire(code = 0x2_0000)]
     Radius,
+    #[wire(code = 0x1_0000)]
     Diameter,
+    #[wire(code = 0x8000)]
     Angle,
 }
 
 impl DimensionKind {
-    /// The kind mask (f3d.md §3.1, "Sketch dimensions").
-    pub(in crate::writer::generate::design) const fn mask(self) -> u64 {
-        match self {
-            Self::Aligned => 0x4000,
-            Self::Horizontal => 0x40_0000,
-            Self::Vertical => 0x80_0000,
-            Self::Radius => 0x2_0000,
-            Self::Diameter => 0x1_0000,
-            Self::Angle => 0x8000,
-        }
-    }
-
     pub(in crate::writer::generate::design) const fn stem(self) -> &'static str {
         match self {
             Self::Aligned | Self::Horizontal | Self::Vertical => "Linear Dimension",

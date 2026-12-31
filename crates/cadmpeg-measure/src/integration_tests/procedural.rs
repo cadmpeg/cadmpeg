@@ -353,6 +353,43 @@ fn a_rolling_ball_blend_on_a_nurbs_floor_measures_a_quarter_cylinder() {
     assert_measured(only_face(&report).measures().area(), expected, expected);
 }
 
+#[test]
+fn body_boxes_approximates_an_uncached_procedural_surface() {
+    let ir = ruled_cube();
+    let report = measure(&ir, &Selection::default());
+    let full = report.bodies()[0].bbox().measured().expect("full pass box");
+    let boxes = crate::body_boxes(&ir).expect("body_boxes");
+    let fast = boxes[0].bbox().measured().expect("box pass box");
+    assert_eq!(fast.value().min, full.value().min);
+    assert_eq!(fast.value().max, full.value().max);
+}
+
+#[test]
+fn findings_approximates_an_uncached_procedural_surface() {
+    use std::collections::BTreeSet;
+
+    let ir = ruled_cube();
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let ctx = crate::test_support::builders::service_context();
+    let session = crate::session::MeasureSession::new(
+        crate::MeasureInput {
+            ir: &ir,
+            fidelity: None,
+            geometry_transferred: true,
+        },
+        crate::MeasureOptions::default(),
+    );
+    let scope = BTreeSet::from([body_id.as_str()]);
+    let (_, rows) = session
+        .combined_findings_and_rows(&ctx, &scope)
+        .expect("combined findings and rows");
+    let [row] = rows.as_slice() else {
+        panic!("one body row");
+    };
+    let area = row.area().as_ref().expect("body area");
+    assert_measured(area, 600.0, 600.0);
+}
+
 pub(super) fn only_canal<'ir>(
     owners: &crate::owners::Owners<'_, 'ir>,
 ) -> crate::canonical::surface::canal::CanalChart<'ir> {
@@ -479,7 +516,7 @@ pub(super) fn last_curve_loop<'ir>(
 
     let ir = owners.ir;
     let curve = ir.geometry.curves.last().unwrap();
-    let curve = Arc::new(CurveChart::new(curve, Placement::identity()).unwrap());
+    let curve = Arc::new(CurveChart::new(&owners.index, curve, Placement::identity()).unwrap());
     let ctx = crate::test_support::builders::service_context();
     let pass = PassAllowance::new(1 << 30);
     let slice = pass.face_slice();

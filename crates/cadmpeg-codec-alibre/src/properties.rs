@@ -17,6 +17,7 @@
 //! `__ConstituentMinorVersions\...` pairs. Entries with `flags == 0` hold
 //! document provenance metadata (timestamps, authors, version comment) and
 //! transfer-size bookkeeping (`TotalSize`, `TransferSize`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 

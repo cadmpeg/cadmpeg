@@ -96,11 +96,13 @@ fn decode_binary(
     };
     let mut extensions = None;
     let mut unread_tail = None;
+    let mut unmarked_end = false;
     let payload = if ctx.container_only() {
         None
     } else {
         let solved = frame_binary(ctx, bytes, stream, header)?;
         extensions = solved.removed.loss_text();
+        unmarked_end = solved.end == sab::PartitionEnd::Unmarked;
         unread_tail = solved.unread_tail_loss();
         Some(decode_with_header(
             ctx,
@@ -139,9 +141,20 @@ fn decode_binary(
         );
     }
     if let Some(text) = unread_tail {
-        result.body.losses.push(
-            SatLossCode::FramingRecordsUnread.note(format!("{text}; complete stream retained")),
-        );
+        let code = if unmarked_end {
+            SatLossCode::FramingTerminatorMissing
+        } else {
+            SatLossCode::FramingRecordsUnread
+        };
+        let retained_clause = if whole.is_some() {
+            "complete stream retained"
+        } else {
+            "independent records retained"
+        };
+        result
+            .body
+            .losses
+            .push(code.note(format!("{text}; {retained_clause}")));
     }
     let header_span = header
         .metadata
@@ -454,16 +467,14 @@ fn build_result(
         )?);
     }
 
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let geometry_transferred = ir.has_transferred_geometry();
     losses.extend(dialect_loss(&kernel));
     if !geometry_transferred {
         let branch = text_dialect.map_or(String::new(), |dialect| {
             format!(" The stream ends with `{}`.", dialect.end_record())
         });
         losses.push(SatLossCode::GeometryFramedWithoutCarriers.note(format!(
-            "the stream framed but its records decoded no surfaces, points, or faces; its \
+            "the stream framed but its records decoded no geometry carriers; its \
              version or branch is outside the ASM decoders' coverage.{branch}"
         )));
     }

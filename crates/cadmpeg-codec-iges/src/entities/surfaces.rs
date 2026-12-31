@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Analytic and free-form surface projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod offset_side;
 
 use super::composite::{
-    bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance,
-    bounded_parameter_range_for_curve, curve_carrier_id, curve_carrier_sequence, reverse_nurbs,
-    CompositeIndex,
+    bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
+    curve_carrier_sequence, reverse_nurbs, CompositeIndex, Type142CurveSpace,
 };
 use super::curve_conversion::turn_arc;
 use super::directrix_file_interval;
@@ -14,6 +15,7 @@ use super::geometry::{
     declared_unit_vector, source_object, unit_vector, DeclaredInterval, ProjectionOutcome,
 };
 use cadmpeg_ir::unknown::part::Cause;
+use Type142CurveSpace::Model as ModelCurve;
 
 use super::spline_extension::extended_surface;
 use crate::directory::{stated_sequence, DirectoryEntry};
@@ -122,8 +124,8 @@ pub(super) fn type128_parameter_bound_intervals(
     precision: RealPrecision,
 ) -> Option<[DeclaredInterval; 4]> {
     let range_start = SplineLayout::<2>::declared(record)?.range_start;
-    let interval_at = |offset| {
-        let index = range_start + offset;
+    let interval_at = |offset: usize| {
+        let index = range_start.checked_add(offset)?;
         let value = record.number(index)?;
         Some(DeclaredInterval::around(
             value,
@@ -173,22 +175,71 @@ fn push_procedural_surface(
     ctx: &DecodeContext<'_>,
     entry: &DirectoryEntry,
 ) -> Result<(SurfaceId, ProceduralSurfaceId), CodecError> {
-    let stem = crate::ids::Stem::directory(entry.sequence);
-    let surface_id = crate::ids::surface(&stem);
-    let procedural_id = crate::ids::procedural_surface(&stem);
-    sequences.record_surface(&surface_id, entry.sequence);
-    ctx.charge_entities(1, "iges_geometry_surfaces")?;
-    ir.geometry.surfaces.push(Surface {
-        source_object: Some(source_object(entry)?),
-        ..Surface::new(
-            surface_id.clone(),
-            SurfaceGeometry::Procedural {
-                construction: procedural_id.clone(),
-                cache: None,
-            },
-        )
-    });
+    let procedural_id =
+        crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence));
+    let surface_id = super::push_surface(
+        ir,
+        sequences,
+        ctx,
+        entry,
+        SurfaceGeometry::Procedural {
+            construction: procedural_id.clone(),
+            cache: None,
+        },
+        "iges_geometry_surfaces",
+    )?;
     Ok((surface_id, procedural_id))
+}
+
+fn attach_extrusion(
+    ir: &mut CadIr,
+    procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralIndex,
+    ctx: &DecodeContext<'_>,
+    (surface_id, procedural_id): (&SurfaceId, ProceduralSurfaceId),
+    directrix: CurveId,
+    (source_interval, bounds_interval): ([f64; 2], [f64; 2]),
+    (direction, target): (FiniteVector3, FinitePoint3),
+) -> Result<(), CodecError> {
+    let parameter_interval =
+        IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
+            CodecError::malformed(
+                cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                    "Extrusion.parameter_interval must be finite and strictly increasing",
+                ),
+            )
+        })?;
+    let bounds = RecordBounds::try_new([
+        Some(bounds_interval[0]),
+        Some(bounds_interval[1]),
+        None,
+        None,
+    ])
+    .map_err(|_| {
+        CodecError::malformed(
+            cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                "record bounds must be finite",
+            ),
+        )
+    })?;
+    ctx.charge_entities(1, "iges_geometry_surfaces")?;
+    let _attached = procedural_admission.add(
+        &mut ir.geometry,
+        surface_id,
+        ProceduralSurface::new(
+            procedural_id,
+            ProceduralSurfaceDefinition::Extrusion(
+                cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
+                    directrix,
+                    Some(parameter_interval),
+                    direction,
+                    Some(target),
+                    None,
+                ),
+            ),
+            Some(bounds),
+        ),
+    )?;
+    Ok(())
 }
 
 /// The placed end of the generatrix of a tabulated cylinder, and its vector
@@ -218,16 +269,8 @@ fn tabulated_directrix_type_allowed(
     form: i64,
     global_table: GlobalTable,
 ) -> bool {
-    if matches!(global_table, GlobalTable::V4_0) {
-        return matches!(
-            (entity_type, form),
-            (100 | 102 | 110 | 112, 0) | (104, 0..=3) | (126, 0..=5)
-        );
-    }
-    matches!(
-        (entity_type, form),
-        (100 | 102 | 110 | 112 | 130 | 142, 0) | (104, 0..=3) | (126, 0..=5)
-    )
+    super::base_curve_type_allowed(entity_type, form, global_table)
+        || (entity_type, form) == (102, 0)
 }
 
 fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option<f64> {
@@ -305,6 +348,9 @@ fn interval_certified_linear_bezier(
     let Some(upper) = geometry.knots().last().copied() else {
         return false;
     };
+    let Some(last_control_index) = control_count.checked_sub(1) else {
+        return false;
+    };
     if lower >= upper
         || geometry.knots()[..control_count]
             .iter()
@@ -315,7 +361,7 @@ fn interval_certified_linear_bezier(
         || geometry
             .pole_rows()
             .point_at(0)
-            .zip(geometry.pole_rows().point_at(control_count - 1))
+            .zip(geometry.pole_rows().point_at(last_control_index))
             .is_none_or(|(first, last)| {
                 let distance = first.distance(last.get());
                 !distance.is_finite() || distance <= 0.0
@@ -332,11 +378,10 @@ fn interval_certified_linear_bezier(
     let precision = global.real_precision();
     let mut coordinate_values = [Vec::new(), Vec::new(), Vec::new()];
     let mut coordinate_uncertainties = [Vec::new(), Vec::new(), Vec::new()];
-    for (offset, index) in layout.poles.enumerate() {
+    for (coordinate, index) in [0_usize, 1, 2].into_iter().cycle().zip(layout.poles) {
         let Some(value) = record.number(index) else {
             return false;
         };
-        let coordinate = offset % 3;
         coordinate_values[coordinate].push(value);
         coordinate_uncertainties[coordinate]
             .push(record.number_uncertainty(index, value, precision));
@@ -426,7 +471,14 @@ fn rails_are_translates(first: &NurbsCurve, second: &NurbsCurve, resolution: f64
         .collect();
     let remainder: f64 = apart
         .windows(2)
-        .map(|pair| (pair[1] - pair[0]).norm())
+        .map(|pair| {
+            Vector3::new(
+                pair[1].x - pair[0].x,
+                pair[1].y - pair[0].y,
+                pair[1].z - pair[0].z,
+            )
+            .norm()
+        })
         .sum();
     2.0 * remainder <= resolution
 }
@@ -479,11 +531,7 @@ fn bounded_evaluable_curve<'a>(
 }
 
 fn is_line_carrier(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Line(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => is_line_carrier(placed.basis()),
-        _ => false,
-    }
+    matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
 fn source_parameter_interval(geometry: &CurveGeometry, carrier_interval: [f64; 2]) -> [f64; 2] {
@@ -599,22 +647,41 @@ fn clamped_seam_is_c1_continuous(
     else {
         return false;
     };
-    if knots.len() != count + degree + 1 {
+    let Some(expected_knots) = count
+        .checked_add(degree)
+        .and_then(|value| value.checked_add(1))
+    else {
+        return false;
+    };
+    if knots.len() != expected_knots {
         return false;
     }
-    let start = knots[0];
-    let end = knots[knots.len() - 1];
+    let (Some(&start), Some(&end)) = (knots.first(), knots.last()) else {
+        return false;
+    };
     if !start.is_finite() || !end.is_finite() || start >= end {
         return false;
     }
+    let (Some(first_inner_index), Some(last_inner_index), Some(prev2_index)) = (
+        degree.checked_add(1),
+        count.checked_sub(1),
+        count.checked_sub(2),
+    ) else {
+        return false;
+    };
     if range != [start, end]
         || knots[..=degree].iter().any(|&k| k != start)
         || knots[count..].iter().any(|&k| k != end)
     {
         return false;
     }
-    let first_span = knots[degree + 1] - start;
-    let last_span = end - knots[count - 1];
+    let (Some(&first_inner_knot), Some(&last_inner_knot)) =
+        (knots.get(first_inner_index), knots.get(last_inner_index))
+    else {
+        return false;
+    };
+    let first_span = first_inner_knot - start;
+    let last_span = end - last_inner_knot;
     if !first_span.is_finite() || !last_span.is_finite() || first_span <= 0.0 || last_span <= 0.0 {
         return false;
     }
@@ -634,8 +701,8 @@ fn clamped_seam_is_c1_continuous(
     for j in 0..other_count {
         let (p0, w0) = pole(0, j);
         let (p1, w1) = pole(1, j);
-        let (pm1, wm1) = pole(count - 1, j);
-        let (pm2, wm2) = pole(count - 2, j);
+        let (pm1, wm1) = pole(last_inner_index, j);
+        let (pm2, wm2) = pole(prev2_index, j);
         if w0 <= 0.0 || w1 <= 0.0 || wm1 <= 0.0 || wm2 <= 0.0 {
             return false;
         }
@@ -735,7 +802,7 @@ fn indicator_normal(
 fn offset_levels<'a>(
     directory: &'a [DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
-) -> BTreeMap<usize, Vec<&'a DirectoryEntry>> {
+) -> Result<BTreeMap<usize, Vec<&'a DirectoryEntry>>, CodecError> {
     let offsets: Vec<&DirectoryEntry> = directory
         .iter()
         .filter(|entry| entry.entity_type == 140 && entry.form == 0)
@@ -753,9 +820,19 @@ fn offset_levels<'a>(
             chain.push(sequence);
             next = support(sequence);
         }
-        let base = next.map_or(0, |sequence| levels[&sequence] + 1);
+        let base = match next {
+            None => 0_usize,
+            Some(sequence) => levels
+                .get(&sequence)
+                .copied()
+                .and_then(|level| level.checked_add(1))
+                .ok_or_else(|| CodecError::malformed("offset support depth overflows usize"))?,
+        };
         for (above, sequence) in chain.into_iter().rev().enumerate() {
-            levels.insert(sequence, base + above);
+            let level = base
+                .checked_add(above)
+                .ok_or_else(|| CodecError::malformed("offset support depth overflows usize"))?;
+            levels.insert(sequence, level);
         }
     }
     let mut leveled = BTreeMap::<usize, Vec<&DirectoryEntry>>::new();
@@ -765,7 +842,7 @@ fn offset_levels<'a>(
             .or_default()
             .push(entry);
     }
-    leveled
+    Ok(leveled)
 }
 
 /// The side of a support whose normal is `normal` that `indicator` states: 1
@@ -781,16 +858,19 @@ fn indicator_orientation(
     let indicator = declared_unit_vector(record, 1, indicator, precision)?;
     let values = [indicator.x, indicator.y, indicator.z];
     let contains = |candidate: Vector3| {
-        [candidate.x, candidate.y, candidate.z]
-            .into_iter()
-            .enumerate()
-            .all(|(offset, component)| {
-                super::geometry::DeclaredInterval::around(
-                    values[offset],
-                    record.number_uncertainty(offset + 1, values[offset], precision),
-                )
-                .contains(component)
-            })
+        [
+            (1_usize, values[0], candidate.x),
+            (2_usize, values[1], candidate.y),
+            (3_usize, values[2], candidate.z),
+        ]
+        .into_iter()
+        .all(|(index, value, component)| {
+            super::geometry::DeclaredInterval::around(
+                value,
+                record.number_uncertainty(index, value, precision),
+            )
+            .contains(component)
+        })
     };
     if contains(normal) {
         Some(1.0)
@@ -888,7 +968,7 @@ fn knot_bounds(solved: &SolvedSurfaceGeometry) -> Option<[Option<f64>; 4]> {
     let ends = |knots: &KnotVector, degree: u32| {
         let knots = knots.as_slice();
         let degree = usize::try_from(degree).ok()?;
-        let last = knots.len().checked_sub(degree + 1)?;
+        let last = knots.len().checked_sub(degree.checked_add(1)?)?;
         Some([knots.get(degree).copied(), knots.get(last).copied()])
     };
     let [u0, u1] = ends(surface.u_knots(), surface.u_degree())?;
@@ -907,7 +987,7 @@ struct StagedType128 {
 
 fn stage_type128_entry(
     entry: &DirectoryEntry,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
@@ -959,7 +1039,7 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     }
-    let flags: [Option<i64>; 5] = std::array::from_fn(|offset| record.integer(5 + offset));
+    let flags: [Option<i64>; 5] = [5, 6, 7, 8, 9].map(|index| record.integer(index));
     if flags.iter().any(|flag| !matches!(flag, Some(0 | 1))) {
         super::push_attributed_loss(
             &mut losses,
@@ -1019,10 +1099,36 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let u_domain = [finite_u_knots[u_degree_usize], finite_u_knots[u_count]];
-    let v_domain = [finite_v_knots[v_degree_usize], finite_v_knots[v_count]];
-    let raw_u_knots = finite_u_knots.into_iter().map(FiniteReal::get).collect();
-    let raw_v_knots = finite_v_knots.into_iter().map(FiniteReal::get).collect();
+    let raw_u_knots: Vec<f64> = finite_u_knots.into_iter().map(FiniteReal::get).collect();
+    let raw_v_knots: Vec<f64> = finite_v_knots.into_iter().map(FiniteReal::get).collect();
+    let (Some(u_raw_domain), Some(v_raw_domain)) = (
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(u_degree, &raw_u_knots, u_count),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(v_degree, &raw_v_knots, v_count),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface knot vector has no active domain"),
+        );
+        return Ok((losses, None));
+    };
+    let (Some(u0), Some(u1), Some(v0), Some(v1)) = (
+        FiniteReal::new(u_raw_domain[0]),
+        FiniteReal::new(u_raw_domain[1]),
+        FiniteReal::new(v_raw_domain[0]),
+        FiniteReal::new(v_raw_domain[1]),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface knot domain is non-finite"),
+        );
+        return Ok((losses, None));
+    };
+    let u_domain = [u0, u1];
+    let v_domain = [v0, v1];
     let (Ok(u_knots), Ok(v_knots)) = (KnotVector::new(raw_u_knots), KnotVector::new(raw_v_knots))
     else {
         super::push_geometry_loss(
@@ -1073,7 +1179,16 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let Some(ranges) = collect_numbers(range_start..range_start + 4) else {
+    let Some(range_end) = range_start.checked_add(4) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface parameter range position overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(ranges) = collect_numbers(range_start..range_end) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1089,7 +1204,8 @@ fn stage_type128_entry(
      -> Option<IncreasingParameterInterval> {
         let mut clamped = values;
         for (offset, bound) in clamped.iter_mut().enumerate() {
-            let bound_uncertainty = uncertainty(start_index + offset, bound.get());
+            let bound_index = start_index.checked_add(offset)?;
+            let bound_uncertainty = uncertainty(bound_index, bound.get());
             if bound.get() < domain[0].get()
                 && (domain[0].get() - bound.get()).abs()
                     <= bound_uncertainty + uncertainty(domain_indices[0], domain[0].get())
@@ -1104,10 +1220,22 @@ fn stage_type128_entry(
         }
         IncreasingParameterInterval::between(clamped[0], clamped[1])
     };
+    let (Some(u_dom_start), Some(u_dom_end)) = (
+        u_knot_start.checked_add(u_degree_usize),
+        u_knot_start.checked_add(u_count),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("u parameter range index overflows"),
+        );
+        return Ok((losses, None));
+    };
     let Some(u_range) = clamp_range(
         range_start,
         [ranges[0], ranges[1]],
-        [u_knot_start + u_degree_usize, u_knot_start + u_count],
+        [u_dom_start, u_dom_end],
         u_domain,
     ) else {
         super::push_geometry_loss(
@@ -1118,10 +1246,23 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
+    let (Some(v_range_start), Some(v_dom_start), Some(v_dom_end)) = (
+        range_start.checked_add(2),
+        v_knot_start.checked_add(v_degree_usize),
+        v_knot_start.checked_add(v_count),
+    ) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("v parameter range index overflows"),
+        );
+        return Ok((losses, None));
+    };
     let Some(v_range) = clamp_range(
-        range_start + 2,
+        v_range_start,
         [ranges[2], ranges[3]],
-        [v_knot_start + v_degree_usize, v_knot_start + v_count],
+        [v_dom_start, v_dom_end],
         v_domain,
     ) else {
         super::push_geometry_loss(
@@ -1141,8 +1282,43 @@ fn stage_type128_entry(
     let mut weights = if polynomial { None } else { Some(Vec::new()) };
     for u in 0..u_count {
         for v in 0..v_count {
-            let native_index = v * u_count + u;
-            let point = &native_poles[native_index * 3..native_index * 3 + 3];
+            let Some(native_index) = v.checked_mul(u_count).and_then(|base| base.checked_add(u))
+            else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("surface pole index overflows"),
+                );
+                return Ok((losses, None));
+            };
+            let Some(pole_start) = native_index.checked_mul(3) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("surface pole coordinate index overflows"),
+                );
+                return Ok((losses, None));
+            };
+            let Some(pole_end) = pole_start.checked_add(3) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("surface pole coordinate index overflows"),
+                );
+                return Ok((losses, None));
+            };
+            let Some(point) = native_poles.get(pole_start..pole_end) else {
+                super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("surface pole coordinate index is out of bounds"),
+                );
+                return Ok((losses, None));
+            };
             let Some(pole) = transform.apply_point(Point3::new(
                 point[0].get() * factor,
                 point[1].get() * factor,
@@ -1158,7 +1334,16 @@ fn stage_type128_entry(
             };
             control_points.push(pole);
             if let Some(weights) = &mut weights {
-                weights.push(NonZeroReal::from(native_weights[native_index]));
+                let Some(&weight) = native_weights.get(native_index) else {
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Unreadable,
+                        format_args!("surface weight index is out of bounds"),
+                    );
+                    return Ok((losses, None));
+                };
+                weights.push(NonZeroReal::from(weight));
             }
         }
     }
@@ -1331,7 +1516,7 @@ pub(super) fn project(
     let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
 
     let composite_index = if directory
         .iter()
@@ -1352,19 +1537,14 @@ pub(super) fn project(
         let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let coefficients = [
-            record.number(1),
-            record.number(2),
-            record.number(3),
-            record.number(4),
-        ];
-        let [Some(a), Some(b), Some(c), Some(d)] = coefficients else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("plane coefficients are not numeric"),
-            );
+        let Some([a, b, c, d]) = super::record_numbers(
+            record,
+            1,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "plane coefficients are not numeric",
+        ) else {
             continue;
         };
         let [Some(a), Some(b), Some(c), Some(d)] = [a, b, c, d].map(FiniteReal::new) else {
@@ -1388,7 +1568,7 @@ pub(super) fn project(
             continue;
         };
         let boundary_pointer = stated_sequence(boundary);
-        let boundary_sequence = boundary_pointer.filter(|sequence| entries.contains_key(sequence));
+        let boundary_sequence = boundary_pointer.filter(|sequence| entries.contains_key(*sequence));
         if (entry.form == 0 && boundary != 0) || (entry.form != 0 && boundary_sequence.is_none()) {
             super::push_geometry_loss_needing(&mut losses, entry, boundary_pointer.filter(|_| entry.form != 0), Cause::Unreadable, format_args!("plane form and boundary pointer are inconsistent or the boundary target is missing"));
             continue;
@@ -1472,21 +1652,16 @@ pub(super) fn project(
         let frame = OrthonormalFrame3::from_units(normal, u_axis).ok_or_else(|| {
             CodecError::malformed("PlaneSurface.normal/u_axis must form an orthonormal frame")
         })?;
-        sequences.record_surface(
-            &crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            entry.sequence,
-        );
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
-                )),
-            )
-        });
+        super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
+            )),
+            "iges_geometry_surfaces",
+        )?;
         decoded.insert(entry.sequence);
     }
 
@@ -1530,8 +1705,9 @@ pub(super) fn project(
         else {
             continue;
         };
-        let [first_sequence, second_sequence] = [first_sequence, second_sequence]
-            .map(|rail| curve_carrier_sequence(rail, &entries, &records).unwrap_or(rail));
+        let [first_sequence, second_sequence] = [first_sequence, second_sequence].map(|rail| {
+            curve_carrier_sequence(rail, &entries, &records, ModelCurve).unwrap_or(rail)
+        });
         let first_id = crate::ids::curve(&crate::ids::Stem::directory(first_sequence));
         let first_curve = composite_index.curve_by_id(ir, &first_id);
         let second_id = crate::ids::curve(&crate::ids::Stem::directory(second_sequence));
@@ -1544,7 +1720,7 @@ pub(super) fn project(
         let rail_tolerance = Some(global.minimum_resolution_mm());
         let rails = (
             match first_curve {
-                Some(curve) => bounded_nurbs_for_curve_with_tolerance(
+                Some(curve) => bounded_nurbs_for_curve(
                     ir,
                     &curve.id,
                     rail_tolerance,
@@ -1554,7 +1730,7 @@ pub(super) fn project(
                 None => Ok(None),
             },
             match second_curve {
-                Some(curve) => bounded_nurbs_for_curve_with_tolerance(
+                Some(curve) => bounded_nurbs_for_curve(
                     ir,
                     &curve.id,
                     rail_tolerance,
@@ -1668,17 +1844,14 @@ pub(super) fn project(
         } else {
             second_id
         };
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
-        sequences.record_surface(&surface_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                surface_id.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            )
-        });
+        let surface_id = super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            "iges_geometry_surfaces",
+        )?;
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         let _attached = procedural_admission.add(
@@ -1738,7 +1911,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(directrix_entry) = entries.get(&directrix_sequence).copied() else {
+        let Some(directrix_entry) = entries.get(directrix_sequence).copied() else {
             super::push_geometry_loss_needing(
                 &mut losses,
                 entry,
@@ -1761,14 +1934,14 @@ pub(super) fn project(
             );
             continue;
         }
-        let coordinates = [record.number(2), record.number(3), record.number(4)];
-        let [Some(x), Some(y), Some(z)] = coordinates else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("generatrix endpoint is not numeric"),
-            );
+        let Some([x, y, z]) = super::record_numbers(
+            record,
+            2,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "generatrix endpoint is not numeric",
+        ) else {
             continue;
         };
         let Some(transform) =
@@ -1776,7 +1949,9 @@ pub(super) fn project(
         else {
             continue;
         };
-        let Some(directrix_id) = curve_carrier_id(directrix_sequence, &entries, &records) else {
+        let Some(directrix_id) =
+            curve_carrier_id(directrix_sequence, &entries, &records, ModelCurve)
+        else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -1786,7 +1961,7 @@ pub(super) fn project(
             continue;
         };
         let directrix_carrier =
-            match bounded_nurbs_for_curve(ir, &directrix_id, ctx, Some(&composite_index)) {
+            match bounded_nurbs_for_curve(ir, &directrix_id, None, ctx, Some(&composite_index)) {
                 Ok(carrier) => carrier,
                 Err(error) => {
                     let error = error.non_resource()?;
@@ -1814,7 +1989,14 @@ pub(super) fn project(
                     composite_index
                         .curve_by_id(ir, &directrix_id)
                         .is_none()
-                        .then(|| curve_carrier_sequence(directrix_sequence, &entries, &records))
+                        .then(|| {
+                            curve_carrier_sequence(
+                                directrix_sequence,
+                                &entries,
+                                &records,
+                                ModelCurve,
+                            )
+                        })
                         .flatten(),
                     Cause::Undecoded,
                     format_args!(
@@ -1864,42 +2046,15 @@ pub(super) fn project(
                 directrix_id
             };
             let (surface_id, procedural_id) = push_procedural_surface(ir, sequences, ctx, entry)?;
-            let parameter_interval =
-                IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
-                    CodecError::malformed(
-                        cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                            "Extrusion.parameter_interval must be finite and strictly increasing",
-                        ),
-                    )
-                })?;
-            let bounds = RecordBounds::try_new([
-                Some(carrier_interval[0]),
-                Some(carrier_interval[1]),
-                None,
-                None,
-            ])
-            .map_err(|_| {
-                CodecError::malformed(
-                    cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                        "record bounds must be finite",
-                    ),
-                )
-            })?;
-
-            ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            let _attached = procedural_admission.add(&mut ir.geometry, &surface_id, ProceduralSurface::new(
-                    procedural_id,
-                    ProceduralSurfaceDefinition::Extrusion(
-                        cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
-                            procedural_directrix,
-                            Some(parameter_interval),
-                            direction,
-                            Some(target),
-                            None,
-                        ),
-                    ),
-                    Some(bounds),
-                ))?;
+            attach_extrusion(
+                ir,
+                &mut procedural_admission,
+                ctx,
+                (&surface_id, procedural_id),
+                procedural_directrix,
+                (source_interval, carrier_interval),
+                (direction, target),
+            )?;
             decoded.insert(entry.sequence);
             continue;
         };
@@ -1967,7 +2122,6 @@ pub(super) fn project(
             );
             continue;
         };
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         let construction = NurbsSurface::extruded(&placed_directrix, direction.get(), [0.0, 1.0]);
         let surface = match construction {
             Ok(nurbs) => nurbs,
@@ -1989,60 +2143,30 @@ pub(super) fn project(
             let placed = SolvedCurveGeometry::Nurbs(placed_directrix);
             push_derived_curve(ir, sequences, ctx, entry, Word::PlacedDirectrix, placed)?
         };
-        sequences.record_surface(&surface_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                surface_id.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            )
-        });
-        let parameter_interval =
-            IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
-                CodecError::malformed(
-                    cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                        "Extrusion.parameter_interval must be finite and strictly increasing",
-                    ),
-                )
-            })?;
+        let surface_id = super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            "iges_geometry_surfaces",
+        )?;
         let directrix_bounds = if entry.transform == 0 {
             carrier_interval
         } else {
             cached_interval
         };
-        let bounds = RecordBounds::try_new([
-            Some(directrix_bounds[0]),
-            Some(directrix_bounds[1]),
-            None,
-            None,
-        ])
-        .map_err(|_| {
-            CodecError::malformed(
-                cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                    "record bounds must be finite",
-                ),
-            )
-        })?;
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add(
-            &mut ir.geometry,
-            &surface_id,
-            ProceduralSurface::new(
+        attach_extrusion(
+            ir,
+            &mut procedural_admission,
+            ctx,
+            (
+                &surface_id,
                 crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
-                ProceduralSurfaceDefinition::Extrusion(
-                    cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
-                        procedural_directrix,
-                        Some(parameter_interval),
-                        direction,
-                        Some(target),
-                        None,
-                    ),
-                ),
-                Some(bounds),
             ),
+            procedural_directrix,
+            (source_interval, directrix_bounds),
+            (direction, target),
         )?;
         decoded.insert(entry.sequence);
     }
@@ -2072,13 +2196,14 @@ pub(super) fn project(
             );
             continue;
         };
-        let (Some(start_angle), Some(end_angle)) = (record.number(3), record.number(4)) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("revolution angles are not numeric"),
-            );
+        let Some([start_angle, end_angle]) = super::record_numbers(
+            record,
+            3,
+            entry,
+            super::LossDomain::Geometry,
+            &mut losses,
+            "revolution angles are not numeric",
+        ) else {
             continue;
         };
         let Some(turn) = revolution_turn([start_angle, end_angle]) else {
@@ -2117,18 +2242,20 @@ pub(super) fn project(
         };
         let admitted_axis = (line_curve.origin(), line_curve.direction());
         let axis_origin = admitted_axis.0.get();
-        let Some(generatrix_id) = curve_carrier_id(generatrix_sequence, &entries, &records) else {
+        let Some(generatrix_id) =
+            curve_carrier_id(generatrix_sequence, &entries, &records, ModelCurve)
+        else {
             super::push_geometry_loss_needing(
                 &mut losses,
                 entry,
-                (!entries.contains_key(&generatrix_sequence)).then_some(generatrix_sequence),
+                (!entries.contains_key(generatrix_sequence)).then_some(generatrix_sequence),
                 Cause::Unreadable,
                 format_args!("revolution model-space carrier pointer is invalid"),
             );
             continue;
         };
         let generatrix_carrier =
-            match bounded_nurbs_for_curve(ir, &generatrix_id, ctx, Some(&composite_index)) {
+            match bounded_nurbs_for_curve(ir, &generatrix_id, None, ctx, Some(&composite_index)) {
                 Ok(carrier) => carrier,
                 Err(error) => {
                     let error = error.non_resource()?;
@@ -2156,7 +2283,14 @@ pub(super) fn project(
                     composite_index
                         .curve_by_id(ir, &generatrix_id)
                         .is_none()
-                        .then(|| curve_carrier_sequence(generatrix_sequence, &entries, &records))
+                        .then(|| {
+                            curve_carrier_sequence(
+                                generatrix_sequence,
+                                &entries,
+                                &records,
+                                ModelCurve,
+                            )
+                        })
                         .flatten(),
                     Cause::Undecoded,
                     format_args!(
@@ -2184,19 +2318,15 @@ pub(super) fn project(
                     );
                     continue;
                 };
-                procedural_axis =
-                    match placed_revolution_axis(transform, admitted_axis, orientation) {
-                        Ok(axis) => axis,
-                        Err(message) => {
-                            super::push_geometry_loss(
-                                &mut losses,
-                                entry,
-                                Cause::Undecoded,
-                                format_args!("{message}"),
-                            );
-                            continue;
-                        }
-                    };
+                let Some(axis) = super::admit_value(
+                    placed_revolution_axis(transform, admitted_axis, orientation),
+                    entry,
+                    super::LossDomain::Geometry,
+                    &mut losses,
+                ) else {
+                    continue;
+                };
+                procedural_axis = axis;
                 let placed = place_curve(placed_solved, transform)?;
                 procedural_directrix =
                     push_derived_curve(ir, sequences, ctx, entry, Word::PlacedGeneratrix, placed)?;
@@ -2271,7 +2401,6 @@ pub(super) fn project(
             );
             continue;
         }
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
         let mut construction = NurbsSurface::revolved(
             &generatrix,
             axis_origin,
@@ -2349,28 +2478,19 @@ pub(super) fn project(
         } else {
             Ok(None)
         };
-        let placed = match placed {
-            Ok(placed) => placed,
-            Err(message) => {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("{message}"),
-                );
-                continue;
-            }
+        let Some(placed) =
+            super::admit_value(placed, entry, super::LossDomain::Geometry, &mut losses)
+        else {
+            continue;
         };
-        sequences.record_surface(&surface_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                surface_id.clone(),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            )
-        });
+        let surface_id = super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            "iges_geometry_surfaces",
+        )?;
         if let Some((procedural_axis, placed_generatrix)) = placed {
             let directrix_bounds = if placed_generatrix.is_some() {
                 cached_interval
@@ -2445,7 +2565,7 @@ pub(super) fn project(
         commit_type128(entry_losses, staged)?;
     }
 
-    for level in offset_levels(directory, &records).into_values() {
+    for level in offset_levels(directory, &records)?.into_values() {
         let index = ModelIndex::new_model_only(ir);
         let mut staged = Vec::new();
         for entry in level {
@@ -2453,14 +2573,14 @@ pub(super) fn project(
             let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
                 continue;
             };
-            let components = [record.number(1), record.number(2), record.number(3)];
-            let [Some(x), Some(y), Some(z)] = components else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("offset indicator is not numeric"),
-                );
+            let Some([x, y, z]) = super::record_numbers(
+                record,
+                1,
+                entry,
+                super::LossDomain::Geometry,
+                &mut losses,
+                "offset indicator is not numeric",
+            ) else {
                 continue;
             };
             let indicator = Vector3::new(x, y, z);

@@ -8,6 +8,8 @@
 //! operation (§6) from its stored controls and selections. A loss names
 //! each active input whose design field could not be stated.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -91,8 +93,10 @@ pub(super) struct Source<'a> {
     pub(super) read: Read,
     pub(super) usage: ParameterUsage<'a>,
     quantities: BTreeMap<&'static str, f64>,
+    pub(super) revolve_angle: Option<f64>,
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
+    owned_from_history: Vec<(&'static str, cadmpeg_ir::design::ids::ParameterId)>,
     pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
     pub(super) dependency_identities: DependencyIdentities,
     pub(super) derived: Option<super::derived::Captured>,
@@ -111,11 +115,9 @@ pub(super) struct Sources<'a> {
 impl<'a> Source<'a> {
     fn producer(&self, key: &str, selected: &str) -> Option<FeatureId> {
         let owners = self.dependencies.get(key)?;
-        let value = owners.get(selected).or_else(|| {
-            let mut values = owners.values();
-            let first = values.next()?;
-            values.all(|other| other == first).then_some(first)
-        })?;
+        let value = owners
+            .get(selected)
+            .or_else(|| cadmpeg_core::agreement::unanimous(owners.values()))?;
         FeatureId::mint(super::id("feature", value)).ok()
     }
 
@@ -127,6 +129,9 @@ impl<'a> Source<'a> {
         usage: ParameterUsage<'a>,
         history: &History,
     ) -> Self {
+        let revolve_angle = (record.get("featureType").and_then(Value::as_str) == Some("revolve"))
+            .then(|| evaluated(record, "angle", history))
+            .flatten();
         let mut source = Self {
             id,
             name: name.to_owned(),
@@ -137,8 +142,10 @@ impl<'a> Source<'a> {
             read: Read::Refused,
             usage,
             quantities: BTreeMap::new(),
+            revolve_angle,
             legacy: None,
             parameters: Vec::new(),
+            owned_from_history: Vec::new(),
             dependencies: BTreeMap::new(),
             dependency_identities: DependencyIdentities::default(),
             derived: None,
@@ -157,6 +164,32 @@ impl<'a> Source<'a> {
 
     fn kind(&self) -> Option<&str> {
         self.record.get("featureType").and_then(Value::as_str)
+    }
+
+    pub(super) fn owned_parameter(
+        &self,
+        role: &str,
+    ) -> Option<cadmpeg_ir::design::ids::ParameterId> {
+        self.parameters
+            .iter()
+            .rev()
+            .find_map(|parameter| {
+                let Kind::Quantity(actual) = parameter.kind else {
+                    return None;
+                };
+                (actual == role
+                    && parameter
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.as_str() == self.id))
+                .then(|| parameter.id.clone())
+            })
+            .or_else(|| {
+                self.owned_from_history
+                    .iter()
+                    .rev()
+                    .find_map(|(actual, id)| (*actual == role).then(|| id.clone()))
+            })
     }
 
     pub(super) fn independently_projected(record: &Value) -> bool {
@@ -456,7 +489,9 @@ impl Source<'_> {
             }
             (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
             (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
-            (Some("extrude"), "depth") => matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC")),
+            (Some("extrude" | "sheetMetalStart"), "depth") => {
+                matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC"))
+            }
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
                 tag("bodyType") == Some("THIN") && !flag("midplane")
@@ -479,7 +514,10 @@ impl Source<'_> {
                 flag("startOffset") && tag("startOffsetBound") == Some("BLIND")
             }
             (Some("revolve"), "angle") => {
-                !flag("fullRevolve") && tag("revolveType") != Some("FULL")
+                matches!(
+                    features::revolve_extent(self.record),
+                    Ok(features::RevolveExtent::Blind)
+                ) && !self.revolve_angle.is_some_and(features::is_full_turn)
             }
             (Some("revolve"), "angleBack") => flag("hasStartBound"),
             (Some("fillet"), "radius") => tag("blendControlType") != Some("WIDTH"),
@@ -584,15 +622,26 @@ impl Source<'_> {
                 continue;
             }
             let id = parameter::mint(&format!("{native}/{row}"))?;
-            if history.parameters.iter().any(|known| known.id == id) {
+            if let Some(known) = history.parameters.iter().rfind(|known| known.id == id) {
+                if let Kind::Quantity(role) = known.kind {
+                    if known
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| owner.as_str() == self.id)
+                    {
+                        self.owned_from_history.push((role, known.id.clone()));
+                    }
+                }
                 continue;
             }
-            let role =
-                if self.kind() == Some("extrude") && key == "depth" && self.symmetric_extrude()? {
-                    "TotalDistance"
-                } else {
-                    role
-                };
+            let role = if matches!(self.kind(), Some("extrude" | "sheetMetalStart"))
+                && key == "depth"
+                && self.symmetric_extrude()?
+            {
+                features::extrude_depth_role(true)
+            } else {
+                role
+            };
             if let Some(parameter) =
                 features::formula(self.record, self.ordinal, row, role, dimension, history)?
             {
@@ -620,10 +669,10 @@ pub(super) fn project<'a>(
     if sources.features.is_empty() {
         return Ok(thin_refused);
     }
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(sources.features.len()) + 2,
-        "Onshape design timeline",
-    )?;
+    let charge = cadmpeg_core::decode::u64_from_index(sources.features.len())
+        .checked_add(2)
+        .ok_or_else(|| CodecError::malformed("design timeline entity charge overflows"))?;
+    ctx.charge_entities(charge, "Onshape design timeline")?;
     let malformed = |reason: String| CodecError::malformed(reason);
     super::reserve_history(&mut ir.design.features, sources.features.len())
         .map_err(CodecError::from)?;
@@ -647,26 +696,10 @@ pub(super) fn project<'a>(
         .root_definition(ctx, part_studio, cadmpeg_ir::ExternalDocument::default())?
         .id
         .clone();
-    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::design::ids::ParameterId> = history
-        .parameters
-        .iter()
-        .chain(
-            sources
-                .features
-                .iter()
-                .flat_map(|source| &source.parameters),
-        )
-        .filter_map(|parameter| {
-            let Kind::Quantity(role) = parameter.kind else {
-                return None;
-            };
-            Some(((parameter.owner.as_ref()?.as_str(), role), &parameter.id))
-        })
-        .collect();
     for source in &sources.features {
         if source.kind() == Some("sheetMetalStart") {
             ir.design.sheet_metal_rules.push(
-                operation::sheet_metal::rule(source, definition.clone(), &owned)
+                operation::sheet_metal::rule(source, definition.clone())
                     .map_err(|reason| malformed(reason.to_string()))?,
             );
         }
@@ -698,7 +731,6 @@ pub(super) fn project<'a>(
             entities: &stated_entities,
             preceding: &preceding,
             seeds: &seeds,
-            owned: &owned,
             curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
             topology: inputs,
@@ -908,14 +940,15 @@ fn assign_feature_components(
     if spanned.len() < 2 {
         return;
     }
-    let mut body_owners: BTreeMap<BodyId, cadmpeg_ir::ids::ProductDefinitionId> = BTreeMap::new();
-    for definition in &ir.model.product_definitions {
-        if spanned.contains(definition.id.as_str()) {
-            for body in &definition.bodies {
-                body_owners.insert(body.clone(), definition.id.clone());
-            }
-        }
-    }
+    let listed: std::collections::HashMap<_, _> = cadmpeg_ir::products::first_listing(
+        (ir.model.product_definitions.iter())
+            .filter(|definition| spanned.contains(definition.id.as_str())),
+        |definition| &definition.bodies,
+    );
+    let body_owners: BTreeMap<BodyId, cadmpeg_ir::ids::ProductDefinitionId> = listed
+        .into_iter()
+        .map(|(body, definition)| (body.clone(), definition.id.clone()))
+        .collect();
     for (source, feature) in sources.features.iter().zip(&mut ir.design.features) {
         let mut owners = source
             .outputs

@@ -2,9 +2,14 @@
 //! openNURBS class wrappers and the user data that classes and object
 //! attributes carry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::ops::Range;
 
-use crate::chunks::{checksum_note, chunk_at, ArchiveVersion, BoundedReader, Chunk, FramingError};
+use crate::chunks::{
+    checksum_note, chunk_at, require_long, require_short_zero, ArchiveVersion, BoundedReader,
+    Chunk, FramingError,
+};
 use crate::layout::class_uuid_chunk_body as class_uuid_body;
 use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::wire::{uuid, Uuid, ANONYMOUS};
@@ -12,7 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 const OPENNURBS_CLASS: u32 = 0x0002_7ffa;
 pub(crate) const CLASS_USERDATA: u32 = 0x0002_7ffd;
-const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
+pub(crate) const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
 const CLASS_UUID: u32 = 0x0002_fffb;
 const CLASS_DATA: u32 = 0x0002_fffc;
 pub(crate) const CLASS_END: u32 = 0x8002_7fff;
@@ -21,7 +26,11 @@ fn class_uuid_wire(
     bytes: &[u8],
     uuid_chunk: &Chunk,
 ) -> Result<[u8; class_uuid_body::CRC32], FramingError> {
-    if uuid_chunk.declared_end() - uuid_chunk.body().start != class_uuid_body::LEN {
+    if uuid_chunk
+        .declared_end()
+        .checked_sub(uuid_chunk.body().start)
+        != Some(class_uuid_body::LEN)
+    {
         return Err(FramingError::structural(
             uuid_chunk.header_start,
             "class UUID chunk must have a 20-byte body",
@@ -162,15 +171,17 @@ pub(crate) fn userdata_records<D: Userdata>(
         .map(|(record, _, _)| record)
 }
 
-/// The loss of an object that holds more than one user-data record of a class,
-/// of which the reader uses the one that `winner` names.
-pub(crate) fn repeated_userdata(
-    descriptors: &[UserdataDescriptor],
+/// The loss of an object that holds more than one user-data record of a class
+/// and item pair, of which the reader uses the one that `winner` names.
+pub(crate) fn repeated_userdata_item<D: Userdata>(
+    descriptors: &[D],
     class_uuid: Uuid,
+    item_uuid: Uuid,
+    source: UserdataSource,
     object: impl std::fmt::Display,
     winner: &str,
 ) -> Option<LossNote> {
-    let count = userdata_records(descriptors, class_uuid, class_uuid, UserdataSource::Any).count();
+    let count = userdata_records(descriptors, class_uuid, item_uuid, source).count();
     (count > 1).then(|| {
         RhinoLossCode::DuplicateRecordResolved.note(format_args!(
             "{object} has {count} matching userdata records; {winner}"
@@ -178,51 +189,22 @@ pub(crate) fn repeated_userdata(
     })
 }
 
+/// The loss of an object that holds more than one user-data record of a class,
+/// of which the reader uses the one that `winner` names.
+pub(crate) fn repeated_userdata<D: Userdata>(
+    descriptors: &[D],
+    class_uuid: Uuid,
+    source: UserdataSource,
+    object: impl std::fmt::Display,
+    winner: &str,
+) -> Option<LossNote> {
+    repeated_userdata_item(descriptors, class_uuid, class_uuid, source, object, winner)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClassDescriptor {
     pub(crate) class_uuid: Uuid,
     pub(crate) class_data_range: Range<usize>,
-}
-
-#[derive(Clone, Copy)]
-enum ChunkForm {
-    Long,
-    ShortZero,
-}
-
-fn require_chunk(
-    chunk: &crate::chunks::Chunk,
-    typecode: u32,
-    form: ChunkForm,
-) -> Result<(), FramingError> {
-    let (valid, expected) = match form {
-        ChunkForm::Long => (!chunk.short(), "long"),
-        ChunkForm::ShortZero => (chunk.short() && chunk.value()? == 0, "short zero"),
-    };
-    if chunk.typecode != typecode || !valid {
-        return Err(FramingError::structural(
-            chunk.header_start,
-            format!(
-                "expected {expected} chunk {typecode:#x}, got {:#x}",
-                chunk.typecode
-            ),
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn require_long(
-    chunk: &crate::chunks::Chunk,
-    typecode: u32,
-) -> Result<(), FramingError> {
-    require_chunk(chunk, typecode, ChunkForm::Long)
-}
-
-pub(crate) fn require_short_zero(
-    chunk: &crate::chunks::Chunk,
-    typecode: u32,
-) -> Result<(), FramingError> {
-    require_chunk(chunk, typecode, ChunkForm::ShortZero)
 }
 
 pub(crate) fn parse_class_wrapper(
@@ -347,7 +329,7 @@ pub(crate) fn parse_userdata(
         let item_uuid = uuid(&mut reader)?;
         let copy_count = reader.i32()?;
         let transform_start = reader.position();
-        reader.take(16 * 8)?;
+        reader.take(128)?;
         let transform_range = transform_start..reader.position();
         let payload = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
         require_long(&payload, ANONYMOUS)?;
@@ -389,16 +371,17 @@ pub(crate) fn parse_userdata(
     let item_uuid = uuid(&mut header_reader)?;
     let copy_count = header_reader.i32()?;
     let transform_start = header_reader.position();
-    header_reader.take(16 * 8)?;
+    header_reader.take(128)?;
     let transform_range = transform_start..header_reader.position();
     let application_uuid = (version.1 >= 1)
         .then(|| uuid(&mut header_reader))
         .transpose()?;
     let save_context = if version.1 >= 2 {
+        let value_offset = header_reader.position();
         let value = header_reader.u8()?;
         if value > 1 {
             return Err(FramingError::structural(
-                header_reader.position() - 1,
+                value_offset,
                 "last-saved-as-goo must be encoded as 0 or 1",
             ));
         }

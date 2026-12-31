@@ -7,13 +7,15 @@
 //! visibility record, and display-state reference that the stream carries is
 //! read under one set of rules.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::transform::Transform;
 
 use super::emit::MAX_LISTED;
@@ -53,7 +55,11 @@ impl PathTable {
         }
         let id = u32::try_from(self.segments.len())
             .map_err(|_| CodecError::malformed("path segment count overflows u32"))?;
-        let bytes = 2 * (std::mem::size_of::<String>() + name.len()) + MAP_ENTRY_OVERHEAD;
+        let bytes = std::mem::size_of::<String>()
+            .checked_add(name.len())
+            .and_then(|size| size.checked_mul(2))
+            .and_then(|size| size.checked_add(MAP_ENTRY_OVERHEAD))
+            .ok_or_else(|| CodecError::malformed("path table charge overflows"))?;
         ctx.retain_bytes(u64_from_index(bytes), RETAIN_STRUCTURE)?;
         let owned = name.to_owned();
         self.segments.push(owned.clone());
@@ -75,7 +81,9 @@ impl PathTable {
             }
             let id = u32::try_from(self.nodes.len())
                 .map_err(|_| CodecError::malformed("path node count overflows u32"))?;
-            let bytes = std::mem::size_of::<(u32, u32)>() + MAP_ENTRY_OVERHEAD;
+            let bytes = std::mem::size_of::<(u32, u32)>()
+                .checked_add(MAP_ENTRY_OVERHEAD)
+                .ok_or_else(|| CodecError::malformed("path table charge overflows"))?;
             ctx.retain_bytes(u64_from_index(bytes), RETAIN_STRUCTURE)?;
             self.nodes.push((base, seg));
             self.edges.insert((base, seg), id);
@@ -317,7 +325,7 @@ pub(super) fn is_identity_matrix(matrix: &[f32; 12]) -> bool {
 pub(super) fn first_segment_matrix(
     tree: &SegmentTree<'_>,
     segment: &Segment<'_>,
-) -> (Option<[f32; 12]>, usize) {
+) -> Result<(Option<[f32; 12]>, usize), CodecError> {
     let mut first = None;
     let mut extra = 0_usize;
     for record in &segment.records {
@@ -326,12 +334,14 @@ pub(super) fn first_segment_matrix(
                 if first.is_none() {
                     first = Some(m);
                 } else if !is_identity_matrix(&m) {
-                    extra += 1;
+                    extra = extra
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("extra matrix count overflow"))?;
                 }
             }
         }
     }
-    (first, extra)
+    Ok((first, extra))
 }
 
 /// The largest [`Transform::rigid_deviation`] of a rotation that a stream
@@ -364,28 +374,23 @@ const fn hides_all(mask: u32, value: u32) -> bool {
 const UNIT_SCALE_REL_TOL: f64 = 1e-6;
 
 fn unit_symbol_from_scale(scale: f64) -> Option<UnitSymbol> {
-    const KNOWN: [(f64, UnitSymbol); 5] = [
-        (1.0, UnitSymbol::Mm),
-        (10.0, UnitSymbol::Cm),
-        (25.4, UnitSymbol::In),
-        (304.8, UnitSymbol::Ft),
-        (1000.0, UnitSymbol::M),
-    ];
-    KNOWN
-        .into_iter()
-        .find(|&(factor, _)| (scale - factor).abs() <= factor * UNIT_SCALE_REL_TOL)
-        .map(|(_, symbol)| symbol)
+    [
+        UnitSymbol::Mm,
+        UnitSymbol::Cm,
+        UnitSymbol::In,
+        UnitSymbol::Ft,
+        UnitSymbol::M,
+    ]
+    .into_iter()
+    .find(|symbol| {
+        let factor = symbol.canonical().0;
+        (scale - factor).abs() <= factor * UNIT_SCALE_REL_TOL
+    })
 }
 
-pub(super) const fn unit_to_mm(symbol: UnitSymbol) -> Option<f64> {
-    match symbol {
-        UnitSymbol::Mm => Some(1.0),
-        UnitSymbol::Cm => Some(10.0),
-        UnitSymbol::In => Some(25.4),
-        UnitSymbol::Ft => Some(304.8),
-        UnitSymbol::M => Some(1000.0),
-        _ => None,
-    }
+pub(super) fn unit_to_mm(symbol: UnitSymbol) -> Option<f64> {
+    let (factor, quantity) = symbol.canonical();
+    (quantity == Quantity::LENGTH).then_some(factor)
 }
 
 fn unit_symbol_from_length_code(value: &str) -> Option<UnitSymbol> {
@@ -539,9 +544,9 @@ fn count_ds_appearance_overrides(
     is_comp: bool,
     texscale: &mut usize,
     overrides: &mut usize,
-) {
+) -> Result<(), CodecError> {
     let Some(seg) = tree.segment(seg_id) else {
-        return;
+        return Ok(());
     };
     if is_comp {
         let mut has_path = false;
@@ -558,10 +563,14 @@ fn count_ds_appearance_overrides(
             });
         }
         if has_texscale {
-            *texscale += 1;
+            *texscale = texscale
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("texscale override count overflow"))?;
         }
         if has_path && (has_colour || has_transmission) {
-            *overrides += 1;
+            *overrides = overrides
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("display-state override count overflow"))?;
         }
     }
     for &child in &seg.children {
@@ -569,9 +578,10 @@ fn count_ds_appearance_overrides(
             continue;
         };
         if child_seg.name != NAME_SEGMENT {
-            count_ds_appearance_overrides(tree, child, true, texscale, overrides);
+            count_ds_appearance_overrides(tree, child, true, texscale, overrides)?;
         }
     }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -609,9 +619,13 @@ fn select_configurations(
         let mut name_slot: Option<u32> = None;
         let mut display_states = 0_usize;
         for record in &seg.records {
-            if for_each_option(record.kind, |key, value, assumed| {
+            let mut assumed_overflow = false;
+            let matched = for_each_option(record.kind, |key, value, assumed| {
                 if assumed && key == CONFIG_NAME_SEGMENT {
-                    *assumed_encodings += 1;
+                    match assumed_encodings.checked_add(1) {
+                        Some(next) => *assumed_encodings = next,
+                        None => assumed_overflow = true,
+                    }
                 }
                 if name.is_none() && key == CONFIG_NAME_SEGMENT {
                     let trimmed = value.trim();
@@ -619,7 +633,11 @@ fn select_configurations(
                         name = Some(trimmed.to_owned());
                     }
                 }
-            }) {
+            });
+            if assumed_overflow {
+                return Err(CodecError::malformed("assumed encoding count overflow"));
+            }
+            if matched {
                 continue;
             }
             match record.kind {
@@ -650,15 +668,20 @@ fn select_configurations(
                 continue;
             };
             if sub_seg.name == DISPLAY_STATES_SEGMENT {
-                display_states += sub_seg.children.len();
+                display_states = display_states
+                    .checked_add(sub_seg.children.len())
+                    .ok_or_else(|| CodecError::malformed("display state count overflowed"))?;
             }
         }
         let key = config_keys.unique(&seg.name, "-", 2);
-        duplicate_config_keys += usize::from(key != seg.name);
+        duplicate_config_keys = duplicate_config_keys
+            .checked_add(usize::from(key != seg.name))
+            .ok_or_else(|| CodecError::malformed("duplicate config key count overflowed"))?;
         let retained = std::mem::size_of::<ConfigInfo>()
-            + key.len()
-            + name.as_ref().map_or(0, String::len)
-            + MAP_ENTRY_OVERHEAD;
+            .checked_add(key.len())
+            .and_then(|n| n.checked_add(name.as_ref().map_or(0, String::len)))
+            .and_then(|n| n.checked_add(MAP_ENTRY_OVERHEAD))
+            .ok_or_else(|| CodecError::malformed("config retention charge overflowed"))?;
         ctx.retain_bytes(u64_from_index(retained), RETAIN_STRUCTURE)?;
         entries.push((
             child,
@@ -726,7 +749,7 @@ fn select_configurations(
                         false,
                         &mut inactive_texscale,
                         &mut inactive_overrides,
-                    );
+                    )?;
                 }
             }
         }
@@ -825,11 +848,12 @@ impl Extractor<'_, '_, '_> {
         let mut ups = 0_usize;
         let mut rest = trimmed;
         while let Some(after) = rest.strip_prefix(RELATIVE_PREFIX) {
-            ups += 1;
+            ups = ups
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("relative path depth overflowed"))?;
             rest = after;
         }
-        if ups <= self.path_stack.len() {
-            let keep = self.path_stack.len() - ups;
+        if let Some(keep) = self.path_stack.len().checked_sub(ups) {
             let mut base = 0_u32;
             for &part in self.path_stack.iter().take(keep) {
                 base = self
@@ -839,7 +863,7 @@ impl Extractor<'_, '_, '_> {
             }
             return self.structure.paths.intern_path_from(self.ctx, base, rest);
         }
-        if ups == self.path_stack.len() + 1 {
+        if self.path_stack.len().checked_add(1) == Some(ups) {
             return self
                 .structure
                 .paths
@@ -935,7 +959,11 @@ impl Extractor<'_, '_, '_> {
         } else if is_model_view || is_node_segment(name) {
             let index = self.structure.nodes.len();
             self.ctx.retain_bytes(
-                u64_from_index(std::mem::size_of::<Node>() + name.len()),
+                u64_from_index(
+                    std::mem::size_of::<Node>()
+                        .checked_add(name.len())
+                        .ok_or_else(|| CodecError::malformed("node retention charge overflowed"))?,
+                ),
                 RETAIN_STRUCTURE,
             )?;
             self.structure.nodes.push(Node {
@@ -970,9 +998,12 @@ impl Extractor<'_, '_, '_> {
             self.ctx.retain_bytes(
                 u64_from_index(
                     std::mem::size_of::<DisplayState>()
-                        + name.len()
-                        + key.len()
-                        + MAP_ENTRY_OVERHEAD,
+                        .checked_add(name.len())
+                        .and_then(|n| n.checked_add(key.len()))
+                        .and_then(|n| n.checked_add(MAP_ENTRY_OVERHEAD))
+                        .ok_or_else(|| {
+                            CodecError::malformed("display state retention charge overflowed")
+                        })?,
                 ),
                 RETAIN_STRUCTURE,
             )?;
@@ -1067,8 +1098,46 @@ impl Extractor<'_, '_, '_> {
             Role::Node(index) => Some(index),
             _ => enclosing_node,
         };
-        let mut seen_matrix = false;
         let mut has_texscale = false;
+        let (first_matrix, extra_matrices) = first_segment_matrix(self.tree, segment)?;
+        let mut first_ignored = false;
+        let mut extra_ignored = 0_usize;
+        if matches!(role, Role::Part | Role::Node(_)) {
+            if let Some(matrix) = first_matrix {
+                let unusable = node
+                    .and_then(|index| self.structure.nodes.get_mut(index))
+                    .is_some_and(|target| {
+                        let stated = column_transform(&matrix, 1.0);
+                        let placed = match (target.matrix, stated) {
+                            (None, Some(inner)) => Some(NodeMatrix::Finite(inner)),
+                            (None, None) => Some(NodeMatrix::NotFinite),
+                            (Some(NodeMatrix::Finite(outer)), Some(inner)) => {
+                                outer.compose(inner).ok().map(NodeMatrix::Finite)
+                            }
+                            (Some(_), _) => None,
+                        };
+                        let unusable = placed.is_none();
+                        target.matrix = placed.or(target.matrix);
+                        unusable
+                    });
+                first_ignored = unusable && !is_identity_matrix(&matrix);
+            }
+            extra_ignored = extra_matrices;
+        } else if !is_drawing_2d && !is_drawing_3d && (body.is_some() || node.is_some()) {
+            first_ignored = first_matrix.is_some_and(|m| !is_identity_matrix(&m));
+            extra_ignored = extra_matrices;
+        }
+        if first_ignored || extra_ignored > 0 {
+            self.structure.ignored_matrices = self
+                .structure
+                .ignored_matrices
+                .checked_add(usize::from(first_ignored))
+                .and_then(|count| count.checked_add(extra_ignored))
+                .ok_or_else(|| CodecError::malformed("ignored matrix count overflowed"))?;
+            self.structure
+                .ignored_matrix_segments
+                .insert(segment.name.clone());
+        }
         for record in &segment.records {
             if self.user_option(
                 is_root,
@@ -1111,39 +1180,6 @@ impl Extractor<'_, '_, '_> {
                         }
                     }
                 }
-                RecordKind::ModellingMatrix(span) => {
-                    let Some(Record::ModellingMatrix(matrix)) = self.tree.parse_record(span) else {
-                        continue;
-                    };
-                    let ignored = if matches!(role, Role::Part | Role::Node(_)) {
-                        node.and_then(|index| self.structure.nodes.get_mut(index))
-                            .is_some_and(|target| {
-                                if std::mem::replace(&mut seen_matrix, true) {
-                                    return true;
-                                }
-                                let stated = column_transform(&matrix, 1.0);
-                                let placed = match (target.matrix, stated) {
-                                    (None, Some(inner)) => Some(NodeMatrix::Finite(inner)),
-                                    (None, None) => Some(NodeMatrix::NotFinite),
-                                    (Some(NodeMatrix::Finite(outer)), Some(inner)) => {
-                                        outer.compose(inner).ok().map(NodeMatrix::Finite)
-                                    }
-                                    (Some(_), _) => None,
-                                };
-                                let unusable = placed.is_none();
-                                target.matrix = placed.or(target.matrix);
-                                unusable
-                            })
-                    } else {
-                        !is_drawing_2d && !is_drawing_3d && (body.is_some() || node.is_some())
-                    };
-                    if ignored && !is_identity_matrix(&matrix) {
-                        self.structure.ignored_matrices += 1;
-                        self.structure
-                            .ignored_matrix_segments
-                            .insert(segment.name.clone());
-                    }
-                }
                 RecordKind::Include { path, .. } => {
                     if matches!(role, Role::Part | Role::Node(_)) {
                         let resolved_id = self.intern_canonical_path(&latin1(path))?;
@@ -1154,7 +1190,13 @@ impl Extractor<'_, '_, '_> {
                             target.body_path_ids.push(resolved_id);
                         }
                     } else {
-                        self.structure.ignored_includes += 1;
+                        self.structure.ignored_includes = self
+                            .structure
+                            .ignored_includes
+                            .checked_add(1)
+                            .ok_or_else(|| {
+                                CodecError::malformed("ignored include count overflowed")
+                            })?;
                     }
                 }
                 RecordKind::Slot {
@@ -1166,7 +1208,11 @@ impl Extractor<'_, '_, '_> {
             }
         }
         if has_texscale {
-            self.structure.texscale_overrides += 1;
+            self.structure.texscale_overrides = self
+                .structure
+                .texscale_overrides
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("texscale override count overflowed"))?;
         }
         for &child in &segment.children {
             self.visit(child, body, node, role, is_drawing_2d, is_model_view)?;
@@ -1221,6 +1267,7 @@ impl Extractor<'_, '_, '_> {
         has_texscale: &mut bool,
     ) -> Result<bool, CodecError> {
         let mut path_bytes_added = 0_usize;
+        let mut overflow: Option<&'static str> = None;
         let matched = for_each_option(kind, |key, value, assumed| {
             if assumed
                 && ((is_root || role == Role::Includes)
@@ -1229,11 +1276,15 @@ impl Extractor<'_, '_, '_> {
                         role,
                         Role::DisplayStates | Role::State(_) | Role::Component(_)
                     )
+                    || (matches!(role, Role::Node(_)) && key == "name")
                     || (role == Role::Reference
                         && matches!(parent_role, Role::Node(_))
                         && key == "refname"))
             {
-                self.structure.assumed_option_encodings += 1;
+                match self.structure.assumed_option_encodings.checked_add(1) {
+                    Some(next) => self.structure.assumed_option_encodings = next,
+                    None => overflow = Some("assumed option encoding count overflow"),
+                }
             }
             if is_root || role == Role::Includes {
                 self.read_unit_option(is_root, key, value);
@@ -1304,8 +1355,13 @@ impl Extractor<'_, '_, '_> {
                                 let old_cap = component.path.capacity();
                                 value.clone_into(&mut component.path);
                                 let new_cap = component.path.capacity();
-                                if new_cap > old_cap {
-                                    path_bytes_added += new_cap - old_cap;
+                                if let Some(delta) = new_cap.checked_sub(old_cap) {
+                                    match path_bytes_added.checked_add(delta) {
+                                        Some(next) => path_bytes_added = next,
+                                        None => {
+                                            overflow = Some("component path byte count overflow");
+                                        }
+                                    }
                                 }
                             }
                             "vis" => component.visible = value != "off",
@@ -1333,6 +1389,9 @@ impl Extractor<'_, '_, '_> {
                 _ => {}
             }
         });
+        if let Some(reason) = overflow {
+            return Err(CodecError::malformed(reason));
+        }
         if path_bytes_added > 0 {
             self.ctx
                 .retain_bytes(u64_from_index(path_bytes_added), RETAIN_STRUCTURE)?;

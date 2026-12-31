@@ -2,7 +2,6 @@
 //! A CAD document together with its load origin.
 
 use cadmpeg_ir::codec::write::EncodeInput;
-use cadmpeg_ir::document_digest::Rendering;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::source_fidelity::SidecarReport;
 use cadmpeg_ir::{report::decode::DecodeReport, CadIr, CadirRead, DecodeResult, SourceFidelity};
@@ -17,6 +16,9 @@ pub(crate) struct LoadReports<'a> {
     pub(crate) read_report: Option<&'a DecodeReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) sidecar_stale: Option<&'a LossNote>,
+    /// What the simulation records of `--simulation` assume or leave out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) simulation: Option<&'a [LossNote]>,
 }
 
 #[derive(Debug)]
@@ -24,6 +26,7 @@ pub(crate) struct OwnedLoadReports {
     decode_report: Option<DecodeReport>,
     read_report: Option<DecodeReport>,
     sidecar_stale: Option<LossNote>,
+    simulation: Option<Vec<LossNote>>,
 }
 
 impl OwnedLoadReports {
@@ -32,6 +35,7 @@ impl OwnedLoadReports {
             decode_report: self.decode_report.as_ref(),
             read_report: self.read_report.as_ref(),
             sidecar_stale: self.sidecar_stale.as_ref(),
+            simulation: self.simulation.as_deref(),
         }
     }
 }
@@ -42,6 +46,7 @@ impl From<LoadReports<'_>> for OwnedLoadReports {
             decode_report: reports.decode_report.cloned(),
             read_report: reports.read_report.cloned(),
             sidecar_stale: reports.sidecar_stale.cloned(),
+            simulation: reports.simulation.map(<[LossNote]>::to_vec),
         }
     }
 }
@@ -63,84 +68,78 @@ impl DocumentEdit {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct LoadedDocument {
-    pub(crate) ir: CadIr,
-    pub(crate) origin: LoadOrigin,
+    pub(crate) content: Content,
     pub(crate) input_bytes: u64,
     pub(crate) stale_sidecar: Option<LossNote>,
     pub(crate) read_report: Option<DecodeReport>,
-    pub(crate) rendering: Option<Rendering>,
-    pub(crate) bounds_clean: bool,
+    /// The losses of the simulation records that the document holds beside
+    /// the records of its source.
+    simulation: Option<Vec<LossNote>>,
     edit: Option<DocumentEdit>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum LoadOrigin {
-    Neutral,
+/// A document with what its load kept of the source.
+#[derive(Debug)]
+pub(crate) enum Content {
+    Neutral(CadIr),
     /// The document was loaded from CADIR text without a matching sidecar,
     /// and the read retained the text of the parts it gave up (§3.3).
     Read {
+        ir: CadIr,
         report: DecodeReport,
         fidelity: Box<SourceFidelity>,
     },
     Restored {
+        ir: CadIr,
         report: SidecarReport,
         fidelity: Box<SourceFidelity>,
     },
     Decoded {
         selection: Selection,
-        report: DecodeReport,
-        fidelity: Box<SourceFidelity>,
+        result: Box<DecodeResult>,
     },
 }
 
 impl LoadedDocument {
-    pub(crate) const fn neutral(ir: CadIr, input_bytes: u64) -> Self {
+    pub(crate) const fn new(content: Content, input_bytes: u64) -> Self {
         Self {
-            ir,
-            origin: LoadOrigin::Neutral,
+            content,
             input_bytes,
             stale_sidecar: None,
             read_report: None,
-            rendering: None,
-            bounds_clean: false,
+            simulation: None,
             edit: None,
         }
     }
 
     pub(crate) fn read(read: CadirRead, input_bytes: u64, stale_sidecar: Option<LossNote>) -> Self {
-        let (document, mut report, fidelity) = read.without_sidecar();
-        let mut loaded = Self::neutral(document, input_bytes);
-        if !fidelity.retained_records().is_empty() || fidelity.has_cadir_read_losses() {
-            loaded.origin = LoadOrigin::Read {
-                report: DecodeReport::of_cadir_read(report.clone(), loaded.ir.scope().depth()),
+        let (ir, mut report, fidelity) = read.without_sidecar();
+        let content = if !fidelity.retained_records().is_empty() || fidelity.has_cadir_read_losses()
+        {
+            Content::Read {
+                report: DecodeReport::of_cadir_read(report.clone(), ir.scope().depth()),
+                ir,
                 fidelity: Box::new(fidelity),
-            };
-        }
+            }
+        } else {
+            Content::Neutral(ir)
+        };
         report.extend(stale_sidecar.iter().cloned());
+        let mut loaded = Self::new(content, input_bytes);
         loaded.stale_sidecar = stale_sidecar;
         loaded.with_read_report(report)
     }
 
     pub(crate) fn decoded(result: DecodeResult, selection: Selection, input_bytes: u64) -> Self {
-        let rendering = result.rendering().cloned();
-        let bounds_clean = result.bounds_clean();
-        let (ir, report, fidelity) = result.into_parts();
-        Self {
-            ir,
-            origin: LoadOrigin::Decoded {
-                report,
-                fidelity: Box::new(fidelity),
+        Self::new(
+            Content::Decoded {
                 selection,
+                result: Box::new(result),
             },
             input_bytes,
-            stale_sidecar: None,
-            read_report: None,
-            rendering,
-            bounds_clean,
-            edit: None,
-        }
+        )
     }
 
     pub(crate) fn restored(
@@ -149,24 +148,42 @@ impl LoadedDocument {
         fidelity: SourceFidelity,
         input_bytes: u64,
     ) -> Self {
-        Self {
-            ir,
-            origin: LoadOrigin::Restored {
+        Self::new(
+            Content::Restored {
+                ir,
                 report,
                 fidelity: Box::new(fidelity),
             },
             input_bytes,
-            stale_sidecar: None,
-            read_report: None,
-            rendering: None,
-            bounds_clean: false,
-            edit: None,
+        )
+    }
+
+    pub(crate) fn ir(&self) -> &CadIr {
+        self.content.ir()
+    }
+
+    /// The document for a change, which ends what its decode found of it
+    /// ([`DecodeResult::ir_mut`]).
+    pub(crate) fn ir_mut(&mut self) -> &mut CadIr {
+        match &mut self.content {
+            Content::Neutral(ir) | Content::Read { ir, .. } | Content::Restored { ir, .. } => ir,
+            Content::Decoded { result, .. } => result.ir_mut(),
+        }
+    }
+
+    pub(crate) fn into_ir(self) -> CadIr {
+        match self.content {
+            Content::Neutral(ir) | Content::Read { ir, .. } | Content::Restored { ir, .. } => ir,
+            Content::Decoded { result, .. } => result.into_parts().0,
         }
     }
 
     #[must_use]
     pub(crate) fn with_read_report(mut self, report: Vec<LossNote>) -> Self {
-        self.read_report = Some(DecodeReport::of_cadir_read(report, self.ir.scope().depth()));
+        self.read_report = Some(DecodeReport::of_cadir_read(
+            report,
+            self.ir().scope().depth(),
+        ));
         self
     }
 
@@ -189,22 +206,33 @@ impl LoadedDocument {
             decode_report: self.reported_decode(),
             read_report: self.reported_read(),
             sidecar_stale: self.stale_sidecar.as_ref(),
+            simulation: self.simulation.as_deref(),
         }
     }
 
     pub(crate) fn decode_report(&self) -> Option<&DecodeReport> {
-        match &self.origin {
-            LoadOrigin::Neutral | LoadOrigin::Read { .. } => None,
-            LoadOrigin::Decoded { report, .. } => Some(report),
-            LoadOrigin::Restored { report, .. } => report.typed(),
+        match &self.content {
+            Content::Neutral(_) | Content::Read { .. } => None,
+            Content::Decoded { result, .. } => Some(result.report()),
+            Content::Restored { report, .. } => report.typed(),
         }
     }
 
     pub(crate) fn replace_edited(&mut self, ir: CadIr, edit: DocumentEdit) {
-        self.ir = ir;
-        self.rendering = None;
-        self.bounds_clean = false;
+        *self.ir_mut() = ir;
         self.edit = Some(edit);
+    }
+
+    /// Adds the records that a simulation needs. The document then no longer
+    /// holds only what its source states, so no writer replays the source.
+    pub(crate) fn add_simulation(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        density: Option<cadmpeg_measure::Density>,
+    ) -> Result<(), cadmpeg_mechanism::MechanismError> {
+        let losses = cadmpeg_mechanism::complete(ctx, self.ir_mut(), density)?;
+        self.simulation = Some(losses);
+        Ok(())
     }
 
     /// How the document differs from the one its decode returned: the edit a
@@ -219,7 +247,7 @@ impl LoadedDocument {
         if let Some(edit) = &self.edit {
             return Ok(Some(edit.clone()));
         }
-        let LoadOrigin::Restored { fidelity, .. } = &self.origin else {
+        let Content::Restored { ir, fidelity, .. } = &self.content else {
             return Ok(None);
         };
         if fidelity.content_digest.is_none() {
@@ -231,34 +259,36 @@ impl LoadedDocument {
             policy,
             cadmpeg_core::decode::DecodeDepth::Design,
         );
-        Ok(fidelity
-            .edited(&ctx, &self.ir)?
-            .then_some(DocumentEdit::Recorded))
+        Ok(fidelity.edited(&ctx, ir)?.then_some(DocumentEdit::Recorded))
     }
 
     pub(crate) fn encode_input(&self) -> EncodeInput<'_> {
-        let input = EncodeInput::new(&self.ir, self.fidelity());
-        match self.origin {
-            LoadOrigin::Decoded { .. } if self.edit.is_none() => input.unedited(),
-            LoadOrigin::Decoded { .. }
-            | LoadOrigin::Neutral
-            | LoadOrigin::Read { .. }
-            | LoadOrigin::Restored { .. } => input,
+        match &self.content {
+            Content::Decoded { result, .. } => EncodeInput::of_decode(result),
+            Content::Neutral(_) | Content::Read { .. } | Content::Restored { .. } => {
+                EncodeInput::new(self.ir(), self.fidelity())
+            }
         }
     }
 
-    pub(crate) const fn fidelity(&self) -> Option<&SourceFidelity> {
-        self.origin.fidelity()
+    pub(crate) fn fidelity(&self) -> Option<&SourceFidelity> {
+        self.content.fidelity()
     }
 }
 
-impl LoadOrigin {
-    pub(crate) const fn fidelity(&self) -> Option<&SourceFidelity> {
+impl Content {
+    fn ir(&self) -> &CadIr {
         match self {
-            LoadOrigin::Neutral => None,
-            LoadOrigin::Decoded { fidelity, .. }
-            | LoadOrigin::Restored { fidelity, .. }
-            | LoadOrigin::Read { fidelity, .. } => Some(fidelity),
+            Self::Neutral(ir) | Self::Read { ir, .. } | Self::Restored { ir, .. } => ir,
+            Self::Decoded { result, .. } => result.ir(),
+        }
+    }
+
+    pub(crate) fn fidelity(&self) -> Option<&SourceFidelity> {
+        match self {
+            Self::Neutral(_) => None,
+            Self::Read { fidelity, .. } | Self::Restored { fidelity, .. } => Some(fidelity),
+            Self::Decoded { result, .. } => Some(result.source_fidelity()),
         }
     }
 }

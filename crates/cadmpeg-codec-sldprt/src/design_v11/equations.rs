@@ -19,12 +19,13 @@
 //! (§5.12): dimensionless, or of the quantity its literal's unit states, with
 //! the literal's value where the line is one literal.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod line;
 mod stored;
 mod translate;
 
 use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::collections::insert_consistent;
 use std::collections::{HashMap, HashSet};
 
 use crate::framed_string::text_at;
@@ -53,14 +54,14 @@ use cadmpeg_ir::SourceMeta;
 use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
-use crate::equation;
+use crate::equation::{self, NameMap};
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
 const MANAGER: &[u8] = b"\xff\xff\x01\x00\x0a\x00moRelMgr_c";
 const RELATION: &[u8] = b"\xff\xff\x01\x00\x0c\x00moRelation_c";
 const SIDE: &[u8] = b"\xff\xff\x01\x00\x13\x00moRelEquationSide_c";
-const STRING: &[u8] = &crate::framed_string::MARKER;
+const STRING: &[u8] = &cadmpeg_core::mfc_string::MARKER;
 const AFTER_TEXT: usize = 6;
 const SIDE_AFTER_RELATION: u16 = 2;
 
@@ -116,12 +117,14 @@ pub(crate) fn managers(scan: &ContainerScan) -> Managers {
 
 fn walk(payload: &[u8]) -> Option<Walk> {
     let at = find_from(payload, MANAGER, 0)?;
-    let count_at = at + MANAGER.len();
+    let count_at = at.checked_add(MANAGER.len())?;
     let Some(count) = View::u16_le_at(payload, count_at) else {
         return Some(Walk::Stopped);
     };
     let mut found = Vec::new();
-    let mut cursor = count_at + 2;
+    let Some(mut cursor) = count_at.checked_add(2) else {
+        return Some(Walk::Stopped);
+    };
     let mut token = None;
     for index in 0..count {
         let relation = if index == 0 {
@@ -167,50 +170,53 @@ struct Found {
 
 fn first_relation(payload: &[u8], from: usize) -> Option<Found> {
     let at = find_from(payload, RELATION, from)?;
-    let (text, end) = text_at(payload, at + RELATION.len())?;
+    let (text, end) = text_at(payload, at.checked_add(RELATION.len())?)?;
     let (side, form) = after_text(payload, end)?;
-    (payload.get(side..side.checked_add(SIDE.len())?) == Some(SIDE)).then(|| Found {
+    let side_end = side.checked_add(SIDE.len())?;
+    (payload.get(side..side_end) == Some(SIDE)).then_some(Found {
         text,
         start: at,
         form,
-        side: side + SIDE.len(),
+        side: side_end,
     })
 }
 
 fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Option<Found> {
     let mut at = find_from(payload, STRING, from)?;
     loop {
-        let candidate = at
-            .checked_sub(2)
+        let tag_at = at.checked_sub(2);
+        let candidate = tag_at
             .and_then(|tag| View::u16_le_at(payload, tag))
             .filter(|tag| tag & CLASS_TAG_BIT != 0 && token.is_none_or(|known| known == *tag));
-        if let Some(tag) = candidate {
+        if let (Some(start), Some(tag)) = (tag_at, candidate) {
             if let Some((text, end)) = text_at(payload, at) {
                 if let Some((side, form)) = after_text(payload, end) {
                     if View::u16_le_at(payload, side) == tag.checked_add(SIDE_AFTER_RELATION) {
                         *token = Some(tag);
                         return Some(Found {
                             text,
-                            start: at - 2,
+                            start,
                             form,
-                            side: side + 2,
+                            side: side.checked_add(2)?,
                         });
                     }
                 }
             }
         }
-        at = find_from(payload, STRING, at + 1)?;
+        at = find_from(payload, STRING, at.checked_add(1)?)?;
     }
 }
 
 /// The offset after the six bytes that follow a relation's text, where bytes
 /// 3 to 5 are zero, and byte 1, which tells the layout of its sides.
 fn after_text(payload: &[u8], end: usize) -> Option<(usize, u8)> {
-    let bytes = payload.get(end..end.checked_add(AFTER_TEXT)?)?;
-    (bytes[3..] == [0, 0, 0]).then_some((end + AFTER_TEXT, bytes[1]))
+    let next = end.checked_add(AFTER_TEXT)?;
+    let bytes = payload.get(end..next)?;
+    (bytes[3..] == [0, 0, 0]).then_some((next, bytes[1]))
 }
 
-pub(super) fn active_slot(
+/// The slot of the configuration that is active in the part.
+pub(crate) fn active_slot(
     histories: &[FeatureHistory],
     source: Option<&SourceMeta>,
 ) -> Option<usize> {
@@ -505,8 +511,14 @@ pub(super) fn bare_references(
 ) -> Vec<LossNote> {
     let names = Names::new(parameters, features);
     let mut kept = Losses::default();
+    let positions = parameters
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(position, parameter)| (parameter.id.clone(), position))
+        .collect::<HashMap<_, _>>();
     for id in bare {
-        let Some(target) = parameters.iter().position(|parameter| parameter.id == *id) else {
+        let Some(&target) = positions.get(id) else {
             continue;
         };
         let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
@@ -526,8 +538,8 @@ pub(super) fn bare_references(
             Err(why) => kept.push(why, parameters[target].id.as_str()),
         }
     }
-    kept.by_reason
-        .iter()
+    kept.groups()
+        .into_iter()
         .map(|(why, named)| {
             SldprtLossCode::DesignParameterReferenceAsText.note(format!(
                 "{} parameters whose text is one reference to a parameter whose kind differs or \
@@ -620,8 +632,9 @@ fn manager_unread(why: Unread) -> LossNote {
     ))
 }
 
-fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
-    let mut globals = HashMap::<String, Option<f64>>::new();
+/// The value the stored results give each name.
+fn evaluated_globals(lines: &[LineResult]) -> NameMap<f64> {
+    let mut globals = NameMap::default();
     for (line, stored) in lines.iter().flatten() {
         let names = line.segments.iter().filter_map(|segment| match segment {
             Segment::Name(name) => Some(name),
@@ -632,16 +645,10 @@ fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
             let Some(value) = value.filter(|_| !name.contains('@')) else {
                 continue;
             };
-            globals
-                .entry(name.to_lowercase())
-                .and_modify(|held| *held = held.filter(|held| same_number(*held, value)))
-                .or_insert(Some(value));
+            globals.insert_where(name, value, |left, right| same_number(*left, *right));
         }
     }
     globals
-        .into_iter()
-        .filter_map(|(name, value)| Some((name, value?)))
-        .collect()
 }
 
 fn same_number(left: f64, right: f64) -> bool {
@@ -682,7 +689,7 @@ fn mint(
         };
         if line.name.contains('@')
             || known.knows(&line.name)
-            || !minted_names.insert(line.name.to_lowercase())
+            || !minted_names.insert(line.name.as_str())
         {
             continue;
         }
@@ -701,8 +708,9 @@ fn mint(
             ),
             None => {
                 let value = globals
-                    .get(&line.name.to_lowercase())
-                    .and_then(|value| FiniteReal::new(*value));
+                    .resolve(&line.name)
+                    .copied()
+                    .and_then(FiniteReal::new);
                 let reads_none = !line
                     .segments
                     .iter()
@@ -979,10 +987,7 @@ fn cached(parameter: &DesignParameter) -> Option<Value> {
     cache_value(parameter.kind.as_ref()?, parameter.value.as_ref()?)
 }
 
-pub(super) struct Names {
-    exact: HashMap<String, Option<usize>>,
-    folded: HashMap<String, Option<usize>>,
-}
+pub(super) struct Names(NameMap<usize>);
 
 impl Names {
     fn new(parameters: &[DesignParameter], features: &[Feature]) -> Self {
@@ -990,10 +995,7 @@ impl Names {
             .iter()
             .filter_map(|feature| Some((feature.id.as_str(), feature.name.as_deref()?)))
             .collect::<HashMap<_, _>>();
-        let mut names = Self {
-            exact: HashMap::new(),
-            folded: HashMap::new(),
-        };
+        let mut names = NameMap::default();
         for (position, parameter) in parameters.iter().enumerate() {
             let Some(name) = parameter.name.as_ref() else {
                 continue;
@@ -1008,53 +1010,49 @@ impl Names {
                 }
                 Some(ParameterOwner::Container(_) | ParameterOwner::Attribute(_)) => continue,
             };
-            insert_consistent(&mut names.folded, key.to_lowercase(), position);
-            insert_consistent(&mut names.exact, key, position);
+            names.insert(&key, position);
         }
-        names
+        Self(names)
     }
 
     fn knows(&self, name: &str) -> bool {
-        self.folded.contains_key(&name.to_lowercase())
+        self.0.folded(name).is_some()
     }
 
     pub(super) fn resolve(&self, name: &str) -> Option<usize> {
-        match self.exact.get(name) {
-            Some(found) => *found,
-            None => self.folded.get(&name.to_lowercase()).copied().flatten(),
-        }
+        self.0.resolve(name).copied()
     }
 }
 
 struct Losses<W> {
-    by_reason: Vec<(W, NamedCount)>,
+    entries: Vec<(W, String)>,
 }
 
 impl<W> Default for Losses<W> {
     fn default() -> Self {
         Self {
-            by_reason: Vec::new(),
+            entries: Vec::new(),
         }
     }
 }
 
 impl<W: Copy + PartialEq> Losses<W> {
     fn push(&mut self, why: W, name: &str) {
-        match self.by_reason.iter_mut().find(|(reason, _)| *reason == why) {
-            Some((_, named)) => named.push(name),
-            None => {
-                let mut named = NamedCount::default();
-                named.push(name);
-                self.by_reason.push((why, named));
-            }
-        }
+        self.entries.push((why, name.to_owned()));
+    }
+
+    fn groups(&self) -> Vec<(W, NamedCount)> {
+        super::ops::by_group(self.entries.iter().map(|(w, n)| (*w, n.clone())))
+            .into_iter()
+            .map(|(why, names)| (why, NamedCount::of(names)))
+            .collect()
     }
 }
 
 impl Losses<Unread> {
     fn notes(&self, kept: &Losses<(Kept, bool)>) -> Vec<LossNote> {
         let mut notes = Vec::new();
-        for (why, named) in &self.by_reason {
+        for (why, named) in self.groups() {
             notes.push(SldprtLossCode::DesignEquationUnread.note(format!(
                 "{} equation-manager lines are not read into parameter expressions, because {}: \
                  {named}",
@@ -1062,8 +1060,8 @@ impl Losses<Unread> {
                 why.reason()
             )));
         }
-        for ((why, valued), named) in &kept.by_reason {
-            let value = if *valued {
+        for ((why, valued), named) in kept.groups() {
+            let value = if valued {
                 "a writer of another format writes their cached value"
             } else {
                 "they hold no cached value for a writer of another format to write"

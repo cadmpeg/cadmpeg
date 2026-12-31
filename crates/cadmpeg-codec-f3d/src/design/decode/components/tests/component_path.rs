@@ -61,6 +61,25 @@ fn a_path_of_any_length_keeps_each_element_and_its_discriminator() {
 }
 
 #[test]
+fn typed_elements_with_zero_discriminators_keep_an_any_length_path_pose() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let elements = [(159, 0), (200, 0), (300, 0), (400, 0)];
+    let mut bytes = path_carrier_with_tail(11, &elements, translation(0.5), false);
+    for (record, type_guid) in [
+        (159, "E03784ED-5E19-4E14-B9F2-3B07017018CD"),
+        (200, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+        (300, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+        (400, "CE2913AA-CFE0-4F04-9102-24424ED3BCFA"),
+    ] {
+        bytes = retype(&bytes, record, type_guid);
+    }
+    let carrier = crate::xref::component_path_carrier(&bytes, magic).expect("typed path");
+    assert_eq!(carrier.elements, elements);
+    assert_eq!(carrier.transform, Some(translation(0.5)));
+    assert!(!crate::xref::local_component_path_unadmitted(&bytes, magic));
+}
+
+#[test]
 fn a_mirrored_matrix_is_a_valid_placement_and_a_skewed_one_is_not() {
     let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
     let mut mirrored = translation(0.5);
@@ -96,12 +115,17 @@ fn a_retained_path_is_checked_against_its_record() {
             },
         ],
         transform: Some(ComponentPathTransform::try_from(translation(0.5)).unwrap()),
+        closing_chain: crate::xref::component_path_closing_chain(&bytes)
+            .and_then(|chain| chain.to_design_closing_chain()),
         frame_bytes: bytes.into(),
     };
     assert!(crate::xref::component_path_matches(&path));
     let mut changed = path.clone();
     changed.elements[1].discriminator = 2;
     assert!(!crate::xref::component_path_matches(&changed));
+    let mut altered = path.clone();
+    altered.closing_chain = None;
+    assert!(!crate::xref::component_path_matches(&altered));
     let mut moved = path;
     moved.transform = Some(ComponentPathTransform::try_from(translation(0.7)).unwrap());
     assert!(!crate::xref::component_path_matches(&moved));
@@ -237,4 +261,62 @@ fn a_design_keeps_a_sourced_frame_only_of_a_component_that_no_other_frame_places
         kept_beside_a_sourced_frame(700),
         (vec![401, 402, 403, 404, 600], 1)
     );
+}
+
+fn carriers_of(records: &[Vec<u8>]) -> Vec<crate::xref::ComponentPathCarrier> {
+    let mut bulk = Vec::new();
+    let mut rows = Vec::new();
+    for (entity, record) in (100_u64..).zip(records) {
+        rows.push((entity, cadmpeg_core::decode::u64_from_index(bulk.len())));
+        bulk.extend_from_slice(record);
+    }
+    let entities: Vec<_> = rows.iter().map(|(entity, _)| *entity).collect();
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            crate::xref::COMPONENT_PATH_TYPE_GUID,
+            "",
+            0,
+            "CommonData",
+            &entities,
+        )],
+        &rows,
+    );
+    let meta = crate::metastream::parse(&meta, "MetaStream.dat").unwrap();
+    let index = crate::metastream::RecordIndex::new(&bulk, &meta).unwrap();
+    crate::xref::component_path_carriers(&index, Some(crate::metastream::MODERN_SERIALIZER_MAGIC))
+}
+
+#[test]
+fn bytes_after_the_last_component_path_record_are_no_part_of_it() {
+    let record = |entity: u64, tagged: bool| {
+        let mut bytes =
+            path_carrier_with_tail(entity, &[(10, 0), (11, 0)], translation(0.5), tagged);
+        bytes[4..7].copy_from_slice(b"256");
+        bytes
+    };
+    for tagged in [true, false] {
+        let first = record(100, tagged);
+        let last = record(101, tagged);
+        for residue in [
+            vec![0; 11],
+            vec![0, 0, 1],
+            vec![0xff; 40],
+            local_reference(9),
+            // The end of an earlier copy of the record.
+            last[last.len() - 60..].to_vec(),
+            // A whole earlier copy.
+            last.clone(),
+        ] {
+            let carriers = carriers_of(&[first.clone(), [last.as_slice(), &residue].concat()]);
+            let [_, carrier] = &carriers[..] else {
+                panic!("{} carriers", carriers.len());
+            };
+            assert_eq!(carrier.carrier_record_index, 101);
+            assert_eq!(carrier.transform, Some(translation(0.5)));
+            assert_eq!(carrier.frame_bytes, last);
+            // Before another primary record the same bytes belong to the record.
+            let carriers = carriers_of(&[[first.as_slice(), &residue].concat(), last.clone()]);
+            assert_eq!(carriers.len(), 1);
+        }
+    }
 }

@@ -2,12 +2,13 @@
 //! Targets in another component.
 
 use super::*;
-use crate::design_v11::body::tests::{noted_with, occurrence};
+use crate::design_v11::body::tests::{noted_with, occurrence, scope_at};
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::{
     DesignExtrudeLimitFace, DesignOccurrencePlace,
 };
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_ir::design::selection::{PathStep, PickContext, Picked, StepRef};
+use cadmpeg_ir::design::selection::{Anchor, PathStep, PickContext, Picked, StepRef};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::transform::Transform;
 
@@ -113,6 +114,26 @@ fn a_target_in_another_component_states_its_occurrence_and_its_plane() {
     };
     assert_eq!(plane.origin().get(), Point3::new(0.0, 0.0, 8.0));
     assert_eq!(kept(&stated), None);
+}
+
+/// An earlier feature makes the last state of the component of the Extrude,
+/// which holds a copy of the target.
+#[test]
+fn a_target_in_another_component_is_selected_in_the_input_state() {
+    let mut document = to_other_component(17.0);
+    let mut earlier = scope_at(DesignFeatureKind::Extrude, 8);
+    earlier
+        .try_edit(|draft| draft.history_state_id = Some(4))
+        .unwrap();
+    document.records.design_parameter_scopes.push(earlier);
+    document.records.design_face_operands[0].resolved_face_slots = vec![7];
+    let stated = document.stated();
+    let (target, _) = target(limits(&stated).1);
+    let [pick] = selected(target) else {
+        panic!("one pick")
+    };
+    assert!(pick.context.is_some(), "{pick:?}");
+    assert_eq!(target.at, Anchor::Input);
 }
 
 #[test]
@@ -471,6 +492,12 @@ fn a_member_limit_keeps_its_placement_where_the_owner_does_not_read() {
         document.member_owner = None;
     });
     assert_eq!(unread_at_the_root, [(Some(17.0), true, true); 2]);
+}
+
+#[test]
+fn a_member_limit_that_stands_needs_no_placement_where_the_component_is_stated() {
+    let stated = member_limits(|document| document.component = document.member_owner.clone());
+    assert_eq!(stated, [(None, false, false); 2]);
 }
 
 #[test]

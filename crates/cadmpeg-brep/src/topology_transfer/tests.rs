@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
     bounded_pcurve_range, edge_endpoint_uses, normalize_occt_curve_range,
-    normalize_pcurve_parameter_range, pcurve_geometry, select_exact_curve_representation,
-    select_pcurve_representation, unique_fallback_polygon_representation, Located, Locations,
-    PcurveSelection,
+    normalize_pcurve_parameter_range, pcurve_geometry, polygon_parameters,
+    select_exact_curve_representation, select_pcurve_representation,
+    unique_fallback_polygon_representation, Located, Locations, PcurveSelection,
 };
 use crate::{
     surface_parameter_affine, Tables, TextCurve, TextCurve2d, TextEdgeRepresentation,
-    TextOrientation, TextShapeUse, TextSurface, TextTShapes,
+    TextOrientation, TextPolygon3d, TextPolygonOnTriangulation, TextShapeUse, TextSurface,
+    TextTShapes,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
@@ -199,15 +200,7 @@ fn edge_representation_selection_follows_family_rules() {
 
 #[test]
 fn periodic_ranges_wrap_the_start_and_preserve_the_sweep() {
-    let geometry = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .unwrap(),
-    );
+    let geometry = cadmpeg_test_support::model::xy_circle(1.0);
     let [start, end] = normalize_occt_curve_range(
         &geometry,
         Some(admitted_range([-1.0e-15, std::f64::consts::FRAC_PI_2])),
@@ -437,5 +430,242 @@ fn non_boundary_edges_use_boundary_incidence_from_other_shells() {
     assert_eq!(
         losses[0].code.to_string(),
         "brep/topology.wire-ownership-retained"
+    );
+}
+
+fn transfer_text_brep(text: &str) -> cadmpeg_ir::document::CadIr {
+    let (facts, version) = crate::parse_text(text.as_bytes()).expect("parse text brep");
+    let shape_payload = crate::ShapePayload::Text { version, facts };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let payload = crate::BrepPayloadRef {
+        id: "test-payload",
+        property: "test-property",
+        payload: &shape_payload,
+    };
+    super::transfer(
+        &ctx,
+        &mut ir,
+        payload,
+        "test-object",
+        &crate::tests::test_profile(),
+        &mut losses,
+    )
+    .expect("transfer text brep");
+    ir
+}
+
+#[test]
+fn polygon_pair_edge_emits_no_orphan_curve() {
+    let text = "CASCADE Topology V1, (c) Matra-Datavision\n\
+Locations 0\n\
+Curve2ds 0\n\
+Curves 0\n\
+Polygon3D 0\n\
+PolygonOnTriangulations 2\n\
+2 1 2 p 0.1 0\n\
+2 2 3 p 0.1 0\n\
+Surfaces 0\n\
+Triangulations 1\n\
+3 1 0 0.01 0 0 0 1 0 0 0 1 0 1 2 3\n\
+TShapes 3\n\
+Ve 0.001 0 0 0 0 0 1001000 *\n\
+Ve 0.001 1 0 0 0 0 1001000 *\n\
+Ed 0.001 1 1 0 7 1 2 1 0 0 1001000 +3 0 -2 0 *\n\
++1 0 *";
+    let ir = transfer_text_brep(text);
+    let referenced: std::collections::HashSet<&str> = ir
+        .geometry
+        .edges
+        .iter()
+        .filter_map(|edge| edge.curve().map(cadmpeg_ir::ids::CurveId::as_str))
+        .chain(
+            ir.geometry
+                .coedges
+                .iter()
+                .filter_map(|coedge| coedge.use_curve.as_ref().map(|u| u.curve.as_str())),
+        )
+        .collect();
+    let orphans: Vec<&str> = ir
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| curve.id.as_str())
+        .filter(|id| !referenced.contains(id))
+        .collect();
+    assert!(
+        orphans.is_empty(),
+        "expected no orphan curves from PolygonPair edge, found: {orphans:?}"
+    );
+}
+
+#[test]
+fn reflected_triangulation_face_polygonal_surface_matches_placed_winding() {
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::tessellation::TessellationMesh;
+    let text = "CASCADE Topology V1, (c) Matra-Datavision\n\
+Locations 1\n\
+1 -1 0 0 0 0 1 0 0 0 0 1 0\n\
+Curve2ds 0\n\
+Curves 0\n\
+Polygon3D 0\n\
+PolygonOnTriangulations 0\n\
+Surfaces 0\n\
+Triangulations 1\n\
+3 1 0 0.01 0 0 0 1 0 0 0 1 0 1 2 3\n\
+TShapes 2\n\
+Fa 0 0.001 0 0 2 1 1001000 *\n\
+Sh 1001000 +2 1 *\n\
++1 0 *";
+    let ir = transfer_text_brep(text);
+    assert_eq!(ir.model.tessellations.len(), 1);
+    let TessellationMesh::List {
+        triangles: placed_tris,
+        ..
+    } = ir.model.tessellations[0].mesh()
+    else {
+        panic!("expected list tessellation");
+    };
+    assert_eq!(
+        placed_tris.as_slice(),
+        &[[0, 2, 1]],
+        "reflection must flip placed tessellation winding"
+    );
+    let polygonal = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find_map(|surface| match surface.geometry.solved() {
+            Some(SolvedSurfaceGeometry::Polygonal(poly)) => Some(poly),
+            _ => None,
+        })
+        .expect("expected PolygonalSurface for triangulation-only face");
+    assert_eq!(
+        polygonal.triangles(),
+        placed_tris.as_slice(),
+        "PolygonalSurface triangle winding must match placed Tessellation winding on reflection"
+    );
+}
+
+#[test]
+fn polygon_parameters_reports_invalid_indices_as_malformed() {
+    let deflection = cadmpeg_ir::scalar::NonNegativeReal::from_finite(FiniteReal::ZERO)
+        .expect("zero deflection");
+    let params = admitted_range([0.0, 1.0]).to_vec();
+    let polygons3d = [
+        TextPolygon3d {
+            deflection,
+            nodes: Vec::new(),
+            parameters: None,
+        },
+        TextPolygon3d {
+            deflection,
+            nodes: Vec::new(),
+            parameters: Some(params.clone()),
+        },
+    ];
+    let polygons_on_triangulations = [TextPolygonOnTriangulation {
+        nodes: Vec::new(),
+        deflection,
+        parameters: Some(params.clone()),
+    }];
+    let shapes = TextTShapes::default();
+    let tables = Tables {
+        locations: &[],
+        curve2ds: &[],
+        curves: &[],
+        surfaces: &[],
+        polygons3d: &polygons3d,
+        polygons_on_triangulations: &polygons_on_triangulations,
+        tshapes: &shapes,
+        triangulations: &[],
+        roots: &[],
+    };
+    for invalid in [
+        TextEdgeRepresentation::Polygon3d {
+            polygon: 0,
+            location: 0,
+        },
+        TextEdgeRepresentation::Polygon3d {
+            polygon: 3,
+            location: 0,
+        },
+        TextEdgeRepresentation::PolygonOnTriangulation {
+            polygon: 0,
+            triangulation: 1,
+            location: 0,
+        },
+        TextEdgeRepresentation::PolygonOnTriangulation {
+            polygon: 2,
+            triangulation: 1,
+            location: 0,
+        },
+        TextEdgeRepresentation::PolygonPair {
+            polygons: [0, 1],
+            triangulation: 1,
+            location: 0,
+        },
+        TextEdgeRepresentation::PolygonPair {
+            polygons: [2, 1],
+            triangulation: 1,
+            location: 0,
+        },
+    ] {
+        assert!(
+            matches!(
+                polygon_parameters(tables, &invalid),
+                Err(CodecError::Malformed(_))
+            ),
+            "{invalid:?}"
+        );
+    }
+    assert_eq!(
+        polygon_parameters(
+            tables,
+            &TextEdgeRepresentation::Polygon3d {
+                polygon: 1,
+                location: 0,
+            }
+        )
+        .expect("absent parameters"),
+        None
+    );
+    assert_eq!(
+        polygon_parameters(
+            tables,
+            &TextEdgeRepresentation::Polygon3d {
+                polygon: 2,
+                location: 0,
+            }
+        )
+        .expect("3d parameters"),
+        Some(params.as_slice())
+    );
+    assert_eq!(
+        polygon_parameters(
+            tables,
+            &TextEdgeRepresentation::PolygonOnTriangulation {
+                polygon: 1,
+                triangulation: 1,
+                location: 0,
+            }
+        )
+        .expect("triangulation parameters"),
+        Some(params.as_slice())
+    );
+    assert_eq!(
+        polygon_parameters(
+            tables,
+            &TextEdgeRepresentation::Curve3d {
+                curve: 1,
+                location: 0,
+                parameter_range: admitted_range([0.0, 1.0]),
+            }
+        )
+        .expect("non-polygon"),
+        None
     );
 }

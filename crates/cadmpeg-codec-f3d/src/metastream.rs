@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Fusion `MetaStream` segment framing.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
@@ -50,6 +51,24 @@ pub(crate) fn indexed_header_tag(
     (View::u32_le_at(index, 0).map(u64::from) == Some(entity_id)
         || View::u64_le_at(index, 0) == Some(entity_id))
     .then_some(tag)
+}
+
+/// The `(type_guid, module)` of a sketch curve base row in a Design metastream.
+pub(crate) const SKETCH_CURVE_BASE_TYPE: (&str, &str) =
+    ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", "Geometry");
+
+/// The version of the sole type row matching `guid` (and `module`, if stated).
+pub(crate) fn sole_type_version<'a>(
+    rows: impl Iterator<Item = (&'a str, &'a str, u32)>,
+    (guid, module): (&str, Option<&str>),
+) -> Option<u32> {
+    let mut matched = rows
+        .filter(|&(row_module, row_guid, _)| {
+            module.is_none_or(|m| row_module == m) && row_guid.eq_ignore_ascii_case(guid)
+        })
+        .map(|(_, _, version)| version);
+    let version = matched.next()?;
+    matched.next().is_none().then_some(version)
 }
 
 /// The ordinal of the only row of `rows` that registers each entity, and `None`
@@ -147,6 +166,22 @@ impl MetaStream {
         sole_rows(self.types.iter().enumerate())
     }
 
+    /// Entity IDs registered by any type row satisfying `predicate`.
+    pub(crate) fn entities_matching<'a>(
+        &'a self,
+        predicate: impl Fn(&SegmentTypeData) -> bool + 'a,
+    ) -> impl Iterator<Item = u64> + 'a {
+        self.types
+            .iter()
+            .filter(move |row| predicate(row))
+            .flat_map(|row| row.entities.values().copied())
+    }
+
+    /// Entity IDs registered by any type row whose GUID matches `guid`.
+    pub(crate) fn entities_for_guid<'a>(&'a self, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
+        self.entities_matching(move |row| row.is_type(guid))
+    }
+
     /// The version of each entity that a row of type `guid` registers, and
     /// `None` where another row of any type registers the entity too.
     pub(crate) fn typed_versions(&self, guid: &str) -> FastMap<u64, Option<u32>> {
@@ -217,10 +252,13 @@ pub(crate) fn primary_record_frames(
 fn index_frames(
     meta: &MetaStream,
     bulk_len: usize,
-) -> Result<(Vec<PrimaryRecordFrame>, HashMap<u64, usize>), CodecError> {
-    let mut frames = Vec::new();
+) -> Result<(Vec<PrimaryRecordFrame>, FastMap<u64, usize>), CodecError> {
+    let mut frames = Vec::with_capacity(meta.records.len());
 
-    let mut primary_by_entity = HashMap::new();
+    let mut primary_by_entity = FastMap::with_capacity_and_hasher(
+        meta.records.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
 
     for (ordinal, record) in meta.records.iter().enumerate() {
         if primary_by_entity
@@ -233,14 +271,17 @@ fn index_frames(
         }
         let start = usize::try_from(record.bulk_offset)
             .map_err(|_| CodecError::Malformed("F3D primary record offset exceeds usize".into()))?;
-        let end = meta.records.get(ordinal + 1).map_or_else(
-            || Ok(bulk_len),
-            |next| {
-                usize::try_from(next.bulk_offset).map_err(|_| {
-                    CodecError::Malformed("F3D primary record end exceeds usize".into())
-                })
-            },
-        )?;
+        let end = ordinal
+            .checked_add(1)
+            .and_then(|next| meta.records.get(next))
+            .map_or_else(
+                || Ok(bulk_len),
+                |next| {
+                    usize::try_from(next.bulk_offset).map_err(|_| {
+                        CodecError::Malformed("F3D primary record end exceeds usize".into())
+                    })
+                },
+            )?;
         if start >= end || end > bulk_len {
             return Err(CodecError::Malformed(
                 "F3D primary record extents are not nonempty and strictly increasing within the BulkStream"
@@ -257,7 +298,10 @@ fn index_frames(
 
     let mut previous_secondary_offset = None;
 
-    let mut secondary_entities = HashSet::new();
+    let mut secondary_entities = FastSet::with_capacity_and_hasher(
+        meta.secondary_records.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
 
     for record in &meta.secondary_records {
         let secondary = usize::try_from(record.bulk_offset).map_err(|_| {
@@ -301,7 +345,7 @@ pub(crate) struct RecordIndex<'a> {
     bytes: &'a [u8],
     types: &'a [SegmentTypeData],
     frames: Vec<PrimaryRecordFrame>,
-    by_entity: HashMap<u64, usize>,
+    by_entity: FastMap<u64, usize>,
 }
 
 impl<'a> RecordIndex<'a> {
@@ -337,7 +381,7 @@ impl<'a> RecordIndex<'a> {
         module: &str,
         type_guid: &str,
     ) -> impl Iterator<Item = (PrimaryRecordFrame, Option<TypedRecord<'a>>)> + '_ {
-        let mut rows = HashMap::<u64, Vec<usize>>::new();
+        let mut rows = FastMap::<u64, Vec<usize>>::default();
         for (ordinal, row) in self.types.iter().enumerate() {
             if row.module == module && row.is_type(type_guid) {
                 for &entity in row.entities.values() {
@@ -365,10 +409,9 @@ impl<'a> RecordIndex<'a> {
 
 fn take_counted_run(bytes: &[u8], at: &mut usize, stride: usize) -> Option<()> {
     let count = usize::try_from(View::u32_le_at(bytes, *at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let end = count.checked_mul(stride)?.checked_add(start)?;
-    bytes.get(start..end)?;
-    *at = end;
+    let mut start = at.checked_add(4)?;
+    cadmpeg_core::bytes::take_at(bytes, &mut start, count.checked_mul(stride)?)?;
+    *at = start;
     Some(())
 }
 
@@ -744,7 +787,7 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
     if at < bytes.len() {
         let end = require(at.checked_add(8), "next-entity counter", at)?;
         require(bytes.get(at..end), "next-entity counter", at)?;
-        at += 8;
+        at = end;
     }
     if at < bytes.len() {
         take_version_context(bytes, &mut at)?;
@@ -793,7 +836,10 @@ pub(crate) fn relocate_records(
         .into_iter()
         .zip([meta.records, meta.secondary_records])
     {
-        let lanes = out[index + 4..].chunks_exact_mut(16);
+        let lanes_start = index
+            .checked_add(4)
+            .ok_or_else(|| CodecError::malformed("F3D MetaStream index offset overflows"))?;
+        let lanes = out[lanes_start..].chunks_exact_mut(16);
         for (entry, lane) in records.into_iter().zip(lanes) {
             let offset = relocate(entry.bulk_offset).ok_or_else(|| {
                 CodecError::malformed("F3D Design record offset cannot be relocated")
@@ -824,11 +870,15 @@ pub(crate) fn unindexed_record_run(bulk: &[u8], meta: &MetaStream) -> Option<Uni
     let tail_start = last_indexed.checked_add(1)?;
     let mut headers = indexed_record_offsets(bulk.get(tail_start..)?);
     let first = headers.next()?;
-    (first.record_index < preceding.record_index).then(|| UnindexedRecordRun {
-        start: tail_start + first.offset,
-        first_record_index: first.record_index,
-        headers: 1 + headers.count(),
-    })
+    (first.record_index < preceding.record_index).then(|| {
+        let start = tail_start.checked_add(first.offset)?;
+        let header_count = 1_usize.checked_add(headers.count())?;
+        Some(UnindexedRecordRun {
+            start,
+            first_record_index: first.record_index,
+            headers: header_count,
+        })
+    })?
 }
 
 #[derive(Clone, Copy)]
@@ -845,6 +895,14 @@ impl RawIndexedRecordHeader {
         let s = std::str::from_utf8(&self.class_tag).ok()?;
         cadmpeg_f3d_native::records::references::DesignClassTag::try_from(s.to_owned()).ok()
     }
+}
+
+/// `BulkStream` offsets the primary index names, by entity id.
+pub(crate) fn primary_header_offsets(primary: &[RecordIndexEntry]) -> FastMap<u64, usize> {
+    primary
+        .iter()
+        .filter_map(|entry| Some((entry.entity_id, usize::try_from(entry.bulk_offset).ok()?)))
+        .collect()
 }
 
 pub(crate) struct IndexedRecordOffsets {
@@ -867,6 +925,10 @@ impl IndexedRecordOffsets {
             };
             headers.push(header);
         }
+        Self::from_headers(headers)
+    }
+
+    pub(crate) fn from_headers(headers: Vec<RawIndexedRecordHeader>) -> Self {
         let mut order: Vec<(u32, usize)> =
             headers.iter().map(|h| (h.record_index, h.offset)).collect();
         order.sort_unstable_by_key(|&(record_index, offset)| (record_index, offset));
@@ -879,9 +941,15 @@ impl IndexedRecordOffsets {
             let start = offsets_pool.len();
             while i < order.len() && order[i].0 == record_index {
                 offsets_pool.push(order[i].1);
-                i += 1;
+                let Some(next) = i.checked_add(1) else {
+                    break;
+                };
+                i = next;
             }
-            let len = offsets_pool.len() - start;
+            let mut len = 0_usize;
+            if let Some(diff) = offsets_pool.len().checked_sub(start) {
+                len = diff;
+            }
             entries.push((record_index, start, len));
             by_record_index.insert(record_index, (start, len));
         }
@@ -904,13 +972,37 @@ impl IndexedRecordOffsets {
     pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {
         self.by_record_index
             .get(&record_index)
-            .map_or(&[], |&(start, len)| &self.offsets_pool[start..start + len])
+            .and_then(|&(start, len)| self.offsets_pool.get(start..start.checked_add(len)?))
+            .unwrap_or(&[])
+    }
+
+    /// Offset of the live sibling of `record_index`.
+    ///
+    /// `primary` maps an entity id to the `BulkStream` offset the primary index
+    /// names. That offset is the sibling. A header-shaped run at another offset
+    /// is payload. An entity the index does not name, or an empty index, keeps
+    /// the earliest header-shaped offset.
+    pub(crate) fn live_offset(
+        &self,
+        primary: &FastMap<u64, usize>,
+        record_index: u32,
+    ) -> Option<usize> {
+        let offsets = self.offsets(record_index);
+        match primary.get(&u64::from(record_index)) {
+            Some(&named) => offsets.iter().copied().find(|offset| *offset == named),
+            None => offsets.first().copied(),
+        }
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
-        self.entries.iter().map(|&(record_index, start, len)| {
-            (record_index, &self.offsets_pool[start..start + len])
-        })
+        self.entries
+            .iter()
+            .filter_map(|&(record_index, start, len)| {
+                Some((
+                    record_index,
+                    self.offsets_pool.get(start..start.checked_add(len)?)?,
+                ))
+            })
     }
 
     pub(crate) fn first_at_or_after(&self, position: usize, record_index: u32) -> Option<usize> {
@@ -958,13 +1050,15 @@ pub(crate) fn raw_indexed_record_header_at(
     if View::u32_le_at(bytes, at)? != 3 {
         return None;
     }
-    let tag: [u8; 3] = bytes.get(at + 4..at + 7)?.try_into().ok()?;
+    let tag_start = at.checked_add(4)?;
+    let tag_end = at.checked_add(7)?;
+    let tag: [u8; 3] = bytes.get(tag_start..tag_end)?.try_into().ok()?;
     if !tag.iter().all(u8::is_ascii_digit) {
         return None;
     }
     Some(RawIndexedRecordHeader {
         offset: at,
-        record_index: View::u32_le_at(bytes, at + 7)?,
+        record_index: View::u32_le_at(bytes, tag_end)?,
         class_tag: tag,
     })
 }
@@ -981,7 +1075,7 @@ pub(crate) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<Indexe
 pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Option<usize> {
     indexed_record_offsets(bytes.get(position..)?)
         .next()
-        .map(|header| position + header.offset)
+        .and_then(|header| position.checked_add(header.offset))
 }
 
 pub(crate) fn indexed_record_offsets(
@@ -992,27 +1086,12 @@ pub(crate) fn indexed_record_offsets(
         .filter_map(|at| indexed_record_header_at(bytes, at))
 }
 
-pub(crate) fn next_indexed_record_offset_with_index(
-    bytes: &[u8],
-    mut position: usize,
-    record_index: u32,
-) -> Option<usize> {
-    loop {
-        let offset = next_indexed_record_offset(bytes, position)?;
-        if indexed_record_header_at(bytes, offset)
-            .is_some_and(|header| header.record_index == record_index)
-        {
-            return Some(offset);
-        }
-        position = offset.checked_add(1)?;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{MetaStream, RecordIndex, RecordIndexEntry};
+    use crate::test_support::lp_utf16;
     use crate::test_support::streams_fixture::design_metastream;
-    use crate::test_support::{lp_ascii, lp_utf16};
+    use cadmpeg_test_support::bytes::push_lp;
 
     use super::primary_record_frames;
 
@@ -1020,16 +1099,49 @@ mod tests {
 
     fn stream_prefix() -> Vec<u8> {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "ACT");
+        push_lp(&mut bytes, "ACT");
         bytes.extend_from_slice(&0u32.to_le_bytes());
         lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
         bytes.extend_from_slice(&1234u32.to_le_bytes());
         bytes.extend_from_slice(&[0; 12]);
-        lp_ascii(&mut bytes, "FusionACTSegmentType");
-        lp_ascii(&mut bytes, "Fusion");
+        push_lp(&mut bytes, "FusionACTSegmentType");
+        push_lp(&mut bytes, "Fusion");
         bytes.extend_from_slice(&[0; 8]);
         bytes.extend_from_slice(&[0; 16]);
         bytes
+    }
+
+    #[test]
+    fn live_offset_follows_the_primary_index_and_otherwise_the_earliest_header() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"690");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 5]);
+        let named = bytes.len();
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(b"256");
+        bytes.extend_from_slice(&7u32.to_le_bytes());
+        let offsets = super::IndexedRecordOffsets::build(&bytes);
+        let primary = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 7,
+            bulk_offset: u64::try_from(named).unwrap(),
+        }]);
+        assert_eq!(offsets.live_offset(&primary, 7), Some(named));
+        assert_eq!(
+            offsets.live_offset(&super::primary_header_offsets(&[]), 7),
+            Some(0)
+        );
+        let other = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 9,
+            bulk_offset: u64::try_from(named).unwrap(),
+        }]);
+        assert_eq!(offsets.live_offset(&other, 7), Some(0));
+        let missing = super::primary_header_offsets(&[RecordIndexEntry {
+            entity_id: 7,
+            bulk_offset: 1,
+        }]);
+        assert_eq!(offsets.live_offset(&missing, 7), None);
     }
 
     #[test]
@@ -1077,10 +1189,10 @@ mod tests {
 
     fn two_records(first: u64, tag: &str) -> (Vec<u8>, MetaStream) {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, tag);
+        push_lp(&mut bytes, tag);
         bytes.extend_from_slice(&first.to_le_bytes());
         let second = u64::try_from(bytes.len()).unwrap();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&9_u32.to_le_bytes());
         let row =
             |entities| crate::design::test_support::design_type(TYPE, None, 0, "Test", entities);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed CATIA `7C0B` value blocks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::View;
@@ -8,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout::value_block_7c0b as value_block;
 use crate::wire::source_frame::blocks;
-use crate::wire::tokens::{catalog_entry, entity_identity};
+use crate::wire::tokens::{catalog_entry, compact_atom, entity_identity};
 
 /// One exact `7C0B` value block immediately preceding a schema catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,11 +24,11 @@ pub(crate) struct ValueBlock {
 
 impl ValueBlock {
     fn declared_len(&self) -> usize {
-        value_block::LEN + self.payload.len()
+        [value_block::LEN, self.payload.len()].into_iter().sum()
     }
 
     pub(crate) fn total_len(&self) -> usize {
-        self.declared_len() + 1
+        [self.declared_len(), 1_usize].into_iter().sum()
     }
 }
 
@@ -299,14 +301,14 @@ pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
         0x8d if depth < MAX_VALUE_DEPTH => {
             for _ in 0..cursor.read_selector()? {
                 cursor.charge().then_some(())?;
-                walk_display_value(cursor, depth + 1)?;
+                walk_display_value(cursor, depth.checked_add(1)?)?;
             }
             *cursor.at()
         }
         0x8e => match peek(next)? {
             0xe5 => framed(cursor, next.checked_add(1)?)?,
             code @ 0xe8..=0xef => {
-                let (slice, end) = take_slice(next, 2, usize::from(code - 0xe7))?;
+                let (slice, end) = take_slice(next, 2, usize::from(code.checked_sub(0xe7)?))?;
                 *cursor.at() = end;
                 return Some(DisplayWalk::Inline(slice));
             }
@@ -314,7 +316,7 @@ pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
                 if peek(next.checked_add(1)?) != Some(0x04) {
                     return None;
                 }
-                take_slice(next, 2, usize::from(code - 0xe7))?.1
+                take_slice(next, 2, usize::from(code.checked_sub(0xe7)?))?.1
             }
             _ => return None,
         },
@@ -371,7 +373,7 @@ fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u
 pub(crate) fn parse(bytes: &[u8]) -> Vec<ValueBlock> {
     blocks(bytes, 0x0b, 1, |frame| {
         let (terminator, payload) = bytes
-            .get(frame.start + value_block::LEN..frame.end)?
+            .get(frame.start.checked_add(value_block::LEN)?..frame.end)?
             .split_last()?;
         (*terminator == 0xfe && bytes.get(frame.end..)?.starts_with(&[0x7c, 0x02])).then(|| {
             ValueBlock {
@@ -387,26 +389,32 @@ pub(crate) fn tokenize(payload: &[u8]) -> Vec<ValueField> {
     let mut at = 0;
     while at < payload.len() {
         let offset = at;
-        if let Some(bits) = payload
-            .get(at..at + 2)
+        let next1 = at.checked_add(1);
+        let next2 = at.checked_add(2);
+        if let Some(bits) = next2
+            .and_then(|end| payload.get(at..end))
             .filter(|prefix| *prefix == [0x87, 0xe6])
-            .and_then(|_| View::u64_le_at(payload, at + 2))
+            .and_then(|_| next2.and_then(|pos| View::u64_le_at(payload, pos)))
         {
             fields.push(ValueField::Binary64 { bits, offset });
-            at += 10;
-        } else if payload.get(at) == Some(&0x87)
-            && payload
-                .get(at + 1)
-                .is_some_and(|code| matches!(code, 0xe7 | 0xe8))
+            let Some(next) = at.checked_add(10) else {
+                break;
+            };
+            at = next;
+        } else if let (Some(0x87), Some(&code @ (0xe7 | 0xe8))) =
+            (payload.get(at), next1.and_then(|pos| payload.get(pos)))
         {
-            fields.push(ValueField::Marker {
-                code: payload[at + 1],
-                offset,
-            });
-            at += 2;
+            fields.push(ValueField::Marker { code, offset });
+            let Some(next) = next2 else {
+                break;
+            };
+            at = next;
         } else if payload[at] == 0x37 {
             fields.push(ValueField::Separator { offset });
-            at += 1;
+            let Some(next) = next1 else {
+                break;
+            };
+            at = next;
         } else if payload
             .get(at)
             .is_some_and(|code| (0xe6..=0xe9).contains(code))
@@ -415,19 +423,23 @@ pub(crate) fn tokenize(payload: &[u8]) -> Vec<ValueField> {
                 code: payload[at],
                 offset,
             });
-            at += 1;
-        } else if payload.get(at) == Some(&0x8e)
-            && payload
-                .get(at + 1)
-                .is_some_and(|code| (0xe8..=0xef).contains(code))
-            && payload.get(at + 2) == Some(&0x84)
-        {
-            let code = payload[at + 1];
-            let len = usize::from(code - 0xe7);
-            let end = at + 3 + len;
-            if end <= payload.len() {
+            let Some(next) = next1 else {
+                break;
+            };
+            at = next;
+        } else if let (Some(0x8e), Some(&code @ 0xe8..=0xef), Some(0x84)) = (
+            payload.get(at),
+            next1.and_then(|pos| payload.get(pos)),
+            next2.and_then(|pos| payload.get(pos)),
+        ) {
+            let inline = code.checked_sub(0xe7).map(usize::from).and_then(|len| {
+                let start = at.checked_add(3)?;
+                let end = start.checked_add(len)?;
+                Some((payload.get(start..end)?, end))
+            });
+            if let Some((slice, end)) = inline {
                 fields.push(ValueField::Inline {
-                    bytes: InlineBytes(payload[at + 3..end].to_vec().into()),
+                    bytes: InlineBytes(slice.to_vec().into()),
                     offset,
                 });
                 at = end;
@@ -436,18 +448,24 @@ pub(crate) fn tokenize(payload: &[u8]) -> Vec<ValueField> {
                     value: payload[at],
                     offset,
                 });
-                at += 1;
+                let Some(next) = next1 else {
+                    break;
+                };
+                at = next;
             }
         } else if let Some(len) = payload
             .get(at)
             .filter(|tag| **tag == 0xe5)
-            .and_then(|_| View::u32_le_at(payload, at + 1))
+            .and_then(|_| next1.and_then(|pos| View::u32_le_at(payload, pos)))
         {
-            let len = usize::try_from(len).ok();
-            let end = len.and_then(|len| at.checked_add(5)?.checked_add(len));
-            if let Some(end) = end.filter(|end| *end <= payload.len()) {
+            let byte_string = usize::try_from(len).ok().and_then(|len| {
+                let start = at.checked_add(5)?;
+                let end = start.checked_add(len)?;
+                Some((payload.get(start..end)?, end))
+            });
+            if let Some((slice, end)) = byte_string {
                 fields.push(ValueField::ByteString {
-                    bytes: payload[at + 5..end].to_vec().into(),
+                    bytes: slice.to_vec().into(),
                     offset,
                 });
                 at = end;
@@ -456,45 +474,43 @@ pub(crate) fn tokenize(payload: &[u8]) -> Vec<ValueField> {
                     value: payload[at],
                     offset,
                 });
-                at += 1;
+                let Some(next) = next1 else {
+                    break;
+                };
+                at = next;
             }
         } else if let Some(ordinal) = payload
             .get(at)
             .filter(|tag| **tag == 0x32)
-            .and_then(|_| View::u32_le_at(payload, at + 1))
+            .and_then(|_| next1.and_then(|pos| View::u32_le_at(payload, pos)))
         {
             fields.push(ValueField::SchemaSelector { ordinal, offset });
-            at += 5;
-        } else if payload
-            .get(at)
-            .is_some_and(|byte| (0x80..=0xd0).contains(byte))
-        {
+            let Some(next) = at.checked_add(5) else {
+                break;
+            };
+            at = next;
+        } else if let Some((value, end)) = compact_atom(payload, at) {
             fields.push(ValueField::Atom {
-                value: u32::from(payload[at] - 0x80),
-                width: 1,
+                value,
+                width: if end.checked_sub(at) == Some(1) { 1 } else { 2 },
                 offset,
             });
-            at += 1;
-        } else if payload
-            .get(at)
-            .is_some_and(|byte| (0xd1..=0xe4).contains(byte))
-            && at + 2 <= payload.len()
-        {
-            fields.push(ValueField::Atom {
-                value: u32::from(payload[at] - 0xd1) * 256 + u32::from(payload[at + 1]) + 1,
-                width: 2,
-                offset,
-            });
-            at += 2;
+            at = end;
         } else if payload[at] == 0xfe {
             fields.push(ValueField::Terminator { offset });
-            at += 1;
+            let Some(next) = next1 else {
+                break;
+            };
+            at = next;
         } else {
             fields.push(ValueField::Literal {
                 value: payload[at],
                 offset,
             });
-            at += 1;
+            let Some(next) = next1 else {
+                break;
+            };
+            at = next;
         }
     }
     fields

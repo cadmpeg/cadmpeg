@@ -38,7 +38,7 @@ use operation::Operands;
 mod native_values;
 mod operation;
 mod parameters;
-mod results;
+pub(crate) mod results;
 mod sketches;
 pub(super) mod states;
 mod unread;
@@ -93,15 +93,25 @@ fn state(
             operation::state(operation, &param_index, &emitted_sketches, &ir.tolerances)?;
         let mut sketch = match &operation.definition {
             Definition::Sketch(record) => {
-                let (sketch, entities) = sketches::state(&operation.id, record)?;
-                if entities.is_empty() && record.entities_unprojected {
+                let sketches::StatedSketch {
+                    sketch,
+                    entities,
+                    constraints,
+                } = sketches::state(&operation.id, record)?;
+                if record.entities_unprojected {
+                    let read = if entities.is_empty() {
+                        "reads no entity"
+                    } else {
+                        "does not read every entity"
+                    };
                     losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
-                        "The decoder reads no entity of the sketch of NX feature {}.",
+                        "The decoder {read} of the sketch of NX feature {}.",
                         operation.id
                     )));
                 }
                 emitted_sketches.insert(sketch.id.clone());
                 design.sketch_entities.extend(entities);
+                design.sketch_constraints.extend(constraints);
                 Some(sketch)
             }
             _ => None,

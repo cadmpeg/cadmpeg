@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema, thicken, datum, and sweep-admission feature definitions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::holes::counterbore::{
     counterbore_axis_placement, counterbore_dimensions, counterbore_directed_placement,
@@ -14,7 +15,7 @@ use super::super::holes::sweep::{
     compact_simple_hole_geometry, extrusion_extent, hole_placement, simple_hole_geometry,
 };
 use super::super::sketch::equations_coordinate::approximately_equal;
-use super::super::sketch_ids::{feature_sketch_record_id_in_scan, model_sketch_id};
+use super::super::sketch_ids::{feature_sketch_record_id, model_sketch_id_with_counts};
 use super::super::sweep::extent::{generated_extrusion_travel, GeneratedTravel, SectionPlacement};
 use super::super::uniqueness::{
     unique_feature_datum_plane, unique_feature_definition_for_transform,
@@ -30,7 +31,7 @@ use super::named::{
 };
 use super::outputs::{
     feature_reference_name, schema_operation_kind, section_definition_for_history_feature,
-    sweep_output_kind, sweep_solid, CommaList,
+    sweep_output_kind, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
 use super::selections::{faces_by_id, feature_edge_selection, generated_entity_refs};
@@ -41,17 +42,20 @@ use crate::decode::analytic::planes::{
 };
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{
-    Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleForm, HolePlacement,
-    Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
+    Chamfer, CoordinateFrame, Edges, Effect, Extrude, Faces, Hole, HoleExtent, HoleForm,
+    HolePlacement, Operation, PlaneFrame, Profile, Revolve, Round, SweepTravel, Thicken,
 };
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_recipe_effect, feature_section_sweep_semantics_conflict,
     FeatureSchemaClasses,
 };
+use crate::decode::source_carriers::PriorBody;
+use crate::feature::dimensions::{chamfer_size, RoundDimensionRadius};
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::exactly_one;
-use crate::vecmath::normalize;
+use crate::vecmath::{local_system_lanes, normalize};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::text::is_decimal_digits;
+use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
@@ -305,8 +309,10 @@ pub(in super::super) fn schema_operation(
             None => None,
         };
         let sketch = match definition {
-            Some(definition) => model_sketch_id(scan, definition)
-                .filter(|sketch| source_carriers.section(sketch).is_some()),
+            Some(definition) => {
+                model_sketch_id_with_counts(source_carriers.definition_counts(scan), definition)
+                    .filter(|sketch| source_carriers.section(sketch).is_some())
+            }
             None => None,
         };
         return Ok(Operation::Sketch(sketch));
@@ -533,34 +539,72 @@ pub(in super::super) fn schema_operation(
             .or_else(|| drilled_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
             .or_else(|| stepped_dimensions.and_then(|(diameter, _, _)| Length::new(diameter)))
             .and_then(|diameter| PositiveLength::try_from(diameter).ok());
-        return Ok(Operation::Hole(Hole {
-            entry,
-            placements,
-            direction_from_axis,
-            form,
-            diameter,
-            depth: depth
-                .or_else(|| drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))),
-            flat_bottom,
-        }));
+        let mut hole_rows = scan
+            .features
+            .rows
+            .iter()
+            .filter(|row| {
+                row.feature_id == feature_id && row.root_schema_class == Some(SchemaClass::Hole)
+            })
+            .peekable();
+        let extent = if hole_rows.peek().is_some()
+            && hole_rows.all(crate::feature::rows::FeatureRow::hole_through_all)
+        {
+            HoleExtent::ThroughAll
+        } else if (depth.is_some() && drilled_dimensions.is_none())
+            || (drilled_dimensions.is_some() && boundary_drilled.is_some())
+        {
+            HoleExtent::Measured
+        } else {
+            HoleExtent::Stored
+        };
+        let mut hole = crate::decode::holes::stored::with_stored_placement(
+            scan,
+            source_carriers,
+            feature_id,
+            Hole {
+                entry,
+                placements,
+                direction_from_axis,
+                form,
+                diameter,
+                depth: depth.or_else(|| {
+                    drilled_dimensions.and_then(|(_, _, depth)| NonZeroLength::new(depth))
+                }),
+                extent,
+                flat_bottom,
+            },
+        );
+        if counterbore && hole.extent != HoleExtent::ThroughAll {
+            if let Some(length) = hole.depth.and_then(|measured| {
+                crate::decode::holes::counterbore::section::length(scan, feature_id, measured)
+            }) {
+                hole.depth = Some(length);
+                hole.extent = HoleExtent::SectionLength;
+            }
+        }
+        return Ok(Operation::Hole(hole));
     }
     if schema_class == Some(SchemaClass::Round) {
         return Ok(Operation::Round(Round {
-            edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
+            edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
+                .unwrap_or(Edges::Unread),
             radius: round_constant_radius(ctx, scan, ir, source_carriers, feature_id)?
                 .and_then(PositiveLength::new),
         }));
     }
     if schema_class == Some(SchemaClass::Chamfer) {
-        let measured = chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
-            .and_then(PositiveLength::new);
-        let (distance, distance_from_dimension) = chamfer_setback(measured, || {
-            crate::feature::dimensions::chamfer_distance(&scan.features.dimensions, feature_id)
-                .and_then(|distance| PositiveLength::new(distance.get()))
-        });
+        let distance = match chamfer_size(&scan.features.dimensions, feature_id) {
+            RoundDimensionRadius::Constant(distance) => Some(distance.get()),
+            RoundDimensionRadius::Ambiguous => None,
+            RoundDimensionRadius::NotPresent => {
+                chamfer_constant_distance(scan, ir, source_carriers, feature_id)?
+            }
+        }
+        .and_then(PositiveLength::new);
         return Ok(Operation::Chamfer(Chamfer {
-            edges: feature_edge_selection(scan, ir, feature_id)?.unwrap_or(Edges::Unread),
-            distance_from_dimension,
+            edges: feature_edge_selection(scan, ir, feature_id, schema_class)?
+                .unwrap_or(Edges::Unread),
             distance,
         }));
     }
@@ -588,7 +632,7 @@ pub(in super::super) fn schema_operation(
             let profile = match definition {
                 Some(definition) => section_profile_ref(
                     source_carriers,
-                    feature_sketch_record_id_in_scan(scan, definition),
+                    feature_sketch_record_id(source_carriers.definition_counts(scan), definition),
                 ),
                 None => Profile::Unread,
             };
@@ -596,24 +640,26 @@ pub(in super::super) fn schema_operation(
             return Ok(circular_sweep_operation(
                 profile,
                 &sweep,
-                section_sweep_boolean_operation(
-                    feature_recipe_effect(scan, feature_id),
+                sweep_effect(
+                    scan,
+                    source_carriers,
+                    feature_id,
                     kind,
                     output_kind.is_some(),
-                    source_carriers.prior_body(),
-                ),
-                sweep_solid(output_kind),
+                )?,
+                output_kind,
             ));
         }
     }
     if recipe == Some(crate::feature::operations::FeatureRecipeKind::Revolve) {
         let output_kind = sweep_output_kind(scan, ir, "revolution", feature_id);
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
+        let effect = sweep_effect(
+            scan,
+            source_carriers,
+            feature_id,
             kind,
             output_kind.is_some(),
-            source_carriers.prior_body(),
-        );
+        )?;
         return revolve_operation(ctx, scan, ir, source_carriers, feature_id, effect);
     }
     if (!generic_sweep_without_recipe
@@ -622,12 +668,13 @@ pub(in super::super) fn schema_operation(
         || feature_is_sheet_extrusion(scan, feature_id)
     {
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
+        let effect = sweep_effect(
+            scan,
+            source_carriers,
+            feature_id,
             kind,
             output_kind.is_some(),
-            source_carriers.prior_body(),
-        );
+        )?;
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if schema_class == Some(SchemaClass::DatumPlane) {
@@ -683,12 +730,9 @@ pub(in super::super) fn schema_operation(
                 .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
         ) {
             if let Some(values) = crate::placement::unique_complete_local_system(definition) {
-                let values = values.get();
-                let raw_normal = [values[6], values[7], values[8]];
-                let raw_u_axis = [values[0], values[1], values[2]];
+                let [raw_u_axis, _, raw_normal, origin] = local_system_lanes(values.get());
                 if let (Some(normal), Some(u_axis)) = (normalize(raw_normal), normalize(raw_u_axis))
                 {
-                    let origin = [values[9], values[10], values[11]];
                     if let Some(frame) = PlaneFrame::new(
                         Point3::from(origin),
                         Vector3::from(normal),
@@ -717,11 +761,10 @@ pub(in super::super) fn schema_operation(
                 .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id)),
         ) {
             if let Some(values) = crate::placement::unique_complete_local_system(definition) {
-                let values = values.get();
-                let x_axis = normalize([values[0], values[1], values[2]]);
-                let y_axis = normalize([values[3], values[4], values[5]]);
-                let z_axis = normalize([values[6], values[7], values[8]]);
-                let origin = [values[9], values[10], values[11]];
+                let [raw_x, raw_y, raw_z, origin] = local_system_lanes(values.get());
+                let x_axis = normalize(raw_x);
+                let y_axis = normalize(raw_y);
+                let z_axis = normalize(raw_z);
                 if let (Some(x_axis), Some(y_axis), Some(z_axis)) = (x_axis, y_axis, z_axis) {
                     if let Some(frame) = CoordinateFrame::new(
                         Point3::from(origin),
@@ -740,12 +783,13 @@ pub(in super::super) fn schema_operation(
         && !feature_is_sheet_extrusion(scan, feature_id)
     {
         let output_kind = sweep_output_kind(scan, ir, "extrusion", feature_id);
-        let effect = section_sweep_boolean_operation(
-            feature_recipe_effect(scan, feature_id),
+        let effect = sweep_effect(
+            scan,
+            source_carriers,
+            feature_id,
             kind,
             output_kind.is_some(),
-            source_carriers.prior_body(),
-        );
+        )?;
         return extrude_operation(scan, ir, source_carriers, feature_id, effect);
     }
     if let Some(flange) = super::flange::flange_operation(scan, feature_id) {
@@ -776,6 +820,11 @@ pub(in super::super) fn schema_operation(
         {
             return Ok(definition);
         }
+    }
+    if let Some(operation) = schema_class.and_then(|class| {
+        super::class_steps::operation(scan, ir, source_carriers, feature_id, class.code())
+    }) {
+        return Ok(operation);
     }
     Ok(Operation::Native {
         kind: kind.to_owned(),
@@ -934,20 +983,6 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
 }
 
-fn chamfer_setback(
-    measured: Option<PositiveLength>,
-    stated: impl FnOnce() -> Option<PositiveLength>,
-) -> (Option<PositiveLength>, bool) {
-    match measured {
-        Some(distance) => (Some(distance), false),
-        None => {
-            let stated = stated();
-            let from_dimension = stated.is_some();
-            (stated, from_dimension)
-        }
-    }
-}
-
 pub(in super::super) fn feature_allows_linear_extrusion_with(
     scan: &ContainerScan,
     schema_classes: &FeatureSchemaClasses,
@@ -991,23 +1026,90 @@ pub(in super::super) fn feature_allows_additive_linear_extrusion_with(
         })
 }
 
+/// Whether a feature with a stored place can have made a body. A stored-geometry record has no
+/// stored place; `SourceUnitCarriers::prior_body` weighs it.
 pub(in super::super) fn preceding_features_establish_body(features: &[FeatureRecord]) -> bool {
-    features.iter().any(|feature| {
-        !feature.outputs.is_empty()
-            || matches!(
-                feature.operation,
-                Operation::Extrude(Extrude {
-                    effect: Effect::NewBody,
-                    ..
-                }) | Operation::Revolve(Revolve {
-                    effect: Effect::NewBody,
-                    ..
-                })
-            )
-    })
+    use cadmpeg_core::body_count::{no_body_before, BodyEffect};
+
+    !no_body_before(features.iter().map(|feature| {
+        match &feature.operation {
+            Operation::Extrude(extrude)
+                if feature.class == Some(SchemaClass::Surface)
+                    && match &extrude.solid {
+                        Some(form) => *form == BodyForm::Sheet,
+                        None => feature.outputs.is_empty(),
+                    } =>
+            {
+                BodyEffect::None
+            }
+            Operation::Extrude(Extrude {
+                effect: Effect::NewBody,
+                ..
+            })
+            | Operation::Revolve(Revolve {
+                effect: Effect::NewBody,
+                ..
+            }) => BodyEffect::Unknown,
+            Operation::StoredGeometry => BodyEffect::None,
+            _ if feature
+                .class
+                .is_some_and(SchemaClass::is_reference_geometry) =>
+            {
+                BodyEffect::None
+            }
+            Operation::Extrude(Extrude {
+                effect: Effect::Unread,
+                ..
+            })
+            | Operation::Revolve(Revolve {
+                effect: Effect::Unread,
+                ..
+            }) if feature.class != Some(SchemaClass::Cut) => BodyEffect::Unknown,
+            Operation::Native { .. }
+            | Operation::Thicken(_)
+            | Operation::Wall { .. }
+            | Operation::ClassStep(super::class_steps::ClassStep::Import { .. }) => {
+                BodyEffect::Unknown
+            }
+            _ if !feature.outputs.is_empty() => BodyEffect::Unknown,
+            _ => BodyEffect::None,
+        }
+    }))
 }
 
-pub(in super::super) fn section_sweep_boolean_operation(
+/// The Boolean effect of a section sweep, from its recipe and the features before it.
+pub(super) fn sweep_effect(
+    scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    kind: &str,
+    has_evaluated_body: bool,
+) -> Result<Effect, cadmpeg_core::CodecError> {
+    let recipe_effect = feature_recipe_effect(scan, feature_id);
+    let effect_after = |prior_body| {
+        section_sweep_boolean_operation(recipe_effect, kind, has_evaluated_body, prior_body)
+    };
+    let prior = source_carriers.prior_body(feature_id);
+    let effect = effect_after(prior == PriorBody::Present);
+    if prior == PriorBody::AssumedAbsent && effect != effect_after(true) {
+        let feature = crate::identity::compose_checked::<cadmpeg_ir::design::ids::FeatureId>(
+            &crate::identity::MODEL_FEATURE,
+            feature_id,
+        )?;
+        source_carriers.push_loss(
+            crate::loss::CreoLossCode::FeatureFirstBodyAssumed
+                .note(format!(
+                    "Sweep feature {feature_id} is read as the first body; features that only their \
+                     geometry names have no stored place, and are assumed to follow it because their \
+                     identifiers are greater"
+                ))
+                .with_entity(feature.as_str()),
+        );
+    }
+    Ok(effect)
+}
+
+fn section_sweep_boolean_operation(
     recipe_effect: Option<crate::feature::operations::FeatureRecipeEffect>,
     kind: &str,
     has_evaluated_body: bool,
@@ -1032,23 +1134,20 @@ pub(in super::super) fn class_942_boundary_surface_entity_graph(
     tables: &[crate::feature::entity::FeatureEntityTable],
     surface_rows: &[crate::surface::SurfaceRow],
 ) -> bool {
-    let mut generated_surfaces = surface_rows
+    let generated_surfaces = surface_rows
         .iter()
         .filter(|row| row.feature_id == feature_id);
-    let Some(surface) = generated_surfaces.next() else {
+    let Some(surface) = cadmpeg_core::decode::exactly_one(generated_surfaces) else {
         return false;
     };
-    if generated_surfaces.next().is_some()
-        || !matches!(surface.kind, crate::surface::SurfaceKind::Extrusion(_))
-    {
+    if !matches!(surface.kind, crate::surface::SurfaceKind::Extrusion(_)) {
         return false;
     }
     let unique_table = |class_id| {
-        let mut matches = tables
+        let matches = tables
             .iter()
             .filter(|table| table.feature_id == feature_id && table.table_class_id == class_id);
-        let table = matches.next()?;
-        matches.next().is_none().then_some(table)
+        cadmpeg_core::decode::exactly_one(matches)
     };
     let Some(generated) = unique_table(29) else {
         return false;

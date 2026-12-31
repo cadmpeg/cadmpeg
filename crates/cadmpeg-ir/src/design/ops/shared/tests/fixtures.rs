@@ -2,14 +2,12 @@
 //! Leaf sample values and the strict round trip that the operation tests
 //! share.
 
-use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use cadmpeg_core::text::NonBlankString;
 
 use crate::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameValue,
-    InputReference, InputRole, PlaneValue, PostStep, Relation, Subject,
+    kinds, AxisValue, Construction, ConstructionKind, FrameValue, PlaneValue, PostStep,
 };
 use crate::design::dimension::Dimension;
 use crate::design::ids::ParameterId;
@@ -98,24 +96,13 @@ pub(in crate::design::ops) fn construction<K: ConstructionKind>(
     resolved: Option<K::Value>,
 ) -> Construction<K> {
     let inputs = if resolved.is_some() {
-        vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selection(9))),
-            ..ConstructionInput::new()
-        }]
+        vec![crate::test_support::design::coincident_input(selection(9))]
     } else {
         Vec::new()
     };
     Construction {
-        inputs,
         after: vec![PostStep::Flip(lit(true))],
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
+        ..Construction::new(inputs, resolved)
     }
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! JT display-model record extractors and their record types.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod admission;
 #[cfg(test)]
 mod document_admission_tests;
@@ -225,19 +227,10 @@ impl Serialize for DisplayJtIndexRows<'_> {
     }
 }
 
-#[derive(Serialize)]
-struct DisplayJtIndexRef<'a> {
-    id: &'a str,
-    version: u32,
-    declared_count: usize,
-    rows: DisplayJtIndexRows<'a>,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtIndex {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtIndexRef {
-            id: &self.id,
+        DisplayJtIndexWire {
+            id: self.id.as_str(),
             version: self.version,
             declared_count: self.declared_count(),
             rows: DisplayJtIndexRows(&self.rows),
@@ -247,13 +240,12 @@ impl Serialize for DisplayJtIndex {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtIndexWire {
-    id: String,
+#[derive(Serialize, Deserialize)]
+struct DisplayJtIndexWire<S = String, R = Vec<DisplayJtIndexRow>> {
+    id: S,
     version: u32,
     declared_count: usize,
-    rows: Vec<DisplayJtIndexRow>,
+    rows: R,
     source_offset: u64,
 }
 
@@ -319,32 +311,17 @@ pub(in crate::native) struct DisplayJtDocument {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DisplayJtDocumentRef<'a> {
-    id: &'a str,
-    index_row: &'a str,
-    version_field: &'a str,
-    format_major: u16,
-    format_minor: u16,
-    byte_order: u8,
-    toc_offset: u32,
-    lsg_segment_id: NativeBytes<&'a [u8]>,
-    toc_entries: &'a [DisplayJtTocEntry],
-    physical_byte_len: u64,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtDocument {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtDocumentRef {
-            id: &self.id,
-            index_row: &self.index_row,
+        DisplayJtDocumentWire {
+            id: self.id.as_str(),
+            index_row: self.index_row.as_str(),
             version_field: self.version.as_str(),
             format_major: self.version.major(),
             format_minor: self.version.minor(),
-            byte_order: 0,
+            byte_order: super::ConstU8::<0>,
             toc_offset: self.toc_offset,
-            lsg_segment_id: (&self.lsg_segment_id).into(),
+            lsg_segment_id: NativeBytes::<&[u8]>::from(&self.lsg_segment_id),
             toc_entries: &self.toc_entries,
             physical_byte_len: self.physical_byte_len,
             source_offset: self.source_offset,
@@ -353,18 +330,17 @@ impl Serialize for DisplayJtDocument {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtDocumentWire {
-    id: String,
-    index_row: String,
-    version_field: String,
+#[derive(Serialize, Deserialize)]
+struct DisplayJtDocumentWire<S = String, B = NativeBytes<[u8; 16]>, T = Vec<DisplayJtTocEntry>> {
+    id: S,
+    index_row: S,
+    version_field: S,
     format_major: u16,
     format_minor: u16,
-    byte_order: u8,
+    byte_order: super::ConstU8<0>,
     toc_offset: u32,
-    lsg_segment_id: NativeBytes<[u8; 16]>,
-    toc_entries: Vec<DisplayJtTocEntry>,
+    lsg_segment_id: B,
+    toc_entries: T,
     physical_byte_len: u64,
     source_offset: u64,
 }
@@ -380,7 +356,7 @@ impl From<DisplayJtDocument> for DisplayJtDocumentWire {
             version_field: value.version.into_string(),
             format_major,
             format_minor,
-            byte_order: 0,
+            byte_order: super::ConstU8::<0>,
             toc_offset: value.toc_offset,
             lsg_segment_id: (value.lsg_segment_id),
             toc_entries: value.toc_entries,
@@ -393,9 +369,6 @@ impl From<DisplayJtDocument> for DisplayJtDocumentWire {
 impl TryFrom<DisplayJtDocumentWire> for DisplayJtDocument {
     type Error = &'static str;
     fn try_from(wire: DisplayJtDocumentWire) -> Result<Self, Self::Error> {
-        if wire.byte_order != 0 {
-            return Err("DisplayJtDocument.byte_order must be 0");
-        }
         let version = JtVersionField::new(wire.version_field)?;
         if wire.format_major != version.major() || wire.format_minor != version.minor() {
             return Err("DisplayJtDocument.format_major/format_minor disagree with version_field");
@@ -464,21 +437,21 @@ struct DisplayJtCompression {
     inflated_sha256: Sha256Digest,
 }
 
-#[derive(Serialize)]
-struct DisplayJtCompressionRef<'a> {
-    flag: u32,
-    compressed_data_byte_len: u32,
-    algorithm: u8,
-    compressed_byte_len: u32,
-    inflated_sha256: &'a Sha256Digest,
-}
-
 impl Serialize for DisplayJtCompression {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtCompressionRef {
+        let compressed_data_byte_len = self
+            .envelope
+            .compressed_byte_len
+            .checked_add(1_u32)
+            .ok_or_else(|| {
+                serde::ser::Error::custom(
+                    "DisplayJtCompression.compressed_data_byte_len overflows u32",
+                )
+            })?;
+        DisplayJtCompressionWire {
             flag: 2,
-            compressed_data_byte_len: self.envelope.compressed_byte_len + 1,
-            algorithm: 2,
+            compressed_data_byte_len,
+            algorithm: super::ConstU8::<2>,
             compressed_byte_len: self.envelope.compressed_byte_len,
             inflated_sha256: &self.inflated_sha256,
         }
@@ -486,14 +459,13 @@ impl Serialize for DisplayJtCompression {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtCompressionWire {
+#[derive(Serialize, Deserialize)]
+struct DisplayJtCompressionWire<H = Sha256Digest> {
     flag: u32,
     compressed_data_byte_len: u32,
-    algorithm: u8,
+    algorithm: super::ConstU8<2>,
     compressed_byte_len: u32,
-    inflated_sha256: Sha256Digest,
+    inflated_sha256: H,
 }
 
 impl TryFrom<DisplayJtCompressionWire> for DisplayJtCompression {
@@ -502,7 +474,7 @@ impl TryFrom<DisplayJtCompressionWire> for DisplayJtCompression {
         let envelope = JtCompressionEnvelope::try_new_zlib(
             wire.flag,
             wire.compressed_data_byte_len,
-            wire.algorithm,
+            2,
             wire.compressed_byte_len,
         )?;
         Ok(Self {
@@ -518,7 +490,7 @@ impl From<DisplayJtCompression> for DisplayJtCompressionWire {
         Self {
             flag: 2,
             compressed_data_byte_len: value.envelope.compressed_byte_len + 1,
-            algorithm: 2,
+            algorithm: super::ConstU8::<2>,
             compressed_byte_len: value.envelope.compressed_byte_len,
             inflated_sha256: value.inflated_sha256,
         }
@@ -526,8 +498,7 @@ impl From<DisplayJtCompression> for DisplayJtCompressionWire {
 }
 
 /// One length-bounded object element in a JT shape-LOD segment.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "DisplayJtShapeLodElementWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct DisplayJtShapeLodElement {
     /// Globally unique element identity.
     pub(super) id: String,
@@ -537,6 +508,8 @@ pub(super) struct DisplayJtShapeLodElement {
     ordinal: u32,
     /// Exact 16-byte object-type identifier.
     object_type_id: NativeBytes<[u8; 16]>,
+    /// Fixed shape-LOD base type marker (`4`).
+    object_base_type: super::ConstU8<4>,
     /// Serialized object identifier.
     object_id: u32,
     /// Bytes following the common element header.
@@ -545,85 +518,6 @@ pub(super) struct DisplayJtShapeLodElement {
     body_sha256: Sha256Digest,
     /// Absolute source offset of the element length.
     pub(super) source_offset: u64,
-}
-
-#[derive(Serialize)]
-struct DisplayJtShapeLodElementRef<'a> {
-    id: &'a str,
-    segment: &'a str,
-    ordinal: u32,
-    object_type_id: NativeBytes<&'a [u8]>,
-    object_base_type: u8,
-    object_id: u32,
-    body_byte_len: u32,
-    body_sha256: &'a Sha256Digest,
-    source_offset: u64,
-}
-
-impl Serialize for DisplayJtShapeLodElement {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtShapeLodElementRef {
-            id: &self.id,
-            segment: &self.segment,
-            ordinal: self.ordinal,
-            object_type_id: (&self.object_type_id).into(),
-            object_base_type: 4,
-            object_id: self.object_id,
-            body_byte_len: self.body_byte_len,
-            body_sha256: &self.body_sha256,
-            source_offset: self.source_offset,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtShapeLodElementWire {
-    id: String,
-    segment: String,
-    ordinal: u32,
-    object_type_id: NativeBytes<[u8; 16]>,
-    object_base_type: u8,
-    object_id: u32,
-    body_byte_len: u32,
-    body_sha256: Sha256Digest,
-    source_offset: u64,
-}
-
-impl TryFrom<DisplayJtShapeLodElementWire> for DisplayJtShapeLodElement {
-    type Error = &'static str;
-    fn try_from(wire: DisplayJtShapeLodElementWire) -> Result<Self, Self::Error> {
-        if wire.object_base_type != 4 {
-            return Err("DisplayJtShapeLodElement.object_base_type must be 4");
-        }
-        Ok(Self {
-            id: wire.id,
-            segment: wire.segment,
-            ordinal: wire.ordinal,
-            object_type_id: (wire.object_type_id),
-            object_id: wire.object_id,
-            body_byte_len: wire.body_byte_len,
-            body_sha256: wire.body_sha256,
-            source_offset: wire.source_offset,
-        })
-    }
-}
-#[cfg(test)]
-impl From<DisplayJtShapeLodElement> for DisplayJtShapeLodElementWire {
-    fn from(value: DisplayJtShapeLodElement) -> Self {
-        Self {
-            id: value.id,
-            segment: value.segment,
-            ordinal: value.ordinal,
-            object_type_id: (value.object_type_id),
-            object_base_type: 4,
-            object_id: value.object_id,
-            body_byte_len: value.body_byte_len,
-            body_sha256: value.body_sha256,
-            source_offset: value.source_offset,
-        }
-    }
 }
 
 /// Fixed version and binding header of a JT 9 tri-strip shape-LOD element.
@@ -1046,35 +940,12 @@ pub(super) struct DisplayJtTriStripShapeNode {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DisplayJtTriStripShapeNodeRef<'a> {
-    id: &'a str,
-    base_node: &'a str,
-    object_id: u32,
-    reserved_bounds: [[f32; 3]; 2],
-    untransformed_bounds: [[f32; 3]; 2],
-    area: f32,
-    vertex_count_range: [i32; 2],
-    node_count_range: [i32; 2],
-    polygon_count_range: [i32; 2],
-    memory_byte_len: u32,
-    compression_level: f32,
-    vertex_version: u16,
-    vertex_bindings: u64,
-    vertex_quantization_bits: u8,
-    normal_quantization_factor: u8,
-    texture_quantization_bits: u8,
-    color_quantization_bits: u8,
-    version_2_vertex_bindings: Option<u64>,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtTriStripShapeNode {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (vertex_version, version_2_vertex_bindings) = self.vertex_version.into_wire();
-        DisplayJtTriStripShapeNodeRef {
-            id: &self.id,
-            base_node: &self.base_node,
+        DisplayJtTriStripShapeNodeWire {
+            id: self.id.as_str(),
+            base_node: self.base_node.as_str(),
             object_id: self.object_id,
             reserved_bounds: self.reserved_bounds.get(),
             untransformed_bounds: self.untransformed_bounds.get(),
@@ -1098,9 +969,9 @@ impl Serialize for DisplayJtTriStripShapeNode {
 }
 
 #[derive(Serialize, Deserialize)]
-struct DisplayJtTriStripShapeNodeWire {
-    id: String,
-    base_node: String,
+struct DisplayJtTriStripShapeNodeWire<S = String> {
+    id: S,
+    base_node: S,
     object_id: u32,
     reserved_bounds: [[f32; 3]; 2],
     untransformed_bounds: [[f32; 3]; 2],
@@ -1176,9 +1047,31 @@ impl From<DisplayJtTriStripShapeNode> for DisplayJtTriStripShapeNodeWire {
     }
 }
 
+/// Byte length of a compressed JT element body bounded so the 21-byte header fits in `u32`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+struct JtCompressedBodyLen(u32);
+
+impl TryFrom<u32> for JtCompressedBodyLen {
+    type Error = &'static str;
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        if value.checked_add(21).is_none() {
+            return Err(
+                "DisplayJtCompressedElement.body_byte_len exceeds the element length range",
+            );
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<JtCompressedBodyLen> for u32 {
+    fn from(value: JtCompressedBodyLen) -> Self {
+        value.0
+    }
+}
+
 /// One object element decoded from a compressed JT segment payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "DisplayJtCompressedElementWire")]
 pub(super) struct DisplayJtCompressedElement {
     /// Globally unique element identity.
     pub(super) id: String,
@@ -1195,7 +1088,7 @@ pub(super) struct DisplayJtCompressedElement {
     /// Serialized object identifier.
     object_id: u32,
     /// Bytes following the common element header.
-    body_byte_len: u32,
+    body_byte_len: JtCompressedBodyLen,
     /// SHA-256 of the bytes following the common element header.
     body_sha256: Sha256Digest,
     /// Offset of the element length in the inflated payload.
@@ -1206,71 +1099,12 @@ pub(super) struct DisplayJtCompressedElement {
 
 impl DisplayJtCompressedElement {
     fn body_byte_len(&self) -> u32 {
-        self.body_byte_len
-    }
-}
-
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtCompressedElementWire {
-    id: String,
-    segment: String,
-    segment_type: u32,
-    ordinal: u32,
-    object_type_id: NativeBytes<[u8; 16]>,
-    object_base_type: u8,
-    object_id: u32,
-    body_byte_len: u32,
-    body_sha256: Sha256Digest,
-    inflated_offset: u32,
-    source_offset: u64,
-}
-
-impl TryFrom<DisplayJtCompressedElementWire> for DisplayJtCompressedElement {
-    type Error = &'static str;
-    fn try_from(wire: DisplayJtCompressedElementWire) -> Result<Self, Self::Error> {
-        if wire.body_byte_len.checked_add(21).is_none() {
-            return Err(
-                "DisplayJtCompressedElement.body_byte_len exceeds the element length range",
-            );
-        }
-        Ok(Self {
-            id: wire.id,
-            segment: wire.segment,
-            segment_type: wire.segment_type,
-            ordinal: wire.ordinal,
-            object_type_id: (wire.object_type_id),
-            object_base_type: wire.object_base_type,
-            object_id: wire.object_id,
-            body_byte_len: wire.body_byte_len,
-            body_sha256: wire.body_sha256,
-            inflated_offset: wire.inflated_offset,
-            source_offset: wire.source_offset,
-        })
-    }
-}
-
-#[cfg(test)]
-impl From<DisplayJtCompressedElement> for DisplayJtCompressedElementWire {
-    fn from(value: DisplayJtCompressedElement) -> Self {
-        Self {
-            id: value.id,
-            segment: value.segment,
-            segment_type: value.segment_type,
-            ordinal: value.ordinal,
-            object_type_id: (value.object_type_id),
-            object_base_type: value.object_base_type,
-            object_id: value.object_id,
-            body_byte_len: value.body_byte_len,
-            body_sha256: value.body_sha256,
-            inflated_offset: value.inflated_offset,
-            source_offset: value.source_offset,
-        }
+        self.body_byte_len.0
     }
 }
 
 /// Complete element sequence and post-marker tail of one compressed JT segment.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "DisplayJtCompressedElementSequenceWire")]
 pub(super) struct DisplayJtCompressedElementSequence {
     /// Globally unique sequence identity.
@@ -1298,34 +1132,6 @@ impl DisplayJtCompressedElementSequence {
 
     fn framed_byte_len(&self) -> u32 {
         self.framed_byte_len
-    }
-}
-
-#[derive(Serialize)]
-struct DisplayJtCompressedElementSequenceRef<'a> {
-    id: &'a str,
-    segment: &'a str,
-    segment_type: u32,
-    elements: &'a [String],
-    framed_byte_len: u32,
-    tail: NativeBytes<&'a [u8]>,
-    tail_sha256: &'a Sha256Digest,
-    source_offset: u64,
-}
-
-impl Serialize for DisplayJtCompressedElementSequence {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtCompressedElementSequenceRef {
-            id: &self.id,
-            segment: &self.segment,
-            segment_type: self.segment_type,
-            elements: &self.elements,
-            framed_byte_len: self.framed_byte_len,
-            tail: (&self.tail).into(),
-            tail_sha256: &self.tail_sha256,
-            source_offset: self.source_offset,
-        }
-        .serialize(serializer)
     }
 }
 
@@ -1403,38 +1209,27 @@ pub(super) struct DisplayJtStringPropertyAtom {
 
 use super::Utf16CodeUnits;
 
-#[derive(Serialize)]
-struct DisplayJtStringPropertyAtomRef<'a> {
-    id: &'a str,
-    element: &'a str,
-    object_id: u32,
-    code_units: Utf16CodeUnits<'a>,
-    value: &'a str,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtStringPropertyAtom {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DisplayJtStringPropertyAtomRef {
-            id: &self.id,
-            element: &self.element,
+        DisplayJtStringPropertyAtomWire {
+            id: self.id.as_str(),
+            element: self.element.as_str(),
             object_id: self.object_id,
             code_units: Utf16CodeUnits(&self.value),
-            value: &self.value,
+            value: self.value.as_str(),
             source_offset: self.source_offset,
         }
         .serialize(serializer)
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct DisplayJtStringPropertyAtomWire {
-    id: String,
-    element: String,
+#[derive(Serialize, Deserialize)]
+struct DisplayJtStringPropertyAtomWire<S = String, C = Vec<u16>> {
+    id: S,
+    element: S,
     object_id: u32,
-    code_units: Vec<u16>,
-    value: String,
+    code_units: C,
+    value: S,
     source_offset: u64,
 }
 
@@ -1620,31 +1415,12 @@ pub(super) struct DisplayJtMaterialAttribute {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DisplayJtMaterialAttributeRef<'a> {
-    id: &'a str,
-    element: &'a str,
-    object_id: u32,
-    state_flags: u8,
-    field_inhibit_flags: u32,
-    version: u16,
-    data_flags: u16,
-    ambient: [f32; 4],
-    diffuse: [f32; 4],
-    specular: [f32; 4],
-    emission: [f32; 4],
-    shininess: f32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reflectivity: Option<f32>,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtMaterialAttribute {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (version, reflectivity) = self.version.into_wire();
-        DisplayJtMaterialAttributeRef {
-            id: &self.id,
-            element: &self.element,
+        DisplayJtMaterialAttributeWire {
+            id: self.id.as_str(),
+            element: self.element.as_str(),
             object_id: self.object_id,
             state_flags: self.state_flags,
             field_inhibit_flags: self.field_inhibit_flags,
@@ -1663,9 +1439,9 @@ impl Serialize for DisplayJtMaterialAttribute {
 }
 
 #[derive(Serialize, Deserialize)]
-struct DisplayJtMaterialAttributeWire {
-    id: String,
-    element: String,
+struct DisplayJtMaterialAttributeWire<S = String> {
+    id: S,
+    element: S,
     object_id: u32,
     state_flags: u8,
     field_inhibit_flags: u32,
@@ -1760,41 +1536,21 @@ pub(super) struct DisplayJtPartitionNode {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DisplayJtPartitionNodeRef<'a> {
-    id: &'a str,
-    base_node: &'a str,
-    object_id: u32,
-    group_version: u16,
-    child_object_ids: &'a [u32],
-    partition_flags: u32,
-    file_name_code_units: Utf16CodeUnits<'a>,
-    file_name: &'a str,
-    transformed_bounds: [[f32; 3]; 2],
-    area: f32,
-    vertex_count_range: [i32; 2],
-    node_count_range: [i32; 2],
-    polygon_count_range: [i32; 2],
-    untransformed_bounds: Option<[[f32; 3]; 2]>,
-    reserved_bounds: Option<[[f32; 3]; 2]>,
-    source_offset: u64,
-}
-
 impl Serialize for DisplayJtPartitionNode {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (partition_flags, untransformed_bounds, reserved_bounds) = match self.bounds {
             JtPartitionBounds::Reserved(bounds) => (0, None, Some(bounds.get())),
             JtPartitionBounds::Untransformed(bounds) => (1, Some(bounds.get()), None),
         };
-        DisplayJtPartitionNodeRef {
-            id: &self.id,
-            base_node: &self.base_node,
+        DisplayJtPartitionNodeWire {
+            id: self.id.as_str(),
+            base_node: self.base_node.as_str(),
             object_id: self.object_id,
             group_version: self.group_version,
-            child_object_ids: &self.child_object_ids,
+            child_object_ids: self.child_object_ids.as_slice(),
             partition_flags,
             file_name_code_units: Utf16CodeUnits(&self.file_name),
-            file_name: &self.file_name,
+            file_name: self.file_name.as_str(),
             transformed_bounds: self.transformed_bounds.get(),
             area: self.area.get(),
             vertex_count_range: self.vertex_count_range,
@@ -1809,15 +1565,15 @@ impl Serialize for DisplayJtPartitionNode {
 }
 
 #[derive(Serialize, Deserialize)]
-struct DisplayJtPartitionNodeWire {
-    id: String,
-    base_node: String,
+struct DisplayJtPartitionNodeWire<S = String, C = Vec<u32>, U = Vec<u16>> {
+    id: S,
+    base_node: S,
     object_id: u32,
     group_version: u16,
-    child_object_ids: Vec<u32>,
+    child_object_ids: C,
     partition_flags: u32,
-    file_name_code_units: Vec<u16>,
-    file_name: String,
+    file_name_code_units: U,
+    file_name: S,
     transformed_bounds: [[f32; 3]; 2],
     area: f32,
     vertex_count_range: [i32; 2],
@@ -1981,21 +1737,27 @@ pub(super) fn display_jt_indices(
                 return fail(unread, "empty index");
             }
 
+            let Some(table_bytes) = payload.get(8..table_end) else {
+                return fail(unread, "index table extends past stream end");
+            };
+
             let mut rows = Vec::new();
             let mut previous_header_offset = None;
-            for ordinal in 0..row_count {
-                let row_offset = 8 + ordinal * 16;
-                let Some(value) = payload
-                    .get(row_offset..row_offset + 8)
+            for (ordinal, row_bytes) in table_bytes.chunks_exact(16).enumerate() {
+                let Some(row_offset) = ordinal
+                    .checked_mul(16_usize)
+                    .and_then(|bytes| 8_usize.checked_add(bytes))
+                else {
+                    return fail(unread, "index row offset overflow");
+                };
+                let Some(value) = row_bytes
+                    .get(..8)
                     .and_then(word_swapped_u64)
                     .and_then(NonZeroU64::new)
                 else {
                     return fail(unread, "invalid index row value");
                 };
-                let Some(header_offset) = payload
-                    .get(row_offset + 8..row_offset + 16)
-                    .and_then(word_swapped_u64)
-                else {
+                let Some(header_offset) = row_bytes.get(8..16).and_then(word_swapped_u64) else {
                     return fail(unread, "truncated index row offset");
                 };
                 if header_offset > u64::from(u32::MAX) {
@@ -2012,6 +1774,11 @@ pub(super) fn display_jt_indices(
                 {
                     return fail(unread, "invalid index row header offset");
                 }
+                let Some(row_source_offset) =
+                    crate::om::checked_relocate(source_offset, row_offset)
+                else {
+                    return fail(unread, "index row source offset overflow");
+                };
                 previous_header_offset = Some(header_offset);
                 ctx.charge_entities(1, "admit DisplayJT index row")?;
                 rows.push(DisplayJtIndexRow {
@@ -2023,7 +1790,7 @@ pub(super) fn display_jt_indices(
                         CodecError::malformed("DisplayJT header offset exceeds u32")
                     })?,
                     value,
-                    source_offset: source_offset + cadmpeg_core::decode::u64_from_index(row_offset),
+                    source_offset: row_source_offset,
                 });
             }
             ctx.charge_entities(1, "admit DisplayJT index entity")?;
@@ -2150,9 +1917,14 @@ pub(super) fn display_jt_documents(
             unread.note(&document_id, "empty TOC");
             continue;
         }
-        let Some(toc_end) = toc_start.checked_add(4).and_then(|start| {
-            start.checked_add(toc_count_usize.checked_mul(TOC_ENTRY_LEN_PRE_V10)?)
-        }) else {
+        let Some(toc_entries_start) = toc_start.checked_add(4_usize) else {
+            unread.note(&document_id, "TOC bounds overflow");
+            continue;
+        };
+        let Some(toc_end) = toc_count_usize
+            .checked_mul(TOC_ENTRY_LEN_PRE_V10)
+            .and_then(|bytes| toc_entries_start.checked_add(bytes))
+        else {
             unread.note(&document_id, "TOC bounds overflow");
             continue;
         };
@@ -2160,13 +1932,27 @@ pub(super) fn display_jt_documents(
             unread.note(&document_id, "TOC extends past document end");
             continue;
         }
+        let Some(toc_bytes) = document.get(toc_entries_start..toc_end) else {
+            unread.note(&document_id, "TOC extends past document end");
+            continue;
+        };
+        let Some(document_source_offset) =
+            crate::om::checked_relocate(stream_source_offset, document_start)
+        else {
+            unread.note(&document_id, "document source offset overflow");
+            continue;
+        };
 
         let mut toc_entries = Vec::new();
-        for ordinal in 0..toc_count_usize {
-            let offset = toc_start + 4 + ordinal * TOC_ENTRY_LEN_PRE_V10;
-            let Some(bytes) =
-                View::over_retained(&document[offset..offset + TOC_ENTRY_LEN_PRE_V10])
-                    .array::<{ TOC_ENTRY_LEN_PRE_V10 }>()
+        for (ordinal, entry_bytes) in toc_bytes.chunks_exact(TOC_ENTRY_LEN_PRE_V10).enumerate() {
+            let Some(offset) = ordinal
+                .checked_mul(TOC_ENTRY_LEN_PRE_V10)
+                .and_then(|bytes| toc_entries_start.checked_add(bytes))
+            else {
+                unread.note(&document_id, "TOC entry offset overflow");
+                continue 'docs;
+            };
+            let Some(bytes) = View::over_retained(entry_bytes).array::<{ TOC_ENTRY_LEN_PRE_V10 }>()
             else {
                 unread.note(&document_id, "truncated TOC entry");
                 continue 'docs;
@@ -2188,6 +1974,12 @@ pub(super) fn display_jt_documents(
                 unread.note(&document_id, "invalid TOC segment range");
                 continue 'docs;
             }
+            let Some(entry_source_offset) =
+                crate::om::checked_relocate(document_source_offset, offset)
+            else {
+                unread.note(&document_id, "TOC entry source offset overflow");
+                continue 'docs;
+            };
             ctx.charge_entities(1, "admit DisplayJT toc entry")?;
             toc_entries.push(DisplayJtTocEntry {
                 id: format!("nx:display-jt:toc-entry#{document_key}-{ordinal}"),
@@ -2198,9 +1990,7 @@ pub(super) fn display_jt_documents(
                 segment_offset,
                 segment_byte_len,
                 attributes: (attributes).into(),
-                source_offset: stream_source_offset
-                    + cadmpeg_core::decode::u64_from_index(document_start)
-                    + cadmpeg_core::decode::u64_from_index(offset),
+                source_offset: entry_source_offset,
             });
         }
         ctx.charge_entities(1, "admit DisplayJT document entity")?;
@@ -2212,8 +2002,7 @@ pub(super) fn display_jt_documents(
             lsg_segment_id: (lsg_segment_id).into(),
             toc_entries,
             physical_byte_len: cadmpeg_core::decode::u64_from_index(document.len()),
-            source_offset: stream_source_offset
-                + cadmpeg_core::decode::u64_from_index(document_start),
+            source_offset: document_source_offset,
         });
     }
     Ok(documents)
@@ -2280,6 +2069,13 @@ pub(super) fn display_jt_segments(
                 unread.note(&document.id, "segment header mismatches TOC entry");
                 continue;
             }
+            let Some(segment_source_offset) = document
+                .source_offset
+                .checked_add(u64::from(entry.segment_offset))
+            else {
+                unread.note(&document.id, "segment source offset overflow");
+                continue;
+            };
             let payload = &segment[24..];
             let compression = match View::u32_le_at(payload, 0) {
                 Some(flag @ (2 | 3))
@@ -2314,10 +2110,8 @@ pub(super) fn display_jt_segments(
                             unread.note(&document.id, "invalid zlib envelope");
                             continue;
                         };
-                        let Some(member) = document
-                            .source_offset
-                            .checked_add(u64::from(entry.segment_offset))
-                            .and_then(|offset| offset.checked_add(33))
+                        let Some(member) = segment_source_offset
+                            .checked_add(33_u64)
                             .and_then(cadmpeg_core::decode::index_from_u64)
                             .and_then(|start| {
                                 start
@@ -2328,12 +2122,8 @@ pub(super) fn display_jt_segments(
                             unread.note(&document.id, "zlib member out of bounds");
                             continue;
                         };
-                        let Some(inflated) = inflate_display_jt(
-                            cache,
-                            document.source_offset + u64::from(entry.segment_offset),
-                            ctx,
-                            member,
-                        )?
+                        let Some(inflated) =
+                            inflate_display_jt(cache, segment_source_offset, ctx, member)?
                         else {
                             unread.note(&document.id, "zlib inflation failed");
                             continue;
@@ -2359,7 +2149,7 @@ pub(super) fn display_jt_segments(
                 segment_byte_len: header_byte_len,
                 payload_sha256: Sha256Digest::digest(payload),
                 compression,
-                source_offset: document.source_offset + u64::from(entry.segment_offset),
+                source_offset: segment_source_offset,
             });
         }
     }
@@ -2394,6 +2184,14 @@ pub(super) fn display_jt_shape_lod_elements(
                 unread.note(&segment.document, "unexpected shape LOD base type");
                 continue 'segments;
             }
+            let Some(source_offset) = segment
+                .source_offset
+                .checked_add(24_u64)
+                .and_then(|offset| crate::om::checked_relocate(offset, element.offset))
+            else {
+                unread.note(&segment.document, "shape LOD element offset overflow");
+                continue 'segments;
+            };
             ctx.charge_entities(1, "store DisplayJT shape element")?;
             elements.push(DisplayJtShapeLodElement {
                 id: format!("{}-element-{ordinal}", segment.id),
@@ -2401,13 +2199,12 @@ pub(super) fn display_jt_shape_lod_elements(
                 ordinal: u32::try_from(ordinal)
                     .map_err(|_| CodecError::malformed("DisplayJT count exceeds u32"))?,
                 object_type_id: (element.object_type_id).into(),
+                object_base_type: super::ConstU8,
                 object_id: element.object_id,
                 body_byte_len: u32::try_from(element.body.len())
                     .map_err(|_| CodecError::malformed("DisplayJT count exceeds u32"))?,
                 body_sha256: Sha256Digest::digest(&payload[element.body]),
-                source_offset: segment.source_offset
-                    + 24
-                    + cadmpeg_core::decode::u64_from_index(element.offset),
+                source_offset,
             });
         }
     }
@@ -2450,6 +2247,11 @@ pub(super) fn display_jt_tri_strip_lod_headers(
             compressed_representation,
         ) = header;
 
+        let Some(source_offset) = element.source_offset.checked_add(25_u64) else {
+            unread.note(&element.id, "tri-strip LOD header offset overflow");
+            continue;
+        };
+
         ctx.charge_entities(1, "nx JT tri-strip headers")?;
 
         headers.push(DisplayJtTriStripLodHeader {
@@ -2464,7 +2266,7 @@ pub(super) fn display_jt_tri_strip_lod_headers(
             compressed_representation_byte_len: u32::try_from(compressed_representation.len())
                 .map_err(|_| CodecError::malformed("DisplayJT count exceeds u32"))?,
             compressed_representation_sha256: Sha256Digest::digest(compressed_representation),
-            source_offset: element.source_offset + 25,
+            source_offset,
         });
     }
     Ok(headers)
@@ -2496,6 +2298,11 @@ pub(super) fn display_jt_initial_face_degree_symbols(
             continue;
         };
 
+        let Some(source_offset) = element.source_offset.checked_add(45_u64) else {
+            unread.note(&element.id, "initial face-degree offset overflow");
+            continue;
+        };
+
         ctx.charge_entities(1, "nx JT face degree records")?;
 
         vectors.push(DisplayJtInitialFaceDegreeSymbols {
@@ -2505,7 +2312,7 @@ pub(super) fn display_jt_initial_face_degree_symbols(
             packet_byte_len: u32::try_from(packet_byte_len)
                 .map_err(|_| CodecError::malformed("DisplayJT count exceeds u32"))?,
             packet_sha256: Sha256Digest::digest(packet),
-            source_offset: element.source_offset + 45,
+            source_offset,
         });
     }
     Ok(vectors)
@@ -2543,7 +2350,14 @@ pub(super) fn display_jt_topology_packet_sequences(
             unread.note(&element.id, "malformed topology packet framing");
             continue;
         };
-        let high_degree_lane_count = frames.len() - PREFIX_PACKET_COUNT - SPLIT_PACKET_COUNT;
+        let Some(high_degree_lane_count) = frames
+            .len()
+            .checked_sub(PREFIX_PACKET_COUNT)
+            .and_then(|remaining| remaining.checked_sub(SPLIT_PACKET_COUNT))
+        else {
+            unread.note(&element.id, "malformed topology packet framing");
+            continue;
+        };
         let roles = TopologyContext::ALL
             .map(TopologyPacketRole::FaceDegrees)
             .into_iter()
@@ -2620,13 +2434,17 @@ pub(super) fn display_jt_topology_packet_sequences(
                 representation_offset,
                 values,
             });
-            cursor += cadmpeg_core::decode::index_from_u32(byte_len);
+            cursor = packet_end;
         }
         let Some(composite_hash) = View::u32_le_at(representation, cursor) else {
             unread.note(&element.id, "truncated topology composite hash");
             continue;
         };
-        cursor += 4;
+        let Some(next_cursor) = cursor.checked_add(4_usize) else {
+            unread.note(&element.id, "topology composite hash offset overflow");
+            continue;
+        };
+        cursor = next_cursor;
         let Some(required_header_end) = cursor.checked_add(16) else {
             unread.note(&element.id, "vertex records header overflow");
             continue;
@@ -2662,7 +2480,7 @@ pub(super) fn display_jt_topology_packet_sequences(
                 continue;
             };
             let Some(attribute_bytes) = representation
-                .get(cursor + 16..attribute_end)
+                .get(required_header_end..attribute_end)
                 .and_then(|bytes| View::over_retained(bytes).array::<4>())
             else {
                 unread.note(&element.id, "truncated vertex attribute count");
@@ -2676,14 +2494,30 @@ pub(super) fn display_jt_topology_packet_sequences(
             unread.note(&element.id, "vertex count exceeds i32");
             continue;
         }
-        let arrays = &representation[cursor + vertex_header_byte_len..];
+        let Some(arrays_start) = cursor.checked_add(vertex_header_byte_len) else {
+            unread.note(&element.id, "vertex records header offset overflow");
+            continue;
+        };
+        let Some(arrays) = representation.get(arrays_start..) else {
+            unread.note(&element.id, "truncated vertex arrays");
+            continue;
+        };
         let (Ok(topology_byte_len), Ok(compressed_arrays_byte_len)) =
             (u32::try_from(cursor), u32::try_from(arrays.len()))
         else {
             unread.note(&element.id, "topology byte length exceeds u32");
             continue;
         };
-        let representation_source_offset = element.source_offset + 45;
+        let Some(representation_source_offset) = element.source_offset.checked_add(45_u64) else {
+            unread.note(&element.id, "topology representation offset overflow");
+            continue;
+        };
+        let Some(vertex_header_source_offset) =
+            representation_source_offset.checked_add(u64::from(topology_byte_len))
+        else {
+            unread.note(&element.id, "vertex header offset overflow");
+            continue;
+        };
         if topological_vertex_count != 0 {
             let Some(coordinate_header) = View::over_retained(arrays).array::<32>() else {
                 unread.note(&element.id, "truncated coordinate array header");
@@ -2724,6 +2558,13 @@ pub(super) fn display_jt_topology_packet_sequences(
                 continue;
             };
 
+            let Some(coordinate_source_offset) =
+                vertex_header_source_offset.checked_add(vertex_header_byte_len_u64)
+            else {
+                unread.note(&element.id, "coordinate header offset overflow");
+                continue;
+            };
+
             ctx.charge_entities(1, "nx JT coordinate headers")?;
 
             coordinate_headers.push(DisplayJtVertexCoordinateArrayHeader {
@@ -2735,9 +2576,7 @@ pub(super) fn display_jt_topology_packet_sequences(
                 component_quantization_bits: (component_quantization_bits).into(),
                 compressed_components_byte_len,
                 compressed_components_sha256: Sha256Digest::digest(compressed_components),
-                source_offset: representation_source_offset
-                    + u64::from(topology_byte_len)
-                    + vertex_header_byte_len_u64,
+                source_offset: coordinate_source_offset,
             });
         }
 
@@ -2766,7 +2605,7 @@ pub(super) fn display_jt_topology_packet_sequences(
             vertex_attribute_count,
             compressed_arrays_byte_len,
             compressed_arrays_sha256: Sha256Digest::digest(arrays),
-            source_offset: representation_source_offset + u64::from(topology_byte_len),
+            source_offset: vertex_header_source_offset,
         });
     }
     Ok(DisplayJtTopologyArrays {
@@ -3083,6 +2922,24 @@ pub(super) struct DisplayJtTextureCoordinateInputs<'a, 'b> {
     pub(super) colors: &'a [DisplayJtVertexColors],
 }
 
+fn texture_channel_shift(channel: u8) -> Option<u32> {
+    if channel >= 8 {
+        return None;
+    }
+    u32::from(channel).checked_mul(4_u32)?.checked_add(8_u32)
+}
+
+fn is_texture_channel_bound(vertex_bindings: u64, channel: u8) -> bool {
+    texture_channel_shift(channel)
+        .and_then(|shift| 0xf_u64.checked_shl(shift))
+        .is_some_and(|mask| vertex_bindings & mask != 0)
+}
+
+fn texture_channel_binding(vertex_bindings: u64, channel: u8) -> Option<u64> {
+    let shift = texture_channel_shift(channel)?;
+    Some(vertex_bindings.checked_shr(shift)? & 0xf_u64)
+}
+
 pub(super) fn display_jt_vertex_texture_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -3102,8 +2959,8 @@ pub(super) fn display_jt_vertex_texture_coordinates(
     let colors_by_header = first_by_key(colors, |color| color.vertex_records_header.as_str());
     let mut arrays = Vec::new();
     'headers: for vertex_header in vertex_headers {
-        if !(0..8)
-            .any(|channel| vertex_header.vertex_bindings & (0xf_u64 << (8 + 4 * channel)) != 0)
+        if !(0..8_u8)
+            .any(|channel| is_texture_channel_bound(vertex_header.vertex_bindings, channel))
         {
             continue;
         }
@@ -3126,8 +2983,8 @@ pub(super) fn display_jt_vertex_texture_coordinates(
             );
             continue;
         };
-        for channel in (0..8)
-            .filter(|channel| vertex_header.vertex_bindings & (0xf_u64 << (8 + 4 * channel)) != 0)
+        for channel in (0..8_u8)
+            .filter(|&channel| is_texture_channel_bound(vertex_header.vertex_bindings, channel))
         {
             let Some(bytes) = container.bounded_entry_tail(source_offset) else {
                 unread.note(&vertex_header.id, "texture coordinate tail out of bounds");
@@ -3158,8 +3015,7 @@ pub(super) fn display_jt_vertex_texture_coordinates(
             arrays.push(DisplayJtVertexTextureCoordinates {
                 id: format!("{}-texture-coordinates-{channel}", vertex_header.element),
                 vertex_records_header: vertex_header.id.clone(),
-                channel: u8::try_from(channel)
-                    .map_err(|_| CodecError::malformed("DisplayJT texture channel exceeds u8"))?,
+                channel,
                 values,
                 texture_coordinate_hash,
                 byte_len,
@@ -3205,10 +3061,7 @@ pub(super) fn display_jt_vertex_flags(
     let normals_by_header = first_by_key(normals, |array| array.vertex_records_header.as_str());
     let colors_by_header = first_by_key(colors, |array| array.vertex_records_header.as_str());
     let texture_coordinates_by_channel = first_by_key(texture_coordinates, |array| {
-        (
-            array.vertex_records_header.as_str(),
-            usize::from(array.channel),
-        )
+        (array.vertex_records_header.as_str(), array.channel)
     });
     let mut arrays = Vec::new();
     'headers: for vertex_header in vertex_headers {
@@ -3227,8 +3080,8 @@ pub(super) fn display_jt_vertex_flags(
             );
             continue;
         };
-        for channel in (0..8)
-            .filter(|channel| vertex_header.vertex_bindings & (0xf_u64 << (8 + 4 * channel)) != 0)
+        for channel in (0..8_u8)
+            .filter(|&channel| is_texture_channel_bound(vertex_header.vertex_bindings, channel))
         {
             let Some(array) =
                 texture_coordinates_by_channel.get(&(vertex_header.id.as_str(), channel))
@@ -3304,29 +3157,31 @@ pub(super) fn display_jt_compressed_element_sequences(
             unread.note(&segment.document, "malformed inflated element sequence");
             continue;
         };
+        let Some(payload_source_offset) = segment.source_offset.checked_add(24_u64) else {
+            return Err(display_jt_framing_error("source_offset overflows u64"));
+        };
         let mut element_ids = Vec::new();
         for (ordinal, element) in parsed.iter().enumerate() {
             let id = format!("{}-inflated-element-{ordinal}", segment.id);
             element_ids.push(id.clone());
-            elements.push(
-                DisplayJtCompressedElement::try_from(DisplayJtCompressedElementWire {
-                    id,
-                    segment: segment.id.clone(),
-                    segment_type: segment.segment_type,
-                    ordinal: u32::try_from(ordinal)
-                        .map_err(|_| display_jt_framing_error("ordinal exceeds u32"))?,
-                    object_type_id: (element.object_type_id).into(),
-                    object_id: element.object_id,
-                    object_base_type: element.object_base_type,
-                    body_byte_len: u32::try_from(element.body.len())
-                        .map_err(|_| display_jt_framing_error("body_byte_len exceeds u32"))?,
-                    body_sha256: Sha256Digest::digest(&inflated.bytes[element.body.clone()]),
-                    inflated_offset: u32::try_from(element.offset)
-                        .map_err(|_| display_jt_framing_error("inflated_offset exceeds u32"))?,
-                    source_offset: segment.source_offset + 24,
-                })
-                .map_err(display_jt_framing_error)?,
-            );
+            elements.push(DisplayJtCompressedElement {
+                id,
+                segment: segment.id.clone(),
+                segment_type: segment.segment_type,
+                ordinal: u32::try_from(ordinal)
+                    .map_err(|_| display_jt_framing_error("ordinal exceeds u32"))?,
+                object_type_id: (element.object_type_id).into(),
+                object_id: element.object_id,
+                object_base_type: element.object_base_type,
+                body_byte_len: u32::try_from(element.body.len())
+                    .map_err(|_| display_jt_framing_error("body_byte_len exceeds u32"))?
+                    .try_into()
+                    .map_err(display_jt_framing_error)?,
+                body_sha256: Sha256Digest::digest(&inflated.bytes[element.body.clone()]),
+                inflated_offset: u32::try_from(element.offset)
+                    .map_err(|_| display_jt_framing_error("inflated_offset exceeds u32"))?,
+                source_offset: payload_source_offset,
+            });
         }
         let tail = &inflated.bytes[framed_end..];
         sequences.push(
@@ -3339,7 +3194,7 @@ pub(super) fn display_jt_compressed_element_sequences(
                     .map_err(|_| display_jt_framing_error("framed_byte_len exceeds u32"))?,
                 tail: tail.to_vec().into(),
                 tail_sha256: Sha256Digest::digest(tail),
-                source_offset: segment.source_offset + 24,
+                source_offset: payload_source_offset,
             })
             .map_err(display_jt_framing_error)?,
         );
@@ -3374,6 +3229,10 @@ pub(super) fn display_jt_string_property_atoms(
             unread.note(&segment.document, "malformed property element sequence");
             continue;
         };
+        let Some(payload_source_offset) = segment.source_offset.checked_add(24_u64) else {
+            unread.note(&segment.document, "string property segment offset overflow");
+            continue;
+        };
         for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != STRING_PROPERTY_ATOM_TYPE || element.object_base_type != 5
             {
@@ -3394,7 +3253,7 @@ pub(super) fn display_jt_string_property_atoms(
                 element: format!("{}-inflated-element-{ordinal}", segment.id),
                 object_id: element.object_id,
                 value,
-                source_offset: segment.source_offset + 24,
+                source_offset: payload_source_offset,
             });
         }
     }
@@ -3477,12 +3336,16 @@ pub(super) fn display_jt_shape_lod_bindings(
             unread.note(&scene_segment.document, "truncated property table count");
             continue;
         };
+        let Some(payload_source_offset) = scene_segment.source_offset.checked_add(24_u64) else {
+            unread.note(&scene_segment.document, "scene segment offset overflow");
+            continue;
+        };
         for table_ordinal in 0..table_count {
             let Some(shape_node_object_id) = table_view.u32_le() else {
                 unread.note(&scene_segment.document, "truncated property table node id");
                 continue 'segments;
             };
-            let mut pair_ordinal = 0u32;
+            let mut pair_ordinal: Option<u32> = Some(0_u32);
             loop {
                 let Some(key_object_id) = table_view.u32_le() else {
                     unread.note(&scene_segment.document, "truncated property table key id");
@@ -3491,6 +3354,14 @@ pub(super) fn display_jt_shape_lod_bindings(
                 if key_object_id == 0 {
                     break;
                 }
+                let Some(current_pair_ordinal) = pair_ordinal else {
+                    unread.note(
+                        &scene_segment.document,
+                        "property table pair count overflow",
+                    );
+                    continue 'segments;
+                };
+                pair_ordinal = current_pair_ordinal.checked_add(1_u32);
                 let Some(value_object_id) = table_view.u32_le() else {
                     unread.note(&scene_segment.document, "truncated property table value id");
                     continue 'segments;
@@ -3528,7 +3399,7 @@ pub(super) fn display_jt_shape_lod_bindings(
                     ctx.charge_entities(1, "store DisplayJT shape LOD binding")?;
                     bindings.push(DisplayJtShapeLodBinding {
                         id: format!(
-                            "{}-shape-lod-binding-{table_ordinal}-{pair_ordinal}",
+                            "{}-shape-lod-binding-{table_ordinal}-{current_pair_ordinal}",
                             scene_segment.id
                         ),
                         scene_segment: scene_segment.id.clone(),
@@ -3542,10 +3413,9 @@ pub(super) fn display_jt_shape_lod_bindings(
                         shape_segment: target.id.clone(),
                         payload_object_id: *payload_object_id,
                         reserved_value: *reserved_value,
-                        source_offset: scene_segment.source_offset + 24,
+                        source_offset: payload_source_offset,
                     });
                 }
-                pair_ordinal += 1;
             }
         }
         if !table_view.is_empty() {
@@ -3563,6 +3433,7 @@ enum JtStep<T> {
 struct JtSceneElement<'a> {
     document: &'a DisplayJtDocument,
     segment: &'a DisplayJtSegment,
+    source_offset: u64,
     ordinal: usize,
     element: &'a ParsedJtElement,
     body: &'a [u8],
@@ -3619,10 +3490,15 @@ fn decode_jt_scene_elements<T>(
             unread.note(&segment.document, "malformed scene element sequence");
             continue;
         };
+        let Some(source_offset) = segment.source_offset.checked_add(24_u64) else {
+            unread.note(&segment.document, "scene segment offset overflow");
+            continue;
+        };
         for (ordinal, element) in elements.iter().enumerate() {
             let scene = JtSceneElement {
                 document,
                 segment,
+                source_offset,
                 ordinal,
                 element,
                 body: &inflated.bytes[element.body.clone()],
@@ -3655,7 +3531,7 @@ fn decode_typed_scene_elements<P, R>(
     admit: impl Fn(&DisplayJtDocument, &DisplayJtSegment) -> JtStep<()>,
     (type_guid, expected_base_type, charge_label): ([u8; 16], Option<u8>, &'static str),
     mut parse: impl FnMut(&[u8]) -> Result<Option<P>, CodecError>,
-    mut build: impl FnMut(&DisplayJtSegment, usize, &ParsedJtElement, P) -> R,
+    mut build: impl FnMut(&DisplayJtSegment, u64, usize, &ParsedJtElement, P) -> R,
 ) -> Result<Vec<R>, CodecError> {
     decode_jt_scene_elements(
         cache,
@@ -3664,6 +3540,7 @@ fn decode_typed_scene_elements<P, R>(
         admit,
         |JtSceneElement {
              segment,
+             source_offset,
              ordinal,
              element,
              body,
@@ -3679,7 +3556,13 @@ fn decode_typed_scene_elements<P, R>(
                 return Ok(JtStep::Reject("malformed scene element body"));
             };
             ctx.charge_entities(1, charge_label)?;
-            Ok(JtStep::Take(build(segment, ordinal, element, parsed)))
+            Ok(JtStep::Take(build(
+                segment,
+                source_offset,
+                ordinal,
+                element,
+                parsed,
+            )))
         },
     )
 }
@@ -3706,6 +3589,7 @@ pub(super) fn display_jt_base_node_data(
         |JtSceneElement {
              document,
              segment,
+             source_offset,
              ordinal,
              element,
              body,
@@ -3733,7 +3617,7 @@ pub(super) fn display_jt_base_node_data(
                 attribute_object_ids,
                 family_data_byte_len,
                 family_data_sha256,
-                source_offset: segment.source_offset + 24,
+                source_offset,
             }))
         },
     )
@@ -3753,6 +3637,7 @@ pub(super) fn display_jt_group_node_data(
         jt9_compressed_segment,
         |JtSceneElement {
              segment,
+             source_offset,
              ordinal,
              element,
              body,
@@ -3781,7 +3666,7 @@ pub(super) fn display_jt_group_node_data(
                 child_object_ids,
                 family_data_byte_len,
                 family_data_sha256,
-                source_offset: segment.source_offset + 24,
+                source_offset,
             }))
         },
     )
@@ -3801,13 +3686,15 @@ pub(super) fn display_jt_instance_nodes(
         jt9_compressed_segment,
         (INSTANCE_NODE_TYPE, Some(0), "store DisplayJT instance node"),
         |body| Ok(parse_jt9_instance_node_body(body)),
-        |segment, ordinal, element, (version, child_object_id)| DisplayJtInstanceNode {
-            id: format!("{}-instance-node-{ordinal}", segment.id),
-            base_node: format!("{}-base-node-{ordinal}", segment.id),
-            object_id: element.object_id,
-            version,
-            child_object_id,
-            source_offset: segment.source_offset + 24,
+        |segment, source_offset, ordinal, element, (version, child_object_id)| {
+            DisplayJtInstanceNode {
+                id: format!("{}-instance-node-{ordinal}", segment.id),
+                base_node: format!("{}-base-node-{ordinal}", segment.id),
+                object_id: element.object_id,
+                version,
+                child_object_id,
+                source_offset,
+            }
         },
     )
 }
@@ -3831,6 +3718,7 @@ pub(super) fn display_jt_geometric_transform_attributes(
         ),
         |body| Ok(parse_jt9_geometric_transform_body(body)),
         |segment,
+         source_offset,
          ordinal,
          element,
          (state_flags, field_inhibit_flags, stored_values_mask, matrix)| {
@@ -3842,7 +3730,7 @@ pub(super) fn display_jt_geometric_transform_attributes(
                 field_inhibit_flags,
                 stored_values_mask,
                 matrix,
-                source_offset: segment.source_offset + 24,
+                source_offset,
             }
         },
     )
@@ -3867,6 +3755,7 @@ pub(super) fn display_jt_material_attributes(
         ),
         |body| Ok(parse_jt9_material_body(body)),
         |segment,
+         source_offset,
          ordinal,
          element,
          (state_flags, field_inhibit_flags, version, data_flags, colors, shininess)| {
@@ -3883,7 +3772,7 @@ pub(super) fn display_jt_material_attributes(
                 specular: colors[2],
                 emission: colors[3],
                 shininess,
-                source_offset: segment.source_offset + 24,
+                source_offset,
             }
         },
     )
@@ -3903,7 +3792,7 @@ pub(super) fn display_jt_partition_nodes(
         pre_jt10_segment,
         (PARTITION_NODE_TYPE, None, "store DisplayJT partition node"),
         |body| parse_jt9_partition_node_body(ctx, body),
-        |segment, ordinal, element, node| DisplayJtPartitionNode {
+        |segment, source_offset, ordinal, element, node| DisplayJtPartitionNode {
             id: format!("{}-partition-node-{ordinal}", segment.id),
             base_node: format!("{}-base-node-{ordinal}", segment.id),
             object_id: element.object_id,
@@ -3916,7 +3805,7 @@ pub(super) fn display_jt_partition_nodes(
             node_count_range: node.node_count_range,
             polygon_count_range: node.polygon_count_range,
             bounds: node.bounds,
-            source_offset: segment.source_offset + 24,
+            source_offset,
         },
     )
 }
@@ -3935,7 +3824,7 @@ pub(super) fn display_jt_range_lod_nodes(
         pre_jt10_segment,
         (RANGE_LOD_NODE_TYPE, None, "store DisplayJT range LOD node"),
         |body| Ok(parse_jt9_range_lod_node_body(body)),
-        |segment, ordinal, element, node| DisplayJtRangeLodNode {
+        |segment, source_offset, ordinal, element, node| DisplayJtRangeLodNode {
             id: format!("{}-range-lod-node-{ordinal}", segment.id),
             base_node: format!("{}-base-node-{ordinal}", segment.id),
             object_id: element.object_id,
@@ -3947,7 +3836,7 @@ pub(super) fn display_jt_range_lod_nodes(
             range_version: node.range_version,
             range_limits: node.range_limits,
             center: node.center,
-            source_offset: segment.source_offset + 24,
+            source_offset,
         },
     )
 }
@@ -3970,7 +3859,7 @@ pub(super) fn display_jt_tri_strip_shape_nodes(
             "store DisplayJT tri strip shape node",
         ),
         |body| Ok(parse_jt9_tri_strip_shape_node_body(body)),
-        |segment, ordinal, element, node| DisplayJtTriStripShapeNode {
+        |segment, source_offset, ordinal, element, node| DisplayJtTriStripShapeNode {
             id: format!("{}-tri-strip-shape-node-{ordinal}", segment.id),
             base_node: format!("{}-base-node-{ordinal}", segment.id),
             object_id: element.object_id,
@@ -3988,7 +3877,7 @@ pub(super) fn display_jt_tri_strip_shape_nodes(
             normal_quantization_factor: node.normal_quantization_factor,
             texture_quantization_bits: node.texture_quantization_bits,
             color_quantization_bits: node.color_quantization_bits,
-            source_offset: segment.source_offset + 24,
+            source_offset,
         },
     )
 }
@@ -4000,7 +3889,11 @@ fn jt_channel_kind(name: &str) -> Option<cadmpeg_ir::design::names::CodecName> {
 struct DisplayJtPath {
     placement: Transform,
     final_transform: bool,
+    ambient: [Option<UnitBinary32>; 4],
     diffuse: [Option<UnitBinary32>; 4],
+    specular: [Option<UnitBinary32>; 4],
+    emission: [Option<UnitBinary32>; 4],
+    shininess: Option<JtShininess>,
     override_vertex_colors: Option<bool>,
     final_material: bool,
     node_path: Vec<u32>,
@@ -4032,7 +3925,11 @@ fn accumulate_display_jt_material(
     path: &mut DisplayJtPath,
     attribute: &DisplayJtMaterialAttribute,
 ) {
+    const AMBIENT: u32 = 1 << 0;
     const LEGACY_DIFFUSE: u32 = 1 << 1;
+    const SPECULAR: u32 = 1 << 2;
+    const EMISSION: u32 = 1 << 3;
+    const SHININESS: u32 = 1 << 4;
     const OVERRIDE_VERTEX_COLORS: u32 = 1 << 5;
     const DIFFUSE_RGB: u32 = 1 << 7;
     const DIFFUSE_ALPHA: u32 = 1 << 8;
@@ -4048,6 +3945,22 @@ fn accumulate_display_jt_material(
         JtMaterialVersion::One => attribute.field_inhibit_flags & LEGACY_DIFFUSE != 0,
         JtMaterialVersion::Two(_) => attribute.field_inhibit_flags & DIFFUSE_ALPHA != 0,
     };
+    if matches!(attribute.version, JtMaterialVersion::One) {
+        for (flag, target, source) in [
+            (AMBIENT, &mut path.ambient, attribute.ambient),
+            (SPECULAR, &mut path.specular, attribute.specular),
+            (EMISSION, &mut path.emission, attribute.emission),
+        ] {
+            if attribute.field_inhibit_flags & flag == 0 {
+                for (slot, component) in target.iter_mut().zip(source) {
+                    *slot = Some(component);
+                }
+            }
+        }
+        if attribute.field_inhibit_flags & SHININESS == 0 {
+            path.shininess = Some(attribute.shininess);
+        }
+    }
     if !rgb_inhibited {
         for (target, component) in path.diffuse[..3].iter_mut().zip(attribute.diffuse) {
             *target = Some(component);
@@ -4060,6 +3973,30 @@ fn accumulate_display_jt_material(
         path.override_vertex_colors = Some(attribute.data_flags & 0x20 != 0);
     }
     path.final_material |= attribute.state_flags & 0x01 != 0;
+}
+
+fn display_jt_path_properties(
+    path: &DisplayJtPath,
+) -> std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal> {
+    let mut properties = std::collections::BTreeMap::new();
+    for (channel, rgba) in [
+        ("ambient", path.ambient),
+        ("specular", path.specular),
+        ("emission", path.emission),
+    ] {
+        let components = rgba.map(|value| value.map(|v| f64::from(v.get())));
+        // discarded-value: channel names are non-blank constants and UnitBinary32 values are finite; absent slots are inhibited.
+        let _ =
+            cadmpeg_ir::appearance::Appearance::set_channel(&mut properties, channel, &components);
+    }
+    if let (Some(key), Some(real)) = (
+        cadmpeg_core::text::NonBlankString::new("shininess"),
+        path.shininess
+            .and_then(|v| FiniteReal::new(f64::from(v.get()))),
+    ) {
+        properties.insert(key, real);
+    }
+    properties
 }
 
 fn display_jt_path_color(path: &DisplayJtPath) -> Option<Color> {
@@ -4207,18 +4144,28 @@ fn past_coordinates(
         .checked_add(u64::from(coordinates.byte_len))
 }
 
+fn advance_if_bound<T>(
+    offset: u64,
+    header: &DisplayJtCompressedVertexRecordsHeader,
+    mask: u64,
+    by_header: &HashMap<&str, &T>,
+    byte_len: impl Fn(&T) -> u32,
+) -> Option<u64> {
+    if header.vertex_bindings & mask == 0 {
+        return Some(offset);
+    }
+    offset.checked_add(u64::from(byte_len(by_header.get(header.id.as_str())?)))
+}
+
 fn past_normals(
     coordinates_by_element: &HashMap<&str, &DisplayJtVertexCoordinates>,
     normals_by_header: &HashMap<&str, &DisplayJtVertexNormals>,
     header: &DisplayJtCompressedVertexRecordsHeader,
 ) -> Option<u64> {
     let offset = past_coordinates(coordinates_by_element, header)?;
-    if header.vertex_bindings & 0x8 == 0 {
-        return Some(offset);
-    }
-    offset.checked_add(u64::from(
-        normals_by_header.get(header.id.as_str())?.byte_len,
-    ))
+    advance_if_bound(offset, header, 0x8, normals_by_header, |normal| {
+        normal.byte_len
+    })
 }
 
 fn past_colors(
@@ -4228,12 +4175,9 @@ fn past_colors(
     header: &DisplayJtCompressedVertexRecordsHeader,
 ) -> Option<u64> {
     let offset = past_normals(coordinates_by_element, normals_by_header, header)?;
-    if header.vertex_bindings & 0x30 == 0 {
-        return Some(offset);
-    }
-    offset.checked_add(u64::from(
-        colors_by_header.get(header.id.as_str())?.byte_len,
-    ))
+    advance_if_bound(offset, header, 0x30, colors_by_header, |color| {
+        color.byte_len
+    })
 }
 
 fn element_coordinates<'a>(
@@ -4294,7 +4238,11 @@ fn resolve_display_jt_node_paths(
         parent_states.push(DisplayJtPath {
             placement: Transform::identity(),
             final_transform: false,
+            ambient: [None; 4],
             diffuse: [None; 4],
+            specular: [None; 4],
+            emission: [None; 4],
+            shininess: None,
             override_vertex_colors: None,
             final_material: false,
             node_path: Vec::new(),
@@ -4350,11 +4298,16 @@ fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(millimetres(x), millimetres(y), millimetres(z)))
 }
 
+pub(super) type DisplayJtAppearance = (
+    Option<Color>,
+    std::collections::BTreeMap<cadmpeg_core::text::NonBlankString, FiniteReal>,
+);
+
 pub(super) fn display_jt_tessellations(
     ctx: &DecodeContext<'_>,
     inputs: &DisplayJtTessellationInputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<(Tessellation, u64, Option<Color>)>, CodecError> {
+) -> Result<Vec<(Tessellation, u64, Option<DisplayJtAppearance>)>, CodecError> {
     let DisplayJtTessellationInputs {
         meshes,
         coordinates,
@@ -4371,6 +4324,16 @@ pub(super) fn display_jt_tessellations(
         compressed_elements,
         ..
     } = *inputs;
+    let v2_materials = inputs
+        .materials
+        .iter()
+        .filter(|material| matches!(material.version, JtMaterialVersion::Two(_)))
+        .count();
+    if v2_materials > 0 {
+        losses.push(crate::loss::NxLossCode::DisplayColorUnresolved.note(format!(
+            "{v2_materials} JT version-2 material attribute(s) keep only diffuse RGBA; non-diffuse inhibit bits and reflectivity remain open."
+        )));
+    }
     let coordinate_headers = first_by_key(coordinate_headers, |header| header.id.as_str());
     let coordinates = first_by_key(coordinates, |coordinates| coordinates.header.as_str());
     let shape_elements = first_by_key(shape_elements, |element| element.id.as_str());
@@ -4484,7 +4447,7 @@ pub(super) fn display_jt_tessellations(
         }
         let mut texture_arrays = Vec::new();
         for channel in (0..8_u8)
-            .filter(|channel| vertex_header.vertex_bindings & (0xf_u64 << (8 + 4 * channel)) != 0)
+            .filter(|&channel| is_texture_channel_bound(vertex_header.vertex_bindings, channel))
         {
             let array = required!(texture_coordinates
                 .get(&(vertex_header.id.as_str(), channel))
@@ -4501,10 +4464,15 @@ pub(super) fn display_jt_tessellations(
         for path in paths {
             let placement = required!(PositiveReal::new(MM_PER_METRE)
                 .and_then(|scale| path.placement.scaled_translation(scale)));
-            let color = if color_array.is_none() || path.override_vertex_colors == Some(true) {
-                display_jt_path_color(&path)
-            } else {
-                None
+            let color = {
+                let diffuse = if color_array.is_none() || path.override_vertex_colors == Some(true)
+                {
+                    display_jt_path_color(&path)
+                } else {
+                    None
+                };
+                let properties = display_jt_path_properties(&path);
+                (diffuse.is_some() || !properties.is_empty()).then_some((diffuse, properties))
             };
             let instance_path = path.instance_path;
             let node_path = path
@@ -4594,13 +4562,16 @@ pub(super) fn display_jt_tessellations(
                     .zip(texture_data)
                     .zip(0_u32..)
                 {
+                    let channel_binding = required!(texture_channel_binding(
+                        vertex_header.vertex_bindings,
+                        array.channel,
+                    ));
                     channels.push(required!(TessellationChannel::new(
                         cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
                         required!(u32::try_from(required!(component_count.checked_mul(4))).ok()),
                         required!(jt_channel_kind(&format!(
-                            "jt-texture-{ordinal}-channel-{}-binding-{}",
+                            "jt-texture-{ordinal}-channel-{}-binding-{channel_binding}",
                             array.channel,
-                            (vertex_header.vertex_bindings >> (8 + 4 * array.channel)) & 0xf
                         ))),
                         None,
                         data,
@@ -4633,19 +4604,27 @@ pub(super) fn display_jt_tessellations(
                 shape_element.object_id,
                 (path.node_path.len() != 1).then_some(node_path.as_str()),
             )?;
-            let lane_bytes = vertices.len() * std::mem::size_of::<FinitePoint3>()
-                + triangles.len() * std::mem::size_of::<[u32; 3]>()
-                + normal_vectors.as_ref().map_or(0, |normals| {
-                    normals.len() * std::mem::size_of::<FiniteVector3>()
-                })
-                + channels
-                    .iter()
-                    .map(|channel| channel.data().len())
-                    .sum::<usize>();
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(lane_bytes),
-                "retain NX JT tessellation",
-            )?;
+            let u64_len = cadmpeg_core::decode::u64_from_index;
+            let vertex_bytes =
+                u64_len(vertices.len()).checked_mul(u64_len(std::mem::size_of::<FinitePoint3>()));
+            let triangle_bytes =
+                u64_len(triangles.len()).checked_mul(u64_len(std::mem::size_of::<[u32; 3]>()));
+            let normal_bytes = match normal_vectors.as_ref() {
+                Some(normals) => u64_len(normals.len())
+                    .checked_mul(u64_len(std::mem::size_of::<FiniteVector3>())),
+                None => Some(0_u64),
+            };
+            let channel_bytes = channels.iter().try_fold(0_u64, |total, channel| {
+                total.checked_add(u64_len(channel.data().len()))
+            });
+            let lane_bytes = vertex_bytes
+                .and_then(|total| total.checked_add(triangle_bytes?))
+                .and_then(|total| total.checked_add(normal_bytes?))
+                .and_then(|total| total.checked_add(channel_bytes?))
+                .ok_or_else(|| {
+                    CodecError::malformed("display-jt tessellation: retained byte count overflow")
+                })?;
+            ctx.retain_bytes(lane_bytes, "retain NX JT tessellation")?;
             let mesh = match cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vertices,
                 triangles,
@@ -4693,5 +4672,26 @@ fn dropped_display_jt_mesh(losses: &mut Vec<LossNote>, mesh: &DisplayJtPolygonMe
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod texture_channel_tests {
+    use super::{is_texture_channel_bound, texture_channel_binding};
+
+    #[test]
+    fn texture_channel_binding_rejects_out_of_range_channels() {
+        let bindings = (0xa_u64 << 36) | (0x3_u64 << 8);
+        assert_eq!(texture_channel_binding(bindings, 0), Some(0x3));
+        assert_eq!(texture_channel_binding(bindings, 1), Some(0x0));
+        assert_eq!(texture_channel_binding(bindings, 7), Some(0xa));
+        assert!(is_texture_channel_bound(bindings, 0));
+        assert!(!is_texture_channel_bound(bindings, 1));
+        assert!(is_texture_channel_bound(bindings, 7));
+
+        for invalid_channel in [8_u8, 14_u8, 61_u8, 62_u8, 64_u8, u8::MAX] {
+            assert_eq!(texture_channel_binding(u64::MAX, invalid_channel), None);
+            assert!(!is_texture_channel_bound(u64::MAX, invalid_channel));
+        }
+    }
+}
 
 cadmpeg_core::named_optional_field!(deserialize_reflectivity, f32, "reflectivity");

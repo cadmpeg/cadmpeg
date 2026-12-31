@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Void shells of a solid, from the side that their display triangles face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{RegionId, ShellId};
 use cadmpeg_ir::topology::BodyKind;
@@ -18,10 +21,10 @@ struct Component<'a> {
     closed: ClosedShell<'a>,
 }
 
-pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) {
-    let voids = nested_voids(ir);
+pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) -> Result<usize, CodecError> {
+    let (voids, unresolved) = nested_voids(ir)?;
     if voids.is_empty() {
-        return;
+        return Ok(unresolved);
     }
     let mut removed = HashSet::new();
     for (void, own, exterior) in voids {
@@ -37,9 +40,12 @@ pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) {
         .retain(|region| !removed.contains(&region.id));
     let removed = removed.iter().map(RegionId::as_str).collect::<HashSet<_>>();
     annotations.retain_entities(|id| !removed.contains(id));
+    Ok(unresolved)
 }
 
-fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
+type NestedVoids = (Vec<(usize, usize, usize)>, usize);
+
+fn nested_voids(ir: &CadIr) -> Result<NestedVoids, CodecError> {
     let geometry = &ir.geometry;
     let mut regions = HashMap::<_, Vec<usize>>::new();
     for (index, region) in geometry.regions.iter().enumerate() {
@@ -53,7 +59,7 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
         .filter(|regions| regions.len() > 1)
         .collect::<Vec<_>>();
     if bodies.is_empty() {
-        return Vec::new();
+        return Ok((Vec::new(), 0));
     }
     let triangles = face_triangle_map(ir);
     let shells = geometry
@@ -77,6 +83,8 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
         }
     }
     let mut voids = Vec::new();
+    let mut unresolved = 0_usize;
+    let mut overflow = false;
     for body in bodies {
         let closed = body
             .into_iter()
@@ -87,7 +95,13 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
                 else {
                     return None;
                 };
-                let faces = groups.remove(id)??;
+                let Some(faces) = groups.remove(id)? else {
+                    match unresolved.checked_add(1) {
+                        Some(next) => unresolved = next,
+                        None => overflow = true,
+                    }
+                    return None;
+                };
                 Some(Component {
                     shell: *shells.get(id)?,
                     region,
@@ -95,6 +109,11 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
                 })
             })
             .collect::<Vec<_>>();
+        if overflow {
+            return Err(CodecError::malformed(
+                "CATIA unresolved shell count overflow",
+            ));
+        }
         let (exteriors, inward): (Vec<_>, Vec<_>) = closed
             .iter()
             .partition(|component| component.closed.volume() > 0.0);
@@ -107,7 +126,7 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
             }
         }
     }
-    voids
+    Ok((voids, unresolved))
 }
 
 #[cfg(test)]
@@ -143,8 +162,8 @@ mod tests {
         ir
     }
 
-    fn nested(ir: &mut CadIr) -> Vec<Vec<usize>> {
-        super::nest(ir, &mut Annotations::default());
+    fn nested(ir: &mut CadIr) -> (Vec<Vec<usize>>, usize) {
+        let unresolved = super::nest(ir, &mut Annotations::default()).expect("nest shells");
         let place = |id: &ShellId| {
             ir.geometry
                 .shells
@@ -157,11 +176,14 @@ mod tests {
                 assert_eq!(ir.geometry.shells[place(shell)].region, region.id);
             }
         }
-        ir.geometry
-            .regions
-            .iter()
-            .map(|region| region.stated_shells().map(place).collect())
-            .collect()
+        (
+            ir.geometry
+                .regions
+                .iter()
+                .map(|region| region.stated_shells().map(place).collect())
+                .collect(),
+            unresolved,
+        )
     }
 
     #[test]
@@ -175,7 +197,7 @@ mod tests {
         ];
         let mut ir = component_regions(&shapes);
         attach_loop_mesh(&mut ir);
-        assert_eq!(nested(&mut ir), [vec![1, 2], vec![3, 0], vec![4]]);
+        assert_eq!(nested(&mut ir), (vec![vec![1, 2], vec![3, 0], vec![4]], 0));
     }
 
     #[test]
@@ -194,7 +216,7 @@ mod tests {
         ];
         let mut ir = component_regions(&shapes);
         attach_loop_mesh(&mut ir);
-        assert_eq!(nested(&mut ir), [[0, 1]]);
+        assert_eq!(nested(&mut ir), (vec![vec![0, 1]], 0));
     }
 
     #[test]
@@ -202,9 +224,31 @@ mod tests {
         let apart = [cube(0.0, 2.0, false), cube(5.0, 6.0, true)];
         let mut ir = component_regions(&apart);
         attach_loop_mesh(&mut ir);
-        assert_eq!(nested(&mut ir), [[0], [1]]);
+        assert_eq!(nested(&mut ir), (vec![vec![0], vec![1]], 0));
 
         let mut ir = component_regions(&[cube(0.0, 9.0, false), cube(5.0, 6.0, true)]);
-        assert_eq!(nested(&mut ir), [[0], [1]]);
+        assert_eq!(nested(&mut ir), (vec![vec![0], vec![1]], 2));
+    }
+
+    #[test]
+    fn bind_and_orient_reports_shell_without_triangles() {
+        let mut ir = component_regions(&[cube(0.0, 9.0, false), cube(5.0, 6.0, true)]);
+        let mut losses = Vec::new();
+        crate::test_support::with_service_context(|ctx| {
+            crate::mesh_owner::bind_and_orient(
+                ctx,
+                &mut ir,
+                &mut Annotations::default(),
+                &mut losses,
+            )
+        })
+        .expect("bind and orient");
+        let loss = losses
+            .iter()
+            .find(|loss| {
+                loss.code == crate::loss::CatiaLossCode::TopologyShellSideUnresolved.kind()
+            })
+            .expect("unresolved shell-side loss");
+        assert_eq!(loss.count, Some(2));
     }
 }

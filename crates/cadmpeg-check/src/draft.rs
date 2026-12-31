@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Atomic staging for neutral entity transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::BorrowMut;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
@@ -123,6 +125,32 @@ fn identity_index_contains(
     identity: &str,
 ) -> bool {
     for slot in index.get(hash) {
+        if let Some(candidate) = staged.arenas().identity_at(slot.kind, slot.index) {
+            if candidate == identity {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn identity_index_contains_target(
+    staged: &CadIr,
+    index: &IdentityIndex,
+    hash: u64,
+    identity: &str,
+    kind: cadmpeg_ir::schema::rewrite::typed::ReferenceKind,
+) -> bool {
+    use cadmpeg_ir::schema::rewrite::typed::ReferenceKind;
+    match kind {
+        ReferenceKind::Local => return true,
+        ReferenceKind::Native => return false,
+        ReferenceKind::Arena(_) | ReferenceKind::Any => {}
+    }
+    for slot in index.get(hash) {
+        if !kind.matches_arena(slot.kind) {
+            continue;
+        }
         if let Some(candidate) = staged.arenas().identity_at(slot.kind, slot.index) {
             if candidate == identity {
                 return true;
@@ -278,8 +306,12 @@ impl<A> ModelDraft<A> {
                     retained.then_some(kept),
                 ));
             }
-            position += 1;
-            kept += usize::from(retained);
+            if let Some(next) = position.checked_add(1_usize) {
+                position = next;
+            }
+            if let Some(next) = kept.checked_add(usize::from(retained)) {
+                kept = next;
+            }
             retained
         });
         let Some(index) = &mut self.insertion_index else {
@@ -343,7 +375,7 @@ impl<A> ModelDraft<A> {
 
     fn validate_with_contains(
         &mut self,
-        contains: impl Fn(u64, &str) -> bool,
+        contains_target: impl Fn(u64, &str, cadmpeg_ir::schema::rewrite::typed::ReferenceKind) -> bool,
         ctx: &DecodeContext<'_>,
     ) -> Result<Result<Vec<(u64, IdentitySlot)>, DraftError>, CodecError> {
         let identity_index = match self.insertion_index.take() {
@@ -360,7 +392,7 @@ impl<A> ModelDraft<A> {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
                 $(for (index, entity) in self.staged.$home.$field.iter().enumerate() {
                     let hash = identity_hash(entity.identity());
-                    if contains(hash, entity.identity()) {
+                    if contains_target(hash, entity.identity(), cadmpeg_ir::schema::rewrite::typed::ReferenceKind::Any) {
                         let identity = entity.identity().to_owned();
                         return Ok(Err(DraftError::IdentityCollision(identity)));
                     }
@@ -369,25 +401,33 @@ impl<A> ModelDraft<A> {
             };
         }
         cadmpeg_ir::document::arena_registry!(check_external_identities);
+        let mut seen = crate::validate::referential_integrity::SeenPairs::default();
+        let resolves =
+            |_: &str, target: &str, kind: cadmpeg_ir::schema::rewrite::typed::ReferenceKind| {
+                let hash = identity_hash(target);
+                identity_index_contains_target(&self.staged, &identity_index, hash, target, kind)
+                    || contains_target(hash, target, kind)
+            };
         macro_rules! validate_arenas {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
                 $(for entity in &self.staged.$home.$field {
-                    let owner = entity.identity();
                     let mut missing = None;
-                    entity.visit_references(ctx, &mut |target| {
-                        if missing.is_some() {
-                            return Ok(());
-                        }
-                        let hash = identity_hash(target);
-                        if !identity_index_contains(&self.staged, &identity_index, hash, target)
-                            && !contains(hash, target)
-                        {
-                            missing = Some(target.to_owned());
-                        }
-                        Ok(())
-                    })?;
+                    crate::validate::referential_integrity::check_entity(
+                        ctx,
+                        entity,
+                        &resolves,
+                        false,
+                        &mut seen,
+                        |key, _| {
+                            if missing.is_none() {
+                                if let Some((target, _)) = key {
+                                    missing = Some(target);
+                                }
+                            }
+                        },
+                    )?;
                     if let Some(target) = missing {
-                        let owner = owner.to_owned();
+                        let owner = entity.identity().to_owned();
                         return Ok(Err(DraftError::UnresolvedReference { owner, target }));
                     }
                 })*
@@ -660,6 +700,16 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         draft: ModelDraft,
     ) -> Result<Result<(), DraftError>, CodecError> {
         self.state.commit_draft(draft, self.ctx, || ())
+    }
+
+    /// Validate and commit one model draft under this session's context,
+    /// returning the draft on validation failure so a caller can retry without
+    /// cloning up front.
+    pub fn commit_model_or_return(
+        &mut self,
+        draft: ModelDraft,
+    ) -> Result<Result<(), (ModelDraft, DraftError)>, CodecError> {
+        self.state.commit_draft_or_return(draft, self.ctx, || ())
     }
 
     /// Admit an accounted draft and its annotation transfer before either is applied.
@@ -986,8 +1036,11 @@ fn index_committed_identities(
     unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
     unknown_namespace: Option<&str>,
 ) -> CommittedIdentityIndex {
-    let mut identities =
-        CommittedIdentityIndex::with_capacity(base.entity_count() + unknowns.len());
+    let mut identities = if let Some(cap) = base.entity_count().checked_add(unknowns.len()) {
+        CommittedIdentityIndex::with_capacity(cap)
+    } else {
+        CommittedIdentityIndex::with_capacity(base.entity_count())
+    };
     macro_rules! collect_model_identities {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
             $(for (index, entity) in base.$home.$field.iter().enumerate() {
@@ -1043,6 +1096,68 @@ fn committed_identity_contains(
         identity_hash(identity),
         identity,
     )
+}
+
+fn committed_hash_contains_target(
+    base: &CadIr,
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
+    identities: &CommittedIdentityIndex,
+    hash: u64,
+    identity: &str,
+    kind: cadmpeg_ir::schema::rewrite::typed::ReferenceKind,
+) -> bool {
+    use cadmpeg_ir::schema::rewrite::typed::ReferenceKind;
+    if matches!(kind, ReferenceKind::Local) {
+        return true;
+    }
+    for owner in identities.get(hash) {
+        let candidate = match owner {
+            CommittedIdentity::Neutral(slot) => {
+                if !kind.matches_arena(slot.kind) {
+                    continue;
+                }
+                base.arenas().identity_at(slot.kind, slot.index)
+            }
+            CommittedIdentity::StagedUnknown(index) => {
+                if !matches!(kind, ReferenceKind::Native | ReferenceKind::Any) {
+                    continue;
+                }
+                unknowns.get(*index).map(|record| record.id().as_str())
+            }
+            CommittedIdentity::Native {
+                namespace_hash,
+                arena_hash,
+                record,
+            } => {
+                if !matches!(kind, ReferenceKind::Native | ReferenceKind::Any) {
+                    continue;
+                }
+                let mut found = None;
+                for (format, native) in base.native.iter_any() {
+                    if identity_hash(format) != *namespace_hash {
+                        continue;
+                    }
+                    for (name, records) in native.arenas() {
+                        if identity_hash(name.as_str()) != *arena_hash {
+                            continue;
+                        }
+                        if let Some(candidate) = records.get(*record) {
+                            found = Some(candidate.id());
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                found
+            }
+        };
+        if candidate == Some(identity) {
+            return true;
+        }
+    }
+    false
 }
 
 fn committed_hash_contains(
@@ -1107,8 +1222,9 @@ fn stage_committed_identities(
     macro_rules! stage_model {
         ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
             for (offset, entity) in candidate.$home.$field.iter().enumerate() {
-                let index = base.$home.$field.len() + offset;
-                staged.push((identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index)));
+                if let Some(index) = base.$home.$field.len().checked_add(offset) {
+                    staged.push((identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index)));
+                }
             }
         )*};
     }
@@ -1132,15 +1248,16 @@ fn stage_committed_identities(
                     .and_then(|namespace| namespace.arenas().get(arena))
                     .map_or(0, Vec::len);
                 for (offset, record) in records.iter().enumerate() {
-                    let record_position = start + offset;
-                    staged.push((
-                        identity_hash(record.id()),
-                        CommittedIdentity::Native {
-                            namespace_hash,
-                            arena_hash,
-                            record: record_position,
-                        },
-                    ));
+                    if let Some(record_position) = start.checked_add(offset) {
+                        staged.push((
+                            identity_hash(record.id()),
+                            CommittedIdentity::Native {
+                                namespace_hash,
+                                arena_hash,
+                                record: record_position,
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -1208,7 +1325,10 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
                 ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
                     let start = starts[<$ty as EntitySchema>::KIND.index()];
                     for (offset, entity) in self.base.borrow().$home.$field.get(start..).ok_or_else(|| CodecError::malformed("append-only staging removed an arena prefix"))?.iter().enumerate() {
-                        identities.insert(identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, start + offset));
+                        let index = start
+                            .checked_add(offset)
+                            .ok_or_else(|| CodecError::malformed("committed entity index overflow"))?;
+                        identities.insert(identity_hash(entity.identity()), CommittedIdentity::entity(<$ty as EntitySchema>::KIND, index));
                     }
                 )*};
             }
@@ -1219,10 +1339,21 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
 
     fn commit_draft<T>(
         &mut self,
-        mut draft: ModelDraft,
+        draft: ModelDraft,
         ctx: &DecodeContext<'_>,
         before_apply: impl FnOnce() -> T,
     ) -> Result<Result<T, DraftError>, CodecError> {
+        Ok(self
+            .commit_draft_or_return(draft, ctx, before_apply)?
+            .map_err(|(_, error)| error))
+    }
+
+    fn commit_draft_or_return<T>(
+        &mut self,
+        mut draft: ModelDraft,
+        ctx: &DecodeContext<'_>,
+        before_apply: impl FnOnce() -> T,
+    ) -> Result<Result<T, (ModelDraft, DraftError)>, CodecError> {
         self.ensure_identities()?;
         let base = self.base.borrow_mut();
         let identities = self
@@ -1230,21 +1361,28 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
             .as_mut()
             .ok_or_else(|| CodecError::Malformed("committed identity index is absent".into()))?;
         let staged = match draft.validate_with_contains(
-            |hash, identity| {
-                committed_hash_contains(base, &self.unknowns, identities, hash, identity)
+            |hash, identity, kind| {
+                committed_hash_contains_target(
+                    base,
+                    &self.unknowns,
+                    identities,
+                    hash,
+                    identity,
+                    kind,
+                )
             },
             ctx,
         )? {
             Ok(staged) => staged,
-            Err(error) => return Ok(Err(error)),
+            Err(error) => return Ok(Err((draft, error))),
         };
         let lengths = ModelCheckpoint::capture(base).lengths;
         let transferred = before_apply();
         for (hash, slot) in staged {
-            identities.insert(
-                hash,
-                CommittedIdentity::entity(slot.kind, lengths[slot.kind.index()] + slot.index),
-            );
+            let index = lengths[slot.kind.index()]
+                .checked_add(slot.index)
+                .ok_or_else(|| CodecError::malformed("committed entity index overflow"))?;
+            identities.insert(hash, CommittedIdentity::entity(slot.kind, index));
         }
         base.geometry.append(draft.staged.geometry);
         base.model.append(draft.staged.model);

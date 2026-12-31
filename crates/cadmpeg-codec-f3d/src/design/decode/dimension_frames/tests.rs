@@ -140,6 +140,36 @@ fn face_recipe_decodes_dynamic_group_reference_sequence() {
 }
 
 #[test]
+fn grouped_recipe_prefix_predicate_skips_adjacent_recipes_run() {
+    let mut prefix = vec![0; 10];
+    // adjacent_recipes run: repeated count=0, count=1 with marked ref to 500
+    prefix.extend_from_slice(&0u32.to_le_bytes());
+    prefix.extend_from_slice(&1u32.to_le_bytes());
+    prefix.push(1);
+    prefix.extend_from_slice(&500u32.to_le_bytes());
+    prefix.extend_from_slice(&[0; 6]);
+    // Grouped header (group_count = 4)
+    prefix.extend_from_slice(&1u32.to_le_bytes());
+    prefix.extend_from_slice(&4u32.to_le_bytes());
+    for (selector, token, reference) in [
+        (1u32, "97", 302u32),
+        (2, "88", 302),
+        (3, "10", 302),
+        (1, "8", 302),
+    ] {
+        prefix.extend_from_slice(&1u32.to_le_bytes());
+        prefix.extend_from_slice(&selector.to_le_bytes());
+        prefix.extend_from_slice(token.as_bytes());
+        prefix.extend_from_slice(&[0; 4]);
+        prefix.extend_from_slice(&1u32.to_le_bytes());
+        prefix.extend_from_slice(&reference.to_le_bytes());
+    }
+    prefix.extend_from_slice(&0u32.to_le_bytes());
+    assert!(!super::decode_recipe_references(&prefix, 1_000).is_empty());
+    assert!(super::is_grouped_recipe_reference_frame(&prefix));
+}
+
+#[test]
 fn dimension_annotation_frame_links_nullable_loci_to_governing_owner() {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -682,6 +712,7 @@ fn a_recipe_name_joins_only_the_tag_with_its_discriminator() {
     }
 }
 
+mod grouped_prefix;
 mod metadata;
 mod null_locus;
 mod null_owner_parameter;
@@ -870,4 +901,19 @@ fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
     let other = RecipeTags::new(&tags[1..]);
     assert_eq!(faces(&other, &names), ["f3d:brep:entity#20"]);
     assert!(faces(&other, &[]).is_empty());
+}
+
+#[test]
+fn recipe_envelope_reads_the_program_after_the_family_name_and_drops_a_longer_one() {
+    let mut bytes = vec![0u8; 23];
+    bytes[11..15].copy_from_slice(&4u32.to_le_bytes());
+    bytes[15..19].copy_from_slice(b"name");
+    bytes[19..23].copy_from_slice(&7i32.to_le_bytes());
+    let kept = super::recipe_envelope(&bytes, 0, 15, 4, 23, 4).unwrap();
+    assert_eq!(kept.prefix_offset, 11);
+    assert!(kept.prefix_bytes.is_empty());
+    assert!(kept.references.is_empty());
+    assert_eq!(kept.program_at, 19);
+    assert_eq!(kept.program, vec![7]);
+    assert!(super::recipe_envelope(&bytes, 0, 15, 4, 23, 3).is_none());
 }

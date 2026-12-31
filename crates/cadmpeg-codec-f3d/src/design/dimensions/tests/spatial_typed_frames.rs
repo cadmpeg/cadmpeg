@@ -178,6 +178,7 @@ impl Spatial {
                 curves: &self.curves,
                 entities: &[],
             },
+            &[],
             &[sketch],
             &self.entities,
             EPS_DIMENSION_PROJECTION_LINEAR,
@@ -248,7 +249,13 @@ fn a_typed_frame_replaces_the_repeated_length_of_a_spatial_sketch() {
             parameter: square.parameter(),
         }
     );
-    assert_eq!(conflicts, TypedFrameConflicts::default());
+    assert_eq!(
+        conflicts,
+        TypedFrameConflicts {
+            found_by_size: [searched.id.as_str().to_owned()].into(),
+            ..TypedFrameConflicts::default()
+        }
+    );
 
     let lines = Definition::ParallelLineDistance {
         first: id(50),
@@ -564,4 +571,85 @@ fn a_spatial_typed_frame_yields_to_the_planar_relations_that_it_cannot_replace()
         assert!(read.conflicts.replaced.is_empty());
         assert!(read.stated_frames.is_empty());
     }
+}
+
+#[test]
+fn spatial_fallback_preserves_frame_driven_state() {
+    use crate::design::sketches::{SketchEntity, SketchGeometry};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::math::Point2;
+
+    let mut spatial = Spatial::new("Linear Dimension-2", &[]);
+    spatial.parameter = spatial
+        .parameter
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // Spatial line has length 25 mm (does not match 10 mm frame), while the planar
+    // entity has length 10 mm so source_constraints emits DistanceLoci and the
+    // spatial pass drops it into the companion-payload missing-parameter fallback.
+    spatial = spatial.with_line(50, [[0.0, 0.0, 0.0], [25.0, 0.0, 0.0]]);
+    let bytes = measured(1, 1.0);
+    let mut driven = frame_of(FIRST, &[50], bytes);
+    driven.owner_reference = SKETCH_ENTITY;
+    let placement = placement();
+    let planar_line = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:planar-line#50").unwrap(),
+        crate::record_ids::neutral_sketch_id(&placement),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
+    )
+    .with_native_ref(Some(spatial.curves[0].id.clone()));
+    let sketch = SpatialSketch {
+        id: neutral_spatial_sketch_id(&placement),
+        name: None,
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: Some(placement.id.clone()),
+    };
+    let read = crate::design::dimensions::project_spatial_dimension_constraints(
+        &DimensionConstraintInputs {
+            placements: std::slice::from_ref(&placement),
+            parameters: std::slice::from_ref(&spatial.parameter),
+            owners: &[owner(1.0)],
+            pairs: &[],
+            groups: &[],
+            annotation_frames: &[driven],
+            null_pairs: &[],
+            companions: &[companion().bound(DesignCompanionPayload::new(58, 200, Vec::new()))],
+            recipe_records: &[],
+            points: &spatial.points,
+            curves: &spatial.curves,
+            entities: &[planar_line],
+        },
+        &[],
+        &[sketch],
+        &spatial.entities,
+        EPS_DIMENSION_PROJECTION_LINEAR,
+    );
+    let [constraint] = read.constraints.as_slice() else {
+        panic!("one constraint: {:#?}", read.constraints);
+    };
+    assert!(
+        constraint.id.as_str().ends_with("companion-payload"),
+        "expected missing-parameter fallback constraint, got {}",
+        constraint.id
+    );
+    assert_eq!(constraint.driving, Some(false));
+}
+
+#[test]
+fn a_spatial_dimension_without_operands_reports_that_they_were_found_by_size() {
+    let (relation, conflicts) = square().project(&[]);
+    assert!(
+        !matches!(relation.definition, Definition::Native { .. }),
+        "{relation:#?}"
+    );
+    assert_eq!(
+        conflicts.found_by_size,
+        [relation.id.to_string()].into_iter().collect()
+    );
 }

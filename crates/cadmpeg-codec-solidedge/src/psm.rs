@@ -6,18 +6,22 @@
 //! grammar the specification states; the caller turns that into a loss. A
 //! count read from the stream is checked against the bytes that remain before
 //! any loop runs, and no collection is sized from a parsed count.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_container::compound::CompoundStreamEntry;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::layout::{
     cluster_header, cluster_table_entry, cluster_table_header, object_frame, space_map_header,
     space_map_item, type_compact_record, type_declaration,
     type_table_section_header as section_header,
 };
+use crate::loss::SolidEdgeLossCode;
 
 /// The stream that maps cluster streams to their space-map identifiers (§3.1).
 const CLUSTER_TABLE_STREAM: &str = "PSMclustertable";
@@ -34,6 +38,7 @@ const FORM_SHIFT: u32 = 6;
 
 /// Low bits of an object identifier that hold its serial (§3.1).
 const SERIAL_BITS: u32 = 13;
+const SERIAL_MASK: u32 = (1_u32 << SERIAL_BITS) - 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SpaceItem {
@@ -58,7 +63,12 @@ impl SpaceMap {
         let free = usize::from(View::u16_le_at(bytes, space_map_header::FREE_COUNT)?);
         let first_free = space_map_header::LEN;
         let mut at = first_free.checked_add(free.checked_mul(2)?)?;
-        if count > bytes.len().checked_sub(at)? / space_map_item::LEN {
+        if count
+            > bytes
+                .len()
+                .checked_sub(at)?
+                .checked_div(space_map_item::LEN)?
+        {
             return None;
         }
         let free = (first_free..at)
@@ -244,14 +254,18 @@ pub(crate) fn open_cluster_maps<'a, 's>(
 }
 
 /// The space-map stream path of cluster `cluster_id` (§3.1).
-fn space_map_stream(cluster_id: u32) -> Option<String> {
-    (cluster_id >> (u32::BITS - SERIAL_BITS) == 0)
-        .then(|| format!("PSMspacemap/{:#010x}", cluster_id << SERIAL_BITS))
+pub(crate) fn space_map_stream(cluster_id: u32) -> Option<String> {
+    let shift: u32 = u32::BITS.checked_sub(SERIAL_BITS)?;
+    if cluster_id.checked_shr(shift)? != 0 {
+        return None;
+    }
+    let shifted: u32 = cluster_id.checked_shl(SERIAL_BITS)?;
+    Some(format!("PSMspacemap/{shifted:#010x}"))
 }
 
-/// Parse `PSMclustertable` and return the cluster identifiers assigned to
-/// `PSMcluster0`, in stored order (§3.1).
-fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
+/// Parse `PSMclustertable` into `(stream_name, cluster_ids)` entries in stored
+/// order (§3.1).
+pub(crate) fn cluster_entries(bytes: &[u8]) -> Option<Vec<(String, Vec<u32>)>> {
     if bytes.get(..cluster_table_header::MAGIC_VALUE.len())? != cluster_table_header::MAGIC_VALUE {
         return None;
     }
@@ -260,10 +274,15 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
         return None;
     }
     let mut at = cluster_table_header::LEN;
-    if count > bytes.len().checked_sub(at)? / cluster_table_entry::LEN {
+    if count
+        > bytes
+            .len()
+            .checked_sub(at)?
+            .checked_div(cluster_table_entry::LEN)?
+    {
         return None;
     }
-    let mut found = None;
+    let mut entries = Vec::new();
     for expected in 0..count {
         if *bytes.get(at.checked_add(cluster_table_entry::FLAG)?)?
             != cluster_table_entry::FLAG_VALUE
@@ -283,17 +302,12 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
             at.checked_add(cluster_table_entry::LEN)?,
             4,
         )?;
-        let (name_raw, name_end) = crate::counted_rows(
+        let (raw_name, name_end) = crate::counted_utf16_bytes(
             bytes,
             at.checked_add(cluster_table_entry::NAME_LEN)?,
             name_at,
-            1,
         )?;
-        let name_len = name_raw.len();
-        if name_len % 2 != 0 || name_raw.get(name_len.checked_sub(2)?..) != Some(&[0, 0]) {
-            return None;
-        }
-        let name = cadmpeg_core::decode::utf16le(&name_raw[..name_len - 2])?;
+        let name = raw_name.strip_suffix('\0')?;
         if name.contains('\0') {
             return None;
         }
@@ -306,16 +320,29 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
             }
             cids.push(cid);
         }
+        entries.push((name.to_owned(), cids));
+        at = name_end;
+    }
+    (at == bytes.len()).then_some(entries)
+}
+
+/// Parse `PSMclustertable` and return the cluster identifiers assigned to
+/// `PSMcluster0`, in stored order (§3.1).
+fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
+    let mut found = None;
+    for (name, cids) in cluster_entries(bytes)? {
         if name == CLUSTER_ZERO_NAME {
             if found.is_some() || cids.is_empty() {
                 return None;
             }
             found = Some(cids);
         }
-        at = name_end;
     }
-    (at == bytes.len()).then_some(found?)
+    found
 }
+
+const OBJECT_WORK_FLOOR: usize = 1 << 24;
+const OBJECT_WORK_PER_BYTE: usize = 64;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Cluster<'a> {
@@ -323,6 +350,7 @@ pub(crate) struct Cluster<'a> {
     items: Vec<SpaceItem>,
     by_id: BTreeMap<u32, usize>,
     free_lists: BTreeMap<u32, &'a BTreeSet<u16>>,
+    work: Rc<WorkBudget>,
 }
 
 impl<'a> Cluster<'a> {
@@ -330,6 +358,18 @@ impl<'a> Cluster<'a> {
     /// by `PSMclustertable` (§3.1). An object whose frame does not match its
     /// item is unreadable on its own; the cluster stays readable.
     pub(crate) fn parse_many(bytes: &'a [u8], maps: &'a [(u32, SpaceMap)]) -> Option<Self> {
+        let work = bytes
+            .len()
+            .checked_mul(OBJECT_WORK_PER_BYTE)?
+            .checked_add(OBJECT_WORK_FLOOR)?;
+        Self::parse_with_work(bytes, maps, work)
+    }
+
+    pub(crate) fn parse_with_work(
+        bytes: &'a [u8],
+        maps: &'a [(u32, SpaceMap)],
+        work: usize,
+    ) -> Option<Self> {
         if View::u32_le_at(bytes, cluster_header::MAGIC)? != cluster_header::MAGIC_VALUE {
             return None;
         }
@@ -363,6 +403,7 @@ impl<'a> Cluster<'a> {
             items,
             by_id,
             free_lists,
+            work: Rc::new(WorkBudget::new(work)),
         })
     }
 
@@ -379,7 +420,7 @@ impl<'a> Cluster<'a> {
         if bytes.len() < object_frame::LEN {
             return None;
         }
-        let form = item.form_word >> FORM_SHIFT;
+        let form = item.form_word.checked_shr(FORM_SHIFT)?;
         let framed = View::u16_le_at(bytes, object_frame::TAG)? == object_frame::TAG_VALUE
             && View::u16_le_at(bytes, object_frame::FORM)? == form
             && View::u32_le_at(bytes, object_frame::OBJECT_ID)? == item.id;
@@ -392,8 +433,10 @@ impl<'a> Cluster<'a> {
     }
 
     pub(crate) fn is_freed(&self, id: u32) -> bool {
-        let serial = id & ((1 << SERIAL_BITS) - 1);
-        let cluster = id >> SERIAL_BITS;
+        let serial: u32 = id & SERIAL_MASK;
+        let Some(cluster) = id.checked_shr(SERIAL_BITS) else {
+            return false;
+        };
         !self.by_id.contains_key(&id)
             && self.free_lists.get(&cluster).is_some_and(|free| {
                 u16::try_from(serial).is_ok_and(|serial| free.contains(&serial))
@@ -426,6 +469,40 @@ impl<'a> Cluster<'a> {
         })
     }
 
+    pub(crate) fn charge_reads(&self, units: usize) -> bool {
+        self.work.charge_by(units)
+    }
+
+    pub(crate) fn charge_scan(&self, object: &Object<'_>) -> Result<(), String> {
+        if self.charge_reads(object.bytes.len()) {
+            Ok(())
+        } else {
+            Err(format!(
+                "the object-read work limit was reached at object {:#x}",
+                object.id
+            ))
+        }
+    }
+
+    pub(crate) fn reads_exhausted(&self) -> bool {
+        self.work.exhausted()
+    }
+
+    pub(crate) fn state_losses(&self, losses: &mut Vec<LossNote>) {
+        if self.reads_exhausted() {
+            let loss = SolidEdgeLossCode::ObjectReadsCapped.note(
+                "the PSM object-read work limit was reached; remaining shared-record scans are not transferred",
+            );
+            if losses.iter().all(|existing| existing.code != loss.code) {
+                losses.push(loss);
+            }
+        }
+    }
+
+    pub(crate) fn item_count(&self) -> usize {
+        self.items.len()
+    }
+
     pub(crate) fn objects(&self) -> impl Iterator<Item = Object<'a>> + '_ {
         (0..self.items.len()).filter_map(|index| self.object_at(index))
     }
@@ -442,7 +519,12 @@ impl TypeTable {
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         let declared = section_count(bytes, 0)?;
         let mut at = section_header::LEN;
-        if declared > bytes.len().checked_sub(at)? / type_declaration::LEN {
+        if declared
+            > bytes
+                .len()
+                .checked_sub(at)?
+                .checked_div(type_declaration::LEN)?
+        {
             return None;
         }
         let mut names = Vec::new();
@@ -534,11 +616,14 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
         "Hole2d Object" => "CLSID_JHole2d",
         "KeyPoint Constraint" => "CLSID_JKeyPoint2d",
         "OnElement Constraint" => "CLSID_JPointOn2d",
+        "AlignHorizontal Constraint" => "CLSID_JAlignHz2d",
+        "AlignVertical Constraint" => "CLSID_JAlignVt2d",
         "Horizontal Constraint" => "CLSID_JHoriz2d",
         "Vertical Constraint" => "CLSID_JVert2d",
         "Concentric Constraint" => "CLSID_JConcentric2d",
         "Equal Constraint" => "CLSID_JEqual2d",
         "Parallel Constraint" => "CLSID_JParallel2d",
+        "Perpendicular Constraint" => "CLSID_JPerpendicular2d",
         "Tangent Constraint" => "CLSID_JTangent2d",
         "ReferenceAxisObject" => "CLSID_JMRefAxis",
         "Rectangular Pattern Object" => "CLSID_JPattern2d",
@@ -546,6 +631,7 @@ fn assumed_layout(name: &str) -> Option<&'static str> {
         "Hole Data Holder" => "CLSID_JMHolePropData",
         "TopologyProxyObject" => "CLSID_JMTopologyProxy",
         "Construction object" => "CLSID_JMConstruction",
+        "linear key-point extent Object" => "CLSID_JMKeyPointExtent",
         _ => return None,
     })
 }

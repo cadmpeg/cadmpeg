@@ -36,7 +36,6 @@ fn pending_replay(external_ids: &[u32]) -> FeatureDefinition {
         trim_vertices: None,
         order_table: Some(FeatureOrderTable {
             declared_count: u32::try_from(external_ids.len()).expect("fixture value fits u32"),
-            has_prototype: false,
             entity_ref: Some(1),
             rows: external_ids
                 .iter()
@@ -380,4 +379,69 @@ fn bind_definition_owners_rejects_already_claimed_owner() {
     let external =
         bind_definition_owners(vec![external_candidate], &geometry, &BTreeSet::from([42]));
     assert_eq!(external[0].identity.owner_feature_id(), None);
+}
+
+#[test]
+fn a_feature_owns_the_copy_of_its_sketch_that_lies_on_its_own_datum() {
+    use crate::feature::definitions::bind_replay_sections;
+    use crate::feature::rows::{FeatureGeometryTable, FeatureGeometryTableKind};
+
+    let on_plane = |plane, external_ids: &[u32]| FeatureDefinition {
+        section_3d: Some(FeatureSection3d {
+            sketch_plane_entity_id: Some(plane),
+            ..crate::test_support::blank_section()
+        }),
+        ..pending_replay(external_ids)
+    };
+    let lists = |feature_id, plane| FeatureGeometryTable {
+        feature_id,
+        kind: FeatureGeometryTableKind::DatumIds(Some(vec![plane])),
+        count: 1,
+        entity_class: 1,
+        offset: 0,
+    };
+    // The extrusion 42 uses the curves of sketch 30.
+    let owners_of =
+        |own_copy: &[u32], bound: &[FeatureDefinition], geometry: &[FeatureGeometryTable]| {
+            bind_replay_sections(
+                vec![on_plane(32, &[9, 10]), on_plane(44, own_copy)],
+                bound,
+                &[generated_entity_table(42, &[9, 10])],
+                geometry,
+            )
+            .iter()
+            .map(|definition| {
+                (
+                    definition.identity.owner_feature_id(),
+                    definition.identity.id(),
+                )
+            })
+            .collect::<Vec<_>>()
+        };
+
+    // The extrusion still names its section, whether its own copy has an
+    // order table or not.
+    for own_copy in [&[9, 10], [].as_slice()] {
+        assert_eq!(
+            owners_of(own_copy, &[], &[lists(30, 32), lists(42, 44)]),
+            [(Some(30), 0), (Some(42), 42)]
+        );
+    }
+    let owners = |bound: &[FeatureDefinition], geometry: &[FeatureGeometryTable]| {
+        owners_of(&[], bound, geometry)
+    };
+    // Without a table of the extrusion, the equal curves decide.
+    assert_eq!(owners(&[], &[lists(30, 32)]), [(Some(42), 42), (None, 0)]);
+    // A section that is already bound keeps the extrusion.
+    let bound = FeatureDefinition {
+        identity: DefinitionIdentity::Parsed {
+            schema_id: None,
+            owner_feature_id: Some(42),
+        },
+        ..on_plane(44, &[])
+    };
+    assert_eq!(
+        owners(&[bound], &[lists(30, 32), lists(42, 44)]),
+        [(Some(30), 0), (None, 0)]
+    );
 }

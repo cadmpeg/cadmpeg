@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component occurrences that a Remove takes out of the product.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -160,7 +161,9 @@ impl CappedNotes {
             .iter_mut()
             .find(|(other, first, _)| *other == reason && first.code == note.code)
         {
-            *count += 1;
+            if let Some(next) = count.checked_add(1) {
+                *count = next;
+            }
         } else {
             self.further.push((reason, note, 1));
         }
@@ -265,10 +268,7 @@ fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
 /// The records that the type-table rows of `meta` with the type `guid`
 /// register.
 fn registered<'a>(meta: &'a MetaStream, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
-    meta.types
-        .iter()
-        .filter(move |row| row.is_type(guid))
-        .flat_map(|row| row.entities.values().copied())
+    meta.entities_for_guid(guid)
 }
 
 /// What the timelines tell of the items after a rolled-back item.
@@ -371,7 +371,9 @@ impl StreamScopes {
                 None => Following::Unread,
             });
         }
-        self.timelines += 1;
+        if let Some(next) = self.timelines.checked_add(1) {
+            self.timelines = next;
+        }
     }
 
     /// Why the timelines do not support the state of the Remove `entity`,
@@ -686,7 +688,7 @@ impl RemovalKey<'_> {
     pub(super) fn source_relation(&self, record: &[u8], typed: bool) -> Option<(u64, bool)> {
         [PLAIN_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN]
             .into_iter()
-            .take(1 + usize::from(typed))
+            .take(if typed { 2 } else { 1 })
             .find_map(|width| {
                 let start = self.at.checked_sub(width)?;
                 let mut at = start;
@@ -711,7 +713,8 @@ pub(super) fn removal_key(record: &[u8]) -> Option<RemovalKey<'_>> {
     let mut keys = memchr::memmem::find_iter(record, &length).filter_map(|key_at| {
         let (key, zeros_at) = lp_utf16_bounded_view(record, key_at, 36..=36, Utf16Controls::Allow)?;
         let history_at = zeros_at.checked_add(KEY_ZEROS)?;
-        let kind_at = history_at.checked_add(run::KIND_LENGTH - run::HISTORY_STATE)?;
+        let kind_delta = run::KIND_LENGTH.checked_sub(run::HISTORY_STATE)?;
+        let kind_at = history_at.checked_add(kind_delta)?;
         if !key.is_guid_hyphenated() || record.get(zeros_at..history_at)? != [0; KEY_ZEROS] {
             return None;
         }
@@ -821,12 +824,19 @@ pub(crate) fn apply_removals(
                 let removed = &mut placed[path];
                 removed.positions.push(position);
                 let occurrence = &occurrences[position];
-                removed.inner += usize::from(
+                if let Some(next) = removed.inner.checked_add(usize::from(
                     parents_of
                         .get(&occurrence.id)
                         .is_some_and(|parent| !roots.contains_key(parent)),
-                );
-                removed.own += usize::from(occurrence.suppressed != Some(true));
+                )) {
+                    removed.inner = next;
+                }
+                if let Some(next) = removed
+                    .own
+                    .checked_add(usize::from(occurrence.suppressed != Some(true)))
+                {
+                    removed.own = next;
+                }
             }
         },
     );

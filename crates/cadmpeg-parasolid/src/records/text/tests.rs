@@ -2,7 +2,7 @@
 //! Token readings of the text transmit form (`parasolid.md` §3.2).
 
 use super::{read, TextAssumptions, Tokens};
-use crate::records::fields::NULL_REAL;
+use crate::records::fields::NULL_REAL_BYTES as NULL_REAL;
 use crate::records::transcode::{Encoding, TransmitStop, TransmitStopReason};
 use crate::records::{DataType, PrimaryRecords};
 use crate::stream::{read as read_header, TransmitForm};
@@ -25,6 +25,7 @@ fn value(
         out,
         TextAssumptions {
             null_composites: tokens.null_composites,
+            comma_decimals: tokens.comma_decimals,
             ..TextAssumptions::default()
         },
     ))
@@ -57,6 +58,31 @@ fn a_pointer_is_the_logical_index_and_zero_is_null() {
     crate::pointer::write(&mut extended, 40_001).unwrap();
     assert_eq!(extended.len(), 4);
     assert_eq!(bytes("40000 ", DataType::Pointer), extended);
+}
+
+#[test]
+fn a_tag_is_a_logical_index_like_a_pointer() {
+    for text in ["0 ", "7 ", "40000 "] {
+        assert_eq!(bytes(text, DataType::Tag), bytes(text, DataType::Pointer));
+    }
+}
+
+#[test]
+fn a_text_tag_list_keeps_the_node_after_it() {
+    let text = format!("{EMBEDDED_HEADER}88 255 3 5 7 40000 0 13 255 2 3 0 1 0 0 5 0 0 0 1 0");
+    let (binary, stop, assumed) = read_stream(text.as_bytes());
+    assert_eq!(stop, None);
+    assert_eq!(assumed, TextAssumptions::default());
+    let records = PrimaryRecords::read(&binary).unwrap().unwrap();
+    assert!(records.is_complete());
+    let kinds: Vec<_> = records.nodes().map(|node| node.kind()).collect();
+    assert_eq!(kinds, [88, 13]);
+    let tags = records.nodes().next().unwrap();
+    let range = tags.variable_range("values", DataType::Tag).unwrap();
+    let mut expected = vec![0, 8];
+    crate::pointer::write(&mut expected, 40_001).unwrap();
+    expected.extend([0, 1]);
+    assert_eq!(&binary[range], expected);
 }
 
 #[test]
@@ -253,22 +279,33 @@ fn a_variable_field_declaration_reads_its_transmit_flag_as_a_logical() {
 }
 
 #[test]
-fn text_user_fields_strip_zero_words_and_refuse_nonzero_words() {
+fn text_user_fields_strip_zero_words_and_flag_nonzero_words() {
     let header = "T27 : TRANSMIT FILE (partition)17 SCH_999_999_13006250 1 ";
     let text = format!("{header}13 255 2 3 0 1 0 0 5 0 0 0 0 1 0");
-    let (binary, stop, assumed) = read_stream(text.as_bytes());
-    assert_eq!(stop, None);
-    assert_eq!(assumed, TextAssumptions::default());
-    let records = PrimaryRecords::read(&binary).unwrap().unwrap();
+    let arena = DecodeArena::new();
+    let (ctx, view) =
+        DecodeContext::from_root_bytes(text.as_bytes(), &arena, &DecodePolicy::service()).unwrap();
+    let zero = read(&ctx, view).unwrap();
+    assert_eq!(zero.stop, None);
+    assert_eq!(zero.assumed, TextAssumptions::default());
+    assert_eq!(zero.user_field_words, 1);
+    assert!(!zero.nonzero_user_fields);
+    let records = PrimaryRecords::read(zero.binary.window()).unwrap().unwrap();
     assert!(records.is_complete());
     assert_eq!(records.nodes().count(), 1);
 
     let nonzero = format!("{header}13 255 2 3 0 1 0 0 5 0 0 0 42 1 0");
-    let (_, stop, _) = read_stream(nonzero.as_bytes());
-    assert_eq!(
-        stop.unwrap().reason,
-        TransmitStopReason::UserFields { size: 1 }
-    );
+    let arena = DecodeArena::new();
+    let (ctx, view) =
+        DecodeContext::from_root_bytes(nonzero.as_bytes(), &arena, &DecodePolicy::service())
+            .unwrap();
+    let nz = read(&ctx, view).unwrap();
+    assert_eq!(nz.stop, None);
+    assert_eq!(nz.user_field_words, 1);
+    assert!(nz.nonzero_user_fields);
+    let records = PrimaryRecords::read(nz.binary.window()).unwrap().unwrap();
+    assert!(records.is_complete());
+    assert_eq!(records.nodes().count(), 1);
 }
 
 #[test]
@@ -321,4 +358,28 @@ fn a_stream_that_opens_with_another_byte_has_no_header() {
     let (binary, stop, _) = read_stream(b"PS");
     assert!(binary.is_empty());
     assert_eq!(stop.unwrap().reason, TransmitStopReason::Header);
+}
+
+#[test]
+fn real_tokens_accept_locale_comma_decimals_and_integers_reject_them() {
+    for (token, expected) in [
+        ("0,25 ", 0.25_f64),
+        ("-0,0238\n100 ", -0.02381_f64),
+        ("+1,5e-3 ", 1.5e-3_f64),
+        (",0015 ", 0.0015_f64),
+    ] {
+        let (bytes, assumed) = value(token, DataType::Real).unwrap();
+        assert_eq!(f64::from_be_bytes(bytes.try_into().unwrap()), expected);
+        assert_eq!(assumed.comma_decimals, 1);
+    }
+    for invalid in ["0,5.2 ", "0.5,2 ", "1,2,3 "] {
+        assert_eq!(
+            value(invalid, DataType::Real),
+            Err(TransmitStopReason::InvalidToken)
+        );
+    }
+    assert_eq!(
+        value("1,5 ", DataType::Integer),
+        Err(TransmitStopReason::InvalidToken)
+    );
 }

@@ -9,6 +9,8 @@
 //! every loop. Cylinders, cones and procedural carriers periodic in `u` follow the periodic
 //! rules of [`periodic`], NURBS carriers the finite-domain rules of [`finite`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod closed;
 mod finite;
 mod lifts;
@@ -296,36 +298,17 @@ fn loop_sample(points: &[[f64; 2]], closed: bool) -> Option<[f64; 2]> {
 }
 
 fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> Measure<bool>) -> Measure<usize> {
-    let mut outer = None;
-    let mut nested = Vec::new();
-    for (i, ring) in rings.iter().enumerate() {
-        let mut all = true;
-        let mut first = None;
-        let mut multiple = false;
-        for (j, other) in rings.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            if contains(ring, other)? {
-                multiple |= first.replace(j).is_some();
-            } else {
-                all = false;
-            }
-            if multiple && !all {
-                break;
-            }
-        }
-        if all {
-            if outer.replace(i).is_some() {
-                return Err(invalid("no single loop encloses every other loop"));
-            }
-        } else if let Some(j) = first {
-            nested.push((j, multiple));
-        }
-    }
-    let outer = outer.ok_or_else(|| invalid("no single loop encloses every other loop"))?;
-    if nested.iter().any(|&(j, multiple)| multiple || j != outer) {
+    let nesting = cadmpeg_ir::design::regions::nesting::Nesting::try_new(rings.len(), |i, j| {
+        contains(&rings[i], &rings[j])
+    })?;
+    let outer = nesting
+        .outermost()
+        .ok_or_else(|| invalid("no single loop encloses every other loop"))?;
+    if nesting.deepest() > 1 {
         return Err(invalid("one hole contains another"));
+    }
+    if nesting.inside(outer).len().checked_add(1_usize) != Some(rings.len()) {
+        return Err(invalid("no single loop encloses every other loop"));
     }
     Ok(outer)
 }

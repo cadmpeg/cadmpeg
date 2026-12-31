@@ -3,21 +3,25 @@
 //! of one sketch whose solve is current, and the picked sketch curves that
 //! are no line segments.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, EntityDefinition, EntityForm, PlanarCurve, SketchEntity, SketchSpace,
     SpatialCurve,
 };
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Selection};
-use cadmpeg_ir::geometry::InlineCurve;
-use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point;
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::{InlineCurve, SolvedCurveGeometry};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::super::index::DesignIndex;
 use super::super::picks;
-use super::{link, Shape};
+use super::{collinear_points, link, Shape};
 
 #[derive(Clone, Copy)]
 enum Curve<'a> {
@@ -42,65 +46,53 @@ fn clamped(knots: &[f64], degree: u32) -> Option<[f64; 2]> {
     (knots.first() == Some(&start) && knots.last() == Some(&end)).then_some([start, end])
 }
 
-fn ends(curve: Curve<'_>) -> Option<Ends> {
+fn ends(curve: Curve<'_>) -> Result<Option<Ends>, cadmpeg_core::decode::ResourceLimit> {
     match curve {
-        Curve::Planar(curve) => planar_ends(curve),
+        Curve::Planar(curve) => Ok(planar_ends(curve)),
         Curve::Spatial(SpatialCurve::Bounded(piece)) => spatial_ends(piece),
-        Curve::Spatial(SpatialCurve::Point(_)) => None,
+        Curve::Spatial(SpatialCurve::Point(_)) => Ok(None),
     }
 }
 
-fn spatial_ends(piece: &BoundedCurve) -> Option<Ends> {
+fn spatial_ends(piece: &BoundedCurve) -> Result<Option<Ends>, cadmpeg_core::decode::ResourceLimit> {
     let range = piece.range.map(|range| [range.lower(), range.upper()]);
-    let ellipse = |center: Point3, axis: Vector3, major: Vector3, radii: [f64; 2]| {
-        let minor = axis.cross(major);
-        let at = |angle: f64| {
-            let offset = major.scale(radii[0] * angle.portable_cos())
-                + minor.scale(radii[1] * angle.portable_sin());
-            Point3::new(
-                center.x + offset.x,
-                center.y + offset.y,
-                center.z + offset.z,
+    let eval_range = |geometry: &SolvedCurveGeometry, closed_if_unbounded: bool| {
+        let Some([start, end]) = range else {
+            return Ok(closed_if_unbounded.then_some(Ends::Closed));
+        };
+        let point = |t| {
+            Ok(
+                finite_or_refusal(curve_point(EvaluationAdmission::Standard, geometry, t))?
+                    .map(FinitePoint3::get),
             )
         };
-        range.map_or(Ends::Closed, |[start, end]| Ends::Two(at(start), at(end)))
+        let (Some(start), Some(end)) = (point(start)?, point(end)?) else {
+            return Ok(None);
+        };
+        Ok(Some(Ends::Two(start, end)))
     };
     match &piece.carrier {
-        InlineCurve::Line(line) => {
-            let (origin, direction) = (line.origin().get(), Vector3::from(line.direction()));
-            let at = |parameter: f64| {
-                let offset = direction.scale(parameter);
-                Point3::new(
-                    origin.x + offset.x,
-                    origin.y + offset.y,
-                    origin.z + offset.z,
-                )
-            };
-            range.map(|[start, end]| Ends::Two(at(start), at(end)))
-        }
-        InlineCurve::Circle(circle) => Some(ellipse(
-            circle.center().get(),
-            *circle.frame().axis().as_raw(),
-            *circle.frame().reference().as_raw(),
-            [circle.radius().get(); 2],
-        )),
-        InlineCurve::Ellipse(curve) => Some(ellipse(
-            curve.center().get(),
-            *curve.frame().axis().as_raw(),
-            *curve.frame().reference().as_raw(),
-            [curve.major_radius().get(), curve.minor_radius().get()],
-        )),
+        InlineCurve::Line(line) => eval_range(&SolvedCurveGeometry::Line(*line), false),
+        InlineCurve::Circle(circle) => eval_range(&SolvedCurveGeometry::Circle(*circle), true),
+        InlineCurve::Ellipse(curve) => eval_range(&SolvedCurveGeometry::Ellipse(*curve), true),
         InlineCurve::Nurbs(nurbs) if !nurbs.periodic() => {
-            let whole = clamped(nurbs.knots().as_slice(), nurbs.degree())?;
+            let Some(whole) = clamped(nurbs.knots().as_slice(), nurbs.degree()) else {
+                return Ok(None);
+            };
             let points = nurbs.control_points();
-            range.is_none_or(|range| range == whole).then_some(())?;
-            Some(Ends::Two(points.first()?.get(), points.last()?.get()))
+            if !range.is_none_or(|range| range == whole) {
+                return Ok(None);
+            }
+            let (Some(first), Some(last)) = (points.first(), points.last()) else {
+                return Ok(None);
+            };
+            Ok(Some(Ends::Two(first.get(), last.get())))
         }
         InlineCurve::Nurbs(_)
         | InlineCurve::Parabola(_)
         | InlineCurve::Hyperbola(_)
         | InlineCurve::Polyline(_)
-        | InlineCurve::Transformed { .. } => None,
+        | InlineCurve::Transformed { .. } => Ok(None),
     }
 }
 
@@ -167,7 +159,7 @@ pub(super) fn shape<'a, O: MemberOrder>(
     index: &DesignIndex<'a>,
     selection: &'a Selection<O>,
     tolerance: f64,
-) -> Option<Shape> {
+) -> Result<Option<Shape>, cadmpeg_core::decode::ResourceLimit> {
     let picked = picks(selection);
     let regions = picked.iter().all(|pick| {
         pick.context.is_none()
@@ -177,40 +169,31 @@ pub(super) fn shape<'a, O: MemberOrder>(
             )
     });
     if !picked.is_empty() && regions {
-        return Some(Shape::Closed);
+        return Ok(Some(Shape::Closed));
     }
-    let entities = entities(index, selection)?;
+    let Some(entities) = entities(index, selection) else {
+        return Ok(None);
+    };
     let mut points = Vec::new();
     let mut curves = Vec::new();
     for (_, curve) in &entities {
-        match ends((*curve)?)? {
-            Ends::Closed if entities.len() == 1 => return Some(Shape::Closed),
-            Ends::Closed => return None,
-            Ends::Two(start, end) => {
+        let Some(curve) = *curve else {
+            return Ok(None);
+        };
+        match ends(curve)? {
+            Some(Ends::Closed) if entities.len() == 1 => return Ok(Some(Shape::Closed)),
+            Some(Ends::Closed) | None => return Ok(None),
+            Some(Ends::Two(start, end)) => {
                 let first = points.len();
+                let Some(second) = first.checked_add(1) else {
+                    return Ok(None);
+                };
                 points.extend([start, end]);
-                curves.push([first, first + 1]);
+                curves.push([first, second]);
             }
         }
     }
-    Some(link(&points, &curves, tolerance).shape)
-}
-
-fn collinear(points: &[Point3], tolerance: f64) -> Option<bool> {
-    let (&first, rest) = points.split_first()?;
-    let far = rest
-        .iter()
-        .copied()
-        .max_by(|a, b| first.distance(*a).total_cmp(&first.distance(*b)))?;
-    if first.distance(far) <= tolerance {
-        return None;
-    }
-    let direction = far.vector_from(first).unit()?;
-    Some(
-        points
-            .iter()
-            .all(|point| point.vector_from(first).cross(direction).norm() <= tolerance),
-    )
+    Ok(Some(link(&points, &curves, tolerance).shape))
 }
 
 fn straight(curve: Curve<'_>, tolerance: f64) -> Option<bool> {
@@ -232,28 +215,47 @@ fn straight(curve: Curve<'_>, tolerance: f64) -> Option<bool> {
         | PlanarCurve::Hyperbola { .. } => Some(false),
         PlanarCurve::Nurbs(nurbs) => {
             let points: Vec<Point3> = nurbs.control_points().into_iter().map(at).collect();
-            collinear(&points, tolerance)
+            collinear_points(&points, tolerance)
         }
         PlanarCurve::Point(_) | PlanarCurve::Spatial(_) => None,
     }
 }
 
 fn straight_piece(piece: &BoundedCurve, tolerance: f64) -> Option<bool> {
-    match &piece.carrier {
-        InlineCurve::Line(_) => Some(true),
-        InlineCurve::Circle(_)
-        | InlineCurve::Ellipse(_)
-        | InlineCurve::Parabola(_)
-        | InlineCurve::Hyperbola(_) => Some(false),
-        InlineCurve::Nurbs(nurbs) => {
-            let points: Vec<Point3> = nurbs
-                .control_points()
-                .into_iter()
-                .map(FinitePoint3::get)
-                .collect();
-            collinear(&points, tolerance)
+    let mut carrier = &piece.carrier;
+    let mut transform: Option<cadmpeg_ir::transform::Transform> = None;
+    loop {
+        match carrier {
+            InlineCurve::Line(_) => return Some(true),
+            InlineCurve::Circle(_)
+            | InlineCurve::Ellipse(_)
+            | InlineCurve::Parabola(_)
+            | InlineCurve::Hyperbola(_) => return Some(false),
+            InlineCurve::Nurbs(nurbs) => {
+                let points: Vec<Point3> = nurbs
+                    .control_points()
+                    .into_iter()
+                    .map(|point| match transform {
+                        Some(transform) => {
+                            transform.apply_point(point.get()).map(FinitePoint3::get)
+                        }
+                        None => Some(point.get()),
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                return collinear_points(&points, tolerance);
+            }
+            InlineCurve::Transformed {
+                basis,
+                transform: inner,
+            } => {
+                transform = Some(match transform {
+                    Some(outer) => outer.compose(*inner).ok()?,
+                    None => *inner,
+                });
+                carrier = basis;
+            }
+            InlineCurve::Polyline(_) => return None,
         }
-        InlineCurve::Polyline(_) | InlineCurve::Transformed { .. } => None,
     }
 }
 

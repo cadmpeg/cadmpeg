@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed Inventor-native structural records.
 
+pub(crate) mod arena;
 pub(crate) mod protein;
 pub(crate) mod ufrx;
 
@@ -15,13 +16,14 @@ use std::fmt::{Display, Formatter};
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::presentation::RenderingStyleExtension;
 
-fn single_state_record<T: serde::de::DeserializeOwned>(
+fn read_state_record<W: serde::de::DeserializeOwned, T>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
     arena: &str,
     name: &str,
+    build: impl FnOnce(W) -> Result<Result<T, String>, NativeConvertError>,
 ) -> Result<T, NativeConvertError> {
-    let [record] = <[_; 1]>::try_from(namespace.arena_as_for_decode::<T>(ctx, arena)?).map_err(
+    let [record] = <[_; 1]>::try_from(namespace.arena_as_for_decode::<W>(ctx, arena)?).map_err(
         |records: Vec<_>| {
             <serde_json::Error as serde::de::Error>::custom(format!(
                 "Inventor native data has {} {name} state records",
@@ -29,7 +31,7 @@ fn single_state_record<T: serde::de::DeserializeOwned>(
             ))
         },
     )?;
-    Ok(record)
+    build(record)?.map_err(|detail| <serde_json::Error as serde::de::Error>::custom(detail).into())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -700,18 +702,7 @@ pub(crate) struct PmAppRenderingStyleRecord {
     pub(crate) id: String,
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
-    segment_version_major: u8,
-    header_value: u32,
-    header_id: u16,
-    state: u8,
-    flags: u16,
-    values: [u16; 2],
-    default_state: u32,
-    value: u32,
-    name_reference: u32,
-    name: String,
-    comment: String,
-    long_name: String,
+    core: crate::presentation::RenderingStyleCore,
     extension: Option<RenderingStyleExtension>,
     suffix_len: u64,
     suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
@@ -719,45 +710,40 @@ pub(crate) struct PmAppRenderingStyleRecord {
 
 impl Serialize for PmAppRenderingStyleRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Out<'a> {
+            id: &'a str,
+            segment_token: &'a str,
+            record_ordinal: u32,
+            #[serde(flatten)]
+            core: &'a crate::presentation::RenderingStyleCore,
+            style_state: Option<u16>,
+            style_label: Option<&'a str>,
+            asset_guid: Option<&'a str>,
+            material_id: Option<&'a str>,
+            asset_library_id: Option<&'a str>,
+            style_values: Option<[u16; 2]>,
+            guid: Option<&'a str>,
+            suffix_len: u64,
+            suffix_sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
+        }
         let extension = self.extension.as_ref();
-        let mut fields = serializer.serialize_struct("PmAppRenderingStyleRecordWire", 24)?;
-        fields.serialize_field("id", &self.id)?;
-        fields.serialize_field("segment_token", self.segment_token.as_str())?;
-        fields.serialize_field("record_ordinal", &self.record_ordinal)?;
-        fields.serialize_field("segment_version_major", &self.segment_version_major)?;
-        fields.serialize_field("header_value", &self.header_value)?;
-        fields.serialize_field("header_id", &self.header_id)?;
-        fields.serialize_field("state", &self.state)?;
-        fields.serialize_field("flags", &self.flags)?;
-        fields.serialize_field("values", &self.values)?;
-        fields.serialize_field("default_state", &self.default_state)?;
-        fields.serialize_field("value", &self.value)?;
-        fields.serialize_field("name_reference", &self.name_reference)?;
-        fields.serialize_field("name", &self.name)?;
-        fields.serialize_field("comment", &self.comment)?;
-        fields.serialize_field("long_name", &self.long_name)?;
-        fields.serialize_field("style_state", &extension.map(|value| value.style_state))?;
-        fields.serialize_field(
-            "style_label",
-            &extension.map(|value| value.style_label.as_str()),
-        )?;
-        fields.serialize_field(
-            "asset_guid",
-            &extension.map(|value| value.asset_guid.as_str()),
-        )?;
-        fields.serialize_field(
-            "material_id",
-            &extension.map(|value| value.material_id.as_str()),
-        )?;
-        fields.serialize_field(
-            "asset_library_id",
-            &extension.map(|value| value.asset_library_id.as_str()),
-        )?;
-        fields.serialize_field("style_values", &extension.map(|value| value.style_values))?;
-        fields.serialize_field("guid", &extension.map(|value| value.guid.as_str()))?;
-        fields.serialize_field("suffix_len", &self.suffix_len)?;
-        fields.serialize_field("suffix_sha256", &self.suffix_sha256)?;
-        fields.end()
+        Out {
+            id: &self.id,
+            segment_token: self.segment_token.as_str(),
+            record_ordinal: self.record_ordinal,
+            core: &self.core,
+            style_state: extension.map(|value| value.style_state),
+            style_label: extension.map(|value| value.style_label.as_str()),
+            asset_guid: extension.map(|value| value.asset_guid.as_str()),
+            material_id: extension.map(|value| value.material_id.as_str()),
+            asset_library_id: extension.map(|value| value.asset_library_id.as_str()),
+            style_values: extension.map(|value| value.style_values),
+            guid: extension.map(|value| value.guid.as_str()),
+            suffix_len: self.suffix_len,
+            suffix_sha256: &self.suffix_sha256,
+        }
+        .serialize(serializer)
     }
 }
 
@@ -766,18 +752,8 @@ pub(crate) struct PmAppRenderingStyleRecordWire {
     pub(crate) id: String,
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
-    pub(crate) segment_version_major: u8,
-    pub(crate) header_value: u32,
-    pub(crate) header_id: u16,
-    pub(crate) state: u8,
-    pub(crate) flags: u16,
-    pub(crate) values: [u16; 2],
-    pub(crate) default_state: u32,
-    pub(crate) value: u32,
-    pub(crate) name_reference: u32,
-    pub(crate) name: String,
-    pub(crate) comment: String,
-    pub(crate) long_name: String,
+    #[serde(flatten)]
+    pub(crate) core: crate::presentation::RenderingStyleCore,
     pub(crate) style_state: Option<u16>,
     pub(crate) style_label: Option<String>,
     pub(crate) asset_guid: Option<String>,
@@ -825,8 +801,8 @@ impl TryFrom<PmAppRenderingStyleRecordWire> for PmAppRenderingStyleRecord {
             }
         };
         if let Some(detail) = rendering_style_issue(
-            wire.segment_version_major,
-            &wire.comment,
+            wire.core.segment_version_major,
+            &wire.core.comment,
             extension.is_some(),
         ) {
             return Err(detail.into());
@@ -835,18 +811,7 @@ impl TryFrom<PmAppRenderingStyleRecordWire> for PmAppRenderingStyleRecord {
             id: wire.id,
             segment_token: wire.segment_token,
             record_ordinal: wire.record_ordinal,
-            segment_version_major: wire.segment_version_major,
-            header_value: wire.header_value,
-            header_id: wire.header_id,
-            state: wire.state,
-            flags: wire.flags,
-            values: wire.values,
-            default_state: wire.default_state,
-            value: wire.value,
-            name_reference: wire.name_reference,
-            name: wire.name,
-            comment: wire.comment,
-            long_name: wire.long_name,
+            core: wire.core,
             extension,
             suffix_len: wire.suffix_len,
             suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::try_from(wire.suffix_sha256)
@@ -1666,14 +1631,13 @@ impl ActiveCarrierRecord {
     }
 
     pub(crate) fn read(namespace: &NativeNamespace) -> Result<Self, NativeConvertError> {
-        let [record] = <[_; 1]>::try_from(namespace.arena_as::<Self>("active_carrier")?).map_err(
-            |records: Vec<_>| {
+        let [record] = <[_; 1]>::try_from(namespace.arena_as::<Self>(arena::ACTIVE_CARRIER)?)
+            .map_err(|records: Vec<_>| {
                 serde_json::Error::custom(format!(
                     "active_carrier must contain exactly one record; found {}",
                     records.len()
                 ))
-            },
-        )?;
+            })?;
         Ok(record)
     }
 

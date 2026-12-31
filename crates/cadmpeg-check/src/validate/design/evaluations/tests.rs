@@ -463,6 +463,15 @@ fn current_states_list_bodies_of_the_current_geometry_once() {
 }
 
 #[test]
+fn a_scope_has_one_current_state_at_a_position() {
+    let mut ir = document();
+    let mut again = ir.design.scopes[0].current[0].clone();
+    again.bodies.clear();
+    ir.design.scopes[0].current.push(again);
+    assert_finding(&ir, "design.two-current-states-stand-one-position");
+}
+
+#[test]
 fn a_current_state_in_an_ordered_container_is_at_its_rollback() {
     let mut ir = document();
     ir.design.scopes[0].current[0].at = after("extrude");
@@ -655,6 +664,18 @@ fn ir_is_stateless_agrees_with_validation_on_uncached_suppression() {
         .expect("is_stateless");
     let validator_says = reports_stateless(&ir);
     assert_eq!(ir_says, validator_says);
+}
+
+#[test]
+fn ir_is_stateless_reads_an_uncached_configuration_override() {
+    let ir = suppressed_by_override(false, true);
+    let large = id("configuration", "large");
+    assert_eq!(ir.is_stateless(&feature("extrude"), Some(&large)), Ok(true));
+    assert_eq!(
+        ir.is_stateless(&feature("extrude"), Some(&id("configuration", "base"))),
+        Ok(false)
+    );
+    assert!(reports_stateless(&ir));
 }
 
 #[test]

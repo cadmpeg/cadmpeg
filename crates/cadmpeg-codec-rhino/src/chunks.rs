@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino 3DM headers, chunks, checksums, and bounded readers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::{Borrow, Cow};
 use std::fmt;
 
@@ -249,10 +251,21 @@ pub(crate) fn parse_header(bytes: &[u8]) -> Result<Header, FramingError> {
     if bytes.len() < header_end {
         return Err(FramingError::Truncated {
             offset: bytes.len(),
-            needed: header_end - bytes.len(),
+            needed: header_end
+                .checked_sub(bytes.len())
+                .ok_or(FramingError::Overflow {
+                    offset: bytes.len(),
+                })?,
         });
     }
-    let version = &bytes[start_offset + file_header::ARCHIVE_VERSION..header_end];
+    let version_start = start_offset
+        .checked_add(file_header::ARCHIVE_VERSION)
+        .ok_or(FramingError::Overflow {
+            offset: start_offset,
+        })?;
+    let version = bytes
+        .get(version_start..header_end)
+        .ok_or(FramingError::InvalidHeader)?;
     let first_digit = version
         .iter()
         .position(u8::is_ascii_digit)
@@ -321,8 +334,12 @@ impl<'a> BoundedReader<'a> {
     }
 
     pub(crate) fn advance_past(&mut self, chunk: &Chunk) -> Result<(), FramingError> {
+        let position = self.position();
         let end = chunk.next_offset();
-        self.skip(end - self.position())
+        let count = end.checked_sub(position).ok_or_else(|| {
+            FramingError::structural(position, "chunk ends before reader position")
+        })?;
+        self.skip(count)
     }
 
     /// Reads an `i32` count and returns it as a `usize`.
@@ -468,14 +485,6 @@ pub(crate) fn checked_count_bytes(
     Ok(bytes)
 }
 
-pub(crate) fn bounded_count(
-    reader: &crate::chunks::BoundedReader<'_>,
-    count: i32,
-    width: usize,
-) -> Result<usize, FramingError> {
-    crate::chunks::checked_count_bytes(count, width, reader.remaining(), 1 << 16, reader.position())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChecksumKind {
     Crc16,
@@ -516,6 +525,7 @@ enum ChunkBody {
     Long {
         body: std::ops::Range<usize>,
         checksum: Option<ChecksumKind>,
+        end: usize,
     },
 }
 
@@ -545,8 +555,14 @@ impl Chunk {
     pub(crate) fn value(&self) -> Result<i64, FramingError> {
         match &self.form {
             ChunkBody::Short { value, .. } => Ok(*value),
-            ChunkBody::Long { body, checksum } => {
-                i64::try_from(body.len() + checksum.map_or(0, ChecksumKind::width)).map_err(|_| {
+            ChunkBody::Long { body, checksum, .. } => {
+                let len = body
+                    .len()
+                    .checked_add(checksum.map_or(0_usize, ChecksumKind::width))
+                    .ok_or(FramingError::Overflow {
+                        offset: self.header_start,
+                    })?;
+                i64::try_from(len).map_err(|_| {
                     FramingError::structural(self.header_start, "chunk length exceeds i64")
                 })
             }
@@ -566,10 +582,7 @@ impl Chunk {
 
     pub(crate) fn next_offset(&self) -> usize {
         match &self.form {
-            ChunkBody::Short { end, .. } => *end,
-            ChunkBody::Long { body, checksum } => {
-                body.end + checksum.map_or(0, ChecksumKind::width)
-            }
+            ChunkBody::Short { end, .. } | ChunkBody::Long { end, .. } => *end,
         }
     }
 }
@@ -637,15 +650,49 @@ pub(crate) fn chunk_at(
             needed: checksum_width,
         });
     }
-    let body_end = declared_end - checksum_width;
+    let body_end = declared_end
+        .checked_sub(checksum_width)
+        .ok_or(FramingError::Overflow { offset: body_start })?;
     Ok(Chunk {
         header_start: offset,
         typecode,
         form: ChunkBody::Long {
             body: body_start..body_end,
             checksum: kind,
+            end: declared_end,
         },
     })
+}
+
+#[derive(Clone, Copy)]
+enum ChunkForm {
+    Long,
+    ShortZero,
+}
+
+fn require_chunk(chunk: &Chunk, typecode: u32, form: ChunkForm) -> Result<(), FramingError> {
+    let (valid, expected) = match form {
+        ChunkForm::Long => (!chunk.short(), "long"),
+        ChunkForm::ShortZero => (chunk.short() && chunk.value()? == 0, "short zero"),
+    };
+    if chunk.typecode != typecode || !valid {
+        return Err(FramingError::structural(
+            chunk.header_start,
+            format!(
+                "expected {expected} chunk {typecode:#x}, got {:#x}",
+                chunk.typecode
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn require_long(chunk: &Chunk, typecode: u32) -> Result<(), FramingError> {
+    require_chunk(chunk, typecode, ChunkForm::Long)
+}
+
+pub(crate) fn require_short_zero(chunk: &Chunk, typecode: u32) -> Result<(), FramingError> {
+    require_chunk(chunk, typecode, ChunkForm::ShortZero)
 }
 
 pub(crate) fn long_chunk_at(
@@ -657,10 +704,8 @@ pub(crate) fn long_chunk_at(
     message: impl Into<String>,
 ) -> Result<Chunk, FramingError> {
     let chunk = chunk_at(bytes, offset, end, archive, false)?;
-    let wrong = chunk.typecode != typecode || chunk.short();
-    if wrong {
-        return Err(FramingError::structural(chunk.header_start, message));
-    }
+    require_long(&chunk, typecode)
+        .map_err(|_| FramingError::structural(chunk.header_start, message))?;
     Ok(chunk)
 }
 
@@ -717,6 +762,18 @@ pub(crate) fn open_long_chunk(
     let chunk = long_chunk_at(bytes, offset, end, archive, typecode, message)?;
     let reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
     Ok((chunk, reader))
+}
+
+pub(crate) fn open_versioned_chunk(
+    bytes: &[u8],
+    offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
+    let chunk = chunk_at(bytes, offset, end, archive, false)?;
+    let mut reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
+    let version = (reader.i32()?, reader.i32()?);
+    Ok((chunk, reader, version))
 }
 
 pub(crate) fn open_versioned_anonymous(
@@ -805,7 +862,7 @@ pub(crate) fn checksum_note(
     checksum_note_ranges(data, chunk, &direct)
 }
 
-fn checksum_note_ranges<I, R>(
+pub(crate) fn checksum_note_ranges<I, R>(
     data: &[u8],
     chunk: &Chunk,
     ranges: I,
@@ -888,6 +945,7 @@ where
     let ChunkBody::Long {
         body,
         checksum: Some(kind),
+        ..
     } = &chunk.form
     else {
         return Ok(ChecksumStatus::NotPresent);
@@ -1058,12 +1116,12 @@ pub(crate) fn visit_children_through_class_end(
         children.push(child.range());
         reader.advance_past(&child)?;
         if child.typecode == TCODE_CLASS_END {
-            if !child.short() || child.value()? != 0 {
-                return Err(FramingError::structural(
+            require_short_zero(&child, TCODE_CLASS_END).map_err(|_| {
+                FramingError::structural(
                     start,
                     format!("{context} class end must be a short zero chunk"),
-                ));
-            }
+                )
+            })?;
             return Ok(children);
         }
         visit(&child)?;
@@ -1082,15 +1140,14 @@ pub(crate) fn validate_eof(
         return Err(FramingError::MissingEof);
     }
     let chunk = chunk_at(bytes, offset, bytes.len(), archive, false)?;
+    require_long(&chunk, TCODE_ENDOFFILE).map_err(|_| FramingError::MissingEof)?;
     let body = chunk.body();
-    if chunk.typecode != TCODE_ENDOFFILE
-        || chunk.short()
-        || body.len()
-            < if archive.uses_eight_byte_values() {
-                8
-            } else {
-                4
-            }
+    if body.len()
+        < if archive.uses_eight_byte_values() {
+            8
+        } else {
+            4
+        }
     {
         return Err(FramingError::MissingEof);
     }
@@ -1133,6 +1190,7 @@ mod direct_range_tests {
             form: ChunkBody::Long {
                 body: 0..10,
                 checksum: Some(ChecksumKind::Crc32),
+                end: 14,
             },
         };
         let mut bytes: Vec<u8> = (0..10).collect();
@@ -1141,6 +1199,25 @@ mod direct_range_tests {
             verify_checksum_ranges(&bytes, &chunk, &direct),
             Ok(ChecksumStatus::Valid)
         );
+    }
+
+    #[test]
+    fn advance_past_rejects_chunk_ending_before_reader_position() {
+        let bytes = [0_u8; 16];
+        let mut reader = super::BoundedReader::new(&bytes, 8, 16).expect("reader");
+        let earlier = Chunk {
+            header_start: 0,
+            typecode: 0,
+            form: ChunkBody::Long {
+                body: 0..4,
+                checksum: None,
+                end: 4,
+            },
+        };
+        assert!(matches!(
+            reader.advance_past(&earlier),
+            Err(FramingError::Structural { offset: 8, .. })
+        ));
     }
 }
 

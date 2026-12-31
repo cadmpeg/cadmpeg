@@ -12,7 +12,7 @@ use crate::container::DocStreams;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Folder, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -524,15 +524,6 @@ fn skip_list(bytes: &[u8], at: &mut usize) -> Option<()> {
     Some(())
 }
 
-fn skip(bytes: &[u8], at: &mut usize, count: usize) -> Option<()> {
-    let end = at.checked_add(count)?;
-    if end > bytes.len() {
-        return None;
-    }
-    *at = end;
-    Some(())
-}
-
 /// Whether the part navigator name stands at its grammar position (§4.1).
 /// An object with the navigator GUID and another name, such as an
 /// assembly's, is not a part navigator.
@@ -540,11 +531,12 @@ fn names_navigator(bytes: &[u8]) -> bool {
     let mut at = navigator_prefix::GUID + NAVIGATOR_GUID.len();
     skip_list(bytes, &mut at)
         .and_then(|()| skip_list(bytes, &mut at))
-        .and_then(|()| skip(bytes, &mut at, BLOCK_BEFORE_NAME))
+        .and_then(|()| cadmpeg_core::bytes::take_at(bytes, &mut at, BLOCK_BEFORE_NAME).map(|_| ()))
         .and_then(|()| word(bytes, &mut at))
         .is_some_and(|length| {
             usize::try_from(length).is_ok_and(|length| length == NAVIGATOR_NAME.len())
-                && bytes.get(at..at + NAVIGATOR_NAME.len()) == Some(NAVIGATOR_NAME)
+                && cadmpeg_core::bytes::take_at(bytes, &mut at, NAVIGATOR_NAME.len())
+                    == Some(NAVIGATOR_NAME)
         })
 }
 
@@ -553,7 +545,7 @@ fn sections_offset(bytes: &[u8]) -> Option<usize> {
     let mut at = navigator_prefix::GUID.checked_add(NAVIGATOR_GUID.len())?;
     skip_list(bytes, &mut at)?;
     skip_list(bytes, &mut at)?;
-    skip(bytes, &mut at, BLOCK_BEFORE_NAME)?;
+    cadmpeg_core::bytes::take_at(bytes, &mut at, BLOCK_BEFORE_NAME)?;
     if !counted_name(bytes, &mut at, NAVIGATOR_NAME) {
         return None;
     }
@@ -561,8 +553,8 @@ fn sections_offset(bytes: &[u8]) -> Option<usize> {
     if counted_name(bytes, &mut solver, SOLVER_NAME) {
         at = solver;
     }
-    skip(bytes, &mut at, BLOCK_AFTER_NAME)?;
-    skip(bytes, &mut at, WORDS_BEFORE_SECTIONS)?;
+    cadmpeg_core::bytes::take_at(bytes, &mut at, BLOCK_AFTER_NAME)?;
+    cadmpeg_core::bytes::take_at(bytes, &mut at, WORDS_BEFORE_SECTIONS)?;
     Some(at)
 }
 
@@ -918,6 +910,7 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         | "JMMultiFlangeFunction"
         | "JMBaseContourFlangeFunction"
         | crate::sketches::LOFTED_FLANGE_FUNCTION
+        | "JMContourFlangeFunction"
         | "JMHemAssocFunction"
         | "JMUnfoldFunction"
         | "JMRefoldFunction" => OperationFamily::SheetMetal,
@@ -1228,6 +1221,42 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     ir.separate_unproduced_bodies();
 }
 
+fn charge_assembly_copy_reading(ir: &CadIr, losses: &mut Vec<LossNote>) {
+    for feature in &ir.design.features {
+        let FeatureOperation::MirrorComponents(mirror) = &feature.definition.operation else {
+            continue;
+        };
+        if mirror
+            .source_settings
+            .contains_key(&cadmpeg_ir::codec_name!(
+                "solidedge:inferred-result-objects"
+            ))
+        {
+            losses.push(SolidEdgeLossCode::AssemblyCopyAssumed.note(format!(
+                "assembly mirror {} infers the reversal of a result from the seed and result placements, because its external reference does not read",
+                feature.id,
+            )));
+        }
+        if mirror
+            .source_settings
+            .contains_key(&cadmpeg_ir::codec_name!(
+                "solidedge:unstated-pivot-result-objects"
+            ))
+            || mirror
+                .source_settings
+                .contains_key(&cadmpeg_ir::codec_name!("solidedge:native-seed-objects"))
+            || mirror
+                .source_settings
+                .contains_key(&cadmpeg_ir::codec_name!("solidedge:native-result-objects"))
+        {
+            losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note(format!(
+                "assembly mirror {} leaves a reversal pivot, linked seed identifiers or unread results native",
+                feature.id,
+            )));
+        }
+    }
+}
+
 fn assembly_copies(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1459,6 +1488,7 @@ pub(crate) fn project<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<crate::face_names::ProducerLinks, CodecError> {
     let (cluster, types) = psm;
+    charge_assembly_copy_reading(ir, losses);
     if types.finite_relations() > 0 {
         losses.push(SolidEdgeLossCode::FeatureTypeRelationUnread.note(format!(
             "{} type declaration(s) store a finite relation word; the class relationship it \
@@ -1487,10 +1517,11 @@ pub(crate) fn project<'a>(
                      read as empty and its direct-edit feature is not stated",
                 ));
             }
-            for object in &sections.repeated {
+            if let Some(first) = sections.repeated.first() {
                 losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                    "the feature navigator lists object {object:#x} again; the first entry is \
-                     kept"
+                    "the feature navigator repeats {} entry or entries, the first of object \
+                     {first:#x}; the first entry of each object is kept",
+                    sections.repeated.len()
                 )));
             }
             if let Some(tail) = unread_tail {
@@ -1591,29 +1622,11 @@ pub(crate) fn project<'a>(
     };
     let id = container_id();
     let (rollback, at) = Rollback::built_through(&id, &members, built);
-    let container = Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members,
-        folders,
-        rollback,
-        placement: None,
-    };
-    let scope = ir.scope_entry(definition);
-    scope.roots.push(id);
-    scope
+    let targets_at_end = matches!(rollback, Some(Rollback::End));
+    ir.add_scope_timeline(definition, id, features, folders, rollback);
+    ir.scope_entry(definition)
         .current
         .push(CurrentState::new(at, EvaluationStatus::Current));
-    let targets_at_end = matches!(
-        container,
-        Container::Ordered {
-            rollback: Some(Rollback::End),
-            ..
-        }
-    );
-    ir.design.containers.push(container);
-    ir.design.features.extend(features);
     crate::sketches::project(ctx, cluster, types, &listed, ir, losses)?;
     part_copy::project(ctx, snapshot, cluster, types, &listed, ir, losses)?;
     crate::stored_body::project(cluster, types, &listed, &stored.keys, ir, losses);
@@ -1625,7 +1638,16 @@ pub(crate) fn project<'a>(
     crate::sheet_metal::project_insert_bends(cluster, types, &listed, ir, losses);
     crate::sheet_metal::flange::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::hem::project(cluster, types, &listed, ir, losses);
-    crate::sheet_metal::contour::project(cluster, types, &listed, ir, losses);
+    let sheet_variables = crate::sheet_metal::document_variables(ctx, snapshot)?;
+    crate::sheet_metal::contour::project(cluster, types, &listed, &sheet_variables, ir, losses);
+    crate::sheet_metal::attached_contour::project(
+        cluster,
+        types,
+        &listed,
+        &sheet_variables,
+        ir,
+        losses,
+    );
     crate::sheet_metal::unfold::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::corner::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::lofted::project(cluster, types, &listed, ir, losses);
@@ -1638,6 +1660,7 @@ pub(crate) fn project<'a>(
     crate::spatial_sketch::project(ctx, cluster, types, &listed, ir, losses)?;
     crate::reference_planes::project(cluster, types, &listed, ir, losses);
     crate::coord_system::project(cluster, types, &listed, ir, losses);
+    crate::combine::project(cluster, types, &listed, ir, losses);
     crate::scale::project(cluster, types, &listed, &stored.keys, ir, losses);
     let mut producer_links = crate::patterns::project(cluster, types, &listed, ir, losses);
     if targets_at_end && crate::face_names::sole_stored_body_owner(ir).is_some() {
@@ -1651,6 +1674,19 @@ pub(crate) fn project<'a>(
     if targets_at_end {
         let records = crate::body_records::body_records(cluster, types).unwrap_or_default();
         part_copy::state_bodies(&listed, &records, &stored.keys, ir, losses);
+        let constructions = crate::body_records::recorded_bodies(
+            cluster,
+            types,
+            crate::body_records::KIND_CONSTRUCTION,
+        )
+        .unwrap_or_default();
+        crate::construction_features::state_result_bodies(
+            &listed,
+            &constructions,
+            &stored.keys,
+            ir,
+            losses,
+        );
         let one_design_body = match design_entries {
             DesignEntries::Sole => true,
             DesignEntries::Absent => stored.sole,
@@ -1665,7 +1701,9 @@ pub(crate) fn project<'a>(
             ir,
             losses,
         );
-        if one_design_body && crate::body_records::older::stores_no_record(cluster, types) {
+        if !one_design_body {
+            crate::body_targets::recorded::project(cluster, types, &listed, ir, losses);
+        } else if crate::body_records::older::stores_no_record(cluster, types) {
             crate::body_targets::unrecorded::project(&listed, ir, losses);
         }
     }

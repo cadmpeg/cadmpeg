@@ -237,9 +237,14 @@ fn tube_design() -> CadIr {
 }
 
 fn decided(ir: &CadIr) -> Result<usize, String> {
-    let design = plan(ir, MissingStateForm::GeometryTrue, &Fallback::default())
-        .expect("a plan")
-        .expect("a design scope");
+    let design = plan(
+        ir,
+        MissingStateForm::GeometryTrue,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &Fallback::default(),
+    )
+    .expect("a plan")
+    .expect("a design scope");
     match design.item {
         Decision::Items(items) => match items.as_slice() {
             [Item::Revolve(plan)] => {
@@ -540,13 +545,24 @@ fn each_row_outside_the_slice_names_its_reason() {
     );
 }
 
+#[test]
+fn revolve_accepts_negative_full_turn_angle_parameter() {
+    let ir = bound_to(vec![turn_parameter(-360.0)]);
+    let angle = planned_angle(&ir).expect("-360 deg full-turn parameter must be accepted");
+    assert_eq!(angle.name, "Turn");
+}
+
 fn turn_parameter(degrees: f64) -> DesignParameter {
-    let mut turn = parameter(
-        "turn",
-        "Turn",
-        neutral(number(degrees, Some(UnitSymbol::Deg))),
-        Some(degrees.to_radians()),
-    );
+    let value = number(degrees.abs(), Some(UnitSymbol::Deg));
+    let node = if degrees < 0.0 {
+        cadmpeg_ir::design::expr::Node::Unary {
+            op: cadmpeg_ir::design::expr::UnaryOp::Negate,
+            operand: Box::new(value),
+        }
+    } else {
+        value
+    };
+    let mut turn = parameter("turn", "Turn", neutral(node), Some(degrees.to_radians()));
     turn.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     turn
 }
@@ -563,9 +579,14 @@ fn bound_to(parameters: Vec<DesignParameter>) -> CadIr {
 }
 
 fn planned_angle(ir: &CadIr) -> Result<OwnedParameter, String> {
-    let design = plan(ir, MissingStateForm::GeometryTrue, &Fallback::default())
-        .expect("a plan")
-        .expect("a design scope");
+    let design = plan(
+        ir,
+        MissingStateForm::GeometryTrue,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &Fallback::default(),
+    )
+    .expect("a plan")
+    .expect("a design scope");
     match design.item {
         Decision::Items(items) => match items.as_slice() {
             [Item::Revolve(plan)] => Ok(plan.angle.clone()),
@@ -651,9 +672,14 @@ fn an_angle_bound_to_a_parameter_another_names_is_named_by_its_own_parameter() {
 fn a_revolve_refused_after_its_angle_row_leaves_the_parameter_a_user_parameter() {
     let mut ir = bound_to(vec![turn_parameter(360.0)]);
     ir.geometry.bodies[0].kind = BodyKind::Sheet;
-    let design = plan(&ir, MissingStateForm::GeometryTrue, &Fallback::default())
-        .expect("a plan")
-        .expect("a design scope");
+    let design = plan(
+        &ir,
+        MissingStateForm::GeometryTrue,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &Fallback::default(),
+    )
+    .expect("a plan")
+    .expect("a design scope");
     let Decision::BaseFeature { reason, .. } = &design.item else {
         panic!("the Base Feature holds the revolve: {:?}", design.item);
     };

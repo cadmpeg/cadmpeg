@@ -34,8 +34,6 @@ use super::{near, surface_fit, SheetSurfaceFit};
 // resource-cap: MAX_ROLLING_EXTENSION_MM = N
 const MAX_ROLLING_EXTENSION_MM: f64 = 0.005;
 
-pub(super) const SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE: f64 = 1.0e-5;
-
 pub(super) enum Carrier<'a> {
     RollingBall(&'a ProceduralSurfaceDefinition, f64),
     OwnedRollingBall {
@@ -181,24 +179,29 @@ impl Carrier<'_> {
 
     /// This carrier with every point moved by `transform`.
     pub(super) fn moved(self, transform: &Transform) -> Option<Self> {
-        let (mut surface, turn) = match self {
-            Self::Tensor(surface) | Self::CachedTensor(surface) => (surface.clone(), None),
-            Self::OwnedTensor(surface) | Self::Extrusion(surface) => (*surface, None),
-            Self::Revolution { surface, turn, .. } => (*surface, Some(turn)),
-            _ => return None,
+        let transform_surface = |mut surface: NurbsSurface| {
+            surface
+                .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
+                .ok()?;
+            Some(Box::new(surface))
         };
-        surface
-            .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
-            .ok()?;
-        let surface = Box::new(surface);
-        Some(match turn {
-            Some(turn) => Self::Revolution {
+        match self {
+            Self::Tensor(surface) | Self::CachedTensor(surface) => {
+                Some(Self::OwnedTensor(transform_surface(surface.clone())?))
+            }
+            Self::OwnedTensor(surface) => Some(Self::OwnedTensor(transform_surface(*surface)?)),
+            Self::Extrusion(surface) => Some(Self::Extrusion(transform_surface(*surface)?)),
+            Self::Revolution {
                 surface,
                 turn,
-                fitted: false,
-            },
-            None => Self::OwnedTensor(surface),
-        })
+                fitted,
+            } => Some(Self::Revolution {
+                surface: transform_surface(*surface)?,
+                turn,
+                fitted,
+            }),
+            _ => None,
+        }
     }
 
     pub(super) fn untransferred_plane_bounds(&self) -> Option<[[f64; 2]; 2]> {
@@ -522,30 +525,6 @@ impl SpatialPlane {
     }
 }
 
-pub(super) fn carrier_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8)> {
-    if bytes.first() != Some(&0x81) {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    let mut view = View::over_retained(bytes.get(at..)?);
-    let control = view.take(3)?;
-    if matches!(control, [0x05, 0x01 | 0x05, 0x09]) && view.is_empty() {
-        return Some((carrier, 0x29));
-    }
-    if !matches!(control, [0x05, 0x01 | 0x05, 0x05]) || !near(view.f64_le()?, 1.0) {
-        return None;
-    }
-    IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    let u = view.f64_le()?;
-    let v = view.f64_le()?;
-    if !(u.is_finite() && near(v, 1.0) || near(u.hypot(v), 1.0)) {
-        return None;
-    }
-    IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    view.is_empty().then_some((carrier, 0x27))
-}
-
 pub(super) struct RevolutionChart {
     pub(super) origin: Point3,
     pub(super) axis: UnitVector3,
@@ -686,7 +665,12 @@ impl RevolvedArc {
         let [x, y] = [pdx, pdy].map(|direction| *UnitVector3::from(direction).as_raw());
         let normal = UnitVector3::normalized(x.cross(y))?;
         let middle = chart.prof_bounds[0].midpoint(chart.prof_bounds[1]) / radius.get();
-        let at_middle = x.scale(middle.cos()) + y.scale(middle.sin());
+        let (cos, sin) = (middle.cos(), middle.sin());
+        let at_middle = cadmpeg_ir::math::Vector3::new(
+            x.x * cos + y.x * sin,
+            x.y * cos + y.y * sin,
+            x.z * cos + y.z * sin,
+        );
         let surface = revolved_circle(
             FinitePoint3::new(center)?,
             radius,
@@ -720,70 +704,6 @@ impl RevolvedArc {
         let is_sphere = matches!(arc.surface, SolvedSurfaceGeometry::Sphere(_));
         (!(is_sphere && past_pole)).then_some(arc)
     }
-}
-
-pub(super) fn analytic_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8, f64)> {
-    if bytes.first()? != &0x85 {
-        return None;
-    }
-    let mut at = 1;
-    let carrier = allocation_reference(bytes, &mut at)?;
-    for _ in 0..4 {
-        allocation_reference(bytes, &mut at)?;
-    }
-    let tail = bytes.get(at..)?;
-    if tail.len() == 28 {
-        let mut view = View::over_retained(tail);
-        let class = match view.u16_le()? {
-            1 => 0x28,
-            2 => 0x2b,
-            3 => 0x2a,
-            _ => return None,
-        };
-        if view.u16_le()? != 1 {
-            return None;
-        }
-        let radius = PositiveLength::new(view.f64_le()?)?;
-        let s1 = view.i16_le()?;
-        let s2 = view.i16_le()?;
-        let zero = view.take(8)?;
-        let order = view.u16_le()?;
-        let closure = view.u16_le()?;
-        if !matches!(s1, -1 | 1)
-            || !matches!(s2, -1 | 1)
-            || zero != [0; 8]
-            || !matches!(order, 0 | 1)
-            || !(closure == 1 || (class == 0x2a && closure == 4))
-            || !view.is_empty()
-        {
-            return None;
-        }
-        return Some((carrier, class, radius.get()));
-    }
-    let mut view = View::over_retained(tail);
-    let class = match view.u8()? {
-        0x05 => 0x28,
-        0x09 => 0x2b,
-        0x0d => 0x2a,
-        _ => return None,
-    };
-    if view.u8()? != 0x05 {
-        return None;
-    }
-    let radius = PositiveLength::new(view.f64_le()?)?;
-    if !matches!(
-        (class, view.take(2)?),
-        (0x28, [0x01, 0x03 | 0x05]) | (_, [0x03 | 0x05, 0x03 | 0x05])
-    ) || view.take(8)? != [0; 8]
-        || !matches!(
-            (class, view.take(2)?),
-            (0x2a, [0x05, 0x81 | 0x09] | [0x01, 0x11 | 0x81]) | (0x28 | 0x2b, [0x01 | 0x05, 0x05])
-        )
-        || view.remaining() != 0
-    {
-        return None;
-    }
-    Some((carrier, class, radius.get()))
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conversion between USD's linear Rec.709 values and CADIR's encoded sRGB.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::portable::Portable;
 
 pub(crate) const UNSTATED: [f64; 3] = [0.5; 3];

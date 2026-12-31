@@ -51,7 +51,7 @@ fn stated_band(first: f64, second: f64, stated: [f64; 2], same_way: bool) -> Cad
 fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>; 2]) -> CadIr {
     for ((key, origin), range) in ["low", "high"].into_iter().zip(origins).zip(uses) {
         let pcurve = Pcurve {
-            id: PcurveId::mint(format!("test:band:pcurve#{key}")).expect("identity grammar"),
+            id: PcurveId::mint(format!("test:model:pcurve#{key}")).expect("identity grammar"),
             geometry: PcurveGeometry::Line(
                 LinePcurve::try_new(origin, Point2::new(1.0, 0.0)).expect("a line pcurve"),
             ),
@@ -61,7 +61,7 @@ fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>;
             .geometry
             .coedges
             .iter_mut()
-            .find(|coedge| coedge.id.as_str() == format!("test:band:coedge#{key}"))
+            .find(|coedge| coedge.id.as_str() == format!("test:model:coedge#{key}"))
             .expect("the ring coedge");
         coedge.pcurves = vec![PcurveUse {
             parameter_range: range
@@ -74,8 +74,8 @@ fn with_ring_lines(mut ir: CadIr, origins: [Point2; 2], uses: [Option<[f64; 2]>;
 }
 
 fn with_compound_ring(mut ir: CadIr, key: &str) -> CadIr {
-    let name = |kind: &str| format!("test:band:{kind}#{key}-compound");
-    let ring = format!("test:band:edge#{key}");
+    let name = |kind: &str| format!("test:model:{kind}#{key}-compound");
+    let ring = format!("test:model:edge#{key}");
     let edges = &ir.geometry.edges;
     let edge = edges.iter().find(|edge| edge.id.as_str() == ring);
     let circle = edge.and_then(Edge::curve).cloned().expect("the ring curve");
@@ -124,8 +124,8 @@ fn listed_in_arena_order(mut ir: CadIr) -> CadIr {
 
 fn first_ring_listed_first(mut ir: CadIr) -> CadIr {
     let renamed = |id: &LoopId| match id.as_str() {
-        "test:band:loop#low" => LoopId::try_from("test:band:loop#a-low".to_owned()),
-        "test:band:loop#high" => LoopId::try_from("test:band:loop#b-high".to_owned()),
+        "test:model:loop#low" => LoopId::try_from("test:model:loop#a-low".to_owned()),
+        "test:model:loop#high" => LoopId::try_from("test:model:loop#b-high".to_owned()),
         _ => Ok(id.clone()),
     };
     for loop_ in &mut ir.geometry.loops {
@@ -184,7 +184,7 @@ fn a_band_listed_from_its_lower_ring_is_written_on_its_band() {
             .stated()
             .next()
             .map(LoopId::as_str),
-        Some("test:band:loop#a-low")
+        Some("test:model:loop#a-low")
     );
     assert_band_kept("lower ring first", &ir);
 }
@@ -215,7 +215,7 @@ fn assert_band_undecided(label: &str, ir: &CadIr, reason: &str) {
     let omitted = RhinoLossCode::WriterRecordOmitted.kind().to_string();
     assert!(
         losses.iter().any(|loss| loss.starts_with(&omitted)
-            && loss.contains("test:band:face#band")
+            && loss.contains("test:model:face#band")
             && loss.contains(reason)),
         "{label}: {losses:#?}"
     );
@@ -236,9 +236,9 @@ fn a_band_whose_ring_direction_is_not_decided_is_written_on_its_stated_band() {
     let code = RhinoLossCode::WriterTorusBandAssumed.kind().to_string();
     assert!(
         losses.iter().any(|loss| loss.starts_with(&code)
-            && loss.contains("test:band:face#band")
-            && loss.contains("test:band:coedge#high")
-            && loss.contains("test:band:coedge#low")),
+            && loss.contains("test:model:face#band")
+            && loss.contains("test:model:coedge#high")
+            && loss.contains("test:model:coedge#low")),
         "{losses:#?}"
     );
 }
@@ -320,7 +320,7 @@ fn a_face_left_out_charges_no_assumed_band() {
     let omitted = RhinoLossCode::WriterRecordOmitted.kind().to_string();
     assert!(
         losses.iter().any(|loss| loss.starts_with(&omitted)
-            && loss.contains("test:band:face#band")
+            && loss.contains("test:model:face#band")
             && loss.contains("exceeds one revolution")),
         "{losses:#?}"
     );
@@ -331,7 +331,7 @@ fn a_face_left_out_charges_no_assumed_band() {
         .collect::<Vec<_>>();
     assert_eq!(assumed.len(), 1, "{losses:#?}");
     assert!(
-        assumed[0].contains("test:band:face#band-twin"),
+        assumed[0].contains("test:model:face#band-twin"),
         "{losses:#?}"
     );
 }
@@ -522,4 +522,85 @@ fn assert_band_along_is_not_a_ring(direction: Point2) {
 fn non_ring_trims_are_not_treated_as_torus_rings() {
     assert_band_along_is_not_a_ring(Point2::new(1.0, 0.01));
     assert_band_along_is_not_a_ring(Point2::new(0.5, 0.0));
+}
+
+#[test]
+fn cylinder_band_seam_uses_edge_tolerance_for_off_axis_circle() {
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            MAJOR,
+        )
+        .expect("a cylinder"),
+    );
+    let mut ir = band_between(
+        cylinder,
+        [0.0, MAJOR + 5.0e-5, 0.0],
+        [MINOR, MAJOR, 0.0],
+        false,
+    );
+    for edge in &mut ir.geometry.edges {
+        edge.tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-4);
+    }
+    let (_, losses) = written(&ir);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains(&RhinoLossCode::WriterSeamEdgeAdded.kind().to_string())),
+        "expected cylinder band seam edge to be added using edge tolerance: {losses:#?}"
+    );
+}
+
+#[test]
+fn sphere_single_loop_cap_extends_domain_to_enclosed_pole() {
+    use crate::writer::convert::{ring_band::sphere_cap_hull, CoedgePcurve, PcurveForm};
+    use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::periods::sphere_pole_cap;
+
+    let v = FRAC_PI_2 * 0.5;
+    let north = sphere_pole_cap([TAU, 0.0], [v, v], true, 1.0e-9 * TAU);
+    assert_eq!(north, Some([v, FRAC_PI_2]));
+    let south = sphere_pole_cap([-TAU, 0.0], [v, v], true, 1.0e-9 * TAU);
+    assert_eq!(south, Some([-FRAC_PI_2, v]));
+    let reversed = sphere_pole_cap([TAU, 0.0], [v, v], false, 1.0e-9 * TAU);
+    assert_eq!(reversed, Some([-FRAC_PI_2, v]));
+
+    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("sphere"),
+    ));
+    let line = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, v, 0.0), Point3::new(TAU, v, 0.0)],
+        None,
+        false,
+    )
+    .expect("line");
+    let pcurves = vec![(
+        "c0".to_owned(),
+        Some(CoedgePcurve {
+            id: "p0".to_owned(),
+            form: PcurveForm::Stated(HomogeneousSpline::from(&line)),
+            directed: true,
+            fit_tolerance: None,
+        }),
+    )];
+    let hull = sphere_cap_hull(
+        &sphere,
+        Sense::Forward,
+        &pcurves,
+        std::slice::from_ref(&(0..1)),
+    )
+    .expect("cap hull");
+    assert_eq!(hull.0, [0.0, TAU]);
+    assert_eq!(hull.1, [v, FRAC_PI_2]);
 }

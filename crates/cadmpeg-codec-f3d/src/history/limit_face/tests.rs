@@ -10,9 +10,7 @@ use crate::history::extrude_target::Inputs;
 use crate::history::face_operand_history::{bind_face_operand_history_candidates, OwnNameFace};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::{distance, extrusion, travel};
-use crate::test_support::history::{
-    face_name_tag, linked_state, standard_prefix_operand, two_tetrahedra_topology,
-};
+use crate::test_support::history::{copied_body, linked_state};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalFaceSense, AsmHistoricalPlane,
@@ -31,36 +29,22 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use std::collections::HashMap;
-fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
-    let mut topology = two_tetrahedra_topology();
-    let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
-    let copies = (0..4).map(|face| face_name_tag(104 + face, "copied", &[face]));
-    topology.persistent_subentity_tags = names.chain(copies).collect();
-    let mut operand = standard_prefix_operand();
-    operand.recipe_references = operand
-        .recipe_references
-        .into_iter()
-        .flat_map(|mut reference| {
-            reference.token = "copied".into();
-            let mut second = reference.clone();
-            second.design_reference = 9;
-            [reference, second]
-        })
-        .collect();
-    (operand, topology)
-}
 const GROUP: &str = "f3d:test:group#20";
 fn limit_group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
-    let mut group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": GROUP, "scope_record_index": 10, "scope_reference_ordinal": 2,
-        "record_index": 20, "byte_offset": 0, "class_tag": "338",
-        "role": 0x10_0000_0000_u64, "members": [21], "member_offsets": [0], "frame": {
-            "member_count_offset": 0, "opaque_index": 1,
-            "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false
-        }, "role_offset": 0, "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
-    .unwrap();
+    let mut group: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            GROUP,
+            10,
+            &[21],
+            &cadmpeg_core::json!({
+                "scope_reference_ordinal": 2,
+                "record_index": 20,
+                "class_tag": "338",
+                "paired_class_tag": "261",
+                "paired_byte_offset": 0,
+            }),
+        ))
+        .unwrap();
     group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
         encoding: DesignExtrudeFaceEncoding::Faces,
         usage,
@@ -159,7 +143,9 @@ fn limit_after(
         Some(1),
     );
     let group = limit_group(usage);
-    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let bindings = [(scope.id.clone(), history.id.clone())];
+    let history_draft = crate::test_support::history::drafted_histories(bindings.clone());
+    let scope_histories = crate::test_support::history::settled_histories(bindings);
     let mut operands = [operand];
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_face_operand_history_candidates(
@@ -169,7 +155,7 @@ fn limit_after(
             std::slice::from_ref(&group),
             &[],
             std::slice::from_ref(&history),
-            &scope_histories,
+            &history_draft,
         )
     })
     .unwrap();
@@ -207,6 +193,7 @@ fn limit_after(
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
+        &mut Vec::new(),
     )
     .unwrap();
     let mut charged = OwnNameFace::charge(&own_names, &operands);
@@ -264,19 +251,19 @@ fn an_offset_end_across_the_travel_compares_the_cap_along_the_outward_normal() {
         assert_limit(&unsettled, ASSUMED);
     }
 }
-/// The offset of an inclined face runs along the travel in one reading, and
-/// along the outward normal of the face in the other (DR-461). The Extrude
-/// changes the own face.
+/// The offset of a planar limit face runs along its outward normal, whatever
+/// the travel direction and the angle between the face and the profile plane
+/// (f3d.md §3.1).
 #[test]
-fn an_offset_end_at_an_inclined_face_takes_the_own_face_where_both_directions_do() {
+fn an_offset_end_at_an_inclined_face_takes_the_own_face_where_outward_normal_does() {
     let normal = Vector3::new(0.0, 0.6, 0.8);
     let one = || TravelSides::One(to_face(2.0));
     let two = || TravelSides::Two(to_face(2.0), distance(1.0));
     for (sides, cap, expected) in [
         (one(), 9.0, OWN),
         (one(), 22.5, ASSUMED),
-        (one(), 22.0, ASSUMED),
-        (two(), 9.0, ASSUMED),
+        (one(), 22.0, OWN),
+        (two(), 9.0, OWN),
     ] {
         let (operand, mut topology) = copied_body();
         for (face, z) in [(100, 5.0), (104, 20.0), (106, cap)] {
@@ -351,16 +338,20 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
         Some(1),
     );
     let end_group = limit_group(DesignExtrudeFaceRole::Termination);
-    let mut start_group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": START_GROUP, "scope_record_index": 10, "scope_reference_ordinal": 1,
-        "record_index": 30, "byte_offset": 0, "class_tag": "338",
-        "role": 0x10_0000_0000_u64, "members": [31], "member_offsets": [0], "frame": {
-            "member_count_offset": 0, "opaque_index": 1,
-            "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false
-        }, "role_offset": 0, "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
-    .unwrap();
+    let mut start_group: DesignConstructionOperandGroup =
+        json::from_value(crate::test_support::history::operand_group_with(
+            START_GROUP,
+            10,
+            &[31],
+            &cadmpeg_core::json!({
+                "scope_reference_ordinal": 1,
+                "record_index": 30,
+                "class_tag": "338",
+                "paired_class_tag": "261",
+                "paired_byte_offset": 0,
+            }),
+        ))
+        .unwrap();
     start_group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
         encoding: DesignExtrudeFaceEncoding::Faces,
         usage: DesignExtrudeFaceRole::Start,
@@ -377,7 +368,9 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
     start_operand.scope_reference_ordinal = 1;
     start_operand.resolved_face_slots = vec![200];
 
-    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let bindings = [(scope.id.clone(), history.id.clone())];
+    let history_draft = crate::test_support::history::drafted_histories(bindings.clone());
+    let scope_histories = crate::test_support::history::settled_histories(bindings);
     let mut operands = [operand, start_operand];
     let groups = [end_group, start_group];
     let losses = crate::test_support::with_decode_context(|ctx| {
@@ -388,7 +381,7 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
             &groups[..1],
             &[],
             std::slice::from_ref(&history),
-            &scope_histories,
+            &history_draft,
         )
     })
     .unwrap();
@@ -429,6 +422,7 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
+        &mut Vec::new(),
     )
     .unwrap();
     let mut charged = OwnNameFace::charge(&own_names, &operands);

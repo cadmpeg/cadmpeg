@@ -2,6 +2,8 @@
 //! `OpenSCAD` `.csg` and `.scad` content detection, bounded lexer, recursive-descent
 //! parser, and container summary construction.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -14,7 +16,7 @@ use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 use crate::ast::{
     BinaryOp, BuiltinKind, CallArg, CallModifiers, CallStmt, ControlKind, Expr, FormalParam,
-    ParseStats, ParsedDocument, Span, Stmt, UnaryOp,
+    ListCompElem, ParseStats, ParsedDocument, Span, Stmt, UnaryOp,
 };
 use crate::dialect::{self, OpenScadKind};
 use crate::loss::OpenScadLossCode;
@@ -342,8 +344,15 @@ pub(crate) fn parse(
         work,
         stats: ParseStats {
             token_count: lexed.tokens.len(),
-            noncanonical_count: lexed.noncanonical_count + usize::from(utf8_noncanonical),
-            capped: lexed.capped,
+            noncanonical_count: lexed
+                .noncanonical_count
+                .checked_add(usize::from(utf8_noncanonical))
+                .unwrap_or(lexed.noncanonical_count),
+            capped: lexed.capped
+                || lexed
+                    .noncanonical_count
+                    .checked_add(usize::from(utf8_noncanonical))
+                    .is_none(),
             ..ParseStats::default()
         },
         syntax_notes: 0,
@@ -476,6 +485,22 @@ fn is_iges_or_vda_prefix(text: &str) -> bool {
     false
 }
 
+fn inc_usize(counter: &mut usize) -> bool {
+    let Some(next) = (*counter).checked_add(1) else {
+        return false;
+    };
+    *counter = next;
+    true
+}
+
+fn adv_usize(index: &mut usize, step: usize) -> bool {
+    let Some(next) = (*index).checked_add(step) else {
+        return false;
+    };
+    *index = next;
+    true
+}
+
 fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
     // Check statement-level structure and look for positive OpenSCAD markers
     // while rejecting foreign programming languages.
@@ -495,17 +520,25 @@ fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
         _ => return Confidence::No,
     }
 
-    while i < tokens.len() {
-        match &tokens[i].kind {
+    while let Some(tok) = tokens.get(i) {
+        let next1 = i.checked_add(1);
+        let next2 = i.checked_add(2);
+        match &tok.kind {
             TokenKind::LBrace => {
-                depth = depth.checked_add(1).unwrap_or(depth);
-                i += 1;
+                if !inc_usize(&mut depth) {
+                    return Confidence::No;
+                }
+                if !adv_usize(&mut i, 1) {
+                    break;
+                }
             }
             TokenKind::RBrace => {
                 if let Some(next) = depth.checked_sub(1) {
                     depth = next;
                 }
-                i += 1;
+                if !adv_usize(&mut i, 1) {
+                    break;
+                }
             }
             TokenKind::Ident(word) => {
                 if depth == 0 && is_foreign_keyword(word) {
@@ -514,27 +547,41 @@ fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
                 // `include <...>` / `use <...>`
                 if matches!(word.as_str(), "include" | "use")
                     && matches!(
-                        tokens.get(i + 1).map(|t| &t.kind),
+                        next1.and_then(|idx| tokens.get(idx)).map(|t| &t.kind),
                         Some(TokenKind::AnglePath(_))
                     )
                 {
-                    strong_hits += 1;
-                    i += 2;
+                    if !inc_usize(&mut strong_hits) || !adv_usize(&mut i, 2) {
+                        break;
+                    }
                     continue;
                 }
                 // `module <name>(...) {`
                 if word == "module" {
-                    if let Some(TokenKind::Ident(_)) = tokens.get(i + 1).map(|t| &t.kind) {
-                        if matches!(tokens.get(i + 2).map(|t| &t.kind), Some(TokenKind::LParen)) {
-                            if let Some(after_paren) = skip_balanced_parens(tokens, i + 2) {
-                                if matches!(
-                                    tokens.get(after_paren).map(|t| &t.kind),
-                                    Some(TokenKind::LBrace | TokenKind::Ident(_) | TokenKind::Semi)
-                                ) || (truncated && after_paren >= tokens.len())
+                    if let Some(TokenKind::Ident(_)) =
+                        next1.and_then(|idx| tokens.get(idx)).map(|t| &t.kind)
+                    {
+                        if let Some(lparen_idx) = next2 {
+                            if matches!(
+                                tokens.get(lparen_idx).map(|t| &t.kind),
+                                Some(TokenKind::LParen)
+                            ) {
+                                if let Some(after_paren) = skip_balanced_parens(tokens, lparen_idx)
                                 {
-                                    strong_hits += 1;
-                                    i += 2;
-                                    continue;
+                                    if matches!(
+                                        tokens.get(after_paren).map(|t| &t.kind),
+                                        Some(
+                                            TokenKind::LBrace
+                                                | TokenKind::Ident(_)
+                                                | TokenKind::Semi
+                                        )
+                                    ) || (truncated && after_paren >= tokens.len())
+                                    {
+                                        if !inc_usize(&mut strong_hits) || !adv_usize(&mut i, 2) {
+                                            break;
+                                        }
+                                        continue;
+                                    }
                                 }
                             }
                         }
@@ -544,23 +591,32 @@ fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
                 }
                 // `function <name>(...) =`
                 if word == "function" {
-                    if let Some(TokenKind::Ident(_)) = tokens.get(i + 1).map(|t| &t.kind) {
-                        if matches!(tokens.get(i + 2).map(|t| &t.kind), Some(TokenKind::LParen)) {
-                            if let Some(after_paren) = skip_balanced_parens(tokens, i + 2) {
-                                if matches!(
-                                    tokens.get(after_paren).map(|t| &t.kind),
-                                    Some(TokenKind::Assign)
-                                ) {
-                                    strong_hits += 1;
-                                    i += 2;
-                                    continue;
-                                }
-                                // `function foo() {` is JavaScript/TypeScript, not OpenSCAD.
-                                if matches!(
-                                    tokens.get(after_paren).map(|t| &t.kind),
-                                    Some(TokenKind::LBrace)
-                                ) {
-                                    return Confidence::No;
+                    if let Some(TokenKind::Ident(_)) =
+                        next1.and_then(|idx| tokens.get(idx)).map(|t| &t.kind)
+                    {
+                        if let Some(lparen_idx) = next2 {
+                            if matches!(
+                                tokens.get(lparen_idx).map(|t| &t.kind),
+                                Some(TokenKind::LParen)
+                            ) {
+                                if let Some(after_paren) = skip_balanced_parens(tokens, lparen_idx)
+                                {
+                                    if matches!(
+                                        tokens.get(after_paren).map(|t| &t.kind),
+                                        Some(TokenKind::Assign)
+                                    ) {
+                                        if !inc_usize(&mut strong_hits) || !adv_usize(&mut i, 2) {
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                    // `function foo() {` is JavaScript/TypeScript, not OpenSCAD.
+                                    if matches!(
+                                        tokens.get(after_paren).map(|t| &t.kind),
+                                        Some(TokenKind::LBrace)
+                                    ) {
+                                        return Confidence::No;
+                                    }
                                 }
                             }
                         }
@@ -568,18 +624,23 @@ fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
                 }
                 // Special variable assignment: `$fn = ...;`
                 if OPENSCAD_SPECIAL_VARS.contains(&word.as_str())
-                    && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokenKind::Assign))
+                    && matches!(
+                        next1.and_then(|idx| tokens.get(idx)).map(|t| &t.kind),
+                        Some(TokenKind::Assign)
+                    )
                 {
-                    strong_hits += 1;
-                    i += 2;
+                    if !inc_usize(&mut strong_hits) || !adv_usize(&mut i, 2) {
+                        break;
+                    }
                     continue;
                 }
                 // Builtin CSG/transform/boolean call: `name(...)`
                 if let Some(builtin) = BuiltinKind::from_name(word) {
-                    if builtin.is_csg_marker()
-                        && matches!(tokens.get(i + 1).map(|t| &t.kind), Some(TokenKind::LParen))
-                    {
-                        if let Some(after_paren) = skip_balanced_parens(tokens, i + 1) {
+                    if let Some(lparen_idx) = next1.filter(|&idx| {
+                        builtin.is_csg_marker()
+                            && matches!(tokens.get(idx).map(|t| &t.kind), Some(TokenKind::LParen))
+                    }) {
+                        if let Some(after_paren) = skip_balanced_parens(tokens, lparen_idx) {
                             let valid_follow = match tokens.get(after_paren).map(|t| &t.kind) {
                                 Some(
                                     TokenKind::Semi
@@ -594,12 +655,17 @@ fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
                                 _ => false,
                             };
                             if valid_follow {
-                                if matches!(builtin, BuiltinKind::Import | BuiltinKind::Color) {
-                                    medium_hits += 1;
+                                let counted = if matches!(
+                                    builtin,
+                                    BuiltinKind::Import | BuiltinKind::Color
+                                ) {
+                                    inc_usize(&mut medium_hits)
                                 } else {
-                                    strong_hits += 1;
+                                    inc_usize(&mut strong_hits)
+                                };
+                                if !counted || !adv_usize(&mut i, 2) {
+                                    break;
                                 }
-                                i += 2;
                                 continue;
                             }
                         } else if truncated {
@@ -614,8 +680,9 @@ fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
                                     | BuiltinKind::Cube
                                     | BuiltinKind::Sphere
                                     | BuiltinKind::Polygon
-                            ) {
-                                strong_hits += 1;
+                            ) && !inc_usize(&mut strong_hits)
+                            {
+                                break;
                             }
                         }
                     } else if matches!(builtin, BuiltinKind::Import) && depth == 0 {
@@ -623,10 +690,14 @@ fn classify_detect_tokens(tokens: &[Token], truncated: bool) -> Confidence {
                         return Confidence::No;
                     }
                 }
-                i += 1;
+                if !adv_usize(&mut i, 1) {
+                    break;
+                }
             }
             _ => {
-                i += 1;
+                if !adv_usize(&mut i, 1) {
+                    break;
+                }
             }
         }
     }
@@ -647,8 +718,8 @@ fn is_foreign_keyword(word: &str) -> bool {
 fn skip_balanced_parens(tokens: &[Token], open_idx: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut i = open_idx;
-    while i < tokens.len() {
-        match tokens[i].kind {
+    while let Some(tok) = tokens.get(i) {
+        match tok.kind {
             TokenKind::LParen => {
                 depth = depth.checked_add(1)?;
             }
@@ -660,7 +731,7 @@ fn skip_balanced_parens(tokens: &[Token], open_idx: usize) -> Option<usize> {
             }
             _ => {}
         }
-        i += 1;
+        i = i.checked_add(1)?;
     }
     None
 }
@@ -680,7 +751,7 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
     let mut capped = false;
     let mut expect_angle_path = false;
 
-    while i < len {
+    while let Some(&b) = bytes.get(i) {
         if tokens.len() >= max_tokens {
             capped = true;
             break;
@@ -692,34 +763,53 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
             }
         }
 
-        let b = bytes[i];
         // Whitespace
         if b.is_ascii_whitespace() {
-            i += 1;
+            if !adv_usize(&mut i, 1) {
+                capped = true;
+                break;
+            }
             continue;
         }
+        let next1 = i.checked_add(1);
         // Line comment `// ...`
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            i += 2;
-            while i < len && bytes[i] != b'\n' {
-                i += 1;
+        if b == b'/' && next1.and_then(|idx| bytes.get(idx)) == Some(&b'/') {
+            if !adv_usize(&mut i, 2) {
+                capped = true;
+                break;
+            }
+            while bytes.get(i).is_some_and(|&ch| ch != b'\n') {
+                if !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
+                }
             }
             continue;
         }
         // Block comment `/* ... */`
-        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
-            i += 2;
+        if b == b'/' && next1.and_then(|idx| bytes.get(idx)) == Some(&b'*') {
+            if !adv_usize(&mut i, 2) {
+                capped = true;
+                break;
+            }
             let mut closed = false;
-            while i + 1 < len {
-                if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-                    i += 2;
+            while let Some(c1) = i.checked_add(1).filter(|&idx| idx < len) {
+                if bytes.get(i) == Some(&b'*') && bytes.get(c1) == Some(&b'/') {
+                    if !adv_usize(&mut i, 2) {
+                        capped = true;
+                    }
                     closed = true;
                     break;
                 }
-                i += 1;
+                if !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
+                }
             }
             if !closed {
-                noncanonical_count += 1;
+                if !inc_usize(&mut noncanonical_count) {
+                    capped = true;
+                }
                 i = len;
             }
             continue;
@@ -728,20 +818,33 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
         // Angle-bracket path after `include` or `use`
         if expect_angle_path && b == b'<' {
             let start = i;
-            i += 1;
-            let path_start = i;
-            while i < len && bytes[i] != b'>' && bytes[i] != b'\n' && bytes[i] != b'\r' {
-                i += 1;
+            if !adv_usize(&mut i, 1) {
+                capped = true;
+                break;
             }
-            if i < len && bytes[i] == b'>' {
-                let path = text[path_start..i].trim().to_owned();
-                i += 1;
+            let path_start = i;
+            while bytes
+                .get(i)
+                .is_some_and(|&ch| ch != b'>' && ch != b'\n' && ch != b'\r')
+            {
+                if !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
+                }
+            }
+            if bytes.get(i) == Some(&b'>') {
+                let path = text.get(path_start..i).unwrap_or("").trim().to_owned();
+                if !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
+                }
                 tokens.push(Token {
                     kind: TokenKind::AnglePath(path),
                     span: Span { start, end: i },
                 });
-            } else {
-                noncanonical_count += 1;
+            } else if !inc_usize(&mut noncanonical_count) {
+                capped = true;
+                break;
             }
             expect_angle_path = false;
             continue;
@@ -751,40 +854,55 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
         // String literal `"..."`
         if b == b'"' {
             let start = i;
-            i += 1;
+            if !adv_usize(&mut i, 1) {
+                capped = true;
+                break;
+            }
             let mut out = String::new();
             let mut closed = false;
-            while i < len {
-                let ch = bytes[i];
+            while let Some(&ch) = bytes.get(i) {
                 if ch == b'"' {
-                    i += 1;
+                    if !adv_usize(&mut i, 1) {
+                        capped = true;
+                    }
                     closed = true;
                     break;
                 }
-                if ch == b'\\' && i + 1 < len {
-                    i += 1;
-                    match bytes[i] {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        other => {
-                            out.push('\\');
-                            out.push(char::from(other));
+                if ch == b'\\' && i.checked_add(1).is_some_and(|idx| idx < len) {
+                    if !adv_usize(&mut i, 1) {
+                        capped = true;
+                        break;
+                    }
+                    if let Some(&esc) = bytes.get(i) {
+                        match esc {
+                            b'"' => out.push('"'),
+                            b'\\' => out.push('\\'),
+                            b'n' => out.push('\n'),
+                            b'r' => out.push('\r'),
+                            b't' => out.push('\t'),
+                            other => {
+                                out.push('\\');
+                                out.push(char::from(other));
+                            }
                         }
                     }
-                    i += 1;
+                    if !adv_usize(&mut i, 1) {
+                        capped = true;
+                        break;
+                    }
                 } else {
-                    let Some(c) = text[i..].chars().next() else {
+                    let Some(c) = text.get(i..).and_then(|s| s.chars().next()) else {
                         break;
                     };
                     out.push(c);
-                    i += c.len_utf8();
+                    if !adv_usize(&mut i, c.len_utf8()) {
+                        capped = true;
+                        break;
+                    }
                 }
             }
-            if !closed {
-                noncanonical_count += 1;
+            if !closed && !inc_usize(&mut noncanonical_count) {
+                capped = true;
             }
             tokens.push(Token {
                 kind: TokenKind::String(out),
@@ -794,39 +912,63 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
         }
 
         // Number literal (`123`, `12.34`, `.5`, `1e-3`)
-        if b.is_ascii_digit() || (b == b'.' && i + 1 < len && bytes[i + 1].is_ascii_digit()) {
+        if b.is_ascii_digit()
+            || (b == b'.'
+                && next1
+                    .and_then(|idx| bytes.get(idx))
+                    .is_some_and(u8::is_ascii_digit))
+        {
             let start = i;
-            while i < len && bytes[i].is_ascii_digit() {
-                i += 1;
-            }
-            if i < len && bytes[i] == b'.' {
-                i += 1;
-                while i < len && bytes[i].is_ascii_digit() {
-                    i += 1;
+            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                if !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
                 }
             }
-            if i < len && matches!(bytes[i], b'e' | b'E') {
+            if bytes.get(i) == Some(&b'.') {
+                if !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
+                }
+                while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                    if !adv_usize(&mut i, 1) {
+                        capped = true;
+                        break;
+                    }
+                }
+            }
+            if matches!(bytes.get(i), Some(b'e' | b'E')) {
                 let exp_mark = i;
-                i += 1;
-                if i < len && matches!(bytes[i], b'+' | b'-') {
-                    i += 1;
+                if !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
+                }
+                if matches!(bytes.get(i), Some(b'+' | b'-')) && !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
                 }
                 let digits_start = i;
-                while i < len && bytes[i].is_ascii_digit() {
-                    i += 1;
+                while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                    if !adv_usize(&mut i, 1) {
+                        capped = true;
+                        break;
+                    }
                 }
                 if i == digits_start {
                     i = exp_mark;
                 }
             }
-            let raw_num = &text[start..i];
+            let raw_num = text.get(start..i).unwrap_or("");
             match raw_num.parse::<f64>() {
                 Ok(v) if v.is_finite() => tokens.push(Token {
                     kind: TokenKind::Number(v),
                     span: Span { start, end: i },
                 }),
                 _ => {
-                    noncanonical_count += 1;
+                    if !inc_usize(&mut noncanonical_count) {
+                        capped = true;
+                        break;
+                    }
                 }
             }
             continue;
@@ -835,11 +977,20 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
         // Identifier (`foo`, `$fn`, `_a1`)
         if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
             let start = i;
-            i += 1;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
+            if !adv_usize(&mut i, 1) {
+                capped = true;
+                break;
             }
-            let ident = text[start..i].to_owned();
+            while bytes
+                .get(i)
+                .is_some_and(|ch| ch.is_ascii_alphanumeric() || *ch == b'_')
+            {
+                if !adv_usize(&mut i, 1) {
+                    capped = true;
+                    break;
+                }
+            }
+            let ident = text.get(start..i).unwrap_or("").to_owned();
             if matches!(ident.as_str(), "include" | "use") {
                 expect_angle_path = true;
             }
@@ -852,8 +1003,8 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
 
         // Two-character operators
         let start = i;
-        if i + 1 < len {
-            let pair = (b, bytes[i + 1]);
+        if let Some(&b2) = next1.and_then(|idx| bytes.get(idx)) {
+            let pair = (b, b2);
             let two = match pair {
                 (b'=', b'=') => Some(TokenKind::Eq),
                 (b'!', b'=') => Some(TokenKind::Ne),
@@ -864,7 +1015,10 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
                 _ => None,
             };
             if let Some(kind) = two {
-                i += 2;
+                if !adv_usize(&mut i, 2) {
+                    capped = true;
+                    break;
+                }
                 tokens.push(Token {
                     kind,
                     span: Span { start, end: i },
@@ -900,15 +1054,27 @@ fn lex_text(text: &str, max_tokens: usize, work: Option<&WorkBudget>) -> LexResu
             _ => None,
         };
         if let Some(kind) = single {
-            i += 1;
+            if !adv_usize(&mut i, 1) {
+                capped = true;
+                break;
+            }
             tokens.push(Token {
                 kind,
                 span: Span { start, end: i },
             });
         } else {
-            noncanonical_count += 1;
-            let step = text[i..].chars().next().map_or(1, char::len_utf8);
-            i += step;
+            if !inc_usize(&mut noncanonical_count) {
+                capped = true;
+                break;
+            }
+            let step = text
+                .get(i..)
+                .and_then(|s| s.chars().next())
+                .map_or(1, char::len_utf8);
+            if !adv_usize(&mut i, step) {
+                capped = true;
+                break;
+            }
         }
     }
 
@@ -930,6 +1096,27 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    fn bump_pos(&mut self, step: usize) {
+        if let Some(next) = self.pos.checked_add(step) {
+            self.pos = next;
+        } else {
+            self.note_capped("OpenSCAD token position overflow");
+            self.pos = self.tokens.len();
+        }
+    }
+
+    fn bump_noncanonical(&mut self) {
+        if !inc_usize(&mut self.stats.noncanonical_count) {
+            self.note_capped("OpenSCAD noncanonical counter overflow");
+        }
+    }
+
+    fn bump_stat_count(&mut self, field: fn(&mut ParseStats) -> &mut usize) {
+        if !inc_usize(field(&mut self.stats)) {
+            self.note_capped("OpenSCAD statement counter overflow");
+        }
+    }
+
     fn peek(&self) -> Option<&'a Token> {
         self.tokens.get(self.pos)
     }
@@ -947,13 +1134,13 @@ impl<'a> Parser<'a> {
 
     fn advance(&mut self) -> Option<&'a Token> {
         let tok = self.tokens.get(self.pos)?;
-        self.pos += 1;
+        self.bump_pos(1);
         Some(tok)
     }
 
     fn eat(&mut self, expected: &TokenKind) -> bool {
         if self.peek_kind() == Some(expected) {
-            self.pos += 1;
+            self.bump_pos(1);
             true
         } else {
             false
@@ -961,9 +1148,8 @@ impl<'a> Parser<'a> {
     }
 
     fn note_syntax(&mut self, msg: impl Into<String>) {
-        self.stats.noncanonical_count += 1;
-        if self.syntax_notes < MAX_SYNTAX_NOTES {
-            self.syntax_notes += 1;
+        self.bump_noncanonical();
+        if self.syntax_notes < MAX_SYNTAX_NOTES && inc_usize(&mut self.syntax_notes) {
             self.losses
                 .push(OpenScadLossCode::ContainerNoncanonical.note(msg));
         }
@@ -983,7 +1169,10 @@ impl<'a> Parser<'a> {
             ));
             return false;
         }
-        self.stats.statement_count += 1;
+        if !inc_usize(&mut self.stats.statement_count) {
+            self.note_capped("OpenSCAD statement counter overflow");
+            return false;
+        }
         true
     }
 
@@ -994,8 +1183,19 @@ impl<'a> Parser<'a> {
             ));
             return false;
         }
-        self.stats.expr_node_count += 1;
+        if !inc_usize(&mut self.stats.expr_node_count) {
+            self.note_capped("OpenSCAD expression counter overflow");
+            return false;
+        }
         true
+    }
+
+    fn next_depth(&mut self, depth: usize) -> Option<usize> {
+        let Some(next) = depth.checked_add(1) else {
+            self.note_capped("OpenSCAD nesting depth overflow");
+            return None;
+        };
+        Some(next)
     }
 
     fn parse_program(&mut self) -> Vec<Stmt> {
@@ -1009,7 +1209,7 @@ impl<'a> Parser<'a> {
                 stmts.push(stmt);
             } else if self.pos == before {
                 self.note_syntax("unexpected token in OpenSCAD top-level statement; skipping");
-                self.pos += 1;
+                self.bump_pos(1);
             }
         }
         stmts
@@ -1032,7 +1232,8 @@ impl<'a> Parser<'a> {
 
         // Block `{ ... }`
         if self.eat(&TokenKind::LBrace) {
-            let statements = self.parse_block_body(depth + 1);
+            let next_depth = self.next_depth(depth)?;
+            let statements = self.parse_block_body(next_depth);
             let end = self.prev_end(start);
             return Some(Stmt::Block {
                 statements,
@@ -1065,16 +1266,16 @@ impl<'a> Parser<'a> {
             if let Some(TokenKind::AnglePath(path)) = self.peek_kind_at(1) {
                 let is_include = word == "include";
                 let path = path.clone();
-                self.pos += 2;
+                self.bump_pos(2);
                 let end = self.prev_end(start);
                 if is_include {
-                    self.stats.include_count += 1;
+                    self.bump_stat_count(|s| &mut s.include_count);
                     return Some(Stmt::Include {
                         path,
                         span: Span { start, end },
                     });
                 }
-                self.stats.use_count += 1;
+                self.bump_stat_count(|s| &mut s.use_count);
                 return Some(Stmt::Use {
                     path,
                     span: Span { start, end },
@@ -1086,11 +1287,12 @@ impl<'a> Parser<'a> {
         if !modifiers.any() && word == "module" {
             if let Some(TokenKind::Ident(name)) = self.peek_kind_at(1) {
                 let name = name.clone();
-                self.pos += 2;
-                let params = self.parse_formal_params(depth + 1);
-                let body = self.parse_body_stmts(depth + 1);
+                self.bump_pos(2);
+                let next_depth = self.next_depth(depth)?;
+                let params = self.parse_formal_params(next_depth);
+                let body = self.parse_body_stmts(next_depth);
                 let end = self.prev_end(start);
-                self.stats.module_decl_count += 1;
+                self.bump_stat_count(|s| &mut s.module_decl_count);
                 return Some(Stmt::ModuleDecl {
                     name,
                     params,
@@ -1104,22 +1306,23 @@ impl<'a> Parser<'a> {
         if !modifiers.any() && word == "function" {
             if let Some(TokenKind::Ident(name)) = self.peek_kind_at(1) {
                 let name = name.clone();
-                self.pos += 2;
-                let params = self.parse_formal_params(depth + 1);
+                self.bump_pos(2);
+                let next_depth = self.next_depth(depth)?;
+                let params = self.parse_formal_params(next_depth);
                 if !self.eat(&TokenKind::Assign) {
                     self.note_syntax("expected '=' in OpenSCAD function declaration");
                     self.skip_stmt_recovery();
                     return None;
                 }
                 let expr_start = self.peek().map_or(start, |t| t.span.start);
-                let body = self.parse_expr(depth + 1);
+                let body = self.parse_expr(next_depth);
                 let expr_end = self.prev_end(expr_start);
                 let raw_body = self.slice_trimmed(expr_start, expr_end);
                 if !self.eat(&TokenKind::Semi) {
                     self.note_syntax("expected ';' after OpenSCAD function declaration");
                 }
                 let end = self.prev_end(start);
-                self.stats.function_decl_count += 1;
+                self.bump_stat_count(|s| &mut s.function_decl_count);
                 return Some(Stmt::FunctionDecl {
                     name,
                     params,
@@ -1141,19 +1344,20 @@ impl<'a> Parser<'a> {
         };
         if let Some(kind) = control_kind {
             if matches!(self.peek_kind_at(1), Some(TokenKind::LParen)) {
-                self.pos += 1;
-                let header_args = self.parse_call_args(depth + 1);
-                let body = self.parse_body_stmts(depth + 1);
+                self.bump_pos(1);
+                let next_depth = self.next_depth(depth)?;
+                let header_args = self.parse_call_args(next_depth);
+                let body = self.parse_body_stmts(next_depth);
                 let else_body = if matches!(kind, ControlKind::If)
                     && matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "else")
                 {
-                    self.pos += 1;
-                    Some(self.parse_body_stmts(depth + 1))
+                    self.bump_pos(1);
+                    Some(self.parse_body_stmts(next_depth))
                 } else {
                     None
                 };
                 let end = self.prev_end(start);
-                self.stats.control_count += 1;
+                self.bump_stat_count(|s| &mut s.control_count);
                 return Some(Stmt::Control {
                     kind,
                     header_args,
@@ -1167,18 +1371,19 @@ impl<'a> Parser<'a> {
         // Assignment: `<ident> = <expr>;`
         if !modifiers.any() && matches!(self.peek_kind_at(1), Some(TokenKind::Assign)) {
             let name = word.clone();
-            self.pos += 2;
+            self.bump_pos(2);
             let expr_start = self.peek().map_or(start, |t| t.span.start);
-            let value = self.parse_expr(depth + 1);
+            let next_depth = self.next_depth(depth)?;
+            let value = self.parse_expr(next_depth);
             let expr_end = self.prev_end(expr_start);
             let raw_expr = self.slice_trimmed(expr_start, expr_end);
             if !self.eat(&TokenKind::Semi) {
                 self.note_syntax("expected ';' after OpenSCAD variable assignment");
             }
             let end = self.prev_end(start);
-            self.stats.assign_count += 1;
+            self.bump_stat_count(|s| &mut s.assign_count);
             if name.starts_with('$') {
-                self.stats.special_assign_count += 1;
+                self.bump_stat_count(|s| &mut s.special_assign_count);
             }
             return Some(Stmt::Assign {
                 name,
@@ -1191,15 +1396,16 @@ impl<'a> Parser<'a> {
         // Module / CSG call: `[modifiers] <ident>(<args>) (; | { ... } | <child>)`
         if matches!(self.peek_kind_at(1), Some(TokenKind::LParen)) {
             let name = word.clone();
-            self.pos += 1;
-            let args = self.parse_call_args(depth + 1);
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let args = self.parse_call_args(next_depth);
             let children = if self.eat(&TokenKind::Semi) {
                 Vec::new()
             } else {
-                self.parse_body_stmts(depth + 1)
+                self.parse_body_stmts(next_depth)
             };
             let end = self.prev_end(start);
-            self.stats.call_count += 1;
+            self.bump_stat_count(|s| &mut s.call_count);
             return Some(Stmt::Call(CallStmt {
                 modifiers,
                 name,
@@ -1222,19 +1428,19 @@ impl<'a> Parser<'a> {
             match self.peek_kind() {
                 Some(TokenKind::Star) => {
                     mods.set_disable();
-                    self.pos += 1;
+                    self.bump_pos(1);
                 }
                 Some(TokenKind::Bang) => {
                     mods.set_show_only();
-                    self.pos += 1;
+                    self.bump_pos(1);
                 }
                 Some(TokenKind::Hash) => {
                     mods.set_highlight();
-                    self.pos += 1;
+                    self.bump_pos(1);
                 }
                 Some(TokenKind::Percent) => {
                     mods.set_background();
-                    self.pos += 1;
+                    self.bump_pos(1);
                 }
                 _ => break,
             }
@@ -1269,7 +1475,7 @@ impl<'a> Parser<'a> {
             if let Some(stmt) = self.parse_stmt(depth) {
                 stmts.push(stmt);
             } else if self.pos == before {
-                self.pos += 1;
+                self.bump_pos(1);
             }
         }
         if !self.stats.capped {
@@ -1293,7 +1499,7 @@ impl<'a> Parser<'a> {
                 self.skip_to_rparen();
                 return params;
             };
-            self.pos += 1;
+            self.bump_pos(1);
             let default = if self.eat(&TokenKind::Assign) {
                 Some(self.parse_expr(depth))
             } else {
@@ -1324,7 +1530,7 @@ impl<'a> Parser<'a> {
             let name = match (self.peek_kind(), self.peek_kind_at(1)) {
                 (Some(TokenKind::Ident(id)), Some(TokenKind::Assign)) => {
                     let id = id.clone();
-                    self.pos += 2;
+                    self.bump_pos(2);
                     Some(id)
                 }
                 _ => None,
@@ -1356,9 +1562,12 @@ impl<'a> Parser<'a> {
         if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "let")
             && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
         {
-            self.pos += 1;
-            let bindings = self.parse_call_args(depth + 1);
-            let body = self.parse_expr(depth + 1);
+            self.bump_pos(1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                return Expr::Unsupported("max_depth".to_owned());
+            };
+            let bindings = self.parse_call_args(next_depth);
+            let body = self.parse_expr(next_depth);
             return Expr::Let {
                 bindings,
                 body: Box::new(body),
@@ -1368,9 +1577,12 @@ impl<'a> Parser<'a> {
         if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "function")
             && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
         {
-            self.pos += 1;
-            let _params = self.parse_formal_params(depth + 1);
-            let _body = self.parse_expr(depth + 1);
+            self.bump_pos(1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                return Expr::Unsupported("max_depth".to_owned());
+            };
+            let _params = self.parse_formal_params(next_depth);
+            let _body = self.parse_expr(next_depth);
             return Expr::Unsupported("function_literal".to_owned());
         }
         self.parse_ternary(depth)
@@ -1379,9 +1591,12 @@ impl<'a> Parser<'a> {
     fn parse_ternary(&mut self, depth: usize) -> Expr {
         let cond = self.parse_or(depth);
         if self.eat(&TokenKind::Question) {
-            let then_expr = self.parse_expr(depth + 1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                return Expr::Unsupported("max_depth".to_owned());
+            };
+            let then_expr = self.parse_expr(next_depth);
             let else_expr = if self.eat(&TokenKind::Colon) {
-                self.parse_expr(depth + 1)
+                self.parse_expr(next_depth)
             } else {
                 self.note_syntax("expected ':' in OpenSCAD ternary expression");
                 Expr::Undef
@@ -1402,7 +1617,10 @@ impl<'a> Parser<'a> {
             if !self.charge_expr() {
                 break;
             }
-            let rhs = self.parse_and(depth + 1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                break;
+            };
+            let rhs = self.parse_and(next_depth);
             lhs = Expr::Binary {
                 op: BinaryOp::Or,
                 left: Box::new(lhs),
@@ -1418,7 +1636,10 @@ impl<'a> Parser<'a> {
             if !self.charge_expr() {
                 break;
             }
-            let rhs = self.parse_equality(depth + 1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                break;
+            };
+            let rhs = self.parse_equality(next_depth);
             lhs = Expr::Binary {
                 op: BinaryOp::And,
                 left: Box::new(lhs),
@@ -1436,11 +1657,14 @@ impl<'a> Parser<'a> {
                 Some(TokenKind::Ne) => BinaryOp::Ne,
                 _ => break,
             };
-            self.pos += 1;
+            self.bump_pos(1);
             if !self.charge_expr() {
                 break;
             }
-            let rhs = self.parse_relational(depth + 1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                break;
+            };
+            let rhs = self.parse_relational(next_depth);
             lhs = Expr::Binary {
                 op,
                 left: Box::new(lhs),
@@ -1460,11 +1684,14 @@ impl<'a> Parser<'a> {
                 Some(TokenKind::Ge) => BinaryOp::Ge,
                 _ => break,
             };
-            self.pos += 1;
+            self.bump_pos(1);
             if !self.charge_expr() {
                 break;
             }
-            let rhs = self.parse_additive(depth + 1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                break;
+            };
+            let rhs = self.parse_additive(next_depth);
             lhs = Expr::Binary {
                 op,
                 left: Box::new(lhs),
@@ -1482,11 +1709,14 @@ impl<'a> Parser<'a> {
                 Some(TokenKind::Minus) => BinaryOp::Sub,
                 _ => break,
             };
-            self.pos += 1;
+            self.bump_pos(1);
             if !self.charge_expr() {
                 break;
             }
-            let rhs = self.parse_multiplicative(depth + 1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                break;
+            };
+            let rhs = self.parse_multiplicative(next_depth);
             lhs = Expr::Binary {
                 op,
                 left: Box::new(lhs),
@@ -1505,11 +1735,14 @@ impl<'a> Parser<'a> {
                 Some(TokenKind::Percent) => BinaryOp::Rem,
                 _ => break,
             };
-            self.pos += 1;
+            self.bump_pos(1);
             if !self.charge_expr() {
                 break;
             }
-            let rhs = self.parse_unary(depth + 1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                break;
+            };
+            let rhs = self.parse_unary(next_depth);
             lhs = Expr::Binary {
                 op,
                 left: Box::new(lhs),
@@ -1533,8 +1766,11 @@ impl<'a> Parser<'a> {
             _ => None,
         };
         if let Some(op) = op {
-            self.pos += 1;
-            let operand = self.parse_unary(depth + 1);
+            self.bump_pos(1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                return Expr::Unsupported("max_depth".to_owned());
+            };
+            let operand = self.parse_unary(next_depth);
             return Expr::Unary {
                 op,
                 operand: Box::new(operand),
@@ -1546,7 +1782,10 @@ impl<'a> Parser<'a> {
     fn parse_power(&mut self, depth: usize) -> Expr {
         let lhs = self.parse_postfix(depth);
         if self.eat(&TokenKind::Caret) && !self.stats.capped {
-            let rhs = self.parse_unary(depth + 1);
+            let Some(next_depth) = self.next_depth(depth) else {
+                return Expr::Unsupported("max_depth".to_owned());
+            };
+            let rhs = self.parse_unary(next_depth);
             Expr::Binary {
                 op: BinaryOp::Pow,
                 left: Box::new(lhs),
@@ -1561,7 +1800,10 @@ impl<'a> Parser<'a> {
         let mut expr = self.parse_primary(depth);
         while !self.stats.capped {
             if self.eat(&TokenKind::LBracket) {
-                let index = self.parse_expr(depth + 1);
+                let Some(next_depth) = self.next_depth(depth) else {
+                    break;
+                };
+                let index = self.parse_expr(next_depth);
                 if !self.eat(&TokenKind::RBracket) {
                     self.note_syntax("expected ']' in OpenSCAD index expression");
                 }
@@ -1571,7 +1813,7 @@ impl<'a> Parser<'a> {
                 };
             } else if self.eat(&TokenKind::Dot) {
                 if let Some(TokenKind::Ident(field)) = self.peek_kind().cloned() {
-                    self.pos += 1;
+                    self.bump_pos(1);
                     expr = Expr::Member {
                         target: Box::new(expr),
                         field,
@@ -1600,58 +1842,176 @@ impl<'a> Parser<'a> {
         };
         match tok.kind {
             TokenKind::Number(n) => {
-                self.pos += 1;
+                self.bump_pos(1);
                 Expr::Number(n)
             }
             TokenKind::String(s) => {
-                self.pos += 1;
+                self.bump_pos(1);
                 Expr::String(s)
             }
             TokenKind::Ident(name) => {
-                self.pos += 1;
+                self.bump_pos(1);
                 match name.as_str() {
                     "true" => Expr::Bool(true),
                     "false" => Expr::Bool(false),
                     "undef" => Expr::Undef,
                     _ if matches!(self.peek_kind(), Some(TokenKind::LParen)) => {
-                        let args = self.parse_call_args(depth + 1);
+                        let Some(next_depth) = self.next_depth(depth) else {
+                            return Expr::Unsupported("max_depth".to_owned());
+                        };
+                        let args = self.parse_call_args(next_depth);
                         Expr::Call { name, args }
                     }
                     _ => Expr::Ident(name),
                 }
             }
             TokenKind::LParen => {
-                self.pos += 1;
-                let inner = self.parse_expr(depth + 1);
+                self.bump_pos(1);
+                let Some(next_depth) = self.next_depth(depth) else {
+                    return Expr::Unsupported("max_depth".to_owned());
+                };
+                let inner = self.parse_expr(next_depth);
                 if !self.eat(&TokenKind::RParen) {
                     self.note_syntax("expected ')' after grouped OpenSCAD expression");
                 }
                 inner
             }
-            TokenKind::LBracket => self.parse_bracket_expr(depth + 1),
+            TokenKind::LBracket => {
+                let Some(next_depth) = self.next_depth(depth) else {
+                    return Expr::Unsupported("max_depth".to_owned());
+                };
+                self.parse_bracket_expr(next_depth)
+            }
             _ => {
                 self.note_syntax("unexpected token in OpenSCAD expression");
-                self.pos += 1;
+                self.bump_pos(1);
                 Expr::Unsupported("unexpected_token".to_owned())
             }
         }
     }
 
+    fn starts_list_comp_elem(&self) -> bool {
+        match self.peek_kind() {
+            Some(TokenKind::Ident(w)) if matches!(w.as_str(), "for" | "let" | "if") => {
+                matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+            }
+            Some(TokenKind::Ident(w)) if w == "each" => true,
+            _ => false,
+        }
+    }
+
+    fn parse_list_comp_elem(&mut self, depth: usize) -> Option<ListCompElem> {
+        if depth >= MAX_NESTING_DEPTH {
+            self.note_capped(format!(
+                "exceeded maximum OpenSCAD expression nesting depth ({MAX_NESTING_DEPTH})"
+            ));
+            return None;
+        }
+        if !self.charge_expr() {
+            return None;
+        }
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "for")
+            && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+        {
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let bindings = self.parse_call_args(next_depth);
+            let body = self.parse_list_comp_elem(next_depth)?;
+            return Some(ListCompElem::For {
+                bindings,
+                body: Box::new(body),
+            });
+        }
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "let")
+            && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+        {
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let bindings = self.parse_call_args(next_depth);
+            let body = self.parse_list_comp_elem(next_depth)?;
+            return Some(ListCompElem::Let {
+                bindings,
+                body: Box::new(body),
+            });
+        }
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "if")
+            && matches!(self.peek_kind_at(1), Some(TokenKind::LParen))
+        {
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let cond_args = self.parse_call_args(next_depth);
+            if cond_args.len() != 1 || cond_args[0].name.is_some() {
+                self.note_syntax("expected single condition expression in list comprehension 'if'");
+                return None;
+            }
+            let cond = cond_args.into_iter().next()?.value;
+            let then_elem = self.parse_list_comp_elem(next_depth)?;
+            let else_elem = if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "else")
+            {
+                self.bump_pos(1);
+                Some(Box::new(self.parse_list_comp_elem(next_depth)?))
+            } else {
+                None
+            };
+            return Some(ListCompElem::If {
+                cond,
+                then_elem: Box::new(then_elem),
+                else_elem,
+            });
+        }
+        if matches!(self.peek_kind(), Some(TokenKind::Ident(w)) if w == "each") {
+            self.bump_pos(1);
+            let next_depth = self.next_depth(depth)?;
+            let expr = self.parse_expr(next_depth);
+            return Some(ListCompElem::Each(expr));
+        }
+        if self.eat(&TokenKind::LParen) {
+            let next_depth = self.next_depth(depth)?;
+            if self.starts_list_comp_elem() {
+                let inner = self.parse_list_comp_elem(next_depth)?;
+                if !self.eat(&TokenKind::RParen) {
+                    self.note_syntax("expected ')' in list comprehension element");
+                }
+                return Some(inner);
+            }
+            let inner = self.parse_expr(next_depth);
+            if !self.eat(&TokenKind::RParen) {
+                self.note_syntax("expected ')' after grouped OpenSCAD expression");
+            }
+            return Some(ListCompElem::Value(inner));
+        }
+        Some(ListCompElem::Value(self.parse_expr(depth)))
+    }
+
+    fn parse_list_comp_tail(&mut self, mut elems: Vec<ListCompElem>, depth: usize) -> Expr {
+        while !self.stats.capped {
+            if self.eat(&TokenKind::RBracket) {
+                return Expr::ListComp(elems);
+            }
+            if let Some(elem) = self.parse_list_comp_elem(depth) {
+                elems.push(elem);
+            } else {
+                self.skip_balanced_brackets();
+                return Expr::Unsupported("list_comprehension".to_owned());
+            }
+            if !self.eat(&TokenKind::Comma) {
+                if !self.eat(&TokenKind::RBracket) {
+                    self.note_syntax("expected ']' after OpenSCAD list comprehension");
+                }
+                return Expr::ListComp(elems);
+            }
+        }
+        Expr::ListComp(elems)
+    }
+
     fn parse_bracket_expr(&mut self, depth: usize) -> Expr {
-        self.pos += 1; // consume '['
+        self.bump_pos(1); // consume '['
         if self.eat(&TokenKind::RBracket) {
             return Expr::Vector(Vec::new());
         }
-        // List comprehension: `[for (...) ...]` or `[each ...]` or `[if (...) ...]`
-        if matches!(
-            self.peek_kind(),
-            Some(TokenKind::Ident(w)) if matches!(w.as_str(), "for" | "let" | "if" | "each")
-        ) && matches!(
-            self.peek_kind_at(1),
-            Some(TokenKind::LParen | TokenKind::Ident(_) | TokenKind::LBracket)
-        ) {
-            self.skip_balanced_brackets();
-            return Expr::Unsupported("list_comprehension".to_owned());
+        // List comprehension: `[for (...) ...]`, `[let (...) ...]`, `[if (...) ...]`, `[each ...]`
+        if self.starts_list_comp_elem() {
+            return self.parse_list_comp_tail(Vec::new(), depth);
         }
 
         let first = self.parse_expr(depth);
@@ -1679,6 +2039,10 @@ impl<'a> Parser<'a> {
             if self.eat(&TokenKind::RBracket) {
                 return Expr::Vector(items);
             }
+            if self.starts_list_comp_elem() {
+                let elems = items.into_iter().map(ListCompElem::Value).collect();
+                return self.parse_list_comp_tail(elems, depth);
+            }
             items.push(self.parse_expr(depth));
         }
         if !self.eat(&TokenKind::RBracket) {
@@ -1689,37 +2053,53 @@ impl<'a> Parser<'a> {
 
     fn skip_balanced_brackets(&mut self) {
         let mut depth = 1usize;
-        while self.pos < self.tokens.len() && depth > 0 {
-            match self.tokens[self.pos].kind {
+        while let Some(tok) = self.tokens.get(self.pos) {
+            if depth == 0 {
+                break;
+            }
+            match tok.kind {
                 TokenKind::LBracket => {
-                    if let Some(next) = depth.checked_add(1) {
-                        depth = next;
-                    }
+                    let Some(next) = depth.checked_add(1) else {
+                        self.note_capped("OpenSCAD bracket nesting depth overflow");
+                        break;
+                    };
+                    depth = next;
                 }
                 TokenKind::RBracket => {
-                    depth -= 1;
+                    let Some(next) = depth.checked_sub(1) else {
+                        break;
+                    };
+                    depth = next;
                 }
                 _ => {}
             }
-            self.pos += 1;
+            self.bump_pos(1);
         }
     }
 
     fn skip_to_rparen(&mut self) {
         let mut depth = 1usize;
-        while self.pos < self.tokens.len() && depth > 0 {
-            match self.tokens[self.pos].kind {
+        while let Some(tok) = self.tokens.get(self.pos) {
+            if depth == 0 {
+                break;
+            }
+            match tok.kind {
                 TokenKind::LParen => {
-                    if let Some(next) = depth.checked_add(1) {
-                        depth = next;
-                    }
+                    let Some(next) = depth.checked_add(1) else {
+                        self.note_capped("OpenSCAD parenthesis nesting depth overflow");
+                        break;
+                    };
+                    depth = next;
                 }
                 TokenKind::RParen => {
-                    depth -= 1;
+                    let Some(next) = depth.checked_sub(1) else {
+                        break;
+                    };
+                    depth = next;
                 }
                 _ => {}
             }
-            self.pos += 1;
+            self.bump_pos(1);
         }
     }
 
@@ -1768,7 +2148,10 @@ fn contains_script_construct(stmts: &[Stmt], depth: usize) -> bool {
             | Stmt::FunctionDecl { .. }
             | Stmt::Control { .. } => return true,
             Stmt::Block { statements, .. } => {
-                if contains_script_construct(statements, depth + 1) {
+                if depth
+                    .checked_add(1)
+                    .is_some_and(|next| contains_script_construct(statements, next))
+                {
                     return true;
                 }
             }
@@ -1777,7 +2160,10 @@ fn contains_script_construct(stmts: &[Stmt], depth: usize) -> bool {
                     Some(b) if b.is_csg_evaluated() => {}
                     _ => return true,
                 }
-                if contains_script_construct(&call.children, depth + 1) {
+                if depth
+                    .checked_add(1)
+                    .is_some_and(|next| contains_script_construct(&call.children, next))
+                {
                     return true;
                 }
             }
@@ -1790,6 +2176,9 @@ fn collect_external_paths(stmts: &[Stmt], out: &mut BTreeSet<String>, depth: usi
     if depth >= MAX_NESTING_DEPTH {
         return;
     }
+    let Some(next_depth) = depth.checked_add(1) else {
+        return;
+    };
     for stmt in stmts {
         match stmt {
             Stmt::Include { path, .. } | Stmt::Use { path, .. } => {
@@ -1803,20 +2192,20 @@ fn collect_external_paths(stmts: &[Stmt], out: &mut BTreeSet<String>, depth: usi
                         out.insert(path);
                     }
                 }
-                collect_external_paths(&call.children, out, depth + 1);
+                collect_external_paths(&call.children, out, next_depth);
             }
             Stmt::Block { statements, .. }
             | Stmt::ModuleDecl {
                 body: statements, ..
             } => {
-                collect_external_paths(statements, out, depth + 1);
+                collect_external_paths(statements, out, next_depth);
             }
             Stmt::Control {
                 body, else_body, ..
             } => {
-                collect_external_paths(body, out, depth + 1);
+                collect_external_paths(body, out, next_depth);
                 if let Some(eb) = else_body {
-                    collect_external_paths(eb, out, depth + 1);
+                    collect_external_paths(eb, out, next_depth);
                 }
             }
             Stmt::Assign { .. } | Stmt::FunctionDecl { .. } => {}

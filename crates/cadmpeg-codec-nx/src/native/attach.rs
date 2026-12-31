@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! IR-writing attachment of the native object model.
 //! IR-writing attachment of the native object model.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
@@ -20,7 +21,7 @@ use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::ids::ArrangementId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, AttributeId, BodyId, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
@@ -28,11 +29,14 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 mod assembly_occurrences;
+mod body_results;
 pub(super) mod body_selection;
 pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
+mod pattern_records;
+mod sketch_frame;
 mod symbolic_thread;
 
 use body_selection::{
@@ -52,7 +56,7 @@ use feature_projection::{
     NewBodyEvidence, ProjectionArenas,
 };
 
-pub(super) fn index_last_by_id<'a, T>(
+pub(in crate::native) fn index_last_by_id<'a, T>(
     items: &'a [T],
     id: impl Fn(&'a T) -> &'a str,
 ) -> BTreeMap<&'a str, &'a T> {
@@ -74,13 +78,13 @@ use crate::container::EntryContent;
 use crate::ids::{extended_id, native_entity_key, IdScope};
 use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
-use crate::native::om::ARRANGEMENTS_ENTRY;
+use crate::native::om::{ARRANGEMENTS_ENTRY, ASSET_CATALOG_ENTRY, PART_ATTRIBUTES_ENTRY};
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
-    DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
-    ParameterUse, PickedEdge, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
-    SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection,
-    WaveSource,
+    DraftRecord, EdgeBlend, Extrude, History, MirrorFeatureRecord, Operation, ParameterUse,
+    PickedEdge, PickedFace, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
+    SketchConstraintKind, SketchConstraintRecord, SketchEntityContent, SketchEntityKind,
+    SketchEntityRecord, SketchRecord, Sweep, TubeSection, WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
 use crate::scan::Scan;
@@ -125,6 +129,10 @@ fn attach_container_payloads(
             continue;
         }
         let Some((offset, bytes)) = entry.payload_in(&scan.container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "Container stream '{}' has no readable payload.",
+                entry.name
+            )));
             continue;
         };
         let id: UnknownId = IdScope::native(cadmpeg_ir::identity_component!("container-entry"))
@@ -176,7 +184,10 @@ fn attach_indexed_om_unknowns(
                         cadmpeg_ir::identity_component!("om-section-").then(section_index),
                     )
                     .id(&cadmpeg_ir::identity_component!("record"), record_index);
-                    let offset = entry_offset + cadmpeg_core::decode::u64_from_index(record.offset);
+                    let offset = crate::om::checked_relocate(entry_offset, record.offset)
+                        .ok_or_else(|| {
+                            CodecError::malformed("NX OM entity record offset overflow")
+                        })?;
                     annotations.note(&id, &annotation_stream, offset, Some("OM_ENTITY_RECORD"));
                     annotations.exactness(&id, Exactness::ByteExact);
                     let record = retained(id, offset, record.bytes, false)?;
@@ -193,7 +204,8 @@ fn attach_indexed_om_unknowns(
                         cadmpeg_ir::identity_component!("om-section-").then(section_index),
                     )
                     .id(&cadmpeg_ir::identity_component!("block"), record_index);
-                    let offset = entry_offset + cadmpeg_core::decode::u64_from_index(record.offset);
+                    let offset = crate::om::checked_relocate(entry_offset, record.offset)
+                        .ok_or_else(|| CodecError::malformed("NX OM data block offset overflow"))?;
                     annotations.note(&id, &annotation_stream, offset, Some("OM_DATA_BLOCK"));
                     annotations.exactness(&id, Exactness::ByteExact);
                     let record = retained(id, offset, record.bytes, record_index == 0)?;
@@ -217,10 +229,49 @@ pub(super) fn attach(
     let snapshot = AttachSnapshot::capture(ir, annotations, unknowns, losses);
     match attach_records(ctx, token, ir, (model, scan), annotations, unknowns, losses) {
         Ok(history) => {
-            let given_up = match model.om.arrangements_refusal {
-                Some(why) => give_up_arrangements(ctx, &scan.container, why, losses)?,
-                None => Vec::new(),
-            };
+            let mut given_up = Vec::new();
+            for (entry, kind, refusal, label) in [
+                (
+                    ARRANGEMENTS_ENTRY,
+                    "arrangements",
+                    model.om.arrangements_refusal,
+                    "arrangement",
+                ),
+                (
+                    PART_ATTRIBUTES_ENTRY,
+                    "part-attributes",
+                    model.om.part_attributes_refusal,
+                    "attributes",
+                ),
+                (
+                    ASSET_CATALOG_ENTRY,
+                    "asset-catalog",
+                    model.om.material_texture_catalog_refusal,
+                    "material texture catalog",
+                ),
+            ] {
+                if let Some(why) = refusal {
+                    let prefix = if entry == ARRANGEMENTS_ENTRY {
+                        format!("The part states no {label}: {why}.")
+                    } else {
+                        format!("The part states no {label} ({entry}): {why}.")
+                    };
+                    for e in scan.container.entries.iter().filter(|e| e.name == entry) {
+                        let Some((offset, bytes)) = e.payload_in(&scan.container.data) else {
+                            losses.push(Cause::Unreadable.note(prefix.clone()));
+                            continue;
+                        };
+                        let part = Part::at("nx", kind, offset, bytes, [ArenaClass::Design])
+                            .named(e.name.clone())
+                            .in_stream(cadmpeg_ir::stream_name!("nx:container"));
+                        given_up.push(ctx.give_up_part(
+                            crate::container::within_retained_ceiling(ctx, part, bytes.len()),
+                            Cause::Unreadable,
+                            CodecError::Malformed(prefix.clone()),
+                        )?);
+                    }
+                }
+            }
             Ok((history, given_up))
         }
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
@@ -259,33 +310,25 @@ pub(super) fn attach(
     }
 }
 
-fn give_up_arrangements(
+fn retain_unreadable_asset(
     ctx: &DecodeContext<'_>,
-    container: &crate::container::Container,
-    why: &str,
+    annotations: &mut AnnotationBuilder,
+    unknowns: &mut Vec<UnknownRecord>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<GivenUpPart>, CodecError> {
-    let mut parts = Vec::new();
-    for entry in container
-        .entries
-        .iter()
-        .filter(|entry| entry.name == ARRANGEMENTS_ENTRY)
-    {
-        let why = format!("The part states no arrangement: {why}.");
-        let Some((offset, bytes)) = entry.payload_in(&container.data) else {
-            losses.push(Cause::Unreadable.note(why));
-            continue;
-        };
-        let part = Part::at("nx", "arrangements", offset, bytes, [ArenaClass::Design])
-            .named(entry.name.clone())
-            .in_stream(cadmpeg_ir::stream_name!("nx:container"));
-        parts.push(ctx.give_up_part(
-            crate::container::within_retained_ceiling(ctx, part, bytes.len()),
-            Cause::Unreadable,
-            CodecError::Malformed(why),
-        )?);
-    }
-    Ok(parts)
+    stream: &StreamHandle,
+    (id, note, label): (UnknownId, &str, &'static str),
+    (source_offset, bytes, message): (u64, &[u8], String),
+) -> Result<(), CodecError> {
+    annotations.note(&id, stream, source_offset, Some(note));
+    annotations.exactness(&id, Exactness::ByteExact);
+    ctx.retain_bytes(cadmpeg_core::decode::u64_from_index(bytes.len()), label)?;
+    push_native_unknown(
+        ctx,
+        unknowns,
+        UnknownRecord::retained(id, source_offset, bytes.to_vec(), Vec::new()),
+    )?;
+    losses.push(NxLossCode::ContainerNoncanonical.note(message));
+    Ok(())
 }
 
 struct GeometryArenas {
@@ -481,9 +524,25 @@ fn attach_records(
             broken.stream_ordinal, broken.group_node_id
         )));
     }
+    if !model.om.part_attributes_assumptions.is_empty() {
+        losses.push(NxLossCode::PartAttributesSchemaAssumed.note(format!(
+            "{}: {}.",
+            PART_ATTRIBUTES_ENTRY,
+            model.om.part_attributes_assumptions.join("; ")
+        )));
+    }
+    for message in &model.om.part_attributes_skipped {
+        losses.push(Cause::Unreadable.note(message.clone()));
+    }
+    losses.extend(model.om.unresolved_losses.iter().cloned());
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
+    let has_material_textures = scan
+        .container
+        .entries
+        .iter()
+        .any(crate::native::om::material_texture::is_material_texture_entry);
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    if model.is_empty() && !has_object_sections {
+    if model.is_empty() && !has_object_sections && !has_material_textures {
         return Ok(History::default());
     }
     attach_rm_appearances(
@@ -516,7 +575,7 @@ fn attach_records(
         },
         losses,
     )?;
-    for (tessellation, source_offset, color) in display_jt_tessellations {
+    for (tessellation, source_offset, material) in display_jt_tessellations {
         annotations.note(
             &tessellation.id,
             &annotation_stream,
@@ -524,13 +583,13 @@ fn attach_records(
             Some("DISPLAY_JT_TESSELLATION"),
         );
         annotations.exactness(&tessellation.id, Exactness::Derived);
-        if let Some(color) = color {
+        if let Some(material) = material {
             attach_display_jt_color(
                 ir,
                 annotations,
                 &annotation_stream,
                 (&tessellation.id, source_offset),
-                color,
+                material,
             )?;
         }
         ir.model.tessellations.push(tessellation);
@@ -542,6 +601,8 @@ fn attach_records(
         &model.om.material_texture_assets,
         scan,
         annotations,
+        unknowns,
+        losses,
     )?;
     attach_part_attributes(
         ir,
@@ -685,9 +746,18 @@ pub(super) fn attach_rm_appearances(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let (source_bindings, conflicts) = resolve_rm_source_color_bindings_with_conflicts(assignments);
+    let absent_targets = assignments
+        .iter()
+        .filter(|assignment| assignment.target_object_id.is_none())
+        .count();
     if conflicts != 0 {
         losses.push(NxLossCode::DisplayColorUnresolved.note(format!(
             "{conflicts} RMFastLoad source object(s) have conflicting display-color assignments and were withheld."
+        )));
+    }
+    if absent_targets != 0 {
+        losses.push(NxLossCode::DisplayColorUnresolved.note(format!(
+            "{absent_targets} RMFastLoad display-color assignment(s) name no object identity and were withheld."
         )));
     }
     if source_bindings.is_empty() {
@@ -699,7 +769,9 @@ pub(super) fn attach_rm_appearances(
     let mut missing_definitions = 0_usize;
     for binding in source_bindings {
         let Some(&definition) = definitions.get(binding.color_definition.as_str()) else {
-            missing_definitions += 1;
+            missing_definitions = missing_definitions.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("NX missing display-color definition count overflow")
+            })?;
             continue;
         };
         let appearance_id = ensure_rm_color_appearance(
@@ -748,7 +820,10 @@ fn attach_display_jt_color(
     annotations: &mut AnnotationBuilder,
     annotation_stream: &cadmpeg_ir::annotations::StreamHandle,
     (tessellation, source_offset): (&cadmpeg_ir::ids::TessellationId, u64),
-    color: Color,
+    (color, properties): (
+        Option<Color>,
+        BTreeMap<cadmpeg_core::text::NonBlankString, cadmpeg_ir::scalar::FiniteReal>,
+    ),
 ) -> Result<(), CodecError> {
     let key = tessellation
         .as_str()
@@ -784,7 +859,8 @@ fn attach_display_jt_color(
         }
     }
     ir.model.appearances.push(Appearance {
-        base_color: Some(color),
+        base_color: color,
+        properties,
         ..Appearance::new(id.clone())
     });
     ir.model.appearance_bindings.push(AppearanceBinding::new(
@@ -905,7 +981,9 @@ fn resolve_rm_source_color_bindings_with_conflicts(
             source_offset,
         } = choice
         else {
-            conflicts += 1;
+            if let Some(next) = conflicts.checked_add(1_usize) {
+                conflicts = next;
+            }
             continue;
         };
         bindings.push(RmSourceColorBinding {
@@ -1025,25 +1103,19 @@ fn attach_jpeg_family(
         .enumerate()
     {
         let Some((source_offset, bytes)) = entry.payload_in(&scan.container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "JPEG preview/model-view image '{}' has no readable payload.",
+                entry.name
+            )));
             continue;
         };
         let preview = family.id(ordinal);
         if cadmpeg_core::image::JpegFrame::read(bytes).is_none() {
-            annotations.note(&preview, &stream, source_offset, Some(invalid_note));
-            annotations.exactness(&preview, Exactness::ByteExact);
-            ctx.retain_bytes(
-                cadmpeg_core::decode::u64_from_index(bytes.len()),
-                invalid_label,
+            retain_unreadable_asset(
+                ctx, annotations, unknowns, losses, &stream,
+                (preview, invalid_note, invalid_label),
+                (source_offset, bytes, format!("JPEG preview/model-view image '{}' could not be decoded and was retained as an unknown record.", entry.name)),
             )?;
-            push_native_unknown(
-                ctx,
-                unknowns,
-                UnknownRecord::retained(preview, source_offset, bytes.to_vec(), Vec::new()),
-            )?;
-            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
-                "JPEG preview/model-view image '{}' could not be decoded and was retained as an unknown record.",
-                entry.name
-            )));
             continue;
         }
         let id: AssetId = extended_id(preview.as_str(), &cadmpeg_ir::identity_key!("asset"))
@@ -1077,24 +1149,82 @@ fn attach_material_texture_assets(
     textures: &[crate::native::om::material_texture::MaterialTextureAsset],
     scan: &Scan,
     annotations: &mut AnnotationBuilder,
+    unknowns: &mut Vec<UnknownRecord>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+    for (ordinal, entry) in scan
+        .container
+        .entries
+        .iter()
+        .filter(|entry| crate::native::om::material_texture::is_material_texture_entry(entry))
+        .enumerate()
+    {
+        let Some((source_offset, bytes)) = entry.payload_in(&scan.container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "TIFF material texture '{}' has no readable payload.",
+                entry.name
+            )));
+            continue;
+        };
+        if crate::native::om::material_texture::parse_material_texture_header(&entry.name, bytes)
+            .is_some()
+        {
+            continue;
+        }
+        retain_unreadable_asset(
+            ctx, annotations, unknowns, losses, &stream,
+            (
+                IdScope::container().id(
+                    &cadmpeg_ir::identity_component!("unreadable-material-texture"),
+                    ordinal,
+                ),
+                "INVALID_MATERIAL_TEXTURE_ASSET",
+                "retain unreadable NX TIFF material texture",
+            ),
+            (source_offset, bytes, format!("TIFF material texture '{}' could not be decoded and was retained as an unknown record.", entry.name)),
+        )?;
+    }
     let mut sources = Vec::new();
-    for texture in textures {
-        let Some(start) = usize::try_from(texture.source_offset).ok() else {
-            return Ok(());
-        };
-        let Some(byte_len) = usize::try_from(texture.byte_len()).ok() else {
-            return Ok(());
-        };
-        let Some(end) = start.checked_add(byte_len) else {
-            return Ok(());
-        };
-        let Some(bytes) = scan.container.data.get(start..end) else {
-            return Ok(());
+    for (index, texture) in textures.iter().enumerate() {
+        let Some(bytes) = usize::try_from(texture.source_offset)
+            .ok()
+            .zip(usize::try_from(texture.byte_len()).ok())
+            .and_then(|(start, len)| start.checked_add(len).map(|end| (start, end)))
+            .and_then(|(start, end)| scan.container.data.get(start..end))
+        else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "TIFF material texture '{}' has an unreadable offset or length.",
+                texture.source_entry()
+            )));
+            continue;
         };
         let digest = cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes);
         if digest != texture.sha256 {
-            return Ok(());
+            retain_unreadable_asset(
+                ctx,
+                annotations,
+                unknowns,
+                losses,
+                &stream,
+                (
+                    IdScope::container().id(
+                        &cadmpeg_ir::identity_component!("mismatched-material-texture"),
+                        index,
+                    ),
+                    "INVALID_MATERIAL_TEXTURE_ASSET",
+                    "retain unreadable NX TIFF material texture",
+                ),
+                (
+                    texture.source_offset,
+                    bytes,
+                    format!(
+                        "TIFF material texture '{}' digest mismatch; raw bytes were retained as an unknown record.",
+                        texture.source_entry()
+                    ),
+                ),
+            )?;
+            continue;
         }
         sources.push((texture, bytes));
     }
@@ -1115,10 +1245,6 @@ fn attach_material_texture_assets(
         )?
         .ok_or_else(|| CodecError::malformed("asset data must not be empty"))?;
         asset.native_ref = native_record_id(texture.id.clone());
-        assets.push(asset);
-    }
-    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
-    for (texture, asset) in textures.iter().zip(&assets) {
         annotations.note(
             &asset.id,
             &stream,
@@ -1135,6 +1261,7 @@ fn attach_material_texture_assets(
         annotations
             .derived(&asset.id, "native_ref")
             .map_err(cadmpeg_core::CodecError::from)?;
+        assets.push(asset);
     }
 
     ir.model.assets.extend(assets);
@@ -1163,10 +1290,15 @@ fn picked_edges(
 ) -> Option<Vec<PickedEdge>> {
     let face = |(operation, label): (String, u32)| {
         let feature = features.get(operation.as_str())?;
-        earlier
-            .iter()
-            .any(|operation| operation.id == *feature)
-            .then(|| (feature.clone(), label))
+        let maker = earlier.iter().find(|operation| operation.id == *feature)?;
+        Some(PickedFace {
+            feature: feature.clone(),
+            label,
+            curve: match &maker.definition {
+                Definition::Extrude(extrude) => extrude.sides.get(&label).cloned(),
+                _ => None,
+            },
+        })
     };
     edges
         .into_iter()
@@ -1192,13 +1324,18 @@ fn attach_feature_operations(
     let length_scale = match assembly_occurrences::part_length_unit(
         model.om.expressions.iter().map(|exp| &exp.unit),
     ) {
-        assembly_occurrences::PartLengthUnit::Inch => 25.4,
+        assembly_occurrences::PartLengthUnit::Inch => {
+            cadmpeg_ir::design::units::UnitSymbol::In.canonical().0
+        }
         _ => 1.0,
     };
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
     let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
+    let feature_bodies = crate::native::features::feature_operation_bodies(&scan.container)?;
+    let mut body_results = body_results::BodyResults::default();
+    let sketch_frames = crate::native::features::feature_sketch_frames(&scan.container)?;
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -1268,14 +1405,9 @@ fn attach_feature_operations(
     );
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     let related_operations = related_operations(features);
-    let booleans = booleans
-        .iter()
-        .map(|operation| (operation.operation_label.as_str(), operation))
-        .collect::<BTreeMap<_, _>>();
-    let body_references_by_id = body_references
-        .iter()
-        .map(|reference| (reference.id.as_str(), reference))
-        .collect::<BTreeMap<_, _>>();
+    let booleans = index_last_by_id(booleans, |operation| operation.operation_label.as_str());
+    let body_references_by_id =
+        index_last_by_id(body_references, |reference| reference.id.as_str());
     let offset_store_bodies_by_operation =
         group_pairs(body_data_block_uses.iter().filter_map(|body_use| {
             let reference = body_references_by_id.get(body_use.feature_body_reference.as_str())?;
@@ -1306,10 +1438,10 @@ fn attach_feature_operations(
             .iter()
             .map(|point_use| (point_use.operation_label.as_str(), point_use)),
     );
-    let extrude_construction_profiles_by_operation = extrude_construction_profiles
-        .iter()
-        .map(|profile| (profile.operation_label.as_str(), profile))
-        .collect::<BTreeMap<_, _>>();
+    let extrude_construction_profiles_by_operation =
+        index_last_by_id(extrude_construction_profiles, |profile| {
+            profile.operation_label.as_str()
+        });
     let operation_body_operands_by_operation = group_pairs(
         operation_body_operands
             .iter()
@@ -1325,19 +1457,17 @@ fn attach_feature_operations(
             .iter()
             .map(|point| (point.operation_label.as_str(), point)),
     );
-    let block_constructions_by_operation = block_constructions
-        .iter()
-        .map(|construction| (construction.operation_label.as_str(), construction))
-        .collect::<BTreeMap<_, _>>();
+    let block_constructions_by_operation = index_last_by_id(block_constructions, |construction| {
+        construction.operation_label.as_str()
+    });
     let block_construction_payloads_by_operation = group_pairs(
         block_construction_payloads
             .iter()
             .map(|payload| (payload.operation_label.as_str(), payload)),
     );
-    let block_dimensions_by_operation = (block_dimensions
-        .iter()
-        .map(|dimensions| (dimensions.operation_label.as_str(), dimensions)))
-    .collect::<std::collections::BTreeMap<_, _>>();
+    let block_dimensions_by_operation = index_last_by_id(block_dimensions, |dimensions| {
+        dimensions.operation_label.as_str()
+    });
     let mut block_payload_points_by_operation =
         BTreeMap::<&str, Vec<&crate::native::features::FeatureBlockPayloadPoint>>::new();
     for point in block_payload_points {
@@ -1354,10 +1484,10 @@ fn attach_feature_operations(
             .or_default()
             .push(group);
     }
-    let extrude_32_constructions_by_operation = (extrude_32_constructions
-        .iter()
-        .map(|construction| (construction.operation_label.as_str(), construction)))
-    .collect::<std::collections::BTreeMap<_, _>>();
+    let extrude_32_constructions_by_operation =
+        index_last_by_id(extrude_32_constructions, |construction| {
+            construction.operation_label.as_str()
+        });
     let mut operation_body_scalar_triples_by_operation = group_pairs(
         operation_body_scalar_triples
             .iter()
@@ -1399,6 +1529,23 @@ fn attach_feature_operations(
             .or_insert_with(Vec::new)
             .push(write);
     }
+    let body_ids = super::parasolid::body_id::BodyIdIndex::new(
+        &model.parasolid.attribute_definitions,
+        &model.parasolid.entity_51_records,
+        &model.parasolid.entity_52_integer_records,
+    );
+    let bodies_by_stream_xmt =
+        cadmpeg_core::decode::unique_index(ir.geometry.bodies.iter().filter_map(|body| {
+            let stream = u32::try_from(crate::parasolid::body_stream_index(&body.id)?).ok()?;
+            let xmt = body
+                .id
+                .as_str()
+                .rsplit_once(":body#")?
+                .1
+                .parse::<u32>()
+                .ok()?;
+            Some(((stream, xmt), &body.id))
+        }));
     for record in operation_records {
         let Some(encoding) = super::parasolid::body_id::encoding(record, &body_id_labels) else {
             continue;
@@ -1407,26 +1554,13 @@ fn attach_feature_operations(
             continue;
         }
         for write in writes.get(record.id.as_str()).into_iter().flatten() {
-            let Some(matched) = super::parasolid::body_id::resolve(
-                write.frame.body_identity(),
-                encoding,
-                &model.parasolid.attribute_definitions,
-                &model.parasolid.entity_51_records,
-                &model.parasolid.entity_52_integer_records,
-            ) else {
+            let Some(matched) = body_ids.resolve(write.frame.body_identity(), encoding) else {
                 continue;
             };
-            let (prefix, prefix_len) = stream_prefix(matched.stream, true)?;
-            let bodies = ir.geometry.bodies.iter().filter(|b| {
-                let id = b.id.as_str().as_bytes();
-                id.strip_prefix(&prefix[..prefix_len])
-                    .and_then(|s| std::str::from_utf8(s).ok())
-                    .and_then(|s| s.parse::<u32>().ok())
-                    == Some(matched.body_xmt)
-            });
-            if let Some(body) = crate::om::unique_candidate(bodies) {
-                let owned = body.id.clone();
-                body_id_candidates.insert(write.id.as_str(), owned);
+            if let Some(Some(body_id)) =
+                bodies_by_stream_xmt.get(&(matched.stream, matched.body_xmt))
+            {
+                body_id_candidates.insert(write.id.as_str(), (*body_id).clone());
             }
         }
     }
@@ -1515,7 +1649,7 @@ fn attach_feature_operations(
 
         if !projects_neutral_feature(&label.value)
             || features.feature_delete_stand_ins.contains(&label.id)
-            || hole_packages.internal_operations.contains(&label.id)
+            || hole_packages.internal_operations.contains_key(&label.id)
         {
             continue;
         }
@@ -1531,6 +1665,12 @@ fn attach_feature_operations(
         };
         feature_ids_by_operation.insert(label.id.as_str(), id);
     }
+    let mut pattern_records = pattern_records::pattern_records(
+        &crate::native::features::feature_pattern_members(&scan.container)?,
+        &chronological_labels,
+        |label| model_projection.patterns.get(&label.source_offset),
+        &mut feature_ids_by_operation,
+    );
     let parameter_uses_by_operation = group_pairs(
         parameter_uses
             .iter()
@@ -1588,19 +1728,34 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
+    let mut sketch_curves = BTreeMap::<u32, Option<SketchEntityId>>::new();
     let unique_terminals = cadmpeg_core::decode::unique_keys(
         operation_terminal_frames
             .iter()
             .map(|frame| frame.operation_record.as_str()),
     );
     let offset_columns = crate::native::segments::offset_store_columns(data_blocks);
-    for label in chronological_labels {
-        if !projects_neutral_feature(&label.value)
-            || hole_packages.internal_operations.contains(&label.id)
-        {
-            continue;
+    let mut absorbed_writes_by_owner =
+        BTreeMap::<&str, Vec<&crate::native::features::FeatureOperationBodyWrite>>::new();
+    for (internal_op, owner_op) in &hole_packages.internal_operations {
+        if let Some(writes) = body_writes_by_operation.get(internal_op.as_str()) {
+            absorbed_writes_by_owner
+                .entry(owner_op.as_str())
+                .or_default()
+                .extend(writes.iter().copied());
         }
-        let Some(source_id) = feature_ids_by_operation.get(label.id.as_str()) else {
+    }
+    for label in chronological_labels.iter().copied() {
+        let source_id = feature_ids_by_operation
+            .get(label.id.as_str())
+            .filter(|_| projects_neutral_feature(&label.value))
+            .filter(|_| !hole_packages.internal_operations.contains_key(&label.id));
+        let combined = feature_bodies
+            .get(&label.id)
+            .filter(|_| label.chain_place.is_some())
+            .map(|bodies| body_results.advance(bodies, source_id))
+            .unwrap_or_default();
+        let Some(source_id) = source_id else {
             continue;
         };
         let id = source_id.clone();
@@ -1958,7 +2113,11 @@ fn attach_feature_operations(
                 new_body,
                 &output_kinds,
                 resolved_extrude,
-                &sketch_ids_by_offset,
+                &ProfileSketches {
+                    ids: &sketch_ids_by_offset,
+                    curves: &sketch_curves,
+                    resolved: &model_projection.sketches,
+                },
             ))
         } else {
             None
@@ -2005,6 +2164,7 @@ fn attach_feature_operations(
         let sketch = if label.value == "SKETCH" {
             let id = sketch_id(label)?;
             let resolved_model = model_projection.sketches.get(&label.source_offset);
+            let mut local_entity_ids = BTreeMap::<u32, SketchEntityId>::new();
             let model_entities = resolved_model.and_then(|resolved| {
                 if resolved.entities.is_empty() {
                     return None;
@@ -2019,9 +2179,16 @@ fn attach_feature_operations(
                         "model-",
                         &format!("{sketch_key}-oid-{}", entity.object_id),
                     )?;
+                    local_entity_ids.insert(entity.object_id, entity_id.clone());
+                    cadmpeg_core::decode::insert_unique(
+                        &mut sketch_curves,
+                        entity.object_id,
+                        entity_id.clone(),
+                    );
                     entities.push(SketchEntityRecord {
                         id: entity_id,
                         content: SketchEntityContent::Solved(entity.curve.clone()),
+                        roles: Vec::new(),
                         native_ref: None,
                         source_offset: entity.source_offset,
                     });
@@ -2063,7 +2230,7 @@ fn attach_feature_operations(
                     losses,
                 )
             });
-            Some(decoded.unwrap_or_else(|| SketchRecord {
+            let mut record = decoded.unwrap_or_else(|| SketchRecord {
                 id,
                 name: resolved_model.and_then(|resolved| resolved.name.clone()),
                 plane: resolved_model.map(|resolved| resolved.plane.clone()),
@@ -2072,7 +2239,167 @@ fn attach_feature_operations(
                 entities_unprojected: !resolved_model.is_some_and(|resolved| {
                     resolved.geom_list_decoded && resolved.unprojected_entity_count == 0
                 }),
-            }))
+                constraints: Vec::new(),
+                constraint_list_decoded: false,
+                unread_constraint_count: 0,
+                frame: None,
+            });
+            record.entities_unprojected |= resolved_model.is_some_and(|resolved| {
+                !resolved.geom_list_decoded || resolved.unprojected_entity_count != 0
+            });
+            if let Some(resolved) = resolved_model {
+                let sketch_key = label
+                    .id
+                    .strip_prefix("nx:feature-history:operation-label#")
+                    .unwrap_or(label.id.as_str());
+                let mut local_vertex_ids = BTreeMap::<u32, SketchEntityId>::new();
+                let mut pending_vertices = BTreeMap::<u32, SketchEntityRecord>::new();
+                for vertex in &resolved.vertices {
+                    let Some(owner_id) = local_entity_ids.get(&vertex.owner_object_id) else {
+                        continue;
+                    };
+                    let Some(entity_id) = sketch_entity_identity(
+                        "model-vtx-",
+                        &format!("{sketch_key}-oid-{}", vertex.object_id),
+                    ) else {
+                        continue;
+                    };
+                    local_vertex_ids.insert(vertex.object_id, entity_id.clone());
+                    pending_vertices.insert(
+                        vertex.object_id,
+                        SketchEntityRecord {
+                            id: entity_id,
+                            content: SketchEntityContent::Solved(
+                                cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(vertex.point),
+                            ),
+                            roles: vec![(owner_id.clone(), vertex.role)],
+                            native_ref: None,
+                            source_offset: vertex.source_offset,
+                        },
+                    );
+                }
+                let mut constraints = Vec::with_capacity(resolved.constraints.len());
+                let mut used_vertex_ids = BTreeSet::<SketchEntityId>::new();
+                let mut unread = resolved.unread_constraint_count;
+                for constraint in &resolved.constraints {
+                    let Some(kind) = SketchConstraintKind::resolve(
+                        &constraint.kind,
+                        &local_entity_ids,
+                        &local_vertex_ids,
+                    ) else {
+                        if let Some(next) = unread.checked_add(1) {
+                            unread = next;
+                        }
+                        continue;
+                    };
+                    let constraint_key = match constraint.sub_index {
+                        Some(sub) => format!("{sketch_key}-oid-{}-{sub}", constraint.object_id),
+                        None => format!("{sketch_key}-oid-{}", constraint.object_id),
+                    };
+                    let Some(constraint_id) = sketch_constraint_identity(&constraint_key) else {
+                        if let Some(next) = unread.checked_add(1) {
+                            unread = next;
+                        }
+                        continue;
+                    };
+                    match &kind {
+                        SketchConstraintKind::Coincident(a, b)
+                        | SketchConstraintKind::Distance { a, b, .. }
+                        | SketchConstraintKind::Angle { a, b, .. } => {
+                            for op in [a, b] {
+                                if let crate::native::operation::SketchConstraintOperand::Entity(
+                                    id,
+                                ) = op
+                                {
+                                    used_vertex_ids.insert(id.clone());
+                                }
+                            }
+                        }
+                        SketchConstraintKind::Symmetric { a, b, about } => {
+                            for op in [a, b, about] {
+                                if let crate::native::operation::SketchConstraintOperand::Entity(
+                                    id,
+                                ) = op
+                                {
+                                    used_vertex_ids.insert(id.clone());
+                                }
+                            }
+                        }
+                        SketchConstraintKind::EqualDistance { first, second } => {
+                            for op in first.iter().chain(second.iter()) {
+                                if let crate::native::operation::SketchConstraintOperand::Entity(
+                                    id,
+                                ) = op
+                                {
+                                    used_vertex_ids.insert(id.clone());
+                                }
+                            }
+                        }
+                        SketchConstraintKind::Fixed(id) => {
+                            used_vertex_ids.insert(id.clone());
+                        }
+                        SketchConstraintKind::Pattern {
+                            seeds,
+                            layout,
+                            instances,
+                        } => {
+                            for id in seeds {
+                                used_vertex_ids.insert(id.clone());
+                            }
+                            if let crate::native::operation::SketchPatternLayoutRecord::Circular {
+                                center:
+                                    crate::native::operation::SketchConstraintOperand::Entity(id),
+                                ..
+                            } = layout
+                            {
+                                used_vertex_ids.insert(id.clone());
+                            }
+                            for inst in instances {
+                                for id in &inst.entities {
+                                    used_vertex_ids.insert(id.clone());
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    annotations.note(
+                        &constraint_id,
+                        &stream,
+                        constraint.source_offset,
+                        Some("SKETCH_CONSTRAINT"),
+                    );
+                    annotations.exactness(&constraint_id, Exactness::Derived);
+                    constraints.push(SketchConstraintRecord {
+                        id: constraint_id,
+                        kind,
+                        source_offset: constraint.source_offset,
+                    });
+                }
+                for (_, vertex_entity) in pending_vertices {
+                    if used_vertex_ids.contains(&vertex_entity.id) {
+                        annotations.note(
+                            &vertex_entity.id,
+                            &stream,
+                            vertex_entity.source_offset,
+                            Some("SKETCH_MODEL_CURVE"),
+                        );
+                        annotations.exactness(&vertex_entity.id, Exactness::Derived);
+                        record.entities.push(vertex_entity);
+                    }
+                }
+                record.constraints = constraints;
+                record.constraint_list_decoded = resolved.constraint_list_decoded;
+                record.unread_constraint_count = unread;
+            }
+            record.frame = sketch_frame::placing_frame(
+                sketch_frames
+                    .get(&label.id)
+                    .and_then(|datum| feature_ids_by_operation.get(datum.as_str())),
+                record.plane.as_ref(),
+                &history.operations,
+                &ir.tolerances,
+            );
+            Some(record)
         } else {
             None
         };
@@ -2183,11 +2510,18 @@ fn attach_feature_operations(
                         neutral: d.neutral.clone(),
                     })
                     .unwrap_or_default();
+                let pattern_record = pattern_records.remove(label.id.as_str());
+                let (pattern_record, mirror_repeats) = if label.value == "Mirror Feature" {
+                    (None, pattern_record)
+                } else {
+                    (pattern_record, None)
+                };
                 let resolved_mirror = MirrorFeatureRecord {
                     plane: model_projection
                         .mirrors
                         .get(&label.source_offset)
                         .map(|m| m.plane.clone()),
+                    repeats: mirror_repeats,
                 };
                 let resolved_cylinder = model_projection
                     .cylinders
@@ -2247,6 +2581,7 @@ fn attach_feature_operations(
                         mirror: resolved_mirror,
                         cylinder: resolved_cylinder,
                         pattern: model_projection.patterns.get(&label.source_offset).cloned(),
+                        pattern_record,
                         thicken: model_projection.thickens.get(&label.source_offset).cloned(),
                     },
                 )
@@ -2292,51 +2627,38 @@ fn attach_feature_operations(
                     expression: parameter_use.expression.clone(),
                 })
                 .collect(),
+            combined,
         };
         history.operations.push(operation);
-        if !deletes_body && !operation_body_writes.is_empty() {
-            let mut members = ResultMembers::default();
-            let mut members_valid = true;
-            for write in operation_body_writes {
-                let result_members = operation_body_write_result_group_members(
-                    write.id.as_str(),
+        let absorbed_writes = absorbed_writes_by_owner
+            .get(label.id.as_str())
+            .map_or([].as_slice(), Vec::as_slice);
+        if !deletes_body && (!operation_body_writes.is_empty() || !absorbed_writes.is_empty()) {
+            let writes = operation_body_writes
+                .iter()
+                .copied()
+                .chain(absorbed_writes.iter().copied())
+                .map(|write| write.id.as_str());
+            if let Some(result) = collect_feature_result_state(
+                ctx,
+                (&id, label.id.as_str()),
+                writes,
+                (
                     operation_body_partition_uses,
                     body_write_group_partition_uses,
                     &parasolid_group_members,
-                )?;
-                for (target, incoming) in [
-                    (&mut members.faces, result_members.faces),
-                    (&mut members.edges, result_members.edges),
-                    (&mut members.vertices, result_members.vertices),
-                ] {
-                    members_valid &= append_distinct_result_members(ctx, target, incoming);
-                }
-            }
-            if members_valid {
-                history.results.push(ResultState {
-                    feature: id.clone(),
-                    members,
-                });
-            } else {
-                let message = format!(
-                    "The result of feature {id} has repeated GROUP member claims; native operation {} is retained",
-                    label.id
-                );
-                losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(message));
+                ),
+                losses,
+            )? {
+                history.results.push(result);
             }
         }
     }
-    let writers_by_operation: BTreeMap<_, _> = history
-        .operations
-        .iter()
-        .map(|operation| {
-            let writer = lineage::Writer {
-                feature: operation.id.clone(),
-                family: lineage::WriterFamily::of_label(&operation.label),
-            };
-            (operation.native_ref.as_str(), writer)
-        })
-        .collect();
+    let writers_by_operation = build_writers_by_operation(
+        &history.operations,
+        &hole_packages.internal_operations,
+        &feature_ids_by_operation,
+    );
     let writers = features
         .feature_operation_body_writes
         .iter()
@@ -2370,6 +2692,76 @@ fn append_distinct_result_members(
         }
     }
     true
+}
+
+fn collect_feature_result_state<'a>(
+    ctx: &DecodeContext<'_>,
+    (id, operation_label): (&FeatureId, &str),
+    writes: impl IntoIterator<Item = &'a str>,
+    (image_partition_uses, group_partition_uses, group_members): (
+        &[crate::native::features::FeatureOperationBodyPartitionUse],
+        &[crate::native::features::FeatureBodyWriteGroupPartitionUse],
+        &HashMap<&str, Option<&crate::native::parasolid::ParasolidGroupMember>>,
+    ),
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<ResultState>, CodecError> {
+    let mut members = ResultMembers::default();
+    let mut members_valid = true;
+    for write in writes {
+        let result_members = operation_body_write_result_group_members(
+            write,
+            image_partition_uses,
+            group_partition_uses,
+            group_members,
+        )?;
+        for (target, incoming) in [
+            (&mut members.faces, result_members.faces),
+            (&mut members.edges, result_members.edges),
+            (&mut members.vertices, result_members.vertices),
+        ] {
+            members_valid &= append_distinct_result_members(ctx, target, incoming);
+        }
+    }
+    if members_valid {
+        Ok(Some(ResultState {
+            feature: id.clone(),
+            members,
+        }))
+    } else {
+        losses.push(NxLossCode::FeatureOutputLineageIncomplete.note(format!(
+            "The result of feature {id} has repeated GROUP member claims; native operation {operation_label} is retained"
+        )));
+        Ok(None)
+    }
+}
+
+fn build_writers_by_operation<'a>(
+    operations: &'a [Operation],
+    internal_operations: &'a BTreeMap<String, String>,
+    feature_ids_by_operation: &BTreeMap<&str, FeatureId>,
+) -> BTreeMap<&'a str, lineage::Writer> {
+    let mut writers_by_operation: BTreeMap<&'a str, lineage::Writer> = operations
+        .iter()
+        .map(|operation| {
+            let writer = lineage::Writer {
+                feature: operation.id.clone(),
+                family: lineage::WriterFamily::of_label(&operation.label),
+            };
+            (operation.native_ref.as_str(), writer)
+        })
+        .collect();
+    for (internal_op, owner_op) in internal_operations {
+        if let Some(owner_id) = feature_ids_by_operation.get(owner_op.as_str()) {
+            writers_by_operation.insert(
+                internal_op.as_str(),
+                lineage::Writer {
+                    feature: owner_id.clone(),
+                    family: lineage::WriterFamily::Hole,
+                },
+            );
+        }
+    }
+    writers_by_operation
 }
 
 fn operation_body_write_result_group_members(
@@ -2538,6 +2930,7 @@ fn attach_sketch_graph(
             return None;
         }
         let mut entities = Vec::new();
+        let mut contradictions = 0_usize;
         let mut pair_ids = BTreeSet::new();
         let mut pair_entity_keys = BTreeSet::new();
         let mut pair_ordinals = BTreeSet::new();
@@ -2545,7 +2938,8 @@ fn attach_sketch_graph(
             if !pair_ids.insert(pair.id.as_str())
                 || !pair_ordinals.insert((pair.payload.id(), pair.ordinal))
             {
-                return None;
+                contradictions = contradictions.checked_add(1_usize)?;
+                continue;
             }
             let pair_key = pair
                 .id
@@ -2555,17 +2949,33 @@ fn attach_sketch_graph(
                 || pair_key.chars().any(char::is_whitespace)
                 || !pair_entity_keys.insert(pair_key)
             {
-                return None;
+                contradictions = contradictions.checked_add(1_usize)?;
+                continue;
             }
-            let entity_id = sketch_entity_identity("coordinate-pair-", pair_key)?;
+            let Some(entity_id) = sketch_entity_identity("coordinate-pair-", pair_key) else {
+                contradictions = contradictions.checked_add(1_usize)?;
+                continue;
+            };
             entities.push(SketchEntityRecord {
                 id: entity_id,
                 content: SketchEntityContent::Native(SketchEntityKind::CoordinatePair),
+                roles: Vec::new(),
                 native_ref: Some(pair.id.clone()),
                 source_offset: pair.source_offset,
             });
         }
-        entities.extend(fixed_point_entities(label, &operation_fixed_points)?);
+        let (fixed, fixed_contradictions) = fixed_point_entities(label, &operation_fixed_points)?;
+        contradictions = contradictions.checked_add(fixed_contradictions)?;
+        entities.extend(fixed);
+        if contradictions != 0 {
+            losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
+                "Sketch '{}' omitted {contradictions} contradictory or duplicate point-graph record(s).",
+                label.id
+            )));
+        }
+        if entities.is_empty() {
+            return None;
+        }
         return Some(note_sketch(
             label,
             sketch_id.clone(),
@@ -2586,7 +2996,7 @@ fn attach_sketch_graph(
     let mut contradictions = 0_usize;
     for &point_use in sources.point_uses {
         if point_use.operation_label != label.id {
-            contradictions += 1;
+            contradictions = contradictions.checked_add(1_usize)?;
             continue;
         }
         cadmpeg_core::decode::insert_unique(
@@ -2595,10 +3005,11 @@ fn attach_sketch_graph(
             point_use,
         );
     }
-    contradictions += point_uses_by_group
+    let orphan_uses = point_uses_by_group
         .keys()
         .filter(|group| !groups_by_id.contains_key(*group))
         .count();
+    contradictions = contradictions.checked_add(orphan_uses)?;
     let mut points_by_id =
         BTreeMap::<&str, Option<&crate::native::features::FeatureSketchPoint>>::new();
     for point in sources.points {
@@ -2617,13 +3028,13 @@ fn attach_sketch_graph(
             .flatten()
             .is_none()
         {
-            contradictions += 1;
+            contradictions = contradictions.checked_add(1_usize)?;
             continue;
         }
         let point_use = match point_uses_by_group.get(group.id.as_str()) {
             Some(Some(point_use)) => Some(*point_use),
             Some(None) => {
-                contradictions += 1;
+                contradictions = contradictions.checked_add(1_usize)?;
                 continue;
             }
             None => None,
@@ -2631,7 +3042,7 @@ fn attach_sketch_graph(
         let Some(source_offset) =
             sketch_group_source_offset(label, group, point_use, &points_by_id, &scalars_by_id)
         else {
-            contradictions += 1;
+            contradictions = contradictions.checked_add(1_usize)?;
             continue;
         };
         let native_ref_source =
@@ -2646,23 +3057,26 @@ fn attach_sketch_graph(
             })
             .unwrap_or(group.id.as_str());
         let Some(entity_id) = sketch_entity_identity("point-", entity_key) else {
-            contradictions += 1;
+            contradictions = contradictions.checked_add(1_usize)?;
             continue;
         };
         entities.push(SketchEntityRecord {
             id: entity_id,
             content: SketchEntityContent::Native(SketchEntityKind::PointGroup),
+            roles: Vec::new(),
             native_ref: Some(native_ref_source.to_owned()),
             source_offset,
         });
     }
+    let (fixed, fixed_contradictions) = fixed_point_entities(label, &operation_fixed_points)?;
+    contradictions = contradictions.checked_add(fixed_contradictions)?;
+    entities.extend(fixed);
     if contradictions != 0 {
         losses.push(NxLossCode::SketchDesignUnprojected.note(format!(
             "Sketch '{}' omitted {contradictions} contradictory or duplicate point-graph record(s).",
             label.id
         )));
     }
-    entities.extend(fixed_point_entities(label, &operation_fixed_points)?);
     if entities.is_empty() {
         return None;
     }
@@ -2714,6 +3128,10 @@ fn note_sketch(
         native_ref: label.id.clone(),
         entities,
         entities_unprojected: false,
+        constraints: Vec::new(),
+        constraint_list_decoded: false,
+        unread_constraint_count: 0,
+        frame: None,
     }
 }
 
@@ -2778,16 +3196,25 @@ fn sketch_entity_identity(prefix: &str, key: &str) -> Option<SketchEntityId> {
     )
 }
 
+fn sketch_constraint_identity(key: &str) -> Option<SketchConstraintId> {
+    IdScope::native(cadmpeg_ir::identity_component!("feature-history")).try_id(
+        &cadmpeg_ir::identity_component!("sketch-constraint"),
+        format!("model-{key}"),
+    )
+}
+
 fn fixed_point_entities(
     label: &crate::native::features::FeatureOperationLabel,
     points: &[&crate::native::features::FeatureSketchFixedPoint],
-) -> Option<Vec<SketchEntityRecord>> {
+) -> Option<(Vec<SketchEntityRecord>, usize)> {
     let mut point_ids = BTreeSet::new();
     let mut entity_keys = BTreeSet::new();
     let mut entities = Vec::new();
+    let mut contradictions = 0_usize;
     for point in points {
         if point.operation_label != label.id || !point_ids.insert(point.id.as_str()) {
-            return None;
+            contradictions = contradictions.checked_add(1_usize)?;
+            continue;
         }
         let point_key = point
             .id
@@ -2797,17 +3224,22 @@ fn fixed_point_entities(
             || point_key.chars().any(char::is_whitespace)
             || !entity_keys.insert(point_key)
         {
-            return None;
+            contradictions = contradictions.checked_add(1_usize)?;
+            continue;
         }
-        let entity_id = sketch_entity_identity("fixed-point-", point_key)?;
+        let Some(entity_id) = sketch_entity_identity("fixed-point-", point_key) else {
+            contradictions = contradictions.checked_add(1_usize)?;
+            continue;
+        };
         entities.push(SketchEntityRecord {
             id: entity_id,
             content: SketchEntityContent::Native(SketchEntityKind::FixedPoint),
+            roles: Vec::new(),
             native_ref: Some(point.id.clone()),
             source_offset: point.source_offset,
         });
     }
-    Some(entities)
+    Some((entities, contradictions))
 }
 
 struct SegmentBindingBodyIndexes<'a> {
@@ -2860,31 +3292,65 @@ fn segment_binding_body_indexes<'a>(
 
 fn stream_prefix(ordinal: u32, body_marker: bool) -> Result<([u8; 20], usize), CodecError> {
     let mut decimal = [0u8; 10];
-    let mut digit_count = 0;
-    let mut ordinal = ordinal;
+    let mut digit_count: usize = 0;
+    let mut ordinal: u32 = ordinal;
     loop {
-        decimal[digit_count] = b'0'
-            + u8::try_from(ordinal % 10)
-                .map_err(|_| CodecError::malformed("NX stream ordinal decimal digit exceeds u8"))?;
-        digit_count += 1;
-        ordinal /= 10;
+        let rem = ordinal
+            .checked_rem(10_u32)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal decimal digit overflow"))?;
+        let digit =
+            b'0'.checked_add(u8::try_from(rem).map_err(|_| {
+                CodecError::malformed("NX stream ordinal decimal digit exceeds u8")
+            })?)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal decimal digit overflow"))?;
+        let slot = decimal
+            .get_mut(digit_count)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal exceeds 10 decimal digits"))?;
+        *slot = digit;
+        digit_count = digit_count
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal digit count overflow"))?;
+        ordinal = ordinal
+            .checked_div(10_u32)
+            .ok_or_else(|| CodecError::malformed("NX stream ordinal division overflow"))?;
         if ordinal == 0 {
             break;
         }
     }
     let mut prefix = [0u8; 20];
-    prefix[..4].copy_from_slice(b"nx:s");
-    for (index, digit) in decimal[..digit_count].iter().rev().enumerate() {
-        prefix[4 + index] = *digit;
+    let header = prefix
+        .get_mut(..4)
+        .ok_or_else(|| CodecError::malformed("NX stream prefix buffer too short"))?;
+    header.copy_from_slice(b"nx:s");
+    let digits = decimal
+        .get(..digit_count)
+        .ok_or_else(|| CodecError::malformed("NX stream ordinal digit slice out of bounds"))?;
+    for (index, digit) in digits.iter().rev().enumerate() {
+        let target = 4_usize
+            .checked_add(index)
+            .and_then(|at| prefix.get_mut(at))
+            .ok_or_else(|| CodecError::malformed("NX stream prefix index out of bounds"))?;
+        *target = *digit;
     }
     let suffix = if body_marker {
         b":body#".as_slice()
     } else {
         b":".as_slice()
     };
-    let suffix_start = 4 + digit_count;
-    let prefix_len = suffix_start + suffix.len();
-    prefix[suffix_start..prefix_len].copy_from_slice(suffix);
+    let suffix_start = 4_usize
+        .checked_add(digit_count)
+        .ok_or_else(|| CodecError::malformed("NX stream prefix suffix start overflow"))?;
+    let prefix_len = suffix_start
+        .checked_add(suffix.len())
+        .ok_or_else(|| CodecError::malformed("NX stream prefix length overflow"))?;
+    cadmpeg_core::bytes::overwrite(&mut prefix, suffix_start, suffix).map_err(
+        |error| match error {
+            cadmpeg_core::bytes::RangeError::Truncated => {
+                CodecError::malformed("NX stream prefix suffix out of bounds")
+            }
+            _ => CodecError::malformed("NX stream prefix length overflow"),
+        },
+    )?;
     Ok((prefix, prefix_len))
 }
 
@@ -3019,38 +3485,45 @@ fn projects_neutral_feature(label: &str) -> bool {
     label != "Container"
 }
 
+/// The sketches that a profile can lie on.
+struct ProfileSketches<'a> {
+    /// The id of each sketch, by the offset of its label.
+    ids: &'a BTreeMap<u64, SketchId>,
+    /// The id of each sketch curve, by its object id. `None` where two have one.
+    curves: &'a BTreeMap<u32, Option<SketchEntityId>>,
+    /// What each sketch holds, by the offset of its label.
+    resolved: &'a BTreeMap<u64, crate::om::model_objects::ResolvedSketch>,
+}
+
 fn extrude_definition(
     construction_profile: Option<&str>,
     structured_construction: Option<&str>,
     new_body: bool,
     output_kinds: &[cadmpeg_ir::topology::BodyKind],
     resolved: Option<&crate::om::feature_constructions::ResolvedExtrude>,
-    sketch_ids_by_offset: &BTreeMap<u64, SketchId>,
+    sketches: &ProfileSketches<'_>,
 ) -> Definition {
     let profile = match (construction_profile, structured_construction) {
         (Some(construction), None) | (None, Some(construction)) => Some(construction.to_owned()),
         _ => None,
     };
-    let form = match output_kinds {
-        [cadmpeg_ir::topology::BodyKind::Solid, rest @ ..]
-            if rest
-                .iter()
-                .all(|kind| *kind == cadmpeg_ir::topology::BodyKind::Solid) =>
-        {
-            Some(ExtrudeForm::Solid)
-        }
-        [cadmpeg_ir::topology::BodyKind::Sheet, rest @ ..]
-            if rest
-                .iter()
-                .all(|kind| *kind == cadmpeg_ir::topology::BodyKind::Sheet) =>
-        {
-            Some(ExtrudeForm::Sheet)
-        }
-        _ => None,
-    };
-    let sketch = resolved
-        .and_then(|r| r.sketch_label_offset)
-        .and_then(|off| sketch_ids_by_offset.get(&off).cloned());
+    let form = cadmpeg_ir::design::options::BodyForm::of_kinds(output_kinds.iter().copied());
+    let sketch_offset = resolved.and_then(|r| r.sketch_label_offset);
+    let sketch = sketch_offset.and_then(|off| sketches.ids.get(&off).cloned());
+    let sketch_len = sketch_offset
+        .and_then(|off| sketches.resolved.get(&off))
+        .map(|sketch| sketch.entities.len());
+    let curve = |object: &u32| sketches.curves.get(object).cloned().flatten();
+    let curves = resolved
+        .and_then(|r| r.curves.iter().map(curve).collect::<Option<Vec<_>>>())
+        .map(distinct)
+        .filter(|curves| sketch_len.is_none_or(|len| curves.len() < len))
+        .unwrap_or_default();
+    let sides = resolved
+        .into_iter()
+        .flat_map(|r| &r.sides)
+        .filter_map(|(label, object)| Some((*label, curve(object)?)))
+        .collect();
     Definition::Extrude(Extrude {
         profile,
         sketch,
@@ -3059,7 +3532,18 @@ fn extrude_definition(
         boolean: resolved.and_then(|r| r.boolean),
         new_body,
         form,
+        curves,
+        sides,
     })
+}
+
+/// The first of each group of equal values, in order.
+fn distinct(values: Vec<SketchEntityId>) -> Vec<SketchEntityId> {
+    let mut seen = BTreeSet::new();
+    values
+        .into_iter()
+        .filter(|value| seen.insert(value.clone()))
+        .collect()
 }
 
 fn extrude_makes_new_body(

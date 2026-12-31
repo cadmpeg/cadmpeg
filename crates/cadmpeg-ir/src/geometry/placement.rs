@@ -58,6 +58,15 @@ fn carrier_unplaced<T: PlacedCarrier>(mut geometry: &T) -> &T {
     geometry
 }
 
+fn carrier_unplaced_with_placements<T: PlacedCarrier>(mut geometry: &T) -> (&T, Vec<Transform>) {
+    let mut transforms = Vec::new();
+    while let Some((basis, transform)) = geometry.split_placed() {
+        transforms.push(*transform);
+        geometry = basis;
+    }
+    (geometry, transforms)
+}
+
 fn carrier_flattened<T: PlacedCarrier + Clone>(geometry: &T) -> Option<Cow<'_, T>> {
     if geometry.split_placed().is_none() {
         return Some(Cow::Borrowed(geometry));
@@ -98,6 +107,27 @@ impl SolvedCurveGeometry {
     #[must_use]
     pub fn unplaced(&self) -> &Self {
         carrier_unplaced(self)
+    }
+
+    /// The carrier under every placement of this one, together with those
+    /// placements outermost first.
+    #[must_use]
+    pub fn unplaced_with_placements(&self) -> (&Self, Vec<Transform>) {
+        carrier_unplaced_with_placements(self)
+    }
+
+    /// `Some(true)` when the carrier under every placement is a line,
+    /// `Some(false)` when it is a circle, ellipse, parabola or hyperbola,
+    /// and `None` for every other kind, a NURBS curve among them.
+    #[must_use]
+    pub fn stated_line(&self) -> Option<bool> {
+        match self.unplaced() {
+            Self::Line(_) => Some(true),
+            Self::Circle(_) | Self::Ellipse(_) | Self::Parabola(_) | Self::Hyperbola(_) => {
+                Some(false)
+            }
+            _ => None,
+        }
     }
 
     /// This carrier with its placements applied, as [`placed_curve`] applies

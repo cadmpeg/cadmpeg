@@ -11,10 +11,12 @@ use crate::test_support::fixed_streams::{
     variable_status_framed_deltas_stream,
 };
 
+use crate::test_support::encoded_xmt;
 use crate::test_support::fixed_layout::{
     boundary_override, intersection_data_schema_header_end, TYPE_38_SCHEMA_HEADER,
 };
 use crate::test_support::fixed_record::{self, put_f64, put_ref, put_vec3, record};
+use crate::test_support::transmit::declared_node;
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::record::FixedLayout;
 
@@ -85,7 +87,7 @@ impl FixedLayout for FixtureLayout {
 fn a_spun_profile_range_is_stated_only_by_distinct_finite_bounds() {
     assert_eq!(super::spun_profile_range([0.5, 1.5]), Some([0.5, 1.5]));
     assert_eq!(super::spun_profile_range([1.5, 0.5]), Some([1.5, 0.5]));
-    let missing = crate::xt::driver::MISSING_TOLERANCE;
+    let missing = crate::records::fields::NULL_REAL;
     for unusable in [
         [0.5, 0.5],
         [0.0, -0.0],
@@ -1241,6 +1243,76 @@ fn schema_text_read_as_an_attribute_record_does_not_hide_the_topology_after_it()
 
 fn parse_profile(stream: &[u8]) -> Graph {
     Graph::parse(stream, &crate::xt::layout_profile::ParasolidFixedLayout)
+}
+
+/// Two type-88 records. The references of the first have the form of a
+/// complete POINT 11; the second holds one large index.
+fn tag_records(program: &[u8]) -> Vec<u8> {
+    let mut references = [1_u32; 20];
+    references[..2].copy_from_slice(&[29, 11]);
+    let lane: Vec<u8> = references.into_iter().flat_map(encoded_xmt).collect();
+    let mut bytes = declared_node(88, program, 20, 300, &lane);
+    bytes.extend(declared_node(88, &[], 1, 301, &encoded_xmt(40_000)));
+    bytes
+}
+
+#[test]
+fn a_scanned_body_after_tag_values_keeps_its_topology() {
+    let topology = topology_partition_stream();
+    let body = topology
+        .windows(4)
+        .position(|window| window == [0, 12, 0, 2])
+        .expect("the fixture opens with a BODY record");
+    let point = topology
+        .windows(4)
+        .position(|window| window == [0, 29, 0, 11])
+        .expect("the fixture holds POINT 11");
+    let tags = tag_records(&[]);
+    let mut stream = topology[..body].to_vec();
+    stream.extend_from_slice(&tags);
+    stream.extend_from_slice(&topology[body..]);
+
+    let graph = parse_profile(&stream);
+    assert_eq!(graph.body_shape_shells().count(), 1);
+    assert_eq!(
+        graph.get(NodeKind::Point, 11).map(Node::pos),
+        Some(point + tags.len())
+    );
+}
+
+#[test]
+fn a_scanned_point_before_a_long_tag_list_keeps_its_place() {
+    let topology = topology_partition_stream();
+    let plain = parse_profile(&topology);
+    let lane = encoded_xmt(5).repeat(9_000);
+    let mut stream = topology;
+    stream.extend(declared_node(88, &[], 9_000, 300, &lane));
+
+    let graph = parse_profile(&stream);
+    assert_eq!(graph.body_shape_shells().count(), 1);
+    assert_eq!(graph.node_count(), plain.node_count());
+    assert_eq!(
+        graph.get(NodeKind::Point, 11).map(Node::pos),
+        plain.get(NodeKind::Point, 11).map(Node::pos)
+    );
+}
+
+#[test]
+fn a_framed_body_after_tag_values_keeps_its_topology() {
+    let (plain, body) = crate::test_support::sequence::topology_sequence();
+    let mut stream = plain[..body].to_vec();
+    stream.extend(tag_records(&[0xff]));
+    stream.extend_from_slice(&plain[body..]);
+
+    let records = crate::records::PrimaryRecords::read(&stream)
+        .unwrap()
+        .expect("the header frames");
+    assert!(records.is_complete());
+    let layout = &crate::xt::layout_profile::ParasolidFixedLayout;
+    let expected = Graph::parse_source(&plain, layout).expect("the plain sequence parses");
+    let graph = Graph::parse_source(&stream, layout).expect("the sequence with tags parses");
+    assert!(expected.node_count() > 0);
+    assert_eq!(graph.node_count(), expected.node_count());
 }
 
 #[test]

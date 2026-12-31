@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed `PmDc` parameters, expression nodes, and unit records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::pmdc::class_offsets::{
+    DEGREE_TYPE, DIMENSIONLESS_TYPE, MILLIMETRE_TYPE, SECOND_DEGREE_TYPE, UNITLESS_TYPE,
+};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -51,11 +56,12 @@ pub(crate) const UNIT_TYPE: [u8; 16] = expression_id(0xf8a7_79fd);
 /// The remaining 12 identifier bytes are `d2118f09c0005a9a2378d04f`, where
 /// [`inventor_id`] builds `d011f8d10008cabc0663dc09`.
 const fn expression_id(time_low: u32) -> [u8; 16] {
-    let first = time_low.to_le_bytes();
-    [
-        first[0], first[1], first[2], first[3], 0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a,
-        0x23, 0x78, 0xd0, 0x4f,
-    ]
+    crate::pmdc::guid_with_tail(
+        time_low,
+        [
+            0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
+        ],
+    )
 }
 
 pub(crate) const PARAMETER_FULL_TYPE: [u8; 16] = inventor_id(0x9087_4d26);
@@ -66,26 +72,11 @@ pub(crate) const ASSEMBLY_END_MARKER_TYPE: [u8; 16] = [
 pub(crate) const ASSEMBLY_FEATURE_ITEM_TYPE: [u8; 16] = [
     0xd9, 0xc0, 0x19, 0x6b, 0xd5, 0x11, 0x6a, 0xcd, 0x10, 0x00, 0x1d, 0x97, 0x99, 0x49, 0x09, 0xb5,
 ];
-const MILLIMETRE_TYPE: [u8; 16] = [
-    0xbc, 0x20, 0x41, 0x62, 0xd2, 0x11, 0x9b, 0x0b, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
-];
 const METRE_TYPE: [u8; 16] = expression_id(0xf8a7_79f5);
 const INCH_TYPE: [u8; 16] = expression_id(0xf8a7_79f6);
 const FOOT_TYPE: [u8; 16] = expression_id(0xf8a7_79f7);
 const RADIAN_TYPE: [u8; 16] = [
     0xf2, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
-];
-const DEGREE_TYPE: [u8; 16] = [
-    0xf0, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
-];
-const SECOND_DEGREE_TYPE: [u8; 16] = [
-    0xf6, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
-];
-const DIMENSIONLESS_TYPE: [u8; 16] = [
-    0x23, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
-];
-const UNITLESS_TYPE: [u8; 16] = [
-    0x22, 0x00, 0x9d, 0x5f, 0xd2, 0x11, 0x8e, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
 ];
 const KILOGRAM_TYPE: [u8; 16] = expression_id(0xf8a7_79f1);
 const SECOND_TYPE: [u8; 16] = [
@@ -145,12 +136,14 @@ impl DocumentDisplayUnits {
 }
 
 fn display_unit(dimension: PmDcUnitDimension, code: i64) -> Option<DisplayUnit> {
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, In, Mm, Rad};
+    let cm = Cm.canonical().0;
     let (symbol, scale_to_internal, settled) = match (dimension, code) {
         (PmDcUnitDimension::Length, 11268) => ("cm", 1.0, false),
-        (PmDcUnitDimension::Length, 11269) => ("mm", 0.1, true),
-        (PmDcUnitDimension::Length, 11272) => ("in", 2.54, true),
-        (PmDcUnitDimension::Angle, 11278) => ("rad", 1.0, true),
-        (PmDcUnitDimension::Angle, 11279) => ("deg", std::f64::consts::PI / 180.0, true),
+        (PmDcUnitDimension::Length, 11269) => ("mm", Mm.canonical().0 / cm, true),
+        (PmDcUnitDimension::Length, 11272) => ("in", In.canonical().0 / cm, true),
+        (PmDcUnitDimension::Angle, 11278) => ("rad", Rad.canonical().0, true),
+        (PmDcUnitDimension::Angle, 11279) => ("deg", Deg.canonical().0, true),
         _ => return None,
     };
     Some(DisplayUnit {
@@ -610,6 +603,13 @@ fn is_secondary_placeholder_literal(
     )
 }
 
+fn bump_count(count: &mut usize, what: &str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed(format!("Inventor {what} count overflow")))?;
+    Ok(())
+}
+
 pub(crate) fn project_parameters(
     ctx: &DecodeContext<'_>,
     inventory: &DesignInventory,
@@ -638,7 +638,7 @@ pub(crate) fn project_parameters(
             .and_then(Option::as_ref)
             .is_none()
         {
-            unresolved += 1;
+            bump_count(&mut unresolved, "unresolved parameter")?;
             continue;
         }
         let owner = match scopes.of(
@@ -651,18 +651,25 @@ pub(crate) fn project_parameters(
             Some(ParameterScope::FlatPattern(feature)) => Some(feature.clone()),
             Some(ParameterScope::AnnotationLayout) => continue,
             None => {
-                unresolved_scopes += 1;
+                bump_count(&mut unresolved_scopes, "unresolved parameter scope")?;
                 continue;
             }
         };
         let Some(unit) = resolve_unit(token, parameter.unit.index(), &units) else {
-            unresolved += 1;
+            bump_count(&mut unresolved, "unresolved parameter")?;
             continue;
         };
         let (symbol, scale_to_internal, display_use) = choose_display(&unit, display);
         match display_use {
-            DisplayUse::Conflict => display_conflict_parameters += 1,
-            DisplayUse::Assumed => display_assumed_parameters += 1,
+            DisplayUse::Conflict => {
+                bump_count(
+                    &mut display_conflict_parameters,
+                    "display-conflict parameter",
+                )?;
+            }
+            DisplayUse::Assumed => {
+                bump_count(&mut display_assumed_parameters, "display-assumed parameter")?;
+            }
             DisplayUse::Document | DisplayUse::Native => {}
         }
         let opaque_unit = opaque_literal_formula(
@@ -696,7 +703,7 @@ pub(crate) fn project_parameters(
             PmDcUnitDimension::Mass | PmDcUnitDimension::Time => None,
         };
         let Some(value) = value else {
-            unresolved += 1;
+            bump_count(&mut unresolved, "unresolved parameter")?;
             continue;
         };
         let number = match &value {
@@ -705,11 +712,15 @@ pub(crate) fn project_parameters(
             ParameterValue::Real(value) | ParameterValue::Force(value) => Some(*value),
         };
         let Some(number) = number else {
-            unresolved += 1;
+            bump_count(&mut unresolved, "unresolved parameter")?;
             continue;
         };
         ctx.admit_entities(
-            cadmpeg_core::decode::u64_from_index(projected.len()) + 1,
+            cadmpeg_core::decode::u64_from_index(projected.len())
+                .checked_add(1)
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor projected parameter count overflow")
+                })?,
             admitted_entities,
             "project Inventor parameter",
         )?;
@@ -736,20 +747,25 @@ pub(crate) fn project_parameters(
                     if formula_reproduces(evaluated, unit.dimension, number, tolerances) {
                         formula
                     } else {
-                        formula_mismatches += 1;
+                        bump_count(&mut formula_mismatches, "formula mismatch")?;
                         displayed().unwrap_or(formula)
                     }
                 }
             }
             ExpressionShape::Bounded => {
-                bounded += 1;
+                bump_count(&mut bounded, "bounded parameter")?;
                 Formula::default()
             }
             ExpressionShape::Open => {
                 match opaque_unit {
-                    None => unresolved += 1,
-                    Some(UNDEFINED_BASE_UNIT_TYPE) => value_only += 1,
-                    Some(unit_type) => *layout_assumed.entry(unit_type).or_insert(0) += 1,
+                    None => bump_count(&mut unresolved, "unresolved parameter")?,
+                    Some(UNDEFINED_BASE_UNIT_TYPE) => {
+                        bump_count(&mut value_only, "value-only parameter")?;
+                    }
+                    Some(unit_type) => bump_count(
+                        layout_assumed.entry(unit_type).or_insert(0_usize),
+                        "layout-assumed parameter",
+                    )?,
                 }
                 Formula::default()
             }
@@ -1186,7 +1202,11 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
             ));
         }
         if let Some(measured) = self.measured.get(&key).copied() {
-            admit_cached_expression_depth(self.ctx, measured.height - 1)?;
+            let remaining = measured
+                .height
+                .checked_sub(1)
+                .ok_or_else(expression_changed_after_measure)?;
+            admit_cached_expression_depth(self.ctx, remaining)?;
             return Ok(measured);
         }
         let Some(expression) = self.expressions.get(&key).copied().flatten() else {
@@ -1217,12 +1237,17 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                 let operand = self.measure(token, operand.index())?;
                 let shape = match operand.shape {
                     ExpressionShape::Text(length) => ExpressionShape::of_length(
-                        length.checked_add(unary_prefix(*operation).len() + ")".len()),
+                        length
+                            .checked_add(unary_prefix(*operation).len())
+                            .and_then(|length| length.checked_add(")".len())),
                     ),
                     unrendered => unrendered,
                 };
                 MeasuredExpression {
-                    height: operand.height + 1,
+                    height: operand
+                        .height
+                        .checked_add(1)
+                        .ok_or_else(expression_height_overflow)?,
                     shape,
                 }
             }
@@ -1238,11 +1263,16 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                 };
                 let argument = self.measure(token, argument.index())?;
                 MeasuredExpression {
-                    height: argument.height + 1,
+                    height: argument
+                        .height
+                        .checked_add(1)
+                        .ok_or_else(expression_height_overflow)?,
                     shape: match argument.shape {
-                        ExpressionShape::Text(length) => {
-                            ExpressionShape::of_length(length.checked_add(name.len() + "()".len()))
-                        }
+                        ExpressionShape::Text(length) => ExpressionShape::of_length(
+                            length
+                                .checked_add(name.len())
+                                .and_then(|length| length.checked_add("()".len())),
+                        ),
                         unrendered => unrendered,
                     },
                 }
@@ -1255,7 +1285,10 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                 let left = self.measure(token, left.index())?;
                 let ExpressionShape::Text(left_length) = left.shape else {
                     return Ok(MeasuredExpression {
-                        height: left.height + 1,
+                        height: left
+                            .height
+                            .checked_add(1)
+                            .ok_or_else(expression_height_overflow)?,
                         shape: left.shape,
                     });
                 };
@@ -1271,7 +1304,11 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                     unrendered => unrendered,
                 };
                 MeasuredExpression {
-                    height: left.height.max(right.height) + 1,
+                    height: left
+                        .height
+                        .max(right.height)
+                        .checked_add(1)
+                        .ok_or_else(expression_height_overflow)?,
                     shape,
                 }
             }
@@ -1319,10 +1356,22 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                             .ok_or_else(expression_changed_after_measure)?;
                     match use_ {
                         DisplayUse::Conflict => {
-                            self.literal_conflicts.set(self.literal_conflicts.get() + 1);
+                            let next =
+                                self.literal_conflicts.get().checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Inventor display-conflict literal count overflow",
+                                    )
+                                })?;
+                            self.literal_conflicts.set(next);
                         }
                         DisplayUse::Assumed => {
-                            self.literal_assumed.set(self.literal_assumed.get() + 1);
+                            let next =
+                                self.literal_assumed.get().checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "Inventor display-assumed literal count overflow",
+                                    )
+                                })?;
+                            self.literal_assumed.set(next);
                         }
                         DisplayUse::Document | DisplayUse::Native => {}
                     }
@@ -1513,15 +1562,19 @@ fn expression_changed_after_measure() -> CodecError {
     CodecError::Malformed("Inventor expression changed between measure and render".into())
 }
 
+fn expression_height_overflow() -> CodecError {
+    CodecError::Malformed("Inventor expression height overflow".into())
+}
+
 fn admit_cached_expression_depth(
     ctx: &DecodeContext<'_>,
     remaining: usize,
 ) -> Result<(), CodecError> {
-    if remaining == 0 {
+    let Some(next) = remaining.checked_sub(1) else {
         return Ok(());
-    }
+    };
     let _depth = ctx.enter_nested("walk cached Inventor expression depth")?;
-    admit_cached_expression_depth(ctx, remaining - 1)
+    admit_cached_expression_depth(ctx, next)
 }
 
 pub(crate) fn parse_parameter(
@@ -1749,18 +1802,31 @@ pub(crate) fn is_parameter_support_type(type_id: [u8; 16]) -> bool {
 }
 
 pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
+    use cadmpeg_ir::design::units::UnitSymbol;
     match type_id {
-        MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("mm", 0.1))),
+        MILLIMETRE_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId("mm", 1.0 / UnitSymbol::Cm.canonical().0),
+        )),
         METRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::Magnitude)),
-        INCH_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("in", 2.54))),
+        INCH_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId(
+                "in",
+                UnitSymbol::In.canonical().0 / UnitSymbol::Cm.canonical().0,
+            ),
+        )),
         FOOT_TYPE => Some((
             PmDcUnitDimension::Length,
-            BaseUnitScale::TypeId("ft", 30.48),
+            BaseUnitScale::TypeId(
+                "ft",
+                UnitSymbol::Ft.canonical().0 / UnitSymbol::Cm.canonical().0,
+            ),
         )),
         RADIAN_TYPE => Some((PmDcUnitDimension::Angle, BaseUnitScale::TypeId("rad", 1.0))),
         DEGREE_TYPE | SECOND_DEGREE_TYPE => Some((
             PmDcUnitDimension::Angle,
-            BaseUnitScale::TypeId("deg", std::f64::consts::PI / 180.0),
+            BaseUnitScale::TypeId("deg", UnitSymbol::Deg.canonical().0),
         )),
         DIMENSIONLESS_TYPE => Some((
             PmDcUnitDimension::Dimensionless,

@@ -66,6 +66,13 @@
                       }
                     }
                   }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#25af6c43944b8025:6"
+                  },
+                  null
                 ]
               ],
               "owners": {
@@ -2666,6 +2673,31 @@
                   {
                     "kind": "body",
                     "value": "solidcraft:cache:body#dd661e55794eda8b"
+                  },
+                  null
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#25af6c43944b8025:6"
+                  },
+                  {
+                    "name": {
+                      "kind": "generated",
+                      "value": {
+                        "feature": "solidcraft:design:feature#2",
+                        "kind": "face",
+                        "role": {
+                          "kind": "side"
+                        }
+                      }
+                    }
+                  }
+                ],
+                [
+                  {
+                    "kind": "face",
+                    "value": "solidcraft:cache:face#dd661e55794eda8b:1"
                   },
                   null
                 ]
@@ -6148,6 +6180,24 @@
               }
             }
           }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "solidcraft:cache:face#dd661e55794eda8b:1"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "solidcraft:design:feature#2",
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            }
+          }
         ]
       ],
       "parameters": [],
@@ -9456,18 +9506,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "document.section-undecoded",
-            "kind": "record_not_typed",
-            "namespace": "solidcraft"
-          }
-        },
-        "message": "document sections retained without decoding: reserved_body_names",
-        "severity": "info"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.selection-unread",
             "kind": "feature_history_retained",
             "namespace": "solidcraft"
@@ -9898,7 +9936,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "a0b6fd4a16e13ef867e30a04d1ee69e598452643e37e0a1133cbd2179d102f71",
+    "content_digest": "887b2492627b213ddb3325622f15ce7fc6767363ae3dc95225c948c1aef73536",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {
@@ -9954,10 +9992,7 @@
         },
         "offset": 0,
         "stream": "",
-        "untyped": [
-          "model",
-          "design"
-        ]
+        "untyped": []
       },
       "solidcraft:native:source-image#0": {
         "bytes": {
@@ -9969,9 +10004,6 @@
         "untyped": []
       }
     },
-    "unrepresented": [
-      "model",
-      "design"
-    ]
+    "unrepresented": []
   }
 }

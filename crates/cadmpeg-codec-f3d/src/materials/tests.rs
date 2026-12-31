@@ -335,6 +335,7 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         &std::collections::HashMap::new(),
         &super::index_body_bindings(&[first, second]),
         &mut super::BodySelections::default(),
+        &mut Vec::new(),
     )
     .expect("blob-qualified material binding");
     let [binding] = projected.as_slice() else {
@@ -1343,7 +1344,7 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
             ),
             (
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID,
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
                 &[900, 901],
@@ -1746,4 +1747,30 @@ fn conflicting_physical_materials_keep_first_and_description_names_material() {
             .count(),
         1
     );
+}
+
+#[test]
+fn generic_connection_delta_rejects_u32_max_length_and_advances_valid_entries() {
+    let mut overflowing = vec![0_u8; 112];
+    overflowing[102] = 1;
+    overflowing[104..108].copy_from_slice(&1_u32.to_le_bytes());
+    overflowing[108..112].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&overflowing, 0), None);
+
+    let mut one_entry = vec![0_u8; 115];
+    one_entry[102] = 1;
+    one_entry[104..108].copy_from_slice(&1_u32.to_le_bytes());
+    one_entry[108..112].copy_from_slice(&3_u32.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&one_entry, 0), Some(12));
+
+    let mut two_entries = vec![0_u8; 123];
+    two_entries[102] = 1;
+    two_entries[104..108].copy_from_slice(&2_u32.to_le_bytes());
+    two_entries[108..112].copy_from_slice(&2_u32.to_le_bytes());
+    two_entries[114..118].copy_from_slice(&5_u32.to_le_bytes());
+    assert_eq!(super::generic_connection_delta(&two_entries, 0), Some(20));
+
+    let mut zero_entries = vec![0_u8; 103];
+    zero_entries[102] = 0;
+    assert_eq!(super::generic_connection_delta(&zero_entries, 0), Some(0));
 }

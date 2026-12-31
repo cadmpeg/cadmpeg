@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -801,6 +802,167 @@ class PatternFilters(unittest.TestCase):
             finally:
                 policy.ROOT = old_root
 
+
+
+class MessageDecisions(unittest.TestCase):
+    def lines(self, body: str) -> list[int]:
+        source = "fn production() {\n" + body + "\n}\n"
+        findings = policy.scan_patterns(policy.ROOT / "source.rs", source)
+        return [item.line for item in findings if item.rule == "message_decision"]
+
+    def test_a_decision_from_the_words_is_rejected(self) -> None:
+        for body in [
+            "losses.retain(|loss| !loss.message.contains(&id));",
+            "losses.retain(|loss| loss.code != code || !names(&loss.message, id));",
+            "losses.retain(|loss| !cleared.contains(&loss.message));",
+            "losses.retain_mut(|loss| self.leaves(&mut loss.message));",
+            "let seen = notes.iter().any(|&at| names(&findings[at].message, id));",
+            "let seen = notes.iter().any(|held| held.message == note.message);",
+            "let seen = text == note.message;",
+            "let count = note.message.split(' ').next()?.parse().ok();",
+            "let listed = loss.message.as_str().strip_prefix(HEAD);",
+            "if names(&report.losses[0].message, id) { keep = false; }",
+            "if first && (second || names(&loss.message, id)) { keep = false; }",
+            "while names(&loss.message, id) { step(); }",
+            "match loss.message.find(':') { Some(_) => keep(), None => drop() }",
+            "if loss.message.starts_with(HEAD) { keep = false; }\nloss.message = text;",
+            "if names(loss.message.as_str(), id) { keep = false; }",
+            "if names(loss.message.clone(), id) { keep = false; }",
+            "if names(&*loss.message, id) { keep = false; }",
+            "match loss.message.as_str() { HEAD => keep(), _ => drop() }",
+            "let listed = matches!(loss.message.as_str(), HEAD | TAIL);",
+            "let listed = losses.last()?.message.contains(HEAD);",
+            "let listed = first(&losses, at(0)).message.contains(HEAD);",
+            "let listed = text == losses.last()?.message;",
+            "let listed = loss.message[4..].starts_with(HEAD);",
+            "if loss.message.get(..4) == Some(HEAD) { keep = false; }",
+            "losses.retain(|loss| loss.code != code || texts.insert(loss.message.clone()));",
+            "losses.retain(|loss| texts.insert((loss.code.clone(), loss.message.clone())));",
+            "if let Some(id) = id && names(&loss.message, id) { keep = false; }",
+            "match loss { _ if names(&loss.message, id) => keep(), _ => drop() }",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [2])
+
+    def test_each_documented_test_and_predicate_is_reported(self) -> None:
+        section = (policy.ROOT / "docs/source-policy.md").read_text().split("## Message text")[1].split("\n## ")[0]
+        predicates, tests = [line for line in section.splitlines() if line.startswith(("- In the", "- Anywhere"))]
+        predicates = re.findall(r"`(\w+)`", predicates.split("arguments of")[1].split(": each")[0])
+        tests, views = tests.split("a call on the text of")[1].split("The text can go through")
+        self.assertIn("retain", predicates)
+        for name in predicates:
+            with self.subTest(predicate=name):
+                self.assertEqual(self.lines(f"losses.{name}(|loss| names(&loss.message));"), [2])
+        for name in re.findall(r"`(\w+)`", tests):
+            with self.subTest(test=name):
+                self.assertEqual(self.lines(f"let part = loss.message.{name}(HEAD);"), [2])
+        for name in re.findall(r"`(\w+)`", views):
+            with self.subTest(view=name):
+                self.assertEqual(self.lines(f"let same = loss.message.{name}() == text;"), [2])
+
+    def test_a_rewrite_needs_a_reason_and_an_assignment_is_no_read(self) -> None:
+        for body in [
+            "if loss.message.contains(HEAD) { loss.message = text; }",
+            "if loss.message.ends_with('.') { loss.message.pop(); }",
+            "if loss.message.contains(HEAD) { loss.code = OTHER; loss.message = text; }",
+            "loss.message = match loss.message.strip_prefix(HEAD) { Some(rest) => rest, None => text };",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [2])
+                self.assertEqual(self.lines("// message-text: the text gets a new head\n" + body), [])
+        for body in [
+            "loss.message = text;",
+            "loss.message = moved(&loss.message, prefix);",
+            "losses.retain_mut(|loss| { loss.message = text; loss.message += TAIL; true });",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [])
+
+    def test_a_reason_admits_the_read_on_the_next_line(self) -> None:
+        for body in [
+            "for part in loss.message.split('\\n') {{ print(part); }}",
+            "let shown = loss.message.split_once('\\n').map_or(loss.message.as_str(), |cut| cut.0);",
+            "if width(&loss.message) > 80 {{ wrap(); }}",
+            "let shown = loss\n{reason}    .message\n    .split_once(TAIL);",
+            "kept\n{reason}    || stated.insert((loss.code.clone(), wrap(loss.message.split_once(TAIL))));",
+            "let Some(rest) = loss.message.strip_prefix(HEAD) else {{ return; }};\nloss.message = rest.to_owned();",
+        ]:
+            with self.subTest(body=body):
+                reason = "// message-text: the layout for a terminal\n"
+                bare = body.format(reason="")
+                noted = body.format(reason=reason)
+                self.assertEqual(len(self.lines(bare)), 1)
+                self.assertEqual(self.lines(noted if noted != bare else reason + bare), [])
+
+    def test_a_reason_admits_nothing_but_the_next_line(self) -> None:
+        reason = "// message-text: the terminal shows the first line only"
+        shown = "loss.message.split('\\n').next()"
+        for body, expected in [
+            (f"match kind {{\n{reason}\nA => print({shown}),\nB => keep = !loss.message.contains(HEAD),\n}}", [5]),
+            (f"match kind {{\n{reason}\nA => print({shown}),\n_ if names(&loss.message, id) => withdraw(id),\n}}", [5]),
+            (f"match kind {{\nA => keep = !loss.message.contains(HEAD),\n{reason}\nB => print({shown}),\n}}", [3]),
+            (f"rows.push(Row {{\n{reason}\ntext: {shown},\nhidden: loss.message.contains(HEAD),\n}});", [5]),
+            (f"print(\n{reason}\n{shown},\nother.message.contains(HEAD),\n);", [5]),
+            (f"let keep = first\n{reason}\n&& loss.message.ends_with('.')\n&& !other.message.contains(HEAD);", [5]),
+            (f"let shown = losses.iter()\n.filter(|loss| !loss.message.contains(HEAD))\n{reason}\n.map(|loss| {shown});", [3]),
+            (f"{reason}\nlet a = {shown};\nlet b = {shown};", [4]),
+            (f"{reason}\nmatch kind {{\nA => print({shown}),\nB => skip(),\n}}", [2, 4]),
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(sorted(self.lines(body)), expected)
+
+    def test_a_stale_or_empty_reason_fails(self) -> None:
+        self.assertEqual(self.lines("// message-text: the layout\nprint(&loss.message);"), [2])
+        self.assertEqual(self.lines("// message-text: the layout\nprint(text);"), [2])
+        read = "let shown = loss.message.split_once(TAIL);"
+        self.assertEqual(self.lines(f"// message-text:\n{read}"), [3])
+        self.assertEqual(self.lines(f"let text = r#\"\n// message-text: no\n\"#; {read}"), [4])
+
+    def test_the_documented_gaps_pass(self) -> None:
+        for body in [
+            "let text = &loss.message;\nif text.contains(HEAD) { keep = false; }",
+            "let hit = losses.iter().map(|loss| &loss.message).any(|text| text.contains(HEAD));",
+            "let hit = names(&loss.message);",
+            "if let Some(id) = id_in(&loss.message) { drop(id); }",
+            "let ids = losses.iter().filter_map(|loss| id_in(&loss.message));",
+            "if let HEAD = loss.message.as_str() { keep = false; }",
+            "let same = (&a.code, &a.message) == (&b.code, &b.message);",
+            "let same = Some(loss.message.as_str()) == expected;",
+            "match (loss.code, loss.message.as_str()) { (CODE, HEAD) => keep(), _ => drop() }",
+            "if loss.reason.contains(HEAD) || error.to_string().contains(HEAD) { keep = false; }",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [])
+
+    def test_the_test_support_crate_is_skipped(self) -> None:
+        source = "fn helper() { assert!(loss.message.contains(id)); }\n"
+        for crate, count in [("cadmpeg-test-support", 0), ("cadmpeg-ir", 1)]:
+            findings = policy.scan_patterns(policy.ROOT / f"crates/{crate}/src/losses.rs", source)
+            self.assertEqual(len([item for item in findings if item.rule == "message_decision"]), count)
+
+    def test_printing_length_and_order_pass(self) -> None:
+        for body in [
+            "writeln!(out, \"{}\", loss.message)?;",
+            "if verbose { print(&loss.message); }",
+            "if let Some(loss) = losses.first() { print(&loss.message); }",
+            "ctx.retain_bytes(size(loss.message.len()), WHERE)?;",
+            "notes.sort_by(|a, b| a.code.cmp(&b.code).then(a.message.cmp(&b.message)));",
+            "let text = losses.iter().map(|loss| loss.message.as_str()).collect();",
+            "let refused = Refusal { message: loss.message };",
+            "if loss.message.len() > 80 || loss.message.trim().is_empty() { wrap(); }",
+            "match loss { _ if verbose => print(&loss.message), _ => skip() }",
+            "let part = outer.message().parse();",
+            "let same = left.message_id == right.message_id;",
+            "// losses.retain(|loss| loss.message.contains(id));",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.lines(body), [])
+
+    def test_a_type_that_reads_its_own_message_and_a_test_pass(self) -> None:
+        self.assertEqual(self.lines("self.message == other"), [])
+        source = "#[cfg(test)]\nmod tests {\n    fn t() { assert!(loss.message.contains(id)); }\n}\n"
+        self.assertEqual(policy.scan_patterns(policy.ROOT / "source.rs", source), [])
+        self.assertFalse(policy.is_production_rs(Path("crates/c/src/records/records_tests/angles.rs")))
 
 
 class CheckoutLocationTests(unittest.TestCase):
@@ -1830,6 +1992,178 @@ class RecordLiteralTest(unittest.TestCase):
                   "tolerance: self.tolerance.map(|held| held.get()) } }")
         self.assertEqual(self.scan(source), [])
         self.assertEqual(len(self.scan(source.replace("self.point", "other.point"))), 1)
+
+
+class ArithmeticBoundariesTests(TempSourceCase):
+    def write_workspace(self, crates: tuple[str, ...] = ("cadmpeg-core", "cadmpeg-test-support")) -> None:
+        members = ", ".join(f'"crates/{crate}"' for crate in crates)
+        self.write("Cargo.toml", f'[workspace]\nmembers = [{members}]\n')
+        for crate in crates:
+            self.write(f"crates/{crate}/Cargo.toml", f'[package]\nname = "{crate}"\n')
+
+    def test_valid_manifest_and_attribute_forms_pass(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b", "cadmpeg-test-support"))
+        self.write("crates/cadmpeg-a/src/deny.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write("crates/cadmpeg-a/src/warn.rs", "#![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]\n")
+        self.write("crates/cadmpeg-a/src/cfg.rs",
+                   "// doc\n#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]\n")
+        self.write("crates/cadmpeg-b/src/lib.rs", "pub fn ok() {}\n")
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            'require_all_crates = true\n\n'
+            '[cadmpeg-a]\nmodules = ["src/cfg.rs", "src/deny.rs", "src/warn.rs"]\n\n'
+            '[cadmpeg-b]\nexempt = "no untrusted integer math"\n',
+        )
+        self.assertEqual(self.findings("arithmetic_boundaries"), [])
+        self.assertEqual(self.findings("lint_suppression"), [])
+
+    def test_rejects_bad_schema_stale_unsorted_duplicate_and_unknown_entries(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b", "cadmpeg-test-support"))
+        self.write("crates/cadmpeg-a/src/one.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write("crates/cadmpeg-a/src/two.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            'require_all_crates = "yes"\n\n'
+            '[cadmpeg-a]\n'
+            'modules = ["src/two.rs", "src/one.rs", "src/one.rs", "src/missing.rs", "../escape.rs"]\n\n'
+            '[cadmpeg-missing]\nexempt = "unknown"\n',
+        )
+        messages = [item.message for item in self.findings("arithmetic_boundaries")]
+        self.assertTrue(any("boolean" in msg for msg in messages), messages)
+        self.assertTrue(any("must be sorted" in msg for msg in messages), messages)
+        self.assertTrue(any("duplicate" in msg for msg in messages), messages)
+        self.assertTrue(any("Stale entry" in msg for msg in messages), messages)
+        self.assertTrue(any("normalized crate-relative" in msg for msg in messages), messages)
+        self.assertTrue(any("not a workspace member" in msg for msg in messages), messages)
+
+    def test_rejects_both_empty_and_unsorted_crate_tables(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b", "cadmpeg-c"))
+        self.write("crates/cadmpeg-a/src/lib.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            'require_all_crates = false\n\n'
+            '[cadmpeg-b]\nmodules = ["src/lib.rs"]\nexempt = "both"\n\n'
+            '[cadmpeg-a]\nmodules = []\n\n'
+            '[cadmpeg-c]\nexempt = "   "\n',
+        )
+        messages = [item.message for item in self.findings("arithmetic_boundaries")]
+        self.assertTrue(any("must be sorted" in msg for msg in messages), messages)
+        self.assertTrue(any("exactly one of" in msg for msg in messages), messages)
+        self.assertTrue(any("non-empty list" in msg for msg in messages), messages)
+        self.assertTrue(any("non-empty string reason" in msg for msg in messages), messages)
+
+    def test_require_all_crates_enforces_production_members_only(self) -> None:
+        self.write_workspace(("cadmpeg-a", "cadmpeg-b", "cadmpeg-test-support"))
+        self.write("crates/cadmpeg-a/src/lib.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            'require_all_crates = true\n\n[cadmpeg-a]\nmodules = ["src/lib.rs"]\n',
+        )
+        findings = self.findings("arithmetic_boundaries")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("cadmpeg-b", findings[0].message)
+
+    def test_module_must_enable_lint_in_production_at_top_level(self) -> None:
+        self.write_workspace(("cadmpeg-a",))
+        cases = {
+            "src/missing.rs": "pub fn f() {}\n",
+            "src/outer.rs": "#[deny(clippy::arithmetic_side_effects)]\npub fn f() {}\n",
+            "src/gated_only.rs": "#![cfg_attr(test, deny(clippy::arithmetic_side_effects))]\n",
+            "src/nested.rs": "mod inner { #![deny(clippy::arithmetic_side_effects)] }\n",
+            "src/inner_cfg_mod.rs": "#[cfg(test)] mod tests { #![deny(clippy::arithmetic_side_effects)] }\n",
+            "src/after_item.rs": "pub fn f() {}\n#![deny(clippy::arithmetic_side_effects)]\n",
+        }
+        for rel, body in cases.items():
+            self.write(f"crates/cadmpeg-a/{rel}", body)
+        self.write("crates/cadmpeg-a/src/test_helper.rs", "#![deny(clippy::arithmetic_side_effects)]\n")
+        listed = ", ".join(f'"{rel}"' for rel in sorted([*cases, "src/test_helper.rs"]))
+        self.write(
+            "docs/arithmetic-boundaries.toml",
+            f'require_all_crates = false\n\n[cadmpeg-a]\nmodules = [{listed}]\n',
+        )
+        findings = self.findings("arithmetic_boundaries")
+        self.assertEqual(
+            {item.path for item in findings},
+            {*(f"crates/cadmpeg-a/{rel}" for rel in cases), "docs/arithmetic-boundaries.toml"},
+        )
+
+
+class UncheckedIntegerMethodTests(TempSourceCase):
+    def configure(self, code: str, *, listed: bool = True) -> None:
+        self.write("Cargo.toml", '[workspace]\nmembers = ["crates/cadmpeg-a"]\n')
+        self.write("crates/cadmpeg-a/Cargo.toml", '[package]\nname = "cadmpeg-a"\n')
+        self.write(
+            "crates/cadmpeg-a/src/lib.rs",
+            "#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]\n" + code,
+        )
+        modules = '["src/lib.rs"]' if listed else None
+        if modules is not None:
+            self.write(
+                "docs/arithmetic-boundaries.toml",
+                f'require_all_crates = false\n\n[cadmpeg-a]\nmodules = {modules}\n',
+            )
+
+    def test_rejects_panicking_calls_in_enforced_module(self) -> None:
+        self.configure("""fn f(x: u64, y: i64, d: u64) {
+    let _ = x.pow(3);
+    let _ = x.next_power_of_two();
+    let _ = x.next_multiple_of(d);
+    let _ = x.next_multiple_of(0);
+    let _ = x.next_multiple_of(8);
+    let _ = x.next_multiple_of(PAGE_SIZE);
+    let _ = y.div_euclid(0);
+    let _ = y.div_euclid(-1);
+    let _ = y.div_euclid((-1));
+    let _ = x.div_euclid(d);
+    let _ = (a_flag(0.0_f64), x.div_euclid(d));
+    let _ = y.rem_euclid(0);
+    let _ = y.rem_euclid(-1);
+    let _ = x.rem_euclid(d);
+    let _ = x.div_ceil(0);
+    let _ = x.div_ceil(d);
+    let _ = x.div_ceil(STRIDE);
+}
+""")
+        self.assertEqual([f.line for f in self.findings("unchecked_integer_method")], list(range(3, 20)))
+
+    def test_allows_safe_literals_float_div_euclid_and_masked_regions(self) -> None:
+        self.configure("""fn f(x: u64, y: i64, a: f64, b: f64) {
+    let _ = x.checked_pow(3);
+    let _ = x.checked_next_power_of_two();
+    let _ = x.checked_next_multiple_of(8);
+    let _ = x.div_ceil(32);
+    let _ = x.div_ceil(146_097);
+    let _ = x.div_ceil(0x10_usize);
+    let _ = y.div_euclid(2);
+    let _ = y.div_euclid(4);
+    let _ = y.div_euclid(146_097);
+    let _ = a.div_euclid(2.0);
+    let _ = a.div_euclid(TAU);
+    let _ = a.div_euclid(PI);
+    let _ = a.div_euclid(std::f64::consts::TAU);
+    let _ = (a as f64).div_euclid(b);
+    let _ = y.rem_euclid(4);
+    let _ = a.rem_euclid(TAU);
+    let _ = (a as f64).rem_euclid(b);
+    let _ = 2.0_f64.rem_euclid(b);
+    let _ = a.powf(2.0);
+    let _ = a.powi(2);
+    // x.pow(3)
+    let _ = "x.next_power_of_two()";
+}
+#[cfg(test)]
+mod tests {
+    fn t(x: u64, d: u64) {
+        let _ = x.pow(3);
+        let _ = x.div_ceil(d);
+    }
+}
+""")
+        self.assertEqual(self.findings("unchecked_integer_method"), [])
+
+    def test_ignores_unlisted_modules(self) -> None:
+        self.configure("fn f(x: u64) { let _ = x.pow(3); }\n", listed=False)
+        self.assertEqual(self.findings("unchecked_integer_method"), [])
 
 
 if __name__ == "__main__":

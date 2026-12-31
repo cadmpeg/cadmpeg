@@ -13,6 +13,7 @@
 //! statements that no rule about their operands checks.
 
 mod caches;
+mod configuration_rules;
 pub(in crate::validate) mod configurations;
 mod constructions;
 mod containers;
@@ -30,6 +31,7 @@ mod linkage;
 pub(super) mod matching;
 mod materials;
 mod membership;
+mod motion;
 mod names;
 pub(super) mod ops;
 mod overrides;
@@ -41,6 +43,7 @@ mod picked;
 mod programs;
 mod references;
 pub(super) mod resolved;
+mod routes;
 pub(super) mod selections;
 mod sheet_metal;
 mod sheets;
@@ -49,6 +52,7 @@ pub(super) mod states;
 mod target_states;
 pub(in crate::validate) mod tolerances;
 mod walk;
+mod welds;
 
 #[cfg(test)]
 mod tests;
@@ -67,9 +71,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 use cadmpeg_ir::report::check::{Check, Finding};
-use cadmpeg_ir::report::Severity;
 
-use super::record_finding;
 use index::DesignIndex;
 use matching::Matchers;
 use walk::{BoundDimension, Collect, SelectionView};
@@ -140,7 +142,14 @@ pub(super) fn check_design<'a>(
     containers::check_containers(records, findings);
     evaluations::check_evaluations(records, ctx.policy().limits.max_state_chain_depth, findings)?;
     evaluations::check_current_geometry(records, findings);
-    resolved::check_resolved_states(ctx, records, ids, cadmpeg_core::parallelism(), findings)?;
+    resolved::check_resolved_states(
+        ctx,
+        records,
+        ids,
+        matchers.extent_index()?,
+        cadmpeg_core::parallelism(),
+        findings,
+    )?;
     configurations::check_configurations(records, findings);
     ops::check_operations(records, findings);
     overrides::check(records, findings);
@@ -149,11 +158,15 @@ pub(super) fn check_design<'a>(
     programs::check_programs(records, findings);
     expressions::check_expressions(ctx, records, findings)?;
     tolerances::check_tolerances(records, findings);
+    configuration_rules::check(records, findings);
+    motion::check(records, findings);
+    routes::check(records, findings);
+    welds::check(records, findings);
 
     let _depth = ctx.enter_nested("IR design validation")?;
     let (held, dangling) = collect(ctx, ir, &index)?;
     caches::check_caches(ctx, &index.records, &held, findings)?;
-    dimensions::check_dimensions(&index.records, &held, findings);
+    dimensions::check_dimensions(&index.records, &held, findings)?;
     index.add_dependencies(&held);
     sheet_metal::check(&index, findings);
     selections::check_dependency_cycles(&index, findings);
@@ -168,7 +181,7 @@ pub(super) fn check_design<'a>(
     ops::check_unread(&index.records, &held, findings);
     ops::check_native_keys(&held, findings);
     folds::check(&index, matchers, &held, findings);
-    picked::check(&index, matchers, findings);
+    picked::check(&index, matchers, findings)?;
     sheets::check(&index, findings);
     materials::check(&index, matchers, findings);
     references::report(dangling, findings);
@@ -349,6 +362,48 @@ fn collect<'a>(
         };
         gather.add(holder, rule)?;
     }
+    for record in &design.welds {
+        let holder = Holder::Record {
+            record: record.id.as_str(),
+            scope: Some(&record.scope),
+        };
+        gather.add(holder, record)?;
+    }
+    for record in &design.cable_routes {
+        let holder = Holder::Record {
+            record: record.id.as_str(),
+            scope: Some(&record.scope),
+        };
+        gather.add(holder, record)?;
+    }
+    for record in &design.motion_studies {
+        let holder = Holder::Record {
+            record: record.id.as_str(),
+            scope: Some(&record.scope),
+        };
+        gather.add(holder, record)?;
+    }
+    for record in &design.motion_traces {
+        let holder = Holder::Record {
+            record: record.id.as_str(),
+            scope: Some(&record.scope),
+        };
+        gather.add(holder, record)?;
+    }
+    for record in &design.contact_sets {
+        let holder = Holder::Record {
+            record: record.id.as_str(),
+            scope: Some(&record.scope),
+        };
+        gather.add(holder, record)?;
+    }
+    for record in &design.configuration_rules {
+        let holder = Holder::Record {
+            record: record.id.as_str(),
+            scope: Some(&record.scope),
+        };
+        gather.add(holder, record)?;
+    }
     for configuration in &design.configurations {
         let holder = Holder::Record {
             record: configuration.id.as_str(),
@@ -398,21 +453,14 @@ fn definitions(overrides: &Overrides) -> impl Iterator<Item = (&str, &FeatureDef
 }
 
 pub(super) fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    record_finding(
-        findings,
-        Check::Design,
-        Severity::Error,
-        Some(entity),
-        message,
-    );
+    crate::validate::record_error(findings, Check::Design, entity, message);
+}
+
+/// Records that `entity` names `target`, which is not where the design needs it.
+fn missing_record(findings: &mut Vec<Finding>, entity: &str, target: &str, message: Ruled<'_>) {
+    crate::validate::record_missing(findings, Check::Design, entity, target, message);
 }
 
 fn warning(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::record_finding(
-        findings,
-        Check::Design,
-        Severity::Warning,
-        Some(entity),
-        message,
-    );
+    crate::validate::record_warning(findings, Check::Design, entity, message);
 }

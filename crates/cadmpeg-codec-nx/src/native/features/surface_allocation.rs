@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete surface allocations and their distinct source record ownership.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::payload_content::{FeaturePayloadBlock, FeaturePayloadContent};
 use super::surface_branches::FeatureSurfaceConstructionBranch;
 use super::{offset_data_block_bytes, FeatureOperationLabel, FeatureSurfaceConstructionReference};
@@ -49,19 +51,6 @@ pub(in crate::native) struct FeatureSurfaceConstructionPayload {
     pub(super) content: FeaturePayloadContent<Vec<FeaturePayloadBlock>>,
 }
 
-fn check_byte_adjacent(spans: impl Iterator<Item = (u64, u64)>) -> Result<(), &'static str> {
-    let mut prev: Option<(u64, u64)> = None;
-    for span in spans {
-        if let Some((offset, len)) = prev {
-            if offset.checked_add(len) != Some(span.0) {
-                return Err("block_source_offsets must form a byte-adjacent allocation");
-            }
-        }
-        prev = Some(span);
-    }
-    Ok(())
-}
-
 fn check_consecutive_block_ids<'a>(
     items: impl IntoIterator<Item = (&'a str, u32)>,
 ) -> Result<(), &'static str> {
@@ -76,8 +65,9 @@ fn check_consecutive_block_ids<'a>(
         return Err("data_blocks must name one consecutive positive object-index run");
     }
     for (offset, (id, index)) in iter.enumerate() {
-        let Some(expected) = u32::try_from(offset + 1)
-            .ok()
+        let Some(expected) = offset
+            .checked_add(1)
+            .and_then(|step| u32::try_from(step).ok())
             .and_then(|step| first_index.checked_add(step))
         else {
             return Err("data_blocks must name one consecutive positive object-index run");
@@ -109,7 +99,7 @@ fn push_branch_source_rows<'a>(
     Some(())
 }
 
-fn group_by_operation<'a, T>(
+pub(super) fn group_by_operation<'a, T>(
     items: &'a [T],
     op: impl Fn(&'a T) -> &'a str,
 ) -> BTreeMap<&'a str, Vec<&'a T>> {
@@ -120,21 +110,31 @@ fn group_by_operation<'a, T>(
     grouped
 }
 
-fn has_dense_ordinals<T>(items: &[&T], ordinal: impl Fn(&T) -> u32) -> bool {
-    items
-        .iter()
-        .enumerate()
-        .all(|(i, item)| u32::try_from(i) == Ok(ordinal(item)))
+use super::has_dense_ordinals;
+
+pub(in crate::native) fn check_byte_adjacent<E>(
+    spans: impl IntoIterator<Item = Result<(u64, u64), E>>,
+) -> bool {
+    let mut prev: Option<(u64, u64)> = None;
+    for span in spans {
+        let Ok(span) = span else {
+            return false;
+        };
+        if let Some((offset, len)) = prev {
+            if offset.checked_add(len) != Some(span.0) {
+                return false;
+            }
+        }
+        prev = Some(span);
+    }
+    true
 }
 
 fn collect_ordered_references<'a, const N: usize>(
-    mut group: Vec<&'a FeatureSurfaceConstructionReference>,
+    group: Vec<&'a FeatureSurfaceConstructionReference>,
     rows: &mut Vec<(&'a str, u32, u64)>,
 ) -> Option<[&'a FeatureSurfaceConstructionReference; N]> {
-    group.sort_by_key(|r| r.ordinal);
-    if !has_dense_ordinals(&group, |r| r.ordinal) {
-        return None;
-    }
+    let group = super::dense_resolved_group(group, |r| r.ordinal, |r| r.data_block.as_deref())?;
     let array: [&FeatureSurfaceConstructionReference; N] = group.try_into().ok()?;
     for reference in array {
         rows.push((
@@ -169,7 +169,18 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
             } => (construction_branches, 8),
         };
         let blocks = wire.content.blocks();
-        if blocks.len() < 14 + branches.0.len() * 2 + post_count {
+        let minimum_blocks = branches
+            .0
+            .len()
+            .checked_mul(2)
+            .and_then(|branch_blocks| branch_blocks.checked_add(14))
+            .and_then(|total| total.checked_add(post_count))
+            .ok_or_else(|| {
+                serde::de::Error::custom(
+                    "data_blocks cannot omit envelope, branch or Studio post-branch storage",
+                )
+            })?;
+        if blocks.len() < minimum_blocks {
             return Err(serde::de::Error::custom(
                 "data_blocks cannot omit envelope, branch or Studio post-branch storage",
             ));
@@ -183,16 +194,31 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
                 )
             })?;
         let first_index = first.1.parse::<u32>().map_err(serde::de::Error::custom)?;
-        check_consecutive_block_ids(blocks.iter().enumerate().map(|(i, b)| {
-            let index = u32::try_from(i)
-                .ok()
-                .and_then(|i| first_index.checked_add(i))
-                .unwrap_or(0);
-            (b.id.as_str(), index)
-        }))
-        .map_err(serde::de::Error::custom)?;
-        check_byte_adjacent(blocks.iter().map(|b| (b.source_offset, b.byte_len)))
-            .map_err(serde::de::Error::custom)?;
+        let expected_blocks = blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let index = u32::try_from(i)
+                    .ok()
+                    .and_then(|offset| first_index.checked_add(offset))
+                    .ok_or_else(|| {
+                        serde::de::Error::custom(
+                            "data_blocks must name one consecutive positive object-index run",
+                        )
+                    })?;
+                Ok((b.id.as_str(), index))
+            })
+            .collect::<Result<Vec<(&str, u32)>, D::Error>>()?;
+        check_consecutive_block_ids(expected_blocks).map_err(serde::de::Error::custom)?;
+        if !check_byte_adjacent(
+            blocks
+                .iter()
+                .map(|b| Ok::<_, ()>((b.source_offset, b.byte_len))),
+        ) {
+            return Err(serde::de::Error::custom(
+                "block_source_offsets must form a byte-adjacent allocation",
+            ));
+        }
         Ok(Self {
             id: wire.id,
             operation_label: wire.operation_label,
@@ -278,18 +304,13 @@ pub(in crate::native) fn feature_surface_construction_payloads(
         {
             continue;
         }
-        let mut prev_span: Option<(u64, u64)> = None;
-        for &(block, _, _) in &source_rows {
-            let Some((bytes, offset)) = blocks.get(block) else {
-                continue 'operation;
-            };
-            let span = (*offset, cadmpeg_core::decode::u64_from_index(bytes.len()));
-            if let Some((prev_offset, prev_len)) = prev_span {
-                if prev_offset.checked_add(prev_len) != Some(span.0) {
-                    continue 'operation;
-                }
-            }
-            prev_span = Some(span);
+        if !check_byte_adjacent(source_rows.iter().map(|&(block, _, _)| {
+            blocks
+                .get(block)
+                .map(|(bytes, offset)| (*offset, cadmpeg_core::decode::u64_from_index(bytes.len())))
+                .ok_or(())
+        })) {
+            continue 'operation;
         }
         let data_blocks: Vec<String> = source_rows
             .into_iter()

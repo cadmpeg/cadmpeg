@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact-integer fields of `srf_array` row headers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_from as find;
 
 use super::{BoundaryType, SurfaceKind, SurfaceRow};
 use crate::psb;
-
-const PACKED_ROW_FIELD_MIN: u32 = 0x4000;
-
-const FRAME_END_LABELS: [&[u8]; 4] = [
-    b"srf_array\0",
-    b"crv_array\0",
-    b"lo_array\0",
-    b"qlt_array\0",
-];
 
 const ROW_CLOSE: u8 = 0xe3;
 
@@ -32,17 +25,15 @@ pub(super) enum RowReading {
 }
 
 /// A canonical packed `c0..df XX YY` field that ends at or before `limit`
-/// and before the next frame label, and whose two value bytes hold no `e3`
-/// and start no named-record header.
+/// and before the next frame label, and whose two value bytes start no
+/// named-record header. Its value bytes are raw big-endian integer bits and
+/// may equal `e3` (the compound-close token byte).
 fn packed_field(payload: &[u8], offset: usize, limit: usize) -> Option<(u32, usize)> {
     matches!(payload.get(offset), Some(0xc0..=0xdf)).then_some(())?;
     let limit = limit.min(label_limit(payload, offset, PACKED_FIELD_LEN));
-    let (value, end) = psb::packed_compact_int(payload.get(..limit)?, offset)?;
-    (value >= PACKED_ROW_FIELD_MIN).then_some(())?;
+    let (value, end) = psb::canonical_packed_int(payload.get(..limit)?, offset)?;
     (offset.checked_add(1)?..end)
-        .all(|at| {
-            payload.get(at) != Some(&ROW_CLOSE) && super::named_record_length(payload, at).is_none()
-        })
+        .all(|at| super::named_record_length(payload, at).is_none())
         .then_some((value, end))
 }
 
@@ -89,23 +80,36 @@ pub(crate) fn named_row_identifier(
 }
 
 fn label_limit(payload: &[u8], from: usize, span: usize) -> usize {
-    FRAME_END_LABELS
-        .iter()
-        .filter_map(|label| {
-            let window_end = payload.len().min(from + span + label.len());
-            find(payload.get(from..window_end)?, label, 0).map(|at| from + at)
-        })
-        .min()
-        .unwrap_or(payload.len())
+    let mut limit = payload.len();
+    for label in psb::GEOMETRY_ARRAY_LABELS {
+        let window_end = match from
+            .checked_add(span)
+            .and_then(|end| end.checked_add(label.len()))
+        {
+            Some(end) => payload.len().min(end),
+            None => payload.len(),
+        };
+        if let Some(found) = payload
+            .get(from..window_end)
+            .and_then(|window| find(window, label, 0))
+            .and_then(|at| from.checked_add(at))
+        {
+            limit = limit.min(found);
+        }
+    }
+    limit
 }
 
 pub(super) fn frame_label_offsets(payload: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
-    for label in FRAME_END_LABELS {
-        let mut search = 0;
+    for label in psb::GEOMETRY_ARRAY_LABELS {
+        let mut search = 0_usize;
         while let Some(at) = find(payload, label, search) {
             offsets.push(at);
-            search = at + label.len();
+            let Some(next) = at.checked_add(label.len()) else {
+                break;
+            };
+            search = next;
         }
     }
     offsets.sort_unstable();
@@ -127,11 +131,12 @@ pub(super) fn row_prefix(
     limit: usize,
     reading: RowReading,
 ) -> Option<RowPrefix> {
-    field_readings(payload, type_offset + 1, limit, reading).find_map(|(feature_id, pos)| {
+    let start = type_offset.checked_add(1_usize)?;
+    field_readings(payload, start, limit, reading).find_map(|(feature_id, pos)| {
         let orientation = *payload.get(pos)?;
         matches!(orientation, 0x01 | 0xf6).then_some(())?;
-        let boundary_type = BoundaryType::from_byte(*payload.get(pos + 1)?)?;
-        let (next_surface, end) = row_field(payload, pos + 2, limit, reading)?;
+        let boundary_type = BoundaryType::from_byte(*payload.get(pos.checked_add(1_usize)?)?)?;
+        let (next_surface, end) = row_field(payload, pos.checked_add(2_usize)?, limit, reading)?;
         Some(RowPrefix {
             feature_id,
             reversed: orientation == 0xf6,

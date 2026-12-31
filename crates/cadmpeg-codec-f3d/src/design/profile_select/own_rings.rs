@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve stored profile rings as the area that their own curves enclose.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::stored_rings::{member_selections, operand_loops, rings, Ring, StoredRegion};
 use super::{
-    native_stream, profile_curve_selection_curves, sole_named_curve, DesignOperandRole,
+    native_stream, profile_curve_selection_curves, sole_named_curve_indexed, DesignOperandRole,
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
@@ -87,11 +89,11 @@ pub(super) fn of_extrude(
         let path = selection.paths;
         return resolve_operand(stream, operand, &path, resolution, coincident);
     }
-    let mut groups = selection.groups.iter().filter(|group| {
-        native_stream(&group.id) == Some(stream)
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::PROFILE
-    });
+    let mut groups = selection
+        .groups
+        .of_scope(scope)
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::PROFILE);
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return Ok(None);
     };
@@ -122,16 +124,14 @@ pub(super) fn operand_is_whole(
 ) -> bool {
     selection
         .groups
+        .of_scope(scope)
         .iter()
-        .filter(|group| {
-            native_stream(&group.id) == native_stream(&scope.id)
-                && group.scope_record_index == scope.record_index
-                && group.role() == DesignOperandRole::PROFILE
-        })
+        .filter(|group| group.role() == DesignOperandRole::PROFILE)
         .all(|group| matches!(group.members(), [member] if member.value == operand.record_index))
 }
 
-fn resolve_operand(
+/// The areas of the stored rings of `operand`.
+pub(super) fn resolve_operand(
     stream: &str,
     operand: &DesignSketchProfileOperand,
     path: &EntitySelectionPathResolution<'_>,
@@ -183,9 +183,10 @@ pub(super) fn operand_region(
     curves: &[SketchCurveIdentity],
     entities: &[SketchEntity],
 ) -> Option<Vec<Ring>> {
+    let index = crate::design::sketch_curves::SketchCurveIndex::for_slice(curves);
     rings(&operand_loops(loops), |entry| {
         let name = CurveName::of_entry(stream, owner, entry.primary_id, entry.secondary_id);
-        sole_named_curve(name, sketch, curves, entities).map(|entity| entity.id().clone())
+        sole_named_curve_indexed(name, sketch, &index, entities).map(|entity| entity.id().clone())
     })
 }
 
@@ -239,8 +240,8 @@ pub(super) fn group_regions(
 ) -> Option<Vec<Vec<Ring>>> {
     let mut named = named.into_iter();
     let mut regions = Vec::new();
-    for selection in member_selections(group, selections) {
-        for stored in &selection?.groups {
+    for selection in member_selections(group, selections)? {
+        for stored in &selection.groups {
             let region = StoredRegion::of_selection(stored)?;
             if region.further.is_empty() {
                 regions.push(rings(&region.first, |_| named.next())?);
@@ -427,15 +428,8 @@ fn region_of_one_face(
         return Ok(None);
     }
     let region = sole_region(&selected.regions, sketch, entities, tolerance, work);
-    if region.is_some() && selected.assumptions.holds(ProfileNotes::COINCIDENT) {
-        work.note(ProfileNotes::COINCIDENT);
-    }
-    if region.is_some()
-        && selected
-            .assumptions
-            .holds(ProfileNotes::COINCIDENT_CIRCLE_PIECE)
-    {
-        work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
+    if region.is_some() {
+        work.note(selected.assumptions);
     }
     Ok(region)
 }
@@ -494,7 +488,7 @@ fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBou
     {
         return None;
     }
-    let (low, high) = (pieces[0][0], pieces[pieces.len() - 1][1]);
+    let (low, high) = (pieces.first()?[0], pieces.last()?[1]);
     let ends = if first.descends() {
         [high, low]
     } else {

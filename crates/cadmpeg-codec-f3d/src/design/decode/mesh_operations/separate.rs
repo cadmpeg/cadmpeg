@@ -1,4 +1,6 @@
-use super::{MeshOperationFraming, MeshOperationRecords, ScopeCursor, SourceRecord};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::{seek_source_list, Cursor, MeshOperationFraming, MeshOperationRecords, SourceRecord};
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
 use crate::layout::mesh_separate_scope_tail as tail;
@@ -155,36 +157,44 @@ impl MeshOperationRecords<'_> {
     }
 }
 
-impl<'a> ScopeCursor<'a> {
+impl<'a> Cursor<'a> {
     fn slot(&mut self, records: &MeshOperationRecords<'_>, role: Role) -> (Slot<'a>, bool) {
-        let offset = self.0.position();
-        let start = offset - self.0.start();
+        const AFTER_TARGET: usize = 1 + std::mem::size_of::<u64>();
+        const TYPED_ENVELOPE: usize = cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - 2;
+        const TYPE_END: usize = AFTER_TARGET + std::mem::size_of::<u32>();
+        let offset = self.view.position();
+        let Some(start) = offset.checked_sub(self.view.start()) else {
+            return (
+                Slot {
+                    offset,
+                    raw: &[],
+                    value: SlotValue::Invalid(MeshOperationFraming("Separate reference extent")),
+                },
+                false,
+            );
+        };
         let mut end = start;
-        let Some(reference) = take_reference(self.0.window(), &mut end) else {
-            let raw = &self.0.window()[start..];
-            let after_target = 1 + std::mem::size_of::<u64>();
-            let typed = View::u32_le_at(raw, after_target) == Some(36);
-            let envelope = if typed {
-                cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - 2
-            } else {
-                after_target
-            };
-            let type_prefix = raw.get(after_target..).unwrap_or(&[]);
+        let Some(reference) = take_reference(self.view.window(), &mut end) else {
+            let raw = self.view.window().get(start..).unwrap_or(&[]);
+            let typed = View::u32_le_at(raw, AFTER_TARGET) == Some(36);
+            let envelope = if typed { TYPED_ENVELOPE } else { AFTER_TARGET };
+            let type_prefix = raw.get(AFTER_TARGET..).unwrap_or(&[]);
             let partial_type = !type_prefix.is_empty()
                 && type_prefix.len() < std::mem::size_of::<u32>()
                 && 36u32.to_le_bytes().starts_with(type_prefix);
             let invalid_type = typed
-                && raw
-                    .get(after_target + std::mem::size_of::<u32>()..envelope)
-                    .is_some_and(|guid| {
-                        !std::str::from_utf8(guid).is_ok_and(cadmpeg_core::text::is_guid_hyphenated)
-                    });
+                && raw.get(TYPE_END..envelope).is_some_and(|guid| {
+                    !std::str::from_utf8(guid).is_ok_and(cadmpeg_core::text::is_guid_hyphenated)
+                });
             let invalid = raw.first().is_some_and(|byte| *byte > 1)
                 || invalid_type
                 || (!partial_type
                     && (raw.get(envelope).is_some_and(|byte| *byte != 0)
                         || (raw.get(envelope) == Some(&0)
-                            && raw.get(envelope + 1).is_some_and(|byte| *byte != 0))));
+                            && envelope
+                                .checked_add(1)
+                                .and_then(|at| raw.get(at))
+                                .is_some_and(|byte| *byte != 0))));
             let value = if invalid {
                 SlotValue::Invalid(MeshOperationFraming("Separate rejected reference envelope"))
             } else {
@@ -194,8 +204,14 @@ impl<'a> ScopeCursor<'a> {
             };
             return (Slot { offset, raw, value }, false);
         };
-        let raw = &self.0.window()[start..end];
-        if self.0.seek(self.0.start() + end).is_none() {
+        let raw = self.view.window().get(start..end).unwrap_or(&[]);
+        if self
+            .view
+            .start()
+            .checked_add(end)
+            .and_then(|next| self.view.seek(next))
+            .is_none()
+        {
             return (
                 Slot {
                     offset,
@@ -230,7 +246,7 @@ impl<'a> ScopeCursor<'a> {
         role: Role,
     ) -> Result<Run<'a>, CodecError> {
         let mut run = Run::default();
-        let declared = match self.word("Separate reference count") {
+        let declared = match self.u32("Separate reference count") {
             Ok(count) => count,
             Err(error) => {
                 run.framing = Some(error);
@@ -238,13 +254,18 @@ impl<'a> ScopeCursor<'a> {
             }
         };
         run.declared = Some(declared);
-        let complete = bounded_len(u64::from(declared), 1, self.0.remaining());
-        let count = complete.unwrap_or(self.0.remaining());
-        let mut end = self.0.position() - self.0.start();
-        let mut attempts = 0;
+        let complete = bounded_len(u64::from(declared), 1, self.view.remaining());
+        let count = complete.unwrap_or(self.view.remaining());
+        let Some(mut end) = self.view.position().checked_sub(self.view.start()) else {
+            run.framing = Some(MeshOperationFraming("Separate reference run"));
+            return Ok(run);
+        };
+        let mut attempts = 0_usize;
         while attempts < count {
-            attempts += 1;
-            if take_reference(self.0.window(), &mut end).is_none() {
+            attempts = attempts
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("F3D Separate reference count overflow"))?;
+            if take_reference(self.view.window(), &mut end).is_none() {
                 break;
             }
         }
@@ -253,7 +274,7 @@ impl<'a> ScopeCursor<'a> {
             "F3D Separate reference slots",
         )?;
         let empty = Slot {
-            offset: self.0.position(),
+            offset: self.view.position(),
             raw: &[],
             value: SlotValue::Unread(MeshOperationFraming("Separate unread slot")),
         };
@@ -262,33 +283,52 @@ impl<'a> ScopeCursor<'a> {
             let (slot, framed) = self.slot(records, role);
             run.slots[ordinal] = slot;
             if !framed {
-                run.slots.truncate(ordinal + 1);
-                run.unread = Some((
-                    ordinal,
-                    slot.offset,
-                    declared - u32::try_from(ordinal).map_err(CodecError::malformed)?,
-                ));
+                let kept = ordinal
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3D Separate slot count overflow"))?;
+                run.slots.truncate(kept);
+                let consumed = u32::try_from(ordinal).map_err(CodecError::malformed)?;
+                let remaining = declared.checked_sub(consumed).ok_or_else(|| {
+                    CodecError::malformed("F3D Separate unread reference count underflow")
+                })?;
+                run.unread = Some((ordinal, slot.offset, remaining));
                 run.framing = Some(MeshOperationFraming("Separate reference run"));
                 return Ok(run);
             }
         }
         if complete.is_none() {
             let ordinal = u32::try_from(count).map_err(CodecError::malformed)?;
-            run.unread = Some((count, self.0.position(), declared - ordinal));
+            let remaining = declared.checked_sub(ordinal).ok_or_else(|| {
+                CodecError::malformed("F3D Separate unread reference count underflow")
+            })?;
+            run.unread = Some((count, self.view.position(), remaining));
             run.framing = Some(MeshOperationFraming("Separate impossible reference count"));
         }
         Ok(run)
     }
 
     fn identifier(&mut self) -> Result<&'a [u8], MeshOperationFraming> {
-        let count = self.word("Separate identifier length")?;
-        let count = bounded_len(u64::from(count), 2, self.0.remaining())
+        let count = self.u32("Separate identifier length")?;
+        let count = bounded_len(u64::from(count), 2, self.view.remaining())
             .ok_or(MeshOperationFraming("Separate identifier extent"))?;
-        let at = self.0.position() - self.0.start();
-        self.0
-            .skip(count * 2)
+        let byte_len = count
+            .checked_mul(2)
             .ok_or(MeshOperationFraming("Separate identifier extent"))?;
-        Ok(&self.0.window()[at..at + count * 2])
+        let at = self
+            .view
+            .position()
+            .checked_sub(self.view.start())
+            .ok_or(MeshOperationFraming("Separate identifier extent"))?;
+        let end = at
+            .checked_add(byte_len)
+            .ok_or(MeshOperationFraming("Separate identifier extent"))?;
+        self.view
+            .skip(byte_len)
+            .ok_or(MeshOperationFraming("Separate identifier extent"))?;
+        self.view
+            .window()
+            .get(at..end)
+            .ok_or(MeshOperationFraming("Separate identifier extent"))
     }
 }
 
@@ -298,18 +338,17 @@ impl<'a> MeshOperationRecords<'a> {
         ctx: &DecodeContext<'_>,
         index: u32,
     ) -> Result<Result<SeparateScope<'a>, MeshOperationFraming>, CodecError> {
-        let frame = match self.record(
+        self.decode_record(
             index,
-            "Separate scope record",
-            "6B6FDE2E-D9B9-4866-9D07-3123C919B0D2",
-            "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF",
-            "Fusion",
-            Some(2),
-        ) {
-            Ok(frame) => frame,
-            Err(error) => return Ok(Err(error)),
-        };
-        read_scope(ctx, self, frame).map(Ok)
+            &super::RecordSpec {
+                label: "Separate scope record",
+                type_guid: "6B6FDE2E-D9B9-4866-9D07-3123C919B0D2",
+                base_type_guid: "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF",
+                module: "Fusion",
+                version: Some(2),
+            },
+            |frame| read_scope(ctx, self, frame).map(Ok),
+        )
     }
 
     pub(crate) fn separate_source(
@@ -344,6 +383,7 @@ impl<'a> MeshOperationRecords<'a> {
         frame: View<'a>,
         member: bool,
     ) -> Result<SourceDetails<'a>, CodecError> {
+        const SOURCE_LIST_START: usize = prefix::FLAG + 1;
         let mut details = SourceDetails {
             frame,
             run: Run::default(),
@@ -353,14 +393,12 @@ impl<'a> MeshOperationRecords<'a> {
             role: None,
             framing: None,
         };
-        let mut cursor = ScopeCursor(frame);
         let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-            if !zeros_in(frame.window(), prefix::ZERO_RUN_9..prefix::FLAG + 1) {
-                return Ok(Err(MeshOperationFraming("Separate source prefix")));
-            }
-            if cursor.0.seek(frame.start() + prefix::FLAG + 1).is_none() {
-                return Ok(Err(MeshOperationFraming("Separate source prefix")));
-            }
+            let mut cursor =
+                match seek_source_list(frame, SOURCE_LIST_START, "Separate source prefix") {
+                    Ok(cursor) => cursor,
+                    Err(error) => return Ok(Err(error)),
+                };
             if !member {
                 details.run = cursor.run(ctx, self, Role::Source(SourceRecord::Member))?;
                 if let Some(error) = details.run.framing {
@@ -379,13 +417,13 @@ impl<'a> MeshOperationRecords<'a> {
                         return Err(MeshOperationFraming("Separate source reference"));
                     }
                 }
-                details.words.push(cursor.word("Separate source word")?);
+                details.words.push(cursor.u32("Separate source word")?);
                 if member {
                     for _ in 0..2 {
                         details.identifiers.push(cursor.identifier()?);
                     }
                     for _ in 0..2 {
-                        details.words.push(cursor.word("Separate member word")?);
+                        details.words.push(cursor.u32("Separate member word")?);
                     }
                 } else {
                     let (slot, framed) = cursor.slot(self, Role::Any);
@@ -395,7 +433,7 @@ impl<'a> MeshOperationRecords<'a> {
                     }
                     details.role = Some(
                         cursor
-                            .0
+                            .view
                             .u64_le()
                             .ok_or(MeshOperationFraming("Separate group role"))?,
                     );
@@ -425,20 +463,27 @@ fn read_scope<'a>(
         common: Run::default(),
         framing: None,
     };
-    let mut cursor = ScopeCursor(frame);
+    let mut cursor = Cursor::new(frame);
     let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
+        const COMMON_GUID_LEN: usize = envelope::ZEROS - envelope::GUID_UTF16;
+        const COMMON_TAIL_LEN: usize = envelope::LEN - envelope::ZEROS;
         if !zeros_in(frame.window(), prefix::ZERO_RUN_9..prefix::FLAG) {
             return Ok(Err(MeshOperationFraming("Separate scope prefix")));
         }
-        if cursor.0.seek(frame.start() + prefix::FLAG).is_none() {
+        if frame
+            .start()
+            .checked_add(prefix::FLAG)
+            .and_then(|at| cursor.view.seek(at))
+            .is_none()
+        {
             return Ok(Err(MeshOperationFraming("Separate scope prefix")));
         }
         let head = (|| {
-            let flag = cursor.byte("Separate flag")?;
+            let flag = cursor.u8("Separate flag")?;
             parsed.flag = Some(flag);
             match flag {
                 0 => (),
-                1 => parsed.prefix_word = Some(cursor.word("Separate prefix word")?),
+                1 => parsed.prefix_word = Some(cursor.u32("Separate prefix word")?),
                 _ => return Err(MeshOperationFraming("Separate flag")),
             }
             Ok(())
@@ -451,11 +496,21 @@ fn read_scope<'a>(
             return Ok(Err(error));
         }
         let tail = (|| {
-            let at = cursor.0.position() - frame.start();
-            let count = cursor.0.remaining().min(tail::SOURCE_GROUP);
-            parsed.settings = &frame.window()[at..at + count];
+            let at = cursor
+                .view
+                .position()
+                .checked_sub(frame.start())
+                .ok_or(MeshOperationFraming("Separate settings"))?;
+            let count = cursor.view.remaining().min(tail::SOURCE_GROUP);
+            let settings_end = at
+                .checked_add(count)
+                .ok_or(MeshOperationFraming("Separate settings"))?;
+            parsed.settings = frame
+                .window()
+                .get(at..settings_end)
+                .ok_or(MeshOperationFraming("Separate settings"))?;
             cursor
-                .0
+                .view
                 .skip(tail::SOURCE_GROUP)
                 .ok_or(MeshOperationFraming("Separate settings"))?;
             let (slot, framed) = cursor.slot(records, Role::Source(SourceRecord::Group));
@@ -463,18 +518,30 @@ fn read_scope<'a>(
             if !framed {
                 return Err(MeshOperationFraming("Separate source group reference"));
             }
-            parsed.separator = Some(cursor.byte("Separate source separator")?);
-            let start = cursor.0.position() - frame.start();
-            parsed.envelope = &frame.window()[start..];
+            parsed.separator = Some(cursor.u8("Separate source separator")?);
+            let start = cursor
+                .view
+                .position()
+                .checked_sub(frame.start())
+                .ok_or(MeshOperationFraming("Separate common envelope"))?;
+            parsed.envelope = frame.window().get(start..).unwrap_or(&[]);
             let guid = cursor.identifier()?;
-            if guid.len() != envelope::ZEROS - envelope::GUID_UTF16 {
+            if guid.len() != COMMON_GUID_LEN {
                 return Err(MeshOperationFraming("Separate common GUID extent"));
             }
             cursor
-                .0
-                .skip(envelope::LEN - envelope::ZEROS)
+                .view
+                .skip(COMMON_TAIL_LEN)
                 .ok_or(MeshOperationFraming("Separate common envelope"))?;
-            parsed.envelope = &frame.window()[start..cursor.0.position() - frame.start()];
+            let end = cursor
+                .view
+                .position()
+                .checked_sub(frame.start())
+                .ok_or(MeshOperationFraming("Separate common envelope"))?;
+            parsed.envelope = frame
+                .window()
+                .get(start..end)
+                .ok_or(MeshOperationFraming("Separate common envelope"))?;
             Ok(())
         })();
         if let Err(error) = tail {

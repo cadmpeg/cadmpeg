@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space frames resolved from feature-section datum references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod stored;
 
 use crate::datum::DatumPlaneRecord;
@@ -15,8 +17,9 @@ use crate::surface::{
     sole_held_axis, unique_surface_row, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem,
     SurfaceKind, SurfaceParameterRecord, SurfaceRow,
 };
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::unique_btree_index;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -103,10 +106,7 @@ impl FeatureSectionTransform {
 
     /// Right-handed normal derived from the section axes.
     pub(crate) fn normal(&self) -> [f64; 3] {
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(self.u_axis)
-                .cross(cadmpeg_ir::math::Vector3::from(self.v_axis)),
-        )
+        crate::vecmath::cross(self.u_axis, self.v_axis)
     }
 
     pub(crate) fn normal_vector(&self) -> Vector3 {
@@ -178,6 +178,36 @@ struct SectionFrameCandidate {
     reference: SignedPlaneEquation,
 }
 
+fn close_placement(left: f64, right: f64) -> bool {
+    (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
+}
+
+pub(super) fn vectors_close_placement(left: [f64; 3], right: [f64; 3]) -> bool {
+    left.into_iter()
+        .zip(right)
+        .all(|(left, right)| close_placement(left, right))
+}
+
+fn sole_transform(
+    solutions: impl IntoIterator<Item = FeatureSectionTransform>,
+) -> Option<FeatureSectionTransform> {
+    let mut sole: Option<FeatureSectionTransform> = None;
+    for candidate in solutions {
+        if let Some(previous) = &sole {
+            if !vectors_close_placement(previous.origin(), candidate.origin())
+                || !vectors_close_placement(previous.u_axis(), candidate.u_axis())
+                || !vectors_close_placement(previous.v_axis(), candidate.v_axis())
+                || !vectors_close_placement(previous.normal(), candidate.normal())
+            {
+                return None;
+            }
+        } else {
+            sole = Some(candidate);
+        }
+    }
+    sole
+}
+
 fn generated_cylinder_section_transform(
     definition: &FeatureDefinition,
     sources: &PlacementSources<'_>,
@@ -247,9 +277,7 @@ fn generated_cylinder_section_transform(
             .flat_map(|(local, model, _, _)| local.iter().chain(model))
             .map(|value| value.abs())
             .fold(1.0, f64::max);
-        let close = |left: f64, right: f64| {
-            (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
-        };
+        let close = close_placement;
         correspondences
             .iter()
             .all(|(_, _, axis, _)| {
@@ -260,7 +288,7 @@ fn generated_cylinder_section_transform(
             })
             .then_some(())?;
 
-        let mut frame = None::<([f64; 3], [f64; 3], [f64; 3])>;
+        let mut solutions = Vec::new();
         for second in correspondences.iter().skip(1) {
             let local = [second.0[0] - first.0[0], second.0[1] - first.0[1]];
             let model = std::array::from_fn::<_, 3, _>(|index| second.1[index] - first.1[index]);
@@ -271,20 +299,14 @@ fn generated_cylinder_section_transform(
             {
                 continue;
             }
-            let normal_cross_model = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(model)),
-            );
+            let normal_cross_model = crate::vecmath::cross(normal, model);
             let u_axis = std::array::from_fn(|index| {
                 (local[0] * model[index] - local[1] * normal_cross_model[index]) / local_squared
             });
             let Some(u_axis) = normalize(u_axis) else {
                 continue;
             };
-            let v_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-            );
+            let v_axis = crate::vecmath::cross(normal, u_axis);
             let origin = std::array::from_fn(|index| {
                 first.1[index] - first.0[0] * u_axis[index] - first.0[1] * v_axis[index]
             });
@@ -301,28 +323,19 @@ fn generated_cylinder_section_transform(
             }) {
                 continue;
             }
-            if let Some(previous) = frame {
-                if !candidate
-                    .0
-                    .iter()
-                    .chain(candidate.1.iter())
-                    .chain(candidate.2.iter())
-                    .zip(
-                        previous
-                            .0
-                            .iter()
-                            .chain(previous.1.iter())
-                            .chain(previous.2.iter()),
-                    )
-                    .all(|(left, right)| close(*left, *right))
-                {
-                    return None;
-                }
-            } else {
-                frame = Some(candidate);
-            }
+            let Some(transform) = FeatureSectionTransform::new(
+                definition.identity.id(),
+                Some(feature_id),
+                candidate.0,
+                candidate.1,
+                candidate.2,
+                0,
+            ) else {
+                continue;
+            };
+            solutions.push(transform);
         }
-        let frame = frame?;
+        let transform = sole_transform(solutions)?;
         let offset = definition.section_3d.as_ref().map_or_else(
             || correspondences.iter().map(|item| item.3).min(),
             |section| Some(section.offset),
@@ -330,9 +343,9 @@ fn generated_cylinder_section_transform(
         FeatureSectionTransform::new(
             definition.identity.id(),
             Some(feature_id),
-            frame.0,
-            frame.1,
-            frame.2,
+            transform.origin(),
+            transform.u_axis(),
+            transform.v_axis(),
             offset,
         )
     })();
@@ -426,19 +439,12 @@ fn generated_planar_section_transform(
         ));
     }
 
-    let close = |left: f64, right: f64| {
-        (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
-    };
-    let vectors_close = |left: [f64; 3], right: [f64; 3]| {
-        left.into_iter()
-            .zip(right)
-            .all(|(left, right)| close(left, right))
-    };
+    let close = close_placement;
     let mut candidates = Vec::new();
-    for first_index in 0..sides.len() {
-        for second_index in first_index + 1..sides.len() {
-            let first = sides[first_index];
-            let second = sides[second_index];
+    let mut remaining = sides.as_slice();
+    while let Some((&first, tail)) = remaining.split_first() {
+        remaining = tail;
+        for &second in tail {
             let determinant = first.0[0].mul_add(second.0[1], -(first.0[1] * second.0[0]));
             if determinant.abs() <= EPS_PLACEMENT_GEOMETRY {
                 continue;
@@ -455,10 +461,7 @@ fn generated_planar_section_transform(
                         (-second.0[0] * first_normal[axis] + first.0[0] * second_normal[axis])
                             / determinant
                     });
-                    let normal = <[f64; 3]>::from(
-                        cadmpeg_ir::math::Vector3::from(u_axis)
-                            .cross(cadmpeg_ir::math::Vector3::from(v_axis)),
-                    );
+                    let normal = crate::vecmath::cross(u_axis, v_axis);
                     let cap_alignment = dot(normal, caps[0].0);
                     if !close(cap_alignment.abs(), 1.0) {
                         continue;
@@ -525,22 +528,12 @@ fn generated_planar_section_transform(
                     ) else {
                         continue;
                     };
-                    if !candidates.iter().any(|existing: &FeatureSectionTransform| {
-                        vectors_close(existing.origin(), candidate.origin())
-                            && vectors_close(existing.u_axis(), candidate.u_axis())
-                            && vectors_close(existing.v_axis(), candidate.v_axis())
-                            && vectors_close(existing.normal(), candidate.normal())
-                    }) {
-                        candidates.push(candidate);
-                    }
+                    candidates.push(candidate);
                 }
             }
         }
     }
-    let [transform] = candidates.as_slice() else {
-        return None;
-    };
-    Some(transform.clone())
+    sole_transform(candidates)
 }
 
 fn generated_planar_table_shape(table: &FeatureEntityTable) -> bool {
@@ -622,15 +615,14 @@ fn sole_local_system(
     definition: &FeatureDefinition,
     accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
 ) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
-    let mut frames = definition
+    let frames = definition
         .parameter_frames
         .iter()
         .filter(|frame| {
             frame.kind == FeatureParameterFrameKind::LocalSystem && accepted(frame.owner)
         })
         .filter_map(|frame| frame.decoded_values.as_ref());
-    let values = *frames.next()?;
-    frames.next().is_none().then_some(values)
+    exactly_one(frames).copied()
 }
 
 fn reference_flip_for_reference(
@@ -748,9 +740,7 @@ fn definition_local_frame_transform(
     let u_axis = normalize(stored_u_axis)?;
     let normal = normalize(stored_axis)?;
     (dot(u_axis, normal).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(normal, u_axis);
     ((dot(v_axis, v_axis) - 1.0).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
     let stored = FeatureSectionTransform::new(
         definition.identity.id(),
@@ -842,12 +832,10 @@ fn surface_plane_equations(id: u32, sources: &PlacementSources<'_>) -> Vec<Signe
         .filter(|record| record.surface_id == id)
         .flat_map(|record| {
             (0..3).filter_map(|axis| {
-                (record.corner_coordinate_equal[axis] == Some(true)).then_some(())?;
-                let mut normal = [0.0; 3];
-                normal[axis] = 1.0;
+                let plane = record.plane_on(axis)?;
                 Some(SignedPlaneEquation {
-                    normal,
-                    offset: record.corners_3d()[0][axis]?,
+                    normal: plane.normal(),
+                    offset: plane.origin[axis],
                 })
             })
         })
@@ -905,10 +893,7 @@ fn feature_generated_plane_equation(
         let magnitude = dot(direction, direction).sqrt();
         (magnitude > EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
         let direction = scale(direction, magnitude.recip());
-        let normal = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(direction)
-                .cross(cadmpeg_ir::math::Vector3::from(transform.normal())),
-        );
+        let normal = crate::vecmath::cross(direction, transform.normal());
         let magnitude = dot(normal, normal).sqrt();
         (magnitude > EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
         let normal = scale(normal, magnitude.recip());
@@ -974,7 +959,7 @@ fn zero_offset_standard_section_plane_equation(
     instructions
         .all(|candidate| {
             candidate.kind == instruction.kind
-                && candidate.zero_offset == instruction.zero_offset
+                && candidate.offset_value == instruction.offset_value
                 && candidate.dimension_id == instruction.dimension_id
                 && candidate.reference_id == instruction.reference_id
                 && candidate.geometry1_id == instruction.geometry1_id
@@ -984,7 +969,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .then_some(())?;
     (instruction.kind == 20_127
-        && instruction.zero_offset
+        && instruction.offset_value.is_zero()
         && instruction.dimension_id.is_none()
         && instruction.reference_id.is_none()
         && instruction.geometry1_id == Some(reference_id)
@@ -1000,7 +985,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .count();
     (datum_tables == 1).then_some(())?;
-    let mut tables = entity_tables
+    let tables = entity_tables
         .iter()
         .filter(|table| table.feature_id == feature_id)
         .filter(|table| {
@@ -1010,11 +995,10 @@ fn zero_offset_standard_section_plane_equation(
                 .map(crate::feature::entity::FeatureEntityTableEntry::class_id)
                 .eq([204, 203, 200, 200])
         });
-    let table = tables.next()?;
-    tables.next().is_none().then_some(())?;
+    let table = cadmpeg_core::decode::exactly_one(tables)?;
     let cap_id = table.entries[1].entity_id;
     let cap = plane_equation(cap_id, sources)?;
-    let mut candidates = sources.datums.iter().filter_map(|datum| {
+    let candidates = sources.datums.iter().filter_map(|datum| {
         let equation = SignedPlaneEquation::of_datum(datum);
         let cap_alignment = dot(equation.normal, cap.normal).abs();
         let reference_alignment = dot(equation.normal, reference.normal).abs();
@@ -1022,8 +1006,7 @@ fn zero_offset_standard_section_plane_equation(
             && reference_alignment <= EPS_PLACEMENT_EXACT_GEOMETRY)
             .then_some(equation)
     });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let candidate = cadmpeg_core::decode::exactly_one(candidates)?;
     let aligned_cap_offset = if dot(candidate.normal, cap.normal).is_sign_negative() {
         -cap.offset
     } else {
@@ -1136,10 +1119,7 @@ fn two_plane_frame(
         add(reference.normal, scale(sketch.normal, -cosine)),
         denominator.sqrt().recip(),
     );
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(sketch.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(sketch.normal, u_axis);
     if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
         return None;
     }

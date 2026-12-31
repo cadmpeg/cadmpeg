@@ -12,14 +12,14 @@ use cadmpeg_ir::geometry::analytic::{
 };
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+    Region, Sense, Shell,
 };
 use cadmpeg_ir::CadIr;
 
@@ -34,7 +34,7 @@ fn id<T: TryFrom<String>>(kind: &str, key: &str) -> T
 where
     T::Error: std::fmt::Debug,
 {
-    T::try_from(format!("test:band:{kind}#{key}")).expect("identity grammar")
+    T::try_from(format!("test:model:{kind}#{key}")).expect("identity grammar")
 }
 
 #[derive(Clone, Copy)]
@@ -118,28 +118,11 @@ fn edge(
     range: [f64; 2],
     ends: (&str, &str),
 ) {
-    ir.geometry
-        .curves
-        .push(Curve::new(id("curve", key), CurveGeometry::Solved(curve)));
-    ir.geometry.edges.push(Edge {
-        ends: Some(EdgeEnds::new(id("vertex", ends.0), id("vertex", ends.1))),
-        ..Edge::new(
-            id("edge", key),
-            EdgeCarrier::new(Some(id::<CurveId>("curve", key)), Some(range))
-                .expect("a bounded edge"),
-        )
-    });
+    cadmpeg_test_support::model::push_edge(ir, key, curve, range, [ends.0, ends.1]);
 }
 
 fn vertex(ir: &mut CadIr, key: &str, at: Point3) {
-    ir.geometry.points.push(Point::new(
-        id::<PointId>("point", key),
-        FinitePoint3::new(at).expect("a finite vertex"),
-        None,
-    ));
-    ir.geometry
-        .vertices
-        .push(Vertex::new(id("vertex", key), id("point", key)));
+    cadmpeg_test_support::model::push_vertex(ir, key, at);
 }
 
 fn line(from: Point3, to: Point3) -> (SolvedCurveGeometry, [f64; 2]) {
@@ -295,7 +278,7 @@ fn assert_round_trip(label: &str, ir: &CadIr) {
 
 const OPEN_LOOP: &str = "does not close in the parameters of its surface";
 
-const KEPT_OUT: &str = "test:band:face#band is not written, with the records only it uses: ";
+const KEPT_OUT: &str = "test:model:face#band is not written, with the records only it uses: ";
 
 fn assert_kept_out(label: &str, ir: &CadIr, reason: &str) {
     let (_, losses) = written(ir);
@@ -357,7 +340,7 @@ fn a_face_with_a_chord_keeps_its_loss() {
     assert_kept_out(
         "chord",
         &face(Support::CYLINDER, Sense::Forward, &[loop_]),
-        &format!("{KEPT_OUT}edge test:band:edge#outer.right: "),
+        &format!("{KEPT_OUT}edge test:model:edge#outer.right: "),
     );
 }
 
@@ -417,7 +400,7 @@ fn the_apex_of_a_cone_face_that_is_not_written_is_no_point_object() {
     assert!(
         losses
             .iter()
-            .any(|loss| loss.contains("test:band:vertex#apex")),
+            .any(|loss| loss.contains("test:model:vertex#apex")),
         "{losses:#?}"
     );
 }
@@ -704,11 +687,7 @@ fn a_stated_pcurve_stays_beside_the_computed_ones() {
     high.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         spline.expect("a solved curve").expect("a spline"),
     ));
-    assert_kept_out(
-        "no pcurve for the spline",
-        &ir,
-        &format!("{KEPT_OUT}edge test:band:edge#high: it follows no parallel and no meridian"),
-    );
+    assert_round_trip("traced spline on a sphere", &ir);
     state_line(&mut ir, "high", [0.0, 1.0], [1.0, 0.0]);
     ir.finalize();
     assert_round_trip("one stated pcurve on a sphere", &ir);
@@ -894,7 +873,7 @@ fn a_nurbs_edge_off_the_cylinder_keeps_its_loss() {
     assert_kept_out(
         "edge off the cylinder",
         &half_cylinder_under_a_cut(1.01),
-        &format!("{KEPT_OUT}edge test:band:edge#high: the projected pcurve misses its edge by "),
+        &format!("{KEPT_OUT}edge test:model:edge#high: the projected pcurve misses its edge by "),
     );
 }
 
@@ -1141,7 +1120,7 @@ fn a_taken_patch_pcurve_identity_keeps_the_face_out() {
         "taken identity",
         &ir,
         &format!(
-            "{KEPT_OUT}edge test:band:edge#high: the identity test:band:pcurve#high.analytic of its patch pcurve is taken"
+            "{KEPT_OUT}edge test:model:edge#high: the identity test:model:pcurve#high.analytic of its patch pcurve is taken"
         ),
     );
 }
@@ -1167,7 +1146,7 @@ fn a_nurbs_chord_through_the_axis_keeps_the_face_out() {
         "chord through the axis",
         &cylinder_under(PI, chord, [0.0, PI], [top(0.0), top(PI)]),
         &format!(
-            "{KEPT_OUT}edge test:band:edge#high: the edge has a piece that keeps a control polygon about or through the axis"
+            "{KEPT_OUT}edge test:model:edge#high: the edge has a piece that keeps a control polygon about or through the axis"
         ),
     );
 }
@@ -1393,8 +1372,8 @@ fn assert_written_with_loss(label: &str, ir: &CadIr, code: RhinoLossCode, fragme
 
 fn assert_seamed(label: &str, ir: &CadIr, [first, second]: [&str; 2]) {
     let added = format!(
-        "is written with the seam edge test:band:edge#band.seam, the generator line between \
-         its ring vertices test:band:vertex#{first} and test:band:vertex#{second}"
+        "is written with the seam edge test:model:edge#band.seam, the generator line between \
+         its ring vertices test:model:vertex#{first} and test:model:vertex#{second}"
     );
     assert_written_with_loss(label, ir, RhinoLossCode::WriterSeamEdgeAdded, &[&added]);
 }
@@ -1504,7 +1483,7 @@ fn a_band_whose_seam_identity_is_taken_keeps_its_loss() {
         assert_unseamed(
             &format!("taken {label}"),
             &ir,
-            &format!("{KEPT_OUT}the loop of coedge test:band:coedge#low {OPEN_LOOP}"),
+            &format!("{KEPT_OUT}the loop of coedge test:model:coedge#low {OPEN_LOOP}"),
         );
     }
 }
@@ -1529,6 +1508,55 @@ fn a_band_whose_ring_states_a_vertex_use_keeps_its_loss() {
         .expect("a ring"),
     );
     assert_unseamed("ring with a vertex use", &ir, OPEN_LOOP);
+}
+
+#[test]
+fn sphere_patch_under_a_tilted_circle_is_written() {
+    use cadmpeg_ir::geometry::analytic::SphereSurface;
+
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let sphere = SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(origin, z, x, RADIUS).expect("sphere"),
+    );
+    let v0 = PI / 6.0;
+    let tilt = PI / 6.0;
+    let r = RADIUS * v0.cos();
+    let center = Point3::new(
+        0.0,
+        -RADIUS * v0.sin() * tilt.sin(),
+        RADIUS * v0.sin() * tilt.cos(),
+    );
+    let normal = Vector3::new(0.0, -tilt.sin(), tilt.cos());
+    let top = CircleCurve::try_new(center, normal, x, r).expect("tilted circle");
+    let p_start = Point3::new(r, center.y, center.z);
+    let u0 = p_start.y.atan2(p_start.x);
+    let v_start = (p_start.z / RADIUS).asin();
+    let v_end = v0 + tilt;
+    let corners = [
+        Point3::new(RADIUS * u0.cos(), RADIUS * u0.sin(), 0.0),
+        Point3::new(0.0, RADIUS, 0.0),
+        Point3::new(0.0, RADIUS * v_end.cos(), RADIUS * v_end.sin()),
+        p_start,
+    ];
+    let equator = CircleCurve::try_new(origin, z, x, RADIUS).expect("equator");
+    let meridian_at = |u: f64| {
+        let normal = Vector3::new(u.sin(), -u.cos(), 0.0);
+        let x_axis = Vector3::new(u.cos(), u.sin(), 0.0);
+        CircleCurve::try_new(origin, normal, x_axis, RADIUS).expect("meridian")
+    };
+    let sides = [
+        (SolvedCurveGeometry::Circle(equator), [u0, FRAC_PI_2]),
+        (
+            SolvedCurveGeometry::Circle(meridian_at(FRAC_PI_2)),
+            [0.0, v_end],
+        ),
+        (SolvedCurveGeometry::Circle(top), [0.0, FRAC_PI_2]),
+        (SolvedCurveGeometry::Circle(meridian_at(u0)), [0.0, v_start]),
+    ];
+    let ir = four_sided(sphere, corners, sides);
+    assert_round_trip("sphere patch under a tilted circle", &ir);
 }
 
 mod apex;

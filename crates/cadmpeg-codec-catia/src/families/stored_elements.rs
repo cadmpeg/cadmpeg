@@ -2,6 +2,8 @@
 //! The points, lines, planes, and axis systems that the results of a naming
 //! report tag (`docs/formats/catia.md` §7.7, Tagged groups).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -172,7 +174,7 @@ impl Station {
             [0x84] if count == 2 => return Some(vec![Self::Unstated, Self::End(1)]),
             [0x88] if count == 2 => return Some(vec![Self::Unstated, Self::End(0)]),
             [0x80, lane @ ..] if count >= 2 => {
-                let stored = 8 * (count - 1);
+                let stored = 8_usize.checked_mul(count.checked_sub(1_usize)?)?;
                 if matches!(lane.len().checked_sub(stored), Some(0 | 1)) {
                     return Some(
                         std::iter::once(Self::Unstated)
@@ -184,18 +186,21 @@ impl Station {
             _ => {}
         }
         let lane = match tail.split_first() {
-            Some((&lead, lane)) if usize::from(lead) == 0x80 + count => lane,
+            Some((&lead, lane)) if Some(usize::from(lead)) == 0x80_usize.checked_add(count) => lane,
             _ if View::u32_le_at(tail, 0).map(usize::try_from) == Some(Ok(count))
-                && tail.len() == 12 * count + 4 =>
+                && 12_usize
+                    .checked_mul(count)
+                    .and_then(|n| n.checked_add(4_usize))
+                    == Some(tail.len()) =>
             {
                 &tail[4..]
             }
-            _ if tail.len() == 12 * count => tail,
+            _ if 12_usize.checked_mul(count) == Some(tail.len()) => tail,
             _ => return None,
         };
         let wide = |at: &mut usize| {
             let ordinal = View::u32_le_at(lane, *at)?;
-            *at += 4;
+            *at = at.checked_add(4_usize)?;
             WIDE_ORDINALS.contains(&ordinal).then_some(ordinal)
         };
         let compact = |at: &mut usize| compact_int(lane, at);
@@ -207,15 +212,38 @@ impl Station {
         lane: &[u8],
         ordinal: impl Fn(&mut usize) -> Option<u32>,
     ) -> Option<Vec<Self>> {
-        let mut at = 0;
-        let mut stations = Vec::new();
-        for _ in 0..count {
-            stations.push(Self::At(f64_le(lane, at)?.get()));
-            at += 8;
-            ordinal(&mut at)?;
-        }
-        matches!(lane.len().checked_sub(at), Some(0 | 1)).then_some(stations)
+        incidence_lanes(count, lane, ordinal, true).map(|lanes| {
+            lanes
+                .into_iter()
+                .map(|(parameter, _)| Self::At(parameter.get()))
+                .collect()
+        })
     }
+}
+
+/// Reads `count` `(parameter, ordinal)` pairs from a class-`06` curve
+/// incidence lane after its count prefix.
+pub(in crate::families) fn incidence_lanes(
+    count: usize,
+    lane: &[u8],
+    ordinal: impl Fn(&mut usize) -> Option<u32>,
+    allow_trailing_byte: bool,
+) -> Option<Vec<(cadmpeg_ir::scalar::FiniteReal, u32)>> {
+    let mut at = 0_usize;
+    let mut lanes = Vec::new();
+    for _ in 0..count {
+        let parameter = f64_le(lane, at)?;
+        at = at.checked_add(8_usize)?;
+        let control = ordinal(&mut at)?;
+        lanes.push((parameter, control));
+    }
+    let remaining = lane.len().checked_sub(at)?;
+    let ok = if allow_trailing_byte {
+        matches!(remaining, 0 | 1)
+    } else {
+        remaining == 0
+    };
+    ok.then_some(lanes)
 }
 
 fn lift(plane: &PlaneSurface, [u, v]: [f64; 2]) -> Option<FinitePoint3> {
@@ -420,7 +448,11 @@ impl<'s> Store<'s> {
             .map(|record| record.class)
             .eq(AXIS_SYSTEM_CARRIERS.map(Class::journal))
             .then_some(())?;
-        let planes = [start, start + 1, start + 2];
+        let planes = [
+            start,
+            start.checked_add(1_usize)?,
+            start.checked_add(2_usize)?,
+        ];
         one_face_on_each_plane(&planes, &faces, |&surface, &plane| {
             self.at(surface) == Some(plane)
         })
@@ -551,7 +583,7 @@ impl<'s> Store<'s> {
         let range = payload.len().checked_sub(16)?;
         let range = [
             f64_le(payload, range)?.get(),
-            f64_le(payload, range + 8)?.get(),
+            f64_le(payload, range.checked_add(8_usize)?)?.get(),
         ];
         let at = station.on(range)?;
         let (origin, along) = (origin.get(), *direction.as_raw());

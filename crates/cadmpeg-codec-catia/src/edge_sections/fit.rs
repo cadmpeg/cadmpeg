@@ -5,6 +5,8 @@
 //! nearest to its middle until the section points nearest to its quarters
 //! are within the target distance.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::decode::{curve_point, curve_tangent, pcurve_uv};
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -39,6 +41,14 @@ pub(super) struct SectionPoint {
     pub(super) contact: bool,
 }
 
+fn add_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+fn sub_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
 impl SectionPoint {
     pub(super) fn starts(&self) -> Vec<Option<Foot>> {
         self.feet.iter().copied().map(Some).collect()
@@ -54,7 +64,7 @@ impl SectionPoint {
                     across
                 }
             }
-            [first, ..] => heading - first.normal.scale(heading.dot(first.normal)),
+            [first, ..] => sub_vec(heading, first.normal.scale(heading.dot(first.normal))),
             [] => heading,
         };
         direction.unit()
@@ -137,7 +147,7 @@ fn section_step(point: Point3, first: &Foot, second: &Foot) -> (Vector3, bool) {
     NormalPair::new([first.normal, second.normal])
         .least_step(along, CONTACT_SINE * CONTACT_SINE)
         .map_or_else(
-            || ((to_first + to_second).scale(0.5), true),
+            || (add_vec(to_first, to_second).scale(0.5), true),
             |step| (step, false),
         )
 }
@@ -199,9 +209,13 @@ impl Span {
     fn heading(&self, fraction: f64) -> Vector3 {
         let [a, b, c, d] = self.poles();
         let rest = 1.0 - fraction;
-        b.vector_from(a).scale(rest * rest)
-            + c.vector_from(b).scale(2.0 * rest * fraction)
-            + d.vector_from(c).scale(fraction * fraction)
+        add_vec(
+            add_vec(
+                b.vector_from(a).scale(rest * rest),
+                c.vector_from(b).scale(2.0 * rest * fraction),
+            ),
+            d.vector_from(c).scale(fraction * fraction),
+        )
     }
 }
 
@@ -239,10 +253,10 @@ pub(super) fn fit(
     let mut open = nodes
         .windows(2)
         .rev()
-        .map(|pair| (Span::new(pair[0].clone(), pair[1].clone()), 0))
+        .map(|pair| (Span::new(pair[0].clone(), pair[1].clone()), 0_u32))
         .collect::<Vec<_>>();
     let mut spans = Vec::new();
-    let mut added = 0;
+    let mut added = 0_usize;
     while let Some((span, depth)) = open.pop() {
         let mut miss = 0.0_f64;
         let mut gap = 0.0_f64;
@@ -275,9 +289,15 @@ pub(super) fn fit(
                 })
             });
         if let Some(node) = split {
-            added += 1;
-            open.push((Span::new(node.clone(), span.to), depth + 1));
-            open.push((Span::new(span.from, node), depth + 1));
+            let Some(next_added) = added.checked_add(1) else {
+                return Ok(None);
+            };
+            let Some(next_depth) = depth.checked_add(1) else {
+                return Ok(None);
+            };
+            added = next_added;
+            open.push((Span::new(node.clone(), span.to), next_depth));
+            open.push((Span::new(span.from, node), next_depth));
         } else {
             distance = distance.max(miss).max(gap);
             if distance > largest {
@@ -304,25 +324,20 @@ pub(super) fn fit(
     }
     poles.extend(spans.last().map(|span| span.to.point));
     let range = [0.0, knots.last().copied().unwrap_or_default()];
-    Ok(
-        NurbsCurve::from_lanes(3, doubled(&knots), poles, None, false)
-            .ok()
-            .map(|curve| Fit {
-                curve,
-                range,
-                distance,
-                knots,
-            }),
+    Ok(NurbsCurve::from_lanes(
+        3,
+        crate::nurbs::clamped_uniform_knots(&knots, 4, 2),
+        poles,
+        None,
+        false,
     )
-}
-
-fn doubled(knots: &[f64]) -> Vec<f64> {
-    let mut all = Vec::new();
-    for (index, &knot) in knots.iter().enumerate() {
-        let end = index == 0 || index + 1 == knots.len();
-        all.extend(std::iter::repeat_n(knot, if end { 4 } else { 2 }));
-    }
-    all
+    .ok()
+    .map(|curve| Fit {
+        curve,
+        range,
+        distance,
+        knots,
+    }))
 }
 
 fn nodes(track: &[SectionPoint], ends: [Point3; 2]) -> Option<Vec<Node>> {
@@ -345,9 +360,12 @@ fn nodes(track: &[SectionPoint], ends: [Point3; 2]) -> Option<Vec<Node>> {
         })
         .collect::<Option<Vec<_>>>()?;
     let inner = |index: usize| {
-        let (before, before_length) = chords[index - 1];
-        let (after, after_length) = chords[index];
-        before.scale(after_length) + after.scale(before_length)
+        let (before, before_length) = *chords.get(index.checked_sub(1)?)?;
+        let (after, after_length) = *chords.get(index)?;
+        Some(add_vec(
+            before.scale(after_length),
+            after.scale(before_length),
+        ))
     };
     track
         .iter()
@@ -355,13 +373,14 @@ fn nodes(track: &[SectionPoint], ends: [Point3; 2]) -> Option<Vec<Node>> {
         .enumerate()
         .map(|(index, (at, &point))| {
             let heading = if last == 1 {
-                chords[0].0
+                chords.first()?.0
             } else if index == 0 {
-                mirrored(chords[0].0, inner(1))?
+                mirrored(chords.first()?.0, inner(1)?)?
             } else if index == last {
-                mirrored(chords[last - 1].0, inner(last - 1))?
+                let prev = last.checked_sub(1)?;
+                mirrored(chords.get(prev)?.0, inner(prev)?)?
             } else {
-                inner(index)
+                inner(index)?
             };
             Some(Node {
                 at: at.clone(),
@@ -374,7 +393,7 @@ fn nodes(track: &[SectionPoint], ends: [Point3; 2]) -> Option<Vec<Node>> {
 
 fn mirrored(chord: Vector3, tangent: Vector3) -> Option<Vector3> {
     let tangent = tangent.unit()?;
-    let mirrored = chord.scale(2.0 * chord.dot(tangent)) - tangent;
+    let mirrored = sub_vec(chord.scale(2.0 * chord.dot(tangent)), tangent);
     Some(if mirrored.dot(chord) > 0.0 {
         mirrored
     } else {
@@ -484,10 +503,13 @@ pub(super) fn parameter_curve(
     nodes.reverse();
     nodes.push(middle);
     nodes.extend(after);
+    let Some(node_limit) = nodes.len().checked_add(ADDED_NODES) else {
+        return Ok(None);
+    };
     let limits = TraceLimits {
         gap: FIT_TARGET_MM,
         depth: SPLIT_DEPTH,
-        nodes: nodes.len() + ADDED_NODES,
+        nodes: node_limit,
     };
     let traced = trace(&nodes, limits, gap, |span| {
         let beside = span.point(0.5);

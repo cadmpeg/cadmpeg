@@ -1,5 +1,7 @@
 //! Relation point and solved geometry projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_cells::{marker_locus, Locus};
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{
@@ -83,6 +85,8 @@ struct MarkerPlacement<'a> {
     markers_by_id: HashMap<&'a str, &'a SketchInputEntity>,
     fits: HashMap<&'a str, Vec<MarkerTransform>>,
     frames: HashMap<&'a SketchId, Option<MarkerTransform>>,
+    /// The configuration of the stream that each sketch is drawn from.
+    configurations: HashMap<&'a SketchId, &'a str>,
 }
 
 impl<'a> MarkerPlacement<'a> {
@@ -102,12 +106,30 @@ impl<'a> MarkerPlacement<'a> {
                 .entry(&sketch.id)
                 .or_insert_with(|| sketch_frame_marker_transform(sketch, QUANTUM));
         }
+        let of_lane = lanes.iter();
+        let of_lane = of_lane.filter_map(|lane| Some((&*lane.id, lane.configuration.as_deref()?)));
+        let of_lane = of_lane.collect::<HashMap<_, _>>();
+        let configurations = sketches.iter().filter_map(|sketch| {
+            // `lanes` need not hold the stream that the sketch is drawn from.
+            let native = sketch.native_ref.as_deref();
+            let drawn = native.and_then(|native| of_lane.get(native).copied());
+            Some((&sketch.id, drawn.or(sketch.configuration.as_deref())?))
+        });
         Self {
+            configurations: configurations.collect(),
             sketches_by_feature: bound.collect(),
             markers_by_id: markers.map(|marker| (marker.id(), marker)).collect(),
             fits: marker_transform_candidates_by_feature(nodes, sketches, entities, lanes),
             frames,
         }
+    }
+
+    /// Whether `lane` is the stream of another configuration than the one that `sketch` is drawn
+    /// from. The solved places of its records are not those of the sketch.
+    fn elsewhere(&self, lane: &FeatureInputLane, sketch: &SketchId) -> bool {
+        let drawn = self.configurations.get(sketch);
+        let own = lane.configuration.as_deref();
+        drawn.zip(own).is_some_and(|(drawn, own)| *drawn != own)
     }
 
     fn fit(&self, feature: &str) -> &[MarkerTransform] {
@@ -685,6 +707,9 @@ pub(crate) fn project_relation_point_geometry(
             let Some(&sketch) = placement.sketches_by_feature.get(feature) else {
                 continue;
             };
+            if placement.elsewhere(lane, sketch) {
+                continue;
+            }
             if is_compact_sketch(sketch)
                 && index_from_u64(marker.offset()).is_none_or(|offset| {
                     marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
@@ -706,7 +731,7 @@ pub(crate) fn project_relation_point_geometry(
                         sketch.as_str(),
                         marker.id(),
                         lane.id,
-                    )),
+                    )).about(sketch),
                 );
                 continue;
             }
@@ -725,7 +750,7 @@ pub(crate) fn project_relation_point_geometry(
                         "sketch {} marker {}: no unique fitted marker transform and no sketch frame places the relation point, so the point is not drawn",
                         sketch.as_str(),
                         marker.id(),
-                    )),
+                    )).about(sketch),
                 );
                 continue;
             }
@@ -810,7 +835,7 @@ pub(crate) fn project_relation_point_geometry(
                                         fitted.v,
                                         framed.u,
                                         framed.v,
-                                    )),
+                                    )).about(sketch),
                             );
                             if !main_reach {
                                 continue;
@@ -931,6 +956,9 @@ pub(crate) fn project_relation_point_geometry(
             let Some(&sketch) = placement.sketches_by_feature.get(feature) else {
                 continue;
             };
+            if placement.elsewhere(lane, sketch) {
+                continue;
+            }
             let mut endpoints = marker_curve_endpoint_markers(
                 &lane.native_payload,
                 marker,
@@ -1001,7 +1029,7 @@ pub(crate) fn project_relation_point_geometry(
                         "sketch {} marker {}: {undrawn}, so the line that a relation names is not drawn",
                         sketch.as_str(),
                         marker.id(),
-                    )),
+                    )).about(sketch),
                 );
                 continue;
             };
@@ -1142,6 +1170,9 @@ pub(crate) fn project_relation_solved_line_geometry(
             let Some(&sketch) = placement.sketches_by_feature.get(feature) else {
                 continue;
             };
+            if placement.elsewhere(lane, sketch) {
+                continue;
+            }
             let mut line_operands = match relation.family {
                 LineLineDistance | Angle
                     if relation_uses_solver_line_operand(relation, 0)
@@ -1206,7 +1237,7 @@ pub(crate) fn project_relation_solved_line_geometry(
             };
             let roster_ends = |index: u16| {
                 let pair = usize::from(index).checked_mul(2)?;
-                Some([*points.get(pair)?, *points.get(pair + 1)?])
+                Some([*points.get(pair)?, *points.get(pair.checked_add(1)?)?])
             };
             let point_position = || {
                 let explicit = first_operand.entity_ref.as_deref().and_then(in_lane);
@@ -1450,6 +1481,9 @@ pub(crate) fn project_relation_solved_point_geometry(
             let Some(&sketch) = placement.sketches_by_feature.get(feature) else {
                 continue;
             };
+            if placement.elsewhere(lane, sketch) {
+                continue;
+            }
             let Some(ParameterValue::Length(distance)) = values
                 .parameter(relation)
                 .and_then(|parameter| parameter.value.as_ref())
@@ -1762,7 +1796,7 @@ pub(super) fn declared_slot_handle_dimension_center<'a>(
         }
         Some(usize::from(View::u16_le_at(
             &lane.native_payload,
-            offset + 2,
+            offset.checked_add(2)?,
         )?))
     });
     let (Some(slot_index), Some(center_index), None) = (
@@ -2229,6 +2263,7 @@ pub(crate) fn project_relation_bindings_with_cache(
     let markers_by_id = &placement.markers_by_id;
     let loci_by_marker = profile_loci_by_marker(ctx, nodes, sketches, sketch_entities, lanes)?;
     let values = RelationValues::new(cache, nodes, parameters, lanes);
+    let mut slot_records = HashSet::new();
     let entity_sketches = sketch_entities
         .iter()
         .map(|entity| (entity.id().as_str(), &entity.sketch))
@@ -2395,6 +2430,11 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
         for marker in &lane.sketch_entities {
+            let exact = input_lanes.context.exact;
+            if exact.is_some_and(|exact| exact.is_slot(&lane.id, marker.offset())) {
+                slot_records.insert(marker.id().to_owned());
+                continue;
+            }
             if listed_markers.contains(marker.id()) {
                 continue;
             }
@@ -2469,16 +2509,19 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
     }
-    Ok((
-        super::relation_table::project_relation_tables_with_cache(
-            input_lanes.context,
-            constraints,
-            &placement.sketches_by_feature,
-            sketch_entities,
-            lanes,
-        ),
-        losses,
-    ))
+    let read = super::relation_table::project_relation_tables_with_cache(
+        input_lanes.context,
+        constraints,
+        &placement.sketches_by_feature,
+        sketch_entities,
+        lanes,
+    );
+    constraints.retain(|constraint| !read.repeats(constraint));
+    let read = RowRelations {
+        slot_records,
+        ..read
+    };
+    Ok((read, losses))
 }
 
 pub(crate) fn owned_relation_parameters<'a>(
@@ -2770,12 +2813,11 @@ pub(super) fn relation_display_scalar_for_parameter<'a>(
     }
     let &first = scalars.first()?;
     if scalars.windows(2).any(|pair| {
-        pair[1].ordinal
-            != if pair[0].ordinal == u32::MAX {
-                pair[0].ordinal
-            } else {
-                pair[0].ordinal + 1
-            }
+        if let Some(next) = pair[0].ordinal.checked_add(1) {
+            pair[1].ordinal != next
+        } else {
+            pair[1].ordinal != pair[0].ordinal
+        }
     }) {
         return None;
     }

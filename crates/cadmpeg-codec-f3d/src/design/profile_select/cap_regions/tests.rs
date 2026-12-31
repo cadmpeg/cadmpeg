@@ -10,8 +10,7 @@ use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::encloses;
-use cadmpeg_ir::scalar::DirectedParameterRange;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{DirectedParameterRange, Length, PositiveLength};
 
 use crate::design::geometry::{signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork};
 use cadmpeg_f3d_native::history_records::{
@@ -680,6 +679,14 @@ fn cut_selection(
     holed.extend(cut.iter().map(|index| window.openings[*index].clone()));
     let before = plane_faces(&[(1, 0.0, vec![plate.clone()]), (2, -5.0, vec![plate])]);
     let after = plane_faces(&[(3, 0.0, holed.clone()), (4, -5.0, holed)]);
+    cut_between(window, (before, after), work)
+}
+
+fn cut_between(
+    window: &BracedWindow,
+    (before, after): (AsmHistoricalTopology, AsmHistoricalTopology),
+    work: &ProfileGeometryWork,
+) -> Option<ResolvedProfileSelection> {
     let history = cut_history(before, after);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let resolution = super::super::ScopedExtrudeProfileResolution {
@@ -699,6 +706,57 @@ fn cut_selection(
         RemovedScope::StoredProfile,
     )
     .unwrap()
+}
+
+/// The states around a cut of the four openings through a plate. An edge of the
+/// upper face has no carrier. The step also makes the holes `beside` in this face.
+fn cut_with_an_unread_face(
+    window: &BracedWindow,
+    beside: &[Vec<(f64, f64)>],
+) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
+    let plate = vec![(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)];
+    let lower = std::iter::once(plate.clone())
+        .chain(window.openings.iter().cloned())
+        .collect::<Vec<_>>();
+    let upper = [lower.as_slice(), beside].concat();
+    let mut before = plane_faces(&[(1, 0.0, vec![plate.clone()]), (2, -5.0, vec![plate])]);
+    let mut after = plane_faces(&[(3, 0.0, upper), (4, -5.0, lower)]);
+    for topology in [&mut before, &mut after] {
+        topology.curve_axes.remove(1);
+    }
+    (before, after)
+}
+
+#[test]
+fn an_unread_cut_face_that_gains_the_corners_of_the_regions_alone_is_a_loss() {
+    use crate::loss::F3dLossCode;
+    let window = braced_window();
+    let work = ProfileGeometryWork::new();
+    let states = cut_with_an_unread_face(&window, &[]);
+    let Some(ResolvedProfileSelection::Regions(regions)) = cut_between(&window, states, &work)
+    else {
+        panic!("the regions of the other plane");
+    };
+    assert_eq!(regions.len(), 4);
+    work.finish_selection();
+    let losses = work.losses();
+    for code in [
+        F3dLossCode::FeatureProfileCutRegionsAssumed,
+        F3dLossCode::FeatureProfileCutFaceUnread,
+    ] {
+        assert!(
+            losses.iter().any(|loss| loss.code == code.kind()),
+            "{losses:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unread_cut_face_that_gains_another_corner_refuses_the_regions() {
+    let window = braced_window();
+    let beside = [vec![(14.0, 14.0), (16.0, 14.0), (15.0, 16.0)]];
+    let states = cut_with_an_unread_face(&window, &beside);
+    assert!(cut_between(&window, states, &ProfileGeometryWork::new()).is_none());
 }
 
 #[test]
@@ -1256,6 +1314,7 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
 }
 
 mod arrangement;
+mod unread_cut;
 
 /// The halves of the unit square on both sides of a line at u = 0.5, which the
 /// second half traces over `range`, against it when `opposite`.
@@ -1351,7 +1410,10 @@ fn a_region_borders_another_whichever_way_their_shared_edge_is_stored() {
         .iter()
         .flat_map(|region| sampled(region, (0.5, 0.5)))
         .collect();
-    let shares = |samples: &[Sampled<'_>], other| super::share_a_piece(samples, &[0], &[other]);
+    let work = ProfileGeometryWork::new();
+    let shares = |samples: &[Sampled<'_>], other| {
+        super::share_a_piece(samples, &[0], &[other], &entities, &work, TOLERANCE)
+    };
     assert!(shares(&samples, 1));
     assert!(!shares(&samples, 2) && !shares(&samples, 3));
     samples[0].nested = vec![3];
@@ -1381,4 +1443,442 @@ fn an_overlap_between_two_heights_of_many_is_found() {
     for bump in [300, 301] {
         assert!(!disjoint(&right(Some(bump))), "{bump}");
     }
+}
+
+fn straight(start: (f64, f64), end: (f64, f64)) -> super::PlanarSegment {
+    super::PlanarSegment::Line {
+        start: Point2::new(start.0, start.1),
+        end: Point2::new(end.0, end.1),
+    }
+}
+
+#[test]
+fn a_shallow_line_above_an_interior_point_is_inside() {
+    let pieces = [
+        straight((5.0, 0.9), (15.0, 1.1)),
+        straight((15.0, 1.1), (-5.0, 1.5)),
+        straight((-5.0, 1.5), (-5.0, -2.0)),
+        straight((-5.0, -2.0), (5.0, -2.0)),
+        straight((5.0, -2.0), (5.0, 0.9)),
+    ];
+    assert!(super::carrier_pieces_contain(
+        &pieces,
+        Point2::new(0.0, 0.0),
+        1.0
+    ));
+    assert!(!super::carrier_pieces_contain(
+        &pieces,
+        Point2::new(100.0, 0.0),
+        1.0
+    ));
+}
+
+#[test]
+fn a_shallow_arc_above_an_interior_point_is_inside() {
+    let center = Point2::new(10.0, -100.0);
+    let radius = 101.2;
+    let shoulder = |height: f64| std::f64::consts::PI - ((height - center.v) / radius).asin();
+    let start_angle = shoulder(1.15);
+    let end_angle = shoulder(0.9);
+    let at = |angle: f64| {
+        Point2::new(
+            center.u + radius * angle.cos(),
+            center.v + radius * angle.sin(),
+        )
+    };
+    let start = at(start_angle);
+    let end = at(end_angle);
+    let pieces = [
+        super::PlanarSegment::Arc {
+            center,
+            radius: PositiveLength::new(radius).unwrap(),
+            start_angle,
+            end_angle,
+        },
+        straight((end.u, end.v), (end.u, -2.0)),
+        straight((end.u, -2.0), (-5.0, -2.0)),
+        straight((-5.0, -2.0), (-5.0, start.v)),
+        straight((-5.0, start.v), (start.u, start.v)),
+    ];
+    assert!(super::carrier_pieces_contain(
+        &pieces,
+        Point2::new(0.0, 0.0),
+        1.0
+    ));
+    assert!(!super::carrier_pieces_contain(
+        &pieces,
+        Point2::new(100.0, 0.0),
+        1.0
+    ));
+}
+
+#[test]
+fn a_line_through_the_middle_of_a_long_rectangle_enters_it() {
+    let work = ProfileGeometryWork::new();
+    let context = ctx();
+    let enters = |name: &str, height: f64| {
+        let edges = polygon(
+            name,
+            &[(0.0, 0.0), (200.0, 0.0), (200.0, height), (0.0, height)],
+        );
+        let boundary = edges
+            .iter()
+            .map(|entity| boundary_use(entity, [0.0, 1.0]))
+            .collect();
+        let region = SketchProfileRegion::trimmed(boundary, Vec::new()).unwrap();
+        let centre = line(name, (0.0, height / 2.0), (200.0, height / 2.0));
+        super::overlap::curve_enters_region_interior(
+            &centre,
+            &[region],
+            &edges,
+            TOLERANCE,
+            &work,
+            &context,
+        )
+        .unwrap()
+    };
+    assert!(
+        enters("wide", 20.0),
+        "a centre line of a 200 by 20 rectangle is inside"
+    );
+    assert!(
+        enters("thin", 2.0),
+        "a centre line of a 200 by 2 rectangle is inside"
+    );
+}
+
+#[test]
+fn a_line_within_a_chord_of_a_sampled_circle_enters_it() {
+    let work = ProfileGeometryWork::new();
+    let context = ctx();
+    let step = TAU / 64.0;
+    let bisector = step / 2.0;
+    let enters = |name: &str, gap: f64| {
+        let disc = circle("disc", (0.0, 0.0), 1.0);
+        let region =
+            SketchProfileRegion::trimmed(vec![boundary_use(&disc, [0.0, TAU])], Vec::new())
+                .unwrap();
+        let radius = bisector.cos() - gap;
+        let at = (radius * bisector.cos(), radius * bisector.sin());
+        let tangent = (-bisector.sin(), bisector.cos());
+        let curve = line(
+            name,
+            at,
+            (at.0 + 1.0e-4 * tangent.0, at.1 + 1.0e-4 * tangent.1),
+        );
+        super::overlap::curve_enters_region_interior(
+            &curve,
+            &[region],
+            std::slice::from_ref(&disc),
+            TOLERANCE,
+            &work,
+            &context,
+        )
+        .unwrap()
+    };
+    assert!(
+        !enters("sliver", 5.0e-4),
+        "a line in the chord sliver of a sampled circle stays outside"
+    );
+    assert!(
+        enters("deeper", 0.04),
+        "a line deeper than the chord error of a sampled circle is inside"
+    );
+}
+
+#[test]
+fn a_clamped_spline_through_the_middle_of_a_wide_rectangle_enters_it() {
+    let work = ProfileGeometryWork::new();
+    let context = ctx();
+    let edges = polygon(
+        "wide",
+        &[(0.0, 0.0), (200.0, 0.0), (200.0, 20.0), (0.0, 20.0)],
+    );
+    let boundary = edges
+        .iter()
+        .map(|entity| boundary_use(entity, [0.0, 1.0]))
+        .collect();
+    let region = SketchProfileRegion::trimmed(boundary, Vec::new()).unwrap();
+    let enters = |name: &str, height: f64| {
+        let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(0.0, height), Point2::new(200.0, height)],
+            None,
+            false,
+        )
+        .unwrap();
+        let spline = SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            xy_sketch().id,
+            SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+        );
+        super::overlap::curve_enters_region_interior(
+            &spline,
+            std::slice::from_ref(&region),
+            &edges,
+            TOLERANCE,
+            &work,
+            &context,
+        )
+        .unwrap()
+    };
+    assert!(
+        enters("inside", 10.0),
+        "a clamped spline through the middle of a 200 by 20 rectangle is inside"
+    );
+    assert!(
+        !enters("above", 40.0),
+        "a clamped spline above a 200 by 20 rectangle stays outside"
+    );
+}
+
+#[test]
+fn a_short_open_edge_between_two_vertices_is_not_a_closed_circle() {
+    let corners = [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 1.0),
+        (0.5 * TOLERANCE, 0.0),
+    ];
+    let mut topology = loop_topology(&corners, &[(0, 1), (1, 2), (2, 3), (3, 4), (4, 0)]);
+    let full = topology.clone();
+    straight_carriers(&mut topology);
+    topology.edge_curves.retain(|row| row.entity != 404);
+    topology.curve_axes.retain(|row| row.curve != 1404);
+    assert!(
+        face_cap(&xy_frame(), &topology, CAP, TOLERANCE).is_some(),
+        "a short open edge beside a plane must not be treated as a closed edge"
+    );
+
+    let mut on_cylinder = full;
+    straight_carriers(&mut on_cylinder);
+    on_cylinder.edge_curves.retain(|row| row.entity != 404);
+    on_cylinder.curve_axes.retain(|row| row.curve != 1404);
+    on_cylinder.face_loops.push(AsmHistoricalRelation {
+        owner_ref: 101,
+        member_refs: vec![201],
+    });
+    on_cylinder.coedge_topology.push(AsmHistoricalCoedge {
+        coedge: 350,
+        owner_loop: 201,
+        edge: 404,
+        next: 0,
+        previous: 0,
+        radial_next: 0,
+    });
+    on_cylinder.face_surfaces.push(AsmHistoricalCarrierBinding {
+        entity: 101,
+        carrier: 700,
+    });
+    on_cylinder.surface_cylinders.push(AsmHistoricalCylinder {
+        surface: 700,
+        origin: Point3::new(0.25 * TOLERANCE, 0.5, -5.0),
+        axis: Vector3::new(0.0, 0.0, 1.0),
+        radius: (0.25 * TOLERANCE).hypot(0.5),
+    });
+    let cap = face_cap(&xy_frame(), &on_cylinder, CAP, TOLERANCE).expect("cap with short edge");
+    assert!(
+        !cap.pieces.iter().any(|piece| matches!(
+            piece,
+            super::PlanarSegment::Arc {
+                start_angle,
+                end_angle,
+                ..
+            } if ((end_angle - start_angle).abs() - TAU).abs() < 1e-6
+        )),
+        "a short open edge beside a cylinder must not become a full circle"
+    );
+}
+
+#[test]
+fn a_closed_edge_on_a_cone_about_the_cap_normal_is_a_circle() {
+    let make = |axis: Vector3| {
+        let mut topology = loop_topology(&[(3.0, 1.0)], &[(0, 0)]);
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: 101,
+            member_refs: vec![201],
+        });
+        topology.coedge_topology.push(AsmHistoricalCoedge {
+            coedge: 350,
+            owner_loop: 201,
+            edge: 400,
+            next: 0,
+            previous: 0,
+            radial_next: 0,
+        });
+        topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+            entity: 101,
+            carrier: 700,
+        });
+        topology
+            .surface_cones
+            .push(cadmpeg_f3d_native::history_records::AsmHistoricalCone {
+                surface: 700,
+                apex: Point3::new(1.0, 1.0, 0.0),
+                axis,
+                half_angle: std::f64::consts::FRAC_PI_4,
+            });
+        topology
+            .edge_curves
+            .push(AsmHistoricalOptionalCarrierBinding {
+                entity: 400,
+                carrier: Some(1400),
+            });
+        topology.curve_axes.push(AsmHistoricalCurveAxis {
+            curve: 1400,
+            origin: Point3::new(1.0, 1.0, 2.0),
+            direction: axis,
+        });
+        topology.edge_samples.push(AsmHistoricalEdgeSample::compact(
+            400,
+            Point3::new(-1.0, 1.0, 2.0),
+            None,
+        ));
+        topology
+    };
+    let cap = face_cap(
+        &xy_frame(),
+        &make(Vector3::new(0.0, 0.0, 1.0)),
+        CAP,
+        TOLERANCE,
+    )
+    .expect("closed edge on a cone about the cap normal");
+    let [super::PlanarSegment::Arc {
+        center,
+        radius,
+        start_angle,
+        end_angle,
+    }] = cap.pieces.as_slice()
+    else {
+        panic!("one arc piece");
+    };
+    assert!((center.u - 1.0).abs() < 1e-12 && (center.v - 1.0).abs() < 1e-12);
+    assert!((radius.get() - 2.0).abs() < 1e-12);
+    assert!(((end_angle - start_angle).abs() - TAU).abs() < 1e-12);
+    assert!(face_cap(
+        &xy_frame(),
+        &make(Vector3::new(1.0, 0.0, 0.0)),
+        CAP,
+        TOLERANCE,
+    )
+    .is_none());
+}
+
+#[test]
+fn a_cap_selection_refuses_when_a_changed_face_at_its_height_has_no_cap() {
+    let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+    let sketch = xy_sketch();
+    let entities = polygon("gap", &corners);
+    let mut before = plane_faces(&[(1, 2.0, vec![corners.to_vec()])]);
+    before.curve_axes.clear();
+    before.edge_samples.push(AsmHistoricalEdgeSample::compact(
+        before.edge_vertices[0].edge,
+        Point3::new(1.0, 0.25, 2.0),
+        None,
+    ));
+    let after = plane_faces_from(&[(2, 2.0, vec![corners.to_vec()])], 1000);
+    let history = cut_history(before, after);
+    let context = ctx();
+    let work = ProfileGeometryWork::new();
+    let resolution = super::super::ScopedExtrudeProfileResolution {
+        entities: &entities,
+        spatial_entities: &[],
+        histories: std::slice::from_ref(&history),
+        linear_tolerance: TOLERANCE,
+        angular_tolerance: 1e-9,
+        profile_work: &work,
+        ctx: &context,
+    };
+    assert!(
+        super::cap_profile_selection(&sketch, resolution, (2, 1), None, super::CapPlane::At(2.0))
+            .unwrap()
+            .is_none(),
+        "an unreadable deleted face at the cap height must refuse the selection"
+    );
+}
+
+#[test]
+fn a_cap_selection_compares_the_faces_before_when_a_new_cap_is_only_sampled() {
+    let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+    let sketch = xy_sketch();
+    let entities = polygon("held", &corners);
+    // The face at height 0 keeps the changed planes from being empty.
+    let before = plane_faces(&[
+        (1, 2.0, vec![corners.to_vec()]),
+        (3, 0.0, vec![corners.to_vec()]),
+    ]);
+    let mut after = plane_faces_from(&[(2, 2.0, vec![corners.to_vec()])], 1000);
+    // Without curve axes every edge of the new cap is read from samples.
+    after.curve_axes.clear();
+    let history = cut_history(before, after);
+    let context = ctx();
+    let work = ProfileGeometryWork::new();
+    let resolution = super::super::ScopedExtrudeProfileResolution {
+        entities: &entities,
+        spatial_entities: &[],
+        histories: std::slice::from_ref(&history),
+        linear_tolerance: TOLERANCE,
+        angular_tolerance: 1e-9,
+        profile_work: &work,
+        ctx: &context,
+    };
+    assert!(
+        super::cap_profile_selection(&sketch, resolution, (2, 1), None, super::CapPlane::At(2.0))
+            .unwrap()
+            .is_none(),
+        "a region that a face at the cap height held before is not new"
+    );
+}
+
+#[test]
+fn adjacent_arc_regions_with_one_ulp_range_difference_cancel_their_shared_piece() {
+    let shared = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#shared-arc").unwrap(),
+        xy_sketch().id,
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(2.0).unwrap()).unwrap(),
+    );
+    let chord = line("shared-chord", (0.0, -2.0), (0.0, 2.0));
+    let outer = line("left-outer", (0.0, 2.0), (-2.0, 2.0));
+    let shifted_end = f64::from_bits(std::f64::consts::FRAC_PI_2.to_bits() + 1);
+    let entities = [shared.clone(), chord.clone(), outer.clone()];
+    let mut left = region(
+        &[shared.clone(), outer.clone(), chord.clone()],
+        &[[0.0, std::f64::consts::FRAC_PI_2], [0.0, 1.0], [0.0, 1.0]],
+    );
+    let mut right = region(&[shared, chord], &[[0.0, shifted_end], [0.0, 1.0]]);
+    right.boundary[0].reversed = true;
+    left.boundary[0] = SketchProfileBoundaryUse {
+        entity: entities[0].id().clone(),
+        parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::FRAC_PI_2]).unwrap(),
+        reversed: false,
+    };
+    right.boundary[0] = SketchProfileBoundaryUse {
+        entity: entities[0].id().clone(),
+        parameter_range: DirectedParameterRange::new([0.0, shifted_end]).unwrap(),
+        reversed: true,
+    };
+    let work = ProfileGeometryWork::new();
+    let pair = [
+        Sampled {
+            region: &left,
+            point: Some(Point2::new(-0.5, 0.5)),
+            nested: Vec::new(),
+        },
+        Sampled {
+            region: &right,
+            point: Some(Point2::new(0.5, 0.5)),
+            nested: Vec::new(),
+        },
+    ];
+    let net = NetOutline::of(&pair, &[0, 1], &entities, &work, TOLERANCE);
+    assert!(
+        net.uses.iter().all(|use_| use_.entity != *entities[0].id()),
+        "NetOutline must cancel shared arc pieces differing by one ulp"
+    );
+    assert!(
+        super::share_a_piece(&pair, &[0], &[1], &entities, &work, TOLERANCE),
+        "share_a_piece checked with 1-ulp arc difference"
+    );
 }

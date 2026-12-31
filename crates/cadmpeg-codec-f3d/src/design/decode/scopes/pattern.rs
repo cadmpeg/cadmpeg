@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact rectangular and circular pattern constructions and their axes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
@@ -12,8 +14,11 @@ use super::shared_frames::rigid_transform_at;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
+    EntitySelectionFrame,
 };
-use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
+use crate::design::decode::operands::work_constructions::{
+    PATH_CURVE_IDENTITY_TYPE_GUID, TRACKED_ENTITY_IDENTITY_TYPE_GUID,
+};
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -151,7 +156,10 @@ pub(super) fn linked_direction_losses(
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     directions.iter().filter_map(|direction| {
         let (start, end) = records.frames(direction.record_index).find(|(start, _)| {
-            u64::try_from(start + frame::ORIGIN).ok() == Some(direction.origin_offset)
+            start
+                .checked_add(frame::ORIGIN)
+                .and_then(|at| u64::try_from(at).ok())
+                == Some(direction.origin_offset)
         })?;
         let (links, typed) = match end.checked_sub(start)? {
             linked::LEN | linked_extent::LEN => (
@@ -168,7 +176,7 @@ pub(super) fn linked_direction_losses(
             _ => return None,
         };
         let [one, two] = links.map(|link| {
-            cadmpeg_f3d_native::bytes::local_reference_target(bytes, start + link, typed)
+            cadmpeg_f3d_native::bytes::local_reference_target(bytes, start.checked_add(link)?, typed)
         });
         let (one, two) = (one?, two?);
         Some(crate::loss::F3dLossCode::FeatureRectangularPatternDirectionLinksNative.note(format!(
@@ -223,14 +231,18 @@ pub(super) fn linked_axis_loss(
     let targets = links
         .iter()
         .filter_map(|link| {
-            cadmpeg_f3d_native::bytes::local_reference_target(bytes, start + link, typed)
+            cadmpeg_f3d_native::bytes::local_reference_target(
+                bytes,
+                start.checked_add(*link)?,
+                typed,
+            )
         })
         .map(|target| target.to_string())
         .collect::<Vec<_>>();
     Some(
         crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(format!(
             "scope {scope} retains the auxiliary selection links of axis record {axis_record} in its native bytes; they name records [{}].",
-            targets.join(", ")
+            targets.iter().collect::<crate::loss::named_records::NamedRecords>()
         )),
     )
 }
@@ -297,7 +309,7 @@ fn exact_rectangular_pattern_directions(
                 scope.record_index,
             ) {
                 directions.push(patterns::DesignRectangularPatternDirection {
-                    selection_identity: selection_identity(
+                    selection_entity: selection_entity(
                         bytes,
                         records,
                         stream_types,
@@ -311,25 +323,37 @@ fn exact_rectangular_pattern_directions(
     directions
 }
 
-fn selection_identity(
+fn selection_entity(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     record: u32,
-) -> Option<Located<u64>> {
-    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1))
-        || stream_types.get(u64::from(record.checked_add(3)?))
-            != Some((TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0))
-    {
+) -> Option<patterns::DesignPatternAxisEntity> {
+    if stream_types.get(u64::from(record)) != Some((DIRECTION_SELECTION_TYPE_GUID, 1)) {
         return None;
     }
+    let names_curve = match stream_types.get(u64::from(record.checked_add(3)?))? {
+        (TRACKED_ENTITY_IDENTITY_TYPE_GUID, 0) => false,
+        (PATH_CURVE_IDENTITY_TYPE_GUID, 0) => true,
+        _ => return None,
+    };
     let start = sole_start(bytes, records, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
-    frame.secondary.is_none().then_some(Located {
-        value: frame.primary_identity,
-        offset: frame.primary_identity_offset,
-    })
+    (frame.secondary.is_some() == names_curve).then(|| pattern_axis_entity(&frame))
+}
+
+fn pattern_axis_entity(frame: &EntitySelectionFrame) -> patterns::DesignPatternAxisEntity {
+    patterns::DesignPatternAxisEntity {
+        identity: Located {
+            value: frame.primary_identity,
+            offset: frame.primary_identity_offset,
+        },
+        curve: frame.secondary.map(|secondary| secondary.identity),
+        curve_secondary: frame
+            .secondary
+            .and_then(|secondary| secondary.curve_identity),
+    }
 }
 
 fn exact_rectangular_pattern_direction(
@@ -402,8 +426,19 @@ fn exact_pattern_direction_frame(
     use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
     use crate::layout::rectangular_pattern_spacing_direction_record as spacing;
     use crate::layout::rectangular_pattern_typed_compact_spacing_direction_record as typed_compact;
+    const _: () = assert!(
+        frame::INDEX_PLUS_TWO_REFERENCE + 11 == frame::SEPARATOR_FLAG
+            && frame::SEPARATOR_FLAG + 1 == frame::SEPARATOR_ZERO_RUN
+            && frame::SEPARATOR_ZERO_RUN + 2 == frame::INDEX_PLUS_ONE_REFERENCE
+            && frame::INDEX_PLUS_ONE_REFERENCE + 11 == frame::SCOPE_SEPARATOR
+            && frame::SCOPE_SEPARATOR + 1 == frame::SCOPE_REFERENCE
+            && compact::INDEX_PLUS_TWO_REFERENCE + 11 == compact::SEPARATOR_ZERO_RUN
+            && compact::SEPARATOR_ZERO_RUN + 2 == compact::INDEX_PLUS_ONE_REFERENCE
+            && linked_extent::INDEX_PLUS_TWO_REFERENCE + 11 == linked_extent::SEPARATOR_ZERO_RUN
+            && linked_extent::SEPARATOR_ZERO_RUN + 2 == linked_extent::INDEX_PLUS_ONE_REFERENCE
+    );
 
-    let entity_kind = View::u32_le_at(bytes, start + frame::ENTITY_KIND)?;
+    let entity_kind = View::u32_le_at(bytes, start.checked_add(frame::ENTITY_KIND)?)?;
     let length = paired_at.checked_sub(start)?;
     let typed_links = length == typed_linked::LEN;
     let typed = typed_links || length == typed_compact::LEN;
@@ -414,8 +449,13 @@ fn exact_pattern_direction_frame(
     } else {
         length
     };
-    let unflagged = || bytes.get(start + spacing::SPACING_FLAG) == Some(&0);
-    let shift = match (length, entity_kind) {
+    let unflagged = || {
+        start
+            .checked_add(spacing::SPACING_FLAG)
+            .and_then(|at| bytes.get(at))
+            == Some(&0)
+    };
+    let shift: usize = match (length, entity_kind) {
         (spacing::LEN, 7 | 8 | 10) if unflagged() => 1,
         (
             spacing::LEN,
@@ -437,7 +477,9 @@ fn exact_pattern_direction_frame(
     let linked_unflagged = length == linked_extent::LEN;
     let linked_record = length == linked::LEN || linked_unflagged;
     let extent_form = length == compact_extent::LEN || linked_record;
-    let widened = |plain: usize| {
+    let widening =
+        const { cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN };
+    let widened = |plain: usize| -> Option<usize> {
         let references: &[usize] = if typed_links {
             &[
                 linked_extent::SELECTION_REFERENCE,
@@ -458,47 +500,67 @@ fn exact_pattern_direction_frame(
             ]
         };
         let before = references.iter().filter(|at| **at < plain).count();
-        let widening = cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_REFERENCE_LEN;
-        start + plain + if typed { before * widening } else { 0 }
+        let extra = if typed {
+            before.checked_mul(widening)?
+        } else {
+            0_usize
+        };
+        start.checked_add(plain)?.checked_add(extra)
     };
     let reference = |at| cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed);
-    let at = |offset| {
-        widened(if circular_links && offset >= frame::AUXILIARY_COUNT {
-            offset + (linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT)
+    let at = |offset: usize| -> Option<usize> {
+        let plain = if circular_links && offset >= frame::AUXILIARY_COUNT {
+            offset
+                .checked_add(const { linked_circular::AUXILIARY_COUNT - frame::AUXILIARY_COUNT })?
         } else if circular_links && offset >= frame::NEGATIVE_ONES {
-            offset + (linked_circular::NEGATIVE_ONES - frame::NEGATIVE_ONES)
+            offset.checked_add(const { linked_circular::NEGATIVE_ONES - frame::NEGATIVE_ONES })?
         } else if linked_unflagged && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
-            offset - (frame::INDEX_PLUS_ONE_REFERENCE - linked_extent::INDEX_PLUS_ONE_REFERENCE)
+            offset.checked_sub(
+                const { frame::INDEX_PLUS_ONE_REFERENCE - linked_extent::INDEX_PLUS_ONE_REFERENCE },
+            )?
         } else if linked_record && offset >= frame::AUXILIARY_COUNT {
-            offset - (frame::AUXILIARY_COUNT - linked::AUXILIARY_COUNT)
+            offset.checked_sub(const { frame::AUXILIARY_COUNT - linked::AUXILIARY_COUNT })?
         } else if extent_form && offset >= frame::SELECTION_COUNT {
-            offset - (frame::SELECTION_COUNT - compact_extent::SELECTION_COUNT)
+            offset
+                .checked_sub(const { frame::SELECTION_COUNT - compact_extent::SELECTION_COUNT })?
         } else if compact_spacing && offset >= frame::INDEX_PLUS_ONE_REFERENCE {
-            offset - (frame::INDEX_PLUS_ONE_REFERENCE - compact::INDEX_PLUS_ONE_REFERENCE)
+            offset.checked_sub(
+                const { frame::INDEX_PLUS_ONE_REFERENCE - compact::INDEX_PLUS_ONE_REFERENCE },
+            )?
         } else if compact_spacing && offset >= frame::SELECTION_COUNT {
-            offset - (frame::SELECTION_COUNT - compact::SELECTION_COUNT)
+            offset.checked_sub(const { frame::SELECTION_COUNT - compact::SELECTION_COUNT })?
         } else {
-            offset + shift
-        })
+            offset.checked_add(shift)?
+        };
+        widened(plain)
     };
-    let header = start + frame::INDEXED_HEADER;
+    let header = start.checked_add(frame::INDEXED_HEADER)?;
     let (class_tag, after_tag) =
         lp_ascii_filtered_view(bytes, header, 0..=2000, u8::is_ascii_graphic)?;
-    let selection_kind = View::u32_le_at(bytes, start + frame::SELECTION_KIND)?;
+    let selection_kind = View::u32_le_at(bytes, start.checked_add(frame::SELECTION_KIND)?)?;
     if class_tag.len() != 3
         || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
-        || after_tag != header + 7
+        || after_tag != header.checked_add(7_usize)?
         || View::u32_le_at(bytes, after_tag) != Some(record_index)
-        || bytes.get(start + frame::ZERO_RUN_10..start + frame::SELECTION_KIND) != Some(&[0; 10])
+        || bytes
+            .get(start.checked_add(frame::ZERO_RUN_10)?..start.checked_add(frame::SELECTION_KIND)?)
+            != Some(&[0; 10])
         || !matches!(selection_kind, 8 | 16)
-        || bytes.get(start + frame::ZERO_RUN_16..start + frame::ENTITY_KIND) != Some(&[0; 16])
+        || bytes.get(start.checked_add(frame::ZERO_RUN_16)?..start.checked_add(frame::ENTITY_KIND)?)
+            != Some(&[0; 16])
         || (!compact_spacing
             && !extent_form
-            && (0..3).any(|lane| {
-                View::f64_le_at(bytes, at(frame::NEGATIVE_ONES) + lane * 8) != Some(-1.0)
+            && (0_usize..3_usize).any(|lane| {
+                let Some(lane_at) = at(frame::NEGATIVE_ONES).and_then(|base| {
+                    lane.checked_mul(8_usize)
+                        .and_then(|off| base.checked_add(off))
+                }) else {
+                    return true;
+                };
+                View::f64_le_at(bytes, lane_at) != Some(-1.0)
             }))
-        || View::u32_le_at(bytes, at(frame::SELECTION_COUNT)) != Some(1)
-        || reference(at(frame::SELECTION_REFERENCE)) != Some(selection_record_index)
+        || View::u32_le_at(bytes, at(frame::SELECTION_COUNT)?) != Some(1)
+        || reference(at(frame::SELECTION_REFERENCE)?) != Some(selection_record_index)
         || if linked_record || circular_links {
             if circular_links {
                 [
@@ -509,58 +571,60 @@ fn exact_pattern_direction_frame(
                 [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
             }
             .into_iter()
-            .any(|offset| reference(widened(offset)).is_none())
+            .any(|offset| widened(offset).and_then(reference).is_none())
         } else {
-            bytes.get(at(frame::ZERO_RUN_2)..at(frame::AUXILIARY_COUNT)) != Some(&[0; 2])
+            bytes.get(at(frame::ZERO_RUN_2)?..at(frame::AUXILIARY_COUNT)?) != Some(&[0; 2])
         }
-        || View::u32_le_at(bytes, at(frame::AUXILIARY_COUNT)) != Some(1)
-        || reference(at(frame::AUXILIARY_REFERENCE)).is_none()
-        || View::u64_le_at(bytes, at(frame::ROLE)) != Some(0x0000_0004_0000_0000)
-        || bytes.get(at(frame::ZERO_RUN_AFTER_ROLE)..at(frame::OPAQUE_INDEX)) != Some(&[0; 10])
+        || View::u32_le_at(bytes, at(frame::AUXILIARY_COUNT)?) != Some(1)
+        || reference(at(frame::AUXILIARY_REFERENCE)?).is_none()
+        || View::u64_le_at(bytes, at(frame::ROLE)?) != Some(0x0000_0004_0000_0000)
+        || bytes.get(at(frame::ZERO_RUN_AFTER_ROLE)?..at(frame::OPAQUE_INDEX)?) != Some(&[0; 10])
     {
         return None;
     }
-    let opaque_index = View::u32_le_at(bytes, at(frame::OPAQUE_INDEX))?;
+    let opaque_index = View::u32_le_at(bytes, at(frame::OPAQUE_INDEX)?)?;
     if opaque_index == 0
-        || !View::f64_le_at(bytes, at(frame::OPAQUE_SCALAR))?.is_finite()
-        || View::u32_le_at(bytes, at(frame::OPAQUE_INDEX_REPEAT)) != Some(opaque_index)
-        || reference(at(frame::INDEX_PLUS_TWO_REFERENCE)) != record_index.checked_add(2)
-        || (!(compact_spacing || linked_unflagged)
-            && bytes.get(at(frame::SEPARATOR_FLAG)) != Some(&1))
-        || bytes.get(
-            if compact_spacing {
-                widened(compact::SEPARATOR_ZERO_RUN)
-            } else if linked_unflagged {
-                widened(linked_extent::SEPARATOR_ZERO_RUN)
-            } else {
-                at(frame::SEPARATOR_ZERO_RUN)
-            }..at(frame::INDEX_PLUS_ONE_REFERENCE),
-        ) != Some(&[0; 2])
-        || reference(at(frame::INDEX_PLUS_ONE_REFERENCE)) != record_index.checked_add(1)
-        || bytes.get(at(frame::SCOPE_SEPARATOR)) != Some(&0)
-        || reference(at(frame::SCOPE_REFERENCE)) != Some(scope_record_index)
+        || !View::f64_le_at(bytes, at(frame::OPAQUE_SCALAR)?)?.is_finite()
+        || View::u32_le_at(bytes, at(frame::OPAQUE_INDEX_REPEAT)?) != Some(opaque_index)
     {
+        return None;
+    }
+    let close = crate::design::decode::operands::tail_marker::exact_selection_close(
+        bytes,
+        at(frame::INDEX_PLUS_TWO_REFERENCE)?,
+        record_index,
+        scope_record_index,
+        Some(paired_at),
+    )?;
+    let expected_separator: &[u8] = if compact_spacing || linked_unflagged {
+        &[0, 0]
+    } else {
+        &[1, 0, 0]
+    };
+    if close.separator != expected_separator {
         return None;
     }
     let (paired_class_tag, paired_after_tag) =
         lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
     if paired_class_tag.len() != 3
         || !paired_class_tag.bytes().all(|byte| byte.is_ascii_digit())
-        || paired_after_tag != paired_at + 7
+        || paired_after_tag != paired_at.checked_add(7_usize)?
         || View::u32_le_at(bytes, paired_after_tag) != Some(record_index)
     {
         return None;
     }
+    let origin_at = start.checked_add(frame::ORIGIN)?;
+    let displacement_at = start.checked_add(frame::DISPLACEMENT)?;
     Some(patterns::DesignRectangularPatternDirection {
         record_index,
         selection_record_index,
         selection_kind,
         entity_kind,
-        origin: finite_reals_at(bytes, start + frame::ORIGIN)?,
-        origin_offset: u64::try_from(start.checked_add(frame::ORIGIN)?).ok()?,
-        displacement: finite_reals_at(bytes, start + frame::DISPLACEMENT)?,
-        displacement_offset: u64::try_from(start.checked_add(frame::DISPLACEMENT)?).ok()?,
-        selection_identity: None,
+        origin: finite_reals_at(bytes, origin_at)?,
+        origin_offset: u64::try_from(origin_at).ok()?,
+        displacement: finite_reals_at(bytes, displacement_at)?,
+        displacement_offset: u64::try_from(displacement_at).ok()?,
+        selection_entity: None,
     })
 }
 
@@ -610,10 +674,22 @@ impl PayloadForm {
 
     pub(super) fn widened(self, offset: usize, references: &[usize]) -> usize {
         let before = references.iter().filter(|at| **at < offset).count();
-        offset + before * (self.reference_len() - PLAIN_REFERENCE_LEN)
+        let ref_len = self.reference_len();
+        let widening = if ref_len >= PLAIN_REFERENCE_LEN {
+            ref_len.abs_diff(PLAIN_REFERENCE_LEN)
+        } else {
+            0_usize
+        };
+        match before
+            .checked_mul(widening)
+            .and_then(|delta| offset.checked_add(delta))
+        {
+            Some(value) => value,
+            None => usize::MAX,
+        }
     }
 
-    fn prefix(self, offset: usize) -> usize {
+    fn prefix(self, offset: usize) -> Option<usize> {
         use crate::layout::rectangular_pattern_older_payload_prefix as older;
         use crate::layout::rectangular_pattern_payload_prefix as prefix;
         let references = [
@@ -625,22 +701,22 @@ impl PayloadForm {
             prefix::U_DIRECTION,
         ];
         let shorter = if self.older && offset >= prefix::V_DIRECTION {
-            prefix::V_DIRECTION - older::V_DIRECTION
+            const { prefix::V_DIRECTION - older::V_DIRECTION }
         } else {
-            0
+            0_usize
         };
-        self.widened(offset, &references) - shorter
+        self.widened(offset, &references).checked_sub(shorter)
     }
 
-    fn block(self, offset: usize) -> usize {
+    fn block(self, offset: usize) -> Option<usize> {
         use crate::layout::rectangular_pattern_older_payload_distribution as older;
         use crate::layout::rectangular_pattern_payload_distribution as block;
         if !self.older {
-            offset
+            Some(offset)
         } else if offset >= block::DISTANCE_TYPE {
-            offset - (block::DISTANCE_TYPE - older::DISTANCE_TYPE)
+            offset.checked_sub(const { block::DISTANCE_TYPE - older::DISTANCE_TYPE })
         } else {
-            offset - (block::COMPUTE_OPTION - older::COMPUTE_OPTION)
+            offset.checked_sub(const { block::COMPUTE_OPTION - older::COMPUTE_OPTION })
         }
     }
 
@@ -679,23 +755,24 @@ fn distribution_block(
     use crate::layout::rectangular_pattern_payload_distribution as block;
     const ENTRY_LEN: usize = 16;
 
-    let field = |offset: usize| at + form.block(offset);
+    let field = |offset: usize| at.checked_add(form.block(offset)?);
     let word = |offset: usize| {
+        let word_at = field(offset)?;
         Some(Located {
-            value: View::u32_le_at(bytes, field(offset))?,
-            offset: u64::try_from(field(offset)).ok()?,
+            value: View::u32_le_at(bytes, word_at)?,
+            offset: u64::try_from(word_at).ok()?,
         })
     };
     let compute_option = word(block::COMPUTE_OPTION)?;
-    let holds = zeros_in(
-        bytes,
-        at + block::ZERO_RUN + shift..field(block::COMPUTE_OPTION),
-    ) && compute_option.value <= LAST_COMPUTE_OPTION
-        && (form.older || View::u32_le_at(bytes, at + block::SENTINEL) == Some(u32::MAX));
+    let zero_start = at.checked_add(block::ZERO_RUN)?.checked_add(shift)?;
+    let holds = zeros_in(bytes, zero_start..field(block::COMPUTE_OPTION)?)
+        && compute_option.value <= LAST_COMPUTE_OPTION
+        && (form.older
+            || View::u32_le_at(bytes, at.checked_add(block::SENTINEL)?) == Some(u32::MAX));
     if !holds {
         return None;
     }
-    let total_extent = match bytes.get(field(block::DISTANCE_TYPE))? {
+    let total_extent = match bytes.get(field(block::DISTANCE_TYPE)?)? {
         0 => false,
         1 => true,
         _ => return None,
@@ -703,15 +780,15 @@ fn distribution_block(
     let instance_count_at = usize::try_from(word(block::ENTRY_COUNT)?.value)
         .ok()?
         .checked_mul(ENTRY_LEN)?
-        .checked_add(field(block::LEN))?;
+        .checked_add(field(block::LEN)?)?;
     let instances = View::u32_le_at(bytes, instance_count_at)?;
-    let instances_at = instance_count_at + 4;
+    let instances_at = instance_count_at.checked_add(4_usize)?;
     Some(DistributionBlock {
         compute_option,
         seed_kind: word(block::SEED_KIND)?,
         total_extent: Located {
             value: total_extent,
-            offset: u64::try_from(field(block::DISTANCE_TYPE)).ok()?,
+            offset: u64::try_from(field(block::DISTANCE_TYPE)?).ok()?,
         },
         instances,
         instances_at,
@@ -720,6 +797,28 @@ fn distribution_block(
             .checked_mul(form.reference_len())?
             .checked_add(instances_at)?,
     })
+}
+
+/// The distribution blocks that the bytes after the body references can state.
+/// The references end at `at` plus the offset of the zero run. The run has
+/// eight bytes, or four in the short form. The sentinel and the distance type
+/// after the seed kind admit at most one of the two. The older payload form has
+/// no run.
+fn distribution_blocks(
+    bytes: &[u8],
+    at: usize,
+    form: PayloadForm,
+) -> impl Iterator<Item = DistributionBlock> + '_ {
+    const FOUR_ZERO_SHIFT: usize = 4;
+
+    let shifts: &[usize] = if form.older {
+        &[0]
+    } else {
+        &[0, FOUR_ZERO_SHIFT]
+    };
+    shifts
+        .iter()
+        .filter_map(move |&shift| distribution_block(bytes, at.checked_sub(shift)?, shift, form))
 }
 
 /// The keys of the suppressed instances in the payload suffix at `tail`. The
@@ -738,8 +837,8 @@ fn payload_suffix(
     let keys_len = end
         .checked_sub(tail)?
         .checked_sub(form.suffix(suffix::LEN))?;
-    let count_at = tail + form.suffix(suffix::SUPPRESSED_COUNT);
-    let named = |offset| form.reference(bytes, tail + form.suffix(offset));
+    let count_at = tail.checked_add(form.suffix(suffix::SUPPRESSED_COUNT))?;
+    let named = |offset| form.reference(bytes, tail.checked_add(form.suffix(offset))?);
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     if count.checked_mul(4)? != keys_len
         || named(suffix::U_COUNT) != Some(count_owner)
@@ -764,7 +863,7 @@ pub(super) fn suppressed_keys(bytes: &[u8], count_at: usize) -> Option<(Located<
     Some((
         Located {
             value: (0..count)
-                .map(|ordinal| View::u32_le_at(keys, ordinal * 4))
+                .map(|ordinal| View::u32_le_at(keys, ordinal.checked_mul(4_usize)?))
                 .collect::<Option<Vec<_>>>()?,
             offset: u64::try_from(count_at).ok()?,
         },
@@ -792,22 +891,25 @@ fn payload_prefix_links(
 ) -> bool {
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
 
-    let at = |offset| start + form.prefix(offset);
-    let zero = |from, to| zeros_in(bytes, from..to);
+    let at = |offset| start.checked_add(form.prefix(offset)?);
+    let zero = |from: Option<usize>, to: Option<usize>| match (from, to) {
+        (Some(from), Some(to)) => zeros_in(bytes, from..to),
+        _ => false,
+    };
     let tail_holds = if form.older {
         zero(at(prefix::ZERO_TAIL), at(prefix::V_DIRECTION))
     } else {
         zero(at(prefix::ZERO_TAIL), at(prefix::SENTINEL))
-            && View::u32_le_at(bytes, at(prefix::SENTINEL)) == Some(u32::MAX)
+            && at(prefix::SENTINEL).and_then(|at| View::u32_le_at(bytes, at)) == Some(u32::MAX)
     };
     tail_holds
         && zero(at(prefix::ZERO_HEAD), at(prefix::FLAG))
-        && bytes.get(at(prefix::FLAG)) == Some(&1)
-        && View::u32_le_at(bytes, at(prefix::COUNT)) == Some(2)
+        && at(prefix::FLAG).and_then(|offset| bytes.get(offset)) == Some(&1)
+        && at(prefix::COUNT).and_then(|offset| View::u32_le_at(bytes, offset)) == Some(2)
         && zero(at(prefix::ZERO_MIDDLE), at(prefix::V_COUNT))
         && [prefix::SYMMETRIC, prefix::SYMMETRIC_TWO]
             .into_iter()
-            .all(|offset| matches!(bytes.get(at(offset)), Some(0 | 1)))
+            .all(|offset| matches!(at(offset).and_then(|offset| bytes.get(offset)), Some(0 | 1)))
         && [
             (prefix::U_COUNT, owners[0]),
             (prefix::V_COUNT, owners[1]),
@@ -817,7 +919,9 @@ fn payload_prefix_links(
         ]
         .into_iter()
         .chain(u_direction.map(|index| (prefix::U_DIRECTION, index)))
-        .all(|(offset, index)| form.reference(bytes, at(offset)) == Some(index))
+        .all(|(offset, index)| {
+            at(offset).and_then(|offset| form.reference(bytes, offset)) == Some(index)
+        })
 }
 
 fn rectangular_pattern_payload_frames(
@@ -840,14 +944,14 @@ fn rectangular_pattern_payload_frames(
             else {
                 continue;
             };
-            let block = start + form.prefix(prefix::LEN);
+            let block = start.checked_add(form.prefix(prefix::LEN)?)?;
             let end = next_indexed_record_offset(bytes, block)?;
             let Some(length) = end.checked_sub(start) else {
                 continue;
             };
-            let longest = u64::try_from(length / 4)
-                .ok()?
-                .min(u64::from(construction.u_count()) * u64::from(construction.v_count()));
+            let longest = u64::try_from(length / 4).ok()?.min(
+                u64::from(construction.u_count()).checked_mul(u64::from(construction.v_count()))?,
+            );
             for keys in 0..=longest {
                 let Some((tail, suppressed)) = (|| {
                     let keys = usize::try_from(keys).ok()?.checked_mul(4)?;
@@ -895,7 +999,7 @@ fn exact_rectangular_pattern_secondary_direction(
         construction,
         Some(direction.record_index),
     )? {
-        let at = start + form.prefix(prefix::V_DIRECTION);
+        let at = start.checked_add(form.prefix(prefix::V_DIRECTION)?)?;
         let Some(value) = finite_reals_at::<3>(bytes, at) else {
             continue;
         };
@@ -926,14 +1030,16 @@ fn instance_references_omit_only_the_seed(
         let &[start] = records.offsets(record_index) else {
             return None;
         };
-        if !zeros_in(bytes, start + instance::ZERO_RUN..start + instance::KEY)
-            || form.reference(bytes, start + instance::PAYLOAD) != Some(payload)
-            || next_indexed_record_offset(bytes, start + instance::ZERO_RUN)
-                != Some(start + form.widened(instance::LEN, &[instance::PAYLOAD]))
+        if !zeros_in(
+            bytes,
+            start.checked_add(instance::ZERO_RUN)?..start.checked_add(instance::KEY)?,
+        ) || form.reference(bytes, start.checked_add(instance::PAYLOAD)?) != Some(payload)
+            || next_indexed_record_offset(bytes, start.checked_add(instance::ZERO_RUN)?)
+                != start.checked_add(form.widened(instance::LEN, &[instance::PAYLOAD]))
         {
             return None;
         }
-        let key = View::u32_le_at(bytes, start + instance::KEY)?;
+        let key = View::u32_le_at(bytes, start.checked_add(instance::KEY)?)?;
         patterns::suppressed_instance_position(key)
             .filter(|&[u, v]| [u, v] != [0, 0] && u < counts[0] && v < counts[1])
     };
@@ -941,11 +1047,15 @@ fn instance_references_omit_only_the_seed(
         .iter()
         .map(|record_index| position(*record_index))
         .collect::<Option<std::collections::BTreeSet<_>>>();
-    let others = u64::from(counts[0]) * u64::from(counts[1]) - 1;
+    let others = u64::from(counts[0])
+        .checked_mul(u64::from(counts[1]))
+        .and_then(|total| total.checked_sub(1_u64));
     positions.is_some_and(|positions| {
-        others > 0
-            && positions.len() == references.len()
-            && u64::try_from(positions.len()) == Ok(others)
+        others.is_some_and(|others| {
+            others > 0
+                && positions.len() == references.len()
+                && u64::try_from(positions.len()) == Ok(others)
+        })
     })
 }
 
@@ -959,7 +1069,6 @@ fn exact_rectangular_pattern_distribution(
 ) -> Option<patterns::DesignRectangularPatternDistribution> {
     use crate::layout::rectangular_pattern_payload_distribution as layout;
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
-    const FOUR_ZERO_SHIFT: usize = 4;
 
     let first = directions.first().map(|direction| direction.record_index);
     let v_direction = first.filter(|_| {
@@ -978,26 +1087,23 @@ fn exact_rectangular_pattern_distribution(
         suppressed,
     } = frames.next().filter(|_| frames.next().is_none())?;
     let reference_len = form.reference_len();
-    let after_prefix = start + form.prefix(prefix::LEN);
+    let after_prefix = start.checked_add(form.prefix(prefix::LEN)?)?;
     let head = match bytes.get(after_prefix)? {
         0 if v_direction.is_none() || construction.secondary_direction().is_some() => {
-            after_prefix + 1
+            after_prefix.checked_add(1_usize)?
         }
         1 => {
             let named = form.reference(bytes, after_prefix)?;
             if v_direction.is_some_and(|v_direction| v_direction != named) {
                 return None;
             }
-            after_prefix + reference_len
+            after_prefix.checked_add(reference_len)?
         }
         _ => return None,
     };
-    let (bodies, bodies_end) =
-        located_references_at(bytes.get(..end)?, head + layout::BODY_COUNT, form.typed)?;
-    let eight_zero_at = bodies_end.checked_sub(layout::ZERO_RUN)?;
-    if eight_zero_at.checked_add(form.block(layout::LEN))? > end {
-        return None;
-    }
+    let body_count_at = head.checked_add(layout::BODY_COUNT)?;
+    let (bodies, bodies_end) = located_references_at(bytes.get(..end)?, body_count_at, form.typed)?;
+    let block_at = bodies_end.checked_sub(layout::ZERO_RUN)?;
     let mut untyped_body_references = 0_u32;
     for body in &bodies {
         let is_browser_node =
@@ -1012,19 +1118,9 @@ fn exact_rectangular_pattern_distribution(
             untyped_body_references = untyped_body_references.checked_add(1)?;
         }
     }
-    let zero_runs: &[usize] = if !form.older && head == after_prefix + 1 && bodies.len() == 1 {
-        &[0, FOUR_ZERO_SHIFT]
-    } else {
-        &[0]
-    };
-    let block = zero_runs
-        .iter()
-        .find_map(|&shift| {
-            distribution_block(bytes, eight_zero_at.checked_sub(shift)?, shift, form)
-        })
-        .filter(|block| block.tail == tail)?;
+    let block = distribution_blocks(bytes, block_at, form).find(|block| block.tail == tail)?;
     let counts = [construction.u_count(), construction.v_count()];
-    if u64::from(block.instances) != u64::from(counts[0]) * u64::from(counts[1]) {
+    if Some(u64::from(block.instances)) != u64::from(counts[0]).checked_mul(u64::from(counts[1])) {
         let references = (block.instances_at..tail)
             .step_by(reference_len)
             .map(|at| form.reference(bytes, at))
@@ -1052,7 +1148,7 @@ fn exact_rectangular_pattern_distribution(
         return None;
     }
     let flag = |offset: usize| {
-        let at = start + form.prefix(offset);
+        let at = start.checked_add(form.prefix(offset)?)?;
         let value = match bytes.get(at)? {
             0 => false,
             1 => true,
@@ -1072,7 +1168,7 @@ fn exact_rectangular_pattern_distribution(
         seed_kind: block.seed_kind,
         body_references: Located {
             value: u32::try_from(bodies.len()).ok()?,
-            offset: u64::try_from(head + layout::BODY_COUNT).ok()?,
+            offset: u64::try_from(body_count_at).ok()?,
         },
         untyped_body_references,
         suppressed,
@@ -1176,8 +1272,11 @@ fn exact_rectangular_pattern_instances(
                 let mut run = Vec::new();
                 run.push(*first);
                 let mut unique = true;
-                for (ordinal, record_candidates) in candidates[1..count - 1].iter().enumerate() {
-                    let fraction = f64_from_index(ordinal + 1)? / f64_from_index(count - 1)?;
+                let last_mid = count.checked_sub(1_usize)?;
+                for (ordinal, record_candidates) in candidates.get(1..last_mid)?.iter().enumerate()
+                {
+                    let fraction =
+                        f64_from_index(ordinal.checked_add(1_usize)?)? / f64_from_index(last_mid)?;
                     let mut matched = None;
                     for candidate in record_candidates {
                         if !budget.charge() {
@@ -1265,11 +1364,19 @@ fn exact_rigid_transform_candidates(
     // either sign at lanes twelve to fourteen. Locate the fixed `1.0` image
     // (it cannot overlap itself, so every occurrence surfaces) and read the
     // full sixteen-lane frame only at surviving offsets.
-    for hit in ONE_F64_LE_FINDER.find_iter(&bytes[start + 120..end]) {
-        let offset = start + hit;
-        let zero_lanes_valid = (0..3).all(|lane| {
-            let at = offset + 96 + lane * 8;
-            zeros_in(bytes, at..at + 7) && (bytes[at + 7] == 0 || bytes[at + 7] == 0x80)
+    for hit in ONE_F64_LE_FINDER.find_iter(bytes.get(start.checked_add(120_usize)?..end)?) {
+        let offset = start.checked_add(hit)?;
+        let zero_lanes_valid = (0_usize..3_usize).all(|lane| {
+            let Some(at) = lane
+                .checked_mul(8_usize)
+                .and_then(|off| offset.checked_add(96_usize)?.checked_add(off))
+            else {
+                return false;
+            };
+            let Some(end_zero) = at.checked_add(7_usize) else {
+                return false;
+            };
+            zeros_in(bytes, at..end_zero) && matches!(bytes.get(end_zero), Some(0 | 0x80))
         });
         if !zero_lanes_valid {
             continue;
@@ -1489,16 +1596,7 @@ fn exact_axis_entity(
     let frame = parse_entity_selection_frame(bytes, record, at, class_tag).or_else(|| {
         parse_compact_three_record_entity_selection_frame(bytes, record, at, class_tag)
     })?;
-    Some(patterns::DesignPatternAxisEntity {
-        identity: Located {
-            value: frame.primary_identity,
-            offset: frame.primary_identity_offset,
-        },
-        curve: frame.secondary.map(|secondary| secondary.identity),
-        curve_secondary: frame
-            .secondary
-            .and_then(|secondary| secondary.curve_identity),
-    })
+    Some(pattern_axis_entity(&frame))
 }
 
 struct CircularPatternAxisCandidate {
@@ -1569,18 +1667,21 @@ fn exact_legacy_circular_pattern_axis(
     let parsed = (|| {
         use patterns::DesignCircularPatternAxis;
 
+        let slice = |base: usize, from: usize, to: usize| {
+            bytes.get(base.checked_add(from)?..base.checked_add(to)?)
+        };
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
         if class_tag.len() != 3
             || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
-            || after_tag != start + 7
+            || after_tag != start.checked_add(7_usize)?
             || View::u32_le_at(bytes, after_tag) != Some(record_index)
-            || bytes.get(start + 11..start + 21) != Some(&[0; 10])
+            || slice(start, 11, 21) != Some(&[0; 10])
         {
             return None;
         }
         let mut view = View::over_retained(bytes);
-        view.seek(start + 21)?;
+        view.seek(start.checked_add(21_usize)?)?;
         let wrapper_run = |view: &mut View<'_>| {
             located_references(view, false).filter(|run| run.len() <= LEGACY_AXIS_LIST_LIMIT)
         };
@@ -1605,43 +1706,44 @@ fn exact_legacy_circular_pattern_axis(
         if marked_record_reference(bytes, at) != Some(scope.record_index) {
             return None;
         }
-        let tail_at = at + 11;
+        let tail_at = at.checked_add(11_usize)?;
         // A record with a leading wrapper list may store `u8 1` and two zero
         // bytes between the references to the axis-record indexes plus two and
         // plus one, where the other forms store two zero bytes.
         let separator_flag_at = match paired_at.checked_sub(tail_at)? {
             LEGACY_AXIS_TAIL_LEN => None,
-            len if len == LEGACY_AXIS_TAIL_LEN + 1 && leads_with_wrappers => Some(tail_at + 27),
-            _ => return None,
-        };
-        let shift = usize::from(separator_flag_at.is_some());
-        let separator_holds = match separator_flag_at {
-            Some(flag_at) => {
-                bytes.get(flag_at) == Some(&1)
-                    && bytes.get(flag_at + 1..flag_at + 3) == Some(&[0; 2])
+            len if len == const { LEGACY_AXIS_TAIL_LEN + 1 } && leads_with_wrappers => {
+                Some(tail_at.checked_add(27_usize)?)
             }
-            None => bytes.get(tail_at + 27..tail_at + 29) == Some(&[0; 2]),
+            _ => return None,
         };
         let opaque_index = View::u32_le_at(bytes, tail_at)?;
         if opaque_index == 0
-            || !View::f64_le_at(bytes, tail_at + 4)?.is_finite()
-            || View::u32_le_at(bytes, tail_at + 12) != Some(opaque_index)
-            || marked_record_reference(bytes, tail_at + 16) != record_index.checked_add(2)
-            || bytes.get(tail_at + 21..tail_at + 27) != Some(&[0; 6])
-            || !separator_holds
-            || marked_record_reference(bytes, tail_at + 29 + shift) != record_index.checked_add(1)
-            || bytes.get(tail_at + 34 + shift..tail_at + 40 + shift) != Some(&[0; 6])
-            || bytes.get(tail_at + 40 + shift) != Some(&0)
-            || marked_record_reference(bytes, tail_at + 41 + shift) != Some(scope.record_index)
-            || bytes.get(tail_at + 46 + shift..tail_at + 52 + shift) != Some(&[0; 6])
+            || !View::f64_le_at(bytes, tail_at.checked_add(4_usize)?)?.is_finite()
+            || View::u32_le_at(bytes, tail_at.checked_add(12_usize)?) != Some(opaque_index)
         {
+            return None;
+        }
+        let close = crate::design::decode::operands::tail_marker::exact_selection_close(
+            bytes,
+            tail_at.checked_add(16_usize)?,
+            record_index,
+            scope.record_index,
+            Some(paired_at),
+        )?;
+        let expected_separator: &[u8] = if separator_flag_at.is_some() {
+            &[1, 0, 0]
+        } else {
+            &[0, 0]
+        };
+        if close.separator != expected_separator {
             return None;
         }
         let (paired_class_tag, paired_after_tag) =
             lp_ascii_filtered_view(bytes, paired_at, 0..=2000, u8::is_ascii_graphic)?;
         if paired_class_tag.len() != 3
             || !paired_class_tag.bytes().all(|byte| byte.is_ascii_digit())
-            || paired_after_tag != paired_at + 7
+            || paired_after_tag != paired_at.checked_add(7_usize)?
             || View::u32_le_at(bytes, paired_after_tag) != Some(record_index)
         {
             return None;
@@ -1682,47 +1784,54 @@ fn exact_pattern_identity_wrapper(
         return None;
     };
     let start = *start;
+    let slice = |base: usize, from: usize, to: usize| {
+        bytes.get(base.checked_add(from)?..base.checked_add(to)?)
+    };
     let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    if after_tag != start + 7
+    if after_tag != start.checked_add(7_usize)?
         || View::u32_le_at(bytes, after_tag) != Some(record_index)
-        || bytes.get(start + 11..start + 21) != Some(&[0; 10])
-        || View::u64_le_at(bytes, start + 21)? == 0
+        || slice(start, 11, 21) != Some(&[0; 10])
+        || View::u64_le_at(bytes, start.checked_add(21_usize)?)? == 0
     {
         return None;
     }
-    let after_asset_id = relaxed_guid_end(bytes, start + 29)?;
+    let after_asset_id = relaxed_guid_end(bytes, start.checked_add(29_usize)?)?;
     let after_context_id = relaxed_guid_end(bytes, after_asset_id)?;
     if View::u32_le_at(bytes, after_context_id) != Some(2)
-        || bytes.get(after_context_id + 4..after_context_id + 8) != Some(&[0; 4])
-        || marked_record_reference(bytes, after_context_id + 8) != record_index.checked_add(1)
-        || bytes.get(after_context_id + 13..after_context_id + 19) != Some(&[0; 6])
+        || slice(after_context_id, 4, 8) != Some(&[0; 4])
+        || marked_record_reference(bytes, after_context_id.checked_add(8_usize)?)
+            != record_index.checked_add(1)
+        || slice(after_context_id, 13, 19) != Some(&[0; 6])
     {
         return None;
     }
-    let nested_one_at = next_indexed_record_offset(bytes, after_context_id + 19)?;
+    let nested_one_at = next_indexed_record_offset(bytes, after_context_id.checked_add(19_usize)?)?;
     let (_, nested_one_tag) =
         lp_ascii_filtered_view(bytes, nested_one_at, 3..=3, u8::is_ascii_digit)?;
     if View::u32_le_at(bytes, nested_one_tag) != record_index.checked_add(1)
-        || bytes.get(nested_one_at + 11..nested_one_at + 21) != Some(&[0; 10])
-        || marked_record_reference(bytes, nested_one_at + 21) != record_index.checked_add(2)
-        || bytes.get(nested_one_at + 26..nested_one_at + 32) != Some(&[0; 6])
+        || slice(nested_one_at, 11, 21) != Some(&[0; 10])
+        || marked_record_reference(bytes, nested_one_at.checked_add(21_usize)?)
+            != record_index.checked_add(2)
+        || slice(nested_one_at, 26, 32) != Some(&[0; 6])
     {
         return None;
     }
-    let identity_at = next_indexed_record_offset(bytes, nested_one_at + 32)?;
+    let identity_at = next_indexed_record_offset(bytes, nested_one_at.checked_add(32_usize)?)?;
     let (_, identity_tag) = lp_ascii_filtered_view(bytes, identity_at, 3..=3, u8::is_ascii_digit)?;
-    let next_at = next_indexed_record_offset(bytes, identity_at + 29)?;
+    let identity_value_at = identity_at.checked_add(21_usize)?;
+    let identity_end = identity_at.checked_add(29_usize)?;
+    let next_at = next_indexed_record_offset(bytes, identity_end)?;
     let (_, next_tag) = lp_ascii_filtered_view(bytes, next_at, 3..=3, u8::is_ascii_digit)?;
     if View::u32_le_at(bytes, identity_tag) != record_index.checked_add(2)
-        || bytes.get(identity_at + 11..identity_at + 21) != Some(&[0; 10])
-        || identity_at.checked_add(29) != Some(next_at)
+        || slice(identity_at, 11, 21) != Some(&[0; 10])
+        || identity_end != next_at
         || View::u32_le_at(bytes, next_tag) != record_index.checked_add(3)
     {
         return None;
     }
     Some((
-        View::u64_le_at(bytes, identity_at + 21)?,
-        u64::try_from(identity_at + 21).ok()?,
+        View::u64_le_at(bytes, identity_value_at)?,
+        u64::try_from(identity_value_at).ok()?,
     ))
 }
 
@@ -1749,25 +1858,47 @@ fn exact_circular_pattern_payload(
     let mut found = None;
     for (_, offsets) in records.records() {
         for &start in offsets {
-            if bytes.get(start + prefix::ZERO_RUN..start + prefix::SYMMETRIC) != Some(&[0; 10]) {
+            let (Some(zero_from), Some(sym_at)) = (
+                start.checked_add(prefix::ZERO_RUN),
+                start.checked_add(prefix::SYMMETRIC),
+            ) else {
+                continue;
+            };
+            if bytes.get(zero_from..sym_at) != Some(&[0; 10]) {
                 continue;
             }
+            let Some(angle_at) = start.checked_add(prefix::ANGLE_OWNER) else {
+                continue;
+            };
             let form = PayloadForm {
                 older: false,
-                typed: cadmpeg_f3d_native::bytes::typed_local_reference_target(
-                    bytes,
-                    start + prefix::ANGLE_OWNER,
-                )
-                .is_some(),
+                typed: cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, angle_at)
+                    .is_some(),
             };
-            let widening = form.reference_len() - PLAIN_REFERENCE_LEN;
-            if form.reference(bytes, start + prefix::ANGLE_OWNER) != Some(angle_owner)
-                || form.reference(bytes, start + prefix::AXIS + widening) != Some(axis)
+            let ref_len = form.reference_len();
+            let widening = if ref_len >= PLAIN_REFERENCE_LEN {
+                ref_len.abs_diff(PLAIN_REFERENCE_LEN)
+            } else {
+                0_usize
+            };
+            let Some(axis_at) = start
+                .checked_add(prefix::AXIS)
+                .and_then(|at| at.checked_add(widening))
+            else {
+                continue;
+            };
+            if form.reference(bytes, angle_at) != Some(angle_owner)
+                || form.reference(bytes, axis_at) != Some(axis)
             {
                 continue;
             }
-            let prefix_end = start + prefix::LEN + 2 * widening;
-            let symmetric = match bytes.get(start + prefix::SYMMETRIC) {
+            let Some(prefix_end) = widening
+                .checked_mul(2_usize)
+                .and_then(|delta| start.checked_add(prefix::LEN)?.checked_add(delta))
+            else {
+                continue;
+            };
+            let symmetric = match bytes.get(sym_at) {
                 Some(0) => false,
                 Some(1) => true,
                 _ => continue,
@@ -1783,11 +1914,13 @@ fn exact_circular_pattern_payload(
                 }
                 let (block, suppressed) = [false, true].into_iter().find_map(|older| {
                     let form = PayloadForm { older, ..form };
-                    let block = distribution_block(bytes, at, 0, form)
-                        .filter(|block| block.total_extent.value && block.instances == count)?;
-                    let suppressed =
-                        payload_suffix(bytes, block.tail, end, form, scope, count_owner)?;
-                    Some((block, suppressed))
+                    distribution_blocks(bytes, at, form)
+                        .filter(|block| block.total_extent.value && block.instances == count)
+                        .find_map(|block| {
+                            let suppressed =
+                                payload_suffix(bytes, block.tail, end, form, scope, count_owner)?;
+                            Some((block, suppressed))
+                        })
                 })?;
                 let keys = &suppressed.value;
                 if keys
@@ -1800,7 +1933,7 @@ fn exact_circular_pattern_payload(
                 Some(CircularPatternPayload {
                     symmetric: Located {
                         value: symmetric,
-                        offset: u64::try_from(start + prefix::SYMMETRIC).ok()?,
+                        offset: u64::try_from(sym_at).ok()?,
                     },
                     suppressed,
                     compute_option: block.compute_option,
@@ -1827,33 +1960,42 @@ fn exact_fixed_pattern_count(
     let mut candidates = records
         .frames(record_index)
         .filter_map(|(start, paired_at)| {
+            let slice = |from: usize, to: usize| {
+                bytes.get(start.checked_add(from)?..start.checked_add(to)?)
+            };
             let (class_tag, after_tag) =
                 lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
             if class_tag.len() != 3
                 || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
-                || after_tag != start + 7
+                || after_tag != start.checked_add(7_usize)?
                 || View::u32_le_at(bytes, after_tag) != Some(record_index)
                 || paired_at.checked_sub(start) != Some(99)
-                || bytes.get(start + 11..start + 19) != Some(&[0; 8])
-                || bytes.get(start + 19) != Some(&1)
-                || View::u32_le_at(bytes, start + 20) != Some(1)
-                || marked_record_reference(bytes, start + 24) != Some(scope_record_index)
-                || bytes.get(start + 29..start + 40) != Some(&[0; 11])
-                || marked_record_reference(bytes, start + 44) != record_index.checked_add(2)
-                || bytes.get(start + 49..start + 55) != Some(&[0; 6])
-                || View::u32_le_at(bytes, start + 55)? == 0
-                || bytes.get(start + 59..start + 63) != Some(&[0; 4])
-                || marked_record_reference(bytes, start + 63) != Some(scope_record_index)
-                || bytes.get(start + 68..start + 76) != Some(&[0; 8])
-                || marked_record_reference(bytes, start + 76) != record_index.checked_add(1)
-                || bytes.get(start + 81..start + 88) != Some(&[0; 7])
-                || marked_record_reference(bytes, start + 88) != Some(scope_record_index)
-                || bytes.get(start + 93..start + 99) != Some(&[0; 6])
+                || slice(11, 19) != Some(&[0; 8])
+                || bytes.get(start.checked_add(19_usize)?) != Some(&1)
+                || View::u32_le_at(bytes, start.checked_add(20_usize)?) != Some(1)
+                || marked_record_reference(bytes, start.checked_add(24_usize)?)
+                    != Some(scope_record_index)
+                || slice(29, 40) != Some(&[0; 11])
+                || marked_record_reference(bytes, start.checked_add(44_usize)?)
+                    != record_index.checked_add(2)
+                || slice(49, 55) != Some(&[0; 6])
+                || View::u32_le_at(bytes, start.checked_add(55_usize)?)? == 0
+                || slice(59, 63) != Some(&[0; 4])
+                || marked_record_reference(bytes, start.checked_add(63_usize)?)
+                    != Some(scope_record_index)
+                || slice(68, 76) != Some(&[0; 8])
+                || marked_record_reference(bytes, start.checked_add(76_usize)?)
+                    != record_index.checked_add(1)
+                || slice(81, 88) != Some(&[0; 7])
+                || marked_record_reference(bytes, start.checked_add(88_usize)?)
+                    != Some(scope_record_index)
+                || slice(93, 99) != Some(&[0; 6])
             {
                 return None;
             }
-            let count = View::u32_le_at(bytes, start + 40)?;
-            (count > 0).then_some((count, u64_from_index(start + 40)))
+            let count_at = start.checked_add(40_usize)?;
+            let count = View::u32_le_at(bytes, count_at)?;
+            (count > 0).then_some((count, u64_from_index(count_at)))
         });
     let candidate = candidates.next()?;
     candidates.next().is_none().then_some(candidate)

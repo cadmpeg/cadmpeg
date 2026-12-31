@@ -149,6 +149,14 @@ enum Placed {
 }
 
 fn normal(placed: Placed, spaces: &[u64]) -> Option<Vector3> {
+    normal_with_types(placed, spaces, &[])
+}
+
+fn normal_with_types(
+    placed: Placed,
+    spaces: &[u64],
+    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
+) -> Option<Vector3> {
     let placement = sketch_placement();
     let mut sketch = fixture().1;
     sketch.id = crate::record_ids::neutral_sketch_id(&placement);
@@ -202,6 +210,7 @@ fn normal(placed: Placed, spaces: &[u64]) -> Option<Vector3> {
         placements: &[placement],
         groups: &[group],
         naming_spaces: &naming_spaces,
+        types,
         components: &components,
     }
     .normals(std::slice::from_ref(&extrusion), &scopes)
@@ -241,4 +250,24 @@ fn a_profile_normal_needs_the_frame_of_the_bodies() {
     ] {
         assert_eq!(normal(placed, spaces), expected);
     }
+}
+
+#[test]
+fn two_registered_components_with_one_naming_space_return_no_normal() {
+    let base = "21F379C8-CAFD-4985-B461-767673A4C502";
+    let design_type = cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
+        "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
+        crate::design::test_support::design_type(
+            "11111111-2222-3333-4444-555555555555",
+            Some(base),
+            0,
+            "Component",
+            vec![3, 4],
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        normal_with_types(Placed::Unstated([None, None]), &[3], &[design_type]),
+        None
+    );
 }

@@ -8,8 +8,9 @@
 //! only the first record that declares them is read. A mirror whose seed or
 //! result does not join is a native operation. A joined mirror whose plane,
 //! orientation code, or placements do not read is unresolved.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::decode::{utf16le_units, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{Construction, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
@@ -26,10 +27,10 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
+use cadmpeg_core::mfc_string::text_range;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
@@ -39,9 +40,6 @@ const DATA_CLASS: &str = "moMirrorCompFeatData_c";
 const WORD_ARRAY_CLASS: &str = "su_CDWordArray";
 const PATTERN_COMPONENT_CLASS: &str = "moReferencePattern_c";
 const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
-/// The tag that opens a class declaration. A u16 class schema, the u16 name
-/// length, and the name follow it.
-const DECLARATION: [u8; 2] = [0xff, 0xff];
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
 const EPS_RESULT_ROTATION: f64 = 1e-9;
@@ -67,7 +65,7 @@ pub(super) struct ListedMirror {
 struct Record {
     feature: u32,
     plane: Option<PlaneValue>,
-    code: u16,
+    code: u32,
     seed_stamps: Vec<u32>,
 }
 
@@ -89,24 +87,14 @@ pub(super) struct Streams<'a> {
 }
 
 fn declaration(bytes: &[u8], class: &str, from: usize) -> Option<(usize, usize)> {
-    let mut name = u16::try_from(class.len()).ok()?.to_le_bytes().to_vec();
-    name.extend_from_slice(class.as_bytes());
-    let head = DECLARATION.len() + 2;
-    bytes
-        .get(from..)?
-        .windows(head + name.len())
-        .position(|window| window.starts_with(&DECLARATION) && window[head..] == name)
-        .map(|at| (from + at, from + at + head + name.len()))
-}
-
-fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
-    let count = u8::try_from(units.len())
-        .ok()
-        .filter(|count| *count < u8::MAX)?;
-    let mut encoded = STRING_MARKER.to_vec();
-    encoded.push(count);
-    encoded.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
-    Some(encoded)
+    crate::declaration::declarations(bytes.get(from..)?)
+        .find(|declaration| declaration.name == class)
+        .and_then(|declaration| {
+            Some((
+                from.checked_add(declaration.offset)?,
+                from.checked_add(declaration.body()?)?,
+            ))
+        })
 }
 
 /// The name units and object identifier of the named object whose class
@@ -115,12 +103,23 @@ fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
 fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
     let text = text_range(bytes, at.checked_add(2)?)?;
     let after = text.end;
-    let units = utf16le_units(bytes.get(text)?).collect();
+    let raw = bytes.get(text)?;
+    let chunks = raw.chunks_exact(2);
+    if !chunks.remainder().is_empty() {
+        return None;
+    }
+    let mut view = View::over_retained(raw);
+    let units: Vec<u16> = (0..chunks.len())
+        .map(|_| view.u16_le())
+        .collect::<Option<_>>()?;
+    if char::decode_utf16(units.iter().copied()).any(|unit| unit.is_err()) {
+        return None;
+    }
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }
-    let id = View::u32_le_at(bytes, after + 8)?;
-    Some((units, id, after + 12))
+    let id = View::u32_le_at(bytes, after.checked_add(8)?)?;
+    Some((units, id, after.checked_add(12)?))
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -138,28 +137,26 @@ fn near(a: f64, b: f64, tolerance: f64) -> bool {
 fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     let point = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::POINT)?)?;
     let normal = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::NORMAL)?)?;
-    if !near(dot(normal, normal), 1.0, EPS_PLANE_FRAME) {
-        return None;
-    }
+    crate::axis_tail::unit_direction_within(normal, EPS_PLANE_FRAME)?;
     let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
-    let frame = at + stored_plane::ROTATION;
+    let frame = at.checked_add(stored_plane::ROTATION)?;
     let (columns, translation, scale) = match flag {
         0 => (
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             View::f64s_le_at::<3>(bytes, frame)?,
-            frame + 24,
+            frame.checked_add(24)?,
         ),
         1 => {
             let rows = [
                 View::f64s_le_at::<3>(bytes, frame)?,
-                View::f64s_le_at::<3>(bytes, frame + 24)?,
-                View::f64s_le_at::<3>(bytes, frame + 48)?,
+                View::f64s_le_at::<3>(bytes, frame.checked_add(24)?)?,
+                View::f64s_le_at::<3>(bytes, frame.checked_add(48)?)?,
             ];
             let column = |index: usize| [rows[0][index], rows[1][index], rows[2][index]];
             (
                 [column(0), column(1), column(2)],
-                View::f64s_le_at::<3>(bytes, at + stored_plane::TRANSLATION)?,
-                at + stored_plane::SCALE,
+                View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::TRANSLATION)?)?,
+                at.checked_add(stored_plane::SCALE)?,
             )
         }
         _ => return None,
@@ -195,11 +192,14 @@ fn record(bytes: &[u8]) -> Option<Record> {
     let plane = declaration(bytes, PLANE_CLASS, header)
         .filter(|(start, _)| *start < data)
         .and_then(|(_, end)| only_plane(bytes.get(end..data)?));
-    let code = View::u16_le_at(bytes, data_class.checked_add(2)?)?;
+    let code = View::u32_le_at(bytes, data_class.checked_add(2)?)?;
     let (_, words) = declaration(bytes, WORD_ARRAY_CLASS, data_class)?;
     let count = usize::from(View::u16_le_at(bytes, words)?);
     let seed_stamps = (0..count)
-        .map(|index| View::u32_le_at(bytes, words + 2 + 4 * index))
+        .map(|index| {
+            let offset = words.checked_add(2)?.checked_add(index.checked_mul(4)?)?;
+            View::u32_le_at(bytes, offset)
+        })
         .collect::<Option<Vec<_>>>()?;
     Some(Record {
         feature,
@@ -214,21 +214,24 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
     let (name, component, header) = named_object(bytes, class)?;
     let (item, _) = declaration(bytes, PATTERN_ITEM_CLASS, header)?;
     let link = item.checked_sub(12)?;
-    if bytes.get(link..link + 8)? != [0xff; 8] {
+    let link_end = link.checked_add(8)?;
+    if bytes.get(link..link_end)? != [0xff; 8] {
         return None;
     }
-    let feature = View::u32_le_at(bytes, link + 8)?;
-    let mut instance = encoded_string(&name)?;
+    let feature = View::u32_le_at(bytes, link_end)?;
+    let mut instance = cadmpeg_core::mfc_string::encode_units(&name)?;
     let at = instance.len();
     instance.extend_from_slice(&feature.to_le_bytes());
+    let window_len = instance.len().checked_add(2)?;
+    let after_gap = at.checked_add(2)?;
     let named = bytes
         .get(header..link)?
-        .windows(instance.len() + 2)
-        .any(|window| window[..at] == instance[..at] && window[at + 2..] == instance[at..]);
+        .windows(window_len)
+        .any(|window| window[..at] == instance[..at] && window[after_gap..] == instance[at..]);
     named.then_some((feature, component))
 }
 
-fn reversal_of(code: u16) -> Option<MirrorReversal> {
+fn reversal_of(code: u32) -> Option<MirrorReversal> {
     match code {
         0 => Some(MirrorReversal::Z),
         1 => Some(MirrorReversal::X),

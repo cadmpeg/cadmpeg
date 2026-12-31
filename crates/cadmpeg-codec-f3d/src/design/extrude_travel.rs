@@ -3,9 +3,9 @@
 //!
 //! [`Numbers`] and [`StoredSides`] read the stored form with the parameter of
 //! each number. [`ExtrudeTravel`] is what the readers of history need of it.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::design::face_resolve::design_angle;
-use crate::design::parameters::design_length;
+use crate::design::parameters::{design_angle, design_length};
 use crate::design::sketches::SketchFrame;
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
@@ -24,7 +24,7 @@ use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExtrudeTravel {
@@ -168,15 +168,21 @@ pub(crate) fn profile_and_bodies_read<'a>(
     operation: DesignExtrudeOperation,
     groups: impl Iterator<Item = &'a DesignConstructionOperandGroup>,
 ) -> bool {
-    let (mut profiles, mut bodies) = (0_usize, 0_usize);
+    let mut profiles = 0_u8;
+    let mut has_body = false;
     for group in groups {
         match group.role() {
-            DesignOperandRole::PROFILE => profiles += 1,
-            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B => bodies += 1,
+            DesignOperandRole::PROFILE => {
+                profiles = match profiles {
+                    0 => 1,
+                    _ => 2,
+                };
+            }
+            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B => has_body = true,
             _ => {}
         }
     }
-    profiles == 1 && (operation == DesignExtrudeOperation::NewBody || bodies != 0)
+    profiles == 1 && (operation == DesignExtrudeOperation::NewBody || has_body)
 }
 
 pub(crate) fn start_group_unclosed<'a>(
@@ -346,7 +352,7 @@ impl<P> Numbers<P> {
             };
             let agrees = |value: f64| {
                 let value = if magnitude { value.abs() } else { value };
-                lane.is_none_or(|lane| (lane - value).abs() <= eps)
+                lane.is_none_or(|lane| cadmpeg_ir::scalar::scalar_close_at(lane, value, eps))
             };
             match held(role, quantity) {
                 Held::Absent => lane.map(|value| Stored {

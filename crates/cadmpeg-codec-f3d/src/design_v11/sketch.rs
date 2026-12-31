@@ -21,6 +21,9 @@
 //! `Driven` parameter minted for it. Text states its frame, path, or anchor.
 //! An unrepresentable entity states its native kind; a loss names each.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_ir::scalar::scalar_close;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -54,9 +57,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use self::points::Points;
+use self::poles::Poles;
 use super::parameters::OwnerPlace;
 use super::timeline;
-use crate::design::constraints::scalar_close;
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches;
@@ -66,7 +69,9 @@ use cadmpeg_f3d_native::records::sketch_geometry::{SketchDerivation, SketchPoint
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
 mod points;
+mod poles;
 mod relations;
+pub(super) mod source_picks;
 mod spatial;
 mod text;
 
@@ -255,15 +260,16 @@ pub(super) fn owners<'a>(
         .collect()
 }
 
-/// Place unlisted owners in the history order of the first ordered container,
-/// or in a root group where the document has no timeline (§5.2).
+/// Place unlisted owners in the history order of the ordered container that
+/// holds their place, or in a root group where the document has no timeline
+/// (§5.2).
 ///
 /// An owner whose scope tail stores a state in the history of a listed item
 /// takes the place before the first such item whose state follows it, or after
 /// the last such item where none follows. Another owner takes the place before
 /// the item whose result owner lists its sketch: the sketch is a result that
-/// the item stores. An owner with neither takes the first place, and a loss
-/// names it.
+/// the item stores. An owner with neither takes the first place of the first
+/// timeline, and a loss names it.
 pub(super) fn hold(
     ctx: &DecodeContext<'_>,
     prefix: &str,
@@ -274,43 +280,58 @@ pub(super) fn hold(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let items = &into.items;
-    if let Some(Container::Ordered {
-        members, folders, ..
-    }) = into
+    let mut timelines = into
         .containers
         .iter_mut()
-        .find(|container| matches!(container, Container::Ordered { .. }))
-    {
-        let mut before = BTreeMap::<usize, Vec<Member>>::new();
+        .filter_map(|container| match container {
+            Container::Ordered {
+                members, folders, ..
+            } => Some((members, folders)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if !timelines.is_empty() {
+        let mut before = vec![BTreeMap::<usize, Vec<Member>>::new(); timelines.len()];
         for owner in &owners {
-            let index = place(owner, stored, tails, members, items)
-                .or_else(|| before_item(owner, listed, members, items))
+            let found = |index_in: &dyn Fn(&[Member]) -> Option<usize>| {
+                timelines
+                    .iter()
+                    .enumerate()
+                    .find_map(|(at, (members, _))| Some((at, index_in(members)?)))
+            };
+            let (at, index) = found(&|members| place(owner, stored, tails, members, items))
+                .or_else(|| found(&|members| before_item(owner, listed, members, items)))
                 .unwrap_or_else(|| {
                     losses.push(F3dLossCode::HistorySketchOwnerAssumed.note(format!(
                         "the scope tail of sketch owner {} stores no state of a timeline item, no result owner of one timeline item lists its sketch, and the owner takes the first place of the history order",
                         owner.id.as_str()
                     )));
-                    0
+                    (0, 0)
                 });
-            before
+            before[at]
                 .entry(index)
                 .or_default()
                 .push(Member::Feature(owner.id.clone()));
         }
-        for (index, inserted) in before.iter().rev() {
-            for folder in folders.iter_mut() {
-                for _ in inserted {
-                    folder.insert_member(*index);
+        for ((members, folders), mut before) in timelines.iter_mut().zip(before) {
+            for (index, inserted) in before.iter().rev() {
+                for folder in folders.iter_mut() {
+                    for _ in inserted {
+                        folder.insert_member(*index);
+                    }
                 }
             }
+            let capacity = members.len().checked_add(owners.len()).ok_or_else(|| {
+                CodecError::malformed("F3D v11 sketch owner timeline length overflows usize")
+            })?;
+            let mut ordered = Vec::with_capacity(capacity);
+            for (index, member) in std::mem::take(*members).into_iter().enumerate() {
+                ordered.extend(before.remove(&index).unwrap_or_default());
+                ordered.push(member);
+            }
+            ordered.extend(before.into_values().flatten());
+            **members = ordered;
         }
-        let mut ordered = Vec::with_capacity(members.len() + owners.len());
-        for (index, member) in std::mem::take(members).into_iter().enumerate() {
-            ordered.extend(before.remove(&index).unwrap_or_default());
-            ordered.push(member);
-        }
-        ordered.extend(before.into_values().flatten());
-        *members = ordered;
         into.features.extend(owners);
         return Ok(());
     }
@@ -360,7 +381,7 @@ fn place(
         if listed > state {
             return Some(index);
         }
-        after = Some(index + 1);
+        after = Some(index.checked_add(1)?);
     }
     after
 }
@@ -404,12 +425,12 @@ fn minted(sketch: &str, operation: &FeatureOperation) -> FeatureId {
         _ => cadmpeg_ir::identity_namespace!("f3d", "design", "sketch-owner"),
     };
     let (namespace, alone) = cadmpeg_f3d_native::ids::derived(sketch, namespace);
-    FeatureId::compose(
-        &namespace,
-        cadmpeg_ir::ids::IdentityKey::from(alone.len())
-            .then(cadmpeg_ir::identity_key!(":"))
-            .with_tail(&IdentityKeyTail::percent_encode(&alone)),
-    )
+    let tail = IdentityKeyTail::percent_encode(&alone);
+    // Not `length_prefixed`: the written id states the length before encoding.
+    let key = cadmpeg_ir::ids::IdentityKey::from(alone.len())
+        .then(cadmpeg_ir::identity_key!(":"))
+        .with_tail(&tail);
+    FeatureId::compose(&namespace, key)
 }
 
 pub(super) type Placed<'a> = HashMap<&'a FeatureId, &'a (SketchId, SpatialSketchId)>;
@@ -618,9 +639,14 @@ impl Incidence {
                         .as_ref()
                         .map(|resolved| resolved.member_record_index)
                 })
+                .or_else(|| {
+                    derivation
+                        .datum_source
+                        .map(|named| named.member_record_index)
+                })
                 .unwrap_or(derivation.source_reference);
             let results = derivation.results.iter().flatten().copied();
-            let shared = results.clone().count() > 1;
+            let count = results.clone().count();
             for (piece, result) in results.enumerate() {
                 let Some(id) = records.get(&(stream, result)) else {
                     unnamed.push((derivation.record_index, result));
@@ -629,7 +655,7 @@ impl Incidence {
                 let derived = Derived {
                     mode: mode.clone(),
                     source,
-                    piece: shared.then(|| u32::try_from(piece).ok()).flatten(),
+                    piece: Derivation::piece_of(piece, count),
                 };
                 match self.derived.entry((*id).to_owned()) {
                     Entry::Vacant(entry) => {
@@ -850,6 +876,7 @@ fn restate(
         scope.linear,
         losses,
     )?;
+    let poles = Poles::new(&held.constraints, &points);
     for entity in &held.entities {
         if points.is_origin(entity.id()) {
             continue;
@@ -887,7 +914,11 @@ fn restate(
             }
         };
         out.entities.push(SketchEntity {
-            roles: points.roles(entity.id()),
+            roles: points
+                .roles(entity.id())
+                .into_iter()
+                .chain(poles.roles(entity.id()))
+                .collect(),
             construction: if entity.construction {
                 Some(true)
             } else {
@@ -910,7 +941,7 @@ fn restate(
     out.entities.extend(points.minted(&record.id));
     points.hold_origin(out.entities.get(before..).unwrap_or_default(), &stated);
     for (constraint, (name, stated)) in held.constraints.iter().zip(&stated) {
-        if layouts.consumed(&constraint.id) {
+        if layouts.consumed(&constraint.id) || poles.consumed(&constraint.id) {
             continue;
         }
         let (mut statement, unbound) = relation(
@@ -1031,15 +1062,15 @@ fn record_unresolved_derivation<'d, S: cadmpeg_ir::design::ops::sketch::SketchSp
     entity_id: &str,
     definition: &EntityDefinition<S>,
     is_unresolved: &impl Fn(&Derivation) -> bool,
-    unresolved_by_sketch: &mut BTreeMap<&'d str, (usize, String)>,
+    unresolved_by_sketch: &mut BTreeMap<&'d str, (Option<usize>, String)>,
 ) {
     if let EntityDefinition::Defined { form, .. } = definition {
         if let EntityForm::Derived(derivation) = form.as_ref() {
             if is_unresolved(derivation) {
-                unresolved_by_sketch
+                let entry = unresolved_by_sketch
                     .entry(sketch)
-                    .and_modify(|(count, _)| *count += 1)
-                    .or_insert_with(|| (1, entity_id.to_owned()));
+                    .or_insert_with(|| (Some(0_usize), entity_id.to_owned()));
+                entry.0 = entry.0.and_then(|count| count.checked_add(1));
             }
         }
     }
@@ -1069,7 +1100,7 @@ pub(super) fn restate_derivation_sources(
         } => members.as_slice().iter().any(unresolved_pick),
         Picks::Rule { resolved: None, .. } => true,
     };
-    let mut unresolved_by_sketch: BTreeMap<&str, (usize, String)> = BTreeMap::new();
+    let mut unresolved_by_sketch: BTreeMap<&str, (Option<usize>, String)> = BTreeMap::new();
     for entity in &design.sketch_entities {
         record_unresolved_derivation(
             entity.sketch.as_str(),
@@ -1090,7 +1121,14 @@ pub(super) fn restate_derivation_sources(
     }
     losses.retain(|loss| loss.code != code);
     for (sketch, (count, first)) in unresolved_by_sketch {
-        losses.push(derivation_source_native_note(sketch, count, &first));
+        let note = match count {
+            Some(count) => derivation_source_native_note(sketch, count, &first),
+            None => F3dLossCode::DesignSketchDerivationSourceNative.note(format!(
+                "more than {} derived entities of sketch {sketch}, first {first}, state the selection record of their derivation as a native source; the picked model entities are not resolved",
+                usize::MAX
+            )),
+        };
+        losses.push(note);
     }
 }
 
@@ -1105,14 +1143,21 @@ fn relation(
 ) -> (Statement<Planar>, bool) {
     let kind = &constraint.definition;
     let bind = |parameter: &ParameterId, of: ValueKind, value: f64| {
-        scope
-            .parameters
-            .iter()
-            .any(|candidate| &candidate.id == parameter && candidate.kind == Some(of.clone()))
-            .then_some(())?;
         let ValueKind::Quantity(quantity) = of else {
             return Some(false);
         };
+        scope
+            .parameters
+            .iter()
+            .any(|candidate| {
+                &candidate.id == parameter
+                    && cadmpeg_ir::design::parameter::dimension_binding(
+                        candidate.kind.as_ref(),
+                        quantity,
+                        false,
+                    ) == cadmpeg_ir::design::parameter::DimensionBinding::Parameter
+            })
+            .then_some(())?;
         let stored = scope.records.stored_value(parameter, quantity)?.get();
         if scalar_close(stored, value) {
             Some(false)
@@ -1156,10 +1201,25 @@ fn dimension(
     scope: &Scope<'_>,
     out: &mut Sketches,
 ) -> (bool, Option<ScalarDimension>) {
-    let bound = scope.parameters.iter().any(|candidate| {
-        &candidate.id == parameter && candidate.kind == Some(ValueKind::Quantity(quantity))
-    }) || out.parameters.iter().any(|minted| &minted.id == parameter)
-        || (reference && mint(parameter, quantity, owner, scope, out));
+    let held = scope
+        .parameters
+        .iter()
+        .find(|candidate| &candidate.id == parameter)
+        .map(|candidate| candidate.kind.as_ref())
+        .or_else(|| {
+            out.parameters
+                .iter()
+                .find(|minted| &minted.id == parameter)
+                .map(|minted| minted.kind.as_ref())
+        })
+        .flatten();
+    let bound = match cadmpeg_ir::design::parameter::dimension_binding(held, quantity, reference) {
+        cadmpeg_ir::design::parameter::DimensionBinding::Parameter => true,
+        cadmpeg_ir::design::parameter::DimensionBinding::Mint => {
+            mint(parameter, quantity, owner, scope, out)
+        }
+        cadmpeg_ir::design::parameter::DimensionBinding::Unbound => false,
+    };
     let value = if bound {
         ScalarDimension::bound(parameter.clone(), quantity)
     } else if reference {

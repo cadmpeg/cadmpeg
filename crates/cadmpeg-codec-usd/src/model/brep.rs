@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The neutral topology and carriers of B-rep records: the B-reps of a
-//! `BrepArray` prim (spec §17) and of the intrinsic primitives (spec §11.5).
+//! B-rep prim (spec §17) and of the intrinsic primitives (spec §11.5).
 //!
 //! Lengths are scaled to millimetres and angles to radians. Each analytic
 //! carrier keeps its record parameterization, so a parameter maps to the
 //! IR parameter by a positive factor: the length scale, the angle scale, or
 //! one.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -82,14 +84,6 @@ fn orthonormal(frame: &Frame, scale: f64) -> Result<(Point3, Vector3, Vector3), 
     Ok((Point3::new(x, y, z), *axis.as_raw(), *reference.as_raw()))
 }
 
-fn unit_factor(brep: &Brep, scale: f64, unit: brep_scale::ParamUnit) -> f64 {
-    match unit {
-        brep_scale::ParamUnit::Length => scale,
-        brep_scale::ParamUnit::Angle => brep.angle_scale,
-        brep_scale::ParamUnit::One => 1.0,
-    }
-}
-
 fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
     matches!(curve, (Catalog::Analytic, index)
     if matches!(
@@ -99,7 +93,7 @@ fn is_periodic_conic(brep: &Brep, curve: Reference) -> bool {
 }
 
 fn chart(brep: &Brep, surface: Reference, scale: f64) -> [f64; 2] {
-    brep_scale::chart_units(brep, surface).map(|unit| unit_factor(brep, scale, unit))
+    brep_scale::chart_units(brep, surface).map(|unit| unit.scale(scale, brep.angle_scale))
 }
 
 fn curve_geometry(
@@ -155,8 +149,11 @@ fn curve_geometry(
                 .iter()
                 .map(|point| finite_point(*point, scale).map(FinitePoint3::get))
                 .collect::<Result<Vec<_>, _>>()?;
-            let degree =
-                u32::try_from(record.order - 1).map_err(|_| "a curve order exceeds u32")?;
+            let degree = record
+                .order
+                .checked_sub(1)
+                .and_then(|order| u32::try_from(order).ok())
+                .ok_or("a curve order exceeds u32")?;
             let build = |periodic| {
                 NurbsPoles3::from_lanes(points.clone(), rational(&record.weights)).and_then(
                     |poles| NurbsCurve::new(degree, record.knots.clone(), poles, periodic),
@@ -301,11 +298,16 @@ fn pcurve_geometry(
                 .iter()
                 .map(|[u, v]| Point2::new(u * chart[0], v * chart[1]))
                 .collect::<Vec<_>>();
-            let degree = u32::try_from(record.order - 1).map_err(|_| "an order exceeds u32")?;
+            let degree = record
+                .order
+                .checked_sub(1)
+                .and_then(|order| u32::try_from(order).ok())
+                .ok_or("an order exceeds u32")?;
             let domain = [
                 *record
-                    .knots
-                    .get(record.order - 1)
+                    .order
+                    .checked_sub(1)
+                    .and_then(|at| record.knots.get(at))
                     .ok_or("a pcurve has too few knots")?,
                 *record
                     .knots
@@ -343,13 +345,7 @@ fn degenerate(brep: &Brep, edge: usize) -> bool {
     match record.curve {
         None => true,
         Some((Catalog::Nurbs, curve)) => brep.nurbs_curves.get(curve).is_some_and(|curve| {
-            curve.points.iter().all(|point| {
-                (0..3)
-                    .map(|axis| (point[axis] - position[axis]).powi(2))
-                    .sum::<f64>()
-                    .sqrt()
-                    <= brep.tolerance
-            })
+            crate::brep::stays_near(curve.points.iter().copied(), *position, brep.tolerance)
         }),
         Some((Catalog::Analytic, _)) => false,
     }
@@ -431,7 +427,11 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             regions.push(vec![shell]);
         }
     }
-    out.kind = Some(match (solids, regions.len() - solids) {
+    let sheets = regions
+        .len()
+        .checked_sub(solids)
+        .ok_or_else(|| "region count shrank below solid count".to_owned())?;
+    out.kind = Some(match (solids, sheets) {
         (0, _) => BodyKind::Sheet,
         (_, 0) => BodyKind::Solid,
         _ => BodyKind::General,
@@ -486,6 +486,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         let shape = surface_shape(brep, reference, scale, |profile| {
             curve_ids.get(&(catalog_key(profile.0), profile.1)).cloned()
         })?;
+        let surface_slot = out.surfaces.len();
         match shape {
             SurfaceShape::Solved(geometry) => out.surfaces.push(Surface::new(
                 surface_id.clone(),
@@ -504,7 +505,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         }
         surface_ids.insert(
             (catalog_key(reference.0), reference.1),
-            (surface_id, out.surfaces.len() - 1),
+            (surface_id, surface_slot),
         );
     }
 
@@ -546,11 +547,11 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         };
         let carrier = match record.curve {
             Some(curve) => {
-                let factor = unit_factor(brep, scale, brep_scale::curve_param_unit(brep, curve));
+                let factor =
+                    brep_scale::curve_param_unit(brep, curve).scale(scale, brep.angle_scale);
                 let mut range = record.range.map(|value| value * factor);
                 if is_periodic_conic(brep, curve) {
-                    let turns = (range[0] / std::f64::consts::TAU).floor();
-                    range = range.map(|value| value - turns * std::f64::consts::TAU);
+                    range = crate::brep::convert::first_turn(range);
                 }
                 if range[0].partial_cmp(&range[1]) != Some(std::cmp::Ordering::Less) {
                     return Err(format!(
@@ -785,6 +786,21 @@ fn decode_brep(
     (decoded, breps, issues)
 }
 
+/// The path of the B-rep prim that `prim` is a fallback of (spec §17.5,
+/// §17.6).
+fn shown_brep(prim: &crate::stage::Prim<'_>) -> Option<String> {
+    if let Some(path) = prim
+        .relationship_targets(crate::brep::solid::MESH_SOURCE)
+        .into_iter()
+        .next()
+    {
+        return Some(path);
+    }
+    let name = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY)?;
+    let (parent, _) = prim.path.rsplit_once('/')?;
+    Some(format!("{parent}/{name}"))
+}
+
 pub(super) fn merge_issues(dst: &mut crate::schema::Issues, src: Option<crate::schema::Issues>) {
     if let Some(issues) = src {
         dst.malformed.extend(issues.malformed);
@@ -823,21 +839,13 @@ fn brep_key(key: &str, ordinal: usize) -> String {
 
 impl super::Builder<'_, '_, '_, '_> {
     pub(super) fn is_fallback_brep(&mut self, prim: &crate::stage::Prim<'_>) -> bool {
-        let Some(name) = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY) else {
+        let Some(source) = shown_brep(prim).and_then(|path| self.stage.find(&path)) else {
             return false;
         };
-        let Some((parent, _)) = prim.path.rsplit_once('/') else {
-            return false;
-        };
-        let sibling = format!("{}/{name}", if parent.is_empty() { "" } else { parent });
-        let Some(sibling) = self.stage.find(&sibling) else {
-            return false;
-        };
-        sibling.type_name() == Some(crate::brep::solid::PRIM_TYPE)
-            && has_breps(&mut self.breps, sibling)
+        crate::brep::solid::is_brep_type(source.type_name()) && has_breps(&mut self.breps, source)
     }
 
-    /// The `BrepArray` child of a group prim whose other children are all its
+    /// The B-rep child of a group prim whose other children are all its
     /// fallbacks (spec §17.5), when its B-reps decode.
     pub(super) fn folded_brep(&mut self, prim: &crate::stage::Prim<'_>) -> Option<usize> {
         if !matches!(prim.type_name(), None | Some("Xform")) {
@@ -847,17 +855,16 @@ impl super::Builder<'_, '_, '_, '_> {
         let mut source = None;
         for child in &prim.children {
             let child_prim = stage.prims.get(*child)?;
-            if child_prim.type_name() == Some(crate::brep::solid::PRIM_TYPE) && source.is_none() {
+            if crate::brep::solid::is_brep_type(child_prim.type_name()) && source.is_none() {
                 source = Some(*child);
             }
         }
         let source = source?;
         let source_prim = stage.prims.get(source)?;
-        let name = &source_prim.name;
         let all_fallbacks = prim.children.iter().all(|child| {
             *child == source
                 || stage.prims.get(*child).is_some_and(|child| {
-                    child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
+                    shown_brep(child).as_ref() == Some(&source_prim.path)
                         || crate::schema::physics::is_primitive_collider(child, &mut self.issues)
                 })
         });
@@ -919,18 +926,46 @@ impl super::Builder<'_, '_, '_, '_> {
             }
         };
         if decoded.untransferred > 0 {
-            *self
+            let entry = self
                 .tallies
                 .brep_elements
                 .entry(prim.path.clone())
-                .or_default() += decoded.untransferred;
+                .or_default();
+            *entry = entry.checked_add(decoded.untransferred).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("brep element tally overflows")
+            })?;
+        }
+        if decoded.carriers > 0 {
+            let entry = self
+                .tallies
+                .brep_carriers
+                .entry(prim.path.clone())
+                .or_default();
+            *entry = entry.checked_add(decoded.carriers).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("brep carrier tally overflows")
+            })?;
+        }
+        if decoded.untraced_pcurves > 0 {
+            let entry = self
+                .tallies
+                .brep_untraced_pcurves
+                .entry(prim.path.clone())
+                .or_default();
+            *entry = entry.checked_add(decoded.untraced_pcurves).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("brep untraced pcurve tally overflows")
+            })?;
         }
         if decoded.underived_pcurves > 0 {
-            *self
+            let entry = self
                 .tallies
                 .brep_underived_pcurves
                 .entry(prim.path.clone())
-                .or_default() += decoded.underived_pcurves;
+                .or_default();
+            *entry = entry
+                .checked_add(decoded.underived_pcurves)
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("brep underived pcurve tally overflows")
+                })?;
         }
         let mut bodies = Vec::new();
         let mut keys: BTreeMap<usize, String> = BTreeMap::new();
@@ -940,6 +975,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 Ok(body) => {
                     if folded {
                         self.body_material(prim, &body_key, &body)?;
+                    }
+                    if self.reads_design() {
+                        let elements = self.elements.entry(prim.path.clone()).or_default();
+                        if let Some(places) = decoded.places.get(ordinal) {
+                            elements.add(&body_key, places);
+                        }
+                        elements.body.get_or_insert_with(|| body.to_string());
                     }
                     bodies.push(body);
                     keys.insert(ordinal, body_key);
@@ -958,7 +1000,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
         }
-        self.brep_subsets(prim, key, &decoded.faces, &keys, folded)?;
+        self.brep_subsets(prim, key, &decoded.places, &keys, folded)?;
         if let Some(body) = bodies.first() {
             for (ordinal, fallback) in fallbacks.iter().enumerate() {
                 let Some(fallback) = self.stage.prims.get(*fallback) else {
@@ -976,22 +1018,22 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(bodies)
     }
 
-    /// Binds the materials of the face and B-rep subsets of the `BrepArray`
-    /// prim `prim` (spec §17.4). `faces` gives the array face of each record
+    /// Binds the materials of the face and B-rep subsets of the B-rep
+    /// prim `prim` (spec §17.4). `places` gives the array face of each record
     /// face of each B-rep, and `keys` the body key of each imported B-rep.
     fn brep_subsets(
         &mut self,
         prim: &crate::stage::Prim<'_>,
         key: &str,
-        faces: &[Vec<usize>],
+        places: &[crate::brep::solid::Places],
         keys: &BTreeMap<usize, String>,
         folded: bool,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let by_face = std::cell::LazyCell::new(|| {
             let mut lookup = std::collections::HashMap::new();
-            for (brep, list) in faces.iter().enumerate() {
+            for (brep, places) in places.iter().enumerate() {
                 if let Some(key) = keys.get(&brep) {
-                    for (record, &face) in list.iter().enumerate() {
+                    for (record, &face) in places.faces.iter().enumerate() {
                         lookup.entry(face).or_insert((key, record));
                     }
                 }
@@ -1038,11 +1080,14 @@ impl super::Builder<'_, '_, '_, '_> {
                 };
             let bound = crate::schema::shading::direct_binding(child);
             let (Some(targets), Some((material, _))) = (targets, bound) else {
-                *self
+                let entry = self
                     .tallies
                     .brep_subsets
                     .entry(prim.path.clone())
-                    .or_default() += 1;
+                    .or_default();
+                *entry = entry.checked_add(1).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("brep subset tally overflows")
+                })?;
                 continue;
             };
             let Some(surface) = self.bound_surface(child, &material) else {
@@ -1096,6 +1141,7 @@ impl super::Builder<'_, '_, '_, '_> {
             format!("{key}/{}", prim.name)
         };
         let id = crate::ids::tessellation(&tessellation_key);
+        self.fallback_ids.insert(prim.path.clone(), id.to_string());
         let binding = crate::ids::appearance_binding(&format!("{tessellation_key}#fallback"));
         self.unconsumed_primvars(prim, super::Role::Mesh);
         let since = self.issues.malformed.len();

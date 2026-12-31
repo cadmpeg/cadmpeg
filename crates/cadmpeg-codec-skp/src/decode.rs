@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SketchUp` `.skp` document decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};

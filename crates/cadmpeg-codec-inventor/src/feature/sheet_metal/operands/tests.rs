@@ -185,3 +185,26 @@ fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction(
         PlateRefusal::SecondDirection
     );
 }
+
+#[test]
+fn attached_plate_admits_zero_inside_radius() {
+    use cadmpeg_ir::scalar::UnitVector3;
+    let fixture = Fixture::new();
+    let operands = plate(
+        &fixture.plate,
+        Some(&fixture.style),
+        |r| fixture.property(r),
+        |r| {
+            if r.index() == 25 {
+                Length::new(0.0)
+            } else {
+                Fixture::length(r)
+            }
+        },
+        Fixture::direction,
+        UnitVector3::Z_AXIS,
+        UnitVector3::X_AXIS,
+    )
+    .expect("zero inside radius");
+    assert_eq!(operands.inside_radius.get(), 0.0);
+}

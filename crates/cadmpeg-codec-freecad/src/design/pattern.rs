@@ -6,10 +6,10 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveReal};
 
 use super::axis_line::{self, Edges, ReadAxis};
 use super::operand::{Links, ReadLinePick, ReadSelection};
@@ -88,9 +88,18 @@ pub(super) enum ReadStage {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub(super) struct ReadPath {
+    pub(super) path: SketchId,
+    pub(super) count: u32,
+    pub(super) count_name: Option<&'static str>,
+    pub(super) span: Length,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum ReadLayout {
     Single(ReadStage),
     Stages(Vec<ReadMember>),
+    Path(ReadPath),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -241,7 +250,7 @@ pub(super) fn read(
                     name: object.name().clone(),
                     stage,
                 }),
-                ReadLayout::Stages(_) => return Ok(None),
+                ReadLayout::Stages(_) | ReadLayout::Path(_) => return Ok(None),
             }
         }
         ReadLayout::Stages(stages)
@@ -382,8 +391,8 @@ fn read_layout(
     let mode = required!(super::enumeration_selector(properties, "Mode", 0));
     if kind.ends_with("Scaled") {
         let factor = required!(PositiveReal::from_finite(required!(super::scalar_named(
-            ctx, properties, "Factor"
-        )?)));
+            properties, "Factor"
+        ))));
         return Ok((count >= 2).then_some(ReadLayout::Single(ReadStage::Scale { factor, count })));
     }
     if kind.ends_with("LinearPattern") {
@@ -469,8 +478,7 @@ pub(super) fn read_legacy_draft_array(
     let read_vector = |name: &str, types: &[&str]| {
         let vector = crate::native::property(properties, name)
             .filter(|p| types.contains(&p.type_name.as_str()))
-            .and_then(|p| p.sole_value("PropertyVector"))
-            .and_then(crate::facts::vector_value)?;
+            .and_then(crate::facts::sole_vector)?;
         let [x, y, z] = vector.get();
         Some(cadmpeg_ir::math::Vector3 { x, y, z })
     };
@@ -539,7 +547,7 @@ pub(super) fn read_legacy_draft_array(
                 Err(Some(error)) => return Err(error),
                 Err(None) => return Ok(None),
             };
-            let angle = required!(super::scalar_named(ctx, properties, "Angle")?);
+            let angle = required!(super::scalar_named(properties, "Angle"));
             if count > 1
                 && (angle.get() <= 0.0
                     || angle.get() > 360.0 + crate::product::array_layout::EPS_FULL_TURN_DEGREES)
@@ -586,6 +594,66 @@ pub(super) fn read_legacy_draft_array(
             join: fuse,
         },
         layout,
+        mode_is_read: true,
+    }))
+}
+
+pub(super) fn read_consumed_path_array(
+    ctx: &DecodeContext<'_>,
+    properties: &[&PropertyRecord],
+    sources: Sources<'_, '_>,
+) -> Result<Option<ReadPattern>, CodecError> {
+    let base_prop = required!(crate::native::property(properties, "Base"));
+    let [Some(link)] = base_prop.links() else {
+        return Ok(None);
+    };
+    if link.document().is_some() || !link.subelements().is_empty() {
+        return Ok(None);
+    }
+    let base_object = required!(link.object());
+    let base_feature = required!(sources.features.get(base_object)).clone();
+    let fuse = required!(super::bool_selector(ctx, properties, "Fuse", false)?);
+    let lookup = |target: &str| {
+        Some((
+            *sources.references.objects.get(target)?,
+            sources
+                .references
+                .properties_by_owner
+                .get(target)?
+                .as_slice(),
+        ))
+    };
+    let crate::product::array_layout::CopyLayout::Path {
+        path_object,
+        count,
+        span,
+        ..
+    } = (match crate::product::array_layout::read_path(ctx, properties, 1, lookup) {
+        Ok(layout) => layout,
+        Err(crate::product::copies::Refusal::Reason(_)) => return Ok(None),
+        Err(crate::product::copies::Refusal::Stop(error)) => return Err(error),
+    })
+    else {
+        return Ok(None);
+    };
+    let path = required!(SketchId::mint(format!(
+        "fcstd:design:sketch#{}",
+        crate::native::id_key(&path_object)
+    ))
+    .ok());
+    let span = required!(Length::new(span));
+    Ok(Some(ReadPattern {
+        seeds: ReadSeeds::WholeShape {
+            base: Some(base_feature),
+            originals: Vec::new(),
+            join: fuse,
+        },
+        layout: ReadLayout::Path(ReadPath {
+            path,
+            count,
+            count_name: Some("Count"),
+            span,
+        }),
         mode_is_read: true,
     }))
 }
@@ -682,14 +750,14 @@ pub(super) fn read_spacing(
         - 1;
     let spacing = match mode {
         0 => {
-            let extent = required!(super::scalar_named(ctx, properties, &name(extent))?);
+            let extent = required!(super::scalar_named(properties, &name(extent)));
             if count > 1 && extent.get() <= 0.0 {
                 return Ok(None);
             }
             ReadSpacing::Extent(extent)
         }
         1 => {
-            let offset = required!(super::scalar_named(ctx, properties, &name("Offset"))?);
+            let offset = required!(super::scalar_named(properties, &name("Offset")));
             let (mut spacings, mut pattern) = (Vec::new(), Vec::new());
             if count > 1 {
                 spacings = required!(list(&name("Spacings"))?);

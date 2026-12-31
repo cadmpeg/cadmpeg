@@ -7,6 +7,7 @@
 //! the companion source resolves it, and decodes a part or a subassembly
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::error::readable;
 use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
@@ -277,10 +278,15 @@ pub(crate) fn decode_assembly<'a>(
     let mut stopped = 0_usize;
     for inclusion in &model.inclusions {
         if expansion.occurrences >= expansion.limit {
-            stopped += 1;
+            stopped = stopped.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Alibre stopped occurrence count overflows")
+            })?;
             continue;
         }
-        expansion.occurrences += 1;
+        expansion.occurrences = expansion
+            .occurrences
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Alibre occurrence count overflows"))?;
         ctx.charge_entities(1, "place Alibre occurrence")?;
         let prototype = component(ctx, token, anchor, inclusion, &mut build, expansion)?;
         owned.push(place(
@@ -630,14 +636,21 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         .iter()
         .filter(|inclusion| inclusion.guid.is_none())
         .map(|inclusion| {
-            inclusion
+            let members = inclusion
                 .members
                 .iter()
-                .map(|member| usize::from(member.guid.is_some()) + usize::from(member.nested()))
-                .filter(|guids| *guids > 0)
-                .fold((0_usize, 0_usize), |(members, total), guids| {
-                    (members + 1, total + guids)
+                .filter(|member| member.guid.is_some() || member.nested())
+                .count();
+            let total = inclusion
+                .members
+                .iter()
+                .map(|member| match (member.guid.is_some(), member.nested()) {
+                    (true, true) => 2_usize,
+                    (true, false) | (false, true) => 1,
+                    (false, false) => 0,
                 })
+                .sum::<usize>();
+            (members, total)
         })
         .collect::<Vec<_>>();
     let members = guided.iter().map(|(members, _)| members).sum::<usize>();
@@ -741,6 +754,7 @@ fn component(
             build
                 .losses
                 .extend(merged.losses.into_iter().map(|mut loss| {
+                    // message-text: the text gets the file name after its first word
                     loss.message = match loss.message.strip_prefix("component ") {
                         Some(inner) => format!("component {file}/{inner}"),
                         None => format!("component {file}: {}", loss.message),
@@ -1045,10 +1059,22 @@ fn place(
             (true, Some(Answer::Component(target))) => occurrence
                 .overrides
                 .push(nested_visibility(&target.path, false)),
-            (true, _) => unread += 1,
-            (false, Some(Answer::Component(target))) => shown += usize::from(target.hidden),
-            (false, Some(Answer::Absent)) => absent += 1,
-            (false, Some(Answer::Unreached) | None) => {}
+            (true, _) => {
+                unread = unread
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Alibre unread member count overflows"))?;
+            }
+            (false, Some(Answer::Component(target))) if target.hidden => {
+                shown = shown
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Alibre shown member count overflows"))?;
+            }
+            (false, Some(Answer::Absent)) => {
+                absent = absent
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Alibre absent member count overflows"))?;
+            }
+            (false, Some(Answer::Component(_) | Answer::Unreached) | None) => {}
         }
     }
     for (count, counts) in [
@@ -1332,7 +1358,12 @@ fn mate(
     for (position, target) in [&constraint.first, second].into_iter().enumerate() {
         match operand(build, model, placed, owner, target, wanted) {
             Ok(operand) => operands.push(operand),
-            Err(reason) => reasons.push(format!("operand {}: {reason}", position + 1)),
+            Err(reason) => {
+                let label = position
+                    .checked_add(1)
+                    .map_or_else(|| format!("after {position}"), |n| n.to_string());
+                reasons.push(format!("operand {label}: {reason}"));
+            }
         }
     }
     let Ok([first, second]) = <[Operand; 2]>::try_from(operands) else {
@@ -1571,19 +1602,24 @@ fn configure(
                     .filter(|listed| *listed != inclusion.flexible);
                 let known = build.nested.get(prototype);
                 let mut nested = Vec::new();
-                let mut unread = 0_usize;
-                for member in inclusion.members.iter().filter(|member| member.nested()) {
-                    let hidden = hides(Some(configuration), member);
-                    if hidden == hides(Some(base), member) {
-                        continue;
-                    }
-                    match known.and_then(|members| answered(members, member).component()) {
-                        Some(target) => {
-                            nested.push(nested_visibility(&target.path, !hidden));
+                let unread = inclusion
+                    .members
+                    .iter()
+                    .filter(|member| member.nested())
+                    .filter(|member| {
+                        hides(Some(configuration), member) != hides(Some(base), member)
+                    })
+                    .map(|member| {
+                        let hidden = hides(Some(configuration), member);
+                        match known.and_then(|members| answered(members, member).component()) {
+                            Some(target) => {
+                                nested.push(nested_visibility(&target.path, !hidden));
+                                0_usize
+                            }
+                            None => 1_usize,
                         }
-                        None => unread += 1,
-                    }
-                }
+                    })
+                    .sum::<usize>();
                 if unread > 0 {
                     let count = build.nested_unread.entry(inclusion.id).or_default();
                     *count = (*count).max(unread);

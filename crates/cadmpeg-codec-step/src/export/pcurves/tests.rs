@@ -33,15 +33,7 @@ fn spline() -> PcurveGeometry {
 }
 
 fn circle() -> CurveGeometry {
-    CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .unwrap(),
-    ))
+    CurveGeometry::Solved(cadmpeg_test_support::model::xy_circle(1.0))
 }
 
 fn edge(range: [f64; 2]) -> Edge {
@@ -647,6 +639,115 @@ fn a_closed_edge_without_an_interval_directs_only_an_increasing_use_interval() {
             .unwrap();
         assert_eq!(directed, expected);
     }
+}
+
+#[test]
+fn a_nearly_closed_open_edge_probes_the_interior_before_flipping() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface};
+    use cadmpeg_ir::geometry::pcurve::CirclePcurve;
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+    use std::f64::consts::TAU;
+
+    let (mut ir, _, surface, mut edge) = cube_edge_with_pcurve(0.0, 1.0);
+    let radius = 5.0;
+    let gap = 1.0e-6;
+    let end_angle = TAU - gap / radius;
+    let start_pos = Point3::new(radius, 0.0, 0.0);
+    let end_pos = Point3::new(radius * end_angle.cos(), radius * end_angle.sin(), 0.0);
+    let start_v = edge.ends.as_ref().unwrap().start.clone();
+    let end_v = edge.ends.as_ref().unwrap().end.clone();
+    let start_p = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == start_v)
+        .unwrap()
+        .point
+        .clone();
+    let end_p = ir
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == end_v)
+        .unwrap()
+        .point
+        .clone();
+    for (pid, pos) in [(start_p, start_pos), (end_p, end_pos)] {
+        ir.geometry
+            .points
+            .iter_mut()
+            .find(|p| p.id == pid)
+            .unwrap()
+            .set_position(cadmpeg_ir::scalar::FinitePoint3::new(pos).unwrap());
+    }
+    for vid in [start_v, end_v] {
+        ir.geometry
+            .vertices
+            .iter_mut()
+            .find(|v| v.id == vid)
+            .unwrap()
+            .tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5);
+    }
+    let curve_id = edge.curve().unwrap().clone();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|c| c.id == curve_id)
+        .unwrap()
+        .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .unwrap(),
+    ));
+    edge.set_param_range(Some(ParameterInterval::new([0.0, end_angle]).unwrap()));
+    ir.geometry.edges[0] = edge.clone();
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|s| s.id.as_str() == surface)
+        .unwrap()
+        .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    // Place pcurve endpoints slightly past the opposite vertices:
+    // at_first is ~0.1e-6 from end_pos and ~0.9e-6 from start_pos;
+    // at_second is ~0.1e-6 from start_pos and ~1.1e-6 from end_pos.
+    // So against (~0.1e-6) < along (~1.1e-6) while both <= allowance (1e-5).
+    let use_range = [-0.9e-6 / radius, TAU + 0.1e-6 / radius];
+    let pcurve = PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            radius,
+        )
+        .unwrap(),
+    );
+    let builder = super::super::Builder::new(
+        &ir,
+        crate::StepSchema::Ap214,
+        HashSet::new(),
+        crate::test_support::write_context(),
+    )
+    .unwrap();
+    let directed = builder
+        .directed_use_range(
+            &pcurve,
+            Some(DirectedParameterRange::new(use_range).unwrap()),
+            &surface,
+            &edge,
+        )
+        .unwrap();
+    assert_eq!(directed, Some(use_range));
 }
 
 #[test]

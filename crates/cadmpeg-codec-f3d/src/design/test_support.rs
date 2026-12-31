@@ -167,6 +167,68 @@ pub(crate) fn parameter_record(
     out
 }
 
+/// A millimetre dimension parameter of record 20 that record 21 owns, in the
+/// stream `f3d:A`.
+pub(crate) fn millimetre_parameter(
+    source_ordinal: u32,
+    source_kind: &str,
+    expression: &str,
+    name: &str,
+    evaluated_value: f64,
+) -> cadmpeg_f3d_native::records::parameters::DesignParameter {
+    dimension_parameter(
+        (source_ordinal, source_kind),
+        expression,
+        name,
+        (evaluated_value, "mm"),
+    )
+}
+
+/// [`millimetre_parameter`] with a stated unit.
+pub(crate) fn dimension_parameter(
+    (source_ordinal, source_kind): (u32, &str),
+    expression: &str,
+    name: &str,
+    (evaluated_value, unit): (f64, &str),
+) -> cadmpeg_f3d_native::records::parameters::DesignParameter {
+    use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
+    use cadmpeg_f3d_native::records::parameters::{
+        DesignParameter, DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
+    };
+
+    DesignParameter::try_from(DesignParameterDraft {
+        id: "f3d:A:design-parameter#20".into(),
+        byte_offset: 0,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "305".to_owned(),
+        )
+        .unwrap(),
+        record_index: 20,
+        source_ordinal,
+        source: DesignParameterSource::new(
+            source_kind.into(),
+            Some(21),
+            Some(Located {
+                value: DesignParameterDiscriminator::Code0,
+                offset: 22,
+            }),
+        )
+        .unwrap(),
+        expression: expression.into(),
+        expression_offset: 40,
+        source_kind_offset: 60,
+        unit: Some(RecordedValue {
+            value: unit.into(),
+            offset: 70,
+        }),
+        name: name.into(),
+        name_offset: 80,
+        evaluated_value,
+        evaluated_value_offset: 90,
+    })
+    .unwrap()
+}
+
 pub(crate) fn parameter_owner_frame() -> Vec<u8> {
     let mut frame = counted_reference_record(104, *b"292", 44, 1, 12);
     frame[35..39].copy_from_slice(&2u32.to_le_bytes());
@@ -605,7 +667,7 @@ pub(crate) fn selection_envelope_head(
     bytes.push(1);
     bytes.extend_from_slice(&u64::from(target).to_le_bytes());
     if let Some(type_id) = type_id {
-        crate::test_support::lp_ascii(&mut bytes, type_id);
+        cadmpeg_test_support::bytes::push_lp(&mut bytes, type_id);
     }
     bytes.extend_from_slice(&[0; 2]);
     bytes.extend_from_slice(&presence.to_le_bytes());

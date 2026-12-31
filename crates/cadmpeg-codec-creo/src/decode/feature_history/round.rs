@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Round and chamfer radius reconstruction from support geometry.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::surfaces::prototypes::{prototype_scalar, unique_surface_prototype_associations};
 use super::selections::affected_geometry;
@@ -12,9 +13,9 @@ use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::feature::dimensions::RoundDimensionRadius;
 use crate::plane::PlaneEquation;
 use crate::surface::{SurfaceParameterRecord, Type24RoundEnvelope};
-use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
@@ -67,14 +68,19 @@ fn support_pairs(
     parallel_tolerance: f64,
 ) -> impl Iterator<Item = SupportPair> + '_ {
     supports.iter().enumerate().flat_map(move |(index, first)| {
-        supports[index + 1..].iter().filter_map(move |second| {
-            let (normal, gap) = parallel_gap(*first, *second, parallel_tolerance)?;
-            Some(SupportPair {
-                planes: [*first, *second],
-                normal,
-                radius: 0.5 * gap,
+        index
+            .checked_add(1_usize)
+            .and_then(|start| supports.get(start..))
+            .into_iter()
+            .flatten()
+            .filter_map(move |second| {
+                let (normal, gap) = parallel_gap(*first, *second, parallel_tolerance)?;
+                Some(SupportPair {
+                    planes: [*first, *second],
+                    normal,
+                    radius: 0.5 * gap,
+                })
             })
-        })
     })
 }
 
@@ -108,19 +114,21 @@ pub(in super::super) fn slot_fillet_cylinder(
         })
         .collect::<Vec<_>>();
     let mut first_candidate: Option<CylinderEquation> = None;
-    for first in 0..midplanes.len() {
-        for second in first + 1..midplanes.len() {
-            let radius = midplanes[first].1;
-            let scale = radius.max(midplanes[second].1);
-            if (midplanes[second].1 - radius).abs() > EPS_GEOMETRY_AGREEMENT * scale
-                || dot(midplanes[first].0.normal, midplanes[second].0.normal).abs()
-                    > 1.0 - EPS_GEOMETRY_AGREEMENT
+    for (index, &(first_plane, radius)) in midplanes.iter().enumerate() {
+        let Some(rest) = index
+            .checked_add(1_usize)
+            .and_then(|start| midplanes.get(start..))
+        else {
+            continue;
+        };
+        for &(second_plane, second_radius) in rest {
+            let scale = radius.max(second_radius);
+            if (second_radius - radius).abs() > EPS_GEOMETRY_AGREEMENT * scale
+                || dot(first_plane.normal, second_plane.normal).abs() > 1.0 - EPS_GEOMETRY_AGREEMENT
             {
                 continue;
             }
-            let Some(origin) =
-                solve_planes(&[cap_planes[0], midplanes[first].0, midplanes[second].0])
-            else {
+            let Some(origin) = solve_planes(&[cap_planes[0], first_plane, second_plane]) else {
                 continue;
             };
             let tangent_to_all = support_planes.iter().all(|plane| {
@@ -138,7 +146,7 @@ pub(in super::super) fn slot_fillet_cylinder(
                 let candidate = CylinderEquation {
                     origin,
                     axis,
-                    ref_direction: midplanes[first].0.normal,
+                    ref_direction: first_plane.normal,
                     radius,
                 };
                 if let Some(first) = first_candidate {
@@ -149,14 +157,8 @@ pub(in super::super) fn slot_fillet_cylinder(
                         && (dot(candidate.axis, first.axis).abs() - 1.0).abs()
                             <= EPS_NORMAL_ALIGNMENT
                         && dot(
-                            <[f64; 3]>::from(
-                                cadmpeg_ir::math::Vector3::from(origin_delta)
-                                    .cross(cadmpeg_ir::math::Vector3::from(first.axis)),
-                            ),
-                            <[f64; 3]>::from(
-                                cadmpeg_ir::math::Vector3::from(origin_delta)
-                                    .cross(cadmpeg_ir::math::Vector3::from(first.axis)),
-                            ),
+                            crate::vecmath::cross(origin_delta, first.axis),
+                            crate::vecmath::cross(origin_delta, first.axis),
                         )
                         .sqrt()
                             <= EPS_CYLINDER_FIT * scale)
@@ -401,7 +403,7 @@ pub(in super::super) fn round_constant_radius(
                         "Round feature {feature_id} keeps stated design radius {} over disagreeing generated surface radii",
                         radius.get()
                     ),
-                );
+                )?;
             }
             return Ok(Some(radius.get()));
         }
@@ -421,7 +423,7 @@ pub(in super::super) fn round_constant_radius(
                     "Round feature {feature_id} keeps direct radius {} over disagreeing placed cylinder radii",
                     radius.get()
                 ),
-            );
+            )?;
         }
         return Ok(Some(radius.get()));
     }

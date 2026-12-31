@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved revolution B-rep transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::feature_history::axes::revolution_axis_for_transfer;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -11,7 +13,7 @@ use super::pcurves::{
     add_extrusion_pcurve, revolution_face_sense, revolution_profile_boundary_pcurve,
     revolved_brep_surface, RevolutionBoundary, SweptPcurve,
 };
-use super::profiles::{extrusion_profile_signed_area, resolved_sketch_profiles};
+use super::profiles::{extrusion_profile_signed_area, resolved_sketch_profiles_with_reason};
 use super::surfaces::revolved_section_circle;
 use crate::container::ContainerScan;
 use crate::decode::sketch_transfer::recipe::{
@@ -40,10 +42,7 @@ fn revolution_identity<I>(
 where
     I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>,
 {
-    crate::identity::compose_checked(
-        &crate::identity::FEATURE_REVOLUTION,
-        format_args!("{feature_id}:{suffix}"),
-    )
+    super::feature_brep_identity(&crate::identity::FEATURE_REVOLUTION, feature_id, suffix)
 }
 
 fn push_revolution_loss(
@@ -71,12 +70,14 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let mut transferred = 0;
+    let counts = definition_id_counts(scan);
+    let native_solid_features = super::revolution_carriers::native_solid_feature_ids(scan, ir);
+    let mut transferred = 0_usize;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
-        if super::revolution_carriers::native_solid_contains_feature(scan, ir, feature_id) {
+        if native_solid_features.contains(&feature_id) {
             continue;
         }
         if feature_section_sweep_semantics_conflict(scan, feature_id)
@@ -116,15 +117,22 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             skip("has no resolved axis; its B-rep was skipped");
             continue;
         };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };
-        let Some(mut profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 2)?
-        else {
-            skip("has a section profile that is not a closed chain of resolved curves; its B-rep was skipped");
-            continue;
-        };
+        let mut profiles =
+            match resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id, 2)? {
+                Ok(profiles) => profiles,
+                Err(reason) => {
+                    losses.push(
+                        crate::loss::CreoLossCode::BrepTransferIncomplete.note(format!(
+                            "Revolution feature {feature_id} {reason}; its B-rep was skipped."
+                        )),
+                    );
+                    continue;
+                }
+            };
         let [profile] = profiles.as_mut_slice() else {
             skip("has a section of several closed profiles; its B-rep was skipped");
             continue;
@@ -133,26 +141,55 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             skip("has a section profile that encloses no area; its B-rep was skipped");
             continue;
         };
-        let vertex_curves = profile
-            .iter()
-            .map(|entity| revolved_section_circle(transform, entity.start(), &axis))
-            .collect::<Vec<_>>();
-        let circles_along_normal = vertex_curves
-            .iter()
-            .map(|circle| {
-                circle
-                    .as_ref()
-                    .is_some_and(|circle| circle.leaves_along(transform.normal_vector()))
-            })
-            .collect::<Vec<_>>();
+        let mut vertex_curves = Vec::with_capacity(profile.len());
+        let mut circles_along_normal = Vec::with_capacity(profile.len());
+        let mut invalid_vertex_curve = false;
+        for entity in profile.iter() {
+            match revolved_section_circle(transform, entity.start(), &axis) {
+                Some(circle) => {
+                    let along_normal = circle.leaves_along(transform.normal_vector());
+                    let Ok(geometry) = cadmpeg_ir::geometry::CurveGeometry::try_from(circle) else {
+                        invalid_vertex_curve = true;
+                        break;
+                    };
+                    vertex_curves.push(Some(geometry));
+                    circles_along_normal.push(along_normal);
+                }
+                None => {
+                    vertex_curves.push(None);
+                    circles_along_normal.push(false);
+                }
+            }
+        }
+        if invalid_vertex_curve {
+            skip("has a vertex orbit circle with invalid curve parameters; its B-rep was skipped");
+            continue;
+        }
         let mut refusal = crate::lane_refusal::LaneRefusals::new();
         let mut surfaces = Vec::new();
         let mut complete = true;
+        let count = profile.len();
         for (index, entity) in profile.iter().enumerate() {
+            let next = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(count))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("revolution profile index overflow")
+                })?;
             let Some(geometry) = entity.geometry().to_sketch() else {
                 complete = false;
                 break;
             };
+            if vertex_curves[index].is_none()
+                && vertex_curves[next].is_none()
+                && matches!(
+                    geometry,
+                    crate::decode::section::SectionGeometry::Line { .. }
+                )
+            {
+                surfaces.push(None);
+                continue;
+            }
             let Some(surface) = revolved_brep_surface(
                 transform,
                 &geometry,
@@ -164,7 +201,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 complete = false;
                 break;
             };
-            surfaces.push(surface);
+            surfaces.push(Some(surface));
         }
         let surface_geometries = complete.then_some(surfaces);
         let Some(surface_geometries) = surface_geometries else {
@@ -180,8 +217,23 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let mut boundary_rows = Vec::new();
         let mut complete = true;
         for (index, segment) in profile.iter().enumerate() {
-            let next = (index + 1) % profile.len();
-            if vertex_curves[index].is_none() && vertex_curves[next].is_none() {
+            let Some(surface_geometry) = surface_geometries[index].as_ref() else {
+                boundary_rows.push(Vec::new());
+                continue;
+            };
+            let next = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(count))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("revolution profile index overflow")
+                })?;
+            if vertex_curves[index].is_none()
+                && vertex_curves[next].is_none()
+                && matches!(
+                    segment.geometry(),
+                    super::profiles::ProfileGeometry::Line { .. }
+                )
+            {
                 complete = false;
                 break;
             }
@@ -210,7 +262,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 let Some(row) = PrevalidatedRevolutionBoundary::new(
                     transform,
                     segment,
-                    &surface_geometries[index],
+                    surface_geometry,
                     &axis,
                     (section_point, boundary),
                     &mut diagnostics,
@@ -240,6 +292,10 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let mut face_senses = Vec::new();
         let mut complete = true;
         for (index, (segment, surface)) in profile.iter().zip(&surface_geometries).enumerate() {
+            let Some(surface) = surface.as_ref() else {
+                face_senses.push(None);
+                continue;
+            };
             let Some(sense) = revolution_face_sense(
                 ctx,
                 transform,
@@ -258,7 +314,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 complete = false;
                 break;
             };
-            face_senses.push(sense);
+            face_senses.push(Some(sense));
         }
         let face_senses = complete.then_some(face_senses);
         let Some(face_senses) = face_senses else {
@@ -274,25 +330,14 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         let region_id: RegionId = revolution_identity(feature_id, "region")?;
         let shell_id: ShellId = revolution_identity(feature_id, "shell")?;
         let count = profile.len();
+        let mut vertices = ctx.alloc_filled(count, None, "creo revolution profile vertices")?;
         let mut edges = ctx.alloc_filled(count, None, "creo revolution profile edges")?;
         for (index, (entity, curve_geometry)) in profile.iter().zip(vertex_curves).enumerate() {
-            let Some(curve_geometry) = curve_geometry else {
-                continue;
-            };
-            let Ok(curve_geometry) = cadmpeg_ir::geometry::CurveGeometry::try_from(curve_geometry)
-            else {
-                continue;
-            };
-            let curve_id: CurveId =
-                revolution_identity(feature_id, format_args!("curve:vertex:{index}"))?;
             let point_id: PointId =
                 revolution_identity(feature_id, format_args!("point:vertex:{index}"))?;
             let vertex_id: VertexId =
                 revolution_identity(feature_id, format_args!("vertex:{index}"))?;
-            let edge_id: EdgeId =
-                revolution_identity(feature_id, format_args!("edge:vertex:{index}"))?;
             let position = section_point_in_model(transform, entity.start());
-            source_carriers.admit_curve(ctx, ir, Curve::new(curve_id.clone(), curve_geometry))?;
             let finite_position = cadmpeg_ir::scalar::FinitePoint3::new(Point3::from(position))
                 .ok_or(Point::NON_FINITE_POSITION)
                 .map_err(cadmpeg_core::CodecError::malformed)?;
@@ -300,6 +345,15 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             source_carriers.admit_point(ir, Point::new(point_id.clone(), finite_position, None))?;
             ctx.charge_entities(1, "admit Creo model vertices")?;
             source_carriers.admit_vertex(ir, Vertex::new(vertex_id.clone(), point_id));
+            vertices[index] = Some(vertex_id.clone());
+            let Some(curve_geometry) = curve_geometry else {
+                continue;
+            };
+            let curve_id: CurveId =
+                revolution_identity(feature_id, format_args!("curve:vertex:{index}"))?;
+            let edge_id: EdgeId =
+                revolution_identity(feature_id, format_args!("edge:vertex:{index}"))?;
+            source_carriers.admit_curve(ctx, ir, Curve::new(curve_id.clone(), curve_geometry))?;
             ctx.charge_entities(1, "admit Creo model edges")?;
             source_carriers.admit_edge(
                 ctx,
@@ -328,7 +382,15 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             .zip(boundaries)
             .enumerate()
         {
-            let next = (index + 1) % count;
+            let (Some(surface_geometry), Some(face_sense)) = (surface_geometry, face_sense) else {
+                continue;
+            };
+            let next = index
+                .checked_add(1)
+                .and_then(|next| next.checked_rem(count))
+                .ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("revolution segment index overflow")
+                })?;
             let surface_id: SurfaceId =
                 revolution_identity(feature_id, format_args!("surface:{index}"))?;
             let face_id: FaceId = revolution_identity(feature_id, format_args!("face:{index}"))?;
@@ -338,15 +400,17 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 Surface::new(surface_id.clone(), surface_geometry),
             )?;
             let mut loops = Vec::new();
+            let mut emitted_boundaries = [false; 2];
             for PrevalidatedRevolutionBoundary {
                 boundary,
                 geometry: pcurve_geometry,
             } in boundaries
             {
-                let (vertex_index, along_normal) = match boundary {
-                    RevolutionBoundary::Start => (index, area.get() < 0.0),
-                    RevolutionBoundary::End => (next, area.get() > 0.0),
+                let (vertex_index, along_normal, slot) = match boundary {
+                    RevolutionBoundary::Start => (index, area.get() < 0.0, 0),
+                    RevolutionBoundary::End => (next, area.get() > 0.0, 1),
                 };
+                emitted_boundaries[slot] = true;
                 let sense = if circles_along_normal[vertex_index] == along_normal {
                     Sense::Forward
                 } else {
@@ -361,7 +425,21 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 let coedge_id: CoedgeId =
                     revolution_identity(feature_id, format_args!("coedge:{index}:{boundary_key}"))?;
                 let radial_index = match boundary {
-                    RevolutionBoundary::Start => (index + count - 1) % count,
+                    RevolutionBoundary::Start => {
+                        if index == 0 {
+                            count.checked_sub(1).ok_or_else(|| {
+                                cadmpeg_core::CodecError::malformed(
+                                    "revolution radial index underflow",
+                                )
+                            })?
+                        } else {
+                            index.checked_sub(1).ok_or_else(|| {
+                                cadmpeg_core::CodecError::malformed(
+                                    "revolution radial index underflow",
+                                )
+                            })?
+                        }
+                    }
                     RevolutionBoundary::End => next,
                 };
                 let radial_boundary = boundary.opposite().key();
@@ -411,6 +489,30 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 )?;
                 loops.push(loop_id);
             }
+            for (slot, vertex_index, boundary) in [
+                (0, index, RevolutionBoundary::Start),
+                (1, next, RevolutionBoundary::End),
+            ] {
+                if emitted_boundaries[slot] || edges[vertex_index].is_some() {
+                    continue;
+                }
+                let Some(vertex_id) = vertices[vertex_index].clone() else {
+                    continue;
+                };
+                let boundary_key = boundary.key();
+                let loop_id: LoopId =
+                    revolution_identity(feature_id, format_args!("loop:{index}:{boundary_key}"))?;
+                ctx.charge_entities(1, "admit Creo model loops")?;
+                ir.geometry.loops.push(IrLoop {
+                    id: loop_id.clone(),
+                    face: face_id.clone(),
+                    boundary: cadmpeg_ir::topology::LoopBoundary::Vertex {
+                        vertex: vertex_id,
+                        pcurves: Vec::new(),
+                    },
+                });
+                loops.push(loop_id);
+            }
             ctx.charge_entities(1, "admit Creo model faces")?;
             source_carriers.admit_face(
                 ir,
@@ -439,7 +541,9 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
         ));
         ctx.charge_entities(1, "admit Creo model bodies")?;
         source_carriers.admit_body(ir, Body::new(body_id, BodyKind::Solid))?;
-        transferred += 1;
+        transferred = transferred.checked_add(1).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("revolution B-rep transfer count overflow")
+        })?;
     }
     Ok(transferred)
 }

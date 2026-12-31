@@ -5,7 +5,7 @@
 //! definition of the array as its component, so the layout is in the frame of
 //! the copies.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
@@ -14,7 +14,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern};
 use cadmpeg_ir::design::ops::shared::{
@@ -30,8 +30,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
-use super::super::stored::{StoredParameter, StoredValue};
-use super::super::{feature_id, parameter_id, ParameterPlace};
+use super::super::component_parameters;
+use super::super::feature_id;
+use super::super::stored::StoredParameter;
 use super::operations::{dimension, linear_layout, Parameters};
 use super::{joints, Source};
 use crate::loss::FreecadLossCode;
@@ -43,19 +44,25 @@ const AXES: [&str; 3] = ["x", "y", "z"];
 pub(super) fn parameters(
     patterns: &[CopyPattern],
     objects: &[ObjectRecord],
+    properties: &[PropertyRecord],
+    reads: &[StoredParameter],
+    existing_minted: &[StoredParameter],
     source: &Source<'_>,
-    existing: &BTreeSet<ParameterId>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<StoredParameter>, CodecError> {
     let mut parameters = Vec::new();
     if patterns.is_empty() {
         return Ok(parameters);
     }
+    let (mut existing, mut existing_owned) =
+        component_parameters::seed_existing(reads.iter().chain(existing_minted));
     let by_id = objects
         .iter()
         .map(|object| (object.id().as_str(), object))
         .collect::<HashMap<_, _>>();
+    let mut targets = HashSet::new();
     for pattern in patterns {
+        targets.insert(pattern.object.as_str());
         let (Some(&object), Some(engine)) = (
             by_id.get(pattern.object.as_str()),
             source.property(&pattern.object, "ExpressionEngine"),
@@ -63,7 +70,6 @@ pub(super) fn parameters(
             continue;
         };
         let owner = feature_id(object)?;
-        let mut stated = BTreeSet::new();
         for binding in engine.bindings() {
             let Some(expression) = binding.expression else {
                 continue;
@@ -78,67 +84,39 @@ pub(super) fn parameters(
             else {
                 continue;
             };
-            let Some(value) = value(property, component) else {
+            let two = component.map(|component| [name, component]);
+            let one = [name];
+            let component_path = two.as_ref().map_or(&one[..], |pair| &pair[..]);
+            let Some(read) =
+                component_parameters::component(&[property], component_path, false, false, true)
+            else {
                 losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
                     "array {} binds {path}, which is no one number; the pattern states its stored value",
                     pattern.object
                 )));
                 continue;
             };
-            let id = parameter_id(object, ParameterPlace::Property(path))?;
-            if existing.contains(&id) || !stated.insert(path) {
-                continue;
-            }
-            let position = u32::try_from(property.order)
-                .map_err(|_| CodecError::malformed("FreeCAD parameter ordinal overflow"))?;
-            parameters.push(StoredParameter {
-                id,
-                owner: Some(owner.clone()),
-                position,
-                name: path.to_owned(),
-                expression: expression.to_owned(),
-                value: Some(value),
-                properties: BTreeMap::from([(
-                    cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                    engine.id.clone(),
-                )]),
-                native_ref: Some(property.id.clone()),
-            });
+            component_parameters::push_bound_parameter(
+                &mut parameters,
+                (&mut existing, &mut existing_owned),
+                object,
+                Some(owner.clone()),
+                path,
+                read,
+                Some((engine.id.as_str(), expression)),
+            )?;
         }
     }
+    component_parameters::append_referenced(
+        &mut parameters,
+        &mut existing,
+        &mut existing_owned,
+        objects,
+        properties,
+        reads,
+        &targets,
+    )?;
     Ok(parameters)
-}
-
-fn value(property: &PropertyRecord, component: Option<&str>) -> Option<StoredValue> {
-    let number = |text: &str| text.parse::<f64>().ok();
-    match (property.type_name.as_str(), component) {
-        ("App::PropertyInteger", None) => property
-            .sole_value("Integer")?
-            .attributes
-            .get("value")?
-            .parse::<i64>()
-            .ok()
-            .map(StoredValue::Integer),
-        ("App::PropertyAngle", None) => {
-            Angle::new(number(property.sole_value("Float")?.attributes.get("value")?)?.to_radians())
-                .map(StoredValue::Angle)
-        }
-        (kind, Some(component)) => {
-            let stored = property.sole_value("PropertyVector")?;
-            let number = number(stored.attributes.get(match component {
-                "x" => "valueX",
-                "y" => "valueY",
-                "z" => "valueZ",
-                _ => return None,
-            })?)?;
-            match kind {
-                "App::PropertyVectorDistance" => Length::new(number).map(StoredValue::Length),
-                "App::PropertyVector" => FiniteReal::new(number).map(StoredValue::Real),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
 }
 
 impl CopyLayout {
@@ -159,6 +137,7 @@ pub(super) fn project(
     patterns: &[CopyPattern],
     features: &mut [Feature],
     parameters: &Parameters<'_>,
+    spanned: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
 ) {
     if patterns.is_empty() {
@@ -209,7 +188,8 @@ pub(super) fn project(
             );
         }
         feature.definition.operation = operation;
-        feature.component = Some(definition.id.clone());
+        feature.component = (spanned.len() > 1 && spanned.contains(definition.id.as_str()))
+            .then(|| definition.id.clone());
     }
 }
 
@@ -436,7 +416,8 @@ mod tests {
     use crate::product::array_layout::{CopyLayout, CopyPattern, CopyRun};
 
     use super::super::Source;
-    use super::parameters;
+    use super::{feature_id, parameters, StoredParameter};
+    use cadmpeg_ir::design::ids::ParameterId;
 
     fn prop(
         owner: &str,
@@ -546,8 +527,10 @@ mod tests {
         let params = parameters(
             &[ortho_pattern("fcstd:native:object#Arr")],
             &objects,
+            &properties,
+            &[],
+            &[],
             &source,
-            &std::collections::BTreeSet::new(),
             &mut losses,
         )
         .unwrap();
@@ -593,8 +576,10 @@ mod tests {
         let params = parameters(
             &[ortho_pattern("fcstd:native:object#Arr")],
             &objects,
+            &properties,
+            &[],
+            &[],
             &source,
-            &std::collections::BTreeSet::new(),
             &mut losses,
         )
         .unwrap();
@@ -666,5 +651,76 @@ mod tests {
                 .map(|p| p.id.as_str())
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn incoming_spreadsheet_reference_to_draft_array_mints_owned_parameter() {
+        let mut sheet = object("Sheet");
+        sheet.type_name = "Spreadsheet::Sheet".to_owned();
+        let objects = [object("Arr"), sheet];
+        let properties = [
+            prop(
+                "fcstd:native:object#Arr",
+                "NumberX",
+                "App::PropertyInteger",
+                3,
+                vec![val("Integer", &[("value", "2")])],
+            ),
+            prop(
+                "fcstd:native:object#Arr",
+                "IntervalX",
+                "App::PropertyVectorDistance",
+                4,
+                vec![val(
+                    "PropertyVector",
+                    &[("valueX", "20"), ("valueY", "0"), ("valueZ", "0")],
+                )],
+            ),
+        ];
+        let reads = [
+            StoredParameter {
+                id: ParameterId::mint("fcstd:design:parameter#Sheet:cell:A1".to_owned()).unwrap(),
+                owner: Some(feature_id(&objects[1]).unwrap()),
+                position: 0,
+                name: "A1".to_owned(),
+                expression: "=Arr.NumberX".to_owned(),
+                value: None,
+                properties: BTreeMap::new(),
+                native_ref: None,
+            },
+            StoredParameter {
+                id: ParameterId::mint("fcstd:design:parameter#Sheet:cell:A2".to_owned()).unwrap(),
+                owner: Some(feature_id(&objects[1]).unwrap()),
+                position: 1,
+                name: "A2".to_owned(),
+                expression: "=Arr.IntervalX.x".to_owned(),
+                value: None,
+                properties: BTreeMap::new(),
+                native_ref: None,
+            },
+        ];
+        let source = Source::of(
+            &objects,
+            &properties,
+            crate::persistence::Vocabulary::Objects,
+        );
+        let mut losses = Vec::new();
+        let params = parameters(
+            &[ortho_pattern("fcstd:native:object#Arr")],
+            &objects,
+            &properties,
+            &reads,
+            &[],
+            &source,
+            &mut losses,
+        )
+        .unwrap();
+        let owner = feature_id(&objects[0]).unwrap();
+        let by_name: BTreeMap<_, _> = params
+            .iter()
+            .map(|p| (p.name.as_str(), (p.owner.as_ref(), p.position)))
+            .collect();
+        assert_eq!(by_name.get("NumberX"), Some(&(Some(&owner), 3)));
+        assert_eq!(by_name.get("IntervalX.x"), Some(&(Some(&owner), 4)));
     }
 }

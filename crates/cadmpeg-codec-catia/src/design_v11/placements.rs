@@ -7,6 +7,8 @@
 //! geometry, a definition whose reading is assumed, and then a sketch whose
 //! normal can be opposite to that of the plane.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, CurveValue, FrameValue, PlaneValue};
@@ -37,6 +39,14 @@ pub(crate) struct Position {
 
 fn point3(at: Vector3) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(at.x, at.y, at.z))
+}
+
+fn add_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+fn sub_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z)
 }
 
 impl Placed {
@@ -156,7 +166,7 @@ fn plane(origin: Vector3, normal: UnitVector3) -> Placed {
 fn segment(start: Vector3, end: Vector3) -> Option<LineAt> {
     Some(LineAt {
         origin: start,
-        direction: UnitVector3::normalized(end - start)?,
+        direction: UnitVector3::normalized(sub_vec(end, start))?,
         ends: Some([start, end]),
     })
 }
@@ -203,7 +213,10 @@ pub(super) const fn principal(plane: PrincipalPlane) -> PlaneAt {
 impl FrameAt {
     fn vector(self, [x, y, z]: [f64; 3]) -> Vector3 {
         let [along_x, along_y, along_z] = self.axes.map(|axis| *axis.as_raw());
-        along_x.scale(x) + along_y.scale(y) + along_z.scale(z)
+        add_vec(
+            add_vec(along_x.scale(x), along_y.scale(y)),
+            along_z.scale(z),
+        )
     }
 }
 
@@ -310,7 +323,7 @@ impl<'r, 'a> Placements<'r, 'a> {
         let record = definition_record(self.named, record)?;
         let mut definition = Definition {
             assumed: !settled_definition(self.named, record),
-            depth: depth + 1,
+            depth: depth.checked_add(1)?,
             record,
         };
         let at = match definition.record.class() {
@@ -378,12 +391,15 @@ impl<'r, 'a> Placements<'r, 'a> {
     /// The frame of the twelve coordinates that an axis system stores, with
     /// its x and y axes made perpendicular to its z axis.
     fn coordinates(&self, record: &NamedRecord<'a>) -> Option<FrameAt> {
-        let [ox, oy, oz, axes @ ..] = self.scalars::<12>(record, "_Coord")?;
-        let axis = |first: usize| {
-            UnitVector3::normalized(Vector3::new(axes[first], axes[first + 1], axes[first + 2]))
-        };
-        let [x, y, z] = [axis(0)?, axis(3)?, axis(6)?];
-        let turned = x.as_raw().cross(*y.as_raw()) - *z.as_raw();
+        let [ox, oy, oz, x0, x1, x2, y0, y1, y2, z0, z1, z2] =
+            self.scalars::<12>(record, "_Coord")?;
+        let axis = |[a, b, c]: [f64; 3]| UnitVector3::normalized(Vector3::new(a, b, c));
+        let [x, y, z] = [
+            axis([x0, x1, x2])?,
+            axis([y0, y1, y2])?,
+            axis([z0, z1, z2])?,
+        ];
+        let turned = sub_vec(x.as_raw().cross(*y.as_raw()), *z.as_raw());
         if turned.norm() > AXIS_SYSTEM_SKEW {
             return None;
         }
@@ -420,7 +436,7 @@ impl<'r, 'a> Placements<'r, 'a> {
     fn direction(&mut self, definition: &mut Definition<'r, 'a>) -> Option<UnitVector3> {
         let mut direction = Definition {
             record: self.named.target(definition.record, "Direction")?,
-            depth: definition.depth + 1,
+            depth: definition.depth.checked_add(1)?,
             assumed: false,
         };
         let along = if direction.selects("ElementDir") {
@@ -442,13 +458,15 @@ impl<'r, 'a> Placements<'r, 'a> {
     fn offset_plane(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
         let reference = self.plane(definition, "RefPlane")?;
         let [distance] = self.scalars(definition.record, "Distance")?;
-        let along = if against(definition.record) {
+        let face = ref_plane_is_face(self.named, definition.record);
+        let along = if offset_reversed(self.named, definition.record) {
             reference.normal.negated()
         } else {
             reference.normal
         };
         Some(Placed::Plane(PlaneAt {
-            origin: reference.origin + along.as_raw().scale(distance),
+            origin: add_vec(reference.origin, along.as_raw().scale(distance)),
+            normal: if face { along } else { reference.normal },
             ..reference
         }))
     }
@@ -472,7 +490,7 @@ impl<'r, 'a> Placements<'r, 'a> {
         let first = self.point(definition, "Element1")?;
         let second = self.point(definition, "Element2")?;
         let third = self.point(definition, "Element3")?;
-        let normal = UnitVector3::normalized((second - first).cross(third - first))?;
+        let normal = UnitVector3::normalized(sub_vec(second, first).cross(sub_vec(third, first)))?;
         Some(plane(first, normal))
     }
 
@@ -484,7 +502,7 @@ impl<'r, 'a> Placements<'r, 'a> {
         let normal = if crossed.norm() > PARALLEL_LINES {
             crossed
         } else {
-            along.cross(second.origin - first.origin)
+            along.cross(sub_vec(second.origin, first.origin))
         };
         // The definition does not state the sense of the normal.
         definition.assumed = true;
@@ -499,7 +517,7 @@ impl<'r, 'a> Placements<'r, 'a> {
             self.point(definition, "RefPoint")?
         } else {
             let [constant] = self.scalars(definition.record, "Length")?;
-            frame.origin + normal.as_raw().scale(constant / length.get())
+            add_vec(frame.origin, normal.as_raw().scale(constant / length.get()))
         };
         definition.assumed = true;
         Some(plane(origin, normal))
@@ -509,7 +527,7 @@ impl<'r, 'a> Placements<'r, 'a> {
         let frame = self.reference_frame(definition)?;
         let origin = self.reference_point(definition, frame.origin)?;
         let values = self.scalars(definition.record, "Values")?;
-        Some(Placed::Point(origin + frame.vector(values)))
+        Some(Placed::Point(add_vec(origin, frame.vector(values))))
     }
 
     fn plane_frame(&mut self, definition: &mut Definition<'r, 'a>) -> Option<FrameAt> {
@@ -519,7 +537,10 @@ impl<'r, 'a> Placements<'r, 'a> {
         let normal = *support.normal.as_raw();
         let h = support.normal.perpendicular_direction(direction)?;
         Some(FrameAt {
-            origin: origin - normal.scale((origin - support.origin).dot(normal)),
+            origin: sub_vec(
+                origin,
+                normal.scale(sub_vec(origin, support.origin).dot(normal)),
+            ),
             axes: [
                 h,
                 second_axis(definition.record)
@@ -532,7 +553,10 @@ impl<'r, 'a> Placements<'r, 'a> {
     fn plane_point(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
         let frame = self.plane_frame(definition)?;
         let [h, v] = self.scalars(definition.record, "Values")?;
-        Some(Placed::Point(frame.origin + frame.vector([h, v, 0.0])))
+        Some(Placed::Point(add_vec(
+            frame.origin,
+            frame.vector([h, v, 0.0]),
+        )))
     }
 
     fn point_between(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
@@ -542,7 +566,10 @@ impl<'r, 'a> Placements<'r, 'a> {
         let first = self.point(definition, "FirstPoint")?;
         let second = self.point(definition, "SecondPoint")?;
         let [ratio] = self.scalars(definition.record, "Ratio")?;
-        Some(Placed::Point(first + (second - first).scale(ratio)))
+        Some(Placed::Point(add_vec(
+            first,
+            sub_vec(second, first).scale(ratio),
+        )))
     }
 
     fn point_on_curve(&mut self, definition: &mut Definition<'r, 'a>) -> Option<Placed> {
@@ -554,14 +581,19 @@ impl<'r, 'a> Placements<'r, 'a> {
             else {
                 return None;
             };
-            return Some(Placed::Point(start + (end - start).scale(HALF_WAY)));
+            return Some(Placed::Point(add_vec(
+                start,
+                sub_vec(end, start).scale(HALF_WAY),
+            )));
         }
         if !stays_at_point(self.named, definition.record, "Values") {
             return None;
         }
         let point = self.point(definition, "RefPoint")?;
         let line = self.line(definition, "Support")?;
-        let gap = (point - line.origin).cross(*line.direction.as_raw()).norm();
+        let gap = sub_vec(point, line.origin)
+            .cross(*line.direction.as_raw())
+            .norm();
         (gap <= MODEL_RESOLUTION_MM).then_some(Placed::Point(point))
     }
 
@@ -578,7 +610,10 @@ impl<'r, 'a> Placements<'r, 'a> {
         definition.assumed = true;
         let along = *line.direction.as_raw();
         Some(Placed::Line(LineAt {
-            ends: Some([first - along.scale(before), second + along.scale(after)]),
+            ends: Some([
+                sub_vec(first, along.scale(before)),
+                add_vec(second, along.scale(after)),
+            ]),
             ..line
         }))
     }
@@ -594,7 +629,7 @@ impl<'r, 'a> Placements<'r, 'a> {
         let ends = self
             .scalars::<2>(definition.record, "Values")
             .filter(|[start, end]| start != end)
-            .map(|ends| ends.map(|at| origin + direction.as_raw().scale(at)));
+            .map(|ends| ends.map(|at| add_vec(origin, direction.as_raw().scale(at))));
         Some(Placed::Line(LineAt {
             origin,
             direction,
@@ -729,6 +764,18 @@ pub(super) fn second_axis(definition: &NamedRecord<'_>) -> Option<UnitVector3> {
 
 pub(super) fn against(definition: &NamedRecord<'_>) -> bool {
     definition.properties().integer("Orientation") == Some(1)
+}
+
+pub(super) fn ref_plane_is_face(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    named
+        .target(definition, "RefPlane")
+        .is_some_and(|plane| FACES.contains(&plane.class()))
+}
+
+/// Orientation one reverses a definition. A face offset also reverses, so its
+/// normal is opposite the outward normal and distance runs along that normal.
+pub(super) fn offset_reversed(named: &NamedRecords<'_>, definition: &NamedRecord<'_>) -> bool {
+    against(definition) != ref_plane_is_face(named, definition)
 }
 
 pub(super) fn principal_plane(record: &NamedRecord<'_>) -> Option<PrincipalPlane> {

@@ -131,6 +131,16 @@ fn an_extrusion_in_a_nested_container_with_an_unstated_rollback_is_written_stale
     );
 }
 
+#[test]
+fn a_stale_current_state_is_not_planned_as_current() {
+    let mut ir = cube_with_extrusion();
+    ir.design.scopes[0].current[0].status = cadmpeg_ir::design::evaluation::EvaluationStatus::Stale;
+    assert_boss_left_out_because(
+        &ir,
+        "the design does not state body synthetic:cube:body#0 as the state after it",
+    );
+}
+
 /// An unstated reversal or direction is the profile normal, and a span
 /// against it, a reversal and a negative depth each turn it over
 /// (cadir-v11.md section 3.4).
@@ -504,5 +514,20 @@ fn dimensions_of_one_sketch_take_different_names_and_a_cut_name_is_reported() {
     assert_eq!(
         codes_naming(&ir, "synthetic:test:constraint#third"),
         ["value.unwritable"]
+    );
+}
+
+#[test]
+fn malformed_timeline_problem_is_reported_by_sldprt_plan() {
+    let mut ir = cube_with_sketches(10.0, 10.0);
+    let missing =
+        ContainerId::mint("synthetic:test:container#missing").expect("valid container id");
+    ir.design.scopes[0].roots.push(missing);
+    assert!(
+        losses(&ir)
+            .iter()
+            .any(|(_, message)| message.contains("malformed timeline")),
+        "expected malformed timeline field loss, got {:#?}",
+        losses(&ir)
     );
 }

@@ -167,8 +167,8 @@ pub(crate) fn plan_fixture_with_native_envelope(
 fn fixture_native_envelope_context(
     input: EncodeInput<'_>,
 ) -> Result<(CadIr, SourceFidelity), CodecError> {
-    let mut ir = input.ir.clone();
-    if input.fidelity.is_none() {
+    let mut ir = input.ir().clone();
+    if input.fidelity().is_none() {
         ir.set_native_unknowns(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "sldprt",
@@ -179,7 +179,7 @@ fn fixture_native_envelope_context(
             std::collections::BTreeMap::default(),
         ));
     }
-    let fidelity = input.fidelity.cloned();
+    let fidelity = input.fidelity().cloned();
     let source = match fidelity
         .as_ref()
         .and_then(|fidelity| fidelity.retained_record(crate::SOURCE_IMAGE_ID))
@@ -194,7 +194,7 @@ fn fixture_native_envelope_context(
             .to_vec(),
         None => {
             assert!(
-                input.fidelity.is_none()
+                input.fidelity().is_none()
                     || ir
                         .source
                         .as_ref()
@@ -479,6 +479,7 @@ pub(crate) mod parasolid;
 pub(crate) mod pmi;
 pub(crate) mod records;
 pub(crate) mod sketch_records;
+pub(crate) mod stored_face;
 pub(crate) mod sweeps;
 pub(crate) mod swift;
 pub(crate) mod tessellation;

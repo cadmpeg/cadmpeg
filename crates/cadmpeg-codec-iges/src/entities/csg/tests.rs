@@ -68,7 +68,7 @@ fn decode_rejects_invalid_csg_primitive_dimensions_semantically() {
     )]);
     let result = decode(bytes);
     assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["primitive_solids"].len(),
+        crate::test_support::iges_arena(&result, "primitive_solids").len(),
         1
     );
     assert!(result.report().losses.iter().any(|loss| loss
@@ -147,7 +147,7 @@ fn decode_brackets_solid_profile_closure_at_the_global_resolution() {
 #[test]
 fn decode_requires_direct_brep_operand_for_boolean_form_one() {
     let result = decode(nested_brep_boolean_file());
-    let trees = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"];
+    let trees = crate::test_support::iges_arena(&result, "boolean_trees");
     assert_eq!(trees.len(), 6);
     let invalid_entities = result
         .report()
@@ -231,12 +231,7 @@ fn decode_validates_selected_component_parameter_pointer() {
     }
 
     assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == IgesLossCode::PointerUnresolved.kind())
-            .count(),
+        crate::test_support::code_count(result.report(), IgesLossCode::PointerUnresolved),
         4
     );
     let even_loss = result
@@ -265,7 +260,7 @@ fn decode_rejects_cyclic_boolean_tree_references() {
     ]);
     let result = decode(bytes);
     assert_eq!(
-        result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"].len(),
+        crate::test_support::iges_arena(&result, "boolean_trees").len(),
         2
     );
     assert_eq!(
@@ -287,7 +282,7 @@ fn an_unreadable_boolean_term_keeps_its_place_in_the_postfix_order() {
         OwnedTestEntity::new(158, 0, "SPHERE", "00000000", "158,1,0,0,0;"),
         OwnedTestEntity::new(180, 0, "TREE", "00000000", "180,3,-1,1.5,1;"),
     ]));
-    let tree = &result.ir().native.namespace_any("iges").unwrap().arenas()["boolean_trees"][0];
+    let tree = &crate::test_support::iges_arena(&result, "boolean_trees")[0];
 
     assert_eq!(
         tree.fields().unwrap()["terms"],
@@ -327,5 +322,34 @@ fn extrusion_length_has_no_default_while_revolution_fraction_defaults_to_one() {
         !revolve.report().losses.iter().any(is_d3_unprojected),
         "{:#?}",
         revolve.report().losses
+    );
+}
+
+#[test]
+fn solid_profile_closure_uses_strict_global_resolution() {
+    let revolve = decode(owned_test_file(&[
+        OwnedTestEntity::new(110, 0, "OPEN", "00010000", "110,0,0,0,0.001,0,0;"),
+        OwnedTestEntity::new(162, 0, "REV", "00000000", "162,1,1,0,0,0,0,0,1;"),
+    ]));
+    assert!(
+        !mentions(
+            revolve.report(),
+            "sweep form disagrees with profile closure"
+        ),
+        "gap == resolution (0.001 mm) must be open for Type 162 Form 0: {:#?}",
+        revolve.report().losses
+    );
+
+    let extrude = decode(owned_test_file(&[
+        OwnedTestEntity::new(110, 0, "OPEN", "00010000", "110,0,0,0,0.001,0,0;"),
+        OwnedTestEntity::new(164, 0, "EXT", "00000000", "164,1,5,0,0,1;"),
+    ]));
+    assert!(
+        mentions(
+            extrude.report(),
+            "sweep form disagrees with profile closure"
+        ),
+        "gap == resolution (0.001 mm) must be rejected for Type 164 Form 0: {:#?}",
+        extrude.report().losses
     );
 }

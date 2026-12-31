@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Maps USD joint records to design joints and their connector frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -9,11 +11,10 @@ use cadmpeg_ir::design::ops::shared::{
     JointMotion, JointOffset,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection, StepRef,
+    Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection,
 };
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
@@ -24,6 +25,18 @@ pub(crate) fn source_axis(letter: char) -> FrameAxis {
         'Y' => FrameAxis::Y,
         _ => FrameAxis::Z,
     }
+}
+
+/// The step of a frame that slides by `length` millimetres along `axis`.
+pub(crate) fn slid(axis: FrameAxis, length: f64) -> Option<Transform> {
+    let mut rows = Transform::identity().affine_rows();
+    let row = match axis {
+        FrameAxis::X => 0,
+        FrameAxis::Y => 1,
+        FrameAxis::Z => 2,
+    };
+    rows[row][3] = length;
+    Transform::affine(rows)
 }
 
 pub(crate) const fn instance(freedom: DriveAxis) -> &'static str {
@@ -51,68 +64,49 @@ pub(crate) fn alignment(axis: FrameAxis) -> Transform {
     }
 }
 
-pub(crate) struct Meeting {
-    pub(crate) first: Transform,
-    pub(crate) second: Transform,
-    pub(crate) unwritten: usize,
-}
-
-impl Meeting {
-    pub(crate) fn of(
-        joint: &Joint,
-        placement: impl Fn(&OccurrenceId) -> Option<Transform>,
-    ) -> Option<Self> {
-        let JointKind::Motion { motion, offset, .. } = &joint.kind else {
-            return Some(Self {
-                first: Transform::identity(),
-                second: Transform::identity(),
-                unwritten: 0,
-            });
-        };
-        let along = |axis| DriveAxis::Translation { axis };
-        let about = DriveAxis::Rotation { axis: FrameAxis::Z };
-        let mut locked = [0.0; 4];
-        let mut unwritten = 0;
-        for (slot, (freedom, stated)) in locked.iter_mut().zip([
-            (along(FrameAxis::X), literal(offset.x.as_ref(), Length::get)),
-            (along(FrameAxis::Y), literal(offset.y.as_ref(), Length::get)),
-            (along(FrameAxis::Z), literal(offset.z.as_ref(), Length::get)),
-            (about, literal(offset.angle.as_ref(), Angle::get)),
-        ]) {
-            if motion.leaves(freedom) == Some(false) {
-                *slot = stated?;
-            } else {
-                unwritten += usize::from(stated != Some(0.0));
-            }
+/// A half turn about an axis normal to `axis`.
+pub(crate) fn half_turn(axis: FrameAxis) -> Transform {
+    const O: FiniteReal = FiniteReal::ZERO;
+    const I: FiniteReal = FiniteReal::ONE;
+    const N: FiniteReal = FiniteReal::NEG_ONE;
+    match axis {
+        FrameAxis::X => Transform::from_finite_rows([[N, O, O, O], [O, I, O, O], [O, O, N, O]]),
+        FrameAxis::Y | FrameAxis::Z => {
+            Transform::from_finite_rows([[I, O, O, O], [O, N, O, O], [O, O, N, O]])
         }
-        let [x, y, z, angle] = locked;
-        let (sin, cos) = if joint.half_turned(&placement) {
-            (0.0, -1.0)
-        } else {
-            angle.portable_sin_cos()
-        };
-        let over = if joint.opposed(&placement) == Some(true) {
-            -1.0
-        } else {
-            1.0
-        };
-        Some(Self {
-            first: Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])?,
-            second: Transform::affine([
-                [cos, sin, 0.0, 0.0],
-                [-over * sin, over * cos, 0.0, 0.0],
-                [0.0, 0.0, over, 0.0],
-            ])?,
-            unwritten,
-        })
     }
 }
 
-fn literal<Q: Copy>(stated: Option<&Dimension<Q>>, value: impl Fn(Q) -> f64) -> Option<f64> {
-    match stated {
-        None => Some(0.0),
-        Some(Dimension::Literal(stated)) => Some(value(*stated)),
-        Some(Dimension::Parameter(_) | Dimension::Negated(_)) => None,
+/// The travel of a pinion at the place of its rack, in millimetres per radian,
+/// that rounding gives where the two axes meet or are parallel.
+const ON_THE_AXIS: f64 = 1e-3;
+
+/// Where a rack is beside its pinion.
+///
+/// `PhysX` turns the ratio of a rack-and-pinion joint around where the pinion,
+/// at the place of the slide, moves against the axis of the slide.
+pub(crate) struct Beside {
+    /// The travel along the slide of a point of the pinion at the place of the
+    /// slide, in millimetres per radian.
+    pub(crate) travel: f64,
+    /// The direction across both axes in which that travel grows. Its length is
+    /// the sine of the angle between them.
+    pub(crate) across: Vector3,
+}
+
+impl Beside {
+    /// Each line is a point and a direction, that of the hinge first.
+    pub(crate) fn of(hinge: (Point3, Vector3), slide: (Point3, Vector3)) -> Self {
+        let arm = slide.0.vector_from(hinge.0);
+        Self {
+            travel: hinge.1.cross(arm).dot(slide.1),
+            across: slide.1.cross(hinge.1),
+        }
+    }
+
+    /// Whether `PhysX` turns the ratio around.
+    pub(crate) fn turns_back(&self) -> bool {
+        self.travel < -ON_THE_AXIS
     }
 }
 
@@ -125,7 +119,7 @@ fn connector(side: Side) -> JointConnector {
     JointConnector::on_component(side.body, Anchor::Current, side.frame)
 }
 
-fn bounds<Q: PartialOrd>(
+fn bounds<Q: Copy + PartialOrd>(
     values: [Option<f64>; 2],
     value: impl Fn(f64) -> Option<Q>,
 ) -> Option<Bounds<Q>> {
@@ -141,7 +135,7 @@ pub(crate) struct DriveFactors {
 
 impl DriveFactors {
     pub(crate) fn for_axis(axis: DriveAxis, millimetres: f64, kilograms: f64) -> Self {
-        let radians = std::f64::consts::PI / 180.0;
+        let radians = cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0;
         let [position, response, limit] = match axis {
             DriveAxis::Rotation { .. } => [
                 Quantity::of(0, 0, 1, 0),
@@ -170,7 +164,12 @@ pub(crate) fn real_option_factor(name: &str, millimetres: f64, kilograms: f64) -
         "physics:coneAngle0Limit" | "physics:coneAngle1Limit" => Quantity::of(0, 0, 1, 0),
         _ => return None,
     };
-    Some(quantity.factor(millimetres, kilograms, std::f64::consts::PI / 180.0, 1.0))
+    Some(quantity.factor(
+        millimetres,
+        kilograms,
+        cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0,
+        1.0,
+    ))
 }
 
 pub(crate) fn to_scene(ir_value: f64, factor: f64) -> Option<f64> {
@@ -181,12 +180,15 @@ pub(crate) fn to_scene(ir_value: f64, factor: f64) -> Option<f64> {
 fn axis_limits(freedom: DriveAxis, limits: [Option<f64>; 2], scale: f64) -> Option<AxisLimits> {
     let scaled = |factor: f64| limits.map(|bound| bound.map(|v| v * factor));
     match freedom {
-        DriveAxis::Rotation { axis } => bounds(scaled(std::f64::consts::PI / 180.0), Angle::new)
-            .map(|limits| AxisLimits::Rotation {
-                axis,
-                limits: Some(limits),
-                rest: None,
-            }),
+        DriveAxis::Rotation { axis } => bounds(
+            scaled(cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0),
+            Angle::new,
+        )
+        .map(|limits| AxisLimits::Rotation {
+            axis,
+            limits: Some(limits),
+            rest: None,
+        }),
         DriveAxis::Translation { axis } => {
             bounds(scaled(scale), Length::new).map(|limits| AxisLimits::Translation {
                 axis,
@@ -293,7 +295,7 @@ pub(crate) fn from_source(
                     } else {
                         ratio.to_radians() / scale
                     };
-                    FiniteReal::new(crate::text::value::unsigned_zero(value))
+                    FiniteReal::new(cadmpeg_ir::math::normalize_zero(value))
                 })
                 .map(Dimension::Literal);
             let coupling = if data.kind == JointType::Gear {
@@ -312,16 +314,4 @@ pub(crate) fn from_source(
     };
     let [first, second] = sides;
     Some(Joint::new([connector(first), connector(second)], kind))
-}
-
-pub(crate) fn side(connector: &JointConnector) -> Option<(Option<OccurrenceId>, Transform)> {
-    let (path, frame) = connector.component_frame()?;
-    let body = match path {
-        None => None,
-        Some(path) => match &path.0.last()?.occurrence {
-            StepRef::Occurrence(occurrence) => Some(occurrence.clone()),
-            StepRef::Native(_) => return None,
-        },
-    };
-    Some((body, frame))
 }

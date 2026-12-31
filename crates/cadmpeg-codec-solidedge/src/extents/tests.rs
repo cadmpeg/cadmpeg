@@ -6,12 +6,12 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, SymmetricMeasure, Targets,
 };
-use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Picked, Picks};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Vector3;
@@ -699,8 +699,14 @@ fn an_end_face_states_its_surface() {
 }
 
 #[test]
-fn an_end_body_resolves_by_its_identifier() {
+fn an_end_body_keeps_its_identifier_at_the_unstored_input_state() {
     let bytes = topology_proxy(15, 7, 0, &[]);
+    let identifier = NativeNameValue::Integers(vec![7]);
+    let result = end_operand(&bytes, 2.0);
+    let decoded = end_operand_pick(&result, 2.0);
+    assert_eq!(decoded.native.as_ref().unwrap().value, identifier);
+    assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
     let proxy = crate::psm::Object {
         id: 21,
         form: 0,
@@ -711,9 +717,10 @@ fn an_end_body_resolves_by_its_identifier() {
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "body"),
         cadmpeg_ir::identity_key!("synthetic"),
     );
-    let keys = std::collections::BTreeMap::from([(7, body.clone())]);
+    let keys = std::collections::BTreeMap::from([(7, body)]);
     let (pick, note) = super::end_pick(&proxy, &proxy, &keys);
-    assert_eq!(pick.resolved, Some(vec![EntityRef::Body(body)]));
+    assert_eq!(pick.native.unwrap().value, identifier);
+    assert_eq!(pick.resolved, None);
     assert_eq!(
         note.unwrap().code.local_code(),
         "feature.limit-body-assumed"
@@ -1033,6 +1040,7 @@ fn revolve_without_stated_sketch_emits_extent_loss_and_marks_unstated() {
     );
 }
 
+mod limit_order;
 mod profile_side;
 
 #[test]
@@ -1069,4 +1077,22 @@ fn a_protrusion_after_an_unreadable_feature_still_joins() {
         boolean_after(Some(entry(9, Kind::Unreadable))),
         Some(Boolean::Apply { .. })
     ));
+    assert!(matches!(
+        boolean_after(Some(Listed {
+            object: 9,
+            kind: Kind::Function(Some(EXTRUDE.to_owned())),
+            suppressed: None,
+        })),
+        Some(Boolean::Apply { .. })
+    ));
+    assert_eq!(
+        boolean_after(Some(Listed {
+            object: 9,
+            kind: Kind::Function(Some(EXTRUDE.to_owned())),
+            suppressed: Some(true),
+        })),
+        Some(Boolean::NewBody)
+    );
 }
+
+mod second_extents;

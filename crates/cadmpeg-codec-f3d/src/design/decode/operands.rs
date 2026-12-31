@@ -15,6 +15,7 @@ pub(crate) mod face_sources;
 pub(crate) mod fillets;
 pub(crate) mod limit_places;
 pub(crate) mod loft_carriers;
+pub(crate) mod lost_references;
 pub(crate) mod native_profiles;
 pub(crate) mod operand_candidates;
 pub(crate) mod recipe_operands;
@@ -26,7 +27,7 @@ pub(crate) mod work_constructions;
 pub(crate) mod extrude_extent;
 mod fillet_variable_groups;
 mod split_groups;
-mod tail_marker;
+pub(in crate::design::decode) mod tail_marker;
 
 pub(crate) mod compact_owner;
 mod tracking_registration;

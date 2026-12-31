@@ -218,6 +218,10 @@
                 "nx:s0:surf#1",
                 "nx:s0:crv#0"
               ]
+            },
+            {
+              "id": "nx:container:unreadable-material-texture#1",
+              "links": []
             }
           ]
         }
@@ -344,6 +348,19 @@
           },
           "message": "The Parasolid stream at stream@178 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "container.noncanonical",
+              "kind": "noncanonical_source_syntax",
+              "namespace": "nx",
+              "strict_floor": "warning"
+            }
+          },
+          "message": "TIFF material texture '/Root/materialsTif/Truncated' could not be decoded and was retained as an unknown record.",
+          "severity": "warning"
         }
       ],
       "notes": [
@@ -400,30 +417,6 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
-          },
-          "nx:s0:crv#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:pt#0": {
-            "fields": {
-              "position": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:surf#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:surf#1": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
           }
         },
         "provenance": {
@@ -436,6 +429,11 @@
             "offset": 178,
             "stream": "nx:container",
             "tag": "partition"
+          },
+          "nx:container:unreadable-material-texture#1": {
+            "offset": 410,
+            "stream": "nx:container",
+            "tag": "INVALID_MATERIAL_TEXTURE_ASSET"
           },
           "nx:derived:point-body#0": {
             "offset": 0,
@@ -494,6 +492,15 @@
           "untyped": [
             "model"
           ]
+        },
+        "nx:container:unreadable-material-texture#1": {
+          "bytes": {
+            "data": "SUkqACgAAAAAAA==",
+            "kind": "inline"
+          },
+          "offset": 410,
+          "stream": "nx:container",
+          "untyped": []
         }
       },
       "unrepresented": [

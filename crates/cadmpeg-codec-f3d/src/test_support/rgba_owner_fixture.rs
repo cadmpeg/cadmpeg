@@ -185,13 +185,14 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
         GENERATED_BODY_MAP_ZERO_PREFIX_LEN, SNAPSHOT_BODY_LIST_TYPE_GUID,
         SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID,
     };
-    use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
+    use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
     use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_BODY;
     use cadmpeg_f3d_native::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION, BREP_CONTAINER_TYPE_GUID,
         BREP_CONTAINER_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
+    use cadmpeg_test_support::bytes::push_lp;
 
     let mut bulk = Vec::new();
     let mut records = Vec::new();
@@ -208,7 +209,7 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
         };
         modern_entities.push(899_u64);
         records.push((899_u64, u64::try_from(bulk.len()).unwrap()));
-        lp_ascii(&mut bulk, "257");
+        push_lp(&mut bulk, "257");
         bulk.extend_from_slice(&899_u32.to_le_bytes());
         bulk.extend_from_slice(&[0; GENERATED_BODY_MAP_ZERO_PREFIX_LEN]);
         push_map_pairs(&mut bulk, pairs);
@@ -221,7 +222,7 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
         snapshot_lists.push(891_u64);
         blobs.push("BREP.snapshot.smb");
         records.push((890_u64, u64::try_from(bulk.len()).unwrap()));
-        lp_ascii(&mut bulk, "260");
+        push_lp(&mut bulk, "260");
         bulk.extend_from_slice(&890_u64.to_le_bytes());
         bulk.extend_from_slice(&[0; 6]);
         push_reference_u64(&mut bulk, 891);
@@ -237,7 +238,7 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
         owner_entities.push(owner.entity);
         scene_nodes.push(owner.entity + 1);
         records.push((owner.entity, u64::try_from(bulk.len()).unwrap()));
-        lp_ascii(&mut bulk, "256");
+        push_lp(&mut bulk, "256");
         bulk.extend_from_slice(&owner.entity.to_le_bytes());
         bulk.extend_from_slice(&[0; 6]);
         lp_utf16(&mut bulk, &format!("0_{}", owner.entity));
@@ -291,7 +292,7 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
             if !owner_entities.contains(body) {
                 owner_entities.push(*body);
                 records.push((*body, u64::try_from(bulk.len()).unwrap()));
-                lp_ascii(&mut bulk, "256");
+                push_lp(&mut bulk, "256");
                 bulk.extend_from_slice(&body.to_le_bytes());
                 bulk.extend_from_slice(&[0; 6]);
             }
@@ -310,7 +311,7 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
         {
             bulk.push(1);
             bulk.extend_from_slice(&target.to_le_bytes());
-            lp_ascii(&mut bulk, guid);
+            push_lp(&mut bulk, guid);
             bulk.extend_from_slice(&[0, 0]);
         }
     }
@@ -372,7 +373,7 @@ pub(crate) fn synthetic_rgba_f3d_with_owner_members(
             ),
             (
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID,
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 "Fusion",
                 &node_entities,

@@ -89,6 +89,8 @@ enum EntityStatus {
     BothDependent,
     PhysicallyDependentEdgeList,
     ParameterCurve,
+    Annotation,
+    AnnotationComponent,
 }
 
 impl EntityStatus {
@@ -99,6 +101,7 @@ impl EntityStatus {
                 | Self::BothDependent
                 | Self::PhysicallyDependentEdgeList
                 | Self::ParameterCurve
+                | Self::AnnotationComponent
         )
     }
 
@@ -111,6 +114,8 @@ impl EntityStatus {
             Self::BothDependent => "00030000",
             Self::PhysicallyDependentEdgeList => "00010001",
             Self::ParameterCurve => "00010500",
+            Self::Annotation => "00000100",
+            Self::AnnotationComponent => "00010100",
         }
     }
 }
@@ -161,10 +166,12 @@ const _: () = assert!(
 );
 
 const WRITER_ENTITY_TYPES: &[u32] = &[
-    100, 102, 104, 108, 110, 116, 120, 122, 123, 124, 126, 128, 141, 142, 143, 144, 186, 190, 192,
-    194, 196, 198, 308, 314, 406, 408, 502, 504, 508, 510, 514,
+    100, 102, 104, 106, 108, 110, 116, 120, 122, 123, 124, 126, 128, 141, 142, 143, 144, 186, 190,
+    192, 194, 196, 198, 202, 206, 212, 214, 216, 218, 222, 308, 314, 406, 408, 502, 504, 508, 510,
+    514,
 ];
 
+mod annotations;
 mod assemblies;
 mod bounded_faces;
 mod covered_uses;
@@ -237,10 +244,11 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Omitted,
-        pmi: Omitted,
+        pmi: Reported,
         presentation_layers: Omitted,
         physical_materials: Omitted,
         mass_properties: Omitted,
@@ -681,8 +689,9 @@ fn synthesize(
     Ok(synthesis)
 }
 
-/// `ir` without its cage bodies and its partial topology, and with each solid
-/// that does not close as a sheet, with the losses of both. IGES holds no cage, so a cage body is not written
+/// `ir` without its cage bodies and its partial topology, with each edge that is
+/// one point as a use of its vertex, and with each solid that does not close as
+/// a sheet, with the losses of these steps. IGES holds no cage, so a cage body is not written
 /// either (§5.6); the `subds` coverage charges the cage.
 fn complete_topology<'ir>(
     ctx: &DecodeContext<'_>,
@@ -702,6 +711,8 @@ fn complete_topology<'ir>(
         Some((complete, losses)) => (Cow::Owned(complete), losses),
         None => (cageless, Vec::new()),
     };
+    let (complete, omitted) = pole_edges::point_edges_as_vertex_uses(ctx, complete)?;
+    losses.extend(omitted);
     if !version.defines_solids() {
         return Ok((complete, losses));
     }
@@ -727,6 +738,7 @@ fn joined_parts(
         losses.append(&mut part.losses);
         append_part(&mut entities, &mut presentations, part)?;
     }
+    annotations::append(ir, version, &mut entities, &mut presentations, &mut losses)?;
     let mut presented = presentations
         .iter()
         .map(|(index, presentation)| (*index, dispositions::Presented::of(presentation)))
@@ -874,7 +886,7 @@ fn written_part(
     } else {
         bounded_faces::classified_loops(ctx, covered.as_ref(), version)?
     };
-    let stated = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
+    let (stated, band_losses) = exact::state_pcurves(ctx, covered.as_ref(), admitted)?;
     let without_pcurve = stated
         .geometry
         .coedges
@@ -890,8 +902,9 @@ fn written_part(
         .filter(|(coedge, _)| without_pcurve.contains(coedge))
         .map(|(_, loss)| loss)
         .collect::<Vec<_>>();
-    let (restated, omitted_pcurves, seam_cuts) =
+    let (restated, mut omitted_pcurves, seam_cuts) =
         rational_support::rational_analytic_supports(ctx, stated.as_ref(), admitted)?;
+    omitted_pcurves.extend(band_losses);
     let (placed, placement_losses) = placement::placed_bodies(ctx, restated.as_ref())?;
     let wire_bodies::Restated {
         document: unwired,
@@ -1544,6 +1557,13 @@ impl crate::IgesVersion {
         if !WRITER_ENTITY_TYPES.contains(&entity.type_code) {
             return false;
         }
+        if matches!(
+            entity.type_code,
+            106 | 202 | 206 | 212 | 214 | 216 | 218 | 222
+        ) || (entity.type_code == 406 && matches!(entity.form, 28 | 29 | 31))
+        {
+            return annotations::version_admits(self, entity.type_code, entity.form);
+        }
         let table = crate::version::VersionFlag::from_write_version(self).global_table();
         if !crate::profile::envelope_a_admits(i64::from(entity.type_code), entity.form, table) {
             return false;
@@ -1690,12 +1710,14 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     if !cadmpeg_core::decode::repeated_keys(used_edges).is_empty() {
         return true;
     }
+    let child_lists = ir.geometry.child_lists();
     if ir.geometry.bodies.iter().any(|body| {
         if is_decoder_free_geometry_body(body) || body.kind != BodyKind::Sheet {
             return false;
         }
-        ir.geometry
+        child_lists
             .stated_body_regions(&body.id)
+            .iter()
             .any(|region| region.stated_shells().count() != 1)
     }) {
         return true;
@@ -2027,7 +2049,14 @@ impl UsedTopology {
                 .bodies
                 .iter()
                 .filter(|body| is_decoder_free_geometry_body(body))
-                .flat_map(|body| index.ir.geometry.stated_body_regions(&body.id))
+                .flat_map(|body| {
+                    index
+                        .model
+                        .child_lists()
+                        .stated_body_regions(&body.id)
+                        .iter()
+                        .copied()
+                })
                 .flat_map(cadmpeg_ir::topology::Region::stated_shells)
                 .filter_map(|shell| index.records.shells(shell.as_str()))
                 .flat_map(Shell::free_vertices)
@@ -2183,10 +2212,7 @@ fn validate_brep_topology<'a>(
                     shell_id,
                     format_args!("region {}", region.id),
                 )?;
-                let shell_faces = ir
-                    .geometry
-                    .stated_shell_faces(&shell.id)
-                    .collect::<Vec<_>>();
+                let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
                 if shell.region != region.id || shell_faces.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES shell {} is not a nonempty shell of region {}",
@@ -2526,12 +2552,12 @@ fn append_pcurves(
     Ok(indices)
 }
 
-fn brep_entities(
+fn brep_entities<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: &ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'ir>,
     ignored_carriers: &IgnoredCarrierGeometry,
-    lookup: &CurveLookup<'_>,
+    lookup: &CurveLookup<'ir>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
@@ -3540,12 +3566,12 @@ fn undefined_bounded_surface(
     ))
 }
 
-fn topology_entities(
+fn topology_entities<'ir>(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    topology: &ValidatedTopology<'_>,
+    topology: &ValidatedTopology<'ir>,
     (ignored_carriers, seam_cuts): (&IgnoredCarrierGeometry, &rational_support::SeamCuts),
-    lookup: &CurveLookup<'_>,
+    lookup: &CurveLookup<'ir>,
     presentations: &mut BTreeMap<usize, Presentation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Entity>, Unwritten> {
@@ -3948,18 +3974,18 @@ fn validate_trimmed_sheet_topology<'a>(
         || supported_shell_count != ir.geometry.faces.len()
     {
         let geometry = &ir.geometry;
+        let child_lists = geometry.child_lists();
         let records = supported_bodies
             .iter()
             .filter(|body| {
-                let regions = geometry.stated_body_regions(&body.id).collect::<Vec<_>>();
-                let [region] = regions[..] else {
+                let [region] = child_lists.stated_body_regions(&body.id) else {
                     return true;
                 };
                 let shells = region.stated_shells().collect::<Vec<_>>();
                 let [shell] = shells[..] else {
                     return true;
                 };
-                geometry.stated_shell_faces(shell).count() != 1
+                child_lists.stated_shell_faces(shell).len() != 1
             })
             .map(|body| body.id.as_str())
             .chain(
@@ -4009,12 +4035,9 @@ fn validate_trimmed_sheet_topology<'a>(
                 shell_id,
                 format_args!("region {}", region.id),
             )?;
-            let shell_faces = ir
-                .geometry
-                .stated_shell_faces(&shell.id)
-                .collect::<Vec<_>>();
+            let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
             let ([face], true) = (
-                &shell_faces[..],
+                shell_faces,
                 shell.region == region.id && shell.members.is_empty(),
             ) else {
                 return Err(CodecError::NotImplemented(format!(
@@ -5960,8 +5983,8 @@ fn surface_entities_for_ir(
     }
 }
 
-struct SweptDirectrix<'a> {
-    lookup: &'a CurveLookup<'a>,
+struct SweptDirectrix<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     id: &'a CurveId,
     geometry: &'a CurveGeometry,
     carrier_interval: [f64; 2],
@@ -5975,7 +5998,7 @@ struct SweptDirectrix<'a> {
 fn swept_profile_ends(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    profile: &SweptDirectrix<'_>,
+    profile: &SweptDirectrix<'_, '_>,
 ) -> Result<
     (
         cadmpeg_ir::scalar::FinitePoint3,
@@ -6031,7 +6054,7 @@ fn append_directrix_entity(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    profile: &SweptDirectrix<'_>,
+    profile: &SweptDirectrix<'_, '_>,
     span: &CurveSpan,
 ) -> Result<usize, CodecError> {
     let local_index = append_curve_entity(
@@ -6587,15 +6610,28 @@ fn encode_nurbs_surface(
 ) -> Result<Entity, CodecError> {
     let u_count = nurbs.u_count();
     let v_count = nurbs.v_count();
-    let u_degree = usize::try_from(nurbs.u_degree())
-        .map_err(|_| CodecError::Malformed("IGES surface u degree overflows usize".into()))?;
-    let v_degree = usize::try_from(nurbs.v_degree())
-        .map_err(|_| CodecError::Malformed("IGES surface v degree overflows usize".into()))?;
     let u_knots = nurbs.u_knots().finite_knots().collect::<Vec<_>>();
     let v_knots = nurbs.v_knots().finite_knots().collect::<Vec<_>>();
+    let domain_of = |degree, knots: &[FiniteReal], count, axis| {
+        let raw: Vec<f64> = knots.iter().map(|knot| knot.get()).collect();
+        let [start, end] = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(degree, &raw, count)
+            .ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "IGES NURBS surface has no active {axis} knot domain"
+                ))
+            })?;
+        Ok::<_, CodecError>([
+            FiniteReal::new(start).ok_or_else(|| {
+                CodecError::Malformed(format!("IGES surface {axis} domain start is non-finite"))
+            })?,
+            FiniteReal::new(end).ok_or_else(|| {
+                CodecError::Malformed(format!("IGES surface {axis} domain end is non-finite"))
+            })?,
+        ])
+    };
     let natural = [
-        [u_knots[u_degree], u_knots[u_count]],
-        [v_knots[v_degree], v_knots[v_count]],
+        domain_of(nurbs.u_degree(), &u_knots, u_count, "u")?,
+        domain_of(nurbs.v_degree(), &v_knots, v_count, "v")?,
     ];
     let [u_range, v_range] = active_ranges.unwrap_or(natural);
     if [u_range, v_range]
@@ -6785,8 +6821,8 @@ fn vertex_position(records: &impl ModelRecords, vertex_id: &VertexId) -> Option<
 const NESTED_COMPOSITE: &str = "IGES writer composite curve";
 
 #[derive(Clone, Copy)]
-struct CurveEntityRequest<'a> {
-    lookup: &'a CurveLookup<'a>,
+struct CurveEntityRequest<'a, 'ir> {
+    lookup: &'a CurveLookup<'ir>,
     version: crate::IgesVersion,
     curve_id: &'a CurveId,
     geometry: &'a CurveGeometry,
@@ -6797,19 +6833,13 @@ struct CurveEntityRequest<'a> {
 }
 
 struct CurveLookup<'ir> {
-    curves: BTreeMap<&'ir str, &'ir cadmpeg_ir::geometry::Curve>,
+    records: cadmpeg_ir::index::records::TopologyRecords<'ir>,
     edges_by_curve: BTreeMap<&'ir str, Vec<&'ir Edge>>,
     construction: ConstructionCurveIndex<'ir>,
 }
 
 impl<'ir> CurveLookup<'ir> {
     fn new(ir: &'ir CadIr) -> Self {
-        let curves = ir
-            .geometry
-            .curves
-            .iter()
-            .map(|curve| (curve.id.as_str(), curve))
-            .collect();
         let mut edges_by_curve = BTreeMap::<&'ir str, Vec<&'ir Edge>>::new();
         for edge in &ir.geometry.edges {
             if let Some(curve) = edge.curve() {
@@ -6817,14 +6847,14 @@ impl<'ir> CurveLookup<'ir> {
             }
         }
         Self {
-            curves,
+            records: cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
             edges_by_curve,
             construction: ConstructionCurveIndex::build(ir),
         }
     }
 
     fn curve(&self, id: &CurveId) -> Option<&'ir cadmpeg_ir::geometry::Curve> {
-        self.curves.get(id.as_str()).copied()
+        self.records.curves(id.as_str())
     }
 
     fn edges(&self, id: &CurveId) -> &[&'ir Edge] {
@@ -6838,7 +6868,7 @@ fn append_curve_entity(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    request: CurveEntityRequest<'_>,
+    request: CurveEntityRequest<'_, '_>,
 ) -> Result<usize, CodecError> {
     let mut emitter = CurveEntityEmitter {
         ctx,
@@ -6862,7 +6892,7 @@ fn append_curve_constituents(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    request: CurveEntityRequest<'_>,
+    request: CurveEntityRequest<'_, '_>,
 ) -> Result<Vec<usize>, CodecError> {
     let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) = request.geometry
     else {
@@ -6880,17 +6910,17 @@ fn append_curve_constituents(
     emitter.append_composite_constituents(segments, request.sense)
 }
 
-struct CurveEntityEmitter<'a> {
-    ctx: &'a DecodeContext<'a>,
+struct CurveEntityEmitter<'a, 'c, 'ir> {
+    ctx: &'a DecodeContext<'c>,
     entities: &'a mut Vec<Entity>,
     ir: &'a CadIr,
-    lookup: &'a CurveLookup<'a>,
+    lookup: &'a CurveLookup<'ir>,
     active: BTreeSet<CurveId>,
     version: crate::IgesVersion,
     reference_offset: usize,
 }
 
-impl CurveEntityEmitter<'_> {
+impl CurveEntityEmitter<'_, '_, '_> {
     fn append(
         &mut self,
         curve_id: &CurveId,
@@ -7237,31 +7267,18 @@ fn curve_reference_span_inner(
 }
 
 struct ConstructionCurveIndex<'ir> {
-    procedural_surfaces: std::collections::HashMap<
-        &'ir cadmpeg_ir::ids::ProceduralSurfaceId,
-        &'ir cadmpeg_ir::geometry::ProceduralSurface,
-    >,
     support_curves: Vec<&'ir cadmpeg_ir::geometry::Curve>,
 }
 
 impl<'ir> ConstructionCurveIndex<'ir> {
     fn build(ir: &'ir CadIr) -> Self {
-        let procedural_surfaces = ir
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .map(|row| (&row.id, row))
-            .collect();
         let support_curves = ir
             .geometry
             .curves
             .iter()
             .filter(|curve| is_support_curve(curve))
             .collect();
-        Self {
-            procedural_surfaces,
-            support_curves,
-        }
+        Self { support_curves }
     }
 
     fn mark_curves(
@@ -7277,7 +7294,7 @@ impl<'ir> ConstructionCurveIndex<'ir> {
         else {
             return Ok(());
         };
-        let Some(procedural) = self.procedural_surfaces.get(construction).copied() else {
+        let Some(procedural) = lookup.records.procedural_surfaces(construction.as_str()) else {
             return Ok(());
         };
         let directrix = match procedural.definition() {

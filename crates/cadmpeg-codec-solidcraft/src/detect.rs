@@ -8,6 +8,8 @@
 //! that has either of them is [`Confidence::Medium`], and any other ZIP is
 //! [`Confidence::Low`], as for every ZIP-based format.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -18,27 +20,28 @@ use crate::package::{is_design_member, DOCUMENT_MEMBER, MARKER_MEMBER};
 
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
-pub(crate) fn is_container(bytes: &[u8]) -> bool {
-    ArchiveSnapshot::is_archive(bytes, |bytes| {
-        let text = bytes.strip_prefix(BOM).unwrap_or(bytes);
-        text.trim_ascii_start().starts_with(b"{")
-    })
+fn evidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<PackageEvidence, CodecError> {
+    PackageEvidence::read(ctx, prefix, is_design_member, |_| false)
+}
+
+/// Whether `bytes` are a package. A ZIP whose directory lists a design member
+/// is a package even when the bytes start as JSON.
+pub(crate) fn is_container(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<bool, CodecError> {
+    Ok(evidence(ctx, bytes)? != PackageEvidence::None)
 }
 
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
-    Ok(
-        match PackageEvidence::read(ctx, prefix, is_design_member, |_| false)? {
-            PackageEvidence::None => json_confidence(prefix),
-            PackageEvidence::Zip => Confidence::Low,
-            PackageEvidence::Listed | PackageEvidence::Named | PackageEvidence::Signed => {
-                if lists_marker_and_document(ctx, prefix)? {
-                    Confidence::High
-                } else {
-                    Confidence::Medium
-                }
+    Ok(match evidence(ctx, prefix)? {
+        PackageEvidence::None => json_confidence(prefix),
+        PackageEvidence::Zip => Confidence::Low,
+        PackageEvidence::Listed | PackageEvidence::Named | PackageEvidence::Signed => {
+            if lists_marker_and_document(ctx, prefix)? {
+                Confidence::High
+            } else {
+                Confidence::Medium
             }
-        },
-    )
+        }
+    })
 }
 
 /// Whether the ZIP directory at the end of `bytes` names both the marker and
@@ -101,7 +104,11 @@ impl<'a> TopLevel<'a> {
 
     fn skip_whitespace(&mut self) {
         while self.bytes.get(self.at).is_some_and(u8::is_ascii_whitespace) {
-            self.at += 1;
+            let Some(next) = self.at.checked_add(1) else {
+                self.at = self.bytes.len();
+                return;
+            };
+            self.at = next;
         }
     }
 
@@ -109,16 +116,16 @@ impl<'a> TopLevel<'a> {
         if self.bytes.get(self.at) != Some(&b'"') {
             return None;
         }
-        let start = self.at + 1;
+        let start = self.at.checked_add(1)?;
         let mut at = start;
         loop {
             match self.bytes.get(at)? {
-                b'\\' => at += 2,
+                b'\\' => at = at.checked_add(2)?,
                 b'"' => {
-                    self.at = at + 1;
+                    self.at = at.checked_add(1)?;
                     return self.bytes.get(start..at);
                 }
-                _ => at += 1,
+                _ => at = at.checked_add(1)?,
             }
         }
     }
@@ -132,20 +139,20 @@ impl<'a> TopLevel<'a> {
                     self.string()?;
                 }
                 b'{' | b'[' => {
-                    depth += 1;
-                    self.at += 1;
+                    depth = depth.checked_add(1)?;
+                    self.at = self.at.checked_add(1)?;
                 }
                 b'}' | b']' => {
                     depth = depth.checked_sub(1)?;
-                    self.at += 1;
+                    self.at = self.at.checked_add(1)?;
                 }
-                b',' | b':' if depth > 0 => self.at += 1,
+                b',' | b':' if depth > 0 => self.at = self.at.checked_add(1)?,
                 b',' | b':' => return None,
                 _ => {
                     while self.bytes.get(self.at).is_some_and(|byte| {
                         !matches!(byte, b',' | b'}' | b']' | b':') && !byte.is_ascii_whitespace()
                     }) {
-                        self.at += 1;
+                        self.at = self.at.checked_add(1)?;
                     }
                 }
             }
@@ -171,7 +178,7 @@ impl<'a> TopLevel<'a> {
         if self.opened {
             match self.bytes.get(self.at)? {
                 b',' => {
-                    self.at += 1;
+                    self.at = self.at.checked_add(1)?;
                     self.skip_whitespace();
                 }
                 _ => return None,
@@ -181,7 +188,7 @@ impl<'a> TopLevel<'a> {
                 return None;
             }
             self.opened = true;
-            self.at += 1;
+            self.at = self.at.checked_add(1)?;
             self.skip_whitespace();
         }
         let key = self.string()?;
@@ -189,7 +196,7 @@ impl<'a> TopLevel<'a> {
         if self.bytes.get(self.at) != Some(&b':') {
             return None;
         }
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         self.skip_whitespace();
         if key == b"format" {
             let value = self
@@ -262,6 +269,34 @@ mod tests {
             RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
         ]);
         assert_eq!(confidence(&SolidcraftCodec, &bytes), Confidence::High);
+    }
+
+    #[test]
+    fn a_brace_prefixed_zip_opens_as_its_detected_container() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let zip = archive(&[
+            RawEntry::stored("document.json", br#"{"format":"solidcraft/57"}"#),
+            RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
+        ]);
+        let mut bytes = b"{prefix}".to_vec();
+        bytes.extend_from_slice(&zip);
+        let found = confidence(&SolidcraftCodec, &bytes);
+        assert_eq!(found, Confidence::High);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let opened = crate::source::Source::open(&ctx, root);
+        let disagreement = match &opened {
+            Ok(source) if source.package.is_some() => None,
+            Ok(_) => Some("opened as a bare document".to_owned()),
+            Err(error) => Some(error.to_string()),
+        };
+        drop(opened);
+        ctx.finish_session().expect("session");
+        if let Some(disagreement) = disagreement {
+            panic!("confidence {found:?}: {disagreement}");
+        }
     }
 
     #[test]

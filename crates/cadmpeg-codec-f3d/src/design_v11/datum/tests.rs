@@ -50,6 +50,8 @@ fn codes(losses: &[LossNote]) -> Vec<&str> {
 }
 
 mod compact_angle_plane;
+mod derivation_datums;
+mod edge_reference_list;
 mod foreign_offset_parent;
 mod line_angle_plane;
 mod one_selection_work_plane;

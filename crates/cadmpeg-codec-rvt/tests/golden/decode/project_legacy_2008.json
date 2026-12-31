@@ -1,0 +1,309 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "configurations": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "rvt:param:attribute#m-e0-computed-params",
+          "name": "rvt.computed_not_stored_parameters",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "Area (host/computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Volume (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Perimeter (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Length (computed curve/element)"
+            },
+            {
+              "kind": "string",
+              "value": "Elevation at Top"
+            },
+            {
+              "kind": "string",
+              "value": "Elevation at Bottom"
+            },
+            {
+              "kind": "string",
+              "value": "Thickness (compound host aggregate)"
+            },
+            {
+              "kind": "string",
+              "value": "Actual Tread Depth / Riser Height (computed)"
+            },
+            {
+              "kind": "string",
+              "value": "Unconnected Height (when top-constrained to a level)"
+            },
+            {
+              "kind": "string",
+              "value": "Formula-evaluated outputs (only last cached value is stored)"
+            }
+          ]
+        },
+        {
+          "id": "rvt:param:attribute#m-e10-level-elev",
+          "name": "rvt.elevation_mm",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "rvt:level:layer#m-e10"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "float",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "id": "rvt:param:attribute#m-e10-level-story",
+          "name": "rvt.is_building_story",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "rvt:level:layer#m-e10"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [
+        {
+          "id": "rvt:level:layer#m-e10",
+          "items": [],
+          "name": "Legacy Level 1"
+        }
+      ],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "rvt:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "assembly",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "rvt.basic_file_info_version": "1",
+        "rvt.build": "20070321_1900",
+        "rvt.dangling_ref_count": "0",
+        "rvt.dimension_count": "0",
+        "rvt.document_kind": "project",
+        "rvt.elem_table_stride": "0",
+        "rvt.element_count": "0",
+        "rvt.face_count": "0",
+        "rvt.family.configuration_count": "0",
+        "rvt.family.doc_count": "0",
+        "rvt.family.form_count": "0",
+        "rvt.family.parameter_count": "0",
+        "rvt.family_count": "0",
+        "rvt.family_doc_count": "0",
+        "rvt.format_version": "2008",
+        "rvt.global_stream_count": "1",
+        "rvt.grid_count": "0",
+        "rvt.level_count": "1",
+        "rvt.material_count": "0",
+        "rvt.mesh_count": "0",
+        "rvt.partition_count": "1",
+        "rvt.product": "Revit",
+        "rvt.product_version": "2008",
+        "rvt.project_name": "Legacy Project",
+        "rvt.project_number": "08",
+        "rvt.record_err_count": "0",
+        "rvt.record_ok_count": "1",
+        "rvt.record_short_count": "0",
+        "rvt.release_era": "single_member_no_ids",
+        "rvt.saved_view_count": "0",
+        "rvt.schedule_count": "0",
+        "rvt.schema_class_count": "6",
+        "rvt.sheet_body_count": "0",
+        "rvt.sheet_count": "0",
+        "rvt.solid_body_count": "0",
+        "rvt.tag_count": "0",
+        "rvt.text_note_count": "0",
+        "rvt.title": "Legacy Project",
+        "rvt.type_count": "0",
+        "rvt.unread_class_count": "0",
+        "rvt.updated": "2023-02-20T08:30:00Z",
+        "rvt.view_count": "0",
+        "rvt.viewport_count": "0",
+        "rvt.wire_body_count": "0",
+        "rvt.worksharing": "Not enabled",
+        "rvt.worksharing_role": "not_enabled"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "basic_file_info_version": "1",
+              "format_version": "2008"
+            },
+            "dialect": "rvt:project"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "basic_file_info_version": "1",
+            "format_version": "2008"
+          },
+          "dialect": "rvt:project"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "ce62a1d3c1cf00201f822ea33368317d67c9f24a498abaa3d6e98a54fca790ab",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

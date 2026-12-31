@@ -9,13 +9,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::report::check::Finding;
+
+use super::fit::possible_kinds;
 
 use super::index::DesignIndex;
 use super::matching::Matchers;
+use super::ops::picks;
 use super::selections::{resolving_definition, Stored};
 
 pub(super) fn check<'a>(
@@ -60,11 +62,11 @@ pub(super) fn check<'a>(
             let Some(target) = &material.target else {
                 continue;
             };
-            let Picks::Named(picks) = &target.picks else {
+            let Some(picks) = picks::named(target) else {
                 continue;
             };
             let mut chosen = BTreeSet::new();
-            for pick in picks.as_slice() {
+            for pick in picks {
                 let target_is_body = picks_bodies(pick);
                 if !target_is_body {
                     super::error(
@@ -79,7 +81,7 @@ pub(super) fn check<'a>(
                 let definition = resolving_definition(index, Some(&configuration.scope), pick);
                 if let Some(definition) = definition {
                     if stands && !index.records.may_span(scope, definition) {
-                        super::error(findings, at, cadmpeg_ir::rule!("design.material-target-picks-no-definition-scope", "a material's target picks in {definition}, which is no definition the scope spans"));
+                        super::missing_record(findings, at, definition, cadmpeg_ir::rule!("design.material-target-picks-no-definition-scope", "a material's target picks in {definition}, which is no definition the scope spans"));
                     }
                 }
                 match &pick.resolved {
@@ -133,27 +135,13 @@ pub(super) fn check<'a>(
 }
 
 fn picks_bodies(pick: &Picked) -> bool {
-    match &pick.target {
-        PickTarget::Entity(name) => {
-            let kinds = name.kinds();
-            kinds.is_empty() || kinds.contains(&NameKind::Body)
-        }
-        PickTarget::Native { .. }
-        | PickTarget::FeatureResult(_)
-        | PickTarget::ContainerResult(_)
-        | PickTarget::Publication(_)
-        | PickTarget::TemplateInput { .. } => true,
-        PickTarget::Sketch(_)
-        | PickTarget::SketchEntity(_)
-        | PickTarget::SpatialSketchEntity(_)
-        | PickTarget::SketchRegion { .. }
-        | PickTarget::SketchLoopRegion { .. }
-        | PickTarget::SketchFrame { .. }
-        | PickTarget::Datum { .. }
-        | PickTarget::Principal { .. }
-        | PickTarget::Feature(_)
-        | PickTarget::Component => false,
+    if matches!(
+        pick.target,
+        PickTarget::SketchEntity(_) | PickTarget::SpatialSketchEntity(_) | PickTarget::Datum { .. }
+    ) {
+        return false;
     }
+    possible_kinds(None, &pick.target).is_none_or(super::fit::KindSet::contains_body)
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion span resolution from carriers, cylinders, NURBS translation, and rectilinear planes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::holes::sweep::{extrusion_extent_and_direction, extrusion_span};
 use super::super::uniqueness::{
@@ -16,10 +18,11 @@ use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled
 use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::loss::CreoLossCode;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::document::CadIr;
@@ -172,7 +175,7 @@ fn blind_extrusion_from_carriers(
         })
         .then_some(())?;
     let mut unique_stations = [0.0; 2];
-    let mut station_count = 0;
+    let mut station_count = 0_usize;
     for (origin, normal) in planes {
         let normal = normalize(*normal)?;
         let alignment = dot(normal, direction).abs();
@@ -186,7 +189,7 @@ fn blind_extrusion_from_carriers(
                     return None;
                 }
                 unique_stations[station_count] = station;
-                station_count += 1;
+                station_count = station_count.checked_add(1)?;
             }
         } else if alignment > EPS_SWEEP_EXTENT_DEGENERATE || !alignment.is_finite() {
             return None;
@@ -364,6 +367,9 @@ pub(in super::super) fn bounded_cylinder_span(
     frame: crate::surface::PositionalCylinderFrame,
     planes: &[([f64; 3], [f64; 3])],
 ) -> Option<ExtrusionCarrierSpan> {
+    if frame.origin_at_midpoint() {
+        return None;
+    }
     let axis = unit_length(*frame.frame().orthonormal_frame().axis());
     let vector = (|| -> Option<[f64; 3]> {
         let vector = match frame.length() {
@@ -536,7 +542,7 @@ pub(in super::super) fn generated_nurbs_translation_extent(
         )?;
         let mut start = None;
         let mut end = None;
-        let mut linked_sides = 0;
+        let mut linked_sides = 0_usize;
         for entry in &table.entries {
             match (entry.class_id(), entry.source_entity_id()) {
                 (204, None) if start.replace(entry.entity_id).is_none() => {}
@@ -550,7 +556,7 @@ pub(in super::super) fn generated_nurbs_translation_extent(
                                 | crate::surface::SurfaceKind::Extrusion(_)
                         ))
                     .then_some(())?;
-                    linked_sides += 1;
+                    linked_sides = linked_sides.checked_add(1)?;
                 }
                 (200, None) => {
                     let row = visible.get(entry.entity_id)?;
@@ -883,18 +889,15 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
             if section_flip {
                 section_normal = section_normal.map(|component| -component);
             }
-            let mut axial_families = families.iter().filter(|family| {
+            let axial_families = families.iter().filter(|family| {
                 Vector3::from(section_normal)
                     .dot(*family.normal.as_raw())
                     .abs()
                     >= 1.0 - EPS_SWEEP_EXTENT_DEGENERATE
             });
-            let Some(family) = axial_families.next() else {
+            let Some(family) = exactly_one(axial_families) else {
                 return Ok(None);
             };
-            if axial_families.next().is_some() {
-                return Ok(None);
-            }
             return Ok(rectilinear_extent_from_section_plane(
                 family,
                 section_plane.origin,
@@ -906,17 +909,14 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
         SectionPlaneEvidence::Missing => {}
     }
 
-    let mut candidates = families.iter().filter_map(|family| {
+    let candidates = families.iter().filter_map(|family| {
         let (direction, length) =
             rectilinear_family_extent(family, start_reversed, station_tolerance)?;
         Some((direction.map(|component| component * length), length))
     });
-    let Some((vector, length)) = candidates.next() else {
+    let Some((vector, length)) = exactly_one(candidates) else {
         return Ok(None);
     };
-    if candidates.next().is_some() {
-        return Ok(None);
-    }
     let Some(direction) = normalize(vector) else {
         return Ok(None);
     };

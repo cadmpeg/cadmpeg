@@ -220,10 +220,13 @@ fn a_table_without_loop_geometry_or_over_the_cap_leaves_the_selected_rings_to_st
         index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
         None
     );
-    let limit_loss = index.split_limit_loss().expect("split-loop limit loss");
+    let limit_losses = index.split_losses();
     assert_eq!(
-        limit_loss.code.local_code(),
-        "feature.profile-split-loop-limit-reached"
+        limit_losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-loop-limit-reached"]
     );
 }
 
@@ -654,5 +657,150 @@ fn missing_raw_lines_are_located_before_the_split_gate() {
         assert!(index
             .material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[])
             .is_some());
+    }
+}
+
+#[test]
+fn stray_line_inside_material_records_refusal_instead_of_silent_fallback() {
+    let circles = [((10.0, 10.0), 2.0)];
+    let (sketch, mut entities) = square_and_circles(&circles);
+    entities.push(line(50, (5.0, 30.0), (35.0, 30.0)));
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        None
+    );
+    let losses = index.split_losses();
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-refused"]
+    );
+}
+
+#[test]
+fn unrelated_touching_loops_outside_selected_material_emit_no_split_refusal() {
+    let (mut sketch, mut entities) = square_and_circles(&[]);
+    let a = circle(50, (60.0, 20.0), 5.0);
+    let b = circle(51, (65.0, 20.0), 5.0);
+    sketch.profiles.push(vec![use_of(&a)]);
+    sketch.profiles.push(vec![use_of(&b)]);
+    entities.extend([a, b]);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        None
+    );
+    assert!(index.split_losses().is_empty());
+}
+
+#[test]
+fn disjoint_region_splits_despite_stray_line_in_other_unsplit_region() {
+    let (mut sketch, mut entities) =
+        square_and_circles(&[((20.0, 20.0), 4.0), ((20.0, 20.0), 8.0)]);
+    let rect_b = rectangle(20, (60.0, 0.0), (100.0, 40.0));
+    let hole_b = circle(24, (80.0, 20.0), 4.0);
+    let stray = line(30, (55.0, 20.0), (105.0, 20.0));
+    sketch
+        .profiles
+        .push(rect_b.iter().map(use_of).collect::<Vec<_>>());
+    sketch.profiles.push(vec![use_of(&hole_b)]);
+    entities.extend(rect_b);
+    entities.push(hole_b);
+    entities.push(stray);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(
+            &sketch,
+            &sketch.profiles,
+            &[0, 1, 3, 4],
+            &[(0, vec![1]), (2, vec![3])],
+            &[]
+        ),
+        Some(vec![region(0, &[2]), region(2, &[1]), region(3, &[4])])
+    );
+    assert!(index.split_losses().is_empty());
+}
+
+#[test]
+fn disjoint_region_splits_despite_overlapping_unrelated_loops() {
+    let (mut sketch, mut entities) = square_and_circles(&[((20.0, 20.0), 4.0)]);
+    let a = circle(50, (70.0, 20.0), 6.0);
+    let b = circle(51, (77.0, 20.0), 6.0);
+    sketch.profiles.push(vec![use_of(&a)]);
+    sketch.profiles.push(vec![use_of(&b)]);
+    entities.extend([a, b]);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(&sketch, &sketch.profiles, &[0], &[(0, Vec::new())], &[]),
+        Some(vec![region(0, &[1]), region(1, &[])])
+    );
+    assert!(index.split_losses().is_empty());
+}
+
+#[test]
+fn refused_sibling_stays_unsplit_and_reports_loss_while_clean_region_splits() {
+    let (mut sketch, mut entities) = square_and_circles(&[((20.0, 20.0), 4.0)]);
+    let rect_b = rectangle(20, (60.0, 0.0), (100.0, 40.0));
+    let inner_b = circle(24, (80.0, 20.0), 4.0);
+    let stray = line(30, (55.0, 20.0), (105.0, 20.0));
+    sketch
+        .profiles
+        .push(rect_b.iter().map(use_of).collect::<Vec<_>>());
+    sketch.profiles.push(vec![use_of(&inner_b)]);
+    entities.extend(rect_b);
+    entities.push(inner_b);
+    entities.push(stray);
+    let index = ProfileIndex::new(&[], &[], &[], &[], &entities);
+    assert_eq!(
+        index.material_faces(
+            &sketch,
+            &sketch.profiles,
+            &[0, 2],
+            &[(0, Vec::new()), (1, Vec::new())],
+            &[]
+        ),
+        Some(vec![region(0, &[1]), region(1, &[]), region(2, &[])])
+    );
+    let losses = index.split_losses();
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-refused"]
+    );
+}
+
+#[test]
+fn near_tangent_line_and_circle_pairs_do_not_cross_properly() {
+    let radius = PositiveLength::new(10.0).expect("radius");
+    let offset = 0.5 * EPS_PROFILE_WIRE_POINT_MM;
+    let ring = LoopCurve::Circle {
+        center: Point2::new(0.0, 0.0),
+        radius,
+    };
+    // Chord length ~sqrt(8 * 10 * 5e-6) = 0.02 >> EPS_PROFILE_WIRE_POINT_MM (1e-5).
+    for y in [radius.get() - offset, radius.get() + offset] {
+        let tangent = LoopCurve::Line {
+            start: Point2::new(-20.0, y),
+            end: Point2::new(20.0, y),
+        };
+        assert!(
+            !curves_cross_properly(tangent, ring),
+            "line at y={y} must be treated as tangent"
+        );
+    }
+    for cx in [2.0 * radius.get() - offset, 2.0 * radius.get() + offset] {
+        let other = LoopCurve::Circle {
+            center: Point2::new(cx, 0.0),
+            radius,
+        };
+        assert!(
+            !curves_cross_properly(ring, other),
+            "circle at cx={cx} must be treated as tangent"
+        );
     }
 }

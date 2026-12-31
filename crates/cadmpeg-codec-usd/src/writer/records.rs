@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::eval::edge_range::{is_full_turn, whole_range};
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
-use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
@@ -376,6 +375,19 @@ pub(super) fn wire_nurbs(
     Some((curve, range))
 }
 
+pub(super) fn edge_reach(index: &ModelIndex<'_>, edge: &Edge, base: f64) -> f64 {
+    [edge.start(), edge.end()]
+        .into_iter()
+        .flatten()
+        .filter_map(|id| index.vertices(id.as_str(), StandardIndex))
+        .filter_map(|vertex| vertex.tolerance)
+        .fold(
+            edge.tolerance
+                .map_or(base, |tolerance| tolerance.get().max(base)),
+            |reach, tolerance| reach.max(tolerance.get()),
+        )
+}
+
 pub(super) fn part_record(
     geometry: &SolvedCurveGeometry,
     range: [f64; 2],
@@ -583,6 +595,8 @@ struct Exporter<'t, 'ir> {
     unwritten: Unwritten,
     placed: bool,
     placed_skipped: bool,
+    /// The limit that stopped the check of a pcurve. It ends the write.
+    refusal: Option<cadmpeg_core::decode::ResourceLimit>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -614,6 +628,8 @@ impl Unwritten {
 pub(super) struct Exported {
     pub(super) brep: Brep,
     pub(super) faces: Vec<FaceId>,
+    pub(super) edges: Vec<(EdgeId, usize)>,
+    pub(super) vertices: Vec<(VertexId, usize)>,
     pub(super) unwritten: Unwritten,
     pub(super) meshes: FaceMeshes,
     pub(super) placed_skipped: bool,
@@ -640,6 +656,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             unwritten: Unwritten::default(),
             placed: false,
             placed_skipped: false,
+            refusal: None,
         }
     }
 
@@ -840,7 +857,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let ends = curve.and_then(|(reference, map)| {
             let ends = match stated {
                 Some(range) => range.map(|value| map.apply(value)),
-                None => self.nearest_ends(reference, vertices)?,
+                None => self.nearest_ends(reference, vertices, self.point_reach(edge))?,
             };
             (ends[0] != ends[1]).then_some((reference, map, ends))
         });
@@ -925,9 +942,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
     }
 
     fn point_reach(&self, edge: &Edge) -> f64 {
-        edge.tolerance.map_or(self.vertex_reach(edge), |tolerance| {
-            tolerance.get().max(self.vertex_reach(edge))
-        })
+        edge_reach(self.index, edge, self.brep.tolerance)
     }
 
     fn point_edge(&self, edge: &Edge, vertices: [usize; 2]) -> bool {
@@ -946,15 +961,23 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         vertices[0] == vertices[1] && dot(offset, offset).sqrt() <= reach
     }
 
-    fn nearest_ends(&self, reference: Reference, vertices: [usize; 2]) -> Option<[f64; 2]> {
+    fn nearest_ends(
+        &self,
+        reference: Reference,
+        vertices: [usize; 2],
+        reach: f64,
+    ) -> Option<[f64; 2]> {
         let (Catalog::Nurbs, index) = reference else {
             return None;
         };
         let record = self.brep.nurbs_curves.get(index)?;
         let curve = Nurbs::from_record(record)?;
         let [low, high] = curve.domain()?;
-        let start = curve.nearest(self.brep.vertices[vertices[0]])?;
-        let mut end = curve.nearest(self.brep.vertices[vertices[1]])?;
+        let (start, start_sq) = curve.nearest_with_distance(self.brep.vertices[vertices[0]])?;
+        let (mut end, end_sq) = curve.nearest_with_distance(self.brep.vertices[vertices[1]])?;
+        if start_sq.sqrt() > reach || end_sq.sqrt() > reach {
+            return None;
+        }
         if record.form == Form::Periodic && end <= start {
             end += high - low;
         }
@@ -1011,29 +1034,136 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         Some(self.brep.oriented_edges.len() - 1)
     }
 
-    fn pcurve(&mut self, coedge: &Coedge, chart: Chart, planar: bool) -> Option<Reference> {
-        let [use_] = coedge.pcurves.as_slice() else {
-            return None;
+    fn pcurve_meets_ends(
+        &self,
+        surface_id: &SurfaceId,
+        coedge: &Coedge,
+        pcurve: &Pcurve,
+        curve: &Nurbs<2>,
+    ) -> Result<Option<bool>, cadmpeg_core::decode::ResourceLimit> {
+        let (Some(edge), Some(surface), Some([lo, hi])) = (
+            self.index.edges(coedge.edge.as_str(), StandardIndex),
+            self.index.surfaces(surface_id.as_str(), StandardIndex),
+            curve.domain(),
+        ) else {
+            return Ok(Some(false));
         };
-        let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
+        let (Some(ends), Some(solved_surface), Some(first), Some(last)) = (
+            &edge.ends,
+            surface.geometry.solved(),
+            curve.point_at(lo),
+            curve.point_at(hi),
+        ) else {
+            return Ok(Some(false));
+        };
+        let point = |uv: [f64; 2]| -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+            Ok(
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    solved_surface,
+                    uv[0],
+                    uv[1],
+                ))?
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
+            )
+        };
+        let vertex = |id: &VertexId| {
+            let v = self.index.vertices(id.as_str(), StandardIndex)?;
+            let p = self.index.points(v.point.as_str(), StandardIndex)?;
+            Some((
+                p.position().get(),
+                v.tolerance
+                    .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
+            ))
+        };
+        let (Some(p0), Some(p1), Some((v0, t0)), Some((v1, t1))) = (
+            point(first)?,
+            point(last)?,
+            vertex(&ends.start),
+            vertex(&ends.end),
+        ) else {
+            return Ok(Some(false));
+        };
+        let allowance = self
+            .brep
+            .tolerance
+            .max(
+                edge.tolerance
+                    .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
+            )
+            .max(t0)
+            .max(t1)
+            .max(
+                pcurve
+                    .fit_tolerance()
+                    .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+            );
+        let expected = match coedge.sense {
+            Sense::Forward => [v0, v1],
+            Sense::Reversed => [v1, v0],
+        };
+        let misses = cadmpeg_ir::eval::end_order::EndMisses::new([p0, p1], expected);
+        if misses.along <= allowance {
+            Ok(Some(false))
+        } else if misses.against <= allowance {
+            Ok(Some(true))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn pcurve(
+        &mut self,
+        surface_id: &SurfaceId,
+        coedge: &Coedge,
+        chart: Chart,
+        planar: bool,
+    ) -> Result<Option<Reference>, cadmpeg_core::decode::ResourceLimit> {
+        let [use_] = coedge.pcurves.as_slice() else {
+            return Ok(None);
+        };
+        let Some(pcurve) = self.index.pcurves(use_.pcurve.as_str(), StandardIndex) else {
+            return Ok(None);
+        };
         let edge_range = self.edge_ranges.get(&coedge.edge).copied();
+        let stated = pcurve.directed_range_of(use_, coedge.sense);
         let range = self
             .unwritten
             .range(use_range(use_, pcurve, coedge.sense, edge_range));
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
             self.placed_skipped |= !planar;
-            return None;
+            return Ok(None);
         }
         if planar {
             if let Some(axes) = pcurve.geometry.harmonic_axes() {
                 let range = range.unwrap_or([0.0, std::f64::consts::TAU]);
                 if let Some(analytic) = analytic_pcurve(axes, range) {
                     self.brep.analytic_pcurves.push(analytic);
-                    return Some((Catalog::Analytic, self.brep.analytic_pcurves.len() - 1));
+                    return Ok(Some((
+                        Catalog::Analytic,
+                        self.brep.analytic_pcurves.len() - 1,
+                    )));
                 }
             }
         }
-        let curve = pcurve_nurbs(&pcurve.geometry, range)?;
+        let Some(curve) = pcurve_nurbs(&pcurve.geometry, range) else {
+            return Ok(None);
+        };
+        let curve = if stated.is_none() && bounded_domain(&pcurve.geometry).is_some() {
+            match self.pcurve_meets_ends(surface_id, coedge, pcurve, &curve)? {
+                Some(false) => curve,
+                Some(true) => match curve.reversed() {
+                    Some(reversed) => reversed,
+                    None => return Ok(None),
+                },
+                None => {
+                    self.unwritten.outside_pcurve_ranges += 1;
+                    return Ok(None);
+                }
+            }
+        } else {
+            curve
+        };
         let mapped = curve.map(|point| chart.apply(point));
         self.brep.nurbs_pcurves.push(NurbsCurveRecord {
             order: mapped.degree + 1,
@@ -1042,7 +1172,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             knots: mapped.knots,
             form: Form::Open,
         });
-        Some((Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1))
+        Ok(Some((Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1)))
     }
 
     fn planar(&self, surface: Reference) -> bool {
@@ -1173,10 +1303,18 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                         };
                         let trace = traces.get(coedge_id).copied().filter(|_| !planar);
                         let trusted = trace.is_none_or(|trace| trace.from_pcurve);
-                        let pcurve = trusted
-                            .then(|| self.pcurve(coedge, chart, planar))
-                            .flatten()
-                            .or_else(|| self.derived_pcurve(trace?, chart));
+                        let pcurve = if trusted {
+                            match self.pcurve(&face.surface, coedge, chart, planar) {
+                                Ok(pcurve) => pcurve,
+                                Err(limit) => {
+                                    self.refusal.get_or_insert(limit);
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        }
+                        .or_else(|| self.derived_pcurve(trace?, chart));
                         self.brep.oriented_edges.push(OrientedEdgeRecord {
                             edge,
                             orientation: coedge.sense == Sense::Forward,
@@ -1252,7 +1390,7 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             positions.push(position);
             polygons.push(polygon);
         }
-        let outer = nesting(&polygons, periods).outermost()?;
+        let outer = nesting(&polygons, periods).ok()?.outermost()?;
         positions.get(outer).copied()
     }
 
@@ -1314,8 +1452,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         if periods.iter().all(Option::is_none) {
             return;
         }
-        if let Some(start) = (1..oriented.len()).find(|at| {
-            matches!(self.brep.oriented_edges[oriented[at - 1]].pcurve, Some((Catalog::Nurbs, index))
+        if let Some(start) = (0..oriented.len()).find(|at| {
+            let before = at.checked_sub(1).unwrap_or(oriented.len() - 1);
+            matches!(self.brep.oriented_edges[oriented[before]].pcurve, Some((Catalog::Nurbs, index))
                 if self.brep.nurbs_pcurves[index].points.last().is_some_and(|end| self.at_pole(surface, *end)))
         }) {
             oriented.rotate_left(start);
@@ -1471,8 +1610,10 @@ pub(super) fn export<'ir>(
     index: &ModelIndex<'ir>,
     body: &Body,
     tessellator: &mut FaceBatch<'_, 'ir>,
-) -> Option<Exported> {
-    let complete = complete_faces(index, body)?;
+) -> Result<Option<Exported>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(complete) = complete_faces(index, body) else {
+        return Ok(None);
+    };
     let meshed = meshed_faces(index, &complete);
     let faces: Vec<&FaceId> = meshed.iter().map(|(face, _)| *face).collect();
     let trims: BTreeSet<&FaceId> = meshed
@@ -1492,8 +1633,10 @@ pub(super) fn export_placed(
     index: &ModelIndex<'_>,
     body: &Body,
     meshes: FaceMeshes,
-) -> Option<Exported> {
-    let complete = complete_faces(index, body)?;
+) -> Result<Option<Exported>, cadmpeg_core::decode::ResourceLimit> {
+    let Some(complete) = complete_faces(index, body) else {
+        return Ok(None);
+    };
     export_from(index, body, complete, meshes, true)
 }
 
@@ -1503,7 +1646,7 @@ fn export_from<'ir>(
     complete: Vec<Vec<&[&'ir cadmpeg_ir::topology::Face]>>,
     pending: FaceMeshes,
     placed: bool,
-) -> Option<Exported> {
+) -> Result<Option<Exported>, cadmpeg_core::decode::ResourceLimit> {
     let mut exporter = Exporter::new(index);
     exporter.placed = placed;
     exporter.pending = pending;
@@ -1533,8 +1676,11 @@ fn export_from<'ir>(
             }
         }
     }
+    if let Some(limit) = exporter.refusal {
+        return Err(limit);
+    }
     if exporter.brep.faces.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut tolerance = exporter.brep.tolerance;
     for face in &exporter.faces {
@@ -1565,13 +1711,19 @@ fn export_from<'ir>(
     for edge in &mut exporter.brep.edges {
         edge.tolerance = edge.tolerance.filter(|value| *value > tolerance);
     }
-    Some(Exported {
+    Ok(Some(Exported {
         brep: exporter.brep,
         faces: exporter.faces,
+        edges: exporter
+            .edges
+            .into_iter()
+            .filter_map(|(id, index)| Some((id, index?)))
+            .collect(),
+        vertices: exporter.vertices.into_iter().collect(),
         unwritten: exporter.unwritten,
         meshes: exporter.meshes,
         placed_skipped: exporter.placed_skipped,
-    })
+    }))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1611,15 +1763,11 @@ pub(super) fn use_range(
 }
 
 fn bounded_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
-    match geometry {
-        PcurveGeometry::Trimmed(trimmed) => Some(trimmed.parameter_range().endpoints()),
-        PcurveGeometry::Transformed(placed) => bounded_domain(placed.basis()),
-        PcurveGeometry::Nurbs { nurbs } => {
-            nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
-                .map(IncreasingParameterInterval::endpoints)
-        }
-        _ => None,
-    }
+    geometry
+        .parameter_domain_independent()
+        .ok()
+        .flatten()
+        .map(IncreasingParameterInterval::endpoints)
 }
 
 fn pcurve_leaf(mut geometry: &PcurveGeometry) -> Option<&PcurveGeometry> {

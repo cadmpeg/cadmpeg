@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A ruled chart defined by two aligned quintic guide jets.
 
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::families::a5a8::records::A5GuideCurve;
-use crate::wire::bytes::{allocation_reference, AllocationReference};
 
 use super::super::standard_carriers::{guide_curves, surface_between};
 use crate::nurbs::DOMAIN_TOLERANCE;
@@ -76,7 +73,11 @@ impl Ruled {
         };
         let p_tangent = tangent(&self.guides[0])?;
         let q_tangent = tangent(&self.guides[1])?;
-        let du = p_tangent + (q_tangent - p_tangent).scale(weight);
+        let du = Vector3::new(
+            p_tangent.x + (q_tangent.x - p_tangent.x) * weight,
+            p_tangent.y + (q_tangent.y - p_tangent.y) * weight,
+            p_tangent.z + (q_tangent.z - p_tangent.z) * weight,
+        );
         let normal = UnitVector3::normalized_by_largest_component(du.cross(rail))?;
         Some(point.translated(*normal.as_raw(), self.offset))
     }
@@ -101,24 +102,6 @@ impl Ruled {
     pub(super) fn is_offset(&self) -> bool {
         self.offset != 0.0
     }
-}
-
-pub(super) fn bridge(bytes: &[u8]) -> Option<[AllocationReference; 2]> {
-    if bytes.first() != Some(&0x82) {
-        return None;
-    }
-    let mut at = 1;
-    let guide = allocation_reference(bytes, &mut at)?;
-    let profile = allocation_reference(bytes, &mut at)?;
-    let mut view = View::over_retained(bytes.get(at..)?);
-    if view.take(3)? != [0x05, 0x01, 0x01] || !view.f64_le()?.is_finite() {
-        return None;
-    }
-    UnitVector3::new(Vector3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))?;
-    let mut range = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
-    range()?;
-    range()?;
-    (view.remaining() == 0).then_some([guide, profile])
 }
 
 #[cfg(test)]

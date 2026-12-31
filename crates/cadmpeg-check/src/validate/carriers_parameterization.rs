@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Focused validation checks for carriers parameterization.
 
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::queries::carrier_use::{unreached, CarrierUse};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
-const EPS_CARRIERS_PARAMETERIZATION_PERIODIC_PCURVE_SPAN: f64 = 1.0e-12;
-const EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9: f64 = 1.0e-9;
-const EPS_CARRIERS_PARAMETERIZATION_PARAMETER_IN_DOMAIN_E12: f64 = 1.0e-12;
+const EPS_DOMAIN_E12: f64 = 1.0e-12;
+const EPS_DOMAIN_E9: f64 = 1.0e-9;
 
 pub(super) fn check_carrier_reachability(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -42,14 +41,10 @@ pub(super) fn check_carrier_reachability(
 
 pub(super) fn check_parameter_domains(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &CadIr,
+    ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let curves = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-        for curve in &ir.geometry.curves {
-            add(curve.id.as_str(), &curve.geometry);
-        }
-    });
+    let ir = ids.ir();
     let subset_spans = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
         for procedural in &ir.geometry.procedural_curves {
             if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Subset(
@@ -67,18 +62,19 @@ pub(super) fn check_parameter_domains(
         else {
             continue;
         };
-        let subset_span = edge
+        let curve = edge
             .curve()
-            .and_then(|id| curves.get(id.as_str()))
-            .and_then(|geometry| geometry.procedural_construction())
+            .and_then(|id| ids.curves(id.as_str(), StandardIndex))
+            .map(|curve| &curve.geometry);
+        let subset_span = curve
+            .and_then(CurveGeometry::procedural_construction)
             .and_then(|construction| subset_spans.get(construction.as_str()))
             .map(|range| {
                 let [first, last] = range.endpoints();
                 last - first
             });
         if let Some(span) = subset_span {
-            let tolerance =
-                EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9 * span.abs().max(1.0);
+            let tolerance = EPS_DOMAIN_E9 * span.abs().max(1.0);
             if start < -tolerance || end > span + tolerance {
                 super::record_finding(
                     findings,
@@ -95,10 +91,6 @@ pub(super) fn check_parameter_domains(
             }
         }
         let mut valid = true;
-        let curve = match edge.curve() {
-            Some(id) => curves.get(id.as_str()).copied(),
-            None => None,
-        };
         if let Some(curve) = curve {
             let tau = std::f64::consts::TAU;
             match curve {
@@ -107,17 +99,11 @@ pub(super) fn check_parameter_domains(
                 ) => {
                     let sweep = end - start;
                     let full_period = cadmpeg_ir::eval::edge_range::is_full_turn(sweep);
-                    valid &= sweep
-                        <= tau + EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9
+                    valid &= sweep <= tau + EPS_DOMAIN_E9
                         && (full_period || (0.0..tau).contains(&start));
                 }
                 _ => {
-                    valid &= curve_range_in_domain(
-                        curve,
-                        start,
-                        end,
-                        EPS_CARRIERS_PARAMETERIZATION_PARAMETER_IN_DOMAIN_E12,
-                    );
+                    valid &= curve_range_in_domain(curve, start, end, EPS_DOMAIN_E12);
                 }
             }
         }
@@ -134,33 +120,14 @@ pub(super) fn check_parameter_domains(
             );
         }
     }
-    let pcurves = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {
-        for pcurve in &ir.geometry.pcurves {
-            add(pcurve.id.as_str(), &pcurve.geometry);
-        }
-    });
     for coedge in &ir.geometry.coedges {
         if let Some(use_curve) = &coedge.use_curve {
             let [start, end] = use_curve.parameter_range.endpoints();
-            match curves.get(use_curve.curve.as_str()).copied() {
-                None => super::record_finding(
-                    findings,
-                    Check::ParameterDomain,
-                    Severity::Error,
-                    Some(coedge.id.as_str()),
-                    cadmpeg_ir::rule!(
-                        "carriers_parameterization.coedge-use-curve-names-no-curve",
-                        "coedge use-curve names no curve carrier"
-                    ),
-                ),
-                Some(curve)
-                    if !curve_range_in_domain(
-                        curve,
-                        start,
-                        end,
-                        EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9,
-                    ) =>
-                {
+            if let Some(curve) = ids
+                .curves(use_curve.curve.as_str(), StandardIndex)
+                .map(|curve| &curve.geometry)
+            {
+                if !curve_range_in_domain(curve, start, end, EPS_DOMAIN_E9) {
                     super::record_finding(
                         findings,
                         Check::ParameterDomain,
@@ -172,7 +139,6 @@ pub(super) fn check_parameter_domains(
                         ),
                     );
                 }
-                Some(_) => {}
             }
         }
         for use_ in &coedge.pcurves {
@@ -182,7 +148,9 @@ pub(super) fn check_parameter_domains(
             else {
                 continue;
             };
-            let geometry = pcurves.get(use_.pcurve.as_str()).copied();
+            let geometry = ids
+                .pcurves(use_.pcurve.as_str(), StandardIndex)
+                .map(|pcurve| &pcurve.geometry);
             let mut valid = geometry.is_some();
             if let Some(geometry) = geometry {
                 let domain = geometry
@@ -245,20 +213,46 @@ fn periodic_pcurve_domain(
     })
 }
 
+fn within_one_period(
+    range: [f64; 2],
+    domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
+    relative_tolerance: f64,
+    absolute_floor: f64,
+) -> bool {
+    let [start, end] = range;
+    if !start.is_finite() || !end.is_finite() {
+        return false;
+    }
+    if absolute_floor > 0.0 {
+        if start >= end {
+            return true;
+        }
+        let [lower, upper] = domain.endpoints();
+        let period = upper - lower;
+        let tolerance = absolute_floor.max(period.abs() * relative_tolerance);
+        let span = end - start;
+        let allowed = period + tolerance;
+        if span.is_finite() && allowed.is_finite() {
+            return span <= allowed;
+        }
+    }
+    cadmpeg_ir::scalar::IncreasingParameterInterval::new(range).is_some_and(|range| {
+        range
+            .scaled_span()
+            .quotient(domain.scaled_span())
+            .is_ok_and(|ratio| ratio.get() <= 1.0 + relative_tolerance)
+    })
+}
+
 fn periodic_pcurve_range_in_domain(start: f64, end: f64, domain: [f64; 2]) -> bool {
-    cadmpeg_ir::scalar::IncreasingParameterInterval::new(domain)
-        .zip(cadmpeg_ir::scalar::IncreasingParameterInterval::new([
-            start.min(end),
-            start.max(end),
-        ]))
-        .is_some_and(|(domain, range)| {
-            range
-                .scaled_span()
-                .quotient(domain.scaled_span())
-                .is_ok_and(|ratio| {
-                    ratio.get() <= 1.0 + EPS_CARRIERS_PARAMETERIZATION_PERIODIC_PCURVE_SPAN
-                })
-        })
+    cadmpeg_ir::scalar::IncreasingParameterInterval::new(domain).is_some_and(|domain| {
+        within_one_period(
+            [start.min(end), start.max(end)],
+            domain,
+            EPS_DOMAIN_E12,
+            0.0,
+        )
+    })
 }
 
 fn curve_range_in_domain(
@@ -309,37 +303,12 @@ fn nurbs_range_in_domain(
                 relative_tolerance,
             );
         }
-        let period = upper - lower;
-        let tolerance = EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9
-            .max(period.abs() * EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9);
-        let span = end - start;
-        let allowed = period + tolerance;
-        if span.is_finite() && allowed.is_finite() {
-            span <= allowed
-        } else if start >= end {
-            true
-        } else {
-            cadmpeg_ir::scalar::IncreasingParameterInterval::new([start, end]).is_some_and(
-                |range| {
-                    range
-                        .scaled_span()
-                        .quotient(domain.scaled_span())
-                        .is_ok_and(|ratio| {
-                            ratio.get()
-                                <= 1.0 + EPS_CARRIERS_PARAMETERIZATION_CHECK_PARAMETER_DOMAINS_E9
-                        })
-                },
-            )
-        }
+        within_one_period([start, end], domain, EPS_DOMAIN_E9, EPS_DOMAIN_E9)
     })
 }
 
 fn parameter_in_domain(value: f64, domain: [f64; 2]) -> bool {
-    cadmpeg_ir::scalar::parameter_in_domain(
-        value,
-        domain,
-        EPS_CARRIERS_PARAMETERIZATION_PARAMETER_IN_DOMAIN_E12,
-    )
+    cadmpeg_ir::scalar::parameter_in_domain(value, domain, EPS_DOMAIN_E12)
 }
 
 fn pcurve_requires_bounded_domain(

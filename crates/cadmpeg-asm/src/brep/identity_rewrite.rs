@@ -2,6 +2,8 @@
 //! Walk the typed ASM graph without rebuilding it through serde, and move its
 //! ids under the scope of one body stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::annotations::AnnotationRecord;
 use super::given_up::WithheldRecord;
 use super::{

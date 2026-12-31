@@ -129,7 +129,7 @@ pub(crate) fn plan(
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let ir = input.ir;
+    let ir = input.ir();
     let namespace = ir.native.own(token);
     let geometry_only =
         ir.scope() == DecodeDepth::Geometry.scope() && !ir.geometry.bodies.is_empty();
@@ -188,7 +188,7 @@ pub(crate) fn plan(
     let mut body = match patched {
         Some(body) => body,
         None => {
-            let (resolution, written_row) = resolve(ctx, token, input.ir, resolved)?;
+            let (resolution, written_row) = resolve(ctx, token, input.ir(), resolved)?;
             let mut body = if baseline == Baseline::Edited(None) {
                 patch_edits(ctx, token, input, &resolution)?.body
             } else {
@@ -214,7 +214,7 @@ fn states_model(ir: &CadIr) -> bool {
 /// features that follow, or, where no stored state allows that, the bodies and
 /// the product structure.
 fn construct(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<ExportBody, CodecError> {
-    let ir = input.ir;
+    let ir = input.ir();
     if !super::parametric::has_history(ir) {
         return super::synthesis::plan(ctx, input);
     }
@@ -236,8 +236,8 @@ fn construct_complete(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    if super::parametric::has_history(input.ir) {
-        super::parametric::plan(ctx, input.ir)
+    if super::parametric::has_history(input.ir()) {
+        super::parametric::plan(ctx, input.ir())
     } else {
         super::synthesis::plan_every_body(ctx, input)
     }
@@ -278,19 +278,24 @@ fn admit_unedited(
     input: &EncodeInput<'_>,
 ) -> Result<Baseline, CodecError> {
     let expected = input
-        .fidelity
+        .fidelity()
         .and_then(|fidelity| fidelity.codec_digests.get(UNCARRIED_DIGEST));
-    if input.unedited
+    if input.is_unedited()
         && (expected.is_some()
-            || input.ir.source.as_ref().map(cadmpeg_ir::SourceMeta::format) == Some("fcstd")
-                && input.ir.scope().depth() == DecodeDepth::Design)
+            || input
+                .ir()
+                .source
+                .as_ref()
+                .map(cadmpeg_ir::SourceMeta::format)
+                == Some("fcstd")
+                && input.ir().scope().depth() == DecodeDepth::Design)
     {
         return Ok(Baseline::Unedited);
     }
     let Some(expected) = expected else {
         return Ok(Baseline::Unrecorded);
     };
-    let current = match uncarried_digest(ctx, input.ir) {
+    let current = match uncarried_digest(ctx, input.ir()) {
         Ok(current) => current,
         Err(error) => {
             let reason = error.to_string();
@@ -331,7 +336,7 @@ fn patch_edits(
         resolution.entries(),
         &[],
     )
-    .and_then(|()| ParameterEdits::read(ctx, token, input.ir, &archive));
+    .and_then(|()| ParameterEdits::read(ctx, token, input.ir(), &archive));
     let edits = match edits {
         Ok(edits) => edits,
         Err(error) => {
@@ -344,10 +349,10 @@ fn patch_edits(
     };
     let mut bytes = Vec::new();
     let outcome = write(ctx, &mut bytes, resolution, Some(&edits))?;
-    let mut elsewhere = input.ir.clone();
+    let mut elsewhere = input.ir().clone();
     elsewhere.design = edits.stored().design.clone();
     let expected = input
-        .fidelity
+        .fidelity()
         .and_then(|fidelity| fidelity.codec_digests.get(UNCARRIED_DIGEST));
     let mut losses = Vec::new();
     if Some(&uncarried_digest(ctx, &elsewhere)?) != expected {
@@ -462,7 +467,7 @@ pub(super) fn retained_baseline<'a>(
     };
     let mut omitted = Omissions::default();
     let (records, unreadable) = read_entries(ctx, namespace)?;
-    let omitted_members = entry_names(ctx, namespace, &unreadable);
+    let omitted_members = entry_names(ctx, namespace, &unreadable)?;
     for id in unreadable {
         omitted.push(super::UNREADABLE_ENTRY, id);
     }
@@ -565,22 +570,7 @@ fn read_entries(
             Vec::new(),
         ));
     }
-    let ids = namespace
-        .arenas()
-        .get("entries")
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id);
-    let mut read = Vec::new();
-    for (id, record) in ids.zip(namespace.arena_iter_as_for_decode::<StoredEntry>(ctx, "entries")) {
-        match record {
-            Ok(record) => read.push((id, Some(record))),
-            Err(error) => {
-                super::recover(error.into())?;
-                read.push((id, None));
-            }
-        }
-    }
+    let read = super::read_arena_each::<StoredEntry>(ctx, namespace, "entries")?;
     let checked = Schedule::default().map(read.len(), |at| {
         read[at].1.as_ref().and_then(StoredEntry::check)
     });
@@ -599,22 +589,20 @@ fn entry_names(
     ctx: &DecodeContext<'_>,
     namespace: &cadmpeg_ir::native::NativeNamespace,
     ids: &[String],
-) -> HashSet<String> {
+) -> Result<HashSet<String>, CodecError> {
     #[derive(serde::Deserialize)]
     struct Named {
         name: String,
     }
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
     let ids = ids.iter().map(String::as_str).collect::<HashSet<_>>();
-    namespace
-        .arenas()
-        .get("entries")
+    Ok(super::read_arena_each::<Named>(ctx, namespace, "entries")?
         .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id)
-        .zip(namespace.arena_iter_as_for_decode::<Named>(ctx, "entries"))
         .filter(|(id, _)| ids.contains(id))
-        .filter_map(|(_, named)| named.ok().map(|named| named.name))
-        .collect()
+        .filter_map(|(_, named)| named.map(|named| named.name))
+        .collect())
 }
 
 fn read_declaration(

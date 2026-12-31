@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Constructive-solid primitive validation and native semantic ownership.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geometry::{
     declared_orthogonal_vectors, declared_unit_vector, entry_transform, ProjectionOutcome,
 };
@@ -117,47 +119,75 @@ pub(crate) const fn primitive_layout(entity_type: i64) -> Option<PrimitiveLayout
 fn vector_or(record: &ParameterRecord, start: usize, default: Vector3) -> Option<Vector3> {
     Some(Vector3::new(
         record.number_or(start, default.x)?,
-        record.number_or(start + 1, default.y)?,
-        record.number_or(start + 2, default.z)?,
+        record.number_or(start.checked_add(1_usize)?, default.y)?,
+        record.number_or(start.checked_add(2_usize)?, default.z)?,
     ))
 }
 
-fn profile_closed(ir: &CadIr, sequence: u32, tolerance: f64) -> Option<bool> {
-    let mut storage = [0_u8; 64];
-    let curve = crate::ids::directory_lookup_key("iges:model:curve#D", sequence, &mut storage)?;
-    let point = |vertex: &cadmpeg_ir::ids::VertexId| {
-        let point_id = &ir
+struct ProfileIndex<'a> {
+    curves: BTreeSet<&'a str>,
+    edges_by_curve: BTreeMap<&'a str, Vec<&'a cadmpeg_ir::topology::Edge>>,
+    vertices: BTreeMap<&'a str, &'a str>,
+    points: BTreeMap<&'a str, cadmpeg_ir::math::Point3>,
+}
+
+impl<'a> ProfileIndex<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        let curves = ir
+            .geometry
+            .curves
+            .iter()
+            .map(|curve| curve.id.as_str())
+            .collect();
+        let mut edges_by_curve: BTreeMap<&'a str, Vec<&'a cadmpeg_ir::topology::Edge>> =
+            BTreeMap::new();
+        for edge in &ir.geometry.edges {
+            if let Some(curve) = edge.curve() {
+                edges_by_curve.entry(curve.as_str()).or_default().push(edge);
+            }
+        }
+        let vertices = ir
             .geometry
             .vertices
             .iter()
-            .find(|item| item.id == *vertex)?
-            .point;
-        ir.geometry
+            .map(|vertex| (vertex.id.as_str(), vertex.point.as_str()))
+            .collect();
+        let points = ir
+            .geometry
             .points
             .iter()
-            .find(|item| item.id == *point_id)
-            .map(|point| point.position().get())
-    };
-    let mut result = None;
-    for edge in ir
-        .geometry
-        .edges
-        .iter()
-        .filter(|edge| edge.curve().is_some_and(|id| id.as_str() == curve))
-    {
-        let closed = match &edge.ends {
-            Some(ends) => {
-                cadmpeg_ir::math::Point3::distance(point(&ends.start)?, point(&ends.end)?)
-                    <= tolerance
-            }
-            None => true,
-        };
-        if result.is_some_and(|previous| previous != closed) {
-            return None;
+            .map(|point| (point.id.as_str(), point.position().get()))
+            .collect();
+        Self {
+            curves,
+            edges_by_curve,
+            vertices,
+            points,
         }
-        result = Some(closed);
     }
-    result
+
+    fn closed(&self, curve: &str, tolerance: f64) -> Option<bool> {
+        let point = |vertex: &cadmpeg_ir::ids::VertexId| {
+            let point_id = self.vertices.get(vertex.as_str())?;
+            self.points.get(point_id).copied()
+        };
+        let mut result = None;
+        for edge in self.edges_by_curve.get(curve)? {
+            let closed = match &edge.ends {
+                Some(ends) => super::geometry::points_coincide(
+                    point(&ends.start)?,
+                    point(&ends.end)?,
+                    tolerance,
+                ),
+                None => true,
+            };
+            if result.is_some_and(|previous| previous != closed) {
+                return None;
+            }
+            result = Some(closed);
+        }
+        result
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -168,7 +198,7 @@ enum BooleanTerm {
 
 fn boolean_tree_is_valid(
     sequence: u32,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     boolean_definitions: &BTreeMap<u32, Vec<BooleanTerm>>,
     path: &mut BTreeSet<u32>,
     memo: &mut BTreeMap<u32, bool>,
@@ -181,7 +211,7 @@ fn boolean_tree_is_valid(
     if !path.insert(sequence) {
         return Ok(false);
     }
-    let Some(entry) = entries.get(&sequence) else {
+    let Some(entry) = entries.get(sequence) else {
         path.remove(&sequence);
         return Ok(false);
     };
@@ -194,7 +224,7 @@ fn boolean_tree_is_valid(
             term,
             BooleanTerm::Operand(target)
                 if entries
-                    .get(target)
+                    .get(*target)
                     .is_some_and(|target| target.entity_type == 186)
         )
     });
@@ -202,7 +232,7 @@ fn boolean_tree_is_valid(
     for term in terms {
         let valid = match term {
             BooleanTerm::Operation => true,
-            BooleanTerm::Operand(target_sequence) => match entries.get(target_sequence) {
+            BooleanTerm::Operand(target_sequence) => match entries.get(*target_sequence) {
                 Some(target) if target.entity_type == 180 => boolean_tree_is_valid(
                     *target_sequence,
                     entries,
@@ -234,10 +264,24 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut operands = BTreeSet::new();
     let mut losses = Vec::new();
+
+    let transform_ok = |entry: &DirectoryEntry,
+                        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+                        reason: &'static str|
+     -> Result<bool, CodecError> {
+        match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
+            Ok(_) => Ok(true),
+            Err(error) => {
+                error.non_resource()?;
+                super::push_retained_geometry_loss(losses, entry, format_args!("{reason}"));
+                Ok(false)
+            }
+        }
+    };
 
     for entry in directory
         .iter()
@@ -247,14 +291,7 @@ pub(super) fn project(
         else {
             continue;
         };
-        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
-        {
-            error.non_resource()?;
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("primitive placement is invalid"),
-            );
+        if !transform_ok(entry, &mut losses, "primitive placement is invalid")? {
             continue;
         }
         let Some(layout) = primitive_layout(entry.entity_type) else {
@@ -269,11 +306,13 @@ pub(super) fn project(
         let mut dimensions = [0.0; 4];
         let mut dimensions_present = true;
         for (index, dimension) in dimensions.iter_mut().enumerate().take(dimension_count) {
+            let Some(field) = index.checked_add(1_usize) else {
+                dimensions_present = false;
+                break;
+            };
             let value = match layout.last_dimension_default {
-                Some(default) if index + 1 == dimension_count => {
-                    record.number_or(index + 1, default)
-                }
-                _ => record.number(index + 1),
+                Some(default) if field == dimension_count => record.number_or(field, default),
+                _ => record.number(field),
             };
             if let Some(value) = value {
                 *dimension = value;
@@ -387,6 +426,7 @@ pub(super) fn project(
         decoded.insert(entry.sequence);
     }
 
+    let mut profile_index = None;
     for entry in directory.iter().filter(|entry| {
         (entry.entity_type == 162 && matches!(entry.form, 0 | 1))
             || (entry.entity_type == 164 && entry.form == 0)
@@ -403,15 +443,11 @@ pub(super) fn project(
             );
             continue;
         };
+        let index = profile_index.get_or_insert_with(|| ProfileIndex::new(ir));
         let mut profile_storage = [0_u8; 64];
         let profile_id =
             crate::ids::directory_lookup_key("iges:model:curve#D", profile, &mut profile_storage);
-        if !ir
-            .geometry
-            .curves
-            .iter()
-            .any(|curve| Some(curve.id.as_str()) == profile_id)
-        {
+        if !profile_id.is_some_and(|id| index.curves.contains(id)) {
             super::push_retained_geometry_loss(
                 &mut losses,
                 entry,
@@ -459,7 +495,9 @@ pub(super) fn project(
             );
             continue;
         }
-        let Some(closed) = profile_closed(ir, profile, global.minimum_resolution_mm()) else {
+        let Some(closed) =
+            profile_id.and_then(|id| index.closed(id, global.minimum_resolution_mm()))
+        else {
             super::push_retained_geometry_loss(
                 &mut losses,
                 entry,
@@ -477,14 +515,7 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
-        {
-            error.non_resource()?;
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("solid sweep placement is invalid"),
-            );
+        if !transform_ok(entry, &mut losses, "solid sweep placement is invalid")? {
             continue;
         }
         decoded.insert(entry.sequence);
@@ -511,7 +542,7 @@ pub(super) fn project(
         let mut terms_valid = true;
         for index in 0..count {
             let term = (|| {
-                let value = record.integer(2 + index)?;
+                let value = record.integer(index.checked_add(2_usize)?)?;
                 if value < 0 {
                     negated_sequence(value).map(BooleanTerm::Operand)
                 } else if matches!(value, 1..=3) {
@@ -538,11 +569,17 @@ pub(super) fn project(
         let mut depth = 0_usize;
         let valid_stack = terms.iter().all(|term| match term {
             BooleanTerm::Operand(_) => {
-                depth += 1;
+                let Some(next) = depth.checked_add(1_usize) else {
+                    return false;
+                };
+                depth = next;
                 true
             }
             BooleanTerm::Operation if depth >= 2 => {
-                depth -= 1;
+                let Some(next) = depth.checked_sub(1_usize) else {
+                    return false;
+                };
+                depth = next;
                 true
             }
             BooleanTerm::Operation => false,
@@ -567,7 +604,9 @@ pub(super) fn project(
     let cyclic: BTreeSet<u32> = keyed_cycles(named_by_boolean).unordered().collect();
     let mut boolean_validity = BTreeMap::new();
     for sequence in boolean_definitions.keys() {
-        let entry = entries[sequence];
+        let Some(entry) = entries.get(*sequence).copied() else {
+            continue;
+        };
         let operands_valid = boolean_tree_is_valid(
             *sequence,
             &entries,
@@ -584,14 +623,7 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
-        {
-            error.non_resource()?;
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("Boolean result placement is invalid"),
-            );
+        if !transform_ok(entry, &mut losses, "Boolean result placement is invalid")? {
             continue;
         }
         decoded.insert(*sequence);
@@ -616,7 +648,7 @@ pub(super) fn project(
         let Some(tree) = pointer(record, 1).filter(|sequence| {
             decoded.contains(sequence)
                 && entries
-                    .get(sequence)
+                    .get(*sequence)
                     .is_some_and(|target| target.entity_type == 180)
         }) else {
             super::push_retained_geometry_loss(
@@ -635,14 +667,11 @@ pub(super) fn project(
             );
             continue;
         }
-        if let Err(error) = entry_transform(entry, &entries, &records, global.matrix_context(), ctx)
-        {
-            error.non_resource()?;
-            super::push_retained_geometry_loss(
-                &mut losses,
-                entry,
-                format_args!("selected-component placement is invalid"),
-            );
+        if !transform_ok(
+            entry,
+            &mut losses,
+            "selected-component placement is invalid",
+        )? {
             continue;
         }
         decoded.insert(entry.sequence);
@@ -650,7 +679,9 @@ pub(super) fn project(
     }
 
     for sequence in decoded.difference(&operands) {
-        let entry = entries[sequence];
+        let Some(entry) = entries.get(*sequence).copied() else {
+            continue;
+        };
         super::push_attributed_loss(
             &mut losses,
             entry,

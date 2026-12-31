@@ -66,6 +66,140 @@ fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
 }
 
 #[test]
+fn a_perturbed_chart_along_tangent_cylinders_refines_onto_tangency_line() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    let cyl = |x: f64| {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(x, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        ))
+    };
+    let left = cyl(-10.0);
+    let right = cyl(10.0);
+    let points = vec![
+        Point3::new(0.02, 0.0, 0.0),
+        Point3::new(-0.02, 0.0, 5.0),
+        Point3::new(0.01, 0.0, 10.0),
+    ];
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 2.0],
+            NurbsPoles3::Polynomial { points },
+            false,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let refined = super::refine(
+        &ctx,
+        &chart,
+        [Support::Analytic(&left), Support::Analytic(&right)],
+    )
+    .unwrap()
+    .expect("tangent cylinders should refine off-surface chart points");
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for s in [0.0, 0.5, 1.0, 1.5, 2.0] {
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, s))
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(
+            point.x.abs() < 1.0e-7 && point.y.abs() < 1.0e-7,
+            "{point:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_alternate_tangent_project_leaves_seeds_and_hints_unchanged() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use std::cell::RefCell;
+
+    let nurbs = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::Polynomial {
+                rows: vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
+                    vec![Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0)],
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    ));
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let supports = [Support::Analytic(&nurbs), Support::Analytic(&plane)];
+    let initial_seeds = [Some(Point2::new(0.1, 0.1)), None];
+    let initial_hints = [None, None];
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: RefCell::new(initial_seeds),
+        span_hints: RefCell::new(initial_hints),
+        refusal: RefCell::new(None),
+    };
+    let result = super::alternate_tangent_project(&refiner, Point3::new(5.0, 5.0, 0.5), 1.0);
+    assert_eq!(result, None);
+    assert_eq!(*refiner.seeds.borrow(), initial_seeds);
+    assert_eq!(*refiner.span_hints.borrow(), initial_hints);
+}
+
+#[test]
+fn a_near_tangent_point_already_on_supports_does_not_slide() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use std::cell::RefCell;
+
+    let plane = floor();
+    let cyl = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 10.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .unwrap(),
+    ));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let supports = [Support::Analytic(&plane), Support::Analytic(&cyl)];
+    let refiner = super::Refiner {
+        ctx: &ctx,
+        supports,
+        hoisted_feet: super::hoist_feet(supports),
+        seeds: RefCell::new([None, None]),
+        span_hints: RefCell::new([None, None]),
+        refusal: RefCell::new(None),
+    };
+    // At x = 0.0005 the point is on the plane and 1.25e-8 mm off the cylinder
+    // while |n1 x n2|^2 ~= 2.5e-9 < MIN_TRANSVERSALITY (1e-8). Alternating
+    // projection without a reach guard would slide 0.0005 mm to (0, 0, 0).
+    assert!(super::project(&refiner, Point3::new(0.0005, 0.0, 0.0)).is_none());
+}
+
+#[test]
 fn a_chart_where_its_supports_touch_stays_on_both() {
     let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         PlaneSurface::try_new(
@@ -439,7 +573,11 @@ mod flank {
     const QUARTERS: u32 = 96;
 
     pub(super) fn surface() -> SurfaceGeometry {
-        let drop = PITCH / 4.0;
+        surface_with(PITCH, RISE, 8.0, 10.0)
+    }
+
+    pub(super) fn surface_with(pitch: f64, rise: f64, inner: f64, outer: f64) -> SurfaceGeometry {
+        let drop = pitch / 4.0;
         let row = |radius: f64, lift: f64| {
             let mut poles = vec![Point3::new(radius, 0.0, lift)];
             for quarter in 0..QUARTERS {
@@ -473,7 +611,7 @@ mod flank {
                 NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
                 NurbsSurfaceAxis::new(2, knots, false),
                 NurbsSurfaceLanes::new(
-                    vec![row(8.0, 0.0), row(10.0, RISE)],
+                    vec![row(inner, 0.0), row(outer, rise)],
                     Some(vec![weights.clone(), weights]),
                 ),
                 false,
@@ -483,6 +621,17 @@ mod flank {
     }
 
     pub(super) fn point(u: f64, v: f64) -> Point3 {
+        point_with(PITCH, RISE, 8.0, 10.0, u, v)
+    }
+
+    pub(super) fn point_with(
+        pitch: f64,
+        rise: f64,
+        inner: f64,
+        outer: f64,
+        u: f64,
+        v: f64,
+    ) -> Point3 {
         let quarter = v.floor();
         let part = v - quarter;
         let basis = [
@@ -494,17 +643,21 @@ mod flank {
         let ahead = (basis[0] + basis[1]) / weight;
         let aside = (basis[1] + basis[2]) / weight;
         let start = quarter * FRAC_PI_2;
-        let radius = 8.0 + 2.0 * u;
-        let rise = (basis[1] * 0.5 + basis[2]) / weight;
+        let radius = inner + (outer - inner) * u;
+        let lift = (basis[1] * 0.5 + basis[2]) / weight;
         Point3::new(
             radius * (ahead * start.cos() - aside * start.sin()),
             radius * (ahead * start.sin() + aside * start.cos()),
-            u * RISE + (quarter + rise) * PITCH / 4.0,
+            u * rise + (quarter + lift) * pitch / 4.0,
         )
     }
 
     pub(super) fn cylinder() -> SurfaceGeometry {
-        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(9.0))
+        cylinder_with(9.0)
+    }
+
+    pub(super) fn cylinder_with(radius: f64) -> SurfaceGeometry {
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_cylinder(radius))
     }
 }
 
@@ -518,10 +671,18 @@ fn polyline(points: Vec<Point3>) -> NurbsCurve {
 
 #[test]
 fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
-    let (surface, cylinder) = (flank::surface(), flank::cylinder());
+    // Choose a steeper radial rise and inner-edge sample so even the span-
+    // midpoint restart picks a midpoint on the adjacent turn (~1.79 mm away),
+    // exercising `seed_on_supports` to recover the chart's own turn.
+    let (pitch, rise, inner, outer, u) = (4.0, 8.0, 16.0, 20.0, 0.1);
+    let radius = inner + (outer - inner) * u;
+    let (surface, cylinder) = (
+        flank::surface_with(pitch, rise, inner, outer),
+        flank::cylinder_with(radius),
+    );
     let supports = [Support::Analytic(&surface), Support::Analytic(&cylinder)];
     let points = (0..=8)
-        .map(|k| flank::point(0.5, 29.3 + f64::from(k) / 4.0))
+        .map(|k| flank::point_with(pitch, rise, inner, outer, u, 29.3 + f64::from(k) / 4.0))
         .collect::<Vec<_>>();
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
@@ -548,8 +709,8 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
             .unwrap()
             .unwrap()
             .get();
-        assert!((p.x.hypot(p.y) - 9.0).abs() < 2.0e-5, "{at}: {p:?}");
-        let height = flank::point(0.5, 29.3 + at / 4.0).z;
+        assert!((p.x.hypot(p.y) - radius).abs() < 2.0e-5, "{at}: {p:?}");
+        let height = flank::point_with(pitch, rise, inner, outer, u, 29.3 + at / 4.0).z;
         assert!((p.z - height).abs() < 0.05, "{at}: {p:?}");
     }
 }
@@ -571,6 +732,65 @@ fn a_chart_past_the_end_of_a_wound_support_keeps_its_stored_curve() {
     )
     .unwrap();
     assert!(refined.is_none());
+}
+
+#[test]
+fn a_chart_that_runs_on_past_the_end_of_a_support_refines_up_to_it() {
+    let (surface, cylinder) = (flank::surface(), flank::cylinder());
+    let supports = [Support::Analytic(&surface), Support::Analytic(&cylinder)];
+    let mut points = (0..=4)
+        .map(|k| flank::point(0.5, 29.3 + f64::from(k) / 4.0))
+        .collect::<Vec<_>>();
+    // No edge runs over these two, and no intersection is there.
+    points.insert(0, Point3::new(points[0].x, points[0].y, points[0].z + 40.0));
+    points.push(Point3::new(points[5].x + 30.0, points[5].y, points[5].z));
+    let stored = polyline(points.clone());
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let stretch = super::used_stretch(&stored, [1.0, 5.0]).unwrap();
+    assert_eq!(stretch, [1, 5]);
+    let refined = super::refine_stretch(&ctx, &stored, stretch, supports, 0.5)
+        .unwrap()
+        .unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    assert!(refined.left_points.is_empty());
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    let at = |parameter: f64| {
+        evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+            &ctx, &solved, parameter,
+        ))
+        .unwrap()
+        .unwrap()
+        .get()
+    };
+    for sample in 0..=32 {
+        let p = at(1.0 + f64::from(sample) / 8.0);
+        assert!((p.x.hypot(p.y) - 9.0).abs() < 2.0e-5, "{sample}: {p:?}");
+    }
+    // The stored straight pieces, each at its own parameters.
+    assert!(at(0.0).distance(points[0]) < 1.0e-9);
+    assert!(at(6.0).distance(points[6]) < 1.0e-9);
+    let middle = Point3::new(points[5].x + 15.0, points[5].y, points[5].z);
+    assert!(at(5.5).distance(middle) < 1.0e-4);
+}
+
+#[test]
+fn the_used_stretch_of_a_chart_ends_at_the_stored_points_around_it() {
+    let chart = polyline(
+        (0..5)
+            .map(|index| Point3::new(10.0 * f64::from(index), 0.0, 0.0))
+            .collect(),
+    );
+    let stretch = |used| super::used_stretch(&chart, used);
+    assert_eq!(stretch([1.4, 2.4]), Some([1, 3]));
+    assert_eq!(stretch([2.4, 1.4]), Some([1, 3]));
+    // Within the limit of a stored point, that point is the end.
+    assert_eq!(stretch([0.99999, 3.00001]), Some([1, 3]));
+    assert_eq!(stretch([0.9, 3.1]), None);
+    assert_eq!(stretch([0.0, 4.0]), None);
+    assert_eq!(stretch([-1.0, 1.0]), Some([0, 1]));
+    assert_eq!(stretch([2.0, 2.0]), None);
 }
 
 #[test]
@@ -693,5 +913,66 @@ fn a_chart_beside_a_contact_track_is_not_on_its_supports() {
             point.distance(Point3::new(2.0, y, 0.0)) <= super::REFINED_CHORD_TOLERANCE_MM,
             "{point:?}"
         );
+    }
+}
+
+#[test]
+fn a_contact_track_whose_ends_come_close_is_followed_on_its_own_arm() {
+    // A ball of radius 2 rolls 300 degrees around the corner of the floor
+    // `z = 0` and a tube of radius 10. It touches the floor on a circle of
+    // radius 8, whose two ends are nearer to each other than to its middle.
+    let floor = floor();
+    let tube = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .unwrap(),
+    ));
+    let around = |degrees: f64, z: f64| {
+        let (sine, cosine) = degrees.to_radians().sin_cos();
+        Point3::new(8.0 * cosine, 8.0 * sine, z)
+    };
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(
+        (0..=10)
+            .map(|step| around(30.0 * f64::from(step), 2.0))
+            .collect(),
+    )));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let solved_spines = SolvedSpines::default();
+    let ball = BlendGeometry::new(
+        &ctx,
+        &spine,
+        [vec![Side::Surface(&floor)], vec![Side::Surface(&tube)]],
+        2.0,
+        &solved_spines,
+    )
+    .unwrap();
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(
+        (0..=7)
+            .map(|step| around(3.0 + 42.0 * f64::from(step), 0.0))
+            .collect(),
+    )));
+    let supports = [Support::Analytic(&floor), Support::Track(&ball, 0)];
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for sample in 0..=70 {
+        let at = f64::from(sample) / 10.0;
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, at))
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(point.z.abs() <= 2.0e-5, "{at}: {point:?}");
+        assert!(
+            (point.x.hypot(point.y) - 8.0).abs() <= 2.0e-5,
+            "{at}: {point:?}"
+        );
+        let near = around(3.0 + 42.0 * at, 0.0);
+        assert!(point.distance(near) < 0.5, "{at}: {point:?} {near:?}");
     }
 }

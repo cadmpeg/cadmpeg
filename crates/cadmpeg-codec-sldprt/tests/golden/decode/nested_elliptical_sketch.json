@@ -523,12 +523,6 @@
           "entity": "derived",
           "fields": {},
           "kind": "entity"
-        },
-        "sldprt:brep:surf#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
         }
       },
       "provenance": {

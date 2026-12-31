@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `UsdGeom` intrinsic primitives (spec §11.5) as B-rep records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::brep::primitive::{self, Segment};
 use crate::brep::Brep;
 use crate::schema::intrinsic::{Axis, Primitive};
@@ -15,7 +17,7 @@ fn frustum(bottom: f64, top: f64, height: f64, axis: Axis) -> Brep {
         points.push([top, high]);
     }
     points.push([0.0, high]);
-    let segments = vec![Segment::Line; points.len() - 1];
+    let segments: Vec<Segment> = points.windows(2).map(|_| Segment::Line).collect();
     primitive::revolved(&points, &segments, axis)
 }
 

@@ -4,7 +4,7 @@ use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
 use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
-use crate::sketch::read::{CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use crate::sketch::read::{CurveUse, PlaneFrame, ReadCurve, ReadEntity, ReadSketch};
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -16,9 +16,10 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use super::{edge_name, EdgeName, LoopCurve, ProfileBody, ProfileEdge, ProfileIndex, ProfileWire};
 use crate::feature::{
     PmDcEntityStyleLinkPayload, PmDcKernelEntityLink, PmDcKernelEntityLinkPayload,
-    ENTITY_STYLE_LINK_TYPE, KERNEL_ENTITY_LINK_TYPE,
+    ENTITY_STYLE_LINK_TYPE,
 };
 use crate::label::PmDcLinkedHeader;
+use crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE;
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcSketchEntity;
@@ -103,7 +104,7 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
             })
             .collect::<Vec<_>>()
     };
-    let axes = SketchAxes::new(
+    let axes = PlaneFrame::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -115,8 +116,8 @@ fn square_with_hole() -> (ReadSketch, Vec<ReadEntity>) {
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
-            axes.normal,
-            axes.u_axis,
+            axes.normal.into(),
+            axes.u_axis.into(),
         ),
         axes,
         profiles: vec![uses(0..4), uses(4..5)],
@@ -329,10 +330,25 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("synthetic profile fixture");
-    let wires = super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    let (wires, incomplete) =
+        super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    assert_eq!(incomplete, super::IncompleteWires::default());
     assert_eq!(wires, vec![profile_body((0.0, 0.0)).wires.remove(0)]);
-    brep.coedges.pop();
-    let wires = super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    let popped = brep.coedges.pop().expect("coedge");
+    let (wires, incomplete) =
+        super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    assert_eq!(incomplete.missing_coedges, 1);
+    assert_eq!(incomplete.missing_vertices, 0);
+    assert_eq!(wires.len(), 1);
+    assert_eq!(wires[0].key, 7);
+    assert!(wires[0].edges.is_empty());
+
+    brep.coedges.push(popped);
+    brep.vertices.pop();
+    let (wires, incomplete) =
+        super::profile_wires(&ctx, &brep, None).expect("synthetic profile fixture");
+    assert_eq!(incomplete.missing_coedges, 0);
+    assert_eq!(incomplete.missing_vertices, 1);
     assert_eq!(wires.len(), 1);
     assert_eq!(wires[0].key, 7);
     assert!(wires[0].edges.is_empty());
@@ -359,7 +375,13 @@ fn custom_edge_names_restore_a_selected_loop_that_the_sketch_table_lacks() {
     let links = [kernel_link(20, 7)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )
         .expect("selected square resolves");
     let regions = regions_of(profile);
     let [RegionRead::Loops { outer, holes, .. }] = regions.as_slice() else {
@@ -382,12 +404,12 @@ fn a_region_selection_inside_another_region_is_a_face_of_its_own() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .material_marked(
+        .select(
             "segment",
             SKETCH_ORDINAL,
             &sketch,
             &[20, 21],
-            &[false, false],
+            super::ProfileMode::MaterialMarked(&[false, false]),
         )
         .expect("resolved profile");
     let regions = regions_of(profile);
@@ -409,7 +431,13 @@ fn a_region_selection_of_two_wires_keeps_the_inner_wire_as_a_hole() {
         let bodies = [body];
         let links = [kernel_link(20, 7)];
         let index = index(&bodies, &links, &entities);
-        let profile = index.material_marked("segment", SKETCH_ORDINAL, &sketch, &[20], &[false]);
+        let profile = index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::MaterialMarked(&[false]),
+        );
         assert_eq!(region_list(profile), [loop_region(&sketch, 0, &[1])]);
     }
 }
@@ -447,21 +475,33 @@ fn an_inner_loop_selection_is_only_a_hole_of_the_region_before_it() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .material_marked(
+        .select(
             "segment",
             SKETCH_ORDINAL,
             &sketch,
             &[20, 21],
-            &[false, true],
+            super::ProfileMode::MaterialMarked(&[false, true]),
         )
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
     assert!(index
-        .material_marked("segment", SKETCH_ORDINAL, &sketch, &[21], &[true])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[21],
+            super::ProfileMode::MaterialMarked(&[true]),
+        )
         .is_none());
     assert!(index
-        .material_marked("segment", SKETCH_ORDINAL, &sketch, &[20, 21], &[false])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::MaterialMarked(&[false]),
+        )
         .is_none());
 }
 
@@ -505,12 +545,24 @@ fn a_loop_inside_another_selected_loop_is_a_hole_of_its_region() {
     let links = [kernel_link(20, 7), kernel_link(21, 8)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
     let disc = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[21])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[21],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved disc");
     let regions = regions_of(disc);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 1, &[])]);
@@ -652,7 +704,13 @@ fn a_block_instance_orders_curves_by_definition_link_and_bases_on_max_sketch_id(
         );
     }
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20, 21])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved profile");
     let regions = regions_of(profile);
     assert_eq!(regions.as_slice(), [loop_region(&sketch, 0, &[1])]);
@@ -686,7 +744,13 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
     let links = [kernel_link(20, 7)];
     let index_unique = index(&bodies, &links, &entities);
     assert_eq!(
-        region_list(index_unique.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index_unique.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Material,
+        )),
         [loop_region(&sketch, 0, &[1]), loop_region(&sketch, 1, &[])]
     );
     entities.push(entity(
@@ -698,7 +762,13 @@ fn swapped_or_shared_edge_names_fall_back_to_unique_sketch_curve_geometry() {
     ));
     let index_ambiguous = index(&bodies, &links, &entities);
     assert!(index_ambiguous
-        .material("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Material,
+        )
         .is_none());
 }
 
@@ -728,7 +798,13 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
     let links = [kernel_link(20, 9)];
     let index = index(&bodies, &links, &entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved profile");
     let regions = regions_of(profile);
     let boundary_use = |ordinal: u32, range: [f64; 2]| BoundaryPiece {
@@ -773,7 +849,13 @@ fn trimmed_boundary(
     let links = [kernel_link(20, 9)];
     let index = index(&bodies, &links, entities);
     let profile = index
-        .regions("segment", SKETCH_ORDINAL, sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )
         .expect("resolved profile");
     let regions = regions_of(profile);
     let [region] = regions.as_slice() else {
@@ -902,7 +984,13 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
     let bodies = [body.clone()];
     let links = [kernel_link(20, 7)];
     let selected = index(&bodies, &links, &entities)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )
         .expect("exact spline profile");
     assert_eq!(
         selected,
@@ -934,7 +1022,13 @@ fn a_named_closed_spline_binds_one_profile_and_rejects_other_selections() {
         }
         let bodies = [changed];
         assert!(index(&bodies, &links, &entities)
-            .regions("segment", SKETCH_ORDINAL, &sketch, &[20])
+            .select(
+                "segment",
+                SKETCH_ORDINAL,
+                &sketch,
+                &[20],
+                super::ProfileMode::Regions,
+            )
             .is_none());
     }
 }
@@ -967,19 +1061,43 @@ fn material_covers_an_unselected_loop_with_a_face_of_its_own() {
     let index = index(&bodies, &links, &entities);
     let region = |outer, holes: &[usize]| loop_region(&sketch, outer, holes);
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Material,
+        )),
         [region(0, &[1]), region(1, &[])]
     );
     assert_eq!(
-        region_list(index.regions("segment", SKETCH_ORDINAL, &sketch, &[20])),
+        region_list(index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Regions,
+        )),
         [region(0, &[])]
     );
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[20, 21])),
+        region_list(index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::Material,
+        )),
         [region(0, &[1])]
     );
     assert_eq!(
-        region_list(index.material("segment", SKETCH_ORDINAL, &sketch, &[21])),
+        region_list(index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[21],
+            super::ProfileMode::Material,
+        )),
         [region(1, &[])]
     );
 }
@@ -1067,22 +1185,46 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
     )];
     let index = ProfileIndex::new(&[], &[], &links, &raw, &entities);
     assert_eq!(
-        index.regions("segment", SKETCH_ORDINAL, &sketch, &[60]),
+        index.select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        ),
         Some(ProfileRead::Regions {
             sketch: sketch.id.clone(),
             regions: vec![loop_region(&sketch, 0, &[])],
         })
     );
     assert!(index
-        .regions("segment", SKETCH_ORDINAL + 1, &sketch, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL + 1,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_none());
     assert!(index
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[61])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[61],
+            super::ProfileMode::Regions,
+        )
         .is_none());
     let mut other = sketch.clone();
     other.id = mint::<SketchId>("test:design:sketch#other");
     assert!(index
-        .regions("segment", SKETCH_ORDINAL, &other, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &other,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_none());
     let mut spline = entities.clone();
     spline[0].curve = ReadCurve::geometric(PlanarCurve::Nurbs(
@@ -1102,7 +1244,13 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
         .expect("closed spline"),
     ));
     assert!(ProfileIndex::new(&[], &[], &links, &raw, &spline)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_some());
     let mut open = entities.clone();
     open[0].curve = ReadCurve::geometric(PlanarCurve::Line {
@@ -1110,12 +1258,24 @@ fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
         end: point(1., 0.),
     });
     assert!(ProfileIndex::new(&[], &[], &links, &raw, &open)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_none());
     let mut two = entities.to_vec();
     two.push(all[0].clone());
     assert!(ProfileIndex::new(&[], &[], &links, &raw, &two)
-        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[60],
+            super::ProfileMode::Regions,
+        )
         .is_none());
 }
 
@@ -1138,4 +1298,309 @@ fn ring_nesting_refuses_crossing_loops() {
     assert!(
         super::ring_nesting(&[rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 5.0, 15.0, 15.0)]).is_none()
     );
+}
+
+#[test]
+fn ring_nesting_refuses_bowtie_self_intersecting_loop() {
+    let bowtie = vec![
+        LoopCurve::Line {
+            start: point(0.0, 0.0).get(),
+            end: point(10.0, 10.0).get(),
+        },
+        LoopCurve::Line {
+            start: point(10.0, 10.0).get(),
+            end: point(10.0, 0.0).get(),
+        },
+        LoopCurve::Line {
+            start: point(10.0, 0.0).get(),
+            end: point(0.0, 10.0).get(),
+        },
+        LoopCurve::Line {
+            start: point(0.0, 10.0).get(),
+            end: point(0.0, 0.0).get(),
+        },
+    ];
+    assert!(super::ring_nesting(&[bowtie]).is_none());
+}
+
+#[test]
+fn ring_nesting_refuses_crossing_loop_with_interior_samples() {
+    let outer = vec![
+        LoopCurve::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(10.0, 0.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(10.0, 0.0),
+            end: Point2::new(10.0, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(10.0, 10.0),
+            end: Point2::new(0.0, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(0.0, 10.0),
+            end: Point2::new(0.0, 0.0),
+        },
+    ];
+    let inner_vertices = [
+        Point2::new(1.0, 1.0),
+        Point2::new(9.0, 1.0),
+        Point2::new(9.0, 9.0),
+        Point2::new(10.2, 9.5),
+        Point2::new(1.0, 9.0),
+    ];
+    let inner = (0..inner_vertices.len())
+        .map(|i| LoopCurve::Line {
+            start: inner_vertices[i],
+            end: inner_vertices[(i + 1) % inner_vertices.len()],
+        })
+        .collect::<Vec<_>>();
+    assert!(super::ring_nesting(&[outer, inner]).is_none());
+}
+
+#[test]
+fn ring_nesting_allows_adjacent_loops_sharing_an_edge() {
+    let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        let corners = [
+            Point2::new(x0, y0),
+            Point2::new(x1, y0),
+            Point2::new(x1, y1),
+            Point2::new(x0, y1),
+        ];
+        (0..4)
+            .map(|i| LoopCurve::Line {
+                start: corners[i],
+                end: corners[(i + 1) % 4],
+            })
+            .collect::<Vec<_>>()
+    };
+    let nesting = super::ring_nesting(&[rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 0.0, 20.0, 10.0)])
+        .expect("adjacent loops share an edge without crossing");
+    assert_eq!(nesting.parent(0), None);
+    assert_eq!(nesting.parent(1), None);
+}
+
+#[test]
+fn ring_nesting_refuses_two_curve_self_intersection_and_between_probe_crossing() {
+    let two_arcs = vec![
+        LoopCurve::Arc {
+            center: Point2::new(0.0, 0.0),
+            radius: PositiveLength::new(5.0).expect("radius"),
+            start_angle: 0.0,
+            sweep: std::f64::consts::PI,
+        },
+        LoopCurve::Arc {
+            center: Point2::new(0.0, 4.0),
+            radius: PositiveLength::new(5.0).expect("radius"),
+            start_angle: std::f64::consts::PI,
+            sweep: std::f64::consts::PI,
+        },
+    ];
+    assert!(super::ring_nesting(&[two_arcs]).is_none());
+
+    // A square whose top edge is crossed twice strictly between t=0.25 and t=0.5
+    // by a long line of an inner loop (endpoints and probes at 0, 0.25, 0.5, 0.75, 1.0 stay inside).
+    let outer = vec![
+        LoopCurve::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(10.0, 0.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(10.0, 0.0),
+            end: Point2::new(10.0, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(10.0, 10.0),
+            end: Point2::new(3.8, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(3.8, 10.0),
+            end: Point2::new(3.5, 7.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(3.5, 7.0),
+            end: Point2::new(3.2, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(3.2, 10.0),
+            end: Point2::new(0.0, 10.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(0.0, 10.0),
+            end: Point2::new(0.0, 0.0),
+        },
+    ];
+    let inner = vec![
+        LoopCurve::Line {
+            start: Point2::new(1.0, 8.5),
+            end: Point2::new(9.0, 8.5),
+        },
+        LoopCurve::Line {
+            start: Point2::new(9.0, 8.5),
+            end: Point2::new(9.0, 1.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(9.0, 1.0),
+            end: Point2::new(1.0, 1.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(1.0, 1.0),
+            end: Point2::new(1.0, 8.5),
+        },
+    ];
+    assert!(super::ring_nesting(&[outer, inner]).is_none());
+}
+
+#[test]
+fn ring_nesting_allows_hole_sharing_arc_with_outer_circle() {
+    let outer = vec![LoopCurve::Circle {
+        center: Point2::new(0.0, 0.0),
+        radius: PositiveLength::new(10.0).expect("radius"),
+    }];
+    // Upper half-circle arc of radius 10 joined by a horizontal chord along y = 6.
+    // The chord endpoints lie on the outer circle (not its seam at angle 0), and
+    // the arc lies on the outer circle itself.
+    let angle = (0.6_f64).asin();
+    let end_angle = std::f64::consts::PI - angle;
+    let x = 10.0 * angle.cos();
+    let shared_hole = vec![
+        LoopCurve::Arc {
+            center: Point2::new(0.0, 0.0),
+            radius: PositiveLength::new(10.0).expect("radius"),
+            start_angle: angle,
+            sweep: end_angle - angle,
+        },
+        LoopCurve::Line {
+            start: Point2::new(-x, 6.0),
+            end: Point2::new(x, 6.0),
+        },
+    ];
+    let nesting = super::ring_nesting(&[outer.clone(), shared_hole])
+        .expect("hole sharing an arc with a full circle must remain valid");
+    assert_eq!(nesting.parent(1), Some(0));
+
+    let tangent_circle = vec![LoopCurve::Circle {
+        center: Point2::new(0.0, 5.0),
+        radius: PositiveLength::new(5.0).expect("radius"),
+    }];
+    let nesting = super::ring_nesting(&[outer.clone(), tangent_circle])
+        .expect("internally tangent circle must remain valid");
+    assert_eq!(nesting.parent(1), Some(0));
+
+    // A chord that continues strictly past the outer circle crosses properly and is refused.
+    let crossing_loop = vec![
+        LoopCurve::Line {
+            start: Point2::new(-12.0, 6.0),
+            end: Point2::new(12.0, 6.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(12.0, 6.0),
+            end: Point2::new(12.0, 12.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(12.0, 12.0),
+            end: Point2::new(-12.0, 12.0),
+        },
+        LoopCurve::Line {
+            start: Point2::new(-12.0, 12.0),
+            end: Point2::new(-12.0, 6.0),
+        },
+    ];
+    assert!(super::ring_nesting(&[outer, crossing_loop]).is_none());
+}
+
+#[test]
+fn trimmed_marked_regions_honor_explicit_inner_marks() {
+    let (sketch, mut entities) = square_with_hole();
+    entities.push(entity(
+        16,
+        PlanarCurve::Line {
+            start: point(15.0, 0.0),
+            end: point(15.0, 20.0),
+        },
+    ));
+    let mut body = profile_body((0.0, 0.0));
+    body.wires[0] = ProfileWire {
+        key: 7,
+        edges: vec![
+            edge(1, (0.0, 0.0), (15.0, 0.0)),
+            edge(6, (15.0, 0.0), (15.0, 20.0)),
+            edge(3, (15.0, 20.0), (0.0, 20.0)),
+            edge(4, (0.0, 20.0), (0.0, 0.0)),
+        ],
+    };
+    let bodies = [body];
+    let links = [kernel_link(20, 7), kernel_link(21, 8)];
+    let index = index(&bodies, &links, &entities);
+    let profile = index
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20, 21],
+            super::ProfileMode::MaterialMarked(&[false, false]),
+        )
+        .expect("trimmed marked profile");
+    let regions = regions_of(profile);
+    assert_eq!(regions.len(), 2, "{regions:?}");
+    let mut found = regions
+        .into_iter()
+        .map(|region| {
+            let crate::feature::maps::RegionRead::Trimmed { outer, holes } = region else {
+                panic!("trimmed region");
+            };
+            let mut ids = outer
+                .into_iter()
+                .map(|piece| piece.entity.as_str().to_owned())
+                .collect::<Vec<_>>();
+            ids.sort();
+            let holes = holes
+                .into_iter()
+                .map(|hole| {
+                    let mut ids = hole
+                        .into_iter()
+                        .map(|piece| piece.entity.as_str().to_owned())
+                        .collect::<Vec<_>>();
+                    ids.sort();
+                    ids
+                })
+                .collect::<Vec<_>>();
+            (ids, holes)
+        })
+        .collect::<Vec<_>>();
+    found.sort();
+    let id = |ordinal| format!("inventor:design:sketch-entity#segment-{ordinal}");
+    assert_eq!(
+        found,
+        [
+            (vec![id(11), id(13), id(14), id(16)], vec![vec![id(15)]]),
+            (vec![id(15)], vec![]),
+        ]
+    );
+}
+
+#[test]
+fn malformed_profile_body_records_token_ordinal_and_detail() {
+    use crate::container::InventorContainer;
+    use crate::test_support::test_fixtures::primary_envelope_fixture_with_design_version;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = primary_envelope_fixture_with_design_version(
+        &[],
+        &[(crate::kernel::KERNEL_RECORD_TYPE_ID, vec![0_u8; 4])],
+        22,
+    );
+    let arena = DecodeArena::new();
+    let (ctx, source) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
+    let container = InventorContainer::open(&ctx, source).expect("container");
+    let decoded = super::decode_profile_bodies(&ctx, &container.rse).expect("decode profiles");
+    assert_eq!(decoded.undecoded, 1);
+    assert_eq!(
+        decoded.bounded.len(),
+        1,
+        "expected LossNote with segment token, ordinal, and parse error detail"
+    );
+    assert!(decoded.bounded[0].message.contains(":0:"));
 }

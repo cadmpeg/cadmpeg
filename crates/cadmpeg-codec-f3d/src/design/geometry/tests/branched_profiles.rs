@@ -573,7 +573,9 @@ fn tangent_tolerance_selects_curvature_inside_and_angle_outside() {
         ])
     };
     assert_eq!(order_for(-0.5e-9), vec![0, 2, 4]);
-    assert_eq!(order_for(-2.0e-9), vec![0, 4, 2]);
+    assert_eq!(order_for(-2.0e-9), vec![0, 2, 4]);
+    assert_eq!(order_for(-0.5e-5), vec![0, 2, 4]);
+    assert_eq!(order_for(-2.0e-5), vec![0, 4, 2]);
     assert_eq!(order_for(2.0e-9), vec![0, 2, 4]);
 }
 

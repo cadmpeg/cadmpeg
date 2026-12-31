@@ -11,21 +11,40 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::design::ids::FeatureId;
 use crate::ids::{
     ArticulationId, BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId,
     PhysicsSceneId, ProductDefinitionId, RigidBodyId,
 };
+use crate::physics::material_data::MaterialData;
 use crate::references::InstanceTarget;
 use crate::scalar::UnitVector3;
 use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::scalar::{NonNegativeReal, PositiveReal};
 use crate::transform::Transform;
 
+pub mod material_data;
 pub mod solver;
 
 /// Conversion factor from kilograms per cubic metre (`kg/m^3`) to CADIR's
 /// kilograms per cubic millimetre (`kg/mm^3`).
 pub const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
+
+/// Conversion factor from grams per cubic centimetre (`g/cm^3`) to CADIR's
+/// kilograms per cubic millimetre (`kg/mm^3`).
+pub const G_PER_CM3_TO_KG_PER_MM3: f64 = 1.0e-6;
+
+/// Conversion factor from square metres (`m^2`) to CADIR's square millimetres
+/// (`mm^2`).
+pub const SQUARE_MM_PER_SQUARE_M: f64 = 1.0e6;
+
+/// Conversion factor from cubic metres (`m^3`) to CADIR's cubic millimetres
+/// (`mm^3`).
+pub const CUBIC_MM_PER_CUBIC_M: f64 = 1.0e9;
+
+/// Conversion factor from kilogram square metres (`kg*m^2`) to CADIR's
+/// kilogram square millimetres (`kg*mm^2`).
+pub const KG_MM2_PER_KG_M2: f64 = 1.0e6;
 
 /// The model entity that a physical record describes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -93,6 +112,13 @@ pub struct PhysicalMaterial {
         deserialize_with = "deserialize_restitution"
     )]
     pub restitution: Option<NonNegativeReal>,
+    /// Engineering data of the material.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_data"
+    )]
+    pub data: Option<Box<MaterialData>>,
 }
 
 entity_schema!(PhysicalMaterial, PhysicalMaterial);
@@ -168,6 +194,16 @@ pub struct MassProperties {
 }
 
 entity_schema!(MassProperties, MassProperties);
+
+/// The density that applies to `mass`: its own override when stated,
+/// otherwise the density of `material`.
+#[must_use]
+pub fn effective_density(
+    mass: &MassProperties,
+    material: Option<&PhysicalMaterial>,
+) -> Option<PositiveReal> {
+    mass.density.or_else(|| material?.density)
+}
 
 impl MassProperties {
     /// A record that states nothing of `target` yet.
@@ -333,6 +369,14 @@ pub struct Articulation {
     /// The root: a body in the tree, or an occurrence or a definition that
     /// holds the tree.
     pub root: InstanceTarget<PhysicsTarget>,
+    /// The joint that holds the root to the world as a joint of the tree;
+    /// `None` where the source states the root alone.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_joint"
+    )]
+    pub joint: Option<FeatureId>,
 }
 
 entity_schema!(Articulation, Articulation);
@@ -375,7 +419,9 @@ entity_schema!(PhysicsScene, PhysicsScene);
 #[cfg(test)]
 mod tests;
 
+cadmpeg_core::named_optional_field!(deserialize_data<T>, T, "data");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
+cadmpeg_core::named_optional_field!(deserialize_joint, FeatureId, "joint");
 cadmpeg_core::named_optional_field!(deserialize_density, PositiveReal, "density");
 cadmpeg_core::named_optional_field!(
     deserialize_static_friction,

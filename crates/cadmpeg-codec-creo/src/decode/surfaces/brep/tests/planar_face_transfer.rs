@@ -469,3 +469,115 @@ fn a_disc_inside_a_hole_is_a_face_of_its_own() {
         assert_eq!(loops, [1, 2], "stored ranges: {stored_ranges}");
     }
 }
+
+#[test]
+fn an_unstated_arc_keeps_the_face_and_charges_one_edge_loss() {
+    use crate::loss::CreoLossCode;
+    use std::f64::consts::PI;
+
+    for sampled in [false, true] {
+        let mut arc = arc_edge(10, [0.0; 2], 2.0, [0.0, PI]);
+        arc.range = None;
+        let mut face = PlanarFace::new(
+            &[vec![
+                arc,
+                line_edge(11, [[-2.0, 0.0], [0.0, -2.0]]),
+                line_edge(12, [[0.0, -2.0], [2.0, 0.0]]),
+            ]],
+            false,
+        );
+        face.scan.curves.pcurves.retain(|path| path.curve_id != 10);
+        if sampled {
+            face.scan
+                .curves
+                .cap_chart_pcurves
+                .push(crate::curve::TwoChartPcurveSamples {
+                    curve_id: 10,
+                    faces: [FACE, 0],
+                    samples: vec![
+                        [[2.0, 0.0], [0.0; 2]],
+                        [[0.0, 2.0], [0.0; 2]],
+                        [[-2.0, 0.0], [0.0; 2]],
+                    ],
+                    offset: 0,
+                });
+        }
+        let (_, losses) = face.transfer();
+        assert_eq!(face.ir.geometry.faces.len(), 1);
+        let edge = face
+            .ir
+            .geometry
+            .edges
+            .iter()
+            .find(|edge| edge.id.as_str() == "creo:visibgeom:edge#10")
+            .expect("arc edge");
+        assert_eq!(edge.param_range().is_some(), sampled);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == CreoLossCode::ConicIntervalUnresolved.kind())
+                .count(),
+            usize::from(!sampled)
+        );
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == CreoLossCode::ConicIntervalSingleChart.kind())
+                .count(),
+            usize::from(sampled)
+        );
+    }
+}
+
+#[test]
+fn an_existing_middle_sample_range_precedes_conflicting_cap_samples() {
+    use std::f64::consts::PI;
+
+    let mut results = Vec::new();
+    for conflicting in [false, true] {
+        let mut face = PlanarFace::new(
+            &[vec![
+                arc_edge(10, [0.0; 2], 2.0, [0.0, PI]),
+                line_edge(11, [[-2.0, 0.0], [0.0, -2.0]]),
+                line_edge(12, [[0.0, -2.0], [2.0, 0.0]]),
+            ]],
+            false,
+        );
+        face.ir
+            .geometry
+            .surfaces
+            .push(crate::test_support::xy_plane_surface(6));
+        let path = crate::curve::TwoChartPcurveSamples {
+            curve_id: 10,
+            faces: [FACE, 6],
+            samples: vec![[[2.0, 0.0]; 2], [[0.0, 2.0]; 2], [[-2.0, 0.0]; 2]],
+            offset: 0,
+        };
+        face.scan.curves.two_chart_pcurves.push(path.clone());
+        if conflicting {
+            let mut opposite = path;
+            opposite
+                .samples
+                .get_mut(1)
+                .expect("interior")
+                .iter_mut()
+                .for_each(|point| point[1] = -2.0);
+            face.scan.curves.cap_chart_pcurves.push(opposite);
+        }
+        let (_, losses) = face.transfer();
+        assert!(!losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::CreoLossCode::ConicIntervalSingleChart.kind()));
+        let edge = face
+            .ir
+            .geometry
+            .edges
+            .iter()
+            .find(|edge| edge.id.as_str() == "creo:visibgeom:edge#10")
+            .expect("arc edge");
+        let range = edge.param_range().expect("main middle-sample range").get();
+        assert!((range[1] - range[0] - PI).abs() < 1.0e-9);
+        results.push(range);
+    }
+    assert_eq!(results[0], results[1]);
+}

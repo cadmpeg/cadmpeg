@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch arena transfer from feature section tables.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::coverage::SketchSegmentTransferCoverage;
 use super::super::feature_history::dimensions::planned_feature_dimension_parameter_ids;
@@ -12,7 +13,7 @@ use super::super::sketch::coordinates::resolved_section_coordinates;
 use super::super::sketch::geometry::{
     resolved_section_reference_line_geometry, resolved_section_segment_geometry_with_missing_line,
     saved_profile_chains, saved_section_missing_line_geometry, section_centered_line_geometry,
-    section_circle_geometry, section_point_row_geometry,
+    section_circle_geometry, section_point_id_geometry,
 };
 use super::super::sketch::intersect::{
     resolved_trim_vertex_coordinates, trimmed_section_segment_geometry_with_missing_line,
@@ -22,8 +23,9 @@ use super::super::sketch::radii::{
 };
 use super::super::sketch::skamp::section_segment_rows;
 use super::super::sketch_ids::{
-    feature_definition_has_sketch_design, listed_section_feature_id, model_sketch_id,
-    sketch_constraint_id, sketch_entity_id, sketch_feature_id, sketch_native_ref,
+    definition_id_counts, feature_definition_has_sketch_design, listed_section_feature_id,
+    model_sketch_id_with_counts, sketch_constraint_id, sketch_entity_id, sketch_feature_id,
+    sketch_native_ref,
 };
 use super::super::uniqueness::unique_feature_section_transform;
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
@@ -50,48 +52,21 @@ use crate::decode::sketch_transfer::constraints::{
 };
 use crate::decode::sketch_transfer::identity::{
     ambiguous_section_segment_external_ids, materialized_saved_section_external_ids,
-    opaque_section_segment_identity_suffix, section_segment_identity_suffix,
-    unique_saved_section_internal_ids, unique_section_segment_external_ids,
+    opaque_section_segment_identity_suffix, section_entity_identity_suffix,
+    section_segment_identity_suffix, unique_saved_section_internal_ids,
+    unique_section_segment_external_ids,
 };
 use crate::decode::sketch_transfer::loci::section_degenerate_axis_line;
 use crate::decode::sketch_transfer::profiles::{
-    resolved_profile_chains, solver_only_section_entities, solver_only_section_entity_family,
-    SectionEntityIncidenceFamily,
+    resolved_profile_chains, DefinitionIncidence, SectionEntityIncidenceFamily,
 };
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
-
-pub(in crate::decode) fn expected_segment_rows(
-    definition_id: u32,
-    table: &crate::feature::definitions::FeatureSegmentTable,
-) -> Result<usize, CodecError> {
-    let declared_count = usize::try_from(table.declared_count).map_err(|_| {
-        CodecError::malformed(format!(
-            "feature {definition_id} states segment table count {}, which exceeds \
-             the addressable row range {}",
-            table.declared_count,
-            usize::MAX
-        ))
-    })?;
-    let elided_prototype_rows = usize::from(table.has_elided_prototype);
-    declared_count
-        .checked_sub(elided_prototype_rows)
-        .map_or_else(
-            || {
-                Err(cadmpeg_core::CodecError::malformed(format!(
-                    "feature {definition_id} states segment table count {declared_count} and \
-         {elided_prototype_rows} elided prototype row(s), so the ordinary row count is below zero"
-                )))
-            },
-            Ok,
-        )
-}
 
 pub(in super::super) fn transfer_sketches(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -105,6 +80,8 @@ pub(in super::super) fn transfer_sketches(
     let available_parameter_ids = planned_feature_dimension_parameter_ids(scan);
     let mut unresolved_rows = 0;
     let mut unresolved_sketches = Vec::new();
+    let counts = definition_id_counts(scan);
+    let resolved_sections = source_carriers.resolved_sections();
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
@@ -125,7 +102,7 @@ pub(in super::super) fn transfer_sketches(
             )?),
             None => None,
         };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        let Some(sketch_id) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let segments = section_segment_rows(definition);
@@ -138,7 +115,7 @@ pub(in super::super) fn transfer_sketches(
             .is_some_and(crate::feature::definitions::FeatureSegmentTable::is_complete);
         if let Some(table) = &definition.segments {
             let decoded_rows = table.rows.len();
-            let expected_rows = expected_segment_rows(definition.identity.id(), table)?;
+            let expected_rows = cadmpeg_core::decode::index_from_u32(table.declared_count);
             coverage.record_table_rows(decoded_rows, expected_rows)?;
             for segment in table.rows.ordinary() {
                 let family = match segment.kind {
@@ -175,14 +152,23 @@ pub(in super::super) fn transfer_sketches(
                 coverage.record_family_rows(family, count);
             }
         }
-        let variable_points = resolved_section_coordinates(ctx, definition)?;
-        let mut points = BTreeMap::new();
-        for (point, [u, v]) in &variable_points {
-            if let (Some(u), Some(v)) = (u, v) {
-                points.insert(*point, [*u, *v]);
+        let owned_coordinates;
+        let owned_points;
+        let (variable_points, points) = match resolved_sections
+            .as_deref()
+            .and_then(|sections| sections.get(&(definition.offset, definition.identity.id())))
+        {
+            Some(section) => (&section.coordinates, &section.points),
+            None => {
+                owned_coordinates = resolved_section_coordinates(ctx, definition)?;
+                owned_points =
+                    crate::decode::sketch::coordinates::resolved_section_points_from_coordinates(
+                        &owned_coordinates,
+                    );
+                (&owned_coordinates, &owned_points)
             }
-        }
-        let radii = section_radii_with_coordinates(definition, &variable_points);
+        };
+        let radii = section_radii_with_coordinates(definition, variable_points);
         let missing_line_geometry = saved_section_missing_line_geometry(definition);
         let solved = collect_numeric_set(
             definition
@@ -191,14 +177,14 @@ pub(in super::super) fn transfer_sketches(
                 .flat_map(|table| &table.rows)
                 .filter_map(|row| trim_segment_id(definition, row)),
         );
-        let trim_vertex_coordinates = resolved_trim_vertex_coordinates(definition, &points, &radii);
+        let trim_vertex_coordinates = resolved_trim_vertex_coordinates(definition, points, &radii);
         let mut resolved_segment_geometries = BTreeMap::new();
         for segment in &segments {
             resolved_segment_geometries.insert(
                 segment.offset,
                 resolved_section_segment_geometry_with_missing_line(
                     definition,
-                    &points,
+                    points,
                     segment,
                     missing_line_geometry.as_ref(),
                 ),
@@ -211,7 +197,7 @@ pub(in super::super) fn transfer_sketches(
             {
                 trimmed_section_segment_geometry_with_missing_line(
                     definition,
-                    &points,
+                    points,
                     &radii,
                     &trim_vertex_coordinates,
                     segment,
@@ -225,7 +211,7 @@ pub(in super::super) fn transfer_sketches(
             };
             let geometry = match geometry {
                 Some(geometry) => Some(geometry),
-                None => section_axis_reference_line_geometry(definition, &variable_points, segment),
+                None => section_axis_reference_line_geometry(definition, variable_points, segment),
             };
             segment_geometries.insert(segment.offset, geometry);
         }
@@ -235,25 +221,25 @@ pub(in super::super) fn transfer_sketches(
         let mut reference_line_geometries = BTreeMap::new();
         if let Some(table) = &definition.segments {
             for segment in table.rows.circles() {
-                if let Some(geometry) = section_circle_geometry(&points, &radii, segment) {
+                if let Some(geometry) = section_circle_geometry(points, &radii, segment) {
                     circle_geometries.insert(segment.offset, geometry);
                 }
             }
             for segment in table.rows.points() {
-                if let Some(geometry) = section_point_row_geometry(&points, segment) {
+                if let Some(geometry) = section_point_id_geometry(points, segment.point_id) {
                     point_geometries.insert(segment.offset, geometry);
                 }
             }
             for segment in table.rows.centered_lines() {
-                if let Some(geometry) = section_centered_line_geometry(&points, segment) {
+                if let Some(geometry) = section_centered_line_geometry(points, segment) {
                     centered_line_geometries.insert(segment.offset, geometry);
                 }
             }
             for segment in table.rows.reference_lines() {
                 if let Some(geometry) = resolved_section_reference_line_geometry(
                     definition,
-                    &variable_points,
-                    &points,
+                    variable_points,
+                    points,
                     segment,
                 ) {
                     reference_line_geometries.insert(segment.offset, geometry);
@@ -311,86 +297,70 @@ pub(in super::super) fn transfer_sketches(
             };
             coverage.record_family_resolution(family, 1);
         }
-        let resolved_circles = definition
-            .segments
-            .iter()
-            .flat_map(|table| table.rows.circles())
-            .filter(|segment| {
-                circle_geometries.contains_key(&segment.offset)
-                    || (unique_segment_ids.contains(&segment.external_id)
-                        && materialized_saved_section_external_ids.contains(&segment.external_id))
-            })
-            .count();
-        coverage.record_resolved_geometry(resolved_circles);
-        coverage.record_family_resolution(SketchSegmentFamily::Circle, resolved_circles);
-        let resolved_points = definition
-            .segments
-            .iter()
-            .flat_map(|table| table.rows.points())
-            .filter(|segment| {
-                point_geometries.contains_key(&segment.offset)
-                    || (unique_segment_ids.contains(&segment.external_id)
-                        && materialized_saved_section_external_ids.contains(&segment.external_id))
-            })
-            .count();
-        coverage.record_resolved_geometry(resolved_points);
-        coverage.record_family_resolution(SketchSegmentFamily::Point, resolved_points);
-        let resolved_centered_lines = definition
-            .segments
-            .iter()
-            .flat_map(|table| table.rows.centered_lines())
-            .filter(|segment| {
-                centered_line_geometries.contains_key(&segment.offset)
-                    || (unique_segment_ids.contains(&segment.external_id)
-                        && materialized_saved_section_external_ids.contains(&segment.external_id))
-            })
-            .count();
-        coverage.record_resolved_geometry(resolved_centered_lines);
-        coverage
-            .record_family_resolution(SketchSegmentFamily::CenteredLine, resolved_centered_lines);
-        let resolved_reference_lines = definition
-            .segments
-            .iter()
-            .flat_map(|table| table.rows.reference_lines())
-            .filter(|segment| reference_line_geometries.contains_key(&segment.offset))
-            .count();
-        coverage.record_resolved_geometry(resolved_reference_lines);
-        coverage
-            .record_family_resolution(SketchSegmentFamily::ReferenceLine, resolved_reference_lines);
-        let resolved_bounded_curves = definition
-            .segments
-            .iter()
-            .flat_map(|table| table.rows.bounded_curves())
-            .filter(|segment| {
-                unique_segment_ids.contains(&segment.external_id)
-                    && materialized_saved_section_external_ids.contains(&segment.external_id)
-            })
-            .count();
-        coverage.record_resolved_geometry(resolved_bounded_curves);
-        coverage
-            .record_family_resolution(SketchSegmentFamily::BoundedCurve, resolved_bounded_curves);
-        let resolved_conics = definition
-            .segments
-            .iter()
-            .flat_map(|table| table.rows.conics())
-            .filter(|segment| {
-                unique_segment_ids.contains(&segment.external_id)
-                    && materialized_saved_section_external_ids.contains(&segment.external_id)
-            })
-            .count();
-        coverage.record_resolved_geometry(resolved_conics);
-        coverage.record_family_resolution(SketchSegmentFamily::Conic, resolved_conics);
-        let resolved_opaque = definition
-            .segments
-            .iter()
-            .flat_map(|table| table.rows.opaque())
-            .filter(|segment| {
-                unique_segment_ids.contains(&segment.external_id)
-                    && materialized_saved_section_external_ids.contains(&segment.external_id)
-            })
-            .count();
-        coverage.record_resolved_geometry(resolved_opaque);
-        coverage.record_family_resolution(SketchSegmentFamily::Opaque, resolved_opaque);
+        let saved_resolved = |external_id: u32| {
+            unique_segment_ids.contains(&external_id)
+                && materialized_saved_section_external_ids.contains(&external_id)
+        };
+        let mut record_resolved = |family, count| {
+            coverage.record_resolved_geometry(count);
+            coverage.record_family_resolution(family, count);
+        };
+        let rows = definition.segments.iter().map(|table| &table.rows);
+        record_resolved(
+            SketchSegmentFamily::Circle,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::circles)
+                .filter(|s| {
+                    circle_geometries.contains_key(&s.offset) || saved_resolved(s.external_id)
+                })
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::Point,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::points)
+                .filter(|s| {
+                    point_geometries.contains_key(&s.offset) || saved_resolved(s.external_id)
+                })
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::CenteredLine,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::centered_lines)
+                .filter(|s| {
+                    centered_line_geometries.contains_key(&s.offset)
+                        || saved_resolved(s.external_id)
+                })
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::ReferenceLine,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::reference_lines)
+                .filter(|s| reference_line_geometries.contains_key(&s.offset))
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::BoundedCurve,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::bounded_curves)
+                .filter(|s| saved_resolved(s.external_id))
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::Conic,
+            rows.clone()
+                .flat_map(crate::feature::segment_rows::SegmentRows::conics)
+                .filter(|s| saved_resolved(s.external_id))
+                .count(),
+        );
+        record_resolved(
+            SketchSegmentFamily::Opaque,
+            rows.flat_map(crate::feature::segment_rows::SegmentRows::opaque)
+                .filter(|s| saved_resolved(s.external_id))
+                .count(),
+        );
         let unresolved = coverage
             .decoded_rows()
             .checked_sub(coverage.resolved_geometry())
@@ -400,13 +370,17 @@ pub(in super::super) fn transfer_sketches(
                 )
             })?;
         if unresolved > unresolved_rows {
-            unresolved_sketches.push(format!("{sketch_id} ({})", unresolved - unresolved_rows));
+            let delta = unresolved.checked_sub(unresolved_rows).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("unresolved sketch count underflowed")
+            })?;
+            unresolved_sketches.push(format!("{sketch_id} ({delta})"));
         }
         unresolved_rows = unresolved;
         let mut profiles = resolved_profile_chains(definition, &sketch_id, &emitted);
         let mut generated_profile_geometries = Vec::new();
         for segment in &segments {
-            if !unique_segment_ids.contains(&segment.external_id)
+            if segment.construction
+                || !unique_segment_ids.contains(&segment.external_id)
                 || !emitted.contains(&segment.external_id)
             {
                 continue;
@@ -442,7 +416,7 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.circles())
         {
-            if !unique_segment_ids.contains(&segment.external_id) {
+            if segment.construction || !unique_segment_ids.contains(&segment.external_id) {
                 continue;
             }
             let Some(geometry) = circle_geometries.get(&segment.offset) else {
@@ -482,7 +456,11 @@ pub(in super::super) fn transfer_sketches(
                 profiles.push(profile);
             }
         }
-        let (mut entities, profiles) = transfer_section_entities(
+        let super::entities::SectionEntitiesOutput {
+            mut entities,
+            profiles,
+            emitted_ids: mut emitted_entity_ids,
+        } = transfer_section_entities(
             ctx,
             SectionEntityTransfer {
                 scan,
@@ -496,7 +474,6 @@ pub(in super::super) fn transfer_sketches(
                 unique_saved_ids: &unique_saved_ids,
                 ambiguous_segment_ids: &ambiguous_segment_ids,
                 complete_segment_table,
-                solved: &solved,
                 retained_circle_source,
                 segment_geometries: &segment_geometries,
                 resolved_segment_geometries: &resolved_segment_geometries,
@@ -506,7 +483,6 @@ pub(in super::super) fn transfer_sketches(
                 reference_line_geometries: &reference_line_geometries,
                 materialized_saved_section_external_ids: &materialized_saved_section_external_ids,
                 profiles,
-                profile_entities: &profile_entities,
                 losses,
                 source_carriers,
             },
@@ -515,7 +491,7 @@ pub(in super::super) fn transfer_sketches(
             let id = sketch_entity_id(&sketch_id, external_id);
             let stated = entities.iter().any(|entity| {
                 Some(&entity.id) == id.as_ref()
-                    && !entity.construction
+                    && entity.construction != Some(true)
                     && matches!(entity.geometry, SectionGeometry::Circle { .. })
             });
             if stated
@@ -529,20 +505,23 @@ pub(in super::super) fn transfer_sketches(
                 )
             {
                 losses.push(
-                    crate::loss::CreoLossCode::FeatureSweepProfileInferred.note(format!(
-                        "Circle {external_id} of feature definition {} is taken as the sweep \
+                    crate::loss::CreoLossCode::FeatureSweepProfileInferred
+                        .note(format!(
+                            "Circle {external_id} of feature definition {} is taken as the sweep \
                          profile because it is the only source of the sweep table that the \
                          section holds",
-                        definition.identity.id()
-                    )),
+                            definition.identity.id()
+                        ))
+                        .with_entity(sketch_id.as_str()),
                 );
             }
         }
-        for (external_id, offset) in solver_only_section_entities(definition) {
+        let incidence = DefinitionIncidence::new(definition);
+        for (&external_id, &offset) in incidence.solver_only_offsets() {
             let Some(id) = sketch_entity_id(&sketch_id, external_id) else {
                 continue;
             };
-            if entities.iter().any(|entity| entity.id == id) {
+            if emitted_entity_ids.contains(&id) {
                 continue;
             }
             annotate(
@@ -553,8 +532,7 @@ pub(in super::super) fn transfer_sketches(
                 "solver_only_section_entity",
                 Exactness::ByteExact,
             )?;
-            ctx.charge_entities(1, "admit Creo model sketch_entities")?;
-            let native_kind = match solver_only_section_entity_family(definition, external_id) {
+            let native_kind = match incidence.solver_only_family(definition, external_id) {
                 Some(SectionEntityIncidenceFamily::Point) => "point",
                 Some(SectionEntityIncidenceFamily::BoundedCurve) => "bounded_curve",
                 Some(SectionEntityIncidenceFamily::LineOrArc) => "line_or_arc",
@@ -563,20 +541,31 @@ pub(in super::super) fn transfer_sketches(
                 Some(SectionEntityIncidenceFamily::Circular) => "circle",
                 None => "solver_only_section_entity",
             };
-            entities.push(SectionEntity {
-                id,
-                geometry: SectionGeometry::Native {
-                    native_kind: cadmpeg_core::text::NonBlankString::new(native_kind.to_owned())
+            emitted_entity_ids.insert(id.clone());
+            super::push_charged(
+                ctx,
+                &mut entities,
+                SectionEntity {
+                    id,
+                    geometry: SectionGeometry::Native {
+                        native_kind: cadmpeg_core::text::NonBlankString::new(
+                            native_kind.to_owned(),
+                        )
                         .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed("native_kind must not be empty")
                         })?,
+                    },
+                    construction: None,
+                    endpoint_refs: Vec::new(),
+                    native_ref: Some(sketch_native_ref(&sketch_id)),
                 },
-                construction: true,
-                endpoint_refs: Vec::new(),
-                native_ref: Some(sketch_native_ref(&sketch_id)),
-            });
+                "admit Creo model sketch_entities",
+            )?;
         }
-        let (emitted_entity_ids, emitted_entity_geometry) = emitted_entity_views(&entities);
+        let emitted_entity_geometry: BTreeMap<_, _> = entities
+            .iter()
+            .map(|entity| (entity.id.clone(), entity.geometry.clone()))
+            .collect();
         let mut constraints = Vec::new();
         for segment in &segments {
             if segment.vertical_horizontal.is_none() {
@@ -603,11 +592,12 @@ pub(in super::super) fn transfer_sketches(
             .iter()
             .flat_map(|table| table.rows.centered_lines())
         {
-            let suffix = if unique_segment_ids.contains(&segment.external_id) {
-                format!("{}", segment.external_id)
-            } else {
-                format!("centered_line:offset:{}", segment.offset)
-            };
+            let suffix = section_entity_identity_suffix(
+                unique_segment_ids.contains(&segment.external_id),
+                segment.external_id,
+                segment.offset,
+                Some("centered_line"),
+            );
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
@@ -630,11 +620,12 @@ pub(in super::super) fn transfer_sketches(
             if segment.vertical_horizontal.is_none() {
                 continue;
             }
-            let suffix = if unique_segment_ids.contains(&segment.external_id) {
-                format!("{}", segment.external_id)
-            } else {
-                format!("bounded_curve:offset:{}", segment.offset)
-            };
+            let suffix = section_entity_identity_suffix(
+                unique_segment_ids.contains(&segment.external_id),
+                segment.external_id,
+                segment.offset,
+                Some("bounded_curve"),
+            );
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
@@ -657,11 +648,12 @@ pub(in super::super) fn transfer_sketches(
             if segment.vertical_horizontal.is_none() {
                 continue;
             }
-            let suffix = if unique_segment_ids.contains(&segment.external_id) {
-                format!("{}", segment.external_id)
-            } else {
-                format!("reference_line:offset:{}", segment.offset)
-            };
+            let suffix = section_entity_identity_suffix(
+                unique_segment_ids.contains(&segment.external_id),
+                segment.external_id,
+                segment.offset,
+                Some("reference_line"),
+            );
             let Some(entity) = sketch_entity_id(&sketch_id, &suffix) else {
                 continue;
             };
@@ -702,7 +694,7 @@ pub(in super::super) fn transfer_sketches(
         let incidences = relation_incidences(definition);
         for (mut constraint, offset, relation_index) in
             section_dimension_constraints_with_losses_resolved(
-                &variable_points,
+                variable_points,
                 definition,
                 &sketch_id,
                 losses,
@@ -713,6 +705,11 @@ pub(in super::super) fn transfer_sketches(
                 .as_ref()
                 .and_then(|relations| relations.rows.get(relation_index))
             else {
+                losses.push(
+                    crate::loss::CreoLossCode::SectionConstraintDropped.note(format!(
+                        "Sketch {sketch_id} dropped dimension relation at offset {offset} because its row is absent"
+                    )),
+                );
                 continue;
             };
             let reconciled = reconcile_section_dimension_constraint(
@@ -725,6 +722,12 @@ pub(in super::super) fn transfer_sketches(
                 &available_parameter_ids,
             )? && constraint.kind.is_stated();
             if !reconciled {
+                losses.push(
+                    crate::loss::CreoLossCode::SectionConstraintDropped.note(format!(
+                        "Sketch {sketch_id} dropped dimension relation {} at offset {offset} because its operands were not emitted",
+                        relation.relation_id
+                    )),
+                );
                 continue;
             }
             annotate(
@@ -754,59 +757,59 @@ pub(in super::super) fn transfer_sketches(
             admit_constraint_row(ctx, &mut constraints, constraint)?;
         }
         let equation_constraints = section_equation_axis_distance_constraints_resolved(
-            &variable_points,
+            variable_points,
             definition,
             &sketch_id,
         )?
         .into_iter()
         .chain(section_equation_unsigned_distance_constraints(
-            &variable_points,
+            variable_points,
             definition,
             &sketch_id,
             losses,
         )?)
         .chain(section_equation_point_on_line_constraints(
             definition, &sketch_id,
-        )?)
+        ))
         .chain(section_equation_same_coordinate_constraints(
             definition, &sketch_id,
-        )?)
+        ))
         .chain(
             section_equation_function_thirty_one_point_coordinate_constraints_resolved(
-                &variable_points,
+                variable_points,
                 definition,
                 &sketch_id,
-            )?,
+            ),
         )
         .chain(
             section_equation_function_forty_two_midpoint_coordinate_constraints_resolved(
-                &variable_points,
+                variable_points,
                 definition,
                 &sketch_id,
-            )?,
+            ),
         )
         .chain(section_equation_function_five_scalar_equality_constraints(
             definition, &sketch_id,
-        )?)
+        ))
         .chain(
-            section_equation_function_sixteen_angle_difference_constraints(definition, &sketch_id)?,
+            section_equation_function_sixteen_angle_difference_constraints(definition, &sketch_id),
         )
         .chain(section_equation_radius_dimension_constraints(
             definition, &sketch_id,
         )?)
         .chain(section_equation_polar_distance_constraints_resolved(
-            &variable_points,
+            variable_points,
             definition,
             &sketch_id,
         )?)
         .chain(section_equation_function_six_distance_constraints_resolved(
-            &variable_points,
+            variable_points,
             definition,
             &sketch_id,
         )?)
         .chain(section_equation_equal_distance_constraints(
             definition, &sketch_id,
-        )?)
+        ))
         .collect::<Vec<_>>();
         let equation_offsets =
             collect_numeric_set(equation_constraints.iter().map(|(_, offset)| *offset));
@@ -866,10 +869,17 @@ pub(in super::super) fn transfer_sketches(
             definition,
             &sketch_id,
             Some(&emitted_entity_geometry),
+            Some(points),
         )? {
             if !constraint_entities_are_emitted(&constraint.kind, &emitted_entity_ids)
                 || !constraint.kind.is_stated()
             {
+                losses.push(
+                    crate::loss::CreoLossCode::SectionConstraintDropped.note(format!(
+                        "Sketch {sketch_id} dropped solver constraint {} at offset {offset} because its operands were not emitted",
+                        constraint.id
+                    )),
+                );
                 continue;
             }
             annotate(
@@ -896,11 +906,15 @@ pub(in super::super) fn transfer_sketches(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model sketches")?;
-        source_carriers.record_resolved_section(
+        source_carriers.record_resolved_section_radii(
             definition.offset,
             definition.identity.id(),
-            variable_points,
             radii,
+        );
+        source_carriers.record_resolved_trim_vertex_coordinates(
+            definition.offset,
+            definition.identity.id(),
+            trim_vertex_coordinates,
         );
         let length_scale_mm = source_carriers.length_scale_mm();
         source_carriers.admit_section(Section {
@@ -941,29 +955,12 @@ pub(in super::super) fn transfer_sketches(
     Ok(coverage)
 }
 
-fn emitted_entity_views(
-    entities: &[SectionEntity],
-) -> (
-    std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchEntityId>,
-    std::collections::BTreeMap<cadmpeg_ir::design::ids::SketchEntityId, SectionGeometry>,
-) {
-    let mut ids = BTreeSet::new();
-    let mut geometry = BTreeMap::new();
-    for entity in entities {
-        ids.insert(entity.id.clone());
-        geometry.insert(entity.id.clone(), entity.geometry.clone());
-    }
-    (ids, geometry)
-}
-
 fn admit_constraint_row(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     rows: &mut Vec<SectionRelation>,
     constraint: SectionRelation,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    ctx.charge_entities(1, "admit Creo model sketch_constraints")?;
-    rows.push(constraint);
-    Ok(())
+    super::push_charged(ctx, rows, constraint, "admit Creo model sketch_constraints")
 }
 
 fn emit_verhor_constraint(

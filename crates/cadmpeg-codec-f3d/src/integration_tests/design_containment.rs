@@ -190,9 +190,9 @@ fn native_validation_skips_design_intent_links_after_a_contained_failure() {
 
     let mut unmarked = contained.ir().clone();
     f3d_native_mut(&mut unmarked).design_intent_failures.clear();
-    assert!(native_findings(&unmarked)
-        .iter()
-        .any(|message| message == "Fusion Design parameter scope has an invalid paired frame"));
+    assert!(native_findings(&unmarked).iter().any(|message| {
+        message.starts_with("Fusion Design parameter scope has an invalid paired frame")
+    }));
 
     let full = decode(source);
     assert_eq!(native_findings(full.ir()), Vec::<String>::new());
@@ -266,10 +266,10 @@ fn with_unread_primary_header() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();
     let mut bulk = Vec::new();
-    crate::test_support::lp_ascii(&mut bulk, "bad");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "bad");
     bulk.extend_from_slice(&41u32.to_le_bytes());
     let sibling_start = bulk.len();
-    crate::test_support::lp_ascii(&mut bulk, "256");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&42u32.to_le_bytes());
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(

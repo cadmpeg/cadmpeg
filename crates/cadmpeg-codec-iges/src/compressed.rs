@@ -6,6 +6,7 @@
 //! fields followed by variable-length Parameter Data lines. Expansion derives
 //! the four redundant Directory Entry fields and the fixed-card sequence
 //! fields, then delegates all semantic work to the existing parser.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::card::write::{CardWriter, CARD_DATA_WIDTH, PARAMETER_DATA_WIDTH};
 use crate::card::CARD_WIDTH;
@@ -53,10 +54,13 @@ const FIELDS: [(CompressedField, usize); 16] = [
 ];
 
 const _: () = {
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < FIELDS.len() {
         assert!(FIELDS[index].0.slot() == index);
-        index += 1;
+        match index.checked_add(1) {
+            Some(next) => index = next,
+            None => break,
+        }
     }
 };
 
@@ -69,7 +73,10 @@ impl CompressedField {
                 if slot < PARAMETER_LINE_COUNT_SLOT {
                     slot
                 } else {
-                    slot + 1
+                    match slot.checked_add(1) {
+                        Some(next) => next,
+                        None => slot,
+                    }
                 }
             }
         }
@@ -176,9 +183,9 @@ fn delimiter_field(
     let mut digits = false;
     while byte.is_ascii_digit() {
         digits = true;
-        count = count
-            .checked_mul(10)
-            .and_then(|count| count.checked_add(u64::from(byte - b'0')))
+        count = byte
+            .checked_sub(b'0')
+            .and_then(|digit| count.checked_mul(10)?.checked_add(u64::from(digit)))
             .ok_or_else(|| malformed("Global delimiter Hollerith count overflows"))?;
         byte = next(bytes)?;
     }
@@ -205,7 +212,9 @@ fn delimiter_field(
 fn parse_sequence(bytes: &[u8], start: usize, label: &str) -> Result<(u32, usize), CodecError> {
     let mut end = start;
     while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
+        end = end
+            .checked_add(1)
+            .ok_or_else(|| malformed(format!("{label} sequence offset overflows")))?;
     }
     if end == start {
         return Err(malformed(format!(
@@ -233,10 +242,14 @@ fn parse_field_specs(bytes: &[u8]) -> Result<[Option<Rc<Vec<u8>>>; 16], CodecErr
                 "Directory field continuation does not begin with @",
             ));
         }
-        cursor += 1;
+        cursor = cursor
+            .checked_add(1)
+            .ok_or_else(|| malformed("Directory field cursor overflows"))?;
         let field_start = cursor;
         while bytes.get(cursor).is_some_and(u8::is_ascii_digit) {
-            cursor += 1;
+            cursor = cursor
+                .checked_add(1)
+                .ok_or_else(|| malformed("Directory field cursor overflows"))?;
         }
         if field_start == cursor || bytes.get(cursor) != Some(&b'_') {
             return Err(malformed("Directory field specifier lacks an underscore"));
@@ -264,16 +277,17 @@ fn parse_field_specs(bytes: &[u8]) -> Result<[Option<Rc<Vec<u8>>>; 16], CodecErr
                 "Directory field {field} is specified more than once"
             )));
         }
-        cursor += 1;
+        cursor = cursor
+            .checked_add(1)
+            .ok_or_else(|| malformed("Directory field cursor overflows"))?;
         let value_start = cursor;
         while bytes.get(cursor).is_some_and(|byte| *byte != b'@') {
-            cursor += 1;
+            cursor = cursor
+                .checked_add(1)
+                .ok_or_else(|| malformed("Directory field cursor overflows"))?;
         }
         let value = &bytes[value_start..cursor];
-        if value
-            .iter()
-            .any(|byte| !byte.is_ascii() || byte.is_ascii_control())
-        {
+        if value.iter().any(u8::is_ascii_control) {
             return Err(malformed(format!(
                 "Directory field {field} contains a non-printable byte"
             )));
@@ -306,14 +320,19 @@ fn parse_directory_record(
             lines[line_index]
         };
         if let Some(delimiter) = line.iter().position(|byte| *byte == record_delimiter) {
-            if line[delimiter + 1..].iter().any(|byte| *byte != b' ') {
+            let after_delimiter = delimiter
+                .checked_add(1)
+                .ok_or_else(|| malformed("Directory field delimiter offset overflows"))?;
+            if line[after_delimiter..].iter().any(|byte| *byte != b' ') {
                 return Err(malformed(
                     "Directory field record has data after its record delimiter",
                 ));
             }
             break delimiter;
         }
-        line_index += 1;
+        line_index = line_index
+            .checked_add(1)
+            .ok_or_else(|| malformed("Directory field line index overflows"))?;
         let continuation = lines
             .get(line_index)
             .ok_or_else(|| malformed("Directory field record has no record delimiter"))?;
@@ -328,10 +347,16 @@ fn parse_directory_record(
     };
     let mut spec_bytes = Vec::new();
     if line_index == start {
-        spec_bytes.extend_from_slice(&first[cursor..cursor + delimiter_offset]);
+        let end = cursor
+            .checked_add(delimiter_offset)
+            .ok_or_else(|| malformed("Directory field record offset overflows"))?;
+        spec_bytes.extend_from_slice(&first[cursor..end]);
     } else {
         spec_bytes.extend_from_slice(&first[cursor..]);
-        for continuation in lines.iter().take(line_index).skip(start + 1) {
+        let skip_to = start
+            .checked_add(1)
+            .ok_or_else(|| malformed("Directory field start offset overflows"))?;
+        for continuation in lines.iter().take(line_index).skip(skip_to) {
             spec_bytes.extend_from_slice(continuation);
         }
         spec_bytes.extend_from_slice(&lines[line_index][..delimiter_offset]);
@@ -339,7 +364,9 @@ fn parse_directory_record(
     Ok(ParsedDirectoryRecord {
         sequence,
         specs: parse_field_specs(&spec_bytes)?,
-        next: line_index + 1,
+        next: line_index
+            .checked_add(1)
+            .ok_or_else(|| malformed("Directory field next line overflows"))?,
     })
 }
 
@@ -419,10 +446,14 @@ fn parameter_record_terminator(
                     continue;
                 }
                 if byte.is_ascii_digit() {
-                    let declared = digits
-                        .unwrap_or_default()
-                        .checked_mul(10)
-                        .and_then(|value| value.checked_add(usize::from(byte - b'0')))
+                    let declared = byte
+                        .checked_sub(b'0')
+                        .and_then(|digit| {
+                            digits
+                                .unwrap_or_default()
+                                .checked_mul(10)?
+                                .checked_add(usize::from(digit))
+                        })
                         .ok_or_else(|| {
                             malformed(format!(
                                 "Parameter Data decimal field exceeds {}",
@@ -575,10 +606,23 @@ pub(crate) fn normalize(source: &[u8]) -> Result<Vec<u8>, CodecError> {
 
 pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>), CodecError> {
     let lines = split_lines(source)?;
-    let span_of = |first: usize, next: usize| {
-        let start = lines[first].as_ptr().addr() - source.as_ptr().addr();
-        let last = lines[next - 1];
-        start..last.as_ptr().addr() - source.as_ptr().addr() + last.len()
+    let span_of = |first: usize, next: usize| -> Result<std::ops::Range<usize>, CodecError> {
+        let base = source.as_ptr().addr();
+        let start = lines[first]
+            .as_ptr()
+            .addr()
+            .checked_sub(base)
+            .ok_or_else(|| malformed("Data record span precedes source"))?;
+        let last = lines[next
+            .checked_sub(1)
+            .ok_or_else(|| malformed("Data record span is empty"))?];
+        let end = last
+            .as_ptr()
+            .addr()
+            .checked_sub(base)
+            .and_then(|offset| offset.checked_add(last.len()))
+            .ok_or_else(|| malformed("Data record span overflows"))?;
+        Ok(start..end)
     };
     let flag = lines
         .first()
@@ -596,7 +640,9 @@ pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>)
         .get(cursor)
         .is_some_and(|line| line.len() == CARD_WIDTH && line.get(72) == Some(&b'S'))
     {
-        cursor += 1;
+        cursor = cursor
+            .checked_add(1)
+            .ok_or_else(|| malformed("Start line index overflows"))?;
     }
     if cursor == start_begin {
         return Err(malformed("Start section is missing after the flag record"));
@@ -606,7 +652,9 @@ pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>)
         .get(cursor)
         .is_some_and(|line| line.len() == CARD_WIDTH && line.get(72) == Some(&b'G'))
     {
-        cursor += 1;
+        cursor = cursor
+            .checked_add(1)
+            .ok_or_else(|| malformed("Global line index overflows"))?;
     }
     if cursor == global_begin {
         return Err(malformed("Global section is missing"));
@@ -618,7 +666,7 @@ pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>)
             tail.iter()
                 .position(|line| line.len() == CARD_WIDTH && line.get(72) == Some(&b'T'))
         })
-        .map(|index| data_begin + index)
+        .and_then(|index| data_begin.checked_add(index))
         .ok_or_else(|| malformed("Terminate section is missing"))?;
 
     let global_cards = &lines[global_begin..data_begin];
@@ -642,7 +690,7 @@ pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>)
         if entity.sequence % 2 == 1 && entity.sequence < expected_sequence {
             repeated.push(RepeatedDataRecord {
                 sequence: entity.sequence,
-                span: span_of(data_cursor, next),
+                span: span_of(data_cursor, next)?,
             });
             carried = Some(entity);
             data_cursor = next;
@@ -680,7 +728,10 @@ pub(crate) fn expand(source: &[u8]) -> Result<(Vec<u8>, Vec<RepeatedDataRecord>)
         )?)?;
     }
     let mut output = cards.finish()?;
-    for line in lines.get(terminate_index + 1..).unwrap_or_default() {
+    let after_terminate = terminate_index
+        .checked_add(1)
+        .ok_or_else(|| malformed("Terminate line index overflows"))?;
+    for line in lines.get(after_terminate..).unwrap_or_default() {
         output.extend_from_slice(line);
         output.push(b'\n');
     }

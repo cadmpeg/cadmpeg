@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face witnesses in the input state after stored base geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{insert_unique, DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
@@ -8,11 +10,15 @@ use cadmpeg_ir::design::evaluation::CurrentState;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::scope::at_most_one;
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
+use cadmpeg_ir::document::Design;
 use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::queries::state_view::StateChains;
+use cadmpeg_ir::queries::state_view::{
+    evaluation_holds, is_usable_chain, is_usable_root, StateChains,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};
@@ -40,6 +46,11 @@ pub(super) fn resolve(
                 return None;
             }
             match &found.definition.operation {
+                FeatureOperation::Stored {
+                    bodies: Some(bodies),
+                    origin: StoredOrigin::Linked(_),
+                    ..
+                } if bodies.is_empty() => None,
                 FeatureOperation::Stored {
                     bodies: Some(bodies),
                     origin: StoredOrigin::Base {} | StoredOrigin::Linked(_),
@@ -79,21 +90,23 @@ pub(super) fn resolve(
                             .and_then(|witness| witness.surface.as_ref())
                             .is_some()))
         });
+        let configuration = ir
+            .design
+            .scopes
+            .iter()
+            .find(|held| held.definition == scope.definition)
+            .and_then(|held| held.active_configuration.as_ref());
         let eval_index = if needs_state {
-            let mut evaluations = ir
-                .design
-                .evaluations
-                .iter()
-                .enumerate()
-                .filter(|(_, eval)| {
-                    eval.scope == scope.definition
-                        && eval.of
-                            == Evaluated::State(Position::After(Member::Feature(base.clone())))
-                });
-            match (evaluations.next(), evaluations.next()) {
-                (Some((eval_idx, _)), None) => Some(eval_idx),
-                _ => None,
-            }
+            // Usable-state lookup: only current evaluations for the scope's
+            // active configuration may supply resolved face witnesses.
+            let evaluations = ir.design.evaluations.iter().enumerate();
+            at_most_one(evaluations.filter(|(_, eval)| {
+                eval.of == Evaluated::State(Position::After(Member::Feature(base.clone())))
+                    && evaluation_holds(&scope.definition, configuration, eval)
+            }))
+            .ok()
+            .flatten()
+            .map(|(eval_idx, _)| eval_idx)
         } else {
             None
         };
@@ -106,12 +119,18 @@ pub(super) fn resolve(
         .iter()
         .any(|(_, _, _, eval_index)| eval_index.is_some())
         .then(|| FaceStates::new(ir));
+    let configuration = ir
+        .design
+        .scopes
+        .iter()
+        .find(|held| held.definition == scope.definition)
+        .and_then(|held| held.active_configuration.as_ref());
     let mut resolved_updates = Vec::with_capacity(updates.len());
     for (index, feature, bodies, eval_index) in updates {
         let state = eval_index.and_then(|idx| {
-            resolver
-                .as_mut()
-                .and_then(|r| r.resolve(idx, &ctx.policy().limits))
+            resolver.as_mut().and_then(|r| {
+                r.resolve(idx, &scope.definition, configuration, &ctx.policy().limits)
+            })
         });
         let FeatureOperation::Thread(thread) = &ir.design.features[index].definition.operation
         else {
@@ -331,6 +350,7 @@ impl<'a> FaceState<'a> {
 }
 
 struct FaceStates<'a> {
+    design: &'a Design,
     geometry: &'a Topology,
     chains: StateChains<'a, &'a CurrentState>,
 }
@@ -338,13 +358,25 @@ struct FaceStates<'a> {
 impl<'a> FaceStates<'a> {
     fn new(ir: &'a CadIr) -> Self {
         Self {
+            design: &ir.design,
             geometry: &ir.geometry,
             chains: ir.state_chains(),
         }
     }
 
-    fn resolve(&mut self, index: usize, limits: &ResourceLimits) -> Option<FaceState<'a>> {
+    fn resolve(
+        &mut self,
+        index: usize,
+        scope: &cadmpeg_ir::ids::ProductDefinitionId,
+        configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
+        limits: &ResourceLimits,
+    ) -> Option<FaceState<'a>> {
         let chain = self.chains.chain(index, limits).ok()?;
+        if !is_usable_chain(scope, configuration, &chain, |current| {
+            is_usable_root(self.design, scope, configuration, current)
+        }) {
+            return None;
+        }
         Some(FaceState::from_chain(
             self.geometry,
             chain.root,
@@ -444,9 +476,15 @@ fn resolve_pick_indexed(
         return false;
     };
     let body_filter: FastSet<&str> = bodies.iter().map(BodyId::as_str).collect();
-    let mut considered = 0usize;
-    let mut skipped = 0usize;
-    let mut matching = 0usize;
+    let bump = |count: &mut usize| {
+        debug_assert!(*count < usize::MAX);
+        if let Some(next) = count.checked_add(1_usize) {
+            *count = next;
+        }
+    };
+    let mut considered = 0_usize;
+    let mut skipped = 0_usize;
+    let mut matching = 0_usize;
     let mut matched = None;
     for face in &state.faces {
         let Some(body) = state
@@ -455,12 +493,12 @@ fn resolve_pick_indexed(
         else {
             continue;
         };
-        considered += 1;
+        bump(&mut considered);
         if body
             .transform
             .is_some_and(|transform| transform != cadmpeg_ir::transform::Transform::identity())
         {
-            skipped += 1;
+            bump(&mut skipped);
             continue;
         }
         let matches = state
@@ -473,7 +511,7 @@ fn resolve_pick_indexed(
                 same_surface(witness, flat.as_deref().unwrap_or(solved), tolerances)
             });
         if matches {
-            matching += 1;
+            bump(&mut matching);
             matched = Some(face.id.clone());
         }
     }

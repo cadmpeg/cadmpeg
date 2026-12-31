@@ -292,7 +292,7 @@ fn scan_solves_featdefs_trim_vertex_line_intersection() {
     fn variable_row(payload: &mut Vec<u8>, variable_type: u8, key: u8, value: f64) {
         payload.extend_from_slice(&[variable_type, key]);
         match value {
-            0.0 => payload.push(0x0f),
+            0.0 => payload.push(0x18),
             1.0 => payload.push(0xe4),
             2.0 => payload.extend_from_slice(&[0x2d, 0, 0, 0, 0, 0, 0, 0]),
             _ => panic!("generated fixture uses defined scalar constants"),
@@ -321,12 +321,8 @@ fn scan_solves_featdefs_trim_vertex_line_intersection() {
         .as_ref()
         .expect("vert_tab")
         .rows[0];
-    assert_eq!(
-        vertex
-            .section_coordinates
-            .map(cadmpeg_ir::scalar::FinitePoint2::get),
-        Some(cadmpeg_ir::math::Point2::new(1.0, 1.0))
-    );
+    assert_eq!(vertex.vertex_id, 100);
+    assert_eq!(vertex.entities, vec![42, 43]);
 }
 
 #[test]

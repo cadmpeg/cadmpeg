@@ -587,6 +587,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "source.kernel-records-unread",
+            "kind": "record_not_typed",
+            "namespace": "inventor"
+          }
+        },
+        "message": "the binary record stream ended at byte 95 without an end record; earlier complete records were kept",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "geometry.kernel-carrier-not-transferred",
             "kind": "geometry_not_transferred",
             "namespace": "inventor"

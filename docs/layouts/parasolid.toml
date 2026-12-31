@@ -1112,7 +1112,7 @@ note = "Type tag, XMT index, `node_id`, and the §5.1 common header through `sen
 name = "swept_surf_payload"
 kind = "byte"
 section = "6.1"
-anchor = "**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21`, and `scale:f64 +45` in meters, which can be null."
+anchor = "**SWEPT_SURF (67):** `section` ref `+19`, `sweep:v` at `+21`, and `scale:f64 +45` in meters, which can be null or zero when unset."
 size = 53
 endianness = "big"
 note = "The compact partition record ends after `scale`, closing the §4.1 length of 53."
@@ -1466,8 +1466,8 @@ anchor = "parameter_error[2]:f64 (sentinel pair -31415800000000.0)"
 note = "Offset derived by laying the stated ordered field list out from `pre`; it closes the stated `pre+52` Hvec block start exactly."
 
 [[record.code]]
-path = "crates/cadmpeg-parasolid/src/xt/carrier/intersection/chart_samples.rs"
-contains = "const MISSING_PARAMETER: f64 = -31_415_800_000_000.0;"
+path = "crates/cadmpeg-parasolid/src/records/fields.rs"
+contains = "pub const NULL_REAL: f64 = -31_415_800_000_000.0;"
 note = "The parser's sentinel matches the stated absent-parameter pair."
 
 [[record]]

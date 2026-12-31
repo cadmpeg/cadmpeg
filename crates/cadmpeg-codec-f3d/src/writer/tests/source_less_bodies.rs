@@ -137,9 +137,12 @@ fn written_tags<const N: usize>(tags: [(&str, u32, &str); N]) -> Vec<(String, u3
 
 #[test]
 fn a_face_with_two_tag_attributes_keeps_the_groups_of_both() {
+    // subentity_tag_faults (crates/cadmpeg-f3d-native/src/records/sketch_links/faults.rs:58)
+    // keys groups by (target, attribute_id), so attribute "20" keeps its own
+    // record starting at ordinal 0 instead of being merged into attribute "10".
     assert_eq!(
         written_tags([("10", 0, "8"), ("20", 0, "42"), ("10", 1, "9")]),
-        [("8", 0), ("9", 1), ("42", 2)].map(|(token, ordinal)| (token.to_owned(), ordinal))
+        [("8", 0), ("9", 1), ("42", 0)].map(|(token, ordinal)| (token.to_owned(), ordinal))
     );
 }
 
@@ -519,6 +522,7 @@ fn generated_write_restores_asm_history_records_from_the_source_image() {
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             decoded.ir(),
             Some(&crate::writer::KeptArchive::new(&source, &arena)),
+            &mut Vec::new(),
         )
     })
     .expect("the source image reads")

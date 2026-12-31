@@ -283,11 +283,11 @@ fn file_definition(id: &str) -> ProductDefinition {
 }
 
 #[test]
-fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
+fn owners_of_member_and_root_streams_are_retained() {
     let scope = "f3d:archive:product-definition#0";
     let owner = "f3d:member.f3d@model:component#child";
     let member_stream = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
-    for (stream, owned) in [(member_stream, false), (STREAM, true)] {
+    for stream in [member_stream, STREAM] {
         let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#child").unwrap();
         let mut root = file_definition(scope);
         root.occurrences.push(occurrence.clone());
@@ -308,9 +308,7 @@ fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
                 cadmpeg_ir::ids::Identity::new(format!("{stream}:design-parameter-scope#{index}"))
                     .unwrap(),
             );
-            if owned {
-                feature.component = None;
-            }
+            feature.component = None;
         }
         let mut losses = Vec::new();
         super::settle_components(
@@ -323,20 +321,11 @@ fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
         for (feature, expected) in ir.design.features.iter().zip([scope, owner]) {
             assert_eq!(
                 feature.component.as_ref().map(ProductDefinitionId::as_str),
-                owned.then_some(expected),
+                Some(expected),
                 "{stream}"
             );
         }
-        if owned {
-            assert!(losses.is_empty());
-        } else {
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
-            );
-            assert!(losses[0].message.contains(owner));
-        }
+        assert!(losses.is_empty(), "{stream}");
     }
 }
 
@@ -1295,7 +1284,11 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
         unscoped.code,
         F3dLossCode::ConfigurationReferencedDesignUnscoped.kind()
     );
-    let named = unscoped.message.split_whitespace().collect::<Vec<_>>();
+    let named = unscoped
+        .message
+        .split_whitespace()
+        .map(|word| word.trim_end_matches(','))
+        .collect::<Vec<_>>();
     assert_eq!(named[0], "3", "{}", unscoped.message);
     for row in &legacy[2..5] {
         assert!(named.contains(&row.id.as_str()), "{}", unscoped.message);
@@ -1489,6 +1482,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 
 mod active_configuration;
 mod definition_incomplete;
+mod derivation_sources;
 mod derived_contexts;
 pub(super) mod joint_origin_parameters;
 mod linked_items;

@@ -31,12 +31,14 @@ use serde::Serialize;
 pub(crate) use args::{HistoryArgs, SelectionArgs};
 
 use crate::application::artifact_store::ReportDestination;
-use crate::application::document::{LoadOrigin, LoadedDocument};
+use crate::application::document::{Content, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, DepthReport, RefusalStage};
 use crate::loader;
 use crate::reporting::listing::FullReport;
-use crate::reporting::report_failure;
-use crate::reporting::{command_report_json, print_decode_report, write_json_report};
+use crate::reporting::{
+    command_report_json, print_decode_report, report_failure, write_payload_report, FailureOptions,
+    Payload, ReportCommand,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
@@ -59,6 +61,7 @@ pub(crate) struct MeasureCommand<'a> {
     pub(crate) angle: Option<f64>,
     pub(crate) reject_empty: bool,
     pub(crate) history: &'a HistoryArgs,
+    pub(crate) verbose: bool,
 }
 
 /// Where the measured document came from.
@@ -91,12 +94,12 @@ pub(crate) struct MeasurePayload<'a> {
 fn input_summary(document: &LoadedDocument) -> InputSummary<'_> {
     InputSummary {
         format: document.decode_report().map(DecodeReport::format),
-        origin: match document.origin {
-            LoadOrigin::Neutral | LoadOrigin::Read { .. } => "neutral",
-            LoadOrigin::Restored { .. } => "restored",
-            LoadOrigin::Decoded { .. } => "decoded",
+        origin: match document.content {
+            Content::Neutral(_) | Content::Read { .. } => "neutral",
+            Content::Restored { .. } => "restored",
+            Content::Decoded { .. } => "decoded",
         },
-        decode_depth: document.ir.scope().depth(),
+        decode_depth: document.ir().scope().depth(),
     }
 }
 
@@ -105,6 +108,7 @@ pub(crate) fn measure(
     command: &MeasureCommand<'_>,
 ) -> Result<ExitCode, ApplicationError> {
     let json = command.output == Output::Json;
+    let full = FullReport::of(command.report, command.verbose);
     let result = (|| {
         crate::reporting::admit_report_destination(
             command.report,
@@ -123,7 +127,7 @@ pub(crate) fn measure(
         let mut loaded =
             loader::load_artifact(inputs, command.path, &command.options, command.forced)?;
         if let Some(report) = loaded.decode_report() {
-            print_decode_report(&mut io::stderr(), report, FullReport::of(command.report))?;
+            print_decode_report(&mut io::stderr(), report, full)?;
         }
         if command.history.needs_design() {
             require_depth(&loaded, command.path, DecodeDepth::Design)?;
@@ -132,7 +136,7 @@ pub(crate) fn measure(
             history::select(&mut loaded, command.history, &command.options.policy.limits)?;
         let warning = match &selected {
             Some(state) => state.warning(),
-            None => history::stale_current_warning(&loaded.ir),
+            None => history::stale_current_warning(loaded.ir()),
         };
         if let Some(warning) = warning {
             eprintln!("{warning}");
@@ -140,7 +144,7 @@ pub(crate) fn measure(
         if let Some(note) = selected.as_ref().and_then(history::MeasuredState::note) {
             eprintln!("{note}");
         }
-        let selection = command.selection.resolve(&loaded.ir)?;
+        let selection = command.selection.resolve(loaded.ir())?;
         let geometry_transferred = loaded
             .decode_report()
             .is_none_or(DecodeReport::geometry_transferred);
@@ -171,7 +175,7 @@ pub(crate) fn measure(
         }
         let mesh_report = command.mesh.then(|| {
             mesh::diagnose(
-                &loaded.ir,
+                loaded.ir(),
                 &selection,
                 &report,
                 command.chord,
@@ -187,10 +191,20 @@ pub(crate) fn measure(
                 mesh: mesh_report.as_ref(),
             },
         };
-        write_json_report(command.path, command.report, "measure", &payload)?;
+        write_payload_report(
+            command.path,
+            command.report,
+            ReportCommand::Measure,
+            &Payload::Ok(&payload),
+            None,
+        )?;
         let mut stdout = io::stdout();
         match command.output {
-            Output::Json => writeln!(stdout, "{}", command_report_json("measure", &payload)?)?,
+            Output::Json => writeln!(
+                stdout,
+                "{}",
+                command_report_json(ReportCommand::Measure, &payload)?
+            )?,
             Output::Tsv => match &mesh_report {
                 Some(mesh_report) => mesh::write_tsv(&mut stdout, mesh_report)?,
                 None => render::write_tsv(&mut stdout, &report, command.selection.level())?,
@@ -210,11 +224,11 @@ pub(crate) fn measure(
     report_failure(
         result,
         command.path,
-        command.report,
-        "measure",
-        json,
-        false,
-        None,
+        FailureOptions {
+            json,
+            verbose: command.verbose,
+            ..FailureOptions::new(command.report, ReportCommand::Measure)
+        },
     )
 }
 
@@ -242,7 +256,7 @@ pub(crate) fn require_depth(
     path: &Path,
     needed: DecodeDepth,
 ) -> Result<(), ApplicationError> {
-    let recorded = loaded.ir.scope().depth();
+    let recorded = loaded.ir().scope().depth();
     if recorded >= needed {
         return Ok(());
     }
@@ -268,7 +282,7 @@ fn run(
             DecodeContext::for_loaded_input(&arena, &session.options.policy, loaded.input_bytes)
                 .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;
         let input = MeasureInput {
-            ir: &loaded.ir,
+            ir: loaded.ir(),
             fidelity: loaded.fidelity(),
             geometry_transferred,
         };
@@ -290,6 +304,7 @@ fn run(
             Err(MeasureError::StrictRejected { report, entry }) => {
                 return Err(ConversionRefusal::StrictMeasureRejected {
                     decode_report: loaded.reported_decode().cloned(),
+                    operation: "measurement",
                     loss: Box::new(report.losses()[entry].clone()),
                 }
                 .into())

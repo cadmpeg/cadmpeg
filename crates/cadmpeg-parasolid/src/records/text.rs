@@ -7,11 +7,13 @@
 //! each token as its binary encoding, so the node framing, field access, and
 //! decode of the binary form apply to the result unchanged.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::transcode::{
     self, transcode, write_index, Encoding, StringKind, TransmitStop, TransmitStopReason,
 };
 use super::DataType;
-use crate::records::fields::NULL_REAL;
+use crate::records::fields::NULL_REAL_BYTES;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 
@@ -35,6 +37,10 @@ pub struct TextStream<'a> {
     pub binary: View<'a>,
     /// Where reading stopped before the terminator.
     pub stop: Option<TransmitStop>,
+    /// Declared count of user-field words skipped after each node.
+    pub user_field_words: u32,
+    /// Whether any skipped user-field word was nonzero.
+    pub nonzero_user_fields: bool,
     /// The token readings that apply an assumed encoding.
     pub assumed: TextAssumptions,
 }
@@ -50,13 +56,18 @@ pub struct TextAssumptions {
     /// Interval, Hvec, and box values whose leading null token reads as a
     /// value of null reals.
     pub null_composites: usize,
+    /// Real tokens whose decimal separator is a comma rather than a period.
+    pub comma_decimals: usize,
 }
 
 impl TextAssumptions {
     /// Whether any reading applied an assumed encoding.
     #[must_use]
     pub const fn any(self) -> bool {
-        self.transmit_flags > 0 || self.new_types > 0 || self.null_composites > 0
+        self.transmit_flags > 0
+            || self.new_types > 0
+            || self.null_composites > 0
+            || self.comma_decimals > 0
     }
 }
 
@@ -77,10 +88,13 @@ pub fn read<'a>(ctx: &DecodeContext<'a>, text: View<'_>) -> Result<TextStream<'a
     Ok(TextStream {
         binary: writer.finalize()?,
         stop: read.stop,
+        user_field_words: read.user_field_words,
+        nonzero_user_fields: read.nonzero_user_fields,
         assumed: TextAssumptions {
             transmit_flags: read.transmit_flags,
             new_types: read.new_types,
             null_composites: tokens.null_composites,
+            comma_decimals: tokens.comma_decimals,
         },
     })
 }
@@ -96,6 +110,7 @@ pub fn binary_header(text: View<'_>) -> Option<Vec<u8>> {
 struct Tokens<'v> {
     view: View<'v>,
     null_composites: usize,
+    comma_decimals: usize,
 }
 
 impl<'v> Tokens<'v> {
@@ -103,6 +118,7 @@ impl<'v> Tokens<'v> {
         Self {
             view,
             null_composites: 0,
+            comma_decimals: 0,
         }
     }
 
@@ -132,6 +148,8 @@ impl<'v> Tokens<'v> {
             bytes: [0; MAX_NUMBER_TOKEN_BYTES],
             len: 0,
         };
+        let mut saw_dot = false;
+        let mut saw_comma = false;
         loop {
             self.skip_line_breaks();
             let Some(byte) = self.view.u8() else {
@@ -140,7 +158,17 @@ impl<'v> Tokens<'v> {
             if byte == SEPARATOR {
                 break;
             }
-            if !(byte.is_ascii_digit() || matches!(byte, b'-' | b'+' | b'.' | b'e' | b'E')) {
+            if byte == b'.' {
+                if saw_comma {
+                    return Err(TransmitStopReason::InvalidToken);
+                }
+                saw_dot = true;
+            } else if byte == b',' {
+                if saw_dot || saw_comma {
+                    return Err(TransmitStopReason::InvalidToken);
+                }
+                saw_comma = true;
+            } else if !(byte.is_ascii_digit() || matches!(byte, b'-' | b'+' | b'e' | b'E')) {
                 return Err(TransmitStopReason::InvalidToken);
             }
             let slot = token
@@ -148,7 +176,10 @@ impl<'v> Tokens<'v> {
                 .get_mut(token.len)
                 .ok_or(TransmitStopReason::InvalidToken)?;
             *slot = byte;
-            token.len += 1;
+            token.len = token
+                .len
+                .checked_add(1)
+                .ok_or(TransmitStopReason::InvalidToken)?;
         }
         if token.len == 0 {
             return Err(if self.view.is_empty() {
@@ -171,16 +202,23 @@ impl<'v> Tokens<'v> {
     fn real(&mut self) -> Result<[u8; 8], TransmitStopReason> {
         if self.peek() == Some(NULL_TOKEN) {
             self.stored_byte()?;
-            return Ok(NULL_REAL);
+            return Ok(NULL_REAL_BYTES);
         }
-        Ok(self.number()?.real()?.to_be_bytes())
+        let (value, used_comma) = self.number()?.real()?;
+        if used_comma {
+            self.comma_decimals = self
+                .comma_decimals
+                .checked_add(1)
+                .ok_or(TransmitStopReason::InvalidToken)?;
+        }
+        Ok(value.to_be_bytes())
     }
 
     fn reals(&mut self, count: usize, out: &mut Vec<u8>) -> Result<bool, TransmitStopReason> {
         if self.peek() == Some(NULL_TOKEN) {
             self.stored_byte()?;
             for _ in 0..count {
-                out.extend_from_slice(&NULL_REAL);
+                out.extend_from_slice(&NULL_REAL_BYTES);
             }
             return Ok(true);
         }
@@ -196,7 +234,7 @@ impl<'v> Tokens<'v> {
         out: &mut Vec<u8>,
     ) -> Result<(), TransmitStopReason> {
         match data_type {
-            DataType::Pointer => write_index(out, self.index()?)?,
+            DataType::Pointer | DataType::Tag => write_index(out, self.index()?)?,
             DataType::Byte => out.push(self.byte()?),
             DataType::Char => out.push(self.character()?),
             DataType::Logical => out.push(match self.character()? {
@@ -229,7 +267,10 @@ impl<'v> Tokens<'v> {
                     _ => 3,
                 };
                 if self.reals(count, out)? {
-                    self.null_composites += 1;
+                    self.null_composites = self
+                        .null_composites
+                        .checked_add(1)
+                        .ok_or(TransmitStopReason::InvalidToken)?;
                 }
             }
             DataType::Unestablished(_) => return Err(TransmitStopReason::UnsupportedField),
@@ -334,12 +375,33 @@ impl NumberToken {
             .map_err(|_| TransmitStopReason::InvalidToken)
     }
 
-    fn real(&self) -> Result<f64, TransmitStopReason> {
-        self.text()?
+    fn real(&self) -> Result<(f64, bool), TransmitStopReason> {
+        let raw = self
+            .bytes
+            .get(..self.len)
+            .ok_or(TransmitStopReason::InvalidToken)?;
+        if let Some(comma) = raw.iter().position(|byte| *byte == b',') {
+            let mut normalized = [0_u8; MAX_NUMBER_TOKEN_BYTES];
+            let slice = cadmpeg_core::bytes::slot_mut(&mut normalized, 0, self.len)
+                .map_err(|_| TransmitStopReason::InvalidToken)?;
+            slice.copy_from_slice(raw);
+            if let Some(slot) = slice.get_mut(comma) {
+                *slot = b'.';
+            }
+            let value = std::str::from_utf8(slice)
+                .ok()
+                .and_then(|text| text.parse::<f64>().ok())
+                .filter(|value| value.is_finite())
+                .ok_or(TransmitStopReason::InvalidToken)?;
+            return Ok((value, true));
+        }
+        let value = self
+            .text()?
             .parse::<f64>()
             .ok()
             .filter(|value| value.is_finite())
-            .ok_or(TransmitStopReason::InvalidToken)
+            .ok_or(TransmitStopReason::InvalidToken)?;
+        Ok((value, false))
     }
 }
 

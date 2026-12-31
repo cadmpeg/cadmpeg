@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower a design scope to the records used by the `SolidCraft` writer.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::graph::dependency_order;
@@ -22,7 +23,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::configured::{ConfiguredFeature, ConfiguredParameter};
 use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
-use cadmpeg_ir::queries::state_view::ResolvedState;
+use cadmpeg_ir::queries::state_view::{EvaluationResolver, ResolvedState};
 use cadmpeg_ir::queries::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
@@ -83,6 +84,16 @@ pub(super) struct SplitFaceMeta {
     pub faces: Vec<String>,
 }
 
+/// What becomes of an edge set that is not stated whole.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PartialSets {
+    /// Its feature is refused.
+    #[default]
+    Refuse,
+    /// Its named edges are written, where the design cannot be written otherwise.
+    Write,
+}
+
 /// The bodies that the writer counts.
 #[derive(Clone, Copy)]
 pub(super) struct BodyTotal {
@@ -126,6 +137,10 @@ pub(super) struct Lineage {
     pub omits_bodies: bool,
     /// Bodies each feature modifies, when the writer recorded them.
     pub feature_targets: BTreeMap<FeatureId, Vec<String>>,
+    pub partial_sets: PartialSets,
+    /// Set when a feature is refused for such a set. All attempts at one
+    /// document share it.
+    pub refused_partial_set: Rc<Cell<bool>>,
 }
 
 pub(super) enum ProducerMeta {
@@ -238,6 +253,18 @@ impl Lineage {
         self.unavailable_features.extend(marked);
     }
 
+    /// Forgets `bodies`, which no longer exist: nothing later can use the
+    /// features that made or changed them.
+    pub(super) fn drop_bodies(&mut self, bodies: &[String]) {
+        for body in bodies {
+            self.seal_body(body);
+            self.unavailable_bodies.remove(body);
+        }
+        self.active_bodies.retain(|body| !bodies.contains(body));
+        self.feature_bodies.retain(|_, body| !bodies.contains(body));
+        self.body_ids.retain(|_, body| !bodies.contains(body));
+    }
+
     pub(super) fn body_total(&self) -> BodyTotal {
         BodyTotal {
             count: self.active_bodies.len(),
@@ -321,23 +348,6 @@ fn refuse(message: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(message.into())
 }
 
-fn identifier(name: &str) -> String {
-    let mut result = String::new();
-    for c in name.chars() {
-        result.push(if c.is_ascii_alphanumeric() || c == '_' {
-            c
-        } else {
-            '_'
-        });
-    }
-    if !result.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || crate::history::is_reserved_name(result.as_str())
-    {
-        result.insert(0, '_');
-    }
-    result
-}
-
 fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {
     let mut names = Names::new();
     let mut original_names = Names::new();
@@ -347,7 +357,10 @@ fn parameter_names(parameters: &[&DesignParameter]) -> (Names, Names) {
         .map(|parameter| match &parameter.name {
             Some(name) => {
                 original_names.insert(parameter.id.clone(), name.as_str().to_owned());
-                identifier(name.as_str())
+                cadmpeg_ir::codec::taken_names::legal_identifier(
+                    name.as_str(),
+                    crate::history::is_reserved_name,
+                )
             }
             None => "parameter".to_owned(),
         })
@@ -689,23 +702,17 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                 None => return Err(refuse(format!("feature {id} has unresolved suppression"))),
             }
         } else {
-            match &feature.suppressed {
-                None => false,
-                Some(Dimension::Literal(value)) => *value,
-                Some(Dimension::Parameter(id) | Dimension::Negated(id)) => {
-                    let negated = matches!(feature.suppressed, Some(Dimension::Negated(_)));
-                    match ir
-                        .design
-                        .parameters
-                        .iter()
-                        .find(|p| &p.id == id)
-                        .and_then(|p| p.value.as_ref())
+            feature
+                .suppressed_under([], |id| {
+                    match (ir.design.parameters.iter())
+                        .find(|parameter| &parameter.id == id)
+                        .and_then(|parameter| parameter.value.as_ref())
                     {
-                        Some(ParameterValue::Boolean(value)) => *value != negated,
-                        _ => return Err(refuse("a feature has unresolved suppression")),
+                        Some(ParameterValue::Boolean(value)) => Ok(Some(*value)),
+                        _ => Err(refuse("a feature has unresolved suppression")),
                     }
-                }
-            }
+                })?
+                .unwrap_or(false)
         };
         if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
             &feature.suppressed
@@ -741,17 +748,23 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
 
 pub(super) fn identity_state(
     ir: &CadIr,
+    states: &mut EvaluationResolver<'_>,
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
     position: &Position,
     limits: &ResourceLimits,
-) -> Option<ResolvedState> {
-    let evaluation = ir.design.evaluations.iter().find(|e| {
-        &e.scope == scope
-            && e.configuration.as_ref() == configuration
-            && e.of == Evaluated::State(position.clone())
-    })?;
-    ir.resolved_evaluation_state(&evaluation.id, limits).ok()
+) -> Result<Option<ResolvedState>, CodecError> {
+    let of = Evaluated::State(position.clone());
+    let Some(evaluation) = ir.design.evaluation_of(Some(scope), configuration, &of) else {
+        return Ok(None);
+    };
+    match states.resolve(&evaluation.id, limits) {
+        Ok(state) => Ok(Some(state)),
+        Err(error) => match error.resource_limit() {
+            Some(limit) => Err(CodecError::ResourceLimit(limit)),
+            None => Ok(None),
+        },
+    }
 }
 
 #[cfg(test)]

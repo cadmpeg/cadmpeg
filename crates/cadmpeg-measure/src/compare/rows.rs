@@ -30,13 +30,12 @@ impl Context {
     }
 
     fn tolerance(&self, dimension: i32, values: [f64; 2], errors: [Errors; 2]) -> f64 {
-        let [a, b] = values;
-        let magnitude = a.abs().max(b.abs()).max(self.scale.powi(dimension));
-        errors[0].numeric
-            + errors[0].model
-            + errors[1].numeric
-            + errors[1].model
-            + self.floor * magnitude
+        super::comparison_tolerance(
+            (values[0], errors[0].numeric + errors[0].model),
+            (values[1], errors[1].numeric + errors[1].model),
+            self.scale.powi(dimension),
+            self.floor,
+        )
     }
 }
 

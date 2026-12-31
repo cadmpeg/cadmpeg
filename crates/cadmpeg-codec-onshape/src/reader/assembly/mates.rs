@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Evaluated mate connector projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::Rows;
 use super::{key, Structure};
 use crate::archive::source_record;
@@ -11,7 +13,7 @@ use crate::reader::{expression, parameter};
 use crate::reader::{id, optional_rows, rows, text, Mapping};
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ops::joint::Reversed;
 use cadmpeg_ir::design::ops::shared::{Alignment, AxisLimits, Bounds, DriveAxis, JointMotion};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::products::JointId;
@@ -177,8 +179,9 @@ fn dropped_joint(
     let mut needs = None;
     for entity in [first, second] {
         let occurrence = occurrence_path(entity, path).ok()?;
-        let given_up = (path.len() + 1..=occurrence.len())
-            .find_map(|end| structure.given_up.get(&occurrence[..end]));
+        let start = path.len().checked_add(1)?;
+        let given_up =
+            (start..=occurrence.len()).find_map(|end| structure.given_up.get(&occurrence[..end]));
         match given_up {
             Some(record) => {
                 mated_frame(entity).ok()?;
@@ -275,7 +278,11 @@ fn alignment(first: Option<Transform>, second: Option<Transform>) -> Option<Alig
 fn occurrence_path(entity: &Value, parent: &[String]) -> Mapping<Vec<String>> {
     let mut path = parent.to_vec();
     let components = rows(entity, "matedOccurrence")?;
-    if parent.len() + components.len() > super::ASSEMBLY_DEPTH {
+    let depth = parent
+        .len()
+        .checked_add(components.len())
+        .ok_or("mate occurrence path exceeds the supported depth")?;
+    if depth > super::ASSEMBLY_DEPTH {
         return Err("mate occurrence path exceeds the supported depth".into());
     }
     for component in components {
@@ -306,10 +313,14 @@ fn connector(
         .map(|world| world.compose(frame))
         .transpose()
         .map_err(|reason| format!("solved connector world frame is invalid: {reason}"))?;
+    let nested = path
+        .len()
+        .checked_sub(parent.len())
+        .is_some_and(|delta| delta > 1);
     Ok(Connector {
         frame,
         world,
-        nested: path.len() - parent.len() > 1,
+        nested,
         steps: path,
     })
 }
@@ -528,28 +539,24 @@ fn quantities(
         ids.insert(name);
     }
     for ((turns, axis), pair) in limits {
-        if let [Some(min), Some(max)] = &pair {
-            if min.value.zip(max.value).is_some_and(|(min, max)| min > max) {
-                ids.extend([min.name.clone(), max.name.clone()]);
-                continue;
-            }
-        }
-        let named = pair
-            .each_ref()
-            .map(|bound| Some(bound.as_ref()?.id.clone()));
-        mate.limits.push(if turns {
-            AxisLimits::Rotation {
+        let limit = if turns {
+            parameter_bounds(&pair).map(|limits| AxisLimits::Rotation {
                 axis,
-                limits: Some(bounds(named)),
+                limits,
                 rest: None,
-            }
+            })
         } else {
-            AxisLimits::Translation {
+            parameter_bounds(&pair).map(|limits| AxisLimits::Translation {
                 axis,
-                limits: Some(bounds(named)),
+                limits,
                 rest: None,
-            }
-        });
+            })
+        };
+        let Ok(limit) = limit else {
+            ids.extend(pair.into_iter().flatten().map(|bound| bound.name));
+            continue;
+        };
+        mate.limits.push(limit);
         mate.parameters.extend(pair.into_iter().flatten());
     }
     if !mate.limits.is_empty() {
@@ -566,12 +573,14 @@ fn quantities(
     })
 }
 
-fn bounds<Q>([min, max]: [Option<ParameterId>; 2]) -> Bounds<Q> {
-    Bounds {
-        min: min.map(Dimension::Parameter),
-        max: max.map(Dimension::Parameter),
-        ..Bounds::new()
-    }
+fn parameter_bounds<Q: PartialOrd>(
+    pair: &[Option<parameter::Parameter>; 2],
+) -> Result<Option<Bounds<Q>>, Reversed> {
+    let [min, max] = pair.each_ref().map(|bound| {
+        let bound = bound.as_ref()?;
+        Some((Dimension::Parameter(bound.id.clone()), bound.value))
+    });
+    Bounds::dimensioned(min, max)
 }
 
 fn name_tokens(name: &str) -> Vec<String> {

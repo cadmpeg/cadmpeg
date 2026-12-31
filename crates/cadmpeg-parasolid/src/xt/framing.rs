@@ -10,13 +10,14 @@
 //! [`FixedLayout`] as `&dyn FixedLayout`, so one shared grammar serves every
 //! fixed-record profile. The XMT readers below carry no layout input.
 #![deny(clippy::disallowed_methods)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
 
 use crate::pointer;
 use crate::records::node_type;
 use crate::xmt::NonNullXmt;
-use crate::xt::attribute::attribute_record_end;
+use crate::xt::attribute::{attribute_record_end, tag_values_start};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
 
@@ -95,7 +96,9 @@ fn fixed_record_frame(
 ) -> Option<FixedRecordFrame> {
     let (xmt, width) = read_xmt_width(stream, identity_at)?;
     let xmt = NonNullXmt::try_from(xmt).ok()?;
-    let shift = identity_at.checked_add(width)?.checked_sub(pos + 4)?;
+    let shift = identity_at
+        .checked_add(width)?
+        .checked_sub(pos.checked_add(4)?)?;
     let payload_shift = layout.payload_shift(stream, pos, kind, shift)?;
     let end = pos
         .checked_add(len)?
@@ -143,7 +146,10 @@ fn starts_known_record(layout: &dyn FixedLayout, stream: &[u8], at: usize) -> bo
             .is_some_and(|tag| {
                 layout.kind(*tag).is_some()
                     || ATTRIBUTE_RECORDS.contains(tag)
-                    || matches!(*tag, CHART | TERM | MEMBER_OF_FEATURE | RING_LINK)
+                    || matches!(
+                        *tag,
+                        CHART | TERM | MEMBER_OF_FEATURE | RING_LINK | TAG_VALUES
+                    )
             })
 }
 
@@ -172,10 +178,13 @@ pub(crate) fn fixed_record_boundary(layout: &dyn FixedLayout, stream: &[u8], end
         FEATURE => feature_frame(stream, end),
         CHART => chart_header(stream, end),
         RING_LINK => {
-            let mut at = end + 2;
+            let Some(mut at) = end.checked_add(2) else {
+                return false;
+            };
             read_sequence_at::<5>(stream, &mut at)
                 .is_some_and(|references| references.iter().all(|reference| *reference > 1))
         }
+        TAG_VALUES => tag_values_start(stream, end),
         tag if ATTRIBUTE_RECORDS.contains(&tag) => attribute_record_end(stream, end).is_some(),
         _ => false,
     }
@@ -190,6 +199,8 @@ const CHART: u8 = node_type::CHART.to_be_bytes()[1];
 const TERM: u8 = node_type::LIMIT.to_be_bytes()[1];
 
 const RING_LINK: u8 = node_type::GEOMETRIC_OWNER.to_be_bytes()[1];
+
+const TAG_VALUES: u8 = node_type::TAG_VALUES.to_be_bytes()[1];
 
 pub(crate) const ATTRIBUTE_RECORDS: std::ops::RangeInclusive<u8> = 0x4f..=0x54;
 
@@ -218,7 +229,7 @@ pub(crate) fn owned_frame<const N: usize>(
     let frame = |identity_at: usize| -> Option<()> {
         let (xmt, extra) = read_xmt(stream, identity_at)?;
         NonNullXmt::try_from(xmt).ok()?;
-        let mut at = identity_at.checked_add(2 + extra + 4)?;
+        let mut at = identity_at.checked_add(6)?.checked_add(extra)?;
         let references = read_sequence_at::<N>(stream, &mut at)?;
         NonNullXmt::try_from(references[1]).ok()?;
         tail(&mut at)?;

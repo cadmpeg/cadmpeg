@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical feature selection and persistent identity resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
 use super::cache::SnapshotCache;
@@ -11,6 +13,7 @@ use super::{
     projection_was_finalized, EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9,
     EPS_HISTORY_HISTORICAL_LOOP_PLANE_E9, MIRROR_PLANE_DISTANCE, MIRROR_PLANE_NORMAL_SINE,
 };
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
@@ -32,7 +35,7 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
 pub(super) fn boundary_edges_in_changes(boundary_edges: &[i64], changes: &[i64]) -> Vec<i64> {
@@ -157,8 +160,10 @@ pub(super) struct EdgeContextIndex<'a> {
 impl<'a> EdgeContextIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
         let count = topology.coedge_topology.len();
-        let mut incident_head =
-            FastMap::with_capacity_and_hasher(count / 2, std::hash::BuildHasherDefault::default());
+        let mut incident_head = FastMap::with_capacity_and_hasher(
+            count.div_ceil(2),
+            std::hash::BuildHasherDefault::default(),
+        );
         let mut incident_next = Vec::with_capacity(count);
         let mut incident_coedges = Vec::with_capacity(count);
         for coedge in &topology.coedge_topology {
@@ -176,6 +181,22 @@ impl<'a> EdgeContextIndex<'a> {
             edges: KeyedRows::new(&topology.coedge_topology),
             faces: OnceLock::new(),
         }
+    }
+
+    pub(super) fn incident_face_pair(&self, edge: i64) -> Option<(i64, i64)> {
+        let head = *self.incident_head.get(&edge)?;
+        let first = self.incident_coedges[head].owner_loop;
+        let next = self.incident_next[head]?;
+        if self.incident_next[next].is_some() {
+            return None;
+        }
+        let second = self.incident_coedges[next].owner_loop;
+        let faces = self
+            .faces
+            .get_or_init(|| sole_owners(&self.topology.face_loops));
+        let first_face = (*faces.get(&first)?)?;
+        let second_face = (*faces.get(&second)?)?;
+        (first_face != second_face).then_some((first_face, second_face))
     }
 
     pub(super) fn context(
@@ -217,11 +238,21 @@ impl<'a> EdgeContextIndex<'a> {
             let Ok(coedge_ordinal) = u32::try_from(ordinal) else {
                 continue;
             };
-            let Some(&previous_coedge) = members.get((ordinal + members.len() - 1) % members.len())
+            let Some(&previous_coedge) = ordinal
+                .checked_sub(1)
+                .or_else(|| members.len().checked_sub(1))
+                .and_then(|idx| members.get(idx))
             else {
                 continue;
             };
-            let Some(&next_coedge) = members.get((ordinal + 1) % members.len()) else {
+            let Some(next_index) =
+                ordinal
+                    .checked_add(1)
+                    .map(|next| if next < members.len() { next } else { 0 })
+            else {
+                continue;
+            };
+            let Some(&next_coedge) = members.get(next_index) else {
                 continue;
             };
             let Some(face_slot) = faces.get(&coedge.owner_loop).copied().flatten() else {
@@ -987,7 +1018,10 @@ pub(crate) fn bind_selection_history(
             |ordinal, _, index, identity| faces.face(ordinal, index, identity),
         )
     };
-    let chunk = (operands.len() / workers).clamp(4, 32);
+    let chunk = operands
+        .len()
+        .checked_div(workers)
+        .map_or(4, |size| size.clamp(4, 32));
     let face_results = Schedule::at_once(workers)
         .when(operands.len() >= 16)
         .map_chunks(&operand_targets, chunk, resolve_faces);
@@ -1082,15 +1116,15 @@ pub(crate) fn bind_selection_history(
 pub(crate) fn bind_circular_pattern_axes(
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) {
     use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis;
     for scope in scopes {
         let mut matching_histories = histories.iter().filter(|history| {
             scope_histories
-                .get(&scope.id)
+                .of(&scope.id)
                 .is_some_and(|id| history.id == *id)
-                || (scope_histories.get(&scope.id).is_none() && histories.len() == 1)
+                || (scope_histories.of(&scope.id).is_none() && histories.len() == 1)
         });
         let Some(history) = matching_histories.next() else {
             continue;
@@ -1269,6 +1303,7 @@ pub(super) struct MirrorFacePlaneOutcome {
     plane: Option<HistoricalMirrorPlane>,
     /// The faces that the Mirror adds select the plane among several.
     from_result: bool,
+    work_exceeded: bool,
 }
 
 struct MirrorEntityItem {
@@ -1362,7 +1397,7 @@ pub(crate) struct MirrorSelectionInputs<'a> {
     pub(crate) face_operands: &'a [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
     pub(crate) identities: &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) design_types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
 }
 
@@ -1392,7 +1427,7 @@ pub(super) fn prepare_mirror_selection_planes(
     for (scope_index, scope) in scopes.iter_mut().enumerate() {
         let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).map(str::to_owned);
         let record_index = scope.record_index;
-        let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let held_histories = histories_of_scope(scope_histories.of(&scope.id), histories);
         let history_context = scope
             .mirror_construction()
             .and_then(|_| scope_state_pair(scope, held_histories));
@@ -1434,9 +1469,7 @@ pub(super) fn prepare_mirror_selection_planes(
             continue;
         }
         let mut matching_face_operands = face_operands.iter().filter(|operand| {
-            cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream.as_deref()
-                && operand.scope_record_index == record_index
-                && operand.group_record_index() == Some(group.record_index)
+            super::extrude_target::in_group(operand, group)
                 && operand.group_member_ordinal() == Some(0)
                 && operand.record_index() == selection_record_index
         });
@@ -1575,18 +1608,29 @@ pub(super) fn visit_mirror_face_plane_job(
 ) -> MirrorFacePlaneOutcome {
     let named = coincident_mirror_plane_in_topology(&job.slots, topology);
     let from_result = named.is_none();
+    let mut work_exceeded = false;
+    let plane = named.or_else(|| {
+        let mut states = history
+            .states()
+            .iter()
+            .filter(|state| state.state_id == job.state_id);
+        let state = states.next().filter(|_| states.next().is_none())?;
+        let after = history.topology(state)?;
+        let work =
+            cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+        match super::mirror_result::plane(&job.slots, topology, &after, &work) {
+            Ok(plane) => plane,
+            Err(cadmpeg_core::decode::BudgetExhausted) => {
+                work_exceeded = true;
+                None
+            }
+        }
+    });
     MirrorFacePlaneOutcome {
         scope_index: job.scope_index,
-        plane: named.or_else(|| {
-            let mut states = history
-                .states()
-                .iter()
-                .filter(|state| state.state_id == job.state_id);
-            let state = states.next().filter(|_| states.next().is_none())?;
-            let after = history.topology(state)?;
-            super::mirror_result::plane(&job.slots, topology, &after)
-        }),
+        plane,
         from_result,
+        work_exceeded,
     }
 }
 
@@ -1596,13 +1640,21 @@ pub(super) fn finish_mirror_selection_planes(
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     operands: &[cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand],
     identities: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
-    (histories, scope_histories): (&[AsmHistory], &HashMap<String, String>),
+    (histories, scope_histories): (&[AsmHistory], &HistoryDraft),
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let mut losses = Vec::new();
     for (scope_index, plane) in plan.ready_planes {
         apply_mirror_plane(&mut scopes[scope_index], &plane);
     }
     for outcome in face_outcomes {
+        if outcome.work_exceeded {
+            losses.push(
+                crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                    "Mirror scope {} exhausted MAX_FACE_RECIPE_MATCH_WORK while checking its added faces against candidate mirror planes; its plane selection is retained.",
+                    scopes[outcome.scope_index].id
+                )),
+            );
+        }
         if let Some(plane) = outcome.plane {
             let scope = &mut scopes[outcome.scope_index];
             apply_mirror_plane(scope, &plane);
@@ -1620,7 +1672,7 @@ pub(super) fn finish_mirror_selection_planes(
         let scope = &mut scopes[item.scope_index];
         let operand = &operands[item.operand_index];
         let identity = item.identity_index.map(|idx| &identities[idx]);
-        let held_histories = histories_of_scope(&scope.id, scope_histories, histories);
+        let held_histories = histories_of_scope(scope_histories.of(&scope.id), histories);
         let mut local_ids = vec![operand.primary_identity];
         local_ids.extend(
             identity
@@ -1663,39 +1715,6 @@ pub(super) fn finish_mirror_selection_planes(
         }
     }
     losses
-}
-
-#[cfg(test)]
-pub(crate) fn bind_mirror_selection_planes(
-    scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    inputs: &MirrorSelectionInputs<'_>,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let (plan, jobs) = prepare_mirror_selection_planes(scopes, inputs);
-    let MirrorSelectionInputs {
-        operands,
-        identities,
-        histories,
-        scope_histories,
-        ..
-    } = *inputs;
-    let batches = super::binding_histories::visit_histories_with_topology(
-        histories,
-        jobs,
-        true,
-        |all, h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
-            for job in group {
-                out.push(visit_mirror_face_plane_job(&all[h], topology, &job));
-            }
-        },
-    );
-    finish_mirror_selection_planes(
-        plan,
-        batches.into_iter().flatten(),
-        scopes,
-        operands,
-        identities,
-        (histories, scope_histories),
-    )
 }
 
 pub(super) fn assumed_mirror_plane_scope(
@@ -1800,72 +1819,6 @@ fn historical_face_is_not_planar(
     )
 }
 
-#[cfg(test)]
-pub(super) fn historical_mirror_face_operand_plane(
-    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
-    history: &AsmHistory,
-    previous_state_id: i64,
-) -> Option<HistoricalMirrorPlane> {
-    if !operand.resolved_face_slots.is_empty() {
-        return coincident_mirror_plane(
-            operand.resolved_face_slots.iter().copied(),
-            previous_state_id,
-            history,
-        );
-    }
-    if !operand.preceding_candidate_faces.is_empty() {
-        return coincident_mirror_plane(
-            operand
-                .preceding_candidate_faces
-                .iter()
-                .filter_map(|face| stable_ref(face.as_str())),
-            previous_state_id,
-            history,
-        );
-    }
-    let referenced = || {
-        operand.recipe_references.iter().flat_map(|reference| {
-            reference
-                .candidate_faces
-                .iter()
-                .chain(&reference.alternate_selector_faces)
-        })
-    };
-    if operand.recipe_kind == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face
-        && referenced().next().is_some()
-    {
-        return coincident_mirror_plane(
-            referenced().filter_map(|face| stable_ref(face.as_str())),
-            previous_state_id,
-            history,
-        );
-    }
-    coincident_mirror_plane(
-        crate::design::face_resolve::face_operand_candidates(operand)
-            .iter()
-            .filter_map(|face| stable_ref(face.as_str())),
-        previous_state_id,
-        history,
-    )
-}
-
-#[cfg(test)]
-fn coincident_mirror_plane(
-    slots: impl Iterator<Item = i64> + Clone,
-    previous_state_id: i64,
-    history: &AsmHistory,
-) -> Option<HistoricalMirrorPlane> {
-    let first_slot = slots.clone().min()?;
-    let first = historical_mirror_plane_for_face_slot(first_slot, previous_state_id, history)?;
-    for slot in slots {
-        let candidate = historical_mirror_plane_for_face_slot(slot, previous_state_id, history)?;
-        if !mirror_planes_coincident(&first, &candidate) {
-            return None;
-        }
-    }
-    Some(first)
-}
-
 pub(super) fn unique_mirror_plane_candidate(
     mut primary: Vec<
         cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionFaceCandidate,
@@ -1963,24 +1916,6 @@ fn historical_mirror_plane_in_state(
     }
 }
 
-#[cfg(test)]
-fn historical_mirror_plane_for_face_slot(
-    face_slot: i64,
-    state_id: i64,
-    history: &AsmHistory,
-) -> Option<HistoricalMirrorPlane> {
-    let mut matching_states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == state_id);
-    let state = matching_states.next()?;
-    if matching_states.next().is_some() {
-        return None;
-    }
-    let topology = history.topology(state)?;
-    historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
-}
-
 fn historical_mirror_plane_for_face_slot_in_topology(
     face_slot: i64,
     topology: &AsmHistoricalTopology,
@@ -2065,34 +2000,14 @@ pub(super) fn historical_mirror_coedge_plane(
     }
     let selected = coedges.get(&coedge_ref)?;
     let edge = selected.edge;
-    let mut same_edge = FastSet::default();
-    for coedge in coedges.values().filter(|coedge| coedge.edge == edge) {
-        same_edge.insert(coedge.coedge);
-    }
-    let mut radial_cycle = Vec::new();
-    let mut current = coedge_ref;
-    loop {
-        if current == coedge_ref && !radial_cycle.is_empty() {
-            break;
-        }
-        if radial_cycle.contains(&current) {
-            return None;
-        }
+    let count = coedges
+        .values()
+        .filter(|coedge| coedge.edge == edge)
+        .count();
+    let radial_cycle = cadmpeg_ir::topology::radial_rings::ring(coedge_ref, count, |current| {
         let coedge = coedges.get(&current)?;
-        if coedge.edge != edge {
-            return None;
-        }
-
-        radial_cycle.push(current);
-        current = coedge.radial_next;
-    }
-    let mut radial_refs = FastSet::default();
-    for coedge in &radial_cycle {
-        radial_refs.insert(*coedge);
-    }
-    if radial_refs != same_edge {
-        return None;
-    }
+        (coedge.edge == edge).then_some(coedge.radial_next)
+    })?;
 
     let mut faces = BTreeSet::new();
     let loop_of = sole_owners(&topology.loop_coedges);
@@ -2182,76 +2097,6 @@ fn unique_identity_face(
     let mut faces = historical_identity_faces(kind, entity_ref, topology).into_iter();
     let face = faces.next()?;
     faces.next().is_none().then_some(face)
-}
-
-#[cfg(test)]
-fn identity_faces(
-    topology: &AsmHistoricalTopology,
-    queries: &FastSet<(AsmHistoricalEntityKind, i64)>,
-    mut emit: impl FnMut(AsmHistoricalEntityKind, i64, i64),
-) {
-    use AsmHistoricalEntityKind::{Coedge, Face, Loop, Pcurve, Surface};
-    fn link(index: &mut FastMap<i64, Option<i64>>, key: i64, face: Option<i64>) {
-        cadmpeg_core::collections::insert_consistent_option(index, key, face);
-    }
-    let scans = queries
-        .iter()
-        .filter(|(kind, _)| matches!(kind, Loop | Coedge | Surface | Pcurve))
-        .count();
-    if scans < 8 {
-        for &key in queries {
-            if let Some(face) = unique_identity_face(key, topology) {
-                emit(key.0, key.1, face);
-            }
-        }
-        return;
-    }
-    let mut loops = FastMap::default();
-    let mut coedges = FastMap::default();
-    let mut pcurves = FastMap::default();
-    let mut surfaces = FastMap::default();
-    let needs = |kind| queries.iter().any(|&(k, _)| k == kind);
-    if needs(Surface) {
-        for row in &topology.face_surfaces {
-            link(&mut surfaces, row.carrier, Some(row.entity));
-        }
-    }
-    if needs(Loop) || needs(Coedge) || needs(Pcurve) {
-        for row in &topology.face_loops {
-            for &member in &row.member_refs {
-                link(&mut loops, member, Some(row.owner_ref));
-            }
-        }
-    }
-    if needs(Coedge) || needs(Pcurve) {
-        for row in &topology.loop_coedges {
-            if let Some(&face) = loops.get(&row.owner_ref) {
-                for &member in &row.member_refs {
-                    link(&mut coedges, member, face);
-                }
-            }
-        }
-    }
-    if needs(Pcurve) {
-        for row in &topology.coedge_pcurves {
-            if let (Some(key), Some(&face)) = (row.carrier, coedges.get(&row.entity)) {
-                link(&mut pcurves, key, face);
-            }
-        }
-    }
-    for &(kind, key) in queries {
-        let face = match kind {
-            Face => Some(key),
-            Surface => surfaces.get(&key).copied().flatten(),
-            Loop => loops.get(&key).copied().flatten(),
-            Coedge => coedges.get(&key).copied().flatten(),
-            Pcurve => pcurves.get(&key).copied().flatten(),
-            _ => None,
-        };
-        if let Some(face) = face {
-            emit(kind, key, face);
-        }
-    }
 }
 
 type FaceLookup = FastMap<(usize, AsmHistoricalEntityKind, i64), i64>;
@@ -2449,7 +2294,7 @@ pub(super) fn prepare_edge_identity_history<'a>(
     operands: &'a mut [DesignEdgeIdentityOperand],
     scopes: &'a [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     lineage_scopes: &'a HashSet<String>,
 ) -> Option<PreparedEdgeIdentityHistory<'a>> {
     if projection_was_finalized(histories) || operands.is_empty() {
@@ -2490,8 +2335,8 @@ pub(super) fn prepare_edge_identity_history<'a>(
         };
         let current_state_id = scope.history_state_id();
         let bound_history = scope_histories
-            .get(&scope.id)
-            .and_then(|id| history_indices.get(id.as_str()))
+            .of(&scope.id)
+            .and_then(|id| history_indices.get(id))
             .copied()
             .flatten();
         if multi_history {
@@ -2592,7 +2437,13 @@ pub(super) fn prepare_edge_identity_history<'a>(
         compact_group_counts
             .entry(key)
             .and_modify(|count| {
-                *count = count.and_then(|count| operand.layout().is_compact().then_some(count + 1));
+                *count = count.and_then(|count| {
+                    if operand.layout().is_compact() {
+                        count.checked_add(1)
+                    } else {
+                        None
+                    }
+                });
             })
             .or_insert(operand.layout().is_compact().then_some(1));
     }
@@ -2795,7 +2646,7 @@ pub(crate) fn bind_edge_identity_history(
     _identities: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     lineage_scopes: &HashSet<String>,
 ) {
     let Some((plan, jobs)) =
@@ -3184,83 +3035,7 @@ fn historical_identity_faces(
     entity_ref: i64,
     topology: &AsmHistoricalTopology,
 ) -> HistoricalRefs {
-    let mut carriers = HistoricalRefs::default();
-    match kind {
-        AsmHistoricalEntityKind::Face => {
-            carriers.insert(entity_ref);
-            return carriers;
-        }
-        AsmHistoricalEntityKind::Loop => {
-            carriers.insert(entity_ref);
-        }
-        AsmHistoricalEntityKind::Coedge => {
-            for loop_slot in topology
-                .loop_coedges
-                .iter()
-                .filter(|relation| relation.member_refs.contains(&entity_ref))
-                .map(|relation| relation.owner_ref)
-            {
-                carriers.insert(loop_slot);
-            }
-        }
-        AsmHistoricalEntityKind::Pcurve => {
-            let mut coedges = HistoricalRefs::default();
-            for coedge in topology
-                .coedge_pcurves
-                .iter()
-                .filter(|binding| binding.carrier == Some(entity_ref))
-                .map(|binding| binding.entity)
-            {
-                coedges.insert(coedge);
-            }
-            for loop_slot in topology
-                .loop_coedges
-                .iter()
-                .filter(|relation| {
-                    relation
-                        .member_refs
-                        .iter()
-                        .any(|coedge| coedges.contains(coedge))
-                })
-                .map(|relation| relation.owner_ref)
-            {
-                carriers.insert(loop_slot);
-            }
-        }
-        AsmHistoricalEntityKind::Surface => {
-            for face in topology
-                .face_surfaces
-                .iter()
-                .filter(|binding| binding.carrier == entity_ref)
-                .map(|binding| binding.entity)
-            {
-                carriers.insert(face);
-            }
-            return carriers;
-        }
-        AsmHistoricalEntityKind::Body
-        | AsmHistoricalEntityKind::Region
-        | AsmHistoricalEntityKind::Shell
-        | AsmHistoricalEntityKind::Edge
-        | AsmHistoricalEntityKind::Vertex
-        | AsmHistoricalEntityKind::Point
-        | AsmHistoricalEntityKind::Curve => return HistoricalRefs::default(),
-    }
-    let mut faces = HistoricalRefs::default();
-    for face in topology
-        .face_loops
-        .iter()
-        .filter(|relation| {
-            relation
-                .member_refs
-                .iter()
-                .any(|loop_slot| carriers.contains(loop_slot))
-        })
-        .map(|relation| relation.owner_ref)
-    {
-        faces.insert(face);
-    }
-    faces
+    topology.entity_faces(kind, entity_ref, false, false)
 }
 
 #[cfg(test)]

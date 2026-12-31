@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted partial-curve selections bind trimmed neutral Extrude regions.
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 
 use crate::design::profiles::{
     NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
@@ -168,7 +168,7 @@ fn bound_scopes(
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],
@@ -185,7 +185,7 @@ fn bound_scopes(
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: REGION_TOLERANCE,
                     angular_tolerance: ANGULAR_TOLERANCE,
                     profile_work: work,
@@ -508,9 +508,17 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
     assert!(
         !crate::design::decode::operands::sketch_profiles::composable_sketch_profiles(&[
             first.clone(),
-            other_sketch,
+            other_sketch.clone(),
         ])
     );
+    let separate = crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
+    assert!(separate(&[first.clone(), other_sketch.clone()]));
+    let mut absent = other_sketch.clone();
+    absent.sketch_absent = true;
+    assert!(!separate(&[first.clone(), absent]));
+    other_sketch.region_selection = None;
+    assert!(!separate(&[first.clone(), other_sketch]));
+    assert!(!separate(&[first.clone(), first.clone()]));
 
     let (_, _, _, bad_scope) = fixture_with_flags(square_and_circles(), &[&[0]], &[(99, false)]);
     let mut bad_operand = bad_scope.extrude_profile().unwrap().clone();
@@ -602,7 +610,7 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],
@@ -619,7 +627,7 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: REGION_TOLERANCE,
                     angular_tolerance: ANGULAR_TOLERANCE,
                     profile_work: &work,

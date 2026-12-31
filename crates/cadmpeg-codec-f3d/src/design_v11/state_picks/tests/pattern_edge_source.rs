@@ -101,7 +101,7 @@ fn a_pattern_direction_edge_uses_its_resolved_edge_source() {
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope.clone());
     records.design_edge_operands.push(operand.clone());
-    let scope_histories = HashMap::from([(
+    let scope_histories = crate::test_support::history::settled_histories([(
         scope.id.clone(),
         "f3d:asset/Breps.BlobParts/BREP.own.smbh:asm-history#1".to_owned(),
     )]);

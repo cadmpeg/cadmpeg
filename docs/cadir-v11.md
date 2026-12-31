@@ -45,7 +45,9 @@ CadIr
 ├── model               product structure, presentation, physics, assets, drawings, PMI
 ├── design              scopes, containers, features, sketches, parameters,
 │                       spreadsheets, sheet-metal rules, programs, configurations,
-│                       arrangements, publications, evaluations, names
+│                       arrangements, publications, evaluations, welds,
+│                       cable routes, motion studies and traces, contact sets,
+│                       configuration rules, names
 ├── process             setups, operations, tools, programs, toolpaths, states
 └── native              codec id → arena name → ID-sorted records
 SourceFidelity sidecar   a digest per source file, the content digest, codec digests, unrepresented, annotations, retained records
@@ -93,6 +95,7 @@ pub struct Model {
     pub solver_settings: Vec<SolverSettings>,
     pub declared_measures: Vec<DeclaredMeasure>,
     pub point_clouds: Vec<PointCloud>,
+    pub saved_views: Vec<SavedView>,
 }
 ```
 
@@ -208,7 +211,7 @@ The JSON form of a document, and of its `SourceFidelity` sidecar, is the serde f
 - An enum with no variant has no value and no spelling: a variant, field, or list element that would hold one cannot be written, and one that a document states is a given-up part of the record that holds it (§3.3, Reading CADIR).
 - Every other enum writes each value's variant name under `kind`, and its form is chosen per enum, so every enum keeps a derived serde form. An enum whose variants that hold data all hold structs (struct variants, and newtype variants over a struct), none with a field named `kind`, writes each value's fields beside `kind` (`tag = "kind"`): `TransformMode::Copy` is `{"kind": "copy", "count": …, "divisions": …}` and `TransformMode::Move` is `{"kind": "move"}`. Every other enum writes each value's payload under `value` (`tag = "kind", content = "value"`): an enum with a variant that wraps a value that is not a struct (a number, a string, an id, a list, an enum, or a newtype struct over one value), which includes every enum with a `Native(NonBlankString)` arm, and an enum with a variant whose fields, its own or its struct's, include one named `kind` (`TopoName`, `SketchRelation`, `FeatureOperation`). An enum keeps the form it has at 11.0 whatever variants a release adds (§3.6). There `Dimension::Literal` is `{"kind": "literal", "value": 2.5}`, `Spacing::Pitch` is `{"kind": "pitch", "value": {"count": …, "pitch": …}}`, and a unit variant is `{"kind": name}`.
 - A newtype struct over one value (an id, `InstanceIndex`, `Unit`) serializes as that value, except `Neutral`, which serializes as canonical text with side lists (§5.13).
-- Each value has one spelling. Every `Option` field is omitted for `None` and is never written `null`. Every list, map, and set field is always written, `[]` or `{}` when empty, and is never omitted. No newtype variant wraps an `Option`, so every optional value of a struct or a variant is a field under this rule. An `Option` that is a list element, an array element, or a map value writes `null` for `None`, because its position or its key says which value is unstated. A reader states each of these values in its one spelling and reports what it changed (§3.3, Reading CADIR).
+- Each value has one spelling. Every `Option` field is omitted for `None` and is never written `null`. Every list, map, and set field is always written, `[]` or `{}` when empty, and is never omitted, except an arena that a release added inside version 11 (§3.6). No newtype variant wraps an `Option`, so every optional value of a struct or a variant is a field under this rule. An `Option` that is a list element, an array element, or a map value writes `null` for `None`, because its position or its key says which value is unstated. A reader states each of these values in its one spelling and reports what it changed (§3.3, Reading CADIR).
 - A map whose key serializes as a JSON string (an id, a name, a variant name) is a JSON object, and each key is written once. A map with any other key (`EntityRef`, `OccurrencePath`, an integer) serializes as an array of `[key, value]` pairs sorted by key, each key once. A set serializes as an array sorted by value, each member once. A pair map and an `Unordered` member list write their arrays in order. A reader states each of these in its one spelling and reports what it changed (§3.3, Reading CADIR).
 - **Order.** Sorted sets and maps use derived structural order:
   - Structs compare fields in declaration order.
@@ -349,7 +352,7 @@ Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and construct
 | `record.undecoded` | Warning | — | Valid part with no decoder mapping, or cut by §2.5 depth or `ResourceLimit` (`scope: Part`) |
 | `read/spelling.normalized` | Info | Info | Non-canonical JSON spelling normalized on CADIR read |
 | `read/value.normalized` | Warning | Info | Non-canonical value (unnormalized unit vector, invalid UTF-8) repaired on read |
-| `read/record.repeated` | Error | Error | Duplicate ID, map key, or pair key with conflicting values on CADIR read |
+| `read/record.repeated` | Error | Info | Duplicate ID, map key, or pair key with conflicting values on CADIR read |
 | `read/member.ignored` | Warning | — | Unrecognized root member or arena ignored on CADIR read |
 | `decode/id.repeated` | Error | Error | Conflicting duplicate IDs emitted by a decoder in one arena |
 | `decode/normalize.incomplete` | Warning | — | Normalizer pass could not finish canonicalization |
@@ -396,7 +399,9 @@ Losses are typed per codec (`*LossCode` in each codec's `loss.rs`) and construct
 
 `SourceFidelity.annotations` carries stream names, provenance (stream, offset, optional source tag per entity), and exactness (`byte_exact`, `derived`, `inferred`, `unknown`, per entity with field overrides). Absence means `byte_exact` for a decoded value. A record inside an evaluation's delta shares its id with the other versions of that record (§2.2), so its annotation key is qualified by the evaluation id. The key of a top-level entity is its id. The key of a delta record is `<qualifier id> <record id>`: the id of the evaluation, one ASCII space (U+0020), and the record's id. Ids hold no whitespace (§2.2), so a key that holds a space is a qualified key and every other key is an entity id. Field overrides inside an exactness note have the same form for both kinds of key. A key whose qualifier names no evaluation with a delta, or whose record that delta does not hold, is a dangling key. A key may name a record of any arena or a record the sidecar retains (§3.3). The sidecar reader accepts a dangling key it is given, and validation reports it as it reports a key that names no entity. A record that a give-up (§3.3) or a writer's drop or scope cut (§3.4) removes takes its annotations with it: the key that names it, and each key that names a record of its delta.
 
-`stream` is a stream of the source and `offset` is the byte offset in it where the record was read, absent where the decoder holds no byte position for it. A record the decoder builds itself, which the source stores no record of, has no provenance, and its exactness is `derived`. A record read at a position whose values the decoder converted keeps its provenance and is marked `derived`.
+`stream` is a stream of the source and `offset` is the byte offset in it where the record was read, absent where the decoder holds no byte position for it. A record the decoder builds itself, which the source stores no record of, has no provenance, and its exactness is `derived`. A record read at a position keeps its provenance, whatever its exactness.
+
+An exactness states where a value comes from. A value the source states is `byte_exact`, also where the decoder changes its unit, its number format, or the stored convention for the same quantity: a length read in metres and stated in millimetres, an angle moved by whole turns, a pcurve moved by whole periods of its surface, a cone half-angle read as its sine and cosine, or a rational pole read multiplied by its weight. `derived` is a value the decoder computes: a direction it scales to unit length, or a value it computes from other values. `inferred` is a value the source does not state and the decoder supplies. `unknown` is a value whose origin the decoder does not establish.
 
 ### 3.3 Partial decode
 
@@ -468,13 +473,13 @@ A decoder gives up only the part it cannot read, decodes the rest, and reports w
 
 ### 3.4 Write
 
-**Inputs.** A writer takes `EncodeInput { ir, fidelity, target, outputs, limits: ResourceLimits, assets, scene, missing_states: MissingStateForm, strictness: Strictness, validation }`, where `outputs` names each output file (Encode sets, below), `MissingStateForm` is `GeometryTrue` (the default) or `HistoryTrue`, which decides the output only for a target that holds no feature without its state (below), and `strictness` states the report entries on which the caller refuses the write (Refusals, below); its default refuses none. `ir` is the document. `assets` gives the content of the files that external assets of the document name, and `scene` the settings of a scene format. `validation` is the caller's validation of the document; an encode without it charges no `export:record.invalid` for that validation's Errors, and a `strictness` that names the code refuses nothing for them. `fidelity` is the decode's sidecar; a writer given none reuses only the source bytes that the document's own native records hold (Paths). `EncoderBackend::DEMAND: DecodeDemand` states what a writer plans from, as the decode the caller requests for it. `plan` never refuses on scope; missing scope produces a note, and so does each name of `omitted` that the demand reads or that the writer does not know (§2.1).
+**Inputs.** A writer takes `EncodeInput { ir, fidelity, target, outputs, stem, limits: ResourceLimits, assets, scene, missing_states: MissingStateForm, strictness: Strictness }`, where `outputs` names each output file and `stem` is the file name of the root output without its extension (Encode sets, below), `MissingStateForm` is `GeometryTrue` (the default) or `HistoryTrue`, which decides the output only for a target that holds no feature without its state (below), and `strictness` states the report entries on which the caller refuses the write (Refusals, below); its default refuses none. `ir` is the document. It is a plain document or a checked one, which the caller gives together with the report of the check that ran on it. `assets` gives the content of the files that external assets of the document name, and `scene` the settings of a scene format. An encode of a plain document charges no `export:record.invalid` for the Errors of a check, and a `strictness` that names the code refuses nothing for them. A document that a writer makes from the given one, such as one output of an encode set, is a plain document. `fidelity` is the decode's sidecar; a writer given none reuses only the source bytes that the document's own native records hold (Paths). `EncoderBackend::DEMAND: DecodeDemand` states what a writer plans from, as the decode the caller requests for it. `plan` never refuses on scope; missing scope produces a note, and so does each name of `omitted` that the demand reads or that the writer does not know (§2.1).
 
 For each known product in `omitted` that the writer does not read, the write charges `export:product.omitted` (Warning) and names the product. A skipped product has no record count unless the count is known.
 
 A native conversion requests the target's namespace unless the writer reads none. The USD writer requests design depth without modeling history, stored states or native namespaces. It reads the joint and rigid group features. Native validation runs for the requested namespaces. Neutral validation still checks references. A CADIR output, `--full-decode`, `--reject-errors` or any scope of `--reject-lossy` requests all native namespaces and all design products. A document read from CADIR retains its recorded scope and omissions.
 
-**Encode sets.** Formats storing one definition per file (SolidWorks, Inventor, NX, Creo, CATIA; FreeCAD links) produce one output per `File` definition, including the root definition (§8.1). `Embedded` definitions write into their placing definition's output; `External` definitions are referenced rather than written.
+**Encode sets.** Formats storing one definition per file (SolidWorks, Inventor, NX, Creo, CATIA; FreeCAD links) produce one output per `File` definition, including the root definition (§8.1). `Embedded` definitions write into their placing definition's output; `External` definitions are referenced rather than written. A payload can name further files, such as the meshes of a robot model. Each is an output beside the one that names it, in a folder that the writer names after `stem`, and counts no record. The files that an output names are written before it. A caller with one destination for the plan is refused with `Failed`.
 
 - **Record assignment**:
   - Native records go to the output matching their scope's qualifying definition key, or to the root output when unqualified (§2.2). Records owned by no definition go to the root output (and appear in another output only when referenced by a record in that output).
@@ -597,7 +602,7 @@ An older reader gives up every record that holds an addition (§3.3, Reading CAD
 1. Where every existing record is still read rightly by a reader that ignores the new fact, the fact is stated in a record of its own that names what it describes. Older readers lose nothing.
 2. Otherwise, or where in doubt, the fact is stated on the record it changes. Older readers give that record up and say so. On a body, an occurrence, a face, or an edge this costs an older reader that piece of geometry in every document that states the fact, so a fact about one of them is stated on it only where it changes the shape or the place.
 
-A member is omitted where the source does not state it or states what its absence always meant. A new record type that others name has a stand-in (§3.3), and one that lists others has `unstated` (§5.6).
+A member is omitted where the source does not state it or states what its absence always meant. An added arena is omitted while it is empty, and an absent one is read as empty without a report. A document that holds none of an arena's records thus keeps its canonical JSON, and with it each digest that an earlier release recorded of the document (§3.1, Rule B). The added arenas are `design.welds`, `design.cable_routes`, `design.motion_studies`, `design.motion_traces`, `design.contact_sets`, `design.configuration_rules`, and `model.saved_views`. A new record type that others name has a stand-in (§3.3), and one that lists others has `unstated` (§5.6).
 
 The wire version and the version of the Rust crates move independently. A crate release that adds to the wire inside version 11 raises the minor version of the crates, because the wire types are exhaustive in Rust. Report types and arena-listing types, including `EntityKind`, `ArenaName::ALL`, `ArenaDispositions`, `DesignArenaDispositions`, and `ProcessArenaDispositions`, follow the same rule as the wire types.
 
@@ -750,6 +755,12 @@ pub struct Design {
     pub arrangements: Vec<Arrangement>,
     pub publications: Vec<Publication>,
     pub evaluations: Vec<Evaluation>,
+    pub welds: Vec<Weld>,
+    pub cable_routes: Vec<CableRoute>,
+    pub motion_studies: Vec<MotionStudy>,
+    pub motion_traces: Vec<MotionTrace>,
+    pub contact_sets: Vec<ContactSet>,
+    pub configuration_rules: Vec<ConfigurationRules>,
     pub names: NameTable,
 }
 pub struct DesignScope {
@@ -836,7 +847,7 @@ A `Position` represents a state boundary:
   - A child container `c` inside another container has no result of its own inside its parent: `After(Member::Container(c))` for an ordered `c` names `c`'s rollback state under `c`'s `placement` (§5.2)—never a state of `c`'s parent (the state leaving a container member in an ordered parent is the state entering it). Unordered child containers have no `After(Container(c))` state.
 - **Canonical position spelling**: every state has a single canonical spelling. Entering member `k > 0` of an ordered container `c` is `After` the nearest preceding feature (or `Start(c)` if none precedes it). `CurrentState.at` and `StateBase::Current` spell a stated rollback via that member, and spell an unstated rollback (§5.2) as `After(Container(c))` (whether `c` is a root or nested container). Otherwise `After(Container(c))` appears only as a selection anchor outside `c`.
 
-A state at `P` depends on feature `f` when `f` is at or before `P` in `P`'s container chain, or when a feature at or before `P` in that chain depends on `f` transitively (D26). A selection pinned to a state of a container that does not hold its feature is a dependency on each feature at or before that state in that state's container chain: a flat pattern in a container of its own, whose fixed face is pinned after the folded timeline, depends on the folded features. An attachment is a dependency: a member of an unordered container depends on each stateless feature (§5.4) its own selections pick, such as the sketch or datum it is attached to, and that feature depend-orders before the member's selections anchored `Current` as it would before the member's `Input` state in an ordered container, except where it also depends on the member, which is a dependency cycle. A `Tool(g)` evaluation (§5.4) depends on `g` and on what `g`'s definition depends on. A state that holds instance bodies (§8.1) also depends, through the occurrences of each instance path, on the features of the prototypes those occurrences place, which a name on an instance body may mention (§5.7). This order is computed from containers, dependencies, and instance paths, and every rule below uses it. Positions are ordered only within one scope: no position of one scope is before or after a position of another. A pick is ordered in the scope that holds its target, against its anchored state there (§5.8). Where the target is in the selection's own scope, that state is the selection's anchor, whatever the pick's context (a Fusion pick of another component of the same design). Where the target is in another scope, it is the state of that scope the pick resolves in: the `Pinned` position where the selection is pinned to a position of that scope, and otherwise that scope's current state that holds the target's container (§5.5). Dependencies between scopes are references (D26), and a cycle through them is a Warning, as any dependency cycle is.
+A state at `P` depends on feature `f` when `f` is at or before `P` in `P`'s container chain, or when a feature at or before `P` in that chain depends on `f` transitively (D26). A selection pinned to a state of a container that does not hold its feature is a dependency on each feature at or before that state in that state's container chain: a flat pattern in a container of its own, whose fixed face is pinned after the folded timeline, depends on the folded features. An attachment is a dependency: a member of an unordered container depends on each stateless feature (§5.4) its own selections pick, such as the sketch or datum it is attached to, and that feature depend-orders before the member's selections anchored `Current` as it would before the member's `Input` state in an ordered container, except where it also depends on the member, which is a dependency cycle. The same holds for each `Joint` that such a member picks: a joint has no state of its own, and a coupling in an unordered `Group` depends on the two joints it couples. A `Tool(g)` evaluation (§5.4) depends on `g` and on what `g`'s definition depends on. A state that holds instance bodies (§8.1) also depends, through the occurrences of each instance path, on the features of the prototypes those occurrences place, which a name on an instance body may mention (§5.7). This order is computed from containers, dependencies, and instance paths, and every rule below uses it. Positions are ordered only within one scope: no position of one scope is before or after a position of another. A pick is ordered in the scope that holds its target, against its anchored state there (§5.8). Where the target is in the selection's own scope, that state is the selection's anchor, whatever the pick's context (a Fusion pick of another component of the same design). Where the target is in another scope, it is the state of that scope the pick resolves in: the `Pinned` position where the selection is pinned to a position of that scope, and otherwise that scope's current state that holds the target's container (§5.5). Dependencies between scopes are references (D26), and a cycle through them is a Warning, as any dependency cycle is.
 
 ### 5.4 Evaluations
 
@@ -907,7 +918,7 @@ pub struct CurrentState {
 
 `CadIr.geometry` is a model-class arena because a geometry-only document, and a geometry-only writer, need a model that stands without the design class (§2.1). The current state of every scope is held outside evaluations: its geometry in `CadIr.geometry`, its body owners and occurrence membership in the product definitions' `bodies` and `occurrences`, and its instance bodies in `ProductDefinition.instance_bodies` (all model class), its names in `Design.names`, and its poses in `CurrentState.poses`. Every other state is an evaluation that states its difference from another state (§5.4).
 
-- Each scope lists its current states. A `CurrentState` names a position and the bodies of `CadIr.geometry` that belong to the state there. Every listed body is a body of `CadIr.geometry` owned by a definition the scope spans (§5.1), and every body listed in `bodies` or in an `instance_bodies` entry of a definition a scope spans belongs to exactly one of that scope's current states or to its `unproduced` (below). A current state inside an ordered container `c` is at `c`'s rollback position, spelled through its member where the rollback is stated and as `After(Container(c))` where it is not (§5.3); a selection outside the container names the same state as `After(Container(c))`. Two FreeCAD Bodies with different `Tip`s are two current states; a CATIA part has one per body and per ordered geometrical set, at its rollback position, and one per geometrical-set result. The own result (§5.3) of a member of an unordered container, in the active configuration, is a current state at `After(m)` whatever its visibility: hiding is presentation (D20), so the `Base` and `Tool` that a FreeCAD Part Cut hides are current states beside the Cut's.
+- Each scope lists its current states. A `CurrentState` names a position and the bodies of `CadIr.geometry` that belong to the state there. At most one current state of a scope stands at a position. Every listed body is a body of `CadIr.geometry` owned by a definition the scope spans (§5.1), and every body listed in `bodies` or in an `instance_bodies` entry of a definition a scope spans belongs to exactly one of that scope's current states or to its `unproduced` (below). A current state inside an ordered container `c` is at `c`'s rollback position, spelled through its member where the rollback is stated and as `After(Container(c))` where it is not (§5.3); a selection outside the container names the same state as `After(Container(c))`. Two FreeCAD Bodies with different `Tip`s are two current states; a CATIA part has one per body and per ordered geometrical set, at its rollback position, and one per geometrical-set result. The own result (§5.3) of a member of an unordered container, in the active configuration, is a current state at `After(m)` whatever its visibility: hiding is presentation (D20), so the `Base` and `Tool` that a FreeCAD Part Cut hides are current states beside the Cut's.
 - **Unproduced geometry.** `unproduced` lists bodies in `CadIr.geometry` owned by definitions the scope spans (§5.1) that no scope member produces—such as Rhino objects with zero or multiple producing history records (§5.2), Fusion bodies whose design stream has no timeline items, USD/STEP bodies alongside joints without history (§6.7), or bodies whose producing features are absent from the document.
   - **Lifecycle and resolution**: unproduced bodies have no position (no current state or evaluation), and their extent comprises the body, reached records (§5.6), name entries, owner, and matching `instance_bodies` entries. Picks anchored `Current` resolve across them (§5.8). Because no feature produces them, their names hold no structured `TopoName` (§5.7), feature overrides never move them, `set_active_configuration` leaves them in place (§4), and material overrides may target them (§5.11).
   - **Decoder behavior**: decoders never synthesize features to wrap unproduced geometry (`Stored` features in §5.10 represent explicit source stored-geometry features). `Definition` meshes not named by a feature's `tessellations` live on their definition rather than in `unproduced` (§8). Partially read histories produce bodies for the read features; completely unread histories leave bodies unproduced with a loss naming the unread history.
@@ -1112,7 +1123,7 @@ pub enum SourceGeometryRole { Independent, Support }
 - **Edges.** `carrier` is the edge's curve and the parameter range admitted on it: with a `curve`, `param_range` is that curve's interval from the edge's start to its end, `start ≤ end`; with no `curve`, it holds the parameters of the edge's ends where the source states them; with neither, the edge has no carrier. `ends` holds the edge's start and end vertices; `None` is a closed edge with no vertex (a Parasolid ring edge, such as the circular edge of a through hole), which occurs only on a closed carrier (§10). A closed edge with no vertex states no `param_range`: its whole carrier is admitted. `tolerance` is the edge's own tolerance (§2.3), as a face's and a vertex's are theirs. A curve record's own domain is its `parameter_range` where it states one, and otherwise the domain its carrier defines: one turn of a circle or an ellipse, and the knot domain of a NURBS curve, clamped or periodic. A curve record is closed where that domain is finite and the curve evaluates at its two ends to one point, within the coincidence allowance (part 10). A closed edge with no vertex admits that whole domain. A curve record with no finite domain (a line, a parabola, a hyperbola, or a procedural curve, with no `parameter_range`) is not closed, and an edge on it has vertices or a `param_range`.
 - **Bodies.** `transform` places the body in its owning definition: on a body of an ordered container with a `placement`, it holds that placement's resolved value, in the current geometry and in each evaluation of the container's states (resolved in the evaluation's configuration), and a geometry writer applies it (§5.2); a body of a definition that a FreeCAD `App::Link` places is in the object's local frame and has none (§6.7). World placement composes it with the occurrence chain (D25). `name` is the source's display name for the body (a Fusion body's browser name, `Body1`), `color` its display colour (D19), and `visible` whether the source displays it (D20). On the bodies of the states of a FreeCAD PartDesign Body, `visible` and `name` are `None`, except on its result bodies in the current geometry, which state the container object's `Visibility` and `Label` where no `App::Link` places the object. A member feature's display state is no body's: a FreeCAD PartDesign feature's `Visibility` stays in its native record (a UI state, Rule N case (b)), and its `Label` is `Feature.name`. An object that an `App::Link` places states its `Visibility` and `Label` as its own occurrence's `visible` and `name` (§6.7), and its bodies state none. The result of a member of an unordered container (a FreeCAD Part object) states the member's `Visibility` as its `visible` (§5.5).
 - **Colour.** A `Color` is RGBA, each component in [0, 1]: red, green, and blue are sRGB-encoded, and alpha is linear opacity. Where the source's colour holds no alpha, `a` is 1. `Body.color` and `Face.color` are display colours (D19); a colour that an appearance holds is the appearance's (§8).
-- **Carriers.** Surfaces: plane, cylinder, cone, sphere, torus, NURBS, polygonal, placed (`Transformed`), procedural, unknown. Curves: line, circle, ellipse, parabola, hyperbola, degenerate, composite, NURBS, polyline, placed (`Transformed`), procedural, unknown. Pcurves in `(u, v)`. The analytic, composite, NURBS, polyline, and placed carriers have the parameterization below; decoders convert kernel conventions at decode and mark converted fields `derived`. `SurfaceGeometry::Solved` and `CurveGeometry::Solved` hold a solved carrier; `Procedural` names the procedural record that defines the carrier and holds its solved form as `cache` where the source stores one (D23). `Curve.parameter_range` bounds the curve where the source bounds it, `start < end`. `Pcurve.metadata` states the pcurve's source form: `AsmInline` an ASM pcurve stored inline in its coedge, with its wrapper sense, tail flags, `uv_offset`, and fit tolerance; `General` every other pcurve, with its support surface, offset, sense, parameter range, and fit tolerance where the source states them.
+- **Carriers.** Surfaces: plane, cylinder, cone, sphere, torus, NURBS, polygonal, placed (`Transformed`), procedural, unknown. Curves: line, circle, ellipse, parabola, hyperbola, degenerate, composite, NURBS, polyline, placed (`Transformed`), procedural, unknown. Pcurves in `(u, v)`. The analytic, composite, NURBS, polyline, and placed carriers have the parameterization below; decoders convert kernel conventions at decode. A converted field stays `byte_exact`, and a direction that the decoder scales to unit length is `derived` (§3.2). `SurfaceGeometry::Solved` and `CurveGeometry::Solved` hold a solved carrier; `Procedural` names the procedural record that defines the carrier and holds its solved form as `cache` where the source stores one (D23). `Curve.parameter_range` bounds the curve where the source bounds it, `start < end`. `Pcurve.metadata` states the pcurve's source form: `AsmInline` an ASM pcurve stored inline in its coedge, with its wrapper sense, tail flags, `uv_offset`, and fit tolerance; `General` every other pcurve, with its support surface, offset, sense, parameter range, and fit tolerance where the source states them.
 
   A carrier's frame is its `axis` **a** (a plane's `normal`) and its reference direction **r** (a plane's `u_axis`; `ref_direction`; an ellipse's, a parabola's, and a hyperbola's `major_direction`), unit and perpendicular, with **s** = **a** × **r**. Angles are radians. The point of a carrier at its parameters is:
 
@@ -1683,6 +1694,46 @@ A `Publication` names an entry point into a scope. Its `target` is a pick resolv
 pub struct Publication { pub id: PublicationId, pub scope: ProductDefinitionId, pub name: NonBlankString, pub target: Option<Picked> }
 ```
 
+#### Configuration rules
+
+```rust
+pub struct ConfigurationRules {
+    pub id: ConfigurationRulesId,
+    pub scope: ProductDefinitionId,
+    pub rules: Vec<ConfigurationRule>,
+    pub native_ref: Option<Identity>,
+}
+pub struct ConfigurationRule {
+    pub name: Option<NonBlankString>,
+    pub active: bool,
+    pub enforcement: RuleEnforcement,
+    pub condition: RuleCondition,
+    pub effect: RuleEffect,
+    pub native_options: NativeOptions,
+}
+pub enum RuleEnforcement { Activation, Edit }
+pub enum RuleCondition {
+    Always,
+    All { conditions: Vec<RuleCondition> },
+    Any { conditions: Vec<RuleCondition> },
+    Not { condition: Box<RuleCondition> },
+    Compare { parameter: ParameterId, operator: Comparison, value: Expression },
+    Suppression { feature: FeatureId, suppressed: bool },
+}
+pub enum Comparison { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
+pub enum RuleEffect {
+    SetParameter { parameter: ParameterId, value: Expression },
+    SetSuppression { feature: FeatureId, suppressed: bool },
+    Range { parameter: ParameterId, minimum: Option<Expression>, maximum: Option<Expression> },
+    Allowed { parameter: ParameterId, values: Vec<Expression> },
+}
+```
+
+- A `ConfigurationRules` record holds the conditional rules of one scope, in the order in which the source applies them. A later rule reads what an earlier rule set. A scope has at most one record.
+- A rule has its `effect` where its `condition` holds, when a configuration is put in force and after that configuration's own values. `enforcement` states when a restriction is checked: `Activation` there only, `Edit` also at each edit of a parameter. A rule that is not `active` is kept and not applied. `Equal` and `NotEqual` compare within the source's own tolerance.
+- `SetParameter` and `SetSuppression` give a value or a state. `Range` and `Allowed` are restrictions: they give no value and state the values that a parameter may have. A `Range` is closed.
+- The values that the rules give in a stored configuration are that configuration's `overrides`. A rule is not a second home of them (D3). A target without rules takes the overrides and charges the loss of the rules.
+
 ### 5.12 Parameters
 
 A parameter is a named value of a scope. Its expression states how the value follows from literals, other parameters, and measurements of the geometry (§5.13). The `parameters` arena holds design parameters; the `spreadsheets` arena holds the sheets that own some of them (§5.14).
@@ -1953,6 +2004,204 @@ pub struct PositiveArea(f64);
 - The authoring unit system of a definition is `ProductDefinition.units: Option<UnitSystem>` (§8.1): the unit the source document displays and types values in (an NX part in inches, a Creo model in inches, a Fusion design's default unit). A decoder reads it from the source and leaves angle, mass, and time unstated when the source does not state them; a unit-blind decoder uses it to type bare literals (§5.13); a writer uses it as the target document's unit system and for literals the target cannot write in their authored unit.
 - **Quantity types.** A `Dimension<T>` or a stored value is typed by its quantity. The quantity types are the finite scalars of §2.7, `Length`, `Angle`, and `FiniteReal`, with their checked forms (`PositiveLength`, `NonNegativeLength`, `NonZeroLength`, `PositiveReal`, `NonNegativeReal`, `NonZeroReal`, `Fraction` in [0, 1], `InteriorAngle` in (0, π), `SlopeAngle` in (−π/2, π/2)), and four more of the same form, finite and checked at deserialization: `Duration` in seconds, `Feed` in millimetres per second, `AngularSpeed` in radians per second, and `PositiveArea` in square millimetres, positive (a section area, §6.3). Their `Quantity` exponents are `Length` (1,0,0,0), `Angle` (0,0,1,0), `FiniteReal` (0,0,0,0), `Duration` (0,0,0,1), `Feed` (1,0,0,−1), `AngularSpeed` (0,0,1,−1), and `PositiveArea` (2,0,0,0); a checked form has its base's exponents.
 
+### 5.16 Records on the current geometry
+
+A weld, a cable route, a motion study, a motion trace, and a contact set are records of a scope and not features: no container holds them, they have no evaluation, and they stand on the scope's current state. Their selections are anchored `Current`. Each names its scope, and each picks joints, features, and parameters of that scope only.
+
+#### Welds
+
+```rust
+pub struct Weld {
+    pub id: WeldId,
+    pub scope: ProductDefinitionId,
+    pub name: Option<NonBlankString>,
+    pub number: Option<u32>,
+    pub position: Option<u32>,
+    pub suppressed: bool,
+    pub operands: Vec<WeldOperand>,
+    pub arrow_side: Option<WeldSide>,
+    pub other_side: Option<WeldSide>,
+    pub preparation: WeldPreparation,
+    pub run: WeldRun,
+    pub passes: Vec<u32>,
+    pub symbol: WeldSymbol,
+    pub procedure: WeldProcedure,
+    pub bodies: Vec<FeatureId>,
+    pub native_options: NativeOptions,
+    pub source_settings: NativeOptions,
+    pub native_ref: Option<Identity>,
+}
+pub struct WeldSymbol { pub all_around: bool, pub field_weld: bool, pub standard: Option<NonBlankString>, pub tail: Option<NonBlankString> }
+pub struct WeldOperand { pub role: CodecName, pub selection: Option<OrderedSelection>, pub points: Vec<FinitePoint3> }
+pub struct WeldSide { pub kind: WeldKind, pub penetration: Option<WeldPenetration>, pub contour: Option<WeldContour>, pub size: WeldSize }
+pub enum WeldKind { Fillet, Groove(GrooveShape), Edge, Seam, Plug, Spot, Stud, Surfacing, Tack, Native(NonBlankString) }
+pub enum GrooveShape { Square, V, Bevel, U, J, Y, HalfY, DoubleV, DoubleBevel, DoubleU, DoubleJ, FlareBevel, FlareV, Native(NonBlankString) }
+pub enum WeldPenetration { Full, Partial, Native(NonBlankString) }
+pub enum WeldContour { Flat, Convex, Concave, Native(NonBlankString) }
+pub struct WeldSize {
+    pub throat: Option<NonNegativeLength>,
+    pub leg: Option<NonNegativeLength>,
+    pub second_leg: Option<NonNegativeLength>,
+    pub depth: Option<NonNegativeLength>,
+    pub height: Option<NonNegativeLength>,
+    pub second_height: Option<NonNegativeLength>,
+    pub diameter: Option<NonNegativeLength>,
+    pub width: Option<NonNegativeLength>,
+    pub thickness: Option<NonNegativeLength>,
+    pub length: Option<NonNegativeLength>,
+    pub pitch: Option<NonNegativeLength>,
+    pub count: Option<u32>,
+    pub inset: Option<NonNegativeLength>,
+    pub by_leg: bool,
+}
+pub struct WeldPreparation {
+    pub root: Option<WeldRoot>,
+    pub root_gap: Option<NonNegativeLength>,
+    pub root_face: Option<NonNegativeLength>,
+    pub root_radius: Option<NonNegativeLength>,
+    pub angle: Option<Angle>,
+}
+pub enum WeldRoot { AsWelded, MeltThrough, BackingRun, PermanentBacking, RemovableBacking, Native(NonBlankString) }
+pub struct WeldRun {
+    pub intermittent: Option<IntermittentWeld>,
+    pub extent: Option<WeldExtent>,
+    pub corners: Option<WeldCorner>,
+    pub start: Option<WeldEnd>,
+    pub end: Option<WeldEnd>,
+}
+pub struct IntermittentWeld { pub count: u32, pub length: PositiveLength, pub pitch: PositiveLength, pub staggered: bool }
+pub struct WeldExtent { pub start: NonNegativeLength, pub length: PositiveLength }
+pub enum WeldCorner { Mitred, Rounded, Wrapped, Native(NonBlankString) }
+pub enum WeldEnd { Square, Tapered, Rounded, Native(NonBlankString) }
+pub struct WeldProcedure {
+    pub process: Option<NonBlankString>,
+    pub position: Option<NonBlankString>,
+    pub quality: Option<NonBlankString>,
+    pub specification: Option<NonBlankString>,
+    pub filler: Option<NonBlankString>,
+    pub preheat: Option<NonBlankString>,
+    pub post_heat: Option<NonBlankString>,
+    pub low_hydrogen: bool,
+    pub density: Option<PositiveReal>,
+    pub examinations: Vec<WeldExamination>,
+    pub examination_note: Option<NonBlankString>,
+}
+pub struct WeldExamination { pub method: NonBlankString, pub extent: Fraction }
+```
+
+- `operands` states what the weld joins or runs along, one entry for each role that the source names (`solidcraft:line`, `solidcraft:groove`). An entry holds picks, points, or both. `points` are in the coordinates of the scope's definition.
+- `arrow_side` and `other_side` are the two sides of the joint in the sense of ISO 2553 and AWS A2.4. A weld on both sides states both, also where they are equal. `size` states only what the source states: a size the source derives has no entry. `by_leg` states which of leg and throat the symbol shows.
+- `position` is the place in the welding sequence of the scope, from 0. `None` states that the sequence does not list the weld. `number` is the number that a drawing shows, and `name` replaces it there.
+- `run` states how the weld runs: `intermittent` its elements, whose `pitch` is measured between centres, and `extent` the part of the joint that it covers. `passes` is the number of passes in each layer, the root layer first.
+- `procedure` holds texts in the terms of the standards that they name (`process` an ISO 4063 number, `position` an ISO 6947 code, `quality` a standard and level). A codec does not translate them. `density` is the filler's, in kg/mm³. `extent` of an examination is the part of the weld that is examined.
+- `bodies` names features that hold a copy of a bead as bodies. A bead that is only drawn has no geometry in the document.
+- A weld bead that a source models as a feature is that feature's operation. This record states a weld that is no feature.
+
+#### Cable routes
+
+```rust
+pub struct CableRoute {
+    pub id: CableRouteId,
+    pub scope: ProductDefinitionId,
+    pub name: Option<NonBlankString>,
+    pub section: Option<CableSection>,
+    pub anchors: Vec<RouteAnchor>,
+    pub span_lengths: Vec<PositiveLength>,
+    pub installed: Option<InstalledCable>,
+    pub native_options: NativeOptions,
+    pub source_settings: NativeOptions,
+    pub native_ref: Option<Identity>,
+}
+pub enum CableSection { Round { diameter: PositiveLength }, Ribbon { width: PositiveLength, thickness: PositiveLength } }
+pub struct RouteAnchor {
+    pub path: OccurrencePath,
+    pub point: FinitePoint3,
+    pub bend_radius: Option<PositiveLength>,
+    pub rounded: bool,
+    pub sliding: bool,
+    pub direction: Option<UnitVector3>,
+    pub face_normal: Option<UnitVector3>,
+    pub native_options: NativeOptions,
+}
+pub struct InstalledCable { pub spans: Vec<CableSpan>, pub anchors: Vec<FinitePoint3>, pub directions: Vec<Option<UnitVector3>> }
+pub struct CableSpan { pub length: PositiveLength, pub points: Vec<FinitePoint3> }
+```
+
+- A route is an ordered list of at least two `anchors`. Each `point` is in the coordinates of the definition at the end of `path`, so the route follows a part that moves. An empty `path` is the scope's own definition.
+- `bend_radius` is the smallest bend radius at the anchor. `rounded` states that the cable may pass the corner at that radius and not through the point. `sliding` states that the cable slides through the point, so that length moves between the spans beside it. `direction` is the cable's direction at the point, from the first anchor towards the last, and `face_normal` the normal of a ribbon's face there.
+- `span_lengths` is the stated length of cable between each two anchors. It is empty where the source states none, and has one entry fewer than `anchors` otherwise.
+- `installed` is the shape that the source accepted for the cable, in the coordinates of the scope's definition. It is a cache of the route at that time, and an edit of an anchor makes it stale.
+
+#### Motion studies and traces
+
+```rust
+pub struct MotionStudy {
+    pub id: MotionStudyId,
+    pub scope: ProductDefinitionId,
+    pub name: Option<NonBlankString>,
+    pub steps: u32,
+    pub step_duration: Option<PositiveReal>,
+    pub joints: Vec<JointTrack>,
+    pub configurations: Vec<ConfigurationKey>,
+    pub parameters: Vec<ParameterKey>,
+    pub native_options: NativeOptions,
+    pub native_ref: Option<Identity>,
+}
+pub struct JointTrack { pub joint: FeatureId, pub axis: DriveAxis, pub keys: Vec<MotionKey>, pub segments: Vec<MotionSegment> }
+pub struct MotionKey { pub step: FiniteReal, pub value: FiniteReal, pub expression: Option<Expression> }
+pub enum MotionSegment {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    Hold,
+    Formula { text: NonBlankString, easing: Option<NonBlankString> },
+    Native { name: NonBlankString },
+}
+pub struct ConfigurationKey { pub step: u32, pub configuration: ConfigurationRef }
+pub struct ParameterKey { pub step: u32, pub parameter: ParameterId, pub value: Expression }
+pub struct MotionTrace {
+    pub id: MotionTraceId,
+    pub scope: ProductDefinitionId,
+    pub sketch: SketchId,
+    pub curve: NonBlankString,
+    pub path: OccurrencePath,
+    pub point: JointConnector,
+    pub motion: TracedMotion,
+    pub samples: Option<u32>,
+    pub positions: Vec<FinitePoint3>,
+    pub native_options: NativeOptions,
+    pub native_ref: Option<Identity>,
+}
+pub enum TracedMotion { Joint { joint: FeatureId, axis: DriveAxis, from: FiniteReal, to: FiniteReal }, Study { study: MotionStudyId } }
+```
+
+- A study drives joint coordinates over a timeline that runs over real steps from 0 to `steps`. `step_duration` is the time of one step in seconds, where the source states one.
+- A `JointTrack` keys one freedom of one joint. A value is a joint coordinate (§6.7), in radians or millimetres. Before the first key and after the last, the coordinate keeps the value of that key. Two keys at one step are a jump. `segments` has one entry for each two consecutive keys, or none where every segment is linear. Over the fraction t of a segment, the fraction of the change is t for `Linear`, t² for `EaseIn`, 1 − (1 − t)² for `EaseOut`, and t²(3 − 2t) for `EaseInOut`. `Hold` keeps the first key's value up to the second key. `Formula` is the source's own formula of the coordinate, whose grammar is the source's.
+- `configurations` and `parameters` change the design at a step and hold from there on.
+- A `MotionTrace` is the path of `point` under `motion`. The source holds the path as the curve that it names `curve` in `sketch`. `path` is the placed part that carries the point. `positions` are the points that the source cached along the curve. They are in the coordinates of the scope's definition, and an edit of the mechanism makes them stale.
+
+#### Contact sets
+
+```rust
+pub struct ContactSet {
+    pub id: ContactSetId,
+    pub scope: ProductDefinitionId,
+    pub name: Option<NonBlankString>,
+    pub purpose: ContactPurpose,
+    pub members: ContactMembers,
+    pub active: bool,
+    pub reason: Option<NonBlankString>,
+    pub native_options: NativeOptions,
+    pub native_ref: Option<Identity>,
+}
+pub enum ContactPurpose { Stop, Intended }
+pub enum ContactMembers { All, Selected(SetSelection) }
+```
+
+- `Stop` states parts that stop each other while the joints move. `Intended` states parts that touch or overlap by design, which an interference check does not report, and `reason` states why.
+- `Selected` picks at least two components or bodies. `All` is every part of the scope. A set that is not `active` is kept and not applied.
+
 ## 6. Feature vocabulary
 
 The vocabulary is a small set of operations built from shared option types. An operation is a struct of orthogonal options, not one variant per source feature kind; a source feature kind maps to a choice of options. What the vocabulary types is decided by Rule N (§3.1), never by how many formats store a fact: a source operation or option whose meaning can be stated without naming its application, and whose meaning a stored file or the vendor's documentation establishes, has a typed home, defined precisely enough for a writer of another format to construct it from that format's own features (§3.4, lowering). Every place this part sends a fact native names its case: (a) meaning not established, with its line in part 11; (b) no design meaning; (c) no neutral home by scope; or the fourth state, a typed fact whose carrier is unread, with its line in part 11 (§3.1). Every option follows §2.4: `None` states that the source does not state it, and a source's explicit "default" choice is a variant. Every value a parameter can drive is a `Dimension` (§5.14). Every enum of source choices that is not provably closed has a `Native` arm. An open-ended `Native` arm is the home of a source value whose meaning is not established, never of one whose meaning is: a value whose meaning a stored file or the vendor's documentation establishes takes its typed arm, and a value a decoder first meets stays in the arm only until its meaning is established (part 11). Every operand that picks geometry or a design entity is a selection (§5.8), and every operand that is a point, direction, axis, plane, frame, or constructed curve is a construction (§5.9). Selections in the definition of a feature that is a member of an ordered container are anchored `Input` unless §5.8 requires another anchor; a feature in an unordered container anchors its selections `Current`, or `Pinned(After(m))` for another member `m` of that container that has its own result (§5.3, §5.8).
@@ -2007,6 +2256,9 @@ pub enum FeatureOperation {
     Form(Form),
     SheetMetal(SheetMetal),
     Mesh(MeshFeature),
+    CellField(CellField),
+    LivingHinge(LivingHinge),
+    PlateJoint(PlateJoint),
     Place(Place),
     PlaceSet(PlaceSet),
     Joint(Joint),
@@ -2606,7 +2858,7 @@ pub struct SpineLimits { pub start: Option<SetSelection>, pub end: Option<SetSel
 - A sweep moves one section along one path (multiple sections along a path use `Loft` with a spine).
   - **Generated sections (`Circle`, `Square`, `Triangle`)**: `size` is circle OD, square side, or equilateral triangle altitude (side `2·size/√3`, base parallel to helix axis on coils, `apex` `Outward` or `Inward`). `BodyForm::Thin` `Inside` models hollowed pipes (Fusion `SectionThickness`); `inner_diameter` models hollow tubes (NX tube).
   - **Section turn (`turn`)**: `None` for circles; `PathPlane` aligns squares/triangles to a 2D planar sketch path's normal `N` (square sides parallel to plane; triangle base parallel, apex `+N`, altitude midpoint on path); `ZStart` applies to spatial sketch paths (`Square` under Rule H1; `Triangle` leaves `turn: None` with `f3d:pipe_turn` because apex side is unestablished, Part 11). Tilted 2D sketches, body-edge paths, rotated component definitions, unread pipe section types (`SectionShape::Native("f3d:pipe-section")` with `f3d:section_size`), and coil triangles placed `Inside`/`Outside` remain open (Part 11). Writers lower `PathPlane` squares/triangles to normal sketches swept with `FollowPath` (`export:feature.lowered`), and use step 3 when `turn: None` or triangle placement is `Inside`/`Outside`.
-- **Orientation.** `FollowPath` keeps the section's angle to the path tangent (SolidWorks follow path, Fusion perpendicular, Inventor path, CATIA keep angle). SolidWorks stores a sweep's path alignment in bytes of the sweep record that are not framed, so its decoder states `orientation: None` with `sldprt:sweep_orientation` (typed, carrier unread), except along a helix where the stored solid shows that the section follows the path, which it states as `FollowPath` with a zero twist, both inferred. It keeps the two words of the record's closing object that take exactly 0 and 1, read as the start and end tangency, as the native flags `sldprt:sweep_start_tangency` and `sldprt:sweep_end_tangency`, which a SolidWorks writer returns unchanged. SolidWorks' "normal to the path" (its page's "Create the sweep normal to the path at the start", with the API's "valid only for 2D paths") is no rotation of the section on a sweep without guide curves, and the design has no arm for it: a writer of another codec that carries the sketched section at each end builds such a sweep. Whether the two words are the tangency options or another option, no stored file known to the project settles (part 11). `MinimumTwist` is a law the source documents as twist-minimizing (SolidWorks minimum twist, which applies to 3D paths; FreeCAD standard mode, corrected Frenet). Whether a source's keep-angle law equals another variant on a non-planar path is a decoder's mapping (part 11). `Frenet` follows the Frenet frame of the path (FreeCAD `Frenet`). `Fixed` keeps the section's orientation (FreeCAD fixed, SolidWorks keep normal constant, Fusion and Inventor parallel). `Direction` holds one section axis along a direction (FreeCAD binormal, CATIA pulling direction, NX vector). `Surface` holds it normal to faces (CATIA reference surface, Inventor guide surface, NX face normals). `Curve` follows an auxiliary curve (FreeCAD auxiliary mode with its tangent and curvilinear flags; NX another curve). `Point` turns toward a point (NX). `Guides` twists the intermediate sections with the guides: the angle between the section's in-plane x axis and a guide vector stays constant along the path, where the vector runs from the path to the first guide (`PathToFirst`) or from the first guide to the second (`FirstToSecond`) in each section's plane (SolidWorks follow path and 1st guide curve, follow 1st and 2nd guide curves, from the SolidWorks sweep documentation).
+- **Orientation.** `FollowPath` keeps the section's angle to the path tangent (SolidWorks follow path, Fusion perpendicular, Inventor path, CATIA keep angle). SolidWorks stores a sweep's path alignment in bytes of the sweep record that are not framed, so its decoder states `orientation: None` with `sldprt:sweep_orientation` (typed, carrier unread), except along a helix where the stored solid shows that the section follows the path, which it states as `FollowPath` with a zero twist, both inferred, and except where its options have the one known form that holds a twist, which it states as `FollowPath` with that twist, both inferred. It keeps the two words of the record's closing object that take exactly 0 and 1, read as the start and end tangency, as the native flags `sldprt:sweep_start_tangency` and `sldprt:sweep_end_tangency`, which a SolidWorks writer returns unchanged. SolidWorks' "normal to the path" (its page's "Create the sweep normal to the path at the start", with the API's "valid only for 2D paths") is no rotation of the section on a sweep without guide curves, and the design has no arm for it: a writer of another codec that carries the sketched section at each end builds such a sweep. Whether the two words are the tangency options or another option, no stored file known to the project settles (part 11). `MinimumTwist` is a law the source documents as twist-minimizing (SolidWorks minimum twist, which applies to 3D paths; FreeCAD standard mode, corrected Frenet). Whether a source's keep-angle law equals another variant on a non-planar path is a decoder's mapping (part 11). `Frenet` follows the Frenet frame of the path (FreeCAD `Frenet`). `Fixed` keeps the section's orientation (FreeCAD fixed, SolidWorks keep normal constant, Fusion and Inventor parallel). `Direction` holds one section axis along a direction (FreeCAD binormal, CATIA pulling direction, NX vector). `Surface` holds it normal to faces (CATIA reference surface, Inventor guide surface, NX face normals). `Curve` follows an auxiliary curve (FreeCAD auxiliary mode with its tangent and curvilinear flags; NX another curve). `Point` turns toward a point (NX). `Guides` twists the intermediate sections with the guides: the angle between the section's in-plane x axis and a guide vector stays constant along the path, where the vector runs from the path to the first guide (`PathToFirst`) or from the first guide to the second (`FirstToSecond`) in each section's plane (SolidWorks follow path and 1st guide curve, follow 1st and 2nd guide curves, from the SolidWorks sweep documentation).
 - **Twist and scaling.** `Twist::Angle` is the total twist over the path (Fusion `TwistAngle`, SolidWorks twist). Positive is right-handed about the path's direction. A decoder states `twist` only where the source's sign is that convention. `Twist::Law` is an angle law along the path (CATIA and NX angular laws). `ScalingLaw::Taper` is a draft angle of the section along the path (Fusion `TaperAngle`, Inventor taper).
 - **Guides and extent.** A guide is a curve the section follows besides the path (Fusion rail; SolidWorks guide curves; CATIA explicit sweep guide; Inventor guide rail). `PathExtent` sweeps the fractions `along` and `against` of the path or guide on either side of the section (Fusion `AlongDistance`, `AgainstDistance`, `AlongRailDistance`, `AgainstRailDistance`).
 - **Profile placement.** `InPlace` sweeps the profile where it lies. `Positioned` moves the profile so that `origin` lies on the path start and `direction` aligns with the first axis of the moving frame there, then rotates it by `angle` and swaps the frame axes where `swap_axes` is true (CATIA `PositionedProfile` with `PointPosi`, `DirectionPosi`, `AnglePosi`, `SwapAxesPosi`). `limits` are relimiting elements on the path (CATIA `RelimElem1/2`).
@@ -3870,7 +4122,7 @@ pub enum SheetMetalKind {
     AttachedBend {
         plate: FeatureId,
         attachment: OrderedSelection,
-        inside_radius: Dimension<PositiveLength>,
+        inside_radius: Dimension<NonNegativeLength>,
         relief: AttachedRelief,
         transition_form: TransitionForm,
         transition_radius: Dimension<NonNegativeLength>,
@@ -4202,7 +4454,7 @@ pub enum HemLengthBasis { OuterApex, Developed }
     - `StiffeningRib`: groove pressed from outer bend side symmetric about the plane through `at` normal to `bend`'s axis, running square to flange bisector; bottom cylinder `bottom_radius` with `length` chord between outer flange faces; walls at `wall_angle`; rims at `rim_radius` / `+ thickness` (`CATSm_StiffeningRibPunch` → `FeatureFSUR`, `Axis1` origin [sketch point binding open, Part 11], `Length`, `ANGLE`, `Radius2`, `Radius1`; `e7`→`1` / `e8`→`0`; `IntersectRadius` → `catia:intersect_radius`; older sharp-rimmed `Radius1 == 1` and mismatched faces fall back under Rule H1 to `Native("catia:CATSm_StiffeningRibPunch")`, Part 11).
   - **Unsettled / unread**: louver, bead, and bridge reliefs are thin (Part 11); `entry`, bridge `placement`, and bead `path` carriers are unread (`entry: None`, `placement: None`, sketch as `path`, Part 11). Foreign writers without `entry` or matching stamp types use step 3 (§3.4).
 - `ToolForm` forms the sheet over a tool body: `tool` names the tool's definition, `placement` places it in the part, and `constraints` define that placement, each a joint between a face of the part and a face of the tool, which it picks through a `Definition` context that names `tool` (§5.8, §6.7). The tool's surfaces, carried by the placement, become the sheet's driving side, and its other side lies one thickness away along the tool face's outward normal, so the sheet lies outside the tool's material (Creo form, feature type 956, which places a tool part by the assembly constraint codes of §6.7 and merges a copy of its surfaces; each copied surface keeps its kind and radius, and the placed tool planes are parallel to their copies). The map from tool ids to the copies' ids stays in the native record, as a `Linked` copy's does (§5.10). Which of the tool's surfaces the result keeps, and what Creo's form kind (`misc_choice[0]` 0, 1, or 2) and its other references (instructions 55, 4111, 4499, 4262, 118, and 180) make the result do, are not read: kind 0 copies every tool surface and kinds 1 and 2 a subset by a rule not read, so they are native options of the feature (`creo:form_kind`, `creo:<code>`; Rule N case (a), part 11), and a writer of another codec charges a loss naming the feature where they are present. A writer whose target has no form tool takes step 3 (§3.4).
-- `AttachedPlate` makes a flat plate from its closed `profile`, with `thickness` placed as `side` states against the profile normal. `attachment` selects edges of the existing sheet in member order, in the feature input state. Each historical pick retains its state and edge identities; each generated pick retains its producer and local name. Its separate `AttachedBend` follows the plate and joins it to those edges in the bend's input state. The bend names its `plate`, inside radius, relief, minimum material remnant, seam gap, and transition. `AttachedReliefForm::StyleDefault` and `TransitionForm::StyleDefault` select the source document's style forms; `transition_radius` is its evaluated radius. `UnchangedCorner` follows its `bend` and preserves that bend's body geometry and topology. It creates zero faces, edges, and vertices. `UnchangedBend` follows a `Wall` that joins no edge, which its `plate` names. It leaves the body of that wall unchanged and creates zero faces, edges, and vertices. The plate, wall, and bend references resolve to preceding features of those kinds in the same design scope. Profiles and attachments have nonempty named members. Material thickness, inside radius, relief width, and relief depth are positive lengths. Minimum remnant, seam gap, and transition radius are nonnegative lengths.
+- `AttachedPlate` makes a flat plate from its closed `profile`, with `thickness` placed as `side` states against the profile normal. `attachment` selects edges of the existing sheet in member order, in the feature input state. Each historical pick retains its state and edge identities; each generated pick retains its producer and local name. Its separate `AttachedBend` follows the plate and joins it to those edges in the bend's input state. The bend names its `plate`, inside radius, relief, minimum material remnant, seam gap, and transition. `AttachedReliefForm::StyleDefault` and `TransitionForm::StyleDefault` select the source document's style forms; `transition_radius` is its evaluated radius. `UnchangedCorner` follows its `bend` and preserves that bend's body geometry and topology. It creates zero faces, edges, and vertices. `UnchangedBend` follows a `Wall` that joins no edge, which its `plate` names. It leaves the body of that wall unchanged and creates zero faces, edges, and vertices. The plate, wall, and bend references resolve to preceding features of those kinds in the same design scope. Profiles and attachments have nonempty named members. Material thickness, relief width, and relief depth are positive lengths. Inside radius, minimum remnant, seam gap, and transition radius are nonnegative lengths.
 - Every other sheet-metal kind is `Native` with the source kind name: no stored file known to the project settles its stored operands and the shape it makes (Rule N case (a), part 11): a contour flange of another format, lofted flange, the stamps and punches other than the extruded hole, the stamps, and the tool form (the CATIA curve stamp, dowel, and multi-corner relief), Creo's feature code 1062, the Creo walls and the rips named above, and the SolidWorks conversion of the old layout. A corner round or chamfer of sheet-metal edges is a fillet or chamfer, except a break-corner record of NX, SolidWorks, or Inventor, which is a `BreakCorner` where its rule above holds and `SheetMetalKind::Native` otherwise.
 - A Creo sheet-metal cut (instruction 955, in the extrude form or the thin form) is an `Extrude` with a `Cut` Boolean, its thin form `body: Some(Thin(..))`; `sheet_cut` states the faces of the wall that its side faces are normal to, the cut being made as if the part were flat: `Defining`, the face the wall is built from (Creo's driving surface), `Opposite`, the other face (its offset surface), or `Both`, a cut through the thickness in the flat state, possible only where the cut region can be unbent and bent back (PTC About Sheet Metal Cuts). Which value of code 5039 (2.0 or 3.0) is which is typed, carrier unread (part 11): on a flat wall every value cuts the same faces, so only cuts whose side faces cross a bend can separate them, by edge geometry the decoder does not read; until it is read the decoder keeps it as the native option `creo:smt_cut_normal`. A writer whose target has no such choice charges a loss naming the feature.
 - CATIA healing is a `Knit` with `healing`; SolidWorks, CATIA, and Fusion untrim is an `Extend` to `Natural`; CATIA sew surface is a `Graft` (§6.5); and CATIA combine, parallel, and smooth curves are `Combined`, `Offset`, and `Smoothed` curve features, and a CATIA corner a `Corner` (above). NX untrim, and an NX unsew that selects faces, are `Native` operations (Rule N case (a), part 11): no stored file known to the project holds an NX untrim or an NX unsew that selects faces. Fusion's surface untrim chooses the trim loops it removes, and `edges` reaches the edges of those loops: all loops are an `Of { kind: Edge }` term seeded by the picked faces (§5.8), and the exterior loop, the interior loops, or picked loops are the edges of those loops. Its exterior-boundary extension, a length that applies where the exterior boundary is removed, has no typed field: what it is measured from and along, and what a negative value does, are not established, so it is the native option `f3d:untrim_extension` (Rule N case (a), part 11). CATIA stores the federation as `ElementsToFederate`, a face reference record that names the seed, and `FederationPropagation`, which names the mode: 4 on joins that name a seed and 1 or the default on those that name none. Which code is which mode is not read, so the decoder states `federation: None` and keeps both fields as native options (typed, carrier unread; part 11).
@@ -4247,6 +4499,84 @@ pub enum MeshConversion { Faceted, Native(NonBlankString) }
 - `Native` keeps a mesh operation whose meaning or operands are not established (Rule N case (a), part 11): Fusion's face-group generation and combination (`Native("f3d:GenerateFaceGroups")`, `Native("f3d:CombineFaceGroups")`), its separate (`Native("f3d:MeshSeparate")`), and its mesh shell (`Native("f3d:MeshShell")`), with their values as native options.
 - A writer whose target has no mesh operation of the kind charges a loss naming the feature, and writes the stored mesh after the feature as a mesh import where the document names that mesh (Results, above).
 
+#### Cell fields, living hinges, and plate joints
+
+```rust
+pub struct CellField {
+    pub region: ProfileRef,
+    pub cells: CellShape,
+    pub web: Option<Dimension<NonNegativeLength>>,
+    pub angle: Option<Dimension<Angle>>,
+    pub anchor: Option<Construction<Point>>,
+    pub boundary: Option<CellBoundary>,
+    pub keep_out_boundary: Option<CellBoundary>,
+    pub margin: Option<Dimension<NonNegativeLength>>,
+    pub form: Option<CellForm>,
+    pub extent: Option<Span<Length>>,
+    pub targets: Option<Targets>,
+    pub native_options: NativeOptions,
+    pub source_settings: NativeOptions,
+}
+pub enum CellShape {
+    Hexagon { size: Option<Dimension<PositiveLength>> },
+    Square { size: Option<Dimension<PositiveLength>> },
+    Triangle { size: Option<Dimension<PositiveLength>> },
+    Circle { size: Option<Dimension<PositiveLength>>, lattice: Option<CellLattice> },
+    Polygon { size: Option<Dimension<PositiveLength>>, sides: Option<Dimension<u32>>, lattice: Option<CellLattice> },
+    Voronoi { size: Option<Dimension<PositiveLength>>, seed: Option<Dimension<FiniteReal>>, irregularity: Option<Dimension<Fraction>>, corner_radius: Option<Dimension<NonNegativeLength>> },
+    Profile { profile: ProfileRef, origin: [Option<Dimension<Length>>; 2], pitch: [Option<Dimension<PositiveLength>>; 2], stagger: Option<Dimension<FiniteReal>>, angle: Option<Dimension<Angle>>, alternate_mirrored: bool },
+}
+pub enum CellLattice { Hexagonal, Square }
+pub enum CellBoundary { Whole, Snapped { inset: Option<Dimension<FiniteReal>> }, Trimmed }
+pub enum CellForm { Cut, Raised }
+pub struct LivingHinge {
+    pub region: ProfileRef,
+    pub slot_length: Option<Dimension<PositiveLength>>,
+    pub bridge: Option<Dimension<PositiveLength>>,
+    pub row_spacing: Option<Dimension<PositiveLength>>,
+    pub slot_width: Option<Dimension<PositiveLength>>,
+    pub angle: Option<Dimension<Angle>>,
+    pub anchor: Option<Construction<Point>>,
+    pub boundary: Option<HingeBoundary>,
+    pub margin: Option<Dimension<NonNegativeLength>>,
+    pub targets: Option<Targets>,
+    pub native_options: NativeOptions,
+    pub source_settings: NativeOptions,
+}
+pub enum HingeBoundary { RunOut, Shortened, Whole }
+pub struct PlateJoint {
+    pub kind: PlateJointKind,
+    pub clearance: Option<Dimension<NonNegativeLength>>,
+    pub native_options: NativeOptions,
+    pub source_settings: NativeOptions,
+}
+pub enum PlateJointKind {
+    Finger { plates: OrderedSelection, count: Option<Dimension<u32>>, inverted: bool, edge_offset: Option<Dimension<Length>> },
+    TabSlot(TabSlot),
+}
+pub struct TabSlot {
+    pub tabbed: OrderedSelection,
+    pub slotted: OrderedSelection,
+    pub count: Option<Dimension<u32>>,
+    pub spacing: Option<Dimension<PositiveLength>>,
+    pub tab_width: Option<Dimension<PositiveLength>>,
+    pub end_distance: Option<Dimension<NonNegativeLength>>,
+    pub thickness_clearance: Option<Dimension<NonNegativeLength>>,
+    pub protrusion: Option<Dimension<NonNegativeLength>>,
+    pub tip_chamfer: Option<Dimension<NonNegativeLength>>,
+    pub variation: Option<TabVariation>,
+    pub relief: Option<TabRelief>,
+}
+pub struct TabVariation { pub width: Option<Dimension<NonNegativeLength>>, pub seed: Option<Dimension<FiniteReal>> }
+pub struct TabRelief { pub style: TabReliefStyle, pub diameter: Option<Dimension<PositiveLength>>, pub tab_roots: Option<bool> }
+pub enum TabReliefStyle { Dogbone, TBone }
+```
+
+- **Cell field.** Cells are repeated over the closed `region`: an outer loop bounds the field, and a loop inside it keeps cells out. `web` is the wall between two neighbouring cells, so the pitch of a lattice is the cell's size plus `web`. `boundary` states what becomes of a cell that the edge of the field crosses, and `keep_out_boundary` the same for a keep-out where the source states another rule for it. `extent` is measured from the sketch's plane.
+- **Seeds.** A `Voronoi` seed and a `TabVariation` seed select one result of a pseudo-random generator that belongs to the source. No rule states the generator, so the result is the feature's evaluation (K2). A target with another generator freezes the cells.
+- **Living hinge.** Rows of slots, each row shifted by half a slot and bridge against the next, leave a plate that bends about the direction of the slots, `angle` from the sketch's x axis.
+- **Plate joint.** A `Finger` joint cuts two crossing plates along their intersection. Its `plates` are ordered: the first finger is on the first plate unless `inverted`. A `TabSlot` joint adds tabs to the plates of `tabbed` and cuts slots in those of `slotted`. `clearance` is the room between two mating faces. `relief` states the relief of inside corners for a round cutter of `diameter`.
+
 ### 6.7 Assembly operations
 
 An assembly operation is a feature of the scope that holds an assembly's design (§5.1): the scope of the assembly definition, or a Fusion root scope with `Feature.component` naming the component. It may name an occurrence owned by any definition its scope spans (§5.1). Six operations place, connect, group, repeat, and mirror occurrences: `Place`, `PlaceSet`, `Joint`, `RigidGroup`, `ComponentPattern`, and `MirrorComponents`. An assembly feature, a feature of that scope whose definition states `assembly` (§5.10), changes bodies of the occurrences it names, its participants (Assembly features, below). A feature of that scope that changes only bodies the assembly's own definition owns states no `assembly`, also where an operand picks an occurrence's geometry. A component whose content is a copy of another definition's geometry is a stored-geometry feature with a link (§5.10, Derived, inserted, and linked components, below).
@@ -4277,7 +4607,7 @@ pub struct PlaceSet { pub occurrences: Vec<OccurrenceId>, pub native_options: Na
 - `constraints` are the constraints the source stores inside the component's own record (Creo `place_instruction_ptrs`). A constraint the source lists as its own entry is a `Joint` feature. Each placement constraint has at least one connector that picks into the placed occurrence.
 - `packaged` states an occurrence that the source positions by transform alone and leaves free to move (Creo `placed_flag` 0).
 - `Occurrence.transform` is the occurrence's base placement (§8.1), the placement the source stores on the occurrence: for Fusion, the occurrence record's matrix, which is its current pose. Its current placement is its resolution through the configuration that applies to it (§4, §5.11), and then the current state's pose for its instance path (§5.5). Where a later feature moves the occurrence (a Fusion Move of components, §6.5; a joint), each state in which an instance's placement differs from that resolution states it by path: `delta.poses` in an evaluation (§5.4), `CurrentState.poses` in the current state (§5.5).
-- The Fusion item kind (new component, insert, copy, cut-and-paste) is the source setting `f3d:item_kind`: the occurrence's prototype and the feature's place among the `Place` features that name it state what the item did, and the kind records how the user made it, which no edit of the design reads again (Rule N case (b)). Only Existence (above) reads it, where the feature that creates the occurrence of a cut-and-paste is not stated. A cut-and-paste is a `Place` that names an occurrence that exists before it (Existence, above), and changes the occurrence's owner. A Fusion copy or cut-and-paste whose occurrence the decoder does not read is `FeatureOperation::Native` with its kind and its fields as native options (typed, carrier unread; part 11). A Fusion capture position, which records occurrence poses as rows of an occurrence selector and a matrix, is `FeatureOperation::Native` of kind `f3d:Position` with its rows as native options, repeated targets kept as separate rows: whether a matrix is the occurrence's pose in its assembly context is not established (Rule N case (a), part 11). The definition that owns the occurrence in the current state lists it, and every other state whose owner differs states it in `delta.members` (§5.4): the states before the feature when the current state is after it, the states after it when the current state is rolled back before it.
+- The Fusion item kind (new component, insert, copy, cut-and-paste) is the source setting `f3d:item_kind`: the occurrence's prototype and the feature's place among the `Place` features that name it state what the item did, and the kind records how the user made it, which no edit of the design reads again (Rule N case (b)). Only Existence (above) reads it, where the feature that creates the occurrence of a cut-and-paste is not stated. A cut-and-paste is a `Place` that names an occurrence that exists before it (Existence, above), and changes the occurrence's owner. A Fusion copy whose occurrence the decoder does not read is `Unresolved { family: Place }` with its fields as native options, and a cut-and-paste whose occurrence it does not read is `FeatureOperation::Native` with its kind and its fields as native options (typed, carrier unread; part 11). A Fusion capture position, which records occurrence poses as rows of an occurrence selector and a matrix, is `FeatureOperation::Native` of kind `f3d:Position` with its rows as native options, repeated targets kept as separate rows: whether a matrix is the occurrence's pose in its assembly context is not established (Rule N case (a), part 11). The definition that owns the occurrence in the current state lists it, and every other state whose owner differs states it in `delta.members` (§5.4): the states before the feature when the current state is after it, the states after it when the current state is rolled back before it.
 
 #### Joints
 
@@ -4286,6 +4616,7 @@ pub struct Joint {
     pub connectors: [JointConnector; 2],
     pub kind: JointKind,
     pub alignment: Option<Alignment>,
+    pub outside_articulation: Option<bool>,
     pub native_options: NativeOptions,
     pub source_settings: NativeOptions,
 }
@@ -4315,6 +4646,7 @@ pub enum JointKind {
     Path { position: Option<PathPosition>, pitch_yaw: Option<PathAxisControl>, roll: Option<PathRollControl> },
     Coupling { coupling: Coupling, joints: Option<OrderedSelection> },
     Native(NonBlankString),
+    ConcentricLocked,
 }
 pub enum JointMotion {
     Rigid,
@@ -4342,8 +4674,19 @@ pub enum Coupling {
     Belt       { ratio: Option<Dimension<FiniteReal>>, radii: [Option<Dimension<Length>>; 2] },
     RackPinion { ratio: Option<Dimension<FiniteReal>>, pitch_radius: Option<Dimension<Length>> },
     Screw      { pitch: Option<Dimension<Length>> },
+    Linear     { axes: [DriveAxis; 2], ratio: FiniteReal, offset: FiniteReal },
+    Cam(Cam),
     Native(NonBlankString),
 }
+pub struct Cam {
+    pub profile: Option<OrderedSelection>,
+    pub follower: CamFollower,
+    pub axis: DriveAxis,
+    pub tip: Option<JointConnector>,
+    pub reversed: bool,
+    pub lift: Vec<FiniteReal>,
+}
+pub enum CamFollower { Knife, Roller { radius: Option<Dimension<PositiveLength>> }, Flat, Unread }
 pub struct JointDrive {
     pub axis: DriveAxis,
     pub mode: DriveMode,
@@ -4377,12 +4720,15 @@ A joint is a design feature: a SolidWorks mate, an Inventor, CATIA, or NX constr
 - **Kinds:**
   - **`Motion`**: degrees of freedom (`Rigid` none, `Revolute`, `Slider`, `Cylindrical`, `Planar`, `Ball`, `PinSlot` with `axis` and `slide`). `Rigid` accepts any connector variant (SolidWorks lock/in-place use `Entity`, lowered to occurrence origins when targets require joint origins); all other `Motion` kinds use `Frame` connectors. `AxisLimits.rest` holds active rest positions (disabled Fusion rest values → `f3d:rest_value_disabled` case (b)); Fusion as-built mode `f3d:joint_mode` stays in `native_options` (Part 11).
   - **`Slot`**: pin axis on centre path between slot faces (`Entity` connectors; `Free`, `Centered`, or `SlotPosition::Native("sldprt:slot_position")` with distance/percent in `native_options` [Part 11]; `lock_rotation`).
-  - **Mating and distance joints**: `Coincident` (with signed `offset` along first normal), `Distance` (unsigned), `Concentric` (coaxial), `Insert` (coaxial + `offset` along first axis), `PointOnAxis`, `Symmetric` (about `plane`), `Parallel`, `Perpendicular`, `Tangent` (`TangentContact`), `Angle` (`cos(angle)` = axis dot product), and `Screw` (positive `pitch` right-handed).
+  - **Mating and distance joints**: `Coincident` (with signed `offset` along first normal), `Distance` (unsigned), `Concentric` (coaxial), `ConcentricLocked` (coaxial, without a turn of one component against the other about the axis), `Insert` (coaxial + `offset` along first axis), `PointOnAxis`, `Symmetric` (about `plane`), `Parallel`, `Perpendicular`, `Tangent` (`TangentContact`), `Angle` (`cos(angle)` = axis dot product), and `Screw` (positive `pitch` right-handed).
   - **`Width`**: holds second element between `pair`: `Centered` (or `None`), `Free`, or `Gap { distance, from }` (SolidWorks dimension-mode gap leaves `from: None` with flip native [Part 11]; angle stays native; percent → `WidthMode::Native("sldprt:percent")` [Part 11]). SolidWorks stores kind twice (record class and `swMateType_e` in `moBCMate_c`).
   - **`Path`**: keeps second-element point on first-connector chain: `Free`, `Distance`, or `Percent` (`from_end` unportable if `None`, §2.4, Part 11), with `pitch_yaw` (`FollowPath`) and `roll` (`UpVector`, orthogonal axis). Writers lacking path joints lower solved placements to `Rigid` with a loss.
 - **Alignment** states the relative sense of the connectors' z axes or normals: `Opposed` is `z₁ = −z₀`. `Nearest` states that the source fixes no sense and the solver keeps the nearer one (CATIA undefined orientation, SolidWorks closest); the solved sense is in the connectors' resolved frames. It is the only home of the sense (SolidWorks mate alignment, Inventor mate versus flush, CATIA `CstAttr_Orientation`, Fusion's frame-sense byte).
+- **Articulation.** `outside_articulation` states whether the joint is kept out of the tree of joints that an articulation (§8) solves together, as a USD joint states (`physics:excludeFromArticulation`). The joint still applies. `None` states nothing.
 - **Bounds** hold at least one bound. `AxisLimits` names a degree of freedom the motion leaves, at most once per axis, and states `limits`, `rest`, or both. On a native motion, a range of `[0, 0]` states a locked axis. `Distance` and `Angle` limits are SolidWorks limit mates.
-- **Couplings** relate the rotations or translations of the two connectors. `ratio` is the second member's rotation per rotation of the first, each about its own axis, negative when they turn opposite ways (`Gear`, `Belt`), or the pinion rotation in radians per millimetre of rack travel, positive when the rack moves along its axis as the pinion turns positively about its own (`RackPinion`). `radii`, `pitch_radius`, and `pitch` are the lengths the source states instead (FreeCAD `Distance`, `Distance2`). Where the coupling acts on two other joints (USD coupled hinges, Fusion motion links), `joints` picks them as `Feature` targets, gear or pinion first.
+- **Couplings** relate the rotations or translations of the two connectors. `ratio` is the second member's rotation per rotation of the first, each about its own axis, negative when they turn opposite ways (`Gear`, `Belt`), or the pinion rotation in radians per millimetre of rack travel, positive when the rack moves along its axis as the pinion turns positively about its own (`RackPinion`). `radii`, `pitch_radius`, and `pitch` are the lengths the source states instead (FreeCAD `Distance`, `Distance2`); a negative length turns or moves its member the other way. Where the coupling acts on two other joints (USD coupled hinges, Fusion motion links), `joints` picks them as `Feature` targets, gear or pinion first. Without `joints`, the coupling acts on the joints that hold the components of its two connectors to one part, each about or along the z axis of its connector. It relates the motion of the components in that part, not the coordinates of the joints, so the senses of the joints do not change it. A `Screw` then moves the nut by `-pitch` for each positive revolution of the screw about the same axis, because the nut turns back in the screw. A `RackPinion` or a `Screw` can name the part that slides first. Where one cylindrical joint holds the two components to each other, a `Screw` relates the two coordinates of that joint (a SolidCraft screw).
+  - **`Linear`** states that the second joint's coordinate is `ratio` times the first's plus `offset`. `axes` names the coupled coordinate of each joint. The two may be of unlike kinds, so `ratio` is in radians or millimetres per radian or millimetre. It is the form of a link that the source gives no mechanism (a SolidCraft link without a `coupling`).
+  - **`Cam`** states a cam that turns with the first joint and a follower that moves the second joint's coordinate `axis`. `profile` picks the cam's closed profile and `follower` states what touches it. `tip` is the follower's tip, or its roller's centre, where the follower swings about its joint's axis. `reversed` states that the follower comes from the opposite side. `lift` is a cache: the second coordinate at equal steps of one turn of the first, from its zero. A cam whose source keeps only the lift has no `profile`.
 - **Dimensions and state.** Every value is a `Dimension` (D1), so a design parameter drives it (Creo `dim_id`, Inventor `d0`, SolidWorks mate dimensions). Suppression is `Feature.suppressed`; a configuration overrides it (D14), and a different mate value per configuration is a parameter override (D16). The joint feature is canonical over any copy of its suppression (D30).
 - **Containers.** Joints are members of the scope's containers in source order. A list of joints is an ordered container only where the source states it as a history: a SolidWorks feature tree, whose mates folder is a `Folder`, and an Onshape assembly feature list. Sources that solve constraints with no order (CATIA, NX, Inventor, Alibre, SolidCraft, FreeCAD `JointGroup`) put them in an unordered `Group`. A source with joints and no history (USD, STEP) holds them in an unordered `Group` root container of the root definition's scope (§8.1); a joint the source lists under a product below the root names that product as its `component` (§5.1). A body of a definition that scope spans, which no member of the scope produces, is unproduced (§5.5).
 - A USD joint with a world connector names the root definition as its `component`, because its world frame is relative to the stage.
@@ -5596,7 +5942,75 @@ pub struct PhysicalMaterial {
     pub static_friction: Option<NonNegativeReal>,
     pub dynamic_friction: Option<NonNegativeReal>,
     pub restitution: Option<NonNegativeReal>,
+    pub data: Option<MaterialData>,
 }
+pub struct MaterialData {
+    pub designation: Option<String>,
+    pub family: Option<MaterialFamily>,
+    pub description: Option<String>,
+    pub other_designations: Vec<String>,
+    pub similar_to: Vec<String>,
+    pub sources: Vec<MaterialSource>,
+    pub properties: Vec<MaterialProperty>,
+}
+pub enum MaterialFamily { Wood, Polymer, Glass, Metal, Other }
+pub struct MaterialSource {
+    pub key: String,
+    pub title: Option<String>,
+    pub kind: Option<MaterialSourceKind>,
+    pub license: Option<String>,
+    pub reference: Option<String>,
+}
+pub enum MaterialSourceKind { UserSupplied, Measurement, PublicReference, Illustrative }
+pub struct MaterialProperty {
+    pub value: MaterialValue,
+    pub conditions: MaterialConditions,
+    pub basis: Option<MaterialBasis>,
+    pub source: Option<String>,
+}
+pub enum MaterialValue {
+    Density { density: PositiveReal },
+    Elasticity { model: ElasticModel },
+    TensileStrength { pressure: PositiveReal },
+    CompressiveStrength { pressure: PositiveReal },
+    YieldStrength { pressure: PositiveReal },
+    ShearStrength { pressure: PositiveReal },
+    ThermalConductivity { axes: MaterialAxes, conductivity: [PositiveReal; 3] },
+    ThermalExpansion { axes: MaterialAxes, expansion: [FiniteReal; 3] },
+    SpecificHeat { heat: PositiveReal },
+    BreakElongation { strain: NonNegativeReal },
+    ProofStress { pressure: PositiveReal },
+    Hardness { scale: HardnessScale, number: PositiveReal },
+    HeatDeflection { temperature: PositiveReal, load: Option<PositiveReal> },
+    FlexuralStrength { pressure: PositiveReal },
+    FlexuralModulus { pressure: PositiveReal },
+    TensileModulus { pressure: PositiveReal },
+    CompressiveYieldStrength { pressure: PositiveReal },
+    BearingUltimateStrength { pressure: PositiveReal, edge_distance_ratio: Option<PositiveReal> },
+    BearingYieldStrength { pressure: PositiveReal, edge_distance_ratio: Option<PositiveReal> },
+    CompressionModulus { pressure: PositiveReal },
+    ShearModulus { pressure: PositiveReal },
+}
+pub enum ElasticModel {
+    Isotropic { young_modulus: PositiveReal, poisson_ratio: FiniteReal },
+    Orthotropic { axes: MaterialAxes, young_moduli: [PositiveReal; 3], shear_moduli: [PositiveReal; 3], poisson_ratios: [FiniteReal; 3] },
+}
+pub enum MaterialAxes { Principal, WoodGrain }
+pub enum HardnessScale { Brinell, Vickers, RockwellB, RockwellC, ShoreA, ShoreD }
+pub enum MaterialBasis { Minimum, Typical, Nominal, Characteristic, ABasis, BBasis, Maximum }
+pub struct MaterialConditions {
+    pub temperature: Option<PositiveReal>,
+    pub temperature_range: Option<[Option<PositiveReal>; 2]>,
+    pub moisture: Option<NonNegativeReal>,
+    pub strain_rate: Option<NonNegativeReal>,
+    pub state: Option<String>,
+    pub method: Option<String>,
+    pub direction: Option<MaterialDirection>,
+    pub product_form: Option<ProductForm>,
+    pub thickness: [Option<NonNegativeLength>; 2],
+}
+pub enum MaterialDirection { Axis1, Axis2, Axis3, Longitudinal, Radial, Tangential, Xy, Xz, Z, LongTransverse, ShortTransverse }
+pub enum ProductForm { Sheet, Plate, Bar, Wire, Tube, Extrusion, Forging, HandForging, Casting }
 pub struct MassProperties {
     pub id: MassPropertiesId,
     pub target: InstanceTarget<PhysicsTarget>,
@@ -5630,7 +6044,7 @@ pub enum ColliderShape {
     Sphere { center: FinitePoint3, radius: PositiveReal },
     Cuboid { placement: Transform, size: [PositiveReal; 3] },
 }
-pub struct Articulation { pub id: ArticulationId, pub root: InstanceTarget<PhysicsTarget> }
+pub struct Articulation { pub id: ArticulationId, pub root: InstanceTarget<PhysicsTarget>, pub joint: Option<FeatureId> }
 pub struct PhysicsScene {
     pub id: PhysicsSceneId,
     pub name: Option<String>,
@@ -5663,7 +6077,7 @@ pub enum SolverValue {
 
 - A material holds the bulk and contact properties of a substance: its density, its static and dynamic friction, and its restitution. Densities are kilograms per cubic millimetre (§2.3).
 - Mass properties describe one target: its mass, its density, its centre of mass in the target's coordinates, its principal moments of inertia with the frame of their axes, and its material. A stated mass takes precedence over a density, and a density over the material's. The base material of a definition or body (§5.11) is the `material` of the mass-properties record that targets it. A source's stored mass and centre of mass (a SolidWorks part's) are `MassProperties`; its stored volume is a declared measure (below).
-- A rigid body is a target that a simulation moves as one: `kinematic` moves it only by its animated placement, `enabled` includes it, and its initial velocities are in the coordinates its target's placement maps into; `starts_asleep` holds it at rest until a contact or a force wakes it. A collider is the contact geometry of a target, with its shape and its contact material; `BoundingBox` is a box fitted to the target's geometry (UsdPhysics `boundingCube`: "An optimally fitting box collider is computed around the mesh", `schema.usda`). `Capsule`, `Sphere`, and `Cuboid` are primitive shapes in the target's coordinates, in millimetres, in place of the target's geometry: a capsule is the points within `radius` of the segment from `start` to `end`, which are distinct points; a cuboid has its center at the origin of `placement`, a proper rigid motion, and edge lengths `size` along the axes of `placement`. An articulation names the root of a tree of rigid bodies that joints connect and a simulation solves as one system. A scene states the gravity on its rigid bodies: its direction, against the up axis where `None`, and its magnitude, standard gravity where `None`.
+- A rigid body is a target that a simulation moves as one: `kinematic` moves it only by its animated placement, `enabled` includes it, and its initial velocities are in the coordinates its target's placement maps into; `starts_asleep` holds it at rest until a contact or a force wakes it. A collider is the contact geometry of a target, with its shape and its contact material; `BoundingBox` is a box fitted to the target's geometry (UsdPhysics `boundingCube`: "An optimally fitting box collider is computed around the mesh", `schema.usda`). `Capsule`, `Sphere`, and `Cuboid` are primitive shapes in the target's coordinates, in millimetres, in place of the target's geometry: a capsule is the points within `radius` of the segment from `start` to `end`, which are distinct points; a cuboid has its center at the origin of `placement`, a proper rigid motion, and edge lengths `size` along the axes of `placement`. An articulation names the root of a tree of rigid bodies that joints connect and a simulation solves as one system. Its `joint` is the joint that holds the root to the world as a part of the tree: the base of a robot that stands on the floor. Without it, the document does not state that a joint of the tree holds the root. A scene states the gravity on its rigid bodies: its direction, against the up axis where `None`, and its magnitude, standard gravity where `None`.
 - Solver settings hold the properties that one solver schema (`physx`, with an instance name where the schema applies more than once, as in `PhysxLimitAPI:angular`) states for one target, by schema name: one engine's settings, with no neutral home by scope (Rule N case (c)). A `Real` or `Reals` value is in canonical units of its `dimension`, a `Quantity` (§5.12). A solver setting that targets a joint names the `FeatureId` of a `Joint` feature (`SolverTarget::Joint`); `JointId` and the `assembly_joints` arena do not exist (D30).
 
 **Assets and declared measures.**
@@ -5681,7 +6095,20 @@ pub struct DeclaredMeasure {
     pub native_ref: Option<Identity>,
 }
 pub enum MeasureBasis { Validation, Cache }
-pub enum DeclaredTarget { Definition { definition: ProductDefinitionId }, Bodies { bodies: Vec<BodyId> }, State(StateRef), Unresolved }
+pub enum DeclaredTarget { Definition { definition: ProductDefinitionId }, Bodies { bodies: Vec<BodyId> }, Occurrence { occurrence: OccurrenceId }, State(StateRef), Unresolved }
+pub enum CountSubject {
+    Children,
+    Annotations,
+    DimensionalLocations,
+    DimensionalSizes,
+    GeometricTolerances,
+    CompositeTolerances,
+    Datums,
+    DatumTargets,
+    Views,
+    Attributes,
+    Plies,
+}
 pub enum DeclaredQuantity {
     Volume { value: FiniteReal },
     SolidArea { value: FiniteReal },
@@ -5689,11 +6116,33 @@ pub enum DeclaredQuantity {
     SolidCentroid { value: FinitePoint3 },
     SheetArea { value: FiniteReal },
     SheetCentroid { value: FinitePoint3 },
+    Count { subject: CountSubject, value: u64 },
 }
 ```
 
 - An asset is a resource that model, drawing, or presentation records name: bytes embedded in the document, or an external resource by its URI, with its display name and IANA media type. The URI is the path that the source states, read from the decoded file: where a second file states a path, the path of that file precedes it. No document or written file states where the machine that decodes the source keeps a file.
-- A declared measure states a quantity that the source stores for its own bodies, so that a reader can compare it with what it measures on the geometry: the enclosed volume of the solids, the area of every face of the solids or of their outer shells only (`WettedArea`), the centroid of their volume, the area of the sheets, or the centroid of the sheets' area. Its target is a definition's bodies in the definition's coordinates (a solid quantity covers its solids and a sheet quantity its sheets, and a body whose `visible` is false is not covered), listed bodies, a state of the design (`State`, whether or not that state's geometry is stored), or `Unresolved`, a target the source names that resolves to no bodies. `label` is the description the source stores with it. It holds only a quantity that no physics record holds: a source's stored mass and centre of mass are `MassProperties`, never a declared measure. `basis` states whether the value can predate the bodies: `Validation`, a value written with the bodies for a reader to check a transfer against (a STEP validation property); `Cache`, the source's own last computation, which an edit after it leaves stale (the volume and area a SolidWorks part stores with its mass properties). `None` states neither. `precision` is the bound within which the stored value holds the value the source computed, in the quantity's canonical unit and for each coordinate of a centroid: a value stored with six fractional digits holds it within half a unit of its last digit.
+- A declared measure states a quantity that the source stores for its own bodies, occurrences, or definitions, so that a reader can compare it with what it measures or counts on the decoded model: the enclosed volume of the solids, the area of every face of the solids or of their outer shells only (`WettedArea`), the centroid of their volume, the area of the sheets, the centroid of the sheets' area, or an exact nonnegative whole `Count` of a `CountSubject` (children, annotations, dimensional locations, dimensional sizes, geometric tolerances, composite tolerances, datum features excluding datum targets, datum targets, views, attributes, or plies). Its target is a definition's bodies in the definition's coordinates (a solid quantity covers its solids and a sheet quantity its sheets, and a body whose `visible` is false is not covered), listed bodies, a placed `Occurrence` in the root chain's coordinates, a state of the design (`State`, whether or not that state's geometry is stored), or `Unresolved`, a target the source names that resolves to no bodies. `label` is the description the source stores with it. It holds only a quantity that no physics record holds: a source's stored mass and centre of mass are `MassProperties`, never a declared measure. `basis` states whether the value can predate the bodies: `Validation`, a value written with the bodies for a reader to check a transfer against (a STEP validation property); `Cache`, the source's own last computation, which an edit after it leaves stale (the volume and area a SolidWorks part stores with its mass properties). `None` states neither. `precision` is the bound within which the stored value holds the value the source computed, in the quantity's canonical unit and for each coordinate of a centroid: a value stored with six fractional digits holds it within half a unit of its last digit.
+- **Material data.** `PhysicalMaterial.data` holds the engineering data of a material: its designation and family, the sources of its values, and its properties. Each property is one value with the conditions it holds under, the statistical `basis` of the value, and the `key` of its source. A material may state one property several times under different conditions. Density is in kg/mm³ and `thickness` in millimetres, as elsewhere in the document. Every other quantity is in SI units: pressures in pascals, temperatures in kelvins, conductivity in W/(m·K), specific heat in J/(kg·K), and expansion per kelvin. `PhysicalMaterial.density` is the density that mass properties use, and a `Density` property is a value of the data sheet; the two may differ. Orthotropic values are in the order of the axes that `axes` names: moduli E₁, E₂, E₃ and G₁₂, G₂₃, G₃₁, and ratios ν₁₂, ν₂₃, ν₃₁ with νᵢⱼ = −εⱼ/εᵢ under stress along i. `similar_to` names materials that the source compares with this one, and states no equality.
+
+**Saved views.** Cameras and section planes that the source saves under a name.
+
+```rust
+pub struct SavedView {
+    pub id: SavedViewId,
+    pub definition: Option<ProductDefinitionId>,
+    pub name: Option<String>,
+    pub home: bool,
+    pub camera: Option<ViewCamera>,
+    pub section: Option<ViewSection>,
+    pub native_ref: Option<Identity>,
+}
+pub struct ViewCamera { pub eye: FinitePoint3, pub target: FinitePoint3, pub up: UnitVector3, pub projection: ViewProjection }
+pub enum ViewProjection { Perspective { field_of_view: InteriorAngle }, Orthographic { height: PositiveLength } }
+pub struct ViewSection { pub planes: Vec<SectionPlane>, pub hatched: bool }
+pub struct SectionPlane { pub origin: FinitePoint3, pub normal: UnitVector3, pub active: bool, pub thickness: Option<PositiveLength> }
+```
+
+- **Saved views.** `definition` is the definition whose coordinates the view uses, and `None` is the document's own. `home` marks the view that the source opens or returns to, at most one for each definition. A view states a camera, a section, or both, and leaves what it does not state as it is. `field_of_view` is the angle that the height of the image subtends, and `height` is that height in millimetres. A view states no display style and no window. A `SectionPlane.normal` points to the side that the plane hides. A plane with a `thickness` leaves the slab of that thickness about the plane visible and hides both sides of it. A plane that is not `active` hides nothing. A section changes no geometry.
 - **Native namespaces.** Format id → arena → ID-sorted records; `unknowns` holds given-up parts' stubs.
 
 ### 8.1 Products, occurrences, and documents
@@ -5973,6 +6422,13 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - Each key of an `OccurrenceDesign.parameters` map is a parameter of the scope of the occurrence's prototype, and that prototype has a scope in this document; each override states at least one of `expression` and `value` (§5.1).
 - An `Arrangement`'s `scope` has a design scope; its override keys name parameters, features, and occurrences as a configuration's do, and its overrides follow a configuration's rules; its occurrence overrides state no `configuration` or `prototype`; `configuration` names a configuration of its scope; each `appearances` entry states `appearance` or `transparency`, and its path, each move's paths, and each `nested` path resolve from the scope's definition; each move's step is `Translate` or `Rotate`; `moves` occur only in an `Explode` arrangement; an `Explode` arrangement states no parameter or feature override; a `Local` nested arrangement names an arrangement of the path's prototype's scope (§5.11).
 - `DesignScope.active_arrangements` and each configuration's `active_arrangements` name arrangements of that scope, at most one of each kind; an arrangement that names a `configuration` is in force in no other configuration's resolved set. Each `OccurrenceDesign.arrangements` names at most one arrangement of each kind, and a `Local` entry names an arrangement of the scope of the occurrence's prototype (§5.11).
+- A scope has at most one `ConfigurationRules` record. A rule names parameters and features of its scope. A `Range` that states no bound is a Warning, and an `Allowed` list has at least one value.
+
+**Records on the current geometry (§5.16).**
+- A `Weld` states at least one side. No two welds of one scope have one `position`. Each operand holds a pick or a point. The features in `bodies` are of the weld's scope. An intermittent weld whose `pitch` is less than its `length` is a Warning.
+- A `CableRoute` has at least two `anchors`. `span_lengths` is empty or has one entry fewer than `anchors`. `installed.spans` has one entry fewer than `anchors`, `installed.anchors` has one for each anchor, and `installed.directions` is empty or has one for each anchor.
+- A `MotionStudy` names one freedom of one joint in at most one track. A track has no `segments`, or one fewer than keys. Each key lies in 0 to `steps`, and the keys of a list are in the order of their steps. A joint that a study or a trace names is a `Joint` feature of its scope, and a study that a trace follows is of the trace's scope.
+- A `ContactSet` that selects its members picks at least two, each a component or a body.
 
 **Sketches (§6.1).**
 - Each sketch's `owner` exists. A sketch whose owner's operation is `Sketch` or `SpatialSketch` has no `name` (§6.1). A feature with a `Sketch(s)` or `SpatialSketch(s)` operation owns `s`, and owns no other sketch except those its configuration definition overrides name; a feature with another operation owns only sketches its definition names.
@@ -6106,6 +6562,9 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
   - `Hem.position` is `AtEdge` or `TangentToSide`. `Relief` specifies at most one of `width` and `width_ratio`. `Rip::Along`'s `path` is not `Edges`. `BreakCorner.corners` is nonempty and picks thickness edges. `CornerSeam.corners` is nonempty, with each corner's two selections picking distinct single edges, and so is `CornerRelief.corners`. `Convert.fixed` picks one face of the `body` selection; each `ConvertBend::Edge.edge` picks one edge of it and `ConvertBend::Face.face` picks one cylindrical face of it. `ConvertRip.path` is `Edges` or `Sketched`.
 - Each `LineMode` and `CircleMode` arm's curve and surface selections resolve in the sweep's anchored state; `CircleMode::CenterAngles.angles` states both angles or neither, and its `from` only with an angle; a `LineMode::Curve.from` occurs only with an `angle`. An `EquationCoordinates` law that is an `Expression` has its coordinate's quantity, `Length` or `Angle`, and uses `LawParameter` only there.
 
+**Cell fields, living hinges, and plate joints (§6.6).**
+- `PlateJointKind::Finger.plates` picks two plates. Each pick of a plate joint is a body.
+
 **Meshes (§6.6).**
 - A `MeshKind::Combine`'s `op` is `Join`, `Cut`, or `Intersect` where stated, and its `tools` is not empty.
 - A `MeshKind::Section`'s `sketch` names a sketch record.
@@ -6117,7 +6576,7 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - In a scope that spans one definition, every `Feature.component` is `None`; in a scope that spans several, it names a definition the scope spans or is `None` (not established).
 - No definition is spanned by two scopes (§5.1).
 - A `Joint`'s connectors resolve; a world connector has no inputs and a resolved value.
-- `Motion` joints other than `Rigid` have `Frame` connectors; a `Rigid` motion's connectors may be any variant. `Coincident`, `Distance`, `Parallel`, `Perpendicular`, and `Angle` connectors are `Plane`, `Axis`, `Point`, `Frame`, or `Entity`; `Concentric` connectors are `Axis`, `Frame`, or `Entity`; `Tangent` has an `Entity` connector.
+- `Motion` joints other than `Rigid` have `Frame` connectors; a `Rigid` motion's connectors may be any variant. `Coincident`, `Distance`, `Parallel`, `Perpendicular`, and `Angle` connectors are `Plane`, `Axis`, `Point`, `Frame`, or `Entity`; `Concentric` and `ConcentricLocked` connectors are `Axis`, `Frame`, or `Entity`; `Tangent` has an `Entity` connector.
 - A `PinSlot`'s `slide` is another axis than its `axis`. `AxisLimits` names an axis the motion leaves free by its `axis` (§6.7), at most once per axis. `Bounds` holds at least one bound; two literal bounds satisfy `min ≤ max`.
 - `Coupling.joints` picks exactly two `Joint` features as `Feature` targets, and neither is the coupling itself. In a `Coupling` whose `joints` is absent, every connector that is a construction holds at least one input.
 - `ComponentPattern.seeds` and `MirrorComponents.seeds` pick only `Component` targets. Every `ComponentInstance.occurrences` has the length of `seeds`; no instance index repeats; no occurrence repeats across instances. `MirrorComponents.results` has the length of `seeds`.
@@ -6152,6 +6611,10 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - A point cloud's `definition` names a product definition whose storage is not `External`, and its `positions` is not empty. Its `normals` and `colors` are each empty or hold one entry per position. Its channels' names are distinct, and each channel holds one value per position.
 - A `LimitsAndFits`'s `form_variance` holds capital letters only. Its letter and its grade are nonblank. A `PmiDimension`'s `tolerance` occurs only where the dimension's quantity is not a `Ratio` (the one its `dimension` gives, and for `Native` its `nominal`'s, §8), and a `Tolerance::Fit` on it only where that quantity is `Length`. An `Area` dimension states no fit. `Tolerance::SingleLimit` on a `PmiDimension` occurs only where its `nominal` is stated. `Basic` may be stated with none. A `PmiDimension`'s `decimals` is the lookup key of a general tolerance by decimal places and occurs on a length or an angle, the quantity `dimension` gives, or for `Native` the nominal's. It needs no nominal. A stated nominal whose quantity is neither a length nor an angle, and a dimension with no length or angle quantity, refuses `decimals`. `Tolerance::General` on a `PmiDimension` occurs only where its targets name one context definition (§8), whose general tolerance states the rule for the quantity, and that rule states an entry: under `ByDecimals` the entry at `decimals`, under `Uniform` the one value, under `Iso2768` a class range that holds the absolute value of the nominal number. A missing nominal number under `Iso2768` is no entry. Targets that name no context definition, or more than one, refuse `General`. The agreement of those definitions is checked where the tolerance is `General`.
 
+**Saved views (§8).**
+- `SavedView.definition` names a product definition of the document. A definition has at most one `home` view. A camera's `eye` and `target` differ, and its `up` is not along the line between them.
+- The data of a `PhysicalMaterial` repeats no source key, and each property's `source` is one of those keys. The two ends of a `thickness` range are in order.
+
 **Products (§8.1).**
 - Where `model` is in scope and the document is not a fragment (§2.1, §2.6), a document that holds a model record holds exactly one definition that is `File` with `source: None`, the root definition, and no occurrence places it (§8.1). Every body of `CadIr.geometry` is listed by exactly one definition's `bodies` and by no `instance_bodies` entry, or by `instance_bodies` entries and by no definition's `bodies` (§8.1). An occurrence's prototype exists. No definition is the prototype of an occurrence that it owns, directly or through the prototypes of its occurrences. An `External` definition has no bodies, occurrences, or scope.
 - Every occurrence placement (`Occurrence.transform`, `NestedOverride.transform`, an override's, a pose) and every `Link.transform` has a nonsingular linear part (Warning: a source may store one, and no target places a solid by it).
@@ -6176,9 +6639,9 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - `ParamRef` references and bindings resolve; parameter dependency cycles are Warnings (D6).
 - Each of `Choice.parameters` resolves to a parameter. A `Choice` with no parameters has a `value`.
 - Every `WorkpieceSelection.workpiece` and `ProcessConstruction.workpiece` indexes the `workpieces` of its operation's setup (a WCS's, of its setup), and of every setup whose operations use a machining feature that holds it; each entry's picks, and each process construction's picks, resolve to entities that workpiece selects, or to design entities where `workpiece` is `None` (part 7). A list of `WorkpieceSelection`s holds at most one whose `workpiece` is absent; a record holds any number of `ProcessConstruction`s and `ProfileGeometry`s without one (FreeCAD `Locations` lists several fixed points). Where every setup that uses one machining feature resolves the workpiece at an index that feature names to bodies, those setups list the same bodies there. A surface belongs to those bodies where a face of one uses it, and a curve where an edge of one uses it.
-- A literal `Linking.lift` is not negative: a lift raises the tool.
-- A `PlungeStrategy.helix_taper` is stated only where `kind`'s value is `Helix`. A `RadiusFrom::Limit` names a role other than its own entry's, that role is stated in the same `radii`, and the `Limit` references of one operation form no cycle. A `RadiusFrom::Positions` occurs only on the `Inner` or `Outer` role and on at most one role of an operation, and no `RadiusFrom::Limit` names a role whose base is `Positions`. A `PassClearance` states at least one of `radial` and `axial`. A literal `LineTurn::Angle`'s `angle` lies from 0° to 90°. A `LineTurn::Angle` is stated only on a lead with no arc (its `arc_radius` not stated or zero), and `LeadAngleFrom::SpindleAxis` only on a `Turning` operation.
-- `StepRule::ConstantEngagement` occurs only in `stepover_rule`. Literal `Technology.closed_pass_overlap` and `HoleDepth.break_through` are not negative, and a `HoleDepth` states at least one field. An operation whose `cycle` states `depth` states a `Bottom` in `heights`, which the depth is measured from (§7.3). Literal `Technology.roughing_pass_count` is at least 1, literal `Tabs.height` and `Tabs.width` are positive, a literal `TabPlacement::PerContour` is at least 1 and a literal `Spacing` positive, an `AtPoints` holds at least one point, and a literal `ChamferCut.width` is not negative.
+- A `Linking.lift` is not negative: a lift raises the tool. The bound is an Error on a literal and a Warning where the parameter record states a cache; the check reads that cache and does not walk configurations.
+- A `PlungeStrategy.helix_taper` is stated only where `kind`'s value is `Helix`. A `RadiusFrom::Limit` names a role other than its own entry's, that role is stated in the same `radii`, and the `Limit` references of one operation form no cycle. A `RadiusFrom::Positions` occurs only on the `Inner` or `Outer` role and on at most one role of an operation, and no `RadiusFrom::Limit` names a role whose base is `Positions`. A `PassClearance` states at least one of `radial` and `axial`. A `LineTurn::Angle`'s `angle` lies from 0° to 90°, an Error on a literal and a Warning where the parameter record states a cache; the check reads that cache and does not walk configurations. A `LineTurn::Angle` is stated only on a lead with no arc (its `arc_radius` not stated or zero), and `LeadAngleFrom::SpindleAxis` only on a `Turning` operation.
+- `StepRule::ConstantEngagement` occurs only in `stepover_rule`. `Technology.closed_pass_overlap` and `HoleDepth.break_through` are not negative, and a `HoleDepth` states at least one field. An operation whose `cycle` states `depth` states a `Bottom` in `heights`, which the depth is measured from (§7.3). `Technology.roughing_pass_count` is at least 1, `Tabs.height` and `Tabs.width` are positive, a `TabPlacement::PerContour` is at least 1 and a `Spacing` positive, an `AtPoints` holds at least one point, and a `ChamferCut.width` is not negative. Each of these bounds on a dimension is an Error on a literal and a Warning where the parameter record states a cache; the check reads that cache and does not walk configurations. An empty `AtPoints` is not a dimension bound.
 - `Operation.cycle` occurs only on an operation whose class is `Drilling` or `Probing`, a `CycleSettings.probe_at` only on a `Probing` one, and on a `Probing` operation `cycle` states `probe_at` and no other field. A `ProbeTarget`, a `Cycle.probe_clearance`, and a `Cycle.probe_overtravel` occur only in a `Probe` cycle, and its widths, diameters, and `FaceAngle.spacing` are positive. A `ToolAxisControl::InPlane.plane` picks one plane, a `ThroughLine.line` one line, and a `NormalToSurface.surfaces` or `AlongRuling.surfaces` at least one face.
 - `Operation.radii`, `Operation.axial`, `Linking.pull_out`, `Linking.pass_clearance`, and `Technology.turning_side` are stated on an operation only where its class is `Turning`, and `Technology.thread_infeed_angle` only where it is `Turning(Threading)`. `Technology.thread_hand` and `thread_depth` are stated on an operation only where its class is `ThreadMilling`, `Turning(Threading)`, `Drilling(Tapping)`, or `Drilling(ThreadDrilling)`, and `helix_rise` only where it is `ThreadMilling` or `Milling(Side)`, the classes whose passes are helical. `Technology.jet_cut` is stated only where the technology's tool is of class `JetCutter`: an operation's through its `tooling`, a preset's its `tool`. An operation marked `unstated` with no `tooling`, and a preset marked `unstated` with no `tool`, can state it (§7).
 - `WcsOrigin::FrameOrigin` occurs only with `WcsOrientation::Frame`. `HeightFrom::Geometry` occurs only in an operation with `Machine` geometry (§7.3).
@@ -6191,7 +6654,7 @@ Validation uses reference lookup and in-IR arithmetic and never refuses a decode
 - A `ProfileCurve` whose carrier is a line, a parabola, or a hyperbola, or a `Transformed` placement of one, states its `range`.
 
 - A needed member is absent only on the record marked `unstated`: a size of a `StockShape` on its setup, `FinishingSteps.count` or `step`, `ChamferCut.width` or `tip_offset`, and `Tabs.height` or `width` on the operation or preset that holds them, and `LineTurn::Angle.angle` on its operation (§7).
-- A tool's literal cutter and insert lengths are positive, except corner radii and tip diameter, which are nonnegative. A literal flute count is positive. An insert's designation letters follow ISO 1832:2012; a cutter does not repeat a dimension stated by its insert.
+- A tool's cutter and insert lengths are positive, except corner radii and tip diameter, which are nonnegative. A flute count is positive. Each bound is an Error on a literal and a Warning where the parameter record states a cache; the check reads that cache and does not walk configurations. An insert's designation letters follow ISO 1832:2012; a cutter does not repeat a dimension stated by its insert.
 
 **Caches (K2).** Where reference lookup, adjacency, or in-IR arithmetic decides it, and, for a cache of a state, a sketch, or a toolpath, where that record's status is `Current`. Each rule in this list is a Warning. Where a rule states no tolerance, it compares lengths within the linear tolerance, angles within the angular tolerance, and other numbers within a relative 1e-9; an angle between directions that the end points of segments give is compared within the angular tolerance plus, for each such segment, twice the linear tolerance over its length, since each end point is known within the linear tolerance. The distance between two lines that are parallel within that angle agrees where it lies between the least and the greatest distance from an end of a segment to the other line, or from a point of an unbounded line to the other unbounded line; the line of a segment is known beyond its ends only within what the linear tolerance leaves of its direction. No cache check evaluates geometry the IR does not hold in closed form: a tangent plane, a curvature, a projection, or an intersection with a curved carrier.
 - a parameter value against a literal expression; a neutral expression that depends on no measure, in its own tree or through the parameters it references, against its cached value where its evaluation has a value (§5.13), within the linear tolerance for lengths, the angular tolerance for angles, and 1e-9 otherwise (relative above a magnitude of 1, absolute below it, where operands that cancel leave a rounding error in place of zero); an angle parameter that at least one dimension binds, and that every dimension binding it binds as the angle of a rotation step (`PostStep::Rotate`, `PostStep::AxisRotate`), agrees modulo whole turns: a value any whole number of turns from the other is the same rotation (a cached −90° against an expression of 270° or of 630°). No value that depends on a measure is checked: the source evaluates a measure with a kernel and stores it at its own precision (§5.13);
@@ -6367,7 +6830,7 @@ The meaning of each fact below is typed from stored files or public vendor docum
 11. **Fusion symmetric measure.** Fusion's symmetric-extent measure (`isFullLength`). A Fusion file may store the distance per side. Decides `SymmetricMeasure` for Fusion; until then `measure: None`, with the stored distance unconverted, which only a Fusion writer writes (§2.4). Would settle it: symmetric extrudes' stored extents set against their distances and flags, with both values of the flag.
 12. **Fusion pipe section carrier.** Where Fusion stores a pipe's section type (unread in the two bytes after the operation and within two references of the pipe scope). Decides `SectionShape` when saved topology is ambiguous; until then: `SectionShape::Native("f3d:pipe-section")` with `f3d:section_size` (§6.3). Would settle it: stored Fusion pipes spanning each section type (comparing records alongside before/after states where stored); every known stored file holds only one value.
 13. **SolidWorks sweep orientation.** Where SolidWorks stores a sweep's path alignment, which `SweepOrientation` types (§6.3). The record's name, head, references, and counts are read, with no varying option field in the 64 bytes after its class name; the decoder writes fixed values. The record is framed this far and no further. Decides the SolidWorks decoder's `SweepControls.orientation`; until then `None`, with `sldprt:sweep_orientation`. Would settle it: a file whose surface sweeps follow quarter-turn helices with rectangular profiles, whose stored end sections separate follow path from keep normal constant, read with their option bytes.
-14. **SolidWorks dome flags.** Where SolidWorks stores a dome's concave, elliptical, and continuous flags (§6.4). Heights and cap surfaces are read (§6.4); the record's flag bytes are not framed. Decides `Dome.concave` and `shape` for SolidWorks; until then `None`, with the record's flag bytes as `sldprt:dome_flags`. Would settle it: a concave dome and an elliptical dome on one model, their records set against the convex default.
+14. **SolidWorks dome flags.** Where SolidWorks stores a dome's concave, elliptical, and continuous flags (§6.4). Heights and cap surfaces are read (§6.4); the record's flag bytes are not framed. Decides `Dome.concave` and `shape` for SolidWorks. Until then a dome whose closing bytes are all zero is read as convex and of the default form, under a loss, and any other dome states `None`. Would settle it: a concave dome and an elliptical dome on one model, their records set against the convex default.
 15. **SolidWorks slot length scheme.** Which stored field holds a Hole Wizard slot's length scheme, arc centre to arc centre or tangent to tangent (§6.4). A slot's end half-cylinders fit one scheme only; RawType 61 occurs with both. Decides how the SolidWorks decoder reads `SlotLength`; until then it reads the scheme from the end arcs of the stored state where it holds them, marked `derived`, and states `None` elsewhere. Would settle it: slots' Hole Wizard records grouped by the scheme their end arcs show.
 16. **Fusion side offsets from curved targets.** The sign of a Fusion `Side1Offset` or `Side2Offset` on a to-object target that is curved, or whose faces show both orientations. Fusion offsets the surface of the target along its outward normal (§6.3), so the offset is a `Distance` (§6), and its sign on a plane is that of the normal along the side's direction; a curved face has no single such sign. Decides the sign that the Fusion decoder states; until then `offset: None` with `f3d:Side1Offset` and `f3d:Side2Offset`. Would settle it: a rule that takes the sign at the part of the face that the extrude reaches.
 17. **Fusion web thickness end.** Which of Fusion's web and rib thickness ends, "bottom" (the default) or "top", is the end where the wall meets the material it grows to. Without a draft both readings give the same wall; ribs of the older form have no draft parameter. Decides the Fusion decoder's `Rib.thickness_at` (§6.3); until then `f3d:thickness_start`. Would settle it: a drafted web or rib, its wall widths at both ends set against its thickness.
@@ -6430,7 +6893,7 @@ The meaning of each fact below is typed from stored files or public vendor docum
 72. **Instance bodies.** The Inventor decoder states the carrier for `instance_bodies` (§8.1) for the changed solids of an assembly's own features whose participant bodies join; the carrier stays unread for Creo cut faces and for changed solids whose context path names an occurrence the document does not transfer. The weld bead bodies of an Inventor weldment are not instance bodies: the decoder states them as bodies of the root definition, in the root definition's coordinates, when the weldment record joins them under the gate of the changed solids. A decoder that establishes the instance bodies and their coordinates can state them.
 74. **Fusion mesh carriers.** What the 16 matrix floats of a Fusion plane cut do to its selected plane, which side a trim at a planar face or an origin plane keeps, and which mesh-section sketch records store its curves (§6.6). The floats are the identity where the cut takes the selected plane, and the convention, unit, and frame of others are unread; sections name the target sketch. Decides `plane`, `flip`, and section curves; until then: floats other than the identity give `plane: None` with `f3d:plane_cut_matrix` and `f3d:plane_cut_plane`, `flip` follows the plane's normal as at a work plane, with a loss, and sketch entities are read directly. Would settle it: stored mesh plane cuts whose plane is moved in the cut, and trims at a face and at an origin plane, compared against output meshes, plus a mesh section with known section curves.
 75. **Fusion combine new component.** Which occurrence a Fusion combine's new component is (§6.5). The new-component Boolean is read; the browser node it names is not joined to an occurrence or a definition. Decides the Fusion decoder's `new_component`; until then `None` with the native option `f3d:combine_new_component`. Would settle it: a combine into a new component, its browser node joined to the occurrence in the state after it.
-76. **Fusion inserts and transfers not joined.** Which occurrences a Fusion Component Insert or DerivedInstance places, and which occurrence a copy or cut-and-paste names, where the decoder does not join the scope's relation or occurrence record (§6.7). Decides the Fusion decoder's `Place` and `PlaceSet`; until then `Unresolved { family: Place }` or `Unresolved { family: PlaceSet }`, a `PlaceSet` whose members are partly joined with the rest as `f3d:insert_members`, and a copy or cut-and-paste whose occurrence is not read `FeatureOperation::Native` with its fields as native options. Would settle it: inserts and pastes whose relation records are joined through their references to the occurrences in the state after them.
+76. **Fusion inserts and transfers not joined.** Which occurrences a Fusion Component Insert or DerivedInstance places, and which occurrence a copy or cut-and-paste names, where the decoder does not join the scope's relation or occurrence record (§6.7). Decides the Fusion decoder's `Place` and `PlaceSet`; until then `Unresolved { family: Place }` or `Unresolved { family: PlaceSet }`, a `PlaceSet` whose members are partly joined with the rest as `f3d:insert_members`, a copy whose occurrence is not read `Unresolved { family: Place }` with its fields as native options, and a cut-and-paste whose occurrence is not read `FeatureOperation::Native` with its fields as native options. Would settle it: inserts and pastes whose relation records are joined through their references to the occurrences in the state after them.
 77. **Fusion emboss with no depth.** Whether a Fusion emboss whose stored depth is 0 or absent raises or sinks its profile (§6.4). The depth's sign states the effect where it is not 0. Decides the Fusion decoder's `effect`; until then `EmbossEffect::Native("f3d:wrap_unresolved")` with the depth as `f3d:wrap_depth`. Would settle it: Fusion embosses with a depth of 0, their result faces set against the profile.
 78. **Fusion path pattern spacing not read.** The count or the distance of a Fusion path pattern where the decoder does not read it: a settings record whose placement controls are unavailable, or a count or distance owner it does not join (§6.5). The distance type states `Pitch` or `Span`, and the decoder states the one it reads (§6.5). Decides the Fusion decoder's other member of the `run` spacing; until then it is absent and the feature is marked `unstated`, and where the distance type is not read the spacing is `Spacing::Native("f3d:path_spacing")` with the values it reads as native options. Would settle it: path patterns whose settings records and owners are joined, the count and distance read from them set against the stored instances.
 79. **Fusion flange width not read.** Edge flange widths on unjoined width owners or reference-framed width records whose offset pair is unread (§6.6). A reference-framed record that names no boundary and no offset spans the full edge when its scope owns no `EdgeWidth` parameter. Typed forms exist in `FlangeWidth`. Decides Fusion's `width`; until then: `width: None` keeping read values as native options. Would settle it: stored reference-framed Fusion flanges with a symmetric, a two-sided and an offset width compared against built faces.

@@ -2,6 +2,8 @@
 //! The v11 design of a Rhino document's history records (§5.2: the records
 //! are members of one unordered `Group`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -76,7 +78,7 @@ pub(crate) fn project(
     natives: &[PendingNative],
     ir: &CadIr,
 ) -> Result<Design, CodecError> {
-    let (keys, _) = record_keys(records);
+    let (keys, _) = record_keys(records)?;
     let ids = keys
         .iter()
         .map(|key| FeatureId::mint(feature_id_text(key)).map_err(CodecError::malformed))
@@ -127,7 +129,7 @@ pub(crate) fn project(
                 unread: missing,
                 ..
             } = values;
-            unread.add(&missing);
+            unread.add(&missing)?;
             features.push(native_feature(
                 id,
                 None,
@@ -159,7 +161,9 @@ pub(crate) fn project(
             ctx.charge_entities(1, "project Rhino v11 native object feature")?;
             members.insert(Member::Feature(pending.id.clone()));
             if pending.unstated.is_some() {
-                unplaced += 1;
+                unplaced = unplaced.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Rhino v11 native object count overflow")
+                })?;
             }
             let mut native_options = pending.native_options.clone();
             for (key, picks) in &pending.picks {
@@ -227,16 +231,28 @@ struct Unread {
 
 impl Unread {
     fn any(&self) -> bool {
-        self.unformed + self.unbound + self.failed + self.opaque + self.chains != 0
+        self.unformed != 0
+            || self.unbound != 0
+            || self.failed != 0
+            || self.opaque != 0
+            || self.chains != 0
     }
 
-    fn add(&mut self, other: &Self) {
-        self.unformed += other.unformed;
-        self.unbound += other.unbound;
-        self.failed += other.failed;
-        self.opaque += other.opaque;
-        self.chains += other.chains;
-        self.repairs += other.repairs;
+    fn bump(field: &mut usize, delta: usize) -> Result<(), CodecError> {
+        *field = field
+            .checked_add(delta)
+            .ok_or_else(|| CodecError::malformed("Rhino v11 history unread count overflow"))?;
+        Ok(())
+    }
+
+    fn add(&mut self, other: &Self) -> Result<(), CodecError> {
+        Self::bump(&mut self.unformed, other.unformed)?;
+        Self::bump(&mut self.unbound, other.unbound)?;
+        Self::bump(&mut self.failed, other.failed)?;
+        Self::bump(&mut self.opaque, other.opaque)?;
+        Self::bump(&mut self.chains, other.chains)?;
+        Self::bump(&mut self.repairs, other.repairs)?;
+        Ok(())
     }
 
     fn losses(&self) -> Vec<LossNote> {
@@ -398,7 +414,9 @@ impl Values<'_, '_, '_, '_> {
             } else {
                 format!("value_{}_{}", value.id, repeat)
             };
-            *repeat += 1;
+            *repeat = repeat
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Rhino v11 history value repeat overflow"))?;
             self.options
                 .integer(&format!("{key}.type"), value.value.type_code())?;
             self.value(&key, &value.value)?;
@@ -457,7 +475,7 @@ impl Values<'_, '_, '_, '_> {
             Value::PolyEdges(values) => self.elements(key, values, Self::polyedge),
             Value::SubdEdgeChains(values) => self.elements(key, values, Self::subd_edge_chain),
             Value::Opaque { .. } => {
-                self.unread.opaque += 1;
+                Unread::bump(&mut self.unread.opaque, 1)?;
                 Ok(())
             }
         }
@@ -555,7 +573,7 @@ impl Values<'_, '_, '_, '_> {
     fn subd_edge_chain(&mut self, prefix: &str, value: &SubdEdgeChain) -> Result<(), CodecError> {
         self.object(&format!("{prefix}.subd"), &value.subd_id)?;
         let Some(edges) = &value.edges else {
-            self.unread.chains += 1;
+            Unread::bump(&mut self.unread.chains, 1)?;
             return Ok(());
         };
         self.elements(&format!("{prefix}.edge"), edges, |this, prefix, edge| {
@@ -573,22 +591,23 @@ impl Values<'_, '_, '_, '_> {
         self.options
             .set(&format!("{prefix}.class"), uuid(&value.class_id))?;
         if !crate::curves::supported_class(value.class_id) {
-            self.unread.unformed += 1;
+            Unread::bump(&mut self.unread.unformed, 1)?;
             return Ok(());
         }
         let Some(scale) = self.source.scale else {
-            self.unread.unbound += 1;
+            Unread::bump(&mut self.unread.unbound, 1)?;
             return Ok(());
         };
         match self.embedded(prefix, value, scale) {
             Ok(Stated::Whole) => Ok(()),
             Ok(Stated::Part) => {
-                self.unread.unformed += 1;
+                Unread::bump(&mut self.unread.unformed, 1)?;
                 Ok(())
             }
-            Err(GeometryError::Codec(error @ CodecError::ResourceLimit(_))) => Err(error),
-            Err(_) => {
-                self.unread.failed += 1;
+            Err(error) => {
+                // discarded-value: non-limit embedded geometry error increments unread.failed
+                let _ = error.unless_limit()?;
+                Unread::bump(&mut self.unread.failed, 1)?;
                 Ok(())
             }
         }
@@ -607,6 +626,8 @@ impl Values<'_, '_, '_, '_> {
         if value.class_id == crate::curves::curve_on_surface::CLASS {
             let value =
                 crate::curves::curve_on_surface::decode(ctx, data, range, scale, archive, 0)?;
+            Unread::bump(&mut self.unread.repairs, value.warnings.len())
+                .map_err(GeometryError::Codec)?;
             let options = &mut self.options;
             options
                 .text(&format!("{prefix}.form"), "curve_on_surface")
@@ -645,7 +666,8 @@ impl Values<'_, '_, '_, '_> {
                 })
                 .map(|()| Stated::Whole),
             DecodedGeometry::PointCloud(cloud) => {
-                self.unread.repairs += cloud.warnings.len();
+                Unread::bump(&mut self.unread.repairs, cloud.warnings.len())
+                    .map_err(GeometryError::Codec)?;
                 let stated = if cloud.has_channels {
                     Stated::Part
                 } else {

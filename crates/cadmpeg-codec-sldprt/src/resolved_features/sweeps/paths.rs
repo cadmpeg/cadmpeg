@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::sketch_lists::{
     curve_form, external_record, identifier_trailer_line, listed_entity, record_role,
     record_selector, spatial_coordinates_at, ChordTest, CurveForm, ListedRecord, SketchRecordLists,
@@ -5,7 +7,7 @@ use super::super::sketch_lists::{
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
-use crate::stored::{self, NATIVE_TO_IR};
+use crate::stored;
 use cadmpeg_ir::design::regions::chains::{bounds_area, path};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -13,7 +15,7 @@ use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 
-const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-6;
+pub(crate) const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-6;
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
 const SAME_KNOT_TOLERANCE: f64 = 1.0e-12;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
@@ -40,24 +42,33 @@ pub(super) struct Curve<G> {
     pub(super) assumed: Option<Assumption>,
 }
 
-pub(super) fn same_line(left: &SpatialSketchGeometry, right: &SpatialSketchGeometry) -> bool {
+/// Whether two configuration lanes state the same point: they can differ in
+/// the last digits of a coordinate.
+pub(in crate::resolved_features) fn same_point(left: Point3, right: Point3) -> bool {
+    let apart = left.vector_from(right);
+    [apart.x, apart.y, apart.z]
+        .iter()
+        .all(|apart| apart.abs() <= SAME_CURVE_TOLERANCE_MM)
+}
+
+pub(in crate::resolved_features) fn same_line(
+    left: &SpatialSketchGeometry,
+    right: &SpatialSketchGeometry,
+) -> bool {
     use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition as Definition;
 
-    let near = |left: Point3, right: Point3| {
-        let apart = left.vector_from(right);
-        [apart.x, apart.y, apart.z]
-            .iter()
-            .all(|apart| apart.abs() <= SAME_CURVE_TOLERANCE_MM)
-    };
     let (Definition::Line { start, end }, Definition::Line { start: a, end: b }) =
         (left.definition(), right.definition())
     else {
         return false;
     };
-    near(start.get(), a.get()) && near(end.get(), b.get())
+    same_point(start.get(), a.get()) && same_point(end.get(), b.get())
 }
 
-pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
+pub(in crate::resolved_features) fn same_curve(
+    left: &SketchGeometry,
+    right: &SketchGeometry,
+) -> bool {
     let near = |left: Point2, right: Point2| {
         (left.u - right.u).abs() <= SAME_CURVE_TOLERANCE_MM
             && (left.v - right.v).abs() <= SAME_CURVE_TOLERANCE_MM
@@ -85,7 +96,7 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
             },
         ) => {
             let apart = |left: f64, right: f64| {
-                let turn = (left - right).rem_euclid(std::f64::consts::TAU);
+                let turn = f64::rem_euclid(left - right, std::f64::consts::TAU);
                 turn.min(std::f64::consts::TAU - turn) * radius.get()
             };
             same_circle(
@@ -184,7 +195,7 @@ pub(super) fn planar(
             &lists,
             offset,
             &|_| true,
-            &|[u, v]| Some(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR)),
+            &super::super::grid::native_millimetres,
             ChordTest::Waived,
             classes,
         )?

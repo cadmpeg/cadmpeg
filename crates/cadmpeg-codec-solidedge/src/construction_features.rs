@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::body_records::RecordedBody;
 use crate::extents::{
     charge_external_vertex, charge_key_point, ends_at_key_points, extrusion, finite_depth,
     key_point_limit, optional_slot, slot, FeatureSlots, KIND_KEY_POINT,
@@ -22,7 +25,7 @@ use crate::sketches::{profiles_selection, LOFT_SECTION_STRIDE};
 use crate::slots::{
     has_slot_header, is, named, profile_side, single_side,
     ScalarSlot::{Double, Measure},
-    SIDE_BOTH,
+    SIDE_BOTH, SLOT_HEADER_LEN,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -35,18 +38,36 @@ use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, SheetOutput, SolidOutput, SymmetricMeasure,
 };
+use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeSelections, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+/// The option that names the bodies a feature made (§6.6, §12.1).
+pub(crate) const RESULT_BODY: &str = "result_body";
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
+const FACE_OFFSET_NAME: &[u8] = b"SEFaceOffsetAssocFunction\0";
+
+const FACE_OFFSET_SOURCE: usize = 40;
+const FACE_OFFSET_FACES: usize = 68;
+const FACE_OFFSET_MODE: usize = 124;
+const FACE_OFFSET_DISTANCE: usize = 152;
+const FACE_OFFSET_OPTION_1: usize = 208;
+const FACE_OFFSET_OPTION_2: usize = 236;
+const FACE_OFFSET_OPTION_3: usize = 264;
+const FACE_OFFSET_SIDE: usize = 336;
 
 fn function_end(bytes: &[u8]) -> Option<usize> {
     counted_name_end(bytes, b"JMOffsetSurfaceAssocFunc\0")
+}
+
+fn face_offset_end(bytes: &[u8]) -> Option<usize> {
+    counted_name_end(bytes, FACE_OFFSET_NAME)
 }
 
 /// An offset whose operands read, and what its losses state.
@@ -58,25 +79,44 @@ struct ReadOffset {
     side_unread: Option<String>,
 }
 
-/// The sign of the distance along the outward face normals (§12.1).
-fn offset_sign(slots: &FeatureSlots<'_, '_>) -> Result<f64, String> {
-    let side = slots.scalar(construction_offset_slots::SIDE, "offset side", Double)?;
-    Ok(if single_side(side)? { -1.0 } else { 1.0 })
+/// The slot offsets of one offset-surface or face-offset feature after its name.
+struct OffsetSlots {
+    source: usize,
+    faces: usize,
+    distance: usize,
+    side: usize,
 }
 
-fn read_offset(
+const OFFSET_SLOTS: OffsetSlots = OffsetSlots {
+    source: construction_offset_slots::SOURCE,
+    faces: construction_offset_slots::FACES,
+    distance: construction_offset_slots::DISTANCE,
+    side: construction_offset_slots::SIDE,
+};
+
+const FACE_OFFSET_SLOTS: OffsetSlots = OffsetSlots {
+    source: FACE_OFFSET_SOURCE,
+    faces: FACE_OFFSET_FACES,
+    distance: FACE_OFFSET_DISTANCE,
+    side: FACE_OFFSET_SIDE,
+};
+
+fn read_offset_operands(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
+    layout: &OffsetSlots,
+    result: OffsetResult,
+    native_options: BTreeMap<CodecName, NativeOption>,
 ) -> Result<ReadOffset, String> {
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let distance = slots.scalar(
-        construction_offset_slots::DISTANCE,
-        "surface offset distance",
-        Measure,
-    )?;
-    let (sign, side_unread) = match offset_sign(&slots) {
+    let distance = slots.scalar(layout.distance, "surface offset distance", Measure)?;
+    let (sign, side_unread) = match slots
+        .scalar(layout.side, "offset side", Double)
+        .and_then(single_side)
+        .map(|side| if side { -1.0 } else { 1.0 })
+    {
         Ok(sign) => (sign, None),
         Err(reason) => (1.0, Some(reason)),
     };
@@ -89,12 +129,12 @@ fn read_offset(
     let distance = Some(Dimension::Literal(
         Length::new(distance * MM_PER_M).ok_or("the offset distance is out of range")?,
     ));
-    let source = slot(object, end, construction_offset_slots::SOURCE)?;
+    let source = slot(object, end, layout.source)?;
     let (_, source_class) = named(cluster, types, source, "offset source")?;
     if !matches!(source_class, "CLSID_JMPart" | "CLSID_JMConstruction") {
         return Err("the offset source has an unsupported class".into());
     }
-    let proxy = slot(object, end, construction_offset_slots::FACES)?;
+    let proxy = slot(object, end, layout.faces)?;
     let (proxy_object, proxy_class) = named(cluster, types, proxy, "offset faces")?;
     if proxy_class != PROXY_CLASS {
         return Err("the offset faces object is not a topology proxy".into());
@@ -112,13 +152,65 @@ fn read_offset(
             distance,
             ..OffsetSet::new(faces)
         }],
-        ..Offset::new(OffsetResult::Copy(SheetOutput::new()))
+        native_options,
+        ..Offset::new(result)
     }));
     Ok(ReadOffset {
         operation,
         faces_read,
         side_unread,
     })
+}
+
+fn read_offset(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<ReadOffset, String> {
+    read_offset_operands(
+        cluster,
+        types,
+        object,
+        end,
+        &OFFSET_SLOTS,
+        OffsetResult::Copy(SheetOutput::new()),
+        BTreeMap::new(),
+    )
+}
+
+fn read_face_offset(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<ReadOffset, String> {
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let mut native_options = BTreeMap::new();
+    for (name, after) in [
+        ("face_offset_mode", FACE_OFFSET_MODE),
+        ("face_offset_option_1", FACE_OFFSET_OPTION_1),
+        ("face_offset_option_2", FACE_OFFSET_OPTION_2),
+        ("face_offset_option_3", FACE_OFFSET_OPTION_3),
+    ] {
+        if let Ok(value) = slots.scalar(after, name, Double) {
+            if let (Some(key), Some(real)) = (
+                CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name),
+                FiniteReal::new(value),
+            ) {
+                native_options.insert(key, NativeOption::Real(Dimension::Literal(real)));
+            }
+        }
+    }
+    read_offset_operands(
+        cluster,
+        types,
+        object,
+        end,
+        &FACE_OFFSET_SLOTS,
+        OffsetResult::Move {},
+        native_options,
+    )
 }
 
 /// The slots of one direction of an extruded surface.
@@ -163,9 +255,6 @@ fn read_direction(
     Ok((side, limit))
 }
 
-/// The length of the header in front of a slot identifier.
-const SLOT_HEADER_LEN: usize = 8;
-
 /// The limit of the second direction, which runs opposite to `side`. `None`
 /// where the surface stores one direction. Other data lies at these offsets in
 /// older releases, so only a slot behind its header counts.
@@ -182,8 +271,11 @@ fn read_second_limit(
         SECOND_DIRECTION.side,
         SECOND_DIRECTION.extent,
     ] {
+        let rel = after
+            .checked_sub(SLOT_HEADER_LEN)
+            .ok_or_else(|| "second direction slot offset underflow".to_owned())?;
         let headed = end
-            .checked_add(after - SLOT_HEADER_LEN)
+            .checked_add(rel)
             .is_some_and(|at| has_slot_header(object.bytes, at));
         stored |= headed && optional_slot(object, end, after)?.is_some();
     }
@@ -508,7 +600,17 @@ pub(crate) fn project(
         let Some(object) = cluster.object(entry.object) else {
             continue;
         };
-        let Some(end) = function_end(object.bytes) else {
+        let (read, label) = if let Some(end) = function_end(object.bytes) {
+            (
+                read_offset(cluster, types, &object, end),
+                "the counted offset-surface function is read as a copy offset",
+            )
+        } else if let Some(end) = face_offset_end(object.bytes) {
+            (
+                read_face_offset(cluster, types, &object, end),
+                "the face-offset function is read as an in-place face offset",
+            )
+        } else {
             continue;
         };
         let Some(feature) = ir
@@ -519,7 +621,7 @@ pub(crate) fn project(
         else {
             continue;
         };
-        let projected = match read_offset(cluster, types, &object, end) {
+        let projected = match read {
             Ok(read) => {
                 let unresolved = if read.faces_read {
                     "the output closure is"
@@ -539,10 +641,12 @@ pub(crate) fn project(
                         format!("{reason}, so the offset is stated along the outward face normals")
                     },
                 );
-                losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!(
-                    "feature object {:#x}: the counted offset-surface function is read as a copy offset; {direction}; {unresolved} not resolved",
-                    entry.object
-                )));
+                losses.push(
+                    SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!(
+                        "feature object {:#x}: {label}; {direction}; {unresolved} not resolved",
+                        entry.object
+                    )),
+                );
                 Ok((read.operation, !read.faces_read))
             }
             Err(reason) => Err((
@@ -551,5 +655,81 @@ pub(crate) fn project(
             )),
         };
         apply(feature, projected, losses);
+    }
+}
+
+/// The [`RESULT_BODY`] option for the bodies `made`. A body without a stored
+/// shape keeps its native identifier only.
+pub(crate) fn result_body_option(
+    made: &BTreeSet<u32>,
+    keys: &BTreeMap<u32, BodyId>,
+) -> Option<(CodecName, NativeOption)> {
+    let picks = made
+        .iter()
+        .map(|body| Picked {
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("solidedge"),
+                value: NativeNameValue::Integers(vec![i64::from(*body)]),
+            }),
+            resolved: keys
+                .get(body)
+                .map(|body| vec![EntityRef::Body(body.clone())]),
+            ..Picked::new(PickTarget::Native { within: None })
+        })
+        .collect();
+    Some((
+        CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), RESULT_BODY)?,
+        NativeOption::Selection(Selection::named(Anchor::Current, picks).ok()?),
+    ))
+}
+
+/// State the bodies that each offset made, from the construction body
+/// records `records` (§12.3). An offset that is stated as suppressed made none.
+pub(crate) fn state_result_bodies(
+    listed: &[Listed],
+    records: &[RecordedBody],
+    keys: &BTreeMap<u32, BodyId>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    for entry in listed.iter().filter(|entry| entry.suppressed != Some(true)) {
+        let (named, by_list): (Vec<_>, Vec<_>) = records
+            .iter()
+            .filter(|record| {
+                record.creator.map_or_else(
+                    || record.features.contains(&entry.object),
+                    |creator| creator == entry.object,
+                )
+            })
+            .partition(|record| record.creator.is_some());
+        let made: BTreeSet<_> = named
+            .iter()
+            .chain(&by_list)
+            .map(|record| record.body_id)
+            .collect();
+        if made.is_empty() {
+            continue;
+        }
+        let Some(feature) = ir
+            .design
+            .features
+            .iter_mut()
+            .find(|feature| feature.id == feature_id(entry.object))
+        else {
+            continue;
+        };
+        if let FeatureOperation::Offset(offset) = &mut feature.definition.operation {
+            if !matches!(offset.result, OffsetResult::Copy(_)) {
+                continue;
+            }
+            offset
+                .native_options
+                .extend(result_body_option(&made, keys));
+            if !by_list.is_empty() {
+                losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(
+                    "a construction body record states no creator identifier and lists the offset; the offset is assumed to have made the body",
+                ).with_entity(feature_id(entry.object).to_string()));
+            }
+        }
     }
 }

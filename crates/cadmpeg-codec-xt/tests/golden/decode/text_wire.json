@@ -266,18 +266,6 @@
           "entity": "derived",
           "fields": {},
           "kind": "entity"
-        },
-        "xt:s0:pt#0": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "xt:s0:pt#1": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
         }
       },
       "provenance": {

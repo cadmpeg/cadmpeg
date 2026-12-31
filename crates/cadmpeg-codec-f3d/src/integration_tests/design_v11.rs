@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A decoded Fusion design states its timeline in the v11 design layer.
 
-use crate::test_support::{lp_ascii, push_reference_u64};
+use crate::test_support::push_reference_u64;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::report::check::Check;
+use cadmpeg_test_support::bytes::push_lp;
 use std::io::{Cursor, Read, Write};
 
 fn position_design() -> Vec<u8> {
@@ -55,9 +57,9 @@ fn timeline_design_on(
     placement[4..7].copy_from_slice(b"256");
     bulk.extend(placement);
     let timeline_at = bulk.len();
-    lp_ascii(&mut bulk, "263");
+    push_lp(&mut bulk, "263");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     push_reference_u64(&mut bulk, 500);
     bulk.extend_from_slice(&u32::try_from(items.len()).unwrap().to_le_bytes());
@@ -227,7 +229,6 @@ fn timeline_group(record: u32, ordinal: u32, members: &[u32], label: &str) -> Ve
 #[test]
 fn timeline_groups_are_folders_and_no_features() {
     const GROUP: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
-    const GROUP_BASE: &str = "CB844AB6-240D-4fc9-9C9F-3679DC896D6F";
     const GROUND: &str = "21E03EC1-0E53-406D-A852-6D088D4D1E95";
     let bytes = timeline_design_on(
         crate::test_support::assembly_fixture::f3d_without_brep(
@@ -237,7 +238,13 @@ fn timeline_groups_are_folders_and_no_features() {
         ),
         &[800, 500, 801, 900],
         &[
-            (GROUP, GROUP_BASE, 2, "Fusion", &[800, 801, 802]),
+            (
+                GROUP,
+                DATA_MODEL_BASE_TYPE_GUID,
+                2,
+                "Fusion",
+                &[800, 801, 802],
+            ),
             (GROUND, "", 0, "Fusion", &[900]),
         ],
         &[
@@ -328,7 +335,7 @@ fn a_group_whose_members_are_no_run_has_no_folder() {
         &[800, 500],
         &[(
             "A917FE80-93D6-45AD-B741-93BB1ACA5E61",
-            "CB844AB6-240D-4fc9-9C9F-3679DC896D6F",
+            DATA_MODEL_BASE_TYPE_GUID,
             2,
             "Fusion",
             &[800],
@@ -431,9 +438,9 @@ fn reciprocal_hole_design(
     bulk.extend_from_slice(&tail);
     indexed_header(&mut bulk, *b"260", 12);
     let timeline_at = cadmpeg_core::decode::u64_from_index(bulk.len());
-    lp_ascii(&mut bulk, "257");
+    push_lp(&mut bulk, "257");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     push_reference_u64(&mut bulk, 12);
     bulk.extend_from_slice(&1u32.to_le_bytes());

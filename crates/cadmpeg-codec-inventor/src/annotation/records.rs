@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record grammars of part annotations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -101,16 +103,14 @@ pub(super) const PAIR_RELATION: [u8; 16] = [
 pub(super) const EDGE_ITEM: [u8; 16] = [
     0x6a, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
-pub(super) const WORK_AXIS: [u8; 16] = crate::sketch::spatial::WORK_AXIS_TYPE;
+pub(super) const WORK_AXIS: [u8; 16] = crate::pmdc::class_offsets::WORK_AXIS_TYPE;
 pub(super) const GEOMETRY_LINK: [u8; 16] = [
     0x97, 0x11, 0x32, 0x7c, 0x5a, 0x4b, 0x08, 0xdd, 0x9a, 0x44, 0x21, 0xb6, 0x52, 0x00, 0xc2, 0x5e,
 ];
 pub(super) const GEOMETRY: [u8; 16] = [
     0xa4, 0x26, 0x0c, 0xf1, 0x3b, 0x48, 0x84, 0x0a, 0xa3, 0xaf, 0x85, 0xaa, 0xad, 0xaf, 0xf6, 0x5d,
 ];
-pub(super) const PLANE: [u8; 16] = [
-    0x42, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(super) const PLANE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
 pub(super) const FACE_SELECTOR: [u8; 16] = [
     0x68, 0x05, 0xba, 0x23, 0x32, 0x46, 0x11, 0xfa, 0xf6, 0x72, 0x5e, 0xbb, 0x87, 0xbd, 0xfd, 0x05,
 ];
@@ -311,7 +311,11 @@ pub(super) fn owner(
             Some(INTENT) if styles == 0 && reference.qualified() => {
                 intents.push(ordinal(reference, "intent")?);
             }
-            Some(STYLE) if reference.qualified() => styles += 1,
+            Some(STYLE) if reference.qualified() => {
+                styles = styles.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("Inventor annotation style count overflows")
+                })?;
+            }
             _ if measure == Measure::HoleNote && styles > 0 => break,
             _ => {
                 return Err(CodecError::malformed(
@@ -363,7 +367,14 @@ fn diameter_owner(segment: &Segment<'_>, payload: View<'_>) -> Result<Owner, Cod
     let reference = |offset: usize| {
         View::u32_le_at(body, offset)
             .map(PmDcReference::from_packed)
-            .ok_or_else(|| CodecError::malformed("truncated Inventor diameter owner"))
+            .ok_or_else(|| {
+                let position = payload
+                    .start()
+                    .checked_add(segment.state_header_len())
+                    .and_then(|base| base.checked_add(offset))
+                    .unwrap_or(offset);
+                CodecError::truncated(payload.location_at(position), "diameter owner reference")
+            })
     };
     let first = if segment.version >= 28 {
         diameter_v28::FIRST_REFERENCE
@@ -375,9 +386,15 @@ fn diameter_owner(segment: &Segment<'_>, payload: View<'_>) -> Result<Owner, Cod
     let expected = [DIAMETER_LAYOUT, VALUE, INTENT, STYLE, STYLE];
     let mut ordinals = [0; 5];
     for ((slot, type_id), ordinal) in expected.iter().enumerate().zip(&mut ordinals) {
+        let offset = slot
+            .checked_mul(4)
+            .and_then(|delta| references.checked_add(delta))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor diameter owner reference offset overflows")
+            })?;
         *ordinal = expect_type(
             segment,
-            reference(references + 4 * slot)?,
+            reference(offset)?,
             &[*type_id],
             "diameter owner reference",
         )?;
@@ -522,8 +539,14 @@ fn thread_note(ctx: &DecodeContext<'_>, segment: &Segment<'_>, tail: &[u8]) -> O
                 reference.qualified() && segment.target_type(reference) == Some(PARAMETER)
             })
     };
-    let start =
-        (0..tail.len()).find(|offset| (0..4).all(|index| parameter_at(offset + 4 * index)))?;
+    let start = (0..tail.len()).find(|offset| {
+        (0_usize..4).all(|index| {
+            index
+                .checked_mul(4)
+                .and_then(|delta| offset.checked_add(delta))
+                .is_some_and(parameter_at)
+        })
+    })?;
     let (designation, designation_start) = counted_text_before(ctx, tail, start)?;
     let (size, _) = counted_text_before(ctx, tail, designation_start)?;
     let Designation::Metric { diameter, pitch } = Designation::read(&designation)? else {
@@ -589,8 +612,9 @@ fn counted_text_before(
     tail: &[u8],
     end: usize,
 ) -> Option<(String, usize)> {
-    let mut texts = (1..=MAX_THREAD_TEXT_UNITS).filter_map(|units| {
-        let start = end.checked_sub(4 + 2 * units)?;
+    let mut texts = (1_usize..=MAX_THREAD_TEXT_UNITS).filter_map(|units| {
+        let byte_len = units.checked_mul(2)?.checked_add(4)?;
+        let start = end.checked_sub(byte_len)?;
         if View::u32_le_at(tail, start)? != u32::try_from(units).ok()? {
             return None;
         }
@@ -670,9 +694,21 @@ fn hole_note(
         hole_flags::WORD_D_VALUE,
     ];
     let plain_at = |offset: usize| {
-        (0..4).all(|index| View::u32_le_at(tail, offset + 16 + 4 * index) == Some(plain[index]))
+        (0_usize..4).all(|index| {
+            index
+                .checked_mul(4)
+                .and_then(|delta| offset.checked_add(16)?.checked_add(delta))
+                .is_some_and(|at| View::u32_le_at(tail, at) == Some(plain[index]))
+        })
     };
-    let candidate = |offset: &usize| (0..4).all(|index| parameter_at(offset + 4 * index));
+    let candidate = |offset: &usize| {
+        (0_usize..4).all(|index| {
+            index
+                .checked_mul(4)
+                .and_then(|delta| offset.checked_add(delta))
+                .is_some_and(parameter_at)
+        })
+    };
     let (kind, start, assumed) = match hole_prefix(ctx, segment, tail)
         .filter(|(_, offset)| candidate(offset) && plain_at(*offset))
     {
@@ -686,9 +722,11 @@ fn hole_note(
                 .find(|offset| plain_at(*offset))
             {
                 Some(start)
-                    if (first..start)
-                        .filter(candidate)
-                        .all(|earlier| (start - earlier) % 4 != 0) =>
+                    if (first..start).filter(candidate).all(|earlier| {
+                        start
+                            .checked_sub(earlier)
+                            .is_some_and(|diff| diff.checked_rem(4) != Some(0))
+                    }) =>
                 {
                     start
                 }
@@ -865,6 +903,8 @@ pub(super) enum RowDatums {
 }
 
 const ROW_COMPARTMENTS: usize = 3;
+const ZONE_MODIFIER_1: usize = row_v25::ZONE_MODIFIERS + 4;
+const ZONE_MODIFIER_2: usize = row_v25::ZONE_MODIFIERS + 8;
 
 pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<FrameRow, CodecError> {
     let bytes = payload.window();
@@ -879,7 +919,10 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
         ));
     }
     let word = |offset: usize| {
-        View::u32_le_at(bytes, offset).ok_or_else(|| CodecError::malformed("truncated frame row"))
+        View::u32_le_at(bytes, offset).ok_or_else(|| {
+            let position = payload.start().checked_add(offset).unwrap_or(offset);
+            CodecError::truncated(payload.location_at(position), "frame row word")
+        })
     };
     let reference = |offset: usize| word(offset).map(PmDcReference::from_packed);
     let magnitude = expect_type(
@@ -908,22 +951,31 @@ pub(super) fn frame_row(segment: &Segment<'_>, payload: View<'_>) -> Result<Fram
             (row_v25::DATUMS, row_v25::DATUM_MODIFIERS),
             (row_v25::COMMON_DATUMS, row_v25::COMMON_DATUM_MODIFIERS),
         ];
+        let delta = index
+            .checked_mul(4)
+            .ok_or_else(|| CodecError::malformed("Inventor frame row offset overflows"))?;
         for (slot, (datums, materials)) in compartment.iter_mut().zip(columns) {
+            let datum_offset = datums
+                .checked_add(delta)
+                .ok_or_else(|| CodecError::malformed("Inventor frame row offset overflows"))?;
+            let material_offset = materials
+                .checked_add(delta)
+                .ok_or_else(|| CodecError::malformed("Inventor frame row offset overflows"))?;
             *slot = (
                 expect_optional(
                     segment,
-                    reference(datums + 4 * index)?,
+                    reference(datum_offset)?,
                     &[DATUM_FEATURE],
                     "frame datum",
                 )?,
-                word(materials + 4 * index)?,
+                word(material_offset)?,
             );
         }
     }
     let zone_modifiers = [
         word(row_v25::ZONE_MODIFIERS)?,
-        word(row_v25::ZONE_MODIFIERS + 4)?,
-        word(row_v25::ZONE_MODIFIERS + 8)?,
+        word(ZONE_MODIFIER_1)?,
+        word(ZONE_MODIFIER_2)?,
     ];
     let frame_reference = if segment.version >= 28 {
         expect_optional(
@@ -1151,7 +1203,7 @@ pub(super) fn tolerance_feature(
     expect_type(
         segment,
         content.next,
-        &[crate::label::FEATURE_LABEL_TYPE],
+        &[crate::pmdc::class_offsets::FEATURE_LABEL_TYPE],
         "tolerance-feature label",
     )?;
     expect_type(
@@ -1173,7 +1225,9 @@ pub(super) fn tolerance_feature(
         if segment.target_type(*reference) == Some(TOLERANCE_FEATURE) {
             members.push(member);
         } else {
-            attachments += 1;
+            attachments = attachments.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor tolerance-feature attachment count overflows")
+            })?;
         }
     }
     cursor.u32_array::<2>("tolerance-feature values")?;
@@ -1220,8 +1274,15 @@ pub(super) fn relation(
     Ok((intent, items))
 }
 
+const RELATION_INTENT_OFFSET_V25: usize = content_header_v25::LEN + 8;
+const RELATION_INTENT_OFFSET_V28: usize = content_header_v28::LEN + 8;
+
 pub(super) const fn relation_intent_offset(segment: &Segment<'_>) -> usize {
-    segment.state_header_len() + 8
+    if segment.version >= 28 {
+        RELATION_INTENT_OFFSET_V28
+    } else {
+        RELATION_INTENT_OFFSET_V25
+    }
 }
 
 pub(super) fn geometry_link(
@@ -1351,13 +1412,13 @@ pub(super) fn item_selector(
     })
 }
 
+const TABLE_HEADER_TAIL_LEN: usize = table_header::LEN - table_header::COUNT - 4;
+
 pub(super) fn naming_table(payload: View<'_>) -> Result<HashMap<u32, u32>, CodecError> {
-    let bytes = payload.window();
-    let count = View::u32_le_at(bytes, table_header::COUNT)
-        .ok_or_else(|| CodecError::malformed("truncated Inventor naming table"))?;
-    let mut cursor = Cursor::new(View::over_retained(
-        bytes.get(table_header::LEN..).unwrap_or_default(),
-    ));
+    let mut cursor = Cursor::new(payload);
+    cursor.skip(table_header::COUNT, "naming-table header")?;
+    let count = cursor.u32("naming-table count")?;
+    cursor.skip(TABLE_HEADER_TAIL_LEN, "naming-table header")?;
     let mut entries = HashMap::new();
     for _ in 0..count {
         let id = cursor.u32("naming-table identifier")?;

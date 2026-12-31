@@ -388,6 +388,64 @@ fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record(
 }
 
 #[test]
+fn driven_owner_scoped_dimension_uses_measured_frame_value() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        entities,
+        points,
+        ..
+    } = exact_pair();
+    let stale = parameter
+        .clone()
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let line = SketchEntity::new(
+        cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap(),
+        entities[0].sketch.clone(),
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(4.0, 0.0)).unwrap(),
+    );
+    let project = |cm: f64| {
+        crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&stale),
+                owners: std::slice::from_ref(&owner),
+                pairs: &[],
+                groups: &[],
+                annotation_frames: &[],
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: std::slice::from_ref(&line),
+            },
+            &[presentation_of(stream, measured(1, cm))],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        )
+        .0
+    };
+    assert!(project(0.4).iter().any(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::DistanceLoci { .. }
+    )));
+    assert!(!project(0.3).iter().any(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::DistanceLoci { .. }
+    )));
+}
+
+#[test]
 fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
     let ExactPair {
         stream,
@@ -431,4 +489,382 @@ fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
             "style {style}: {constraints:#?}"
         );
     }
+}
+
+#[test]
+fn driven_radial_helpers_use_measured_frame_value() {
+    use crate::design::dimensions::{
+        annotation_frame_readings, frame_measures_circle, repeats_a_radial_size,
+        states_size_of_circle,
+    };
+    use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let ExactPair {
+        stream,
+        parameter,
+        owner,
+        ..
+    } = exact_pair();
+    let stale = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
+            id: parameter.id.clone(),
+            byte_offset: 0,
+            class_tag: parameter.class_tag.clone(),
+            record_index: parameter.record_index,
+            source_ordinal: parameter.source_ordinal,
+            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
+                "Radial Dimension-4".into(),
+                Some(owner.record_index()),
+                None,
+            )
+            .unwrap(),
+            expression: "2 mm".into(),
+            expression_offset: 40,
+            source_kind_offset: 60,
+            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
+                value: "mm".into(),
+                offset: 70,
+            }),
+            name: "d4".into(),
+            name_offset: 80,
+            evaluated_value: 0.2,
+            evaluated_value_offset: 90,
+        },
+    )
+    .unwrap()
+    .with_flags(
+        cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+            driven: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut bytes = vec![0u8; 172];
+    bytes[145..153].copy_from_slice(&0.1_f64.to_le_bytes());
+    bytes[153] = 1;
+    bytes[170] = 1;
+    let frame = annotation_of(stream, bytes);
+    let circle = |record_index: u32, radius: f64| SketchCurveIdentity {
+        id: format!("{stream}:curve#{record_index}"),
+        record_index,
+        owner_reference: Some(100),
+        geometry_group: None,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "375".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::MIN,
+        secondary_id: 0,
+        geometry: Some(
+            SketchCurveGeometry::arc(
+                Point3::new(f64::from(record_index), 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+                0.0,
+                std::f64::consts::TAU,
+            )
+            .unwrap(),
+        ),
+        planar_z_noise: None,
+        tail_marker: Some(0),
+        construction: Some(false),
+        fixed: Some(false),
+    };
+    let (first, second, large) = (circle(1, 1.0), circle(2, 1.0), circle(3, 2.0));
+    let mut parameters = std::collections::HashMap::new();
+    parameters.insert((stream, stale.record_index), &stale);
+    let readings = annotation_frame_readings(
+        stream,
+        std::slice::from_ref(&frame),
+        std::slice::from_ref(&owner),
+        &parameters,
+    );
+    assert!(states_size_of_circle(stream, &stale, &first, &readings));
+    assert!(repeats_a_radial_size(
+        stream,
+        &stale,
+        [&first, &second].into_iter(),
+        &readings,
+    ));
+    assert!(frame_measures_circle(
+        stream, &frame, &stale, &first, &readings
+    ));
+    assert!(!frame_measures_circle(
+        stream, &frame, &stale, &large, &readings
+    ));
+    let empty = std::collections::HashMap::new();
+    assert!(!states_size_of_circle(stream, &stale, &first, &empty));
+    assert!(!repeats_a_radial_size(
+        stream,
+        &stale,
+        [&first, &second].into_iter(),
+        &empty,
+    ));
+    assert!(!frame_measures_circle(
+        stream, &frame, &stale, &first, &empty
+    ));
+}
+
+/// The parameter of a driven dimension has the measured value, so a negative
+/// literal does not negate its offset.
+#[test]
+fn a_driven_offset_takes_its_sign_from_the_measured_value() {
+    let ExactPair {
+        stream,
+        owner,
+        companion,
+        sketch,
+        entities,
+        ..
+    } = exact_pair();
+    let parameter = crate::design::test_support::millimetre_parameter(
+        4,
+        "Linear Dimension-4",
+        "-5 mm",
+        "d4",
+        -0.5,
+    )
+    .with_flags(
+        cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+            driven: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let id = crate::record_ids::neutral_parameter_id(&parameter);
+    let constraint = |name: &str, definition| crate::design::sketches::SketchConstraint {
+        id: cadmpeg_ir::design::ids::SketchConstraintId::mint(format!("synthetic:test:id#{name}"))
+            .unwrap(),
+        sketch: sketch.clone(),
+        definition,
+        driving: Some(false),
+        native_ref: None,
+    };
+    let source = entities[0].id().clone();
+    let operand = |kind: &str| crate::design::sketches::SketchNativeOperand {
+        native_kind: cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
+        field: None,
+        object_index: None,
+        native_ref: None,
+    };
+    let mut constraints = vec![
+        constraint(
+            "offset",
+            SketchConstraintDefinition::Offset {
+                pairs: vec![crate::design::sketches::SketchOffsetPair {
+                    source: source.clone(),
+                    result: entities[1].id().clone(),
+                    source_reversed: false,
+                }],
+                distance: cadmpeg_ir::scalar::Length::new(2.5).unwrap(),
+                parameter: None,
+            },
+        ),
+        constraint(
+            "dimension",
+            SketchConstraintDefinition::Native {
+                native_kind: parameter.dimension_kind(),
+                native_state: None,
+                native_properties: Default::default(),
+                entities: vec![source],
+                parameter: Some(id.clone()),
+                operands: vec![operand("null_locus"), operand("curve")],
+            },
+        ),
+    ];
+    crate::design::dimensions::bind_offset_dimension_parameters(
+        &mut constraints,
+        &crate::design::dimensions::DimensionConstraintInputs {
+            placements: &[],
+            parameters: std::slice::from_ref(&parameter),
+            owners: std::slice::from_ref(&owner),
+            pairs: &[],
+            groups: &[],
+            annotation_frames: &[annotation_of(stream, measured(1, 0.25))],
+            null_pairs: &[],
+            companions: std::slice::from_ref(&companion),
+            recipe_records: &[],
+            points: &[],
+            curves: &[],
+            entities: &entities,
+        },
+        &[],
+        EPS_DIMENSION_PROJECTION_LINEAR,
+    );
+    let [crate::design::sketches::SketchConstraint {
+        definition:
+            SketchConstraintDefinition::Offset {
+                parameter: Some(bound),
+                ..
+            },
+        ..
+    }] = constraints.as_slice()
+    else {
+        panic!("one bound offset: {constraints:#?}");
+    };
+    assert_eq!((&bound.id, bound.negated), (&id, false));
+}
+
+#[test]
+fn a_driven_spatial_dimension_measures_the_value_of_its_frame() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        pair,
+        group,
+        points,
+        ..
+    } = exact_pair();
+    let driven = parameter
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let spatial_sketch = crate::design::sketches::SpatialSketch {
+        id: crate::record_ids::neutral_spatial_sketch_id(&placement),
+        name: None,
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: Some(placement.id.clone()),
+    };
+    // The points are 2.5 mm apart; the literal states 2 mm.
+    let spatial_entities = points
+        .iter()
+        .zip([0.0, 2.5])
+        .map(|(point, v)| {
+            crate::design::sketches::SpatialSketchEntity::new(
+                cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(format!(
+                    "synthetic:test:id#spatial-point-{}",
+                    point.record_index
+                ))
+                .unwrap(),
+                spatial_sketch.id.clone(),
+                crate::design::sketches::SpatialSketchGeometry::point(
+                    cadmpeg_ir::math::Point3::new(0.0, v, 0.0),
+                )
+                .unwrap(),
+            )
+            .with_native_ref(Some(point.id.clone()))
+        })
+        .collect::<Vec<_>>();
+    let constraints = super::super::project_spatial_dimension_constraints(
+        &crate::design::dimensions::DimensionConstraintInputs {
+            placements: std::slice::from_ref(&placement),
+            parameters: std::slice::from_ref(&driven),
+            owners: std::slice::from_ref(&owner),
+            pairs: std::slice::from_ref(&pair),
+            groups: std::slice::from_ref(&group),
+            annotation_frames: &[annotation_of(stream, measured(1, 0.25))],
+            null_pairs: &[],
+            companions: std::slice::from_ref(&companion),
+            recipe_records: &[],
+            points: &points,
+            curves: &[],
+            entities: &[],
+        },
+        std::slice::from_ref(&spatial_sketch),
+        &spatial_entities,
+    );
+    // One relation for the annotation frame and one for the locus pair.
+    assert_eq!(constraints.len(), 2, "{constraints:#?}");
+    assert!(
+        constraints.iter().all(|constraint| matches!(
+            constraint.definition,
+            crate::design::sketches::SpatialSketchConstraintDefinition::PointDistance { .. }
+        )),
+        "{constraints:#?}"
+    );
+}
+
+#[test]
+fn a_driven_spatial_dimension_measures_the_value_of_its_presentation_frame() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        pair,
+        group,
+        points,
+        ..
+    } = exact_pair();
+    let driven = parameter
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let spatial_sketch = crate::design::sketches::SpatialSketch {
+        id: crate::record_ids::neutral_spatial_sketch_id(&placement),
+        name: None,
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: Some(placement.id.clone()),
+    };
+    // The points are 2.5 mm apart; the literal states 2 mm.
+    let spatial_entities = points
+        .iter()
+        .zip([0.0, 2.5])
+        .map(|(point, v)| {
+            crate::design::sketches::SpatialSketchEntity::new(
+                cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(format!(
+                    "synthetic:test:id#spatial-point-{}",
+                    point.record_index
+                ))
+                .unwrap(),
+                spatial_sketch.id.clone(),
+                crate::design::sketches::SpatialSketchGeometry::point(
+                    cadmpeg_ir::math::Point3::new(0.0, v, 0.0),
+                )
+                .unwrap(),
+            )
+            .with_native_ref(Some(point.id.clone()))
+        })
+        .collect::<Vec<_>>();
+    let read = crate::design::dimensions::project_spatial_dimension_constraints(
+        &crate::design::dimensions::DimensionConstraintInputs {
+            placements: std::slice::from_ref(&placement),
+            parameters: std::slice::from_ref(&driven),
+            owners: std::slice::from_ref(&owner),
+            pairs: std::slice::from_ref(&pair),
+            groups: std::slice::from_ref(&group),
+            annotation_frames: &[],
+            null_pairs: &[],
+            companions: std::slice::from_ref(&companion),
+            recipe_records: &[],
+            points: &points,
+            curves: &[],
+            entities: &[],
+        },
+        &[presentation_of(stream, measured(1, 0.25))],
+        std::slice::from_ref(&spatial_sketch),
+        &spatial_entities,
+        super::super::EPS_DIMENSION_PROJECTION_LINEAR,
+    );
+    assert!(
+        matches!(
+            read.constraints.as_slice(),
+            [crate::design::sketches::SpatialSketchConstraint {
+                definition:
+                    crate::design::sketches::SpatialSketchConstraintDefinition::PointDistance { .. },
+                ..
+            }]
+        ),
+        "{:#?}",
+        read.constraints
+    );
 }

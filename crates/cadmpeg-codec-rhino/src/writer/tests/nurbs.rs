@@ -363,13 +363,21 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
             ),
         });
     ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
-    let (decoded, losses) = super::written(&ir);
-    assert_eq!(decoded.geometry.bodies.len(), 1);
+    let (report, decoded) = super::write_and_decode(&ir, crate::RhinoArchiveVersion::V8);
+    let losses = report
+        .losses
+        .iter()
+        .map(|loss| format!("{}: {}", loss.code, loss.message))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        decoded.ir().geometry.bodies.len(),
+        1,
+        "writer regenerates mismatched plane pcurve cleanly: {losses:?}"
+    );
     assert!(
-        losses
+        !losses
             .iter()
-            .any(|loss| loss.starts_with("export/record.invalid")
-                && loss.contains("misses edge curve")),
+            .any(|loss| loss.starts_with("export/record.invalid")),
         "{losses:?}"
     );
 }
@@ -869,4 +877,81 @@ fn numerical_ranges_trim_sampling_avoids_wide_domain_subtraction() {
         vec![Point2::new(1.0, 0.0), Point2::new(0.0, 0.0)],
     );
     assert_eq!(finding, None);
+}
+
+#[test]
+fn writer_regenerates_mismatched_stored_pcurve_on_plane_face() {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::math::Point2;
+
+    let mut ir = explicit_nurbs_pcurve_sheet(false);
+    ir.geometry.pcurves[0].geometry = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
+            vec![
+                Point2::new(1.5, 0.0),
+                Point2::new(1.75, 0.5),
+                Point2::new(1.5, 1.0),
+            ],
+            Some(vec![1.0, 0.75, 1.0]),
+            false,
+        )
+        .expect("shifted pcurve"),
+    };
+    let (decoded, losses) = super::written(&ir);
+    assert_eq!(decoded.geometry.bodies.len(), 1, "{losses:#?}");
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.starts_with("export/record.invalid")),
+        "expected mismatched plane pcurve to be regenerated cleanly, got {losses:#?}"
+    );
+}
+
+#[test]
+fn writer_regenerates_mismatched_stored_pcurve_on_nurbs_face() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::math::Point2;
+
+    let mut ir = explicit_nurbs_pcurve_sheet(false);
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 2.0, 2.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceLanes::new(
+                vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                    vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 1.0, 0.0)],
+                ],
+                None,
+            ),
+            false,
+        )
+        .expect("planar NURBS patch"),
+    ));
+    ir.geometry.pcurves[0].geometry = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
+            vec![
+                Point2::new(1.5, 0.0),
+                Point2::new(1.75, 0.5),
+                Point2::new(1.5, 1.0),
+            ],
+            Some(vec![1.0, 0.75, 1.0]),
+            false,
+        )
+        .expect("shifted pcurve"),
+    };
+    let (decoded, losses) = super::written(&ir);
+    assert_eq!(decoded.geometry.bodies.len(), 1, "{losses:#?}");
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.starts_with("export/record.invalid")),
+        "expected mismatched NURBS pcurve to be regenerated cleanly, got {losses:#?}"
+    );
 }

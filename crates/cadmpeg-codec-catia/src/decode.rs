@@ -8,6 +8,8 @@
 //! Partial paths preserve the reconstructed B-rep stream or complete file as an
 //! [`UnknownRecord`]. Their report identifies unresolved model layers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -135,9 +137,11 @@ fn merge_standard_with_wire(
             return Ok(target.clone());
         }
         let mut target = id.to_owned();
-        let mut serial = 0u64;
+        let mut serial = 0_u64;
         while occupied.contains(&target) {
-            serial += 1;
+            serial = serial
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("wire merge identity serial overflow"))?;
             let (namespace, key) = id
                 .split_once('#')
                 .ok_or_else(|| CodecError::malformed("wire identity has no key"))?;
@@ -169,7 +173,10 @@ fn merge_standard_with_wire(
         })?;
         standard.given_up.push(part);
     }
-    standard.admitted_model_entities += fallback.admitted_model_entities;
+    standard.admitted_model_entities = standard
+        .admitted_model_entities
+        .checked_add(fallback.admitted_model_entities)
+        .ok_or_else(|| CodecError::malformed("admitted model entity count overflow"))?;
     if vertices > 0 || points > 0 {
         standard.report.losses.push(
             CatiaLossCode::TopologyStandardPointsUnlinked
@@ -265,10 +272,14 @@ fn decode_over_routes(
                 },
             );
         }
-        let refused = refusal.note_count() - stated;
+        let refused = refusal
+            .note_count()
+            .checked_sub(stated)
+            .ok_or_else(|| CodecError::malformed("CATIA route refusal count underflow"))?;
         if refused > 0 {
-            let next = applicable
-                .get(index + 1)
+            let next = index
+                .checked_add(1)
+                .and_then(|next| applicable.get(next))
                 .map_or("the metadata fallback", |next| next.name);
             fell_through.push(CatiaLossCode::SourceRouteFellThrough.note(format!(
                 "{} refused {refused} CATIA record(s) and then transferred no model; \
@@ -306,7 +317,7 @@ fn decode_over_routes(
 
 const NESTED_SPINE_ROW_REACH_MM: f64 = 1.0e-5;
 
-const NESTED_SPINE_E5_VERTEX_REACH_MM: f64 = 2.0e-3;
+const NESTED_SPINE_E5_VERTEX_REACH_MM: f64 = crate::families::ENDPOINT_MATCH_TOLERANCE_MM;
 
 // resource-cap: MAX_NESTED_SPINE_ROW_COMPARISONS = 4
 const MAX_NESTED_SPINE_ROW_COMPARISONS: usize = 1 << 24;
@@ -376,12 +387,18 @@ fn e5_result_conflict(
         let points = &output.ir.geometry.points;
         points.iter().map(|point| point.position().get()).collect()
     };
-    (!points_lie_on_rows(
+    match points_lie_on_rows_bounded(
         positions(e5).into_iter(),
         &positions(nested),
         NESTED_SPINE_E5_VERTEX_REACH_MM,
-    ))
-    .then_some("it has no vertex at a vertex of the E5 result")
+        MAX_NESTED_SPINE_ROW_COMPARISONS,
+    ) {
+        RowCheck::AllOnRows => None,
+        RowCheck::Missing => Some("it has no vertex at a vertex of the E5 result"),
+        RowCheck::Bounded => Some(
+            "the comparison limit was reached before every vertex of the E5 result was checked",
+        ),
+    }
 }
 
 fn nested_spine_conflict(
@@ -412,19 +429,60 @@ fn nested_spine_conflict(
         .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect::<Vec<_>>();
     Ok(
-        (!points_lie_on_rows(transferred, &stored, NESTED_SPINE_ROW_REACH_MM))
-            .then_some("a vertex lies on no stored vertex row"),
+        match points_lie_on_rows_bounded(
+            transferred,
+            &stored,
+            NESTED_SPINE_ROW_REACH_MM,
+            MAX_NESTED_SPINE_ROW_COMPARISONS,
+        ) {
+            RowCheck::AllOnRows => None,
+            RowCheck::Missing => Some("a vertex lies on no stored vertex row"),
+            RowCheck::Bounded => {
+                Some("the comparison limit was reached before every vertex was checked")
+            }
+        },
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowCheck {
+    AllOnRows,
+    Missing,
+    Bounded,
+}
+
+#[cfg(test)]
 fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], reach: f64) -> bool {
+    matches!(
+        points_lie_on_rows_bounded(points, rows, reach, MAX_NESTED_SPINE_ROW_COMPARISONS),
+        RowCheck::AllOnRows
+    )
+}
+
+fn points_lie_on_rows_bounded(
+    points: impl Iterator<Item = Point3>,
+    rows: &[Point3],
+    reach: f64,
+    limit: usize,
+) -> RowCheck {
     let grid = PointGrid::<_, 3>::of(reach, rows.iter().copied());
-    let budget = WorkBudget::new(MAX_NESTED_SPINE_ROW_COMPARISONS);
-    points.into_iter().all(|point| {
-        grid.around(point)
-            .take_while(|_| budget.charge())
-            .any(|row| rows[row].distance(point) <= reach)
-    })
+    let budget = WorkBudget::new(limit);
+    for point in points {
+        let mut found = false;
+        for row in grid.around(point) {
+            if !budget.charge() {
+                return RowCheck::Bounded;
+            }
+            if rows[row].distance(point) <= reach {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return RowCheck::Missing;
+        }
+    }
+    RowCheck::AllOnRows
 }
 
 struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
@@ -527,7 +585,7 @@ fn finish_decode(
     if tables.exhausted() {
         crate::display_mesh::charge_exhausted(&mut report);
     }
-    crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations)?;
+    crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations, &mut report.losses)?;
     crate::families::freeform::surface_caches::complete_rolling_balls(
         ctx,
         &mut ir,
@@ -559,7 +617,7 @@ fn finish_decode(
         "admit CATIA route entities",
     )?;
     let consolidated_record_sources = container::consolidated_record_sources(scan);
-    let legacy_streams = RunStreams::of(&scan.data);
+    let legacy_streams = RunStreams::of_charged(ctx, &scan.data)?;
     let legacy_runs = legacy_streams.runs();
     let design = DesignSource::new(
         ctx,
@@ -569,13 +627,20 @@ fn finish_decode(
             .as_ref()
             .map(|outer| (outer, scan.outer_container_declarations.as_slice())),
     )?;
+    let pre_scanned = if std::ptr::eq(design.bytes().as_ptr(), scan.data.as_ptr())
+        && design.bytes().len() == scan.data.len()
+    {
+        scan.take_inventory()
+    } else {
+        None
+    };
     let native = CatiaNative::decode_with_record_sources(
         ctx,
         &scan.data,
         &design,
         &consolidated_record_sources,
         &legacy_runs,
-        &scan.edge_blocks,
+        (&scan.edge_blocks, pre_scanned),
         refusal,
     )?;
     let native_data = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
@@ -660,12 +725,15 @@ fn finish_decode(
     if row_colors.unbound != 0 {
         report
             .losses
-            .push(CatiaLossCode::AttributesVisualizationUnbound.note(format!(
-                "{} stored face color(s) bind to no transferred face.",
-                row_colors.unbound
-            )));
+            .push(CatiaLossCode::AttributesVisualizationUnbound.note_count(
+                row_colors.unbound,
+                format!(
+                    "{} stored face color(s) bind to no transferred face.",
+                    row_colors.unbound
+                ),
+            ));
     }
-    let sheet_count = sketch::outer_sheet::transfer(
+    let (sheet_count, refused_fills) = sketch::outer_sheet::transfer(
         ctx,
         cadmpeg_core::decode::View::over_retained(design.bytes()),
         &mut ir,
@@ -673,6 +741,16 @@ fn finish_decode(
         &native,
         &modeling_graph_scope,
     )?;
+    if refused_fills != 0 {
+        report
+            .losses
+            .push(CatiaLossCode::TopologySheetFillUnread.note_count(
+                refused_fills,
+                format!(
+                    "{refused_fills} GSMFill sheet candidate(s) could not be planned from their source boundary."
+                ),
+            ));
+    }
     if sheet_count != 0 {
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -684,11 +762,11 @@ fn finish_decode(
             "Inferred {sheet_count} sheet bodies from closed Fill boundary components after excluding flagged sketch members"
         )));
     }
-    let objects = census::ObjectRecords::count(&native, &modeling_graph_scope);
-    let design_objects = census::DesignObjects::count(&native);
-    let legacy = census::LegacyRuns::count(&native);
-    let entities = census::EntityRecords::count(&native, &formula_transfer.knowledge_expressions);
-    let supports = census::ZeroEntitySupports::count(&native);
+    let objects = census::ObjectRecords::count(&native, &modeling_graph_scope)?;
+    let design_objects = census::DesignObjects::count(&native)?;
+    let legacy = census::LegacyRuns::count(&native)?;
+    let entities = census::EntityRecords::count(&native, &formula_transfer.knowledge_expressions)?;
+    let supports = census::ZeroEntitySupports::count(&native)?;
     let structurally_owned: HashSet<&str> = native
         .design_objects
         .iter()
@@ -743,13 +821,17 @@ fn finish_decode(
         })
         .count();
     let coverage = &mut report.coverage;
-    census::record_arenas(&native, coverage);
-    census::record_edge_runs(&native, coverage);
-    objects.record(coverage);
-    design_objects.record(coverage);
+    census::record_arenas(&native, coverage)?;
+    census::record_edge_runs(&native, coverage)?;
+    objects.record(coverage)?;
+    design_objects.record(coverage)?;
     legacy.record(coverage);
-    entities.record(coverage);
-    supports.record(coverage);
+    entities.record(coverage)?;
+    supports.record(coverage)?;
+    let modeling_object_record_count = objects
+        .records
+        .checked_sub(objects.unscoped_records)
+        .ok_or_else(|| CodecError::malformed("CATIA unscoped object record count exceeds total"))?;
     coverage.extend([
         (
             crate::coverage::TRANSFERRED_CONSOLIDATED_LINE_PROFILE_COUNT,
@@ -765,7 +847,7 @@ fn finish_decode(
         ),
         (
             crate::coverage::MODELING_OBJECT_RECORD_COUNT,
-            objects.records - objects.unscoped_records,
+            modeling_object_record_count,
         ),
         (
             crate::coverage::TRANSFERRED_FEATURE_COUNT,
@@ -822,12 +904,15 @@ fn finish_decode(
             .map_or(0, |count| count)
     };
     if untransferred_line_profile_count > 0 {
-        report.losses.push(
-            (CatiaLossCode::GeometryLineProfileNotTransferred).note(format!(
-                "{untransferred_line_profile_count} consolidated line-profile record(s) retain \
+        report
+            .losses
+            .push(CatiaLossCode::GeometryLineProfileNotTransferred.note_count(
+                untransferred_line_profile_count,
+                format!(
+                    "{untransferred_line_profile_count} consolidated line-profile record(s) retain \
              exact line geometry but were not transferred by the active geometry route."
-            )),
-        );
+                ),
+            ));
     }
     if !native.zero_entity_support_runs.is_empty()
         || !native.zero_entity_edge_strides.is_empty()
@@ -921,18 +1006,20 @@ bound_edge_stride_record_count = supports.bound_edge_strides,
     if formula_transfer.untransferred_formula_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryFormulasUntransferred.note(format!(
-                "{} formula(s) do not transfer, because their text has no reading, their \
+            .push(CatiaLossCode::HistoryFormulasUntransferred.note_count(
+                formula_transfer.untransferred_formula_count,
+                format!(
+                    "{} formula(s) do not transfer, because their text has no reading, their \
                  expression does not reproduce the stored value of their output, or a record \
                  states no single input or output. Each output with a stored value transfers as a \
                  parameter without an expression.",
-                formula_transfer.untransferred_formula_count
-            )));
+                    formula_transfer.untransferred_formula_count
+                ),
+            ));
     }
-    if formula_transfer.external_formula_count
-        + formula_transfer.external_relation_count
-        + formula_transfer.external_parameter_count
-        != 0
+    if formula_transfer.external_formula_count != 0
+        || formula_transfer.external_relation_count != 0
+        || formula_transfer.external_parameter_count != 0
     {
         report.losses.push(
             CatiaLossCode::HistoryExternalParameterUnlinked.note(format!(
@@ -949,42 +1036,56 @@ bound_edge_stride_record_count = supports.bound_edge_strides,
     if formula_transfer.inactive_formula_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryFormulasInactive.note(format!(
+            .push(CatiaLossCode::HistoryFormulasInactive.note_count(
+                formula_transfer.inactive_formula_count,
+                format!(
                 "{} inactive formula(s) do not transfer. They do not drive their outputs, which \
                  transfer with their stored values.",
                 formula_transfer.inactive_formula_count
-            )));
+            ),
+            ));
     }
     if formula_transfer.unchecked_formula_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryFormulasUnchecked.note(format!(
+            .push(CatiaLossCode::HistoryFormulasUnchecked.note_count(
+                formula_transfer.unchecked_formula_count,
+                format!(
                 "{} formula(s) transfer without a check against the stored value of their output, \
                  because an operand has no read value or a function has no neutral form.",
                 formula_transfer.unchecked_formula_count
-            )));
+            ),
+            ));
     }
     if formula_transfer.assumed_unit_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryParameterUnitAssumed.note(format!(
-                "{} parameter(s) of an area, volume, mass, or density type transfer with their \
+            .push(CatiaLossCode::HistoryParameterUnitAssumed.note_count(
+                formula_transfer.assumed_unit_count,
+                format!(
+                    "{} parameter(s) of an area, volume, mass, or density type transfer with their \
                  stored numbers read in units of the metre and the kilogram.",
-                formula_transfer.assumed_unit_count
-            )));
+                    formula_transfer.assumed_unit_count
+                ),
+            ));
     }
-    report.losses.extend(knowledge_losses(&formula_transfer));
+    report.losses.extend(knowledge_losses(&formula_transfer)?);
     if formula_transfer.unread_value_count != 0 {
         report
             .losses
-            .push(CatiaLossCode::HistoryParameterValueUnread.note(format!(
-                "{} parameter(s) transfer without a value, because their stored value has no \
+            .push(CatiaLossCode::HistoryParameterValueUnread.note_count(
+                formula_transfer.unread_value_count,
+                format!(
+                    "{} parameter(s) transfer without a value, because their stored value has no \
                  reading.",
-                formula_transfer.unread_value_count
-            )));
+                    formula_transfer.unread_value_count
+                ),
+            ));
     }
-    let unread_parameters =
-        formula_transfer.unread_set_member_count + formula_transfer.legacy.unread;
+    let unread_parameters = formula_transfer
+        .unread_set_member_count
+        .checked_add(formula_transfer.legacy.unread)
+        .ok_or_else(|| CodecError::malformed("CATIA unread parameter count overflow"))?;
     if unread_parameters != 0 {
         let count = u64_from_index(unread_parameters);
         report.losses.push(
@@ -997,6 +1098,9 @@ bound_edge_stride_record_count = supports.bound_edge_strides,
         );
     }
     if unresolved_object_record_count != 0 {
+        let unresolved_object_record_reference_count = objects.unresolved_references()?;
+        let unresolved_formula_output_count = entities.unresolved_outputs()?;
+        let unresolved_formula_parameter_dependency_count = entities.unresolved_dependencies()?;
         report.losses.push((CatiaLossCode::HistoryObjectRecordsUnresolved).note(format!(
             "{native_data} {} design object(s), {design_field_count} grouped field(s), {object_record_count} object-graph field record(s), {object_record_reference_count} payload reference(s), comprising {resolved_object_record_reference_count} resolved, {null_object_record_reference_count} null, and {unresolved_object_record_reference_count} unresolved identities, {entity_value_field_count} entity-value field(s), {entity_value_schema_selection_count} entity-value schema selection(s), {numeric_entity_value_pair_count} complete numeric entity-value pair(s), {reference_signature_count} complete reference-signature packet(s) containing {reference_signature_token_count} descriptor token(s), {numeric_entity_value_packet_count} embedded numeric entity-value packet(s), {compact_entity_value_packet_count} compact value packet(s), {layout_entity_value_packet_count} layout-bearing value packet(s), {e9_scalar_entity_value_packet_count} E9 scalar packet(s), {escaped_word_entity_suffix_count} escaped-word entity suffix(es), {token_8149_entity_suffix_count} standalone 8149 suffix token(s), {fixed_fe_f6_entity_suffix_count} fixed FE-F6 suffix frame(s), {paged_atom_state_01_entity_suffix_count} paged-atom state-01 suffix(es), {relation_expression_count} complete relation expression(s), {formula_relation_count} complete formula relation(s), comprising {resolved_formula_output_count} resolved, {null_formula_output_count} null, and {unresolved_formula_output_count} unresolved output identities, {formula_parameter_dependency_count} formula parameter symbol occurrence(s), comprising {resolved_formula_parameter_dependency_count} uniquely resolved and {unresolved_formula_parameter_dependency_count} unresolved, {definition_schema_selection_count} definition-schema selection(s), {design_object_owner_link_count} structural owner link(s), and {design_object_relation_count} exact outbound design-field relation occurrence(s), including {design_same_object_relation_count} within one design object, {design_reflexive_field_relation_count} reflexive field occurrence(s), and {design_unowned_field_relation_count} to fields without owner groups; {classified_design_object_count} design object(s) have class evidence and {unresolved_design_owner_count} owner identity or identities remain unresolved; {} typed parameter(s), {} exact formula, expression, or parameter field record(s), and {} exact principal-plane field record(s) transferred, while {unresolved_object_record_count} modeling-scope field record(s) across {unresolved_design_object_count} design object(s), neutral features with unresolved semantics, other parameters, sketch placement, geometry, profiles, constraints, configurations, and re-derivable history remain unresolved; {} sketch identity record(s) transfer.",
             native.design_objects.len(),
@@ -1009,7 +1113,6 @@ object_record_count = objects.records,
 object_record_reference_count = objects.references,
 resolved_object_record_reference_count = objects.resolved_references,
 null_object_record_reference_count = objects.null_references,
-unresolved_object_record_reference_count = objects.unresolved_references(),
 entity_value_field_count = entities.value_fields,
 entity_value_schema_selection_count = entities.value_selections,
 numeric_entity_value_pair_count = entities.numeric_pairs,
@@ -1027,10 +1130,8 @@ relation_expression_count = entities.relation_expressions,
 formula_relation_count = entities.formulas,
 resolved_formula_output_count = entities.resolved_outputs,
 null_formula_output_count = entities.null_outputs,
-unresolved_formula_output_count = entities.unresolved_outputs(),
 formula_parameter_dependency_count = entities.dependencies,
 resolved_formula_parameter_dependency_count = entities.resolved_dependencies,
-unresolved_formula_parameter_dependency_count = entities.unresolved_dependencies(),
 definition_schema_selection_count = entities.definition_selections,
 design_object_owner_link_count = design_objects.owner_links,
 design_object_relation_count = design_objects.relations,
@@ -1053,7 +1154,8 @@ unresolved_design_owner_count = design_objects.unresolved_owners,
                 .any(|graph| graph.legacy_run == Some(run.catalog_offset))
         })
         .count()
-        + dropped_legacy_run_count;
+        .checked_add(dropped_legacy_run_count)
+        .ok_or_else(|| CodecError::malformed("CATIA unrestated legacy run count overflow"))?;
     if unrestated_run_count != 0 && !reads_product {
         report.losses.push((CatiaLossCode::HistoryLegacyRunsUnresolved).note(format!(
             "{native_data} {} legacy design run(s) ({dropped_legacy_run_count} dropped without monotonic file offsets or identity leads) with {legacy_schema_program_count} complete compact schema program(s), containing {legacy_schema_identifier_count} complete identifier packet(s), and {legacy_entity_identity_count} source-ordered entity identity marker(s), comprising {legacy_identity_lead_81_count} lead-81, {legacy_identity_lead_82_count} lead-82, {legacy_identity_lead_83_count} lead-83, {legacy_identity_lead_84_count} lead-84, {legacy_identity_lead_e5_count} lead-E5, and {legacy_identity_lead_fd_count} lead-FD record(s), {legacy_field_count} schema field(s), including {legacy_text_field_count} text field(s), {legacy_relation_count} typed expression/signature pair(s), {legacy_synchronous_relation_count} synchronous and {legacy_asynchronous_relation_count} asynchronous update state(s), and {legacy_typed_value_count} typed value(s), including {legacy_named_value_count} named value(s); {} legacy parameter(s) transferred, while the relation owners and parameters of {unrestated_run_count} run(s) without an object graph remain unresolved.",
@@ -1088,10 +1190,15 @@ legacy_named_value_count = legacy.named_values,
         );
     }
     if formula_transfer.legacy.unitless != 0 {
-        report.losses.push(CatiaLossCode::HistoryLegacyInlineQuantityUnread.note(format!(
-            "{} legacy value(s) transfer as stored numbers; their roles or types do not establish a physical quantity.",
-            formula_transfer.legacy.unitless
-        )));
+        report
+            .losses
+            .push(CatiaLossCode::HistoryLegacyInlineQuantityUnread.note_count(
+                formula_transfer.legacy.unitless,
+                format!(
+                    "{} legacy value(s) transfer as stored numbers; their roles or types do not establish a physical quantity.",
+                    formula_transfer.legacy.unitless
+                ),
+            ));
     }
     if formula_transfer.legacy.unnamed != 0 {
         let count = u64_from_index(formula_transfer.legacy.unnamed);
@@ -1121,6 +1228,14 @@ legacy_named_value_count = legacy.named_values,
     };
     let mds = scan.main_data_stream();
     let scene = mds.and_then(container::scene_tree::SceneTree::read);
+    if mds.is_some_and(|bytes| bytes.len() >= 20 && bytes.starts_with(&[0xa3, 0xff]))
+        && scene.as_ref().is_none_or(|tree| tree.truncated)
+    {
+        report.losses.push(
+            CatiaLossCode::SourceSceneTreeUnread
+                .note("the MainDataStream scene tree stopped at an unreadable node or limit"),
+        );
+    }
     let mut selections = crate::design_v11::Selections::default();
     let stale = crate::design_v11::stale_records(&named, &modeling_graph_scope);
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
@@ -1199,86 +1314,7 @@ legacy_named_value_count = legacy.named_values,
             tolerance_transfer.secondary_tolerances,
         );
     }
-    if tolerance_transfer.unresolved_identity_collisions != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::SourceAnnotationCollision.note(format!(
-                "Retained {} PMI candidates with conflicting neutral identities",
-                tolerance_transfer.unresolved_identity_collisions
-            )));
-    }
-    if tolerance_transfer.unresolved_candidates != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiToleranceUntransferred.note(format!(
-                "Retained {} untransferred source geometric tolerances",
-                tolerance_transfer.unresolved_candidates
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_secondaries != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred.note(format!(
-                "Retained {} untransferred secondary geometric tolerance values",
-                tolerance_transfer.unresolved_secondaries
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_magnitudes != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiMagnitudeUnresolved.note(format!(
-                "Retained {} unread magnitudes of transferred geometric tolerances",
-                tolerance_transfer.unresolved_magnitudes
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_target_bindings != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiTargetRosterUnresolved.note(format!(
-                "Retained {} unresolved PMI target-roster members in source records",
-                tolerance_transfer.unresolved_target_bindings
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_bindings != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiTopologyTargetUnresolved.note(format!(
-                "Retained {} source shape-aspect components without neutral face, edge, or plane bindings",
-                tolerance_transfer.unresolved_bindings
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_datum_systems != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiDatumSystemUnresolved.note(format!(
-                "Retained {} unresolved PMI datum systems in source records",
-                tolerance_transfer.unresolved_datum_systems
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_semantics != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiSemanticsUnresolved.note(format!(
-                "Retained unassigned fields for {} source geometric tolerances",
-                tolerance_transfer.unresolved_semantics
-            )),
-        );
-    }
-    if tolerance_transfer.unresolved_field_keys != 0 {
-        report
-            .losses
-            .push(CatiaLossCode::AttributesPmiFieldKeyUnresolved.note(format!(
-                "Retained unbound source field keys for {} geometric tolerances",
-                tolerance_transfer.unresolved_field_keys
-            )));
-    }
-    if tolerance_transfer.unresolved_composite_links != 0 {
-        report.losses.push(
-            CatiaLossCode::AttributesPmiCompositeLinkUntransferred.note(format!(
-                "Retained {} composite tolerance relationships without neutral links",
-                tolerance_transfer.unresolved_composite_links
-            )),
-        );
-    }
+    report.losses.extend(tolerance_losses(&tolerance_transfer));
     let owners = transfer_presentation(
         ctx,
         scene.as_ref(),
@@ -1299,7 +1335,14 @@ legacy_named_value_count = legacy.named_values,
     let producers = if ir.design.scopes.is_empty() {
         Vec::new()
     } else {
-        crate::design_v11::producers::read(&reports.read, &named, &native, &ir.geometry)
+        let (producers, bounded) =
+            crate::design_v11::producers::read(&reports.read, &named, &native, &ir.geometry);
+        if bounded {
+            report.losses.push(CatiaLossCode::DesignProducersBounded.note(
+                "the producer search stopped at its tag-read allowance; remaining bodies have no stated producer",
+            ));
+        }
+        producers
     };
     let unclosed_list_count = native
         .object_graphs
@@ -1328,8 +1371,10 @@ legacy_named_value_count = legacy.named_values,
         .object_graphs
         .iter()
         .flat_map(|graph| &graph.records)
-        .map(|record| record.payload.nonzero_list_openers)
-        .sum();
+        .try_fold(0_usize, |acc, record| {
+            acc.checked_add(record.payload.nonzero_list_openers)
+                .ok_or_else(|| CodecError::malformed("CATIA nonzero list opener count overflow"))
+        })?;
     if nonzero_opener_count != 0 {
         let count = u64_from_index(nonzero_opener_count);
         report.losses.push(
@@ -1348,9 +1393,7 @@ legacy_named_value_count = legacy.named_values,
         let referenced = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
         let namespace = ir.native.own_mut(token);
         let (stored, held) = native.store_referenced(ctx, namespace, &referenced)?;
-        if namespace.arenas().is_empty() {
-            ir.native.own_remove(token);
-        }
+        ir.native.remove_if_empty(token);
         Some(format!(
             "a geometry-depth decode stores {stored} of the {held} `native.catia` records it \
              read: the records that the model names"
@@ -1380,17 +1423,42 @@ legacy_named_value_count = legacy.named_values,
     Ok(decoded)
 }
 
+fn tolerance_losses(
+    t: &crate::pmi::geometric_tolerance::Transfer,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    [
+        (t.unresolved_identity_collisions, CatiaLossCode::SourceAnnotationCollision, "Retained {} PMI candidates with conflicting neutral identities"),
+        (t.unresolved_candidates, CatiaLossCode::AttributesPmiToleranceUntransferred, "Retained {} untransferred source geometric tolerances"),
+        (t.unresolved_secondaries, CatiaLossCode::AttributesPmiSecondaryToleranceUntransferred, "Retained {} untransferred secondary geometric tolerance values"),
+        (t.unresolved_magnitudes, CatiaLossCode::AttributesPmiMagnitudeUnresolved, "Retained {} unread magnitudes of transferred geometric tolerances"),
+        (t.unresolved_target_bindings, CatiaLossCode::AttributesPmiTargetRosterUnresolved, "Retained {} unresolved PMI target-roster members in source records"),
+        (t.unresolved_bindings, CatiaLossCode::AttributesPmiTopologyTargetUnresolved, "Retained {} source shape-aspect components without neutral face, edge, or plane bindings"),
+        (t.unresolved_datum_systems, CatiaLossCode::AttributesPmiDatumSystemUnresolved, "Retained {} unresolved PMI datum systems in source records"),
+        (t.unresolved_semantics, CatiaLossCode::AttributesPmiSemanticsUnresolved, "Retained unassigned fields for {} source geometric tolerances"),
+        (t.unresolved_field_keys, CatiaLossCode::AttributesPmiFieldKeyUnresolved, "Retained unbound source field keys for {} geometric tolerances"),
+        (t.unresolved_composite_links, CatiaLossCode::AttributesPmiCompositeLinkUntransferred, "Retained {} composite tolerance relationships without neutral links"),
+    ]
+    .into_iter()
+    .filter(|(count, _, _)| *count != 0)
+    .map(|(count, code, template)| code.note_count(count, template.replacen("{}", &count.to_string(), 1)))
+    .collect()
+}
+
 fn knowledge_losses(
     transfer: &formula::FormulaTransfer,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let mut losses = Vec::new();
     let mut charge = |count: usize, code: CatiaLossCode, message: &str| {
         if count != 0 {
-            losses.push(code.note(format!("{count} {message}")));
+            losses.push(code.note_count(count, format!("{count} {message}")));
         }
     };
+    let untransferred_rules = transfer
+        .untransferred_rule_count
+        .checked_add(transfer.inactive_rule_count)
+        .ok_or_else(|| CodecError::malformed("CATIA rule loss count overflow"))?;
     charge(
-        transfer.untransferred_rule_count + transfer.inactive_rule_count,
+        untransferred_rules,
         CatiaLossCode::HistoryRulesUntransferred,
         &format!(
             "rule(s) or law(s) do not transfer: {} are inactive, and the others have no \
@@ -1422,8 +1490,12 @@ fn knowledge_losses(
         transfer.rule_base_count,
         transfer.optimization_count,
     );
+    let knowledge_objects = reactions
+        .checked_add(bases)
+        .and_then(|count| count.checked_add(optimizations))
+        .ok_or_else(|| CodecError::malformed("CATIA knowledge object count overflow"))?;
     charge(
-        reactions + bases + optimizations,
+        knowledge_objects,
         CatiaLossCode::HistoryKnowledgeObjectsNative,
         &format!(
             "knowledge object(s) have no neutral record: {reactions} reaction(s), {bases} rule \
@@ -1455,7 +1527,7 @@ fn knowledge_losses(
          cells are in an external sheet, its row in force does not hold the stored values, or the \
          part has several tables.",
     );
-    losses
+    Ok(losses)
 }
 
 fn modeling_graph_scope(
@@ -1506,13 +1578,9 @@ fn decode_result(
             let Some(offset) = note.offset.filter(|offset| *offset < brep_len) else {
                 continue;
             };
-            let (name, offset) = if offset < main_len {
-                (cadmpeg_ir::stream_name!("catia:MainDataStream"), offset)
-            } else {
-                (
-                    cadmpeg_ir::stream_name!("catia:SurfacicReps"),
-                    offset - main_len,
-                )
+            let (name, offset) = match offset.checked_sub(main_len) {
+                None => (cadmpeg_ir::stream_name!("catia:MainDataStream"), offset),
+                Some(relative) => (cadmpeg_ir::stream_name!("catia:SurfacicReps"), relative),
             };
             let stream = cadmpeg_ir::annotations::StreamHandle::new(name);
             builder.note(key, &stream, offset, note.tag.as_deref());
@@ -1525,6 +1593,40 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
+    for &note in &scan.scan_notes {
+        match note {
+            crate::container::ScanNote::PreviewUnreadable => {
+                body.losses
+                    .push(CatiaLossCode::MetadataPreviewUnreadable.note(
+                    "the outer CATPreview stream holds non-zero bytes whose JPEG could not be read",
+                ));
+            }
+            crate::container::ScanNote::SummaryAmbiguous => {
+                body.losses.push(CatiaLossCode::SourceSummaryAmbiguous.note(
+                    "outer CATPropertySets streams store conflicting document summaries; none was kept",
+                ));
+            }
+            crate::container::ScanNote::DocumentNameAmbiguous => {
+                body.losses.push(CatiaLossCode::SourceDocumentNameAmbiguous.note(
+                    "multiple CATStorageProperty identity blocks disagree on the document name; none was kept",
+                ));
+            }
+            crate::container::ScanNote::NestedStoreBounded => {
+                body.losses.push(CatiaLossCode::SourceNestedStoreBounded.note(
+                    "the nested-store scan stopped at its read allowance and skipped a candidate stream",
+                ));
+            }
+            crate::container::ScanNote::OuterStreamAmbiguous(count) => {
+                body.losses
+                    .push(CatiaLossCode::SourceOuterStreamAmbiguous.note_count(
+                        count,
+                        format!(
+                            "{count} outer stream name(s) have descriptors that disagree or cannot be compared"
+                        ),
+                    ));
+            }
+        }
+    }
     if !ctx.container_only() {
         if let Some(preview) = &scan.preview {
             match ctx.admit_optional(
@@ -1768,20 +1870,32 @@ fn transfer_presentation(
     let mut unread = BTreeMap::<&str, usize>::new();
     for (_, record) in displays.iter().flat_map(BlockDisplay::records) {
         for property in &record.unread {
-            *unread.entry(*property).or_default() += 1;
+            let slot = unread.entry(*property).or_default();
+            *slot = slot.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("CATIA unread display property count overflow")
+            })?;
         }
     }
     if !colors.unbound.is_empty() || unread_blocks != 0 || !unread.is_empty() {
+        let unbound_color_count = colors.unbound.values().try_fold(0_usize, |acc, &n| {
+            acc.checked_add(n)
+                .ok_or_else(|| CodecError::malformed("CATIA unbound display color count overflow"))
+        })?;
+        let unread_value_count = unread.values().try_fold(0_usize, |acc, &n| {
+            acc.checked_add(n).ok_or_else(|| {
+                CodecError::malformed("CATIA unread display property count overflow")
+            })
+        })?;
         report
             .losses
             .push(CatiaLossCode::AttributesVisualizationUnbound.note(format!(
                 "{} of {} display color(s) have no neutral target, by the class and the \
                  attribute set of their record: {}. {} other display value(s) do not transfer, by \
                  property: {}. {unread_blocks} of {} visualization value block(s) have no reading.",
-                colors.unbound.values().sum::<usize>(),
+                unbound_color_count,
                 colors.decoded(),
                 tally(&colors.unbound),
-                unread.values().sum::<usize>(),
+                unread_value_count,
                 tally(&unread),
                 displays.len(),
             )));

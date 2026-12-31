@@ -720,7 +720,7 @@ section = "9.1"
 anchor = "A handle-set record at `record_offset` begins `01 00 00 00`, then `n:u16 BE`, `01`, four `u32 LE` ID slots, `01`, `count:u8`"
 size = 25
 endianness = "little"
-note = "Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian."
+note = "Fixed prefix only. `count - 1` occurrences of `e0 + handle:u32 BE` follow at +25, then a closing byte equal to `count`. `count` is the one-byte form of an object-id token; its two-byte form at +24 moves the handles by one byte and stands again behind them. Note the mixed lane: `n` is big-endian while the four ID slots are little-endian."
 
 [[record.field]]
 name = "lead"
@@ -771,7 +771,7 @@ note = "Offset derived by laying the stated ordered field list out from the reco
 
 [[record.code]]
 path = "crates/cadmpeg-codec-nx/src/container/extref_handles.rs"
-contains = "extrefstream_handle_set_record::LEN + self.0.len() * 5 + 1"
+contains = ".and_then(|bytes| bytes.checked_add(extrefstream_handle_set_record::LEN))"
 note = "The parser derives the same prefix, with the closing byte at +25 + 5 * handle_token_count."
 
 # --- Not tabulated ---------------------------------------------------------

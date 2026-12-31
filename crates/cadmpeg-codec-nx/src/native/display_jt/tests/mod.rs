@@ -594,6 +594,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         ordinal: 0,
         object_type_id: [0; 16].into(),
         object_id: 7,
+        object_base_type: crate::native::ConstU8,
         body_byte_len: 0,
         body_sha256: "00".repeat(32).try_into().unwrap(),
         source_offset: 100,
@@ -625,7 +626,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         family_data_sha256: "00".repeat(32).try_into().unwrap(),
         source_offset: 120,
     };
-    let compressed: DisplayJtCompressedElement = super::DisplayJtCompressedElementWire {
+    let compressed = DisplayJtCompressedElement {
         id: "scene-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -633,13 +634,11 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         object_type_id: [0; 16].into(),
         object_base_type: 2,
         object_id: 9,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().unwrap(),
         body_sha256: "00".repeat(32).try_into().unwrap(),
         inflated_offset: 0,
         source_offset: 120,
-    }
-    .try_into()
-    .unwrap();
+    };
     let instance_base = DisplayJtBaseNodeData {
         id: "instance-base".into(),
         element: "instance-element".into(),
@@ -652,7 +651,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         family_data_sha256: "00".repeat(32).try_into().unwrap(),
         source_offset: 122,
     };
-    let instance_element: DisplayJtCompressedElement = super::DisplayJtCompressedElementWire {
+    let instance_element = DisplayJtCompressedElement {
         id: "instance-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -660,13 +659,11 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         object_type_id: [0; 16].into(),
         object_base_type: 0,
         object_id: 11,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().unwrap(),
         body_sha256: "00".repeat(32).try_into().unwrap(),
         inflated_offset: 0,
         source_offset: 122,
-    }
-    .try_into()
-    .unwrap();
+    };
     let instance = DisplayJtInstanceNode {
         id: "instance-node".into(),
         base_node: "instance-base".into(),
@@ -705,7 +702,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         family_data_sha256: "00".repeat(32).try_into().unwrap(),
         source_offset: 124,
     };
-    let group_element: DisplayJtCompressedElement = super::DisplayJtCompressedElementWire {
+    let group_element = DisplayJtCompressedElement {
         id: "group-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -713,13 +710,11 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         object_type_id: [0; 16].into(),
         object_base_type: 1,
         object_id: 20,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().unwrap(),
         body_sha256: "00".repeat(32).try_into().unwrap(),
         inflated_offset: 0,
         source_offset: 124,
-    }
-    .try_into()
-    .unwrap();
+    };
     let group = DisplayJtGroupNodeData {
         id: "group-node".into(),
         base_node: "group-base".into(),
@@ -767,7 +762,7 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         .unwrap(),
         source_offset: 121,
     };
-    let material_element: DisplayJtCompressedElement = super::DisplayJtCompressedElementWire {
+    let material_element = DisplayJtCompressedElement {
         id: "material-element".into(),
         segment: "scene-segment".into(),
         segment_type: 1,
@@ -775,13 +770,11 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         object_type_id: [0; 16].into(),
         object_base_type: 3,
         object_id: 13,
-        body_byte_len: 0,
+        body_byte_len: 0.try_into().unwrap(),
         body_sha256: "00".repeat(32).try_into().unwrap(),
         inflated_offset: 0,
         source_offset: 126,
-    }
-    .try_into()
-    .unwrap();
+    };
     let material = DisplayJtMaterialAttribute {
         id: "material".into(),
         element: "material-element".into(),
@@ -982,9 +975,12 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
         ["instance-node"]
     );
     assert_eq!(
-        tessellations[0].2,
+        tessellations[0]
+            .2
+            .as_ref()
+            .and_then(|(color, _)| color.as_ref()),
         Some(
-            Color::new(
+            &Color::new(
                 f64::from(0.2_f32),
                 f64::from(0.3_f32),
                 f64::from(0.4_f32),
@@ -1353,7 +1349,11 @@ fn display_jt_material_accumulation_respects_inhibit_final_and_force() {
     let mut path = super::DisplayJtPath {
         placement: cadmpeg_ir::transform::Transform::identity(),
         final_transform: false,
+        ambient: [None; 4],
         diffuse: [None; 4],
+        specular: [None; 4],
+        emission: [None; 4],
+        shininess: None,
         override_vertex_colors: None,
         final_material: false,
         node_path: Vec::new(),
@@ -1395,6 +1395,59 @@ fn display_jt_material_accumulation_respects_inhibit_final_and_force() {
         path.diffuse.map(|value| value.map(UnitBinary32::get)),
         [Some(0.1), Some(0.2), Some(0.3), Some(0.8)]
     );
+
+    let mut full = material([0.2, 0.3, 0.4, 1.0], 0, 0);
+    full.version = cadmpeg_jt::elements::JtMaterialVersion::try_from((1, None)).unwrap();
+    full.ambient = super::jt_rgba_from_wire([0.1, 0.2, 0.3, 1.0]).unwrap();
+    full.specular = super::jt_rgba_from_wire([0.5, 0.6, 0.7, 1.0]).unwrap();
+    full.emission = super::jt_rgba_from_wire([0.2, 0.0, 0.1, 1.0]).unwrap();
+    full.shininess = cadmpeg_jt::elements::JtShininess::new(32.0).unwrap();
+    let mut non_diffuse_path = super::DisplayJtPath {
+        placement: cadmpeg_ir::transform::Transform::identity(),
+        final_transform: false,
+        ambient: [None; 4],
+        diffuse: [None; 4],
+        specular: [None; 4],
+        emission: [None; 4],
+        shininess: None,
+        override_vertex_colors: None,
+        final_material: false,
+        node_path: Vec::new(),
+        instance_path: Vec::new(),
+    };
+    super::accumulate_display_jt_material(&mut non_diffuse_path, &full);
+    let properties = super::display_jt_path_properties(&non_diffuse_path);
+    assert_eq!(
+        properties.get("ambient.r").map(|v| v.get()),
+        Some(f64::from(0.1_f32))
+    );
+    assert_eq!(
+        properties.get("specular.g").map(|v| v.get()),
+        Some(f64::from(0.6_f32))
+    );
+    assert_eq!(
+        properties.get("emission.b").map(|v| v.get()),
+        Some(f64::from(0.1_f32))
+    );
+    assert_eq!(properties.get("shininess").map(|v| v.get()), Some(32.0));
+
+    let mut v2 = full.clone();
+    v2.version = cadmpeg_jt::elements::JtMaterialVersion::try_from((2, Some(0.5))).unwrap();
+    let mut v2_path = super::DisplayJtPath {
+        placement: cadmpeg_ir::transform::Transform::identity(),
+        final_transform: false,
+        ambient: [None; 4],
+        diffuse: [None; 4],
+        specular: [None; 4],
+        emission: [None; 4],
+        shininess: None,
+        override_vertex_colors: None,
+        final_material: false,
+        node_path: Vec::new(),
+        instance_path: Vec::new(),
+    };
+    super::accumulate_display_jt_material(&mut v2_path, &v2);
+    assert!(super::display_jt_path_properties(&v2_path).is_empty());
 }
 
 #[test]
@@ -1444,6 +1497,7 @@ fn jt9_topology_packets_retain_decoded_primal_values() {
         ]
         .into(),
         object_id: 1,
+        object_base_type: crate::native::ConstU8,
         body_byte_len: u32::try_from(body.len()).expect("fixture value fits u32"),
         body_sha256: Sha256Digest::digest(&[]),
         source_offset,
@@ -1891,6 +1945,7 @@ fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
             ordinal: 0,
             object_type_id: shape_type.into(),
             object_id: 1,
+            object_base_type: crate::native::ConstU8,
             body_byte_len: u32::try_from(good_body.len()).unwrap(),
             body_sha256: Sha256Digest::digest(&[]),
             source_offset: 64,
@@ -1901,6 +1956,7 @@ fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
             ordinal: 1,
             object_type_id: shape_type.into(),
             object_id: 2,
+            object_base_type: crate::native::ConstU8,
             body_byte_len: u32::try_from(bad_body.len()).unwrap(),
             body_sha256: Sha256Digest::digest(&[]),
             source_offset: bad_offset,

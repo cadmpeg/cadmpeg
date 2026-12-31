@@ -479,18 +479,13 @@ impl Rim {
     /// less than a quarter of its own length, which is more than a quarter
     /// turn of a circle departs from its chord.
     fn meets_pole(&self, axis: Vector3) -> bool {
+        let as_point = |v: Vector3| cadmpeg_ir::math::Point3::new(v.x, v.y, v.z);
         self.chords().any(|(from, to)| {
             let chord = to - from;
-            let square = chord.dot(chord);
-            [axis, axis.scale(-1.0)].into_iter().any(|pole| {
-                let along = if square > 0.0 {
-                    ((pole - from).dot(chord) / square).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let gap = (from + chord.scale(along) - pole).norm();
-                gap <= PARALLEL_SINE.max(0.25 * square.sqrt())
-            })
+            let limit = PARALLEL_SINE.max(0.25 * chord.norm());
+            [axis, axis.scale(-1.0)]
+                .into_iter()
+                .any(|pole| as_point(pole).segment_distance(as_point(from), as_point(to)) <= limit)
         })
     }
 }

@@ -2,10 +2,12 @@
 
 use super::{
     exact_circular_pattern, exact_rectangular_pattern, exact_text_relation, fixed_point_losses,
-    project_sketch_constraints, scalar_close, spatial_fixed_point_constraints,
+    project_sketch_constraints, spatial_fixed_point_constraints,
     translated_sketch_geometry_matches, RectangularPatternDistanceForm,
 };
-use crate::design::sketches::{SketchConstraintDefinition, SketchGeometry};
+use crate::design::sketches::{
+    CircularStep, SketchCircularPattern, SketchConstraintDefinition, SketchGeometry,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::{
@@ -21,6 +23,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::scalar_close;
 
 mod carrier_symmetry;
 
@@ -1365,4 +1368,36 @@ fn a_spatial_fixed_point_that_a_relation_names_keeps_its_unprojected_loss() {
         F3dLossCode::SketchFixedPointUnprojected.kind()
     );
     assert!(unprojected.message.contains(&points[0].id));
+}
+
+#[test]
+fn circular_pattern_resolves_when_seed_is_not_first_slot() {
+    let half = std::f64::consts::FRAC_PI_2;
+    let center = circular_center();
+    let seed = orbit_circle("generated:test:circle#seed", 0.0);
+    let middle = orbit_circle("generated:test:circle#middle", half);
+    let last = orbit_circle("generated:test:circle#last", std::f64::consts::PI);
+    // Stored member order puts a rotated copy first on a non-TAU PerGap arc.
+    let members = [&center, &middle, &last, &seed];
+    let returned = [&middle, &last, &seed, &center];
+    let resolved = exact_circular_pattern(
+        &circular_relation(std::f64::consts::PI),
+        "native",
+        &[],
+        &members,
+        &returned,
+        0.0,
+    );
+    assert!(
+        matches!(
+            resolved,
+            Some(SketchConstraintDefinition::CircularPattern {
+                pattern: SketchCircularPattern {
+                    step: CircularStep::PerGap,
+                    ..
+                }
+            })
+        ),
+        "PerGap circular pattern with rotated copy first should resolve, got {resolved:?}"
+    );
 }

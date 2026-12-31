@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges and faces a record stores, as picks.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::View;
@@ -32,6 +34,7 @@ use crate::carchive::reader::{
 use crate::classification::FeatureClass;
 use crate::records;
 use crate::records::classify;
+use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::{same_ends, sole};
 use crate::stored::millimetres;
 
@@ -120,6 +123,10 @@ impl<'a> Reader<'a> {
                     index: None,
                 })));
             }
+            WalkedEntity::Surface(source) => {
+                let (_, feature) = self.preceding(*source)?;
+                return Some(Picked::new(PickTarget::FeatureResult(feature.clone())));
+            }
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Curve(source) => {
@@ -141,10 +148,11 @@ impl<'a> Reader<'a> {
                     }))
                 });
             }
-            WalkedEntity::Group(_) => return None,
+            WalkedEntity::Contour(_) | WalkedEntity::Group(_) => return None,
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
             WalkedEntity::SketchCurve { .. } => return None,
+            WalkedEntity::BodyIds(ids) => return self.numbered(NameKind::Body, ids),
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
@@ -267,6 +275,15 @@ impl<'a> Reader<'a> {
         Some(picked)
     }
 
+    /// The body with the identifiers `ids`, as what the feature that lists the last of them makes.
+    /// The last identifier is the first one that the body had.
+    fn numbered(&self, kind: NameKind, ids: &[u32]) -> Option<Picked> {
+        let maker = self.context.read.body_maker(self.record, *ids.last()?)?;
+        let mut picked = self.made_by(kind, &[0, maker.source_value()?])?;
+        picked.native = Some(native(ids));
+        Some(picked)
+    }
+
     /// [`Self::made_by`] for a body whose face has the identity `hop` and no list.
     fn made_with(&self, kind: NameKind, hop: &WalkedFaceHop) -> Option<Picked> {
         let mut picked = self.made_by(kind, &[0, hop.fid])?;
@@ -281,6 +298,7 @@ impl<'a> Reader<'a> {
         match entity {
             WalkedEntity::Body(list) => self.made_by(NameKind::Face, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => self.made_with(NameKind::Face, hop),
+            WalkedEntity::BodyIds(ids) => self.numbered(NameKind::Face, ids),
             _ => self.entity(entity),
         }
     }
@@ -314,21 +332,45 @@ impl<'a> Reader<'a> {
         Some(picks.collect::<Option<Vec<_>>>()?.concat())
     }
 
-    /// The picks of `entity`: one, or one of each member of a group.
+    /// The picks of `entity`: one, or one of each member of a group and of
+    /// each curve of a contour.
     pub(super) fn members(&self, entity: &WalkedEntity) -> Option<Vec<Picked>> {
         match entity {
             WalkedEntity::Group(members) => {
-                let picks = members.iter().map(|member| self.entity(member));
-                picks.collect()
+                let picks = members.iter().map(|member| match member {
+                    WalkedEntity::Group(_) => None,
+                    member => self.members(member),
+                });
+                Some(picks.collect::<Option<Vec<_>>>()?.concat())
+            }
+            WalkedEntity::Contour(contour) => {
+                self.preceding(contour.sketch)?;
+                let read = self.context.read;
+                let (sketch, curves) = read.contour(self.record, contour)?;
+                self.chain_picks(sketch, curves)
             }
             entity => Some(vec![self.entity(entity)?]),
         }
     }
 
+    /// The picks of all `entities`, with each member of a group and each curve of a contour.
+    pub(super) fn joined<'e, O: MemberOrder>(
+        &self,
+        entities: impl IntoIterator<Item = Option<&'e WalkedEntity>>,
+    ) -> Option<Picks<O>> {
+        let picks = entities.into_iter().map(|entity| self.members(entity?));
+        let picks = picks.collect::<Option<Vec<_>>>()?.concat();
+        named(picks.into_iter().map(Some))
+    }
+
     /// The selection that the one list of references in the object of the
     /// record names.
     pub(super) fn walked_list<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
-        let [list] = self.context.read.reference_lists(self.record) else {
+        let [list] = self
+            .context
+            .read
+            .listed(self.record, ExactProfiles::reference_lists)
+        else {
             return None;
         };
         let picks = self.listed(list.items.as_deref()?)?;
@@ -337,14 +379,20 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn walked_bodies<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
-        let bodies = self.context.read.walked_bodies(self.record)?;
+        let bodies = self
+            .context
+            .read
+            .held_list(self.record, ExactProfiles::bodies)?;
         self.body_picks(&bodies)
     }
 
     pub(super) fn walked_combine<A: MemberOrder, B: MemberOrder>(
         &mut self,
     ) -> Option<(Selection<A>, Option<Selection<B>>)> {
-        let bodies = self.context.read.walked_bodies(self.record)?;
+        let bodies = self
+            .context
+            .read
+            .held_list(self.record, ExactProfiles::bodies)?;
         let (target, tools) = bodies.split_at_checked(1)?;
         let target = self.body_picks(target)?;
         let tools = if tools.is_empty() {
@@ -752,8 +800,10 @@ pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
 fn identity_words(hop: &WalkedFaceHop) -> Vec<u32> {
     match &hop.wraps {
         Some((_, words)) => words.clone(),
-        None => (0..hop.own.len() / 4)
-            .filter_map(|index| View::u32_le_at(&hop.own, 4 * index))
+        None => hop
+            .own
+            .chunks_exact(4)
+            .filter_map(|chunk| View::u32_le_at(chunk, 0))
             .collect(),
     }
 }
@@ -772,7 +822,7 @@ fn identity_texts(hops: &[WalkedFaceHop]) -> Option<NativeName> {
     })
 }
 
-fn identity_text(hop: &WalkedFaceHop) -> String {
+pub(super) fn identity_text(hop: &WalkedFaceHop) -> String {
     let mut parts = vec!["sldprt:identity".to_owned()];
     let mut next = Some(hop);
     while let Some(hop) = next {

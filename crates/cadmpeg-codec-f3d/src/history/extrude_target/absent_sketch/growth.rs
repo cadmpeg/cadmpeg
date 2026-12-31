@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The area by which the faces in one plane grow in one step.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point2, Vector3};
@@ -92,7 +94,8 @@ impl Inputs<'_> {
                         .is_some_and(|piece| within(piece.middle(), std::slice::from_ref(ring)))
             })
         });
-        if nested || !has_the_stored_pieces(&rings, groups) {
+        let alone = groups.iter().all(|group| group.further.is_empty());
+        if nested || !alone || !has_the_stored_pieces(&rings, groups) {
             return None;
         }
         let regions = rings.into_iter().map(|ring| vec![ring]).collect::<Vec<_>>();
@@ -110,7 +113,8 @@ fn pieces(
     ring.iter().map(|edge| edge.piece).collect()
 }
 
-/// Whether each stored loop has as many entries as one of `rings` has pieces.
+/// Whether each loop of the first region of each group has as many entries as
+/// one of `rings` has pieces. The first region is the outline of its group.
 pub(super) fn has_the_stored_pieces(
     rings: &[Vec<PlanarSegment>],
     groups: &[DesignProfileRegionGroup],
@@ -123,7 +127,7 @@ pub(super) fn has_the_stored_pieces(
         .collect::<Vec<_>>();
     shown.sort_unstable();
     stored.sort_unstable();
-    groups.iter().all(|group| group.further.is_empty()) && shown == stored
+    shown == stored
 }
 
 /// The parts of `piece` that no one of `others` runs along.
@@ -181,7 +185,7 @@ fn uncovered(
                     } if gap(center, about) <= tolerance
                         && (radius.get() - other.get()).abs() <= tolerance =>
                     {
-                        let from = (start_angle.min(end_angle) - first).rem_euclid(TAU);
+                        let from = f64::rem_euclid(start_angle.min(end_angle) - first, TAU);
                         let to = from + (end_angle - start_angle).abs();
                         Some([[from, to], [from - TAU, to - TAU]])
                     }

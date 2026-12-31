@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certify a compact group's initial boundary across sketch subdivisions.
 
-use super::region_outline::{boundaries_agree, rings_are_boundaries};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::region_outline::{boundaries_agree, initial_boundary_regions};
 use super::{
     cap_regions, profile_curve_selection_curves, selection_in_group, stored_loop_rings,
     EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::PlanarProfileRef;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -68,31 +69,17 @@ pub(super) fn resolve(
     let Some(rings) = stored_loop_rings(&stored.region, curves) else {
         return Ok(None);
     };
-    let entities = resolution
-        .sketch_entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch_id && curves.contains(entity.id()))
-        .cloned()
-        .collect::<Vec<_>>();
-    let work = crate::design::geometry::ProfileGeometryWork::new();
-    let Some(initial) = crate::design::geometry::arrangement_regions_matching_member_rings(
+    let Some((initial_regions, _)) = initial_boundary_regions(
         sketch,
-        &entities,
+        resolution.sketch_entities,
+        curves,
+        &stored.region,
         &rings,
-        &std::collections::HashSet::new(),
-        scoped.linear_tolerance,
-        &work,
-        scoped.ctx,
+        scoped,
     )?
     else {
         return Ok(None);
     };
-    if initial.assumptions != ProfileNotes::NONE
-        || work.assumed() != ProfileNotes::NONE
-        || !rings_are_boundaries(&stored.region, &rings, &initial.regions)
-    {
-        return Ok(None);
-    }
     let candidate = match sweep.operation {
         DesignExtrudeOperation::Cut => {
             cap_regions::compact::removed_candidate(sketch, scoped, states, sweep)?
@@ -105,5 +92,8 @@ pub(super) fn resolve(
     let PlanarProfileRef::SketchRegions { regions, .. } = &candidate else {
         return Ok(None);
     };
-    Ok(boundaries_agree(&initial.regions, regions).then_some(candidate))
+    Ok(
+        boundaries_agree(&initial_regions, regions, resolution.sketch_entities)
+            .then_some(candidate),
+    )
 }

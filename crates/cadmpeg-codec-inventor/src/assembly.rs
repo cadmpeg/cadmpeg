@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed assembly occurrence and placement records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::unique_index;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::num::NonZeroUsize;
@@ -45,9 +47,7 @@ pub(crate) struct AssemblyDesignRecords {
     pub(crate) feature_item_records: usize,
 }
 
-pub(crate) const OCCURRENCE_TYPE: [u8; 16] = [
-    0x60, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const OCCURRENCE_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d60);
 pub(crate) const PLACEMENT_TYPE_CA: [u8; 16] = [
     0xa2, 0x63, 0x71, 0xca, 0xd0, 0x11, 0xb2, 0xd3, 0x00, 0x08, 0xbf, 0xbb, 0x21, 0xed, 0xdc, 0x09,
 ];
@@ -63,10 +63,8 @@ const DESIGN_VIEW_REPRESENTATION_TYPE: [u8; 16] = [
 const VISIBILITY_OFF_TYPE: [u8; 16] = [
     0x21, 0x23, 0xc2, 0x71, 0xd2, 0x11, 0x87, 0xa9, 0xa0, 0x00, 0x2e, 0xa9, 0x76, 0xd4, 0x56, 0xc9,
 ];
-pub(crate) const OCCURRENCE_GROUNDING_TYPE: [u8; 16] = [
-    0x61, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
-const COMPONENT_INSTANCE_TYPE: [u8; 16] = [
+pub(crate) const OCCURRENCE_GROUNDING_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d61);
+pub(crate) const COMPONENT_INSTANCE_TYPE: [u8; 16] = [
     0xbc, 0x92, 0x27, 0x23, 0xb0, 0x44, 0x80, 0xc8, 0x2c, 0x6d, 0x52, 0x8f, 0xa1, 0x17, 0xde, 0x79,
 ];
 const COMPONENT_REFERENCE_TYPE: [u8; 16] = [
@@ -90,7 +88,7 @@ const fn stores_version_words(version: u8) -> bool {
 /// `AmRx` segment and placements without a graphics label.
 ///
 /// Version 0 is a segment without a registry join; it uses the current grammar.
-const fn stores_component_instances(version: u8) -> bool {
+pub(crate) const fn stores_component_instances(version: u8) -> bool {
     version != 0 && version <= LAST_COMPONENT_INSTANCE_MAJOR
 }
 
@@ -211,7 +209,7 @@ pub(crate) enum DropCause {
     Placement,
     /// Every occurrence and placement record was read. None places the
     /// occurrence or links it to a state, and its external reference sets
-    /// state bit `0x2000`.
+    /// state bit `0x2000` or is the factory of a family member.
     NoStoredPlacement,
 }
 
@@ -246,6 +244,9 @@ pub(crate) struct OccurrenceStates<'a> {
     pub(crate) record_ordinals: Option<&'a RecordReferenceTargets>,
     /// Whether every occurrence and placement record of the document was read.
     pub(crate) every_record_read: bool,
+    /// Entries of the `UFRxDoc` occurrence table from the record on that ended
+    /// its read.
+    pub(crate) unread_entries: u64,
 }
 
 #[derive(Debug)]
@@ -260,6 +261,10 @@ pub(crate) struct AssemblyProjection {
     /// Component instances whose state record has no placement to join.
     pub(crate) state_unlinked: usize,
     pub(crate) unblocked: usize,
+    /// The occurrences that have an `AmDc` occurrence and name no reference.
+    pub(crate) unreferenced: usize,
+    /// The records that stand for a document and have an `AmDc` occurrence.
+    pub(crate) kind_conflicts: usize,
     pub(crate) unresolved_placements: BTreeMap<UnresolvedCause, NonZeroUsize>,
     pub(crate) unbuilt_placements: Vec<(String, DropCause)>,
 }
@@ -375,9 +380,40 @@ impl OccurrenceBuilder {
             suppressed_flagged: 0,
             state_unlinked: 0,
             unblocked: 0,
+            unreferenced: 0,
+            kind_conflicts: 0,
             unresolved_placements: self.unresolved,
             unbuilt_placements,
         }
+    }
+}
+
+pub(crate) fn project_assembly(
+    ctx: &DecodeContext<'_>,
+    ufrx: &crate::native::ufrx::UfrxRecord,
+    component_instances: &[ComponentInstanceRecord],
+    database_references: &[DatabaseReferenceRecord],
+    assembly_occurrences: &[AssemblyOccurrenceRecord],
+    assembly_placements: &[AssemblyPlacementRecord],
+    states: OccurrenceStates<'_>,
+) -> Result<AssemblyProjection, CodecError> {
+    if ufrx.occurrences().is_empty() && !component_instances.is_empty() {
+        project_component_instances(
+            ctx,
+            component_instances,
+            database_references,
+            assembly_placements,
+            states.groundings,
+        )
+    } else {
+        project_occurrences(
+            ctx,
+            ufrx.occurrences(),
+            ufrx.external_references(),
+            assembly_occurrences,
+            assembly_placements,
+            states,
+        )
     }
 }
 
@@ -420,11 +456,28 @@ pub(crate) fn project_occurrences(
         )
     }));
     let mut projection = OccurrenceBuilder::default();
-    let mut suppressed_flagged = 0;
+    let mut suppressed_flagged: usize = 0;
+    let mut unreferenced: usize = 0;
+    let mut kind_conflicts: usize = 0;
 
     let resolve = crate::native::ufrx::occurrence_resolver(external_references);
+    let members = crate::native::ufrx::FamilyMembers::of(external_references);
     for source in ufrx_occurrences {
+        let recorded = occurrence_records.contains_key(&source.occurrence_id);
+        kind_conflicts = kind_conflicts
+            .checked_add(usize::from(recorded && source.stands_for_a_document()))
+            .ok_or_else(|| {
+                CodecError::malformed("Inventor assembly kind conflict count overflows")
+            })?;
         if source.is_document_entry() {
+            // The one record of an empty assembly is the entry of the document.
+            let alone = ufrx_occurrences.len() == 1 && states.unread_entries == 0;
+            let other = !source.stands_for_a_document() && !alone;
+            unreferenced = unreferenced
+                .checked_add(usize::from(recorded || other))
+                .ok_or_else(|| {
+                    CodecError::malformed("Inventor assembly unreferenced count overflows")
+                })?;
             continue;
         }
         let occurrence_id = source.occurrence_id;
@@ -434,13 +487,15 @@ pub(crate) fn project_occurrences(
         };
         let identity = occurrence_records.get(&occurrence_id);
         if states.every_record_read
-            && reference.sets_state_2000()
+            && members.allow_no_record(reference)
             && !placements.contains_key(&occurrence_id)
             && identity.is_none_or(|record| {
                 record.is_some_and(|record| record.related_references.is_empty())
             })
         {
-            projection.give_up(occurrence_id, DropCause::NoStoredPlacement)?;
+            if !source.stands_for_a_document() || recorded {
+                projection.give_up(occurrence_id, DropCause::NoStoredPlacement)?;
+            }
             continue;
         }
         let Some(occurrence_record) = identity.and_then(Option::as_ref) else {
@@ -459,7 +514,9 @@ pub(crate) fn project_occurrences(
             .iter()
             .any(|record| record.flags & SUPPRESSED_OCCURRENCE_FLAG != 0);
         if suppressed {
-            suppressed_flagged += 1;
+            suppressed_flagged = suppressed_flagged.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor assembly suppressed occurrence count overflows")
+            })?;
         }
         let grounded_state = state_records
             .iter()
@@ -501,6 +558,8 @@ pub(crate) fn project_occurrences(
         view_unmatched,
         suppressed_flagged,
         unblocked,
+        unreferenced,
+        kind_conflicts,
         ..projection.finish()
     })
 }
@@ -536,8 +595,8 @@ pub(crate) fn project_component_instances(
             .flatten()
             .filter_map(|placement| placement.component_digest()),
     );
-    let mut suppressed_flagged = 0;
-    let mut state_unlinked = 0;
+    let mut suppressed_flagged: usize = 0;
+    let mut state_unlinked: usize = 0;
     let mut projection = OccurrenceBuilder::default();
     for source in instances {
         let occurrence_id = source.occurrence_id;
@@ -561,10 +620,14 @@ pub(crate) fn project_component_instances(
             .unwrap_or(0);
         let suppressed = flags & SUPPRESSED_OCCURRENCE_FLAG != 0;
         if suppressed {
-            suppressed_flagged += 1;
+            suppressed_flagged = suppressed_flagged.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor component suppressed occurrence count overflows")
+            })?;
         }
         if placement.is_none() {
-            state_unlinked += 1;
+            state_unlinked = state_unlinked.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("Inventor component unlinked state count overflows")
+            })?;
         }
         let Some(transform) = placement
             .and_then(|placement| placement.transform.placement())
@@ -702,7 +765,7 @@ pub(crate) fn inventory<'a>(
     let mut placements = Vec::new();
     let mut representations = Vec::new();
     let mut visibility_off = Vec::new();
-    let mut visibility_unread = 0;
+    let mut visibility_unread: usize = 0;
     let mut groundings = Vec::new();
     let mut instances = Vec::new();
     let mut issues = Vec::new();
@@ -788,7 +851,11 @@ pub(crate) fn inventory<'a>(
                 && record.type_id == VISIBILITY_OFF_TYPE
             {
                 if stores_component_instances(version) {
-                    visibility_unread += 1;
+                    visibility_unread = visibility_unread.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed(
+                            "Inventor unread design-view visibility count overflows",
+                        )
+                    })?;
                     continue;
                 }
                 parse_visibility_off(
@@ -1266,7 +1333,7 @@ fn parse_grounding(payload: View<'_>, version: u8) -> Result<OccurrenceGrounding
     let flags = cursor.u32("occurrence grounding flags")?;
     cursor.version_word(words, "occurrence grounding flags version word")?;
     let suffix = cursor.rest("occurrence grounding suffix")?;
-    let placement_key = if version == 10 && suffix.remaining() >= 2 * std::mem::size_of::<u32>() {
+    let placement_key = if version == 10 && suffix.remaining() >= std::mem::size_of::<[u32; 2]>() {
         let mut fields = Cursor::scoped("Inventor", suffix);
         fields.u32("component state value")?;
         Some(fields.u32("component placement key")?)
@@ -1560,6 +1627,80 @@ mod tests {
     }
 
     #[test]
+    fn a_record_that_stands_for_a_document_is_no_component() {
+        // A record of the assembly makes it an occurrence like another, and
+        // disagrees with its kind.
+        for (records, placed, components, given_up) in [
+            (vec![], vec![], 0, 0),
+            (vec![assembly_occurrence(8)], vec![], 0, 1),
+            (
+                vec![assembly_occurrence(8)],
+                vec![assembly_placement(8)],
+                1,
+                0,
+            ),
+        ] {
+            let mut factory = ufrx_occurrence(5, 8, 1);
+            factory.set_document("bracket-02");
+            let projection = project_under_service_full(
+                &[factory],
+                &[external_reference(5, "factory.iam", [0x2000, 0])],
+                &records,
+                &placed,
+                super::OccurrenceStates {
+                    every_record_read: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(projection.kind_conflicts, records.len());
+            assert_eq!(projection.occurrences.len(), components);
+            assert_eq!(projection.unbuilt_placements.len(), given_up);
+        }
+    }
+
+    #[test]
+    fn an_occurrence_without_a_reference_is_counted_beside_others_or_with_a_record() {
+        // Whether the table has another occurrence, the entries that were not
+        // read, whether the record is that of the document, and whether it has an
+        // occurrence record.
+        for (others, unread_entries, document, recorded, expected) in [
+            (false, 0, false, false, 0),
+            (false, 0, false, true, 1),
+            (false, 7, false, false, 1),
+            (false, 7, true, false, 0),
+            (true, 0, false, false, 1),
+            (true, 0, false, true, 1),
+            (true, 0, true, false, 0),
+            (true, 0, true, true, 1),
+        ] {
+            let mut unreferenced = ufrx_occurrence(0, 8, 0);
+            unreferenced.prototype_document_id = None;
+            if document {
+                unreferenced.set_document("");
+            }
+            let mut table = vec![unreferenced];
+            table.extend(others.then(|| ufrx_occurrence(4, 9, 1)));
+            let ids = table.iter().map(|occurrence| occurrence.occurrence_id);
+            let records = ids
+                .filter(|id| *id == 9 || recorded)
+                .map(assembly_occurrence)
+                .collect::<Vec<_>>();
+            let projection = project_under_service_full(
+                &table,
+                &[external_reference(4, "part.ipt", [0, 0])],
+                &records,
+                &[assembly_placement(8), assembly_placement(9)],
+                super::OccurrenceStates {
+                    unread_entries,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(projection.unreferenced, expected);
+            assert_eq!(projection.occurrences.len(), usize::from(others));
+        }
+    }
+
+    #[test]
     fn an_occurrence_that_no_record_places_or_states_is_told_apart() {
         use super::DropCause;
         let plain = assembly_occurrence(8);
@@ -1610,6 +1751,27 @@ mod tests {
                 BTreeMap::from([(expected.unresolved(), NonZeroUsize::MIN)])
             );
         }
+        // The factory of a member that the document lists, without the state bit.
+        let mut member = external_reference(6, "part-02.ipt", [0, 0]);
+        member.set_member(5);
+        let projection = project_under_service_full(
+            &[ufrx_occurrence(5, 8, 0), ufrx_occurrence(6, 7, 1)],
+            &[external_reference(5, "part.ipt", [0, 0]), member],
+            &[assembly_occurrence(7)],
+            &[assembly_placement(7)],
+            super::OccurrenceStates {
+                every_record_read: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(projection.occurrences.len(), 1);
+        assert_eq!(
+            projection.unbuilt_placements,
+            [(
+                "inventor:assembly:instance#8".into(),
+                DropCause::NoStoredPlacement
+            )]
+        );
         // Two placements of one id are ambiguous, not absent.
         let twice = [assembly_placement(8), assembly_placement(8)];
         let projection = project_under_service_full(
@@ -1840,9 +2002,9 @@ mod tests {
             header_value: 0,
             title: Some("placed part".into()),
             header_padding_words: 0,
-            header_name: None,
             prototype_document_id: Some(fixture_document(reference_id).into()),
             component_name: Some("part".into()),
+            document: None,
             record_len: 1,
             record_sha256: "0".repeat(64),
         })

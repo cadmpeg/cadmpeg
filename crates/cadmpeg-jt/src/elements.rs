@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! JT element framing, object-type identifiers, validated value types, and
 //! scene-graph/property/LOD element parsers shared across JT host codecs.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::{assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -122,21 +123,24 @@ pub fn parse_element_sequence_with_order(
     loop {
         let cursor = view.position();
         let element_byte_len = byte_order.read_u32(&mut view)?;
-        let element_len = usize::try_from(element_byte_len).ok()?;
-        let element = view.take(element_len)?;
+        let (_, element_view) = view.take_counted_child(u64::from(element_byte_len), 1)?;
+        let element = element_view.window();
         if element_byte_len == 16 && element == END_OBJECT_TYPE {
             return Some((elements, view.position()));
         }
         let object_type_id = element.get(..16).and_then(|bytes| bytes.try_into().ok())?;
         let &object_base_type = element.get(16)?;
         let object_id = byte_order.u32_at(element, 17)?;
-        let body = element.get(21..)?;
+        if element.len() < 21 {
+            return None;
+        }
+        let body_start = element_view.start().checked_add(21)?;
         elements.push(ParsedJtElement {
             offset: cursor,
             object_type_id,
             object_id,
             object_base_type,
-            body: view.position() - body.len()..view.position(),
+            body: body_start..element_view.end(),
         });
     }
 }
@@ -153,21 +157,24 @@ pub fn parse_element_sequence_lenient(
     while !view.is_empty() {
         let cursor = view.position();
         let element_byte_len = byte_order.read_u32(&mut view)?;
-        let element_len = usize::try_from(element_byte_len).ok()?;
-        let element = view.take(element_len)?;
+        let (_, element_view) = view.take_counted_child(u64::from(element_byte_len), 1)?;
+        let element = element_view.window();
         if element_byte_len == 16 && element == END_OBJECT_TYPE {
             return Some((elements, view.position()));
         }
         let object_type_id = element.get(..16).and_then(|bytes| bytes.try_into().ok())?;
         let &object_base_type = element.get(16)?;
         let object_id = byte_order.u32_at(element, 17)?;
-        let body = element.get(21..)?;
+        if element.len() < 21 {
+            return None;
+        }
+        let body_start = element_view.start().checked_add(21)?;
         elements.push(ParsedJtElement {
             offset: cursor,
             object_type_id,
             object_id,
             object_base_type,
-            body: view.position() - body.len()..view.position(),
+            body: body_start..element_view.end(),
         });
     }
     Some((elements, view.position()))
@@ -184,54 +191,81 @@ pub fn read_object_ids(encoded: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-/// Vertex-shape data version carried by a JT 9 tri-strip shape node.
+/// Schema version paired with the extra field introduced by version 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JtVertexVersion {
-    /// Version 1 (100-byte family block).
+pub enum JtVersioned<T> {
+    /// Version 1 without the version-2 field.
     One,
-    /// Version 2 (108-byte family block with repeated `vertex_bindings`).
-    Two(u64),
+    /// Version 2 carrying its required value.
+    Two(T),
 }
+
+impl<T> JtVersioned<T> {
+    /// Validates a `(version, optional_value)` wire pair.
+    ///
+    /// # Errors
+    /// Returns `err` for any version other than 1 (without value) or 2 (with a valid value).
+    pub fn from_wire<W>(
+        version: u16,
+        value: Option<W>,
+        parse: impl FnOnce(W) -> Result<T, &'static str>,
+        err: &'static str,
+    ) -> Result<Self, &'static str> {
+        match (version, value) {
+            (1, None) => Ok(Self::One),
+            (2, Some(value)) => Ok(Self::Two(parse(value)?)),
+            _ => Err(err),
+        }
+    }
+
+    /// Splits into `(version_number, optional_value)` for wire serialization.
+    #[must_use]
+    pub fn into_wire_with<W>(self, map: impl FnOnce(T) -> W) -> (u16, Option<W>) {
+        match self {
+            Self::One => (1, None),
+            Self::Two(value) => (2, Some(map(value))),
+        }
+    }
+}
+
+/// Vertex-shape data version carried by a JT 9 tri-strip shape node.
+pub type JtVertexVersion = JtVersioned<u64>;
 
 impl TryFrom<(u16, Option<u64>)> for JtVertexVersion {
     type Error = &'static str;
     fn try_from((version, bindings): (u16, Option<u64>)) -> Result<Self, Self::Error> {
-        match (version, bindings) {
-            (1, None) => Ok(Self::One),
-            (2, Some(bindings)) => Ok(Self::Two(bindings)),
-            _ => Err("vertex_version/version_2_vertex_bindings: version 1 has no repeated bindings and version 2 requires them"),
-        }
+        Self::from_wire(
+            version,
+            bindings,
+            Ok,
+            "vertex_version/version_2_vertex_bindings: version 1 has no repeated bindings and version 2 requires them",
+        )
     }
 }
 
 impl JtVertexVersion {
     /// Splits into `(version_number, optional_v2_bindings)` for wire serialization.
     #[must_use]
-    pub const fn into_wire(self) -> (u16, Option<u64>) {
-        match self {
-            Self::One => (1, None),
-            Self::Two(bindings) => (2, Some(bindings)),
-        }
+    pub fn into_wire(self) -> (u16, Option<u64>) {
+        self.into_wire_with(|bindings| bindings)
     }
 }
 
 /// Material-attribute schema version and optional version-2 reflectivity.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum JtMaterialVersion {
-    /// Version 1 (79-byte body, no reflectivity).
-    One,
-    /// Version 2 (83-byte body with unit reflectivity).
-    Two(UnitBinary32),
-}
+pub type JtMaterialVersion = JtVersioned<UnitBinary32>;
 
 impl TryFrom<(u16, Option<f32>)> for JtMaterialVersion {
     type Error = &'static str;
     fn try_from((version, reflectivity): (u16, Option<f32>)) -> Result<Self, Self::Error> {
-        match (version, reflectivity) {
-            (1, None) => Ok(Self::One),
-            (2, Some(value)) => Ok(Self::Two(UnitBinary32::try_from(value).map_err(|_| "reflectivity: expected a finite fraction in 0..=1")?)),
-            _ => Err("version/reflectivity: version 1 has no reflectivity and version 2 requires a finite fraction in 0..=1"),
-        }
+        Self::from_wire(
+            version,
+            reflectivity,
+            |value| {
+                UnitBinary32::try_from(value)
+                    .map_err(|_| "reflectivity: expected a finite fraction in 0..=1")
+            },
+            "version/reflectivity: version 1 has no reflectivity and version 2 requires a finite fraction in 0..=1",
+        )
     }
 }
 
@@ -239,10 +273,7 @@ impl JtMaterialVersion {
     /// Splits into `(version_number, optional_reflectivity)` for wire serialization.
     #[must_use]
     pub fn into_wire(self) -> (u16, Option<f32>) {
-        match self {
-            Self::One => (1, None),
-            Self::Two(value) => (2, Some(value.into())),
-        }
+        self.into_wire_with(Into::into)
     }
 }
 
@@ -426,16 +457,14 @@ impl JtTransformMatrix {
         {
             return None;
         }
-        for first in 0..3 {
-            for second in first + 1..3 {
-                let dot = rows[first]
-                    .iter()
-                    .zip(rows[second])
-                    .map(|(left, right)| f64::from(*left) * f64::from(*right))
-                    .sum::<f64>();
-                if dot.abs() > 1.0e-5 * lengths[first] * lengths[second] {
-                    return None;
-                }
+        for (first, second) in [(0, 1), (0, 2), (1, 2)] {
+            let dot = rows[first]
+                .iter()
+                .zip(rows[second])
+                .map(|(left, right)| f64::from(*left) * f64::from(*right))
+                .sum::<f64>();
+            if dot.abs() > 1.0e-5 * lengths[first] * lengths[second] {
+                return None;
             }
         }
         Some(Self(matrix))
@@ -493,8 +522,7 @@ pub fn parse_base_node_body(body: &[u8], format_major: u16) -> Option<(u16, u32,
     let attribute_count = View::u32_le_at(body, count_offset)?;
     let mut view = View::over_retained(body);
     view.seek(attributes_offset)?;
-    let count = view.counted(u64::from(attribute_count), 4)?.get();
-    let attribute_object_ids = view.take(count.checked_mul(4)?)?;
+    let (_, attribute_object_ids) = view.take_counted(u64::from(attribute_count), 4)?;
     Some((
         version,
         flags,
@@ -510,8 +538,7 @@ pub fn parse_jt8_base_node_body(body: &[u8]) -> Option<(u32, &[u8], &[u8])> {
     let attribute_count = View::u32_le_at(body, 4)?;
     let mut view = View::over_retained(body);
     view.seek(8)?;
-    let count = view.counted(u64::from(attribute_count), 4)?.get();
-    let attribute_object_ids = view.take(count.checked_mul(4)?)?;
+    let (_, attribute_object_ids) = view.take_counted(u64::from(attribute_count), 4)?;
     Some((flags, attribute_object_ids, body.get(view.position()..)?))
 }
 
@@ -521,8 +548,7 @@ pub fn parse_jt9_group_data(bytes: &[u8]) -> Option<(u16, &[u8], &[u8])> {
     let mut view = View::over_retained(bytes);
     let version = view.u16_le()?;
     let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), 4)?.get();
-    let children = view.take(count.checked_mul(4)?)?;
+    let (_, children) = view.take_counted(u64::from(count), 4)?;
     Some((version, children, bytes.get(view.position()..)?))
 }
 
@@ -531,8 +557,7 @@ pub fn parse_jt9_group_data(bytes: &[u8]) -> Option<(u16, &[u8], &[u8])> {
 pub fn parse_jt8_group_data(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut view = View::over_retained(bytes);
     let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), 4)?.get();
-    let children = view.take(count.checked_mul(4)?)?;
+    let (_, children) = view.take_counted(u64::from(count), 4)?;
     Some((children, bytes.get(view.position()..)?))
 }
 
@@ -542,8 +567,7 @@ pub fn parse_jt10_group_data(bytes: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     let mut view = View::over_retained(bytes);
     let version = view.u8()?;
     let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), 4)?.get();
-    let children = view.take(count.checked_mul(4)?)?;
+    let (_, children) = view.take_counted(u64::from(count), 4)?;
     Some((version, children, bytes.get(view.position()..)?))
 }
 
@@ -620,23 +644,20 @@ pub fn parse_jt9_tri_strip_shape_node_body(body: &[u8]) -> Option<ParsedJtTriStr
     if family.len() < jt_family::LEN || View::u16_le_at(family, jt_family::SHAPE_VERSION)? != 1 {
         return None;
     }
-    let f32_at = |offset: usize| FiniteBinary32::new(View::f32_le_at(family, offset)?);
     let bounds_at = |offset: usize| {
+        let mut view = View::over_retained(family);
+        view.seek(offset)?;
+        let f = |view: &mut View<'_>| FiniteBinary32::new(view.f32_le()?);
         let bounds = [
-            [f32_at(offset)?, f32_at(offset + 4)?, f32_at(offset + 8)?],
-            [
-                f32_at(offset + 12)?,
-                f32_at(offset + 16)?,
-                f32_at(offset + 20)?,
-            ],
+            [f(&mut view)?, f(&mut view)?, f(&mut view)?],
+            [f(&mut view)?, f(&mut view)?, f(&mut view)?],
         ];
         JtBounds::from_finite(bounds)
     };
     let range_at = |offset: usize| {
-        let range = [
-            View::i32_le_at(family, offset)?,
-            View::i32_le_at(family, offset + 4)?,
-        ];
+        let mut view = View::over_retained(family);
+        view.seek(offset)?;
+        let range = [view.i32_le()?, view.i32_le()?];
         (range[0] >= 0 && range[0] <= range[1]).then_some(range)
     };
     let compression_level =
@@ -813,9 +834,7 @@ fn parse_partition_tail(
         if partition_flags & !1 != 0 {
             return None;
         }
-        let name_count = usize::try_from(view.u32_le()?).ok()?;
-        let name_bytes = view.take(name_count.checked_mul(2)?)?;
-        let file_name = match cadmpeg_core::decode::utf16le_text(name_bytes, name_count, false) {
+        let file_name = match cadmpeg_core::decode::utf16le_counted(&mut view) {
             Ok(value) => value,
             Err(CodecError::Malformed(_)) => return None,
             Err(error) => return Some(Err(error)),
@@ -824,15 +843,13 @@ fn parse_partition_tail(
             return None;
         }
         let name_end = view.position();
-        let f32_at = |offset: usize| FiniteBinary32::new(View::f32_le_at(family, offset)?);
         let bounds_at = |offset: usize| {
+            let mut view = View::over_retained(family);
+            view.seek(offset)?;
+            let f = |view: &mut View<'_>| FiniteBinary32::new(view.f32_le()?);
             let bounds = [
-                [f32_at(offset)?, f32_at(offset + 4)?, f32_at(offset + 8)?],
-                [
-                    f32_at(offset + 12)?,
-                    f32_at(offset + 16)?,
-                    f32_at(offset + 20)?,
-                ],
+                [f(&mut view)?, f(&mut view)?, f(&mut view)?],
+                [f(&mut view)?, f(&mut view)?, f(&mut view)?],
             ];
             JtPartitionBox::from_finite(bounds)
         };
@@ -848,14 +865,18 @@ fn parse_partition_tail(
         let area = JtArea::new(View::f32_le_at(family, cursor)?)?;
         cursor = cursor.checked_add(4)?;
         let count_range = |offset: usize| {
-            let minimum = View::i32_le_at(family, offset)?;
-            let maximum = View::i32_le_at(family, offset.checked_add(4)?)?;
+            let mut view = View::over_retained(family);
+            view.seek(offset)?;
+            let minimum = view.i32_le()?;
+            let maximum = view.i32_le()?;
             (minimum >= 0 && (maximum == -1 || maximum >= minimum)).then_some([minimum, maximum])
         };
         let vertex_count_range = count_range(cursor)?;
-        let node_count_range = count_range(cursor + 8)?;
-        let polygon_count_range = count_range(cursor + 16)?;
-        cursor = cursor.checked_add(24)?;
+        cursor = cursor.checked_add(8)?;
+        let node_count_range = count_range(cursor)?;
+        cursor = cursor.checked_add(8)?;
+        let polygon_count_range = count_range(cursor)?;
+        cursor = cursor.checked_add(8)?;
         let bounds = if partition_flags & 1 != 0 {
             let bounds = bounds_at(cursor)?;
             cursor = cursor.checked_add(24)?;
@@ -1082,13 +1103,15 @@ pub fn parse_jt9_material_body(body: &[u8]) -> Option<ParsedJt9Material> {
     {
         return None;
     }
-    let scalar = |offset: usize| UnitBinary32::new(View::f32_le_at(body, offset)?);
     let rgba = |offset: usize| {
+        let mut view = View::over_retained(body);
+        view.seek(offset)?;
+        let scalar = |view: &mut View<'_>| UnitBinary32::new(view.f32_le()?);
         Some([
-            scalar(offset)?,
-            scalar(offset + 4)?,
-            scalar(offset + 8)?,
-            scalar(offset + 12)?,
+            scalar(&mut view)?,
+            scalar(&mut view)?,
+            scalar(&mut view)?,
+            scalar(&mut view)?,
         ])
     };
     let colors = [rgba(11)?, rgba(27)?, rgba(43)?, rgba(59)?];
@@ -1172,18 +1195,15 @@ pub fn parse_jt9_string_property_atom_body(
     if view.seek(8).is_none() {
         return Ok(None);
     }
-    let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
+    let Some(count_u32) = view.u32_le() else {
         return Ok(None);
     };
-    let Some(unit_bytes) = count.checked_mul(2) else {
+    let Some((count, raw)) = view.take_counted(u64::from(count_u32), 2) else {
         return Ok(None);
     };
-    if view.remaining() != unit_bytes {
+    if !view.is_empty() {
         return Ok(None);
     }
-    let Some(raw) = body.get(view.position()..) else {
-        return Ok(None);
-    };
     match cadmpeg_core::decode::utf16le_text(raw, count, false) {
         Ok(value) => Ok(Some(value)),
         Err(CodecError::Malformed(_)) => Ok(None),
@@ -1200,18 +1220,15 @@ pub fn parse_jt8_string_property_atom_body(
     if view.u32_le().is_none() {
         return Ok(None);
     }
-    let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
+    let Some(count_u32) = view.u32_le() else {
         return Ok(None);
     };
-    let Some(unit_bytes) = count.checked_mul(2) else {
+    let Some((count, raw)) = view.take_counted(u64::from(count_u32), 2) else {
         return Ok(None);
     };
-    if view.remaining() != unit_bytes {
+    if !view.is_empty() {
         return Ok(None);
     }
-    let Some(raw) = body.get(view.position()..) else {
-        return Ok(None);
-    };
     match cadmpeg_core::decode::utf16le_text(raw, count, false) {
         Ok(value) => Ok(Some(value)),
         Err(CodecError::Malformed(_)) => Ok(None),
@@ -1256,18 +1273,15 @@ pub fn parse_jt_string_property_atom_any_flags(
             return Ok(None);
         }
     }
-    let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
+    let Some(count_u32) = view.u32_le() else {
         return Ok(None);
     };
-    let Some(unit_bytes) = count.checked_mul(2) else {
+    let Some((count, raw)) = view.take_counted(u64::from(count_u32), 2) else {
         return Ok(None);
     };
-    if view.remaining() != unit_bytes {
+    if !view.is_empty() {
         return Ok(None);
     }
-    let Some(raw) = body.get(view.position()..) else {
-        return Ok(None);
-    };
     match cadmpeg_core::decode::utf16le_text(raw, count, false) {
         Ok(value) => Ok(Some(value)),
         Err(CodecError::Malformed(_)) => Ok(None),
@@ -1443,6 +1457,7 @@ pub type PacketFrame = (u32, u8, usize);
 pub const PREFIX_PACKET_COUNT: usize = 21;
 /// Number of trailing split-face topology packets after high-degree attribute-mask lanes.
 pub const SPLIT_PACKET_COUNT: usize = 2;
+const LAST_PREFIX_PACKET: usize = PREFIX_PACKET_COUNT - 1;
 
 struct PacketChain<'a> {
     representation: &'a [u8],
@@ -1488,12 +1503,10 @@ impl<'a> PacketChain<'a> {
 /// Frames a raw JT counted `u32` vector (`count:u32 LE, words[count]:u32 LE`).
 #[must_use]
 pub fn frame_raw_u32_vec(bytes: &[u8]) -> Option<PacketFrame> {
-    let count = View::u32_le_at(bytes, 0)?;
-    let byte_len = usize::try_from(count)
-        .ok()?
-        .checked_mul(4)?
-        .checked_add(4)?;
-    (byte_len <= bytes.len()).then_some((count, 0, byte_len))
+    let mut view = View::over_retained(bytes);
+    let count = view.u32_le()?;
+    let (_, payload) = view.take_counted(u64::from(count), 4)?;
+    Some((count, 0, payload.len().checked_add(4)?))
 }
 
 /// Decodes a raw JT counted `u32` vector (`count:u32 LE, words[count]:u32 LE`)
@@ -1561,7 +1574,7 @@ pub fn jt9_topology_packet_frames(
 ) -> Result<Option<Vec<PacketFrame>>, CodecError> {
     let probe = ArithmeticWorkBound::default();
     let mut chain = PacketChain::new(representation);
-    let Some(prefix_end) = chain.end_of(ctx, &probe, PREFIX_PACKET_COUNT - 1)? else {
+    let Some(prefix_end) = chain.end_of(ctx, &probe, LAST_PREFIX_PACKET)? else {
         work_bound.include(&probe);
         return Ok(None);
     };
@@ -1589,7 +1602,13 @@ pub fn jt9_topology_packet_frames(
         return Ok(None);
     };
     let mut frames = chain.frames;
-    frames.truncate(PREFIX_PACKET_COUNT + lane_count + SPLIT_PACKET_COUNT);
+    let Some(total_frames) = PREFIX_PACKET_COUNT
+        .checked_add(lane_count)
+        .and_then(|count| count.checked_add(SPLIT_PACKET_COUNT))
+    else {
+        return Ok(None);
+    };
+    frames.truncate(total_frames);
     Ok(Some(frames))
 }
 
@@ -1646,18 +1665,28 @@ fn jt9_topology_high_degree_lane_search(
     let mut matched_lane_count = 0usize;
     let mut lane_count = 0usize;
     while cursor < representation.len() {
-        lane_count += 1;
-        let last_lane = PREFIX_PACKET_COUNT + lane_count - 1;
+        let Some(next_lane_count) = lane_count.checked_add(1) else {
+            break;
+        };
+        lane_count = next_lane_count;
+        let Some(last_lane) = LAST_PREFIX_PACKET.checked_add(lane_count) else {
+            break;
+        };
         let Some(end) = chain.end_of(ctx, work_bound, last_lane)? else {
             break;
         };
         cursor = end;
-        let Some(candidate_end) = chain.end_of(ctx, work_bound, last_lane + SPLIT_PACKET_COUNT)?
-        else {
+        let Some(split_end_index) = last_lane.checked_add(SPLIT_PACKET_COUNT) else {
+            continue;
+        };
+        let Some(candidate_end) = chain.end_of(ctx, work_bound, split_end_index)? else {
             continue;
         };
         if matches_vertex_records_header(representation, candidate_end, expected_vertex_bindings) {
-            match_count += 1;
+            let Some(next_match_count) = match_count.checked_add(1) else {
+                return Ok(None);
+            };
+            match_count = next_match_count;
             matched_lane_count = lane_count;
         }
     }

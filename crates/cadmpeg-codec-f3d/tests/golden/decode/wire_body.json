@@ -324,6 +324,12 @@
             "geometry.value.direction": "derived"
           },
           "kind": "fields"
+        },
+        "f3d:brep:entity#6": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {

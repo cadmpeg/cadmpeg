@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::Picked;
@@ -108,7 +109,7 @@ fn bind_input_in_states(
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -167,7 +168,8 @@ fn datum_recipe_binds_one_face_of_the_entering_state_with_an_assumption() {
 #[test]
 fn datum_record_with_one_face_and_one_edge_stays_ambiguous() {
     let records = Records::default();
-    let mut slots = super::super::OperandSlots::new(&records, &HashMap::new(), &mut Vec::new());
+    let mut slots =
+        super::super::OperandSlots::new(&records, &ScopeHistories::default(), &mut Vec::new());
     let key = (STREAM, SCOPE, 101);
     slots.faces.insert(key, Some((vec![7], false)));
     slots.edges.insert(key, Some((vec![8], false)));
@@ -403,7 +405,7 @@ fn bind_datum_vertex(
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -558,15 +560,17 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
             field: "value.element.value.inputs.0.reference.value.picks.value.0.witness".to_owned(),
             exactness: Exactness::Inferred,
         }];
-        let mut losses = vec![F3dLossCode::WorkPlaneOffsetParentInferred.note(format!(
-            "feature {datum_id}: the plane states its offset from its parent plane"
-        ))];
+        let mut losses = vec![F3dLossCode::WorkPlaneOffsetParentInferred
+            .note(format!(
+                "feature {datum_id}: the plane states its offset from its parent plane"
+            ))
+            .about(&datum_id)];
         resolve(
             &mut ir,
             &records,
             &definition,
             &Inputs {
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 body_tails: &[],
                 bound_move_faces: &BTreeSet::new(),
             },
@@ -701,7 +705,7 @@ fn a_decal_target_binds_its_face_with_its_own_assumption() {
             &records,
             &definition,
             &Inputs {
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 body_tails: &[],
                 bound_move_faces: &BTreeSet::new(),
             },

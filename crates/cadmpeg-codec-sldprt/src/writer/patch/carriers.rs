@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored records that carry an edited parameter or feature.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use crate::design_read::parameters::ParameterValue as HistoryValue;
@@ -60,19 +62,59 @@ pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> Stati
         .rev()
         .map(|node| (&node.id, node.native_ref.as_str()))
         .collect::<HashMap<_, _>>();
+    let features_by_id = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .map(|feature| (feature.id.as_str(), feature))
+        .collect::<HashMap<_, _>>();
     let of_lane = |lane: &FeatureInputLane| {
-        let names = crate::resolved_features::scalars::name_values(lane);
-        let objects = FeatureObjects::new(&native.feature_histories, lane);
+        let lane_scalars = crate::resolved_features::parameters::LaneScalars::new(
+            lane,
+            FeatureObjects::new(&native.feature_histories, lane),
+        );
+        let has_value_only = lane
+            .scalars
+            .iter()
+            .any(|scalar| lane_scalars.is_value_only(scalar));
+        let stated = if has_value_only {
+            crate::resolved_features::parameter_classes::stated_parameters(lane, None)
+        } else {
+            HashMap::new()
+        };
         let mut named = HashMap::<_, Vec<_>>::new();
         for (at, scalar) in lane.scalars.iter().enumerate() {
-            let feature = scalar.feature_ref.as_deref().or_else(|| {
-                let (_, feature) = objects
-                    .before(usize::try_from(scalar.offset).ok()?)
-                    .last()?;
-                Some(feature.id.as_str())
-            });
-            if let (Some(feature), Some(&name)) = (feature, names.get(scalar.name.as_str())) {
-                named.entry((feature, name)).or_default().push(at);
+            let owner = lane_scalars.owner_id(scalar);
+            let name = lane_scalars.name(scalar);
+            if lane_scalars.is_value_only(scalar) {
+                let is_count = matches!(
+                    stated.get(scalar.id.as_str()),
+                    Some(
+                        crate::resolved_features::parameter_classes::Statement::Parameter(
+                            crate::resolved_features::parameter_classes::StatedParameter::Count(_),
+                        )
+                    )
+                );
+                let kept = owner
+                    .and_then(|id| features_by_id.get(id).copied())
+                    .zip(name)
+                    .is_some_and(|(feature, name)| {
+                        lane_scalars.keeps_value_only(
+                            scalar,
+                            feature,
+                            name.value.as_str(),
+                            is_count,
+                        )
+                    });
+                if !kept {
+                    continue;
+                }
+            }
+            if let (Some(feature), Some(name)) = (owner, name) {
+                named
+                    .entry((feature, name.value.as_str()))
+                    .or_default()
+                    .push(at);
             }
         }
         read.parameters
@@ -125,17 +167,9 @@ impl Patcher<'_> {
         parameter: &'p DesignParameter,
     ) -> Option<(RecordPlace, &'p str)> {
         let name = parameter.name.as_ref()?.as_str();
-        let stated = self
-            .source
-            .parameters
-            .iter()
-            .find(|stated| stated.id == parameter.id)?;
-        let owner = self
-            .source
-            .nodes
-            .iter()
-            .find(|node| Some(&node.id) == stated.owner.as_ref())?;
-        let place = self.record(&owner.native_ref)?;
+        let stated = &self.source.parameters[*self.parameter_at.get(&parameter.id)?];
+        let owner = self.node_records.get(stated.owner.as_ref()?)?;
+        let place = self.record(owner)?;
         let record = &self.native.feature_histories[place.0].features[place.1];
         record
             .parameters
@@ -194,10 +228,9 @@ impl Patcher<'_> {
     }
 
     fn pmi_record(&self, parameter: &DesignParameter) -> bool {
-        self.source
-            .parameters
-            .iter()
-            .any(|stated| stated.id == parameter.id && stated.pmi.is_some())
+        self.parameter_at
+            .get(&parameter.id)
+            .is_some_and(|&at| self.source.parameters[at].pmi.is_some())
     }
 
     pub(super) fn parameter_text(
@@ -245,12 +278,8 @@ impl Patcher<'_> {
             self.write_value(before, value)?;
         }
         self.values.insert(parameter.id.clone());
-        if let Some(stated) = self
-            .source
-            .parameters
-            .iter_mut()
-            .find(|stated| stated.id == parameter.id)
-        {
+        if let Some(&at) = self.parameter_at.get(&parameter.id) {
+            let stated = &mut self.source.parameters[at];
             if let Some(Text::Literal(text) | Text::Source(text)) = text {
                 stated.expression = text;
             }
@@ -297,11 +326,9 @@ impl Patcher<'_> {
         )?;
         for (before, parameter) in driven {
             let value = self
-                .source
-                .parameters
-                .iter()
-                .find(|stated| stated.id == parameter.id)
-                .and_then(|stated| stated.value.clone())
+                .parameter_at
+                .get(&parameter.id)
+                .and_then(|&at| self.source.parameters[at].value.clone())
                 .filter(|value| {
                     let kind = parameter.kind.as_ref();
                     kind.is_none_or(|kind| has_kind(kind, value))
@@ -323,16 +350,15 @@ impl Patcher<'_> {
             .and_then(|name| NonBlankString::new(name.to_owned()))
             .ok_or("a stored history record has a name")?;
         let record = &self.native.feature_histories[history].features[at];
-        let old = record.name.clone();
         let renames = feature_input_renames(&self.native, record, &name)?;
         self.renames.extend(renames);
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
-        self.rename_references(&feature.id, &old, name.as_str());
+        self.rename_references(&feature.id, name.as_str());
         Ok(())
     }
 
-    fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
+    fn rename_references(&mut self, feature: &FeatureId, new: &str) {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
         let owned = stored
@@ -342,20 +368,26 @@ impl Patcher<'_> {
             .filter(|p| p.owner.as_ref() == Some(&owner))
             .map(|p| &p.id)
             .collect::<HashSet<_>>();
-        let parameters = self
-            .source
-            .parameters
+        let features = &stored.design.features;
+        let names = features.iter().filter_map(|stated| stated.name.as_deref());
+        let names = names.collect::<HashSet<_>>();
+        let old = features
             .iter()
-            .rev()
-            .map(|p| (&p.id, p))
-            .collect::<HashMap<_, _>>();
-        let nodes = self
-            .source
-            .nodes
-            .iter()
-            .rev()
-            .map(|n| (&n.id, n.native_ref.as_str()))
-            .collect::<HashMap<_, _>>();
+            .find(|stated| stated.id == *feature)
+            .and_then(|stated| stated.name.as_deref());
+        // A reference names its owner after an `@`: by the owner's own
+        // letters, else in another letter case where no feature has those
+        // letters.
+        let renamed = |reference: &str| {
+            let old = old?;
+            reference.match_indices('@').find_map(|(at, _)| {
+                let (base, owner_name) = reference.split_at(at);
+                let owner_name = owner_name.get(1..)?;
+                let folded = || owner_name.to_lowercase() == old.to_lowercase();
+                (owner_name == old || (!names.contains(owner_name) && folded()))
+                    .then(|| format!("{base}@{new}"))
+            })
+        };
         let mut records = HashMap::new();
         for (history, h) in self.native.feature_histories.iter().enumerate() {
             for (at, f) in h.features.iter().enumerate() {
@@ -363,9 +395,10 @@ impl Patcher<'_> {
             }
         }
         for (i, parameter) in stored.design.parameters.iter().enumerate() {
-            let Some(stated) = parameters.get(&parameter.id) else {
+            let Some(&stated) = self.parameter_at.get(&parameter.id) else {
                 continue;
             };
+            let stated = &self.source.parameters[stated];
             let Some(name) = parameter
                 .name
                 .as_ref()
@@ -376,8 +409,8 @@ impl Patcher<'_> {
             let Some(&(history, at)) = stated
                 .owner
                 .as_ref()
-                .and_then(|id| nodes.get(id))
-                .and_then(|id| records.get(*id))
+                .and_then(|id| self.node_records.get(id))
+                .and_then(|id| records.get(id))
             else {
                 continue;
             };
@@ -391,8 +424,8 @@ impl Patcher<'_> {
                     .get_mut(name)
                     .and_then(|properties| properties.get_mut("EquationId"));
                 if let Some(equation) = stated {
-                    if let Some(base) = equation.strip_suffix(&format!("@{old}")) {
-                        *equation = format!("{base}@{new}");
+                    if let Some(rewritten) = renamed(equation) {
+                        *equation = rewritten;
                     }
                 }
             }
@@ -407,8 +440,8 @@ impl Patcher<'_> {
                 .into_iter()
                 .flatten()
                 .filter_map(|name| {
-                    let renamed = format!("{}@{new}", name.text.strip_suffix(&format!("@{old}"))?);
-                    Some((name.text.into_owned(), renamed))
+                    let rewritten = renamed(&name.text)?;
+                    Some((name.text.into_owned(), rewritten))
                 })
                 .collect::<HashMap<_, _>>();
             if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
@@ -483,9 +516,9 @@ impl Patcher<'_> {
                     continue;
                 };
                 let payload = &mut self.native.feature_input_lanes[lane].native_payload;
-                let stored = payload.get_mut(field..field + 2);
-                if let Some(stored) =
-                    stored.filter(|stored| **stored == u16::from(base).to_le_bytes())
+                if let Some(stored) = cadmpeg_core::bytes::slot_mut(payload, field, 2)
+                    .ok()
+                    .filter(|stored| **stored == u16::from(base).to_le_bytes())
                 {
                     stored.copy_from_slice(&u16::from(flag).to_le_bytes());
                 }
@@ -524,15 +557,13 @@ pub(super) fn write_scalar(
         .ok_or_else(|| CodecError::malformed("SLDPRT scalar update is non-finite"))?;
     let offset = usize::try_from(scalar.offset)
         .map_err(|_| CodecError::Malformed("SLDPRT scalar offset exceeds address space".into()))?;
-    lane.native_payload
-        .get_mut(offset..offset + 8)
-        .ok_or_else(|| {
+    cadmpeg_core::bytes::overwrite(&mut lane.native_payload, offset, &number.to_le_bytes())
+        .map_err(|_| {
             CodecError::malformed(format_args!(
                 "SLDPRT scalar {} lies outside its payload",
                 scalar.id
             ))
-        })?
-        .copy_from_slice(&number.to_le_bytes());
+        })?;
     scalar.value = Some(value);
     Ok(())
 }
@@ -591,8 +622,13 @@ fn feature_input_renames(
             .iter()
             .filter(|class| class.name == *input_class)
         {
-            let name_offset =
-                class.offset + 6 + cadmpeg_core::decode::u64_from_index(class.name.len());
+            let name_offset = class
+                .offset
+                .checked_add(6)
+                .and_then(|at| {
+                    at.checked_add(cadmpeg_core::decode::u64_from_index(class.name.len()))
+                })
+                .ok_or_else(|| CodecError::Malformed("SLDPRT class name offset overflow".into()))?;
             if let Some((name_index, _)) = lane
                 .names
                 .iter()

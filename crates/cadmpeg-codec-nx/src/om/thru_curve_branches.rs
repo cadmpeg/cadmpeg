@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted `THRU_CURVE` frames with positions derived from token widths.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::branch_items::{read_branch_frame, BranchItems};
 use super::operation_record::OperationPayload;
 use super::reference_index::{token_offsets, PayloadIndexToken};
@@ -24,21 +26,25 @@ impl<B> ThruCurveBranch<B> {
     }
 
     pub(crate) fn terminal_position(&self) -> u64 {
-        3 + self
-            .members
-            .as_slice()
-            .iter()
-            .map(|(token, _)| cadmpeg_core::decode::u64_from_index(token.raw().len()))
-            .sum::<u64>()
-            + 2
-            + cadmpeg_core::decode::u64_from_index(self.members.state_lane_len())
-            + 3
+        [
+            3_u64,
+            super::compact::byte_len_sum(self.members.as_slice(), |(token, _)| token.raw().len()),
+            2_u64,
+            u64_from_index(self.members.state_lane_len()),
+            3_u64,
+        ]
+        .into_iter()
+        .sum()
     }
 
     fn byte_len(&self) -> u64 {
-        self.terminal_position()
-            + cadmpeg_core::decode::u64_from_index(self.terminal.0.raw().len())
-            + 3
+        [
+            self.terminal_position(),
+            u64_from_index(self.terminal.0.raw().len()),
+            3_u64,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
@@ -55,13 +61,12 @@ impl<B> ThruCurveGroup<B> {
         branches: BranchItems<ThruCurveBranch<B>>,
         terminator: ThruCurveGroupTerminator,
     ) -> Result<Self, &'static str> {
-        let byte_len = 1
-            + branches
-                .as_slice()
-                .iter()
-                .map(ThruCurveBranch::byte_len)
-                .sum::<u64>()
-            + cadmpeg_core::decode::u64_from_index(terminator.bytes().len());
+        let byte_len = branches
+            .as_slice()
+            .iter()
+            .try_fold(1_u64, |acc, branch| acc.checked_add(branch.byte_len()))
+            .and_then(|len| crate::om::checked_relocate(len, terminator.bytes().len()))
+            .ok_or("source_offset: THRU_CURVE group frame overflows")?;
         offset
             .checked_add(byte_len)
             .ok_or("source_offset: THRU_CURVE group frame overflows")?;
@@ -82,11 +87,11 @@ impl<B> ThruCurveGroup<B> {
         self.terminator
     }
     pub(crate) fn branch_offsets(&self) -> impl Iterator<Item = u64> + '_ {
-        let mut at = self.offset + 1;
-        self.branches.as_slice().iter().map(move |branch| {
-            let offset = at;
-            at += branch.byte_len();
-            offset
+        let mut next = self.offset.checked_add(1);
+        self.branches.as_slice().iter().map_while(move |branch| {
+            let offset = next?;
+            next = offset.checked_add(branch.byte_len());
+            Some(offset)
         })
     }
 }
@@ -129,15 +134,17 @@ fn thru_curve_payload_branch(
         let (lane, end) = if lane.iter().all(|&byte| byte == 0) {
             (lane, end)
         } else {
-            let start = cursor + 2;
-            (bytes.get(start..start + 18)?, start + 18)
+            let start = cursor.checked_add(2)?;
+            let stop = start.checked_add(18)?;
+            (bytes.get(start..stop)?, stop)
         };
         Some((lane, end))
     })?;
     let mode = NonZeroU8::new(frame.mode)?;
     let members = frame.members.map_indexed(|_, token| (token, ())).into_vec();
     let members = ThruCurveBranchItems::from_parts(members, frame.lane).ok()?;
-    let suffix: [u8; 2] = payload.get(frame.end..frame.end + 2)?.try_into().ok()?;
+    let suffix_end = frame.end.checked_add(2)?;
+    let suffix: [u8; 2] = payload.get(frame.end..suffix_end)?.try_into().ok()?;
     let suffix = ThruCurveBranchSuffix::try_from(suffix).ok()?;
     Some((
         ThruCurveBranch {
@@ -146,7 +153,7 @@ fn thru_curve_payload_branch(
             terminal: (frame.terminal, ()),
             suffix,
         },
-        frame.end + 2,
+        suffix_end,
     ))
 }
 
@@ -159,7 +166,7 @@ pub(crate) fn thru_curve_payload_branch_group(
     let Some(declared_count @ 2..) = record.payload().get(at).copied() else {
         return None;
     };
-    at += 1;
+    at = at.checked_add(1)?;
     let mut branches = Vec::new();
     for _ in 1..declared_count {
         let (branch, next) = thru_curve_payload_branch(record, at)?;
@@ -169,7 +176,9 @@ pub(crate) fn thru_curve_payload_branch_group(
     let terminator = ThruCurveGroupTerminator::ALL
         .into_iter()
         .find(|terminator| {
-            record.payload().get(at..at + terminator.bytes().len()) == Some(terminator.bytes())
+            at.checked_add(terminator.bytes().len())
+                .and_then(|stop| record.payload().get(at..stop))
+                == Some(terminator.bytes())
         })?;
     let offset = record.payload_offset().checked_add(group_offset)?;
     let Ok(branches) = BranchItems::new(branches) else {

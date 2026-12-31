@@ -35,7 +35,8 @@ pub(crate) mod seam;
 pub mod support_uv_values;
 use support_uv_values::{SupportUvPacking, SupportUvValues};
 
-use chart_samples::{ChartPreamble, ChartSamples, SourceChartData, MISSING_PARAMETER};
+use crate::records::fields::{is_null_real, NULL_REAL};
+use chart_samples::{ChartPreamble, ChartSamples, SourceChartData};
 use native_parameters::PointChart;
 
 use crate::xmt::{NonNullXmt, XmtTarget};
@@ -59,7 +60,7 @@ impl SupportUvLane {
     pub(super) fn from_present_values(values: Vec<[f64; 2]>) -> Option<Self> {
         let mut checked = Vec::new();
         for pair in values {
-            if pair.contains(&MISSING_PARAMETER) {
+            if pair.iter().copied().any(is_null_real) {
                 return None;
             }
             checked.push(FiniteVector::new(pair)?);
@@ -118,7 +119,7 @@ pub enum ChartPointLayout {
 }
 
 impl ChartPointLayout {
-    const fn row_width(self) -> usize {
+    pub(super) const fn row_width(self) -> usize {
         match self {
             Self::Xyz3 => 24,
             Self::Ext11 => 88,
@@ -310,6 +311,7 @@ pub struct IntersectionCurve {
     pub(crate) terminator_extended: [bool; 2],
     pub(crate) limit_absent: bool,
     pub(crate) rows_after_chart: bool,
+    pub(crate) base_scale_assumed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -426,6 +428,7 @@ struct Chart {
     ext_support_uv: SupportUv,
     chord_scale: Option<f64>,
     rows_after_count: bool,
+    base_scale_assumed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -598,10 +601,12 @@ fn scan_with_auxiliaries(
                             DistinctSupports::new(primary, secondary?)
                         }),
                         witness.as_ref().and_then(|witness| {
-                            Some((
-                                witness.endpoints,
-                                PositiveReal::new(witness.tolerance() * 1000.0)?,
-                            ))
+                            let tolerance = if is_null_real(witness.tolerance()) {
+                                crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+                            } else {
+                                witness.tolerance() * 1000.0
+                            };
+                            Some((witness.endpoints, PositiveReal::new(tolerance)?))
                         }),
                     ) {
                         result.uncharted.push(UnchartedIntersection {
@@ -698,22 +703,7 @@ fn enrich(
         Some(values) => values.support_uv(samples.len()),
         None => [None, None],
     };
-    let ext_support_uv = [
-        chart.ext_support_uv[0]
-            .as_ref()
-            .map(|lane| {
-                SupportUvLane::from_checked(lane.as_slice().to_vec(), lane.as_slice().len())
-                    .ok_or_else(|| CodecError::malformed("copied support-UV lane count"))
-            })
-            .transpose()?,
-        chart.ext_support_uv[1]
-            .as_ref()
-            .map(|lane| {
-                SupportUvLane::from_checked(lane.as_slice().to_vec(), lane.as_slice().len())
-                    .ok_or_else(|| CodecError::malformed("copied support-UV lane count"))
-            })
-            .transpose()?,
-    ];
+    let ext_support_uv = chart.ext_support_uv.clone();
     Ok(IntersectionCurve {
         references: construction.references,
         xmt: construction.xmt,
@@ -728,6 +718,7 @@ fn enrich(
         terminator_extended,
         limit_absent,
         rows_after_chart: chart.rows_after_count,
+        base_scale_assumed: chart.base_scale_assumed,
     })
 }
 
@@ -982,7 +973,13 @@ fn chart_records(
     let mut out = BTreeMap::new();
     let mut complemented = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
-    for source in chart_source_records_from(layout, stream, point_layout, starts) {
+    for source in chart_source_records_from(
+        layout,
+        stream,
+        point_layout,
+        starts,
+        point_layout == ChartPointLayout::Xyz3,
+    ) {
         if duplicates.contains(&u32::from(source.xmt)) {
             continue;
         }
@@ -999,6 +996,7 @@ fn chart_records(
             ext_support_uv,
             chord_scale: (!has_native_parameters).then(|| source.preamble.base_scale()),
             rows_after_count: source.rows_after_chart > 0,
+            base_scale_assumed: source.preamble.base_scale_assumed(),
         };
 
         match out.entry(u32::from(source.xmt)) {
@@ -1045,7 +1043,7 @@ pub fn chart_source_records(
     stream: &[u8],
     point_layout: ChartPointLayout,
 ) -> Vec<ChartSourceRecord> {
-    chart_source_records_from(layout, stream, point_layout, RecordStarts::Scan)
+    chart_source_records_from(layout, stream, point_layout, RecordStarts::Scan, false)
 }
 
 fn chart_source_records_from(
@@ -1053,12 +1051,19 @@ fn chart_source_records_from(
     stream: &[u8],
     point_layout: ChartPointLayout,
     starts: RecordStarts<'_>,
+    allow_null_base_scale: bool,
 ) -> Vec<ChartSourceRecord> {
     let mut out = Vec::new();
     if let RecordStarts::Nodes { .. } = starts {
         for (tag, node_end) in starts.tags(stream, 40) {
-            if let Some((record, _)) = chart_source_record_at(layout, stream, tag, point_layout)
-                .filter(|(_, end)| node_end == Some(*end))
+            if let Some((record, _)) = chart_source_record_at_inner(
+                layout,
+                stream,
+                tag,
+                point_layout,
+                allow_null_base_scale,
+            )
+            .filter(|(_, end)| node_end == Some(*end))
             {
                 out.push(record);
             }
@@ -1069,7 +1074,13 @@ fn chart_source_records_from(
     let mut tag = 0usize;
     while tag.checked_add(2).is_some_and(|end| end <= stream.len()) {
         if stream.get(tag..tag + 2) == Some(&[0, 40]) {
-            if let Some((record, end)) = chart_source_record_at(layout, stream, tag, point_layout) {
+            if let Some((record, end)) = chart_source_record_at_inner(
+                layout,
+                stream,
+                tag,
+                point_layout,
+                allow_null_base_scale,
+            ) {
                 out.push(record);
                 tag = end;
                 continue;
@@ -1108,6 +1119,16 @@ pub fn chart_source_record_at(
     tag: usize,
     point_layout: ChartPointLayout,
 ) -> Option<(ChartSourceRecord, usize)> {
+    chart_source_record_at_inner(layout, stream, tag, point_layout, false)
+}
+
+fn chart_source_record_at_inner(
+    layout: &dyn FixedLayout,
+    stream: &[u8],
+    tag: usize,
+    point_layout: ChartPointLayout,
+    allow_null_base_scale: bool,
+) -> Option<(ChartSourceRecord, usize)> {
     probe_escape(stream, tag, [0, 40], |base, escaped| {
         let count = View::over_retained(stream)
             .child(base, stream.len())
@@ -1127,11 +1148,20 @@ pub fn chart_source_record_at(
         ) else { return None; };
         let chart_rows = cadmpeg_core::decode::index_from_u32(chart_count);
         let rows_after_chart = count.checked_sub(chart_rows)?;
-        if [e0, e1] != [MISSING_PARAMETER, MISSING_PARAMETER] {
+        if [e0, e1] != [NULL_REAL, NULL_REAL] {
             return None;
         }
-        let preamble_values =
-            ChartPreamble::new(base_parameter, base_scale, chordal_error, angular_error).ok()?;
+        let preamble_values = if allow_null_base_scale && point_layout == ChartPointLayout::Xyz3 {
+            ChartPreamble::new_allowing_null_base_scale(
+                base_parameter,
+                base_scale,
+                chordal_error,
+                angular_error,
+            )
+        } else {
+            ChartPreamble::new(base_parameter, base_scale, chordal_error, angular_error)
+        }
+        .ok()?;
         let block = preamble + layout.chart().preamble_len;
         let (data, chart_end) = chart_points(stream, block, chart_rows, point_layout)?;
         let end = rows_after_chart
@@ -1180,13 +1210,14 @@ fn chart_points(
     let mut native_parameters = Vec::new();
     let mut ext_support_uv = [Some(Vec::new()), Some(Vec::new())];
     for index in 0..count {
-        let (point, parameter, lanes) = chart_ext_point_at(stream, block + index * 88)?;
+        let (point, parameter, lanes) =
+            chart_ext_point_at(stream, block + index * ChartPointLayout::Ext11.row_width())?;
         points.push(point);
         native_parameters.push(parameter);
         for lane in 0..2 {
             if lanes[lane]
                 .iter()
-                .all(|value| value.is_finite() && *value != MISSING_PARAMETER)
+                .all(|value| value.is_finite() && !is_null_real(*value))
             {
                 if let Some(values) = &mut ext_support_uv[lane] {
                     values.push(lanes[lane]);
@@ -1201,19 +1232,29 @@ fn chart_points(
         .map(|data| (data, end))
 }
 
-fn chart_ext_point_at(stream: &[u8], at: usize) -> Option<(Point3, f64, [[f64; 2]; 2])> {
-    let point = Point3::from(point_m(stream, at)?.get());
-    let mut mid = View::over_retained(stream).child(at.checked_add(24)?, at.checked_add(88)?)?;
-    let (u0, u1, v0, v1) = (mid.f64_be()?, mid.f64_be()?, mid.f64_be()?, mid.f64_be()?);
+pub(super) fn is_unit_tangent(tangent: [f64; 3]) -> bool {
+    let [x, y, z] = tangent;
+    (x.hypot(y).hypot(z) - 1.0).abs() < EPS_INTERSECTION_CHART_POINTS_E9
+}
+
+pub(super) fn read_ext11_row(
+    stream: &[u8],
+    at: usize,
+) -> Option<(FiniteVector<3>, [f64; 4], [f64; 3], f64)> {
+    let xyz_width = ChartPointLayout::Xyz3.row_width();
+    let ext_width = ChartPointLayout::Ext11.row_width();
+    let point = point_m(stream, at)?;
+    let mut mid = View::over_retained(stream)
+        .child(at.checked_add(xyz_width)?, at.checked_add(ext_width)?)?;
+    let uv = [mid.f64_be()?, mid.f64_be()?, mid.f64_be()?, mid.f64_be()?];
     let tangent = [mid.f64_be()?, mid.f64_be()?, mid.f64_be()?];
     let parameter = mid.f64_be()?;
-    let norm = tangent.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let parameter_lanes = [[u0, v0], [u1, v1]];
-    ((norm - 1.0).abs() < EPS_INTERSECTION_CHART_POINTS_E9).then_some((
-        point,
-        parameter,
-        parameter_lanes,
-    ))
+    is_unit_tangent(tangent).then_some((point, uv, tangent, parameter))
+}
+
+fn chart_ext_point_at(stream: &[u8], at: usize) -> Option<(Point3, f64, [[f64; 2]; 2])> {
+    let (point, [u0, u1, v0, v1], _, parameter) = read_ext11_row(stream, at)?;
+    Some((Point3::from(point.get()), parameter, [[u0, v0], [u1, v1]]))
 }
 
 fn term_records(

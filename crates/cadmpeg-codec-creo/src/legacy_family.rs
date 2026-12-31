@@ -156,11 +156,8 @@ struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    fn build(persistence: &'a Persistence) -> Option<Self> {
+    fn build(persistence: &'a Persistence) -> Self {
         let objects = legacy::ObjectTree::new(&persistence.objects);
-        if objects.has_shared_offset() {
-            return None;
-        }
 
         let integers = &persistence.integer_values.rows;
         let reals = &persistence.real_values.rows;
@@ -190,13 +187,13 @@ impl<'a> Index<'a> {
             type_9_values,
             type_11_values
         );
-        Some(Self {
+        Self {
             objects,
             integers_by_parent_name,
             reals_by_parent_name,
             strings_by_parent_name,
             typed_field_names,
-        })
+        }
     }
 }
 
@@ -309,8 +306,8 @@ pub(crate) fn parse(persistence: &Persistence) -> Result<Option<FamilyTable>, &'
     if !persistence.objects.iter().filter(stored).any(is_arrow) {
         return Ok(None);
     }
-    let index = &Index::build(persistence).ok_or("two objects share one offset")?;
-    let mut roots = persistence
+    let index = &Index::build(persistence);
+    let roots = persistence
         .objects
         .iter()
         .filter(stored)
@@ -320,10 +317,7 @@ pub(crate) fn parse(persistence: &Persistence) -> Result<Option<FamilyTable>, &'
                 .contains(&parent.name.as_str())
                 .then_some((object, parent))
         });
-    let (root, root_parent) = roots.next().ok_or(ROOT)?;
-    if roots.next().is_some() {
-        return Err(ROOT);
-    }
+    let (root, root_parent) = cadmpeg_core::decode::exactly_one(roots).ok_or(ROOT)?;
     if !is_arrow(root) {
         return Ok(None);
     }
@@ -705,5 +699,41 @@ mod tests {
             parse(&duplicate),
             Err("the model states no single table root")
         );
+    }
+
+    #[test]
+    fn reads_family_table_outside_shared_object_offset() {
+        let mut persistence = complete_table();
+        persistence.objects.extend([
+            object("overlap_a", "other_a", None, ObjectPayload::Arrow, 99),
+            object("overlap_b", "other_b", None, ObjectPayload::Arrow, 99),
+        ]);
+        let shared: Vec<_> = legacy::ObjectTree::new(&persistence.objects)
+            .shared_offsets()
+            .collect();
+        assert_eq!(shared, [99]);
+        let parsed = parse(&persistence)
+            .expect("shared offset outside family table should not reject whole tree")
+            .expect("family table present");
+        assert_eq!(parsed.items[0].item_id, 17);
+    }
+
+    #[test]
+    fn ignores_incomplete_second_family_array() {
+        let mut persistence = complete_table();
+        persistence.objects.push(object(
+            "items-incomplete",
+            ITEMS_ARRAY,
+            Some("root"),
+            ObjectPayload::Array {
+                dimensions: vec![2],
+                elements: Vec::new(),
+            },
+            98,
+        ));
+        let parsed = parse(&persistence)
+            .expect("incomplete sibling array should not reject complete array")
+            .expect("family table present");
+        assert_eq!(parsed.items[0].item_id, 17);
     }
 }

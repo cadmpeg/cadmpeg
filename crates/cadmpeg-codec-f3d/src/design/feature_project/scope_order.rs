@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Authored scope ordinals, the scope history graph and parameter-scope order.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::feature_project::linked_items;
 use crate::design::feature_project::reverse_normal;
@@ -20,9 +21,20 @@ pub(crate) struct ScopeOrder<'a> {
     pub(crate) datum_envelopes: HashMap<(&'a str, u32), u32>,
     pub(crate) items: HashMap<(&'a str, u64), u64>,
     pub(crate) leaders: HashMap<(&'a str, u32), u32>,
+    /// The positions that `linked_items::release_parts` took from linked
+    /// scopes.
+    pub(crate) released: HashMap<(&'a str, u32), u64>,
+    pub(crate) unread_streams: Vec<(&'a str, String)>,
 }
 
-impl ScopeOrder<'_> {
+impl<'a> ScopeOrder<'a> {
+    /// The positions that the timelines give, before a release.
+    pub(crate) fn authored_positions(&self) -> HashMap<(&'a str, u32), u64> {
+        let mut positions = self.positions.clone();
+        positions.extend(&self.released);
+        positions
+    }
+
     pub(crate) fn item_position(&self, stream: &str, record: u32) -> Option<u64> {
         let own = *self.positions.get(&(stream, record))?;
         let item = self.items.get(&(stream, u64::from(record))).copied();
@@ -83,16 +95,17 @@ pub(crate) fn unplaced_positions(
         .iter()
         .filter_map(|timeline| native_stream(timeline.id()))
         .collect();
-    let mut counts = BTreeMap::new();
-    for stream in scopes
+    let mut streams = scopes
         .iter()
         .filter(|scope| has_no_references(scope))
         .filter_map(|scope| native_stream(&scope.id))
         .filter(|stream| !with_timeline.contains(stream))
-    {
-        *counts.entry(stream.to_owned()).or_default() += 1;
-    }
-    counts
+        .collect::<Vec<_>>();
+    streams.sort_unstable();
+    streams
+        .chunk_by(|left, right| left == right)
+        .map(|run| (run[0].to_owned(), run.len()))
+        .collect()
 }
 
 fn without_unlisted_positions<'a>(
@@ -178,7 +191,7 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
         let complete_ordinals = ordered.iter().enumerate().all(|(ordinal, scope)| {
             u32::try_from(ordinal)
                 .ok()
-                .and_then(|ordinal| ordinal.checked_add(1))
+                .and_then(|ordinal| ordinal.checked_add(1_u32))
                 == Some(scope.feature_ordinal.get())
         });
         if !homogeneous || !complete_ordinals {
@@ -208,7 +221,9 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             positions: out,
             datum_envelopes,
             leaders: HashMap::new(),
+            released: HashMap::new(),
             items: HashMap::new(),
+            unread_streams: Vec::new(),
         });
     }
 
@@ -298,10 +313,12 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
             .into_iter()
             .map(|(record, item)| ((stream, record), item))
             .collect(),
+        released: HashMap::new(),
         items: item_positions
             .into_iter()
             .map(|(record, position)| ((stream, record), position))
             .collect(),
+        unread_streams: Vec::new(),
     })
 }
 
@@ -344,7 +361,7 @@ pub(crate) fn timeline_item_ordinals(
             }
             // discarded-value: the guard above admits each record once.
             let _ = item_positions.insert(record, position);
-            next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
+            next_ordinal = next_ordinal.checked_add(1_u64).ok_or_else(|| {
                 CodecError::Malformed("Design feature ordinal exceeds u64".into())
             })?;
         }

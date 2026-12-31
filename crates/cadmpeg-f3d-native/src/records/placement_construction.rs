@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned placement operands and their complete source encodings.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -78,6 +79,16 @@ pub struct PlacementFields<Ref = PlacementReference, List = PlacementReferenceLi
     pub ref_type: Located<u32>,
     pub resize_type: Option<Located<u8>>,
     pub values: List,
+}
+
+impl PlacementFields {
+    /// Whether the edge-reference list holds a reference. A placement before type
+    /// version `5` stores no such list.
+    pub fn names_edges(&self) -> bool {
+        self.edge_references
+            .as_ref()
+            .is_some_and(|edges| edges.count.value != 0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

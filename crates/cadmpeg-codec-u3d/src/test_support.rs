@@ -409,7 +409,8 @@ pub(crate) fn build_3d_pdf_annotation(u3d: &[u8], flate: bool) -> Vec<u8> {
         .as_bytes(),
     );
     pdf.extend_from_slice(&payload);
-    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    finish_pdf(&mut pdf);
     pdf
 }
 
@@ -425,7 +426,8 @@ pub(crate) fn build_3d_pdf_embedded_file(u3d: &[u8]) -> Vec<u8> {
         .as_bytes(),
     );
     pdf.extend_from_slice(&compressed);
-    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    finish_pdf(&mut pdf);
     pdf
 }
 
@@ -435,13 +437,7 @@ pub(crate) fn build_2d_pdf() -> Vec<u8> {
 }
 
 pub(crate) fn build_3d_pdf_prc_only() -> Vec<u8> {
-    let mut prc = Vec::with_capacity(64);
-    prc.extend_from_slice(b"PRC");
-    push_u32(&mut prc, 8137);
-    push_u32(&mut prc, 8137);
-    prc.extend_from_slice(&[0_u8; 32]);
-    push_u32(&mut prc, 1);
-    push_u32(&mut prc, 64);
+    let prc = build_minimal_prc_payload();
     let mut pdf = Vec::new();
     pdf.extend_from_slice(b"%PDF-1.7\n");
     pdf.extend_from_slice(
@@ -454,4 +450,141 @@ pub(crate) fn build_3d_pdf_prc_only() -> Vec<u8> {
     pdf.extend_from_slice(&prc);
     pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
     pdf
+}
+
+/// Builds a synthetic PRC header prefix for mixed-payload and negative tests.
+pub(crate) fn build_minimal_prc_payload() -> Vec<u8> {
+    let mut prc = Vec::with_capacity(64);
+    prc.extend_from_slice(b"PRC");
+    push_u32(&mut prc, 8137);
+    push_u32(&mut prc, 8137);
+    prc.extend_from_slice(&[0_u8; 32]);
+    push_u32(&mut prc, 1);
+    push_u32(&mut prc, 64);
+    prc
+}
+
+/// Joins PDF indirect object strings with a standard header, a cross-reference
+/// table, and the EOF marker.
+pub(crate) fn assemble_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
+    for obj in objects {
+        pdf.extend_from_slice(obj);
+        if !obj.ends_with(b"\n") {
+            pdf.push(b'\n');
+        }
+    }
+    finish_pdf(&mut pdf);
+    pdf
+}
+
+/// Appends a cross-reference table of every line that opens an indirect object.
+fn finish_pdf(pdf: &mut Vec<u8>) {
+    use std::fmt::Write as _;
+
+    let mut table = String::from("xref\n0 1\n0000000000 65535 f \n");
+    let mut offset = 0;
+    for line in pdf.split_inclusive(|&byte| byte == b'\n') {
+        let words: Vec<&str> = std::str::from_utf8(line)
+            .map(|text| text.split_whitespace().collect())
+            .unwrap_or_default();
+        if let [number, generation, "obj"] = words.as_slice() {
+            let generation: u16 = generation.parse().unwrap();
+            write!(table, "{number} 1\n{offset:010} {generation:05} n \n").unwrap();
+        }
+        offset += line.len();
+    }
+    let start = pdf.len();
+    pdf.extend_from_slice(table.as_bytes());
+    pdf.extend_from_slice(format!("trailer\n<< >>\nstartxref\n{start}\n%%EOF\n").as_bytes());
+}
+
+/// Builds a PDF indirect object wrapping a dictionary string.
+pub(crate) fn pdf_dict_obj(obj_num: u32, gen_num: u32, dict: &str) -> Vec<u8> {
+    format!("{obj_num} {gen_num} obj\n{dict}\nendobj\n").into_bytes()
+}
+
+/// Builds a PDF indirect stream object carrying raw or `FlateDecode` bytes.
+pub(crate) fn pdf_stream_obj(
+    obj_num: u32,
+    gen_num: u32,
+    extra_entries: &str,
+    payload: &[u8],
+    flate: bool,
+) -> Vec<u8> {
+    let body = if flate {
+        zlib_compress(payload)
+    } else {
+        payload.to_vec()
+    };
+    let filter = if flate { " /Filter /FlateDecode" } else { "" };
+    let mut out = format!(
+        "{obj_num} {gen_num} obj\n<< {extra_entries}{filter} /Length {} >>\nstream\n",
+        body.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(&body);
+    out.extend_from_slice(b"\nendstream\nendobj\n");
+    out
+}
+
+/// Builds a two-occurrence review PDF object list with identical view display
+/// names, distinct clipping planes, opposite visibility sets, and a graphic
+/// callout on the first copy.
+pub(crate) fn build_two_occurrence_review_objects(u3d_bytes: &[u8]) -> Vec<Vec<u8>> {
+    vec![
+        pdf_dict_obj(1, 0, "<< /Type /Catalog /Pages 2 0 R >>"),
+        pdf_stream_obj(10, 0, "/Type /3D /Subtype /U3D", u3d_bytes, true),
+        pdf_dict_obj(
+            20,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy1) /V true /O 1.0 >>",
+        ),
+        pdf_dict_obj(
+            21,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy2) /V false /O 0.0 >>",
+        ),
+        pdf_dict_obj(
+            22,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy1) /V false /O 0.0 >>",
+        ),
+        pdf_dict_obj(
+            23,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy2) /V true /O 1.0 >>",
+        ),
+        pdf_dict_obj(
+            30,
+            0,
+            "<< /Type /3DCrossSection /C [20.0 0.0 0.0] /O [0.0 90.0 0.0] /PO 0.5 /IV true >>",
+        ),
+        pdf_dict_obj(
+            31,
+            0,
+            "<< /Type /3DCrossSection /C [80.0 0.0 0.0] /O [0.0 90.0 0.0] /PO 0.5 /IV true >>",
+        ),
+        pdf_dict_obj(
+            40,
+            0,
+            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 20 0 100] /CO 100 /P << /Subtype /P /FOV 45 >> /NA [20 0 R 21 0 R] /SA [30 0 R] >>",
+        ),
+        pdf_dict_obj(
+            41,
+            0,
+            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 80 0 100] /CO 100 /P << /Subtype /P /FOV 45 >> /NA [22 0 R 23 0 R] /SA [31 0 R] >>",
+        ),
+        pdf_dict_obj(
+            50,
+            0,
+            "<< /Type /Annot /Subtype /3D /NM (ReviewAnnot) /3DD 10 0 R /3DA << /A /PO /D /PI /TB true /NP false >> /3DV 40 0 R /3DVA [40 0 R 41 0 R] >>",
+        ),
+        pdf_dict_obj(
+            60,
+            0,
+            "<< /Type /Annot /Subtype /FreeText /NM (CalloutCopy1) /Contents (POS 0.1 A B) /3DV 40 0 R /3DNode 20 0 R >>",
+        ),
+    ]
 }

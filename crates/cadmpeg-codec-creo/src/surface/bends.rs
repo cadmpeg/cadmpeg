@@ -2,6 +2,8 @@
 //! Cylinder rows whose angular range ends at a right angle: the quarter turn,
 //! which starts at zero, and the bend, which starts above it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{PositionalCylinderFrame, EPS_SURFACE_AGREEMENT};
 use crate::vecmath::{cross, local_system_lanes};
 use crate::{psb, scalar};
@@ -33,10 +35,7 @@ impl Envelope {
         scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 10, &run)?;
         let [lower, axial_lower, _, axial_upper, x0, y0, z0, x1, y1, z1] = values;
         (axial_lower != axial_upper).then_some(())?;
-        view.seek(cursor)?;
-        if view.u8() == Some(psb::token::ENTITY_REF) {
-            cursor = psb::reference_id(body, cursor + 1).ok()?.1;
-        }
+        let cursor = psb::skip_entity_ref(body, cursor)?;
         Some(Self {
             angular: [lower, upper],
             axial: [axial_lower, axial_upper],
@@ -95,14 +94,7 @@ impl Envelope {
             .fold(1.0, f64::max);
         let tol = EPS_SURFACE_AGREEMENT * scale;
         on_model_axes
-            && frame
-                .patch_box_intervals([self.angular, self.axial], self.corners)
-                .is_some_and(|axes| {
-                    axes.into_iter().all(|[stored, computed]| {
-                        (stored[0] - computed[0]).abs() <= tol
-                            && (stored[1] - computed[1]).abs() <= tol
-                    })
-                })
+            && frame.patch_box_matches_exactly([self.angular, self.axial], self.corners, tol)
     }
 
     fn inline_frame(
@@ -113,7 +105,7 @@ impl Envelope {
         let mut view = View::over_retained(body);
         view.seek(self.end)?;
         (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;
-        crate::uniqueness::exactly_one(
+        cadmpeg_core::decode::exactly_one(
             rotation_radius_splits(body, cache, view.read_len()).filter_map(|split| {
                 let frame = PositionalCylinderFrame::new(
                     split.origin,
@@ -180,17 +172,12 @@ pub(super) fn named_frame(
     let envelope = Envelope::bend(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
     let (u, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
-    let m = slots.get();
+    let [.., origin] = local_system_lanes(slots.get());
     Some(
         super::cylinder_frame_readers::CylinderRotationFrame::from_frame((|| {
             let radius = radius?;
-            let frame = PositionalCylinderFrame::new(
-                [m[9], m[10], m[11]],
-                axis,
-                u,
-                radius,
-                Some(envelope.height()),
-            )?;
+            let frame =
+                PositionalCylinderFrame::new(origin, axis, u, radius, Some(envelope.height()))?;
             envelope.agrees(&frame).then_some(frame)
         })()),
     )

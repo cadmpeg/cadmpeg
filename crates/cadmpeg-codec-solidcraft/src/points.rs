@@ -11,6 +11,8 @@
 //! placed in the design. Segments, triangles, file properties, filters, and
 //! display settings stay in the retained `point_clouds` section.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -40,7 +42,8 @@ struct Raw {
 
 /// The number of points whose coordinates take `bytes` bytes.
 fn point_count(bytes: usize) -> Option<usize> {
-    (bytes.is_multiple_of(12) && bytes / 12 <= MAX_POINTS).then_some(bytes / 12)
+    let count = bytes.checked_div(12)?;
+    (bytes.is_multiple_of(12) && count <= MAX_POINTS).then_some(count)
 }
 
 fn blob(bytes: &[u8]) -> Option<Raw> {
@@ -113,23 +116,33 @@ fn placed(record: &Value, points: &[[f32; 3]]) -> Option<Vec<FinitePoint3>> {
 }
 
 pub(crate) fn base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut check = cadmpeg_ir::part21::lex::Base64Check::default();
+    for byte in text.bytes() {
+        check.push(byte).ok()?;
+    }
+    check.finish().ok()?;
+    let cap = text.len().checked_div(4)?.checked_mul(3)?;
+    let mut out = Vec::with_capacity(cap);
     let mut bits = 0_u32;
     let mut held = 0_u8;
     for byte in text.bytes().filter(|byte| *byte != b'=') {
         let digit = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
+            b'A'..=b'Z' => byte.checked_sub(b'A')?,
+            b'a'..=b'z' => byte.checked_sub(b'a')?.checked_add(26)?,
+            b'0'..=b'9' => byte.checked_sub(b'0')?.checked_add(52)?,
             b'+' => 62,
             b'/' => 63,
             _ => return None,
         };
-        bits = (bits << 6) | u32::from(digit);
-        held += 6;
+        bits = bits.checked_shl(6)? | u32::from(digit);
+        held = held.checked_add(6)?;
         if held >= 8 {
-            held -= 8;
-            out.push(u8::try_from((bits >> held) & 0xff).ok()?);
+            held = held.checked_sub(8)?;
+            let shifted = bits.checked_shr(u32::from(held))?;
+            out.push(u8::try_from(shifted & 0xff).ok()?);
         }
     }
     Some(out)

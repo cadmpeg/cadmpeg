@@ -33,13 +33,50 @@ impl LengthScaleOverflow {
     }
 }
 
-pub(in crate::decode) fn scale_finite_point3_checked(
-    point: &mut cadmpeg_ir::scalar::FinitePoint3,
+pub(in crate::decode) trait ScaledScalar: Copy {
+    const REFUSAL: &'static str;
+    fn scaled_by(self, scale: PositiveReal) -> Option<Self>;
+}
+
+impl ScaledScalar for cadmpeg_ir::scalar::FinitePoint3 {
+    const REFUSAL: &'static str = "Creo scaled feature point must be finite";
+
+    fn scaled_by(self, scale: PositiveReal) -> Option<Self> {
+        self.scaled(scale)
+    }
+}
+
+impl ScaledScalar for Length {
+    const REFUSAL: &'static str = "Creo scaled length must be finite";
+
+    fn scaled_by(self, scale: PositiveReal) -> Option<Self> {
+        Self::new(self.get() * scale.get())
+    }
+}
+
+impl ScaledScalar for cadmpeg_ir::scalar::PositiveLength {
+    const REFUSAL: &'static str = "Creo scaled length must be positive and finite";
+
+    fn scaled_by(self, scale: PositiveReal) -> Option<Self> {
+        Self::new(self.get() * scale.get())
+    }
+}
+
+impl ScaledScalar for cadmpeg_ir::scalar::NonZeroLength {
+    const REFUSAL: &'static str = "Creo scaled length must be finite and nonzero";
+
+    fn scaled_by(self, scale: PositiveReal) -> Option<Self> {
+        Self::new(self.get() * scale.get())
+    }
+}
+
+pub(in crate::decode) fn scale_checked<T: ScaledScalar>(
+    value: &mut T,
     scale: PositiveReal,
 ) -> Result<(), LengthScaleOverflow> {
-    *point = point.scaled(scale).ok_or(LengthScaleOverflow(
-        "Creo scaled feature point must be finite",
-    ))?;
+    *value = value
+        .scaled_by(scale)
+        .ok_or(LengthScaleOverflow(T::REFUSAL))?;
     Ok(())
 }
 
@@ -47,42 +84,6 @@ fn scale_vector3(vector: &mut Vector3, scale: PositiveReal) {
     vector.x *= scale.get();
     vector.y *= scale.get();
     vector.z *= scale.get();
-}
-
-pub(in crate::decode) fn scale_length_checked(
-    length: &mut Length,
-    scale: PositiveReal,
-) -> Result<(), LengthScaleOverflow> {
-    *length = Length::new(length.get() * scale.get())
-        .ok_or(LengthScaleOverflow("Creo scaled length must be finite"))?;
-    Ok(())
-}
-
-pub(in crate::decode) fn scale_length(
-    length: &mut Length,
-    scale: PositiveReal,
-) -> Result<(), CodecError> {
-    scale_length_checked(length, scale).map_err(LengthScaleOverflow::into_error)
-}
-
-pub(in crate::decode) fn scale_positive_length_checked(
-    length: &mut cadmpeg_ir::scalar::PositiveLength,
-    scale: PositiveReal,
-) -> Result<(), LengthScaleOverflow> {
-    *length = cadmpeg_ir::scalar::PositiveLength::new(length.get() * scale.get()).ok_or(
-        LengthScaleOverflow("Creo scaled length must be positive and finite"),
-    )?;
-    Ok(())
-}
-
-pub(in crate::decode) fn scale_nonzero_length_checked(
-    length: &mut cadmpeg_ir::scalar::NonZeroLength,
-    scale: PositiveReal,
-) -> Result<(), LengthScaleOverflow> {
-    *length = cadmpeg_ir::scalar::NonZeroLength::new(length.get() * scale.get()).ok_or(
-        LengthScaleOverflow("Creo scaled length must be finite and nonzero"),
-    )?;
-    Ok(())
 }
 
 pub(in crate::decode) trait ScaledSolvedGeometry: Sized {
@@ -258,29 +259,45 @@ impl ScaleProceduralLengths for cadmpeg_ir::geometry::procedural_curves::Procedu
     }
 }
 
-pub(in crate::decode) fn scale_procedural_surface(
-    procedural: &mut cadmpeg_ir::geometry::ProceduralSurface,
-    scale: PositiveReal,
-) -> Result<(), CodecError> {
-    procedural
-        .edit_definition(|definition| definition.scale_lengths(scale))
-        .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
-    procedural
-        .scale_cache_fit_tolerance(scale)
-        .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
-    Ok(())
+pub(in crate::decode) trait ScaledProceduralGeometry {
+    fn scale_definition(&mut self, scale: PositiveReal) -> Result<(), String>;
+    fn scale_tolerance(&mut self, scale: PositiveReal) -> Result<(), String>;
 }
 
-pub(in crate::decode) fn scale_procedural_curve(
-    procedural: &mut cadmpeg_ir::geometry::ProceduralCurve,
+impl ScaledProceduralGeometry for cadmpeg_ir::geometry::ProceduralSurface {
+    fn scale_definition(&mut self, scale: PositiveReal) -> Result<(), String> {
+        self.edit_definition(|definition| definition.scale_lengths(scale))
+            .map_err(|error| error.to_string())
+    }
+
+    fn scale_tolerance(&mut self, scale: PositiveReal) -> Result<(), String> {
+        self.scale_cache_fit_tolerance(scale)
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl ScaledProceduralGeometry for cadmpeg_ir::geometry::ProceduralCurve {
+    fn scale_definition(&mut self, scale: PositiveReal) -> Result<(), String> {
+        self.edit_definition(|definition| definition.scale_lengths(scale))
+            .map_err(|error| error.to_string())
+    }
+
+    fn scale_tolerance(&mut self, scale: PositiveReal) -> Result<(), String> {
+        self.scale_cache_fit_tolerance(scale)
+            .map_err(|error| error.to_string())
+    }
+}
+
+pub(in crate::decode) fn scale_procedural_geometry<P: ScaledProceduralGeometry>(
+    procedural: &mut P,
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
     procedural
-        .edit_definition(|definition| definition.scale_lengths(scale))
-        .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
+        .scale_definition(scale)
+        .map_err(CodecError::malformed)?;
     procedural
-        .scale_cache_fit_tolerance(scale)
-        .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
+        .scale_tolerance(scale)
+        .map_err(CodecError::malformed)?;
     Ok(())
 }
 
@@ -289,22 +306,14 @@ pub(in crate::decode) fn curve_parameter_scale(
     geometry: &SolvedCurveGeometry,
     length_scale_mm: PositiveReal,
 ) -> Result<Option<PositiveReal>, CodecError> {
-    Ok(match geometry {
-        SolvedCurveGeometry::Line(_) => Some(length_scale_mm),
-        SolvedCurveGeometry::Transformed(placed) => {
-            let _depth = ctx.enter_nested("creo curve parameter scale nesting")?;
-            curve_parameter_scale(ctx, placed.basis(), length_scale_mm)?
-        }
-        SolvedCurveGeometry::Circle(_)
-        | SolvedCurveGeometry::Ellipse(_)
-        | SolvedCurveGeometry::Parabola(_)
-        | SolvedCurveGeometry::Hyperbola(_)
-        | SolvedCurveGeometry::Nurbs { .. }
-        | SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Polyline(_)
-        | SolvedCurveGeometry::Unknown { .. } => None,
-    })
+    use cadmpeg_ir::geometry::scaling::ParameterUnit;
+    if let SolvedCurveGeometry::Transformed(placed) = geometry {
+        let _depth = ctx.enter_nested("creo curve parameter scale nesting")?;
+        return curve_parameter_scale(ctx, placed.basis(), length_scale_mm);
+    }
+    Ok(ParameterUnit::of_solved_curve(geometry)
+        .filter(|unit| *unit == ParameterUnit::Length)
+        .map(|_| length_scale_mm))
 }
 
 pub(in crate::decode) fn surface_parameter_scales(
@@ -356,7 +365,7 @@ fn procedural_definition_parameter_scales(
     let directrix = |id| directrix_parameter_scale(ctx, ir, source_carriers, id, length_scale_mm);
     let support = match definition {
         // Sweep direction vectors are already scaled by length_scale_mm in
-        // scale_procedural_surface, so only the directrix parameter scales.
+        // scale_procedural_geometry, so only the directrix parameter scales.
         ProceduralSurfaceDefinition::Extrusion(payload) => {
             return Ok(Some([directrix(payload.directrix())?, 1.0]));
         }
@@ -383,7 +392,7 @@ fn procedural_definition_parameter_scales(
         _ => return Ok(None),
     };
     let _depth = ctx.enter_nested("creo surface parameter scale nesting")?;
-    let Some(surface) = ir.geometry.surfaces.iter().find(|item| item.id == *support) else {
+    let Some(surface) = source_carriers.surface_by_id(ir, support) else {
         return Ok(None);
     };
     surface_geometry_parameter_scales(ctx, ir, surface, source_carriers, length_scale_mm)
@@ -397,12 +406,7 @@ pub(in crate::decode) fn surface_geometry_parameter_scales(
     length_scale_mm: PositiveReal,
 ) -> Result<Option<[f64; 2]>, CodecError> {
     if let Some(construction_id) = surface.geometry.procedural_construction() {
-        if let Some(procedural) = ir
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .find(|item| item.id == *construction_id)
-        {
+        if let Some(procedural) = source_carriers.procedural_surface_by_id(ir, construction_id) {
             if let Some(scales) = procedural_definition_parameter_scales(
                 ctx,
                 ir,
@@ -459,7 +463,7 @@ mod tests {
                 )
         })
         .expect_err("overflow must refuse");
-        assert!(matches!(error, CodecError::NotImplemented(_)));
+        assert!(matches!(error, CodecError::Malformed(_)));
         assert!(ir.geometry.curves.is_empty());
     }
 
@@ -507,7 +511,7 @@ mod tests {
             ),
         );
         source_carriers
-            .admit_procedural_surface(&mut ir, &surface_id, surface)
+            .admit_procedural(&mut ir, &surface_id, surface)
             .expect("surface construction admission");
         let curve_id = mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#curve");
         crate::decode::with_service_context(|ctx| {
@@ -549,7 +553,7 @@ mod tests {
             curve_definition,
         );
         source_carriers
-            .admit_procedural_curve(&mut ir, &curve_id, curve)
+            .admit_procedural(&mut ir, &curve_id, curve)
             .expect("curve construction admission");
 
         let surface = &ir.geometry.procedural_surfaces[0];
@@ -738,7 +742,7 @@ mod tests {
                 .expect("extrusion"),
             );
         source_carriers
-            .admit_procedural_surface(
+            .admit_procedural(
                 &mut ir,
                 &surface_id,
                 cadmpeg_ir::geometry::ProceduralSurface::new(
@@ -762,5 +766,29 @@ mod tests {
         })
         .expect("scales");
         assert_eq!(scales, Some([25.4, 1.0]));
+    }
+
+    #[test]
+    fn procedural_surface_overflow_returns_malformed() {
+        let mut procedural = cadmpeg_ir::geometry::ProceduralSurface::new(
+            mint::<cadmpeg_ir::ids::ProceduralSurfaceId>("test:model:entity#overflow-proc"),
+            cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
+                cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                    mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#directrix"),
+                    Some([0.0, 1.0]),
+                    Vector3::new(f64::MAX, 0.0, 0.0),
+                    None,
+                    None,
+                )
+                .expect("extrusion"),
+            ),
+            None,
+        );
+        let error = super::scale_procedural_geometry(&mut procedural, positive(25.4))
+            .expect_err("overflow must fail");
+        assert!(
+            matches!(error, CodecError::Malformed(_)),
+            "expected Malformed, got {error:?}"
+        );
     }
 }

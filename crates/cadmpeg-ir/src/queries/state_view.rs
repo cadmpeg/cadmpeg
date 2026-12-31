@@ -9,10 +9,10 @@ use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use super::EditError;
 use crate::brep::Topology;
 use crate::design::container::Container;
-use crate::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
+use crate::design::evaluation::{CurrentState, Evaluation};
 use crate::design::ids::{ConfigurationId, ContainerId, EvaluationId};
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Evaluated, Member, Position};
+use crate::design::refs::{EntityRef, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain;
@@ -23,10 +23,22 @@ use crate::transform::Transform;
 use crate::CadIr;
 
 mod chains;
-pub use chains::{StateBodies, StateChain, StateChains};
+pub use chains::{
+    evaluation_holds, is_usable_chain, is_usable_root, StateBodies, StateChain, StateChains,
+};
 mod resolver;
 pub(super) use resolver::apply_chain;
 pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
+
+/// Result of [`CadIr::usable_state_or_error`].
+pub enum UsableState<'a> {
+    /// A current evaluation at a requested position resolved.
+    Found(&'a Evaluation, Box<ResolvedState>),
+    /// No evaluation resolved, and the first matching current evaluation failed.
+    Failed(&'a Evaluation, StateResolutionError),
+    /// No current evaluation matched a requested position.
+    Absent,
+}
 
 /// A stored state with its base and deltas composed (§5.4, §5.5), whose
 /// records may borrow the document's current geometry.
@@ -355,46 +367,32 @@ impl CadIr {
         positions: impl IntoIterator<Item = &'p Position>,
         limits: &ResourceLimits,
     ) -> Result<Option<(&Evaluation, ResolvedState)>, ResourceLimit> {
-        let refused = |error: StateResolutionError| error.resource_limit().map_or(Ok(()), Err);
-        let evaluations = &self.design.evaluations;
-        let holds = |evaluation: &Evaluation| {
-            evaluation.scope == *scope
-                && evaluation.configuration.as_ref() == configuration
-                && evaluation.status == EvaluationStatus::Current
-        };
-        let mut chains = None;
-        for position in positions {
-            let Some(index) = evaluations.iter().position(|evaluation| {
-                matches!(&evaluation.of, Evaluated::State(at) if at == position)
-                    && holds(evaluation)
-            }) else {
-                continue;
-            };
-            let chains = chains.get_or_insert_with(|| self.state_chains());
-            let chain = match chains.chain(index, limits) {
-                Ok(chain) => chain,
-                Err(error) => {
-                    refused(error)?;
-                    continue;
-                }
-            };
-            let current = chain.root.is_none_or(|current| {
-                current.status == EvaluationStatus::Current
-                    && self.design.scopes.iter().any(|held| {
-                        held.definition == *scope
-                            && held.active_configuration.as_ref() == configuration
-                    })
-            });
-            if !current || !chain.evaluations.iter().copied().all(holds) {
-                continue;
-            }
-            let evaluation = &evaluations[index];
-            match self.resolved_evaluation_state(&evaluation.id, limits) {
-                Ok(state) => return Ok(Some((evaluation, state))),
-                Err(error) => refused(error)?,
-            }
-        }
-        Ok(None)
+        Ok(
+            match self.usable_state_or_error(scope, configuration, positions, limits)? {
+                UsableState::Found(evaluation, state) => Some((evaluation, *state)),
+                UsableState::Failed(..) | UsableState::Absent => None,
+            },
+        )
+    }
+
+    /// Like [`Self::usable_state_at`], also returning the first non-limit
+    /// resolution error encountered so callers can report it without resolving
+    /// the evaluation a second time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of a chain past
+    /// [`ResourceLimits::max_state_chain_depth`] (§2.5).
+    pub fn usable_state_or_error<'p>(
+        &self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+        positions: impl IntoIterator<Item = &'p Position>,
+        limits: &ResourceLimits,
+    ) -> Result<UsableState<'_>, ResourceLimit> {
+        self.evaluation_resolver()
+            .with_max_cached_states(0)
+            .usable_state_or_error(scope, configuration, positions, limits)
     }
 
     /// The current states of `scope` that show the result at one of

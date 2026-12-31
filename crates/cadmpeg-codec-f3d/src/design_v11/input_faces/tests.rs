@@ -404,6 +404,26 @@ mod validated {
     }
 
     #[test]
+    fn a_link_without_a_body_is_no_base_of_a_pick() {
+        use crate::design_v11::derived_context::{derived_origin, LinkSource};
+        let (mut ir, scope) = document(Some(true));
+        let FeatureOperation::Stored { origin, bodies, .. } =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("a stored base");
+        };
+        *origin = derived_origin(LinkSource::Document(scope.definition.clone()), None, None);
+        *bodies = Some(Vec::new());
+        let before = picks(&ir);
+        let mut losses = Vec::new();
+        crate::test_support::with_decode_context(|ctx| {
+            resolve(ctx, &mut ir, &scope, &mut Vec::new(), &mut losses).unwrap();
+        });
+        assert_eq!(picks(&ir), before);
+        assert!(losses.is_empty(), "{losses:#?}");
+    }
+
+    #[test]
     fn a_state_without_stored_content_leaves_the_pick_unresolved() {
         let (ir, losses, findings) = resolve_and_validate(Some(false));
         assert_eq!(findings, 0);
@@ -440,7 +460,14 @@ mod validated {
         ir.design.evaluations.push(again);
 
         let mut states = FaceStates::new(&ir);
-        let state = states.resolve(1, &ResourceLimits::default()).unwrap();
+        let state = states
+            .resolve(
+                1,
+                &ir.design.evaluations[0].scope,
+                ir.design.evaluations[0].configuration.as_ref(),
+                &ResourceLimits::default(),
+            )
+            .unwrap();
         assert_eq!(state.faces.len(), 1);
         let mut pick = pick();
         let mut losses = Vec::new();

@@ -377,23 +377,30 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
         .expect("positional 0x2a ruled_srf arc_z carrier");
     assert_eq!(ruled.height, 10.0);
     assert_eq!(
-        ruled.first.center.get(),
+        ruled.first.arc_z().expect("arc_z rail").center.get(),
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
     );
     assert_eq!(
-        ruled.second.center.get(),
+        ruled.second.arc_z().expect("arc_z rail").center.get(),
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 10.0)
     );
-    assert_eq!(ruled.first.radius.get(), 5.0);
-    assert_eq!(ruled.second.radius.get(), 5.0);
-    assert_eq!(ruled.first.t0, 0.0);
-    assert!((ruled.first.t1 - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert_eq!(ruled.first.arc_z().expect("arc_z rail").radius.get(), 5.0);
+    assert_eq!(ruled.second.arc_z().expect("arc_z rail").radius.get(), 5.0);
+    assert_eq!(ruled.first.arc_z().expect("arc_z rail").t0, 0.0);
+    assert!(
+        (ruled.first.arc_z().expect("arc_z rail").t1 - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12
+    );
     assert_eq!(
-        *ruled.first.axis.as_raw(),
+        *ruled.first.arc_z().expect("arc_z rail").axis.as_raw(),
         cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
     );
     assert_eq!(
-        *ruled.first.ref_direction.as_raw(),
+        *ruled
+            .first
+            .arc_z()
+            .expect("arc_z rail")
+            .ref_direction
+            .as_raw(),
         cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
     );
 
@@ -439,15 +446,25 @@ fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion()
         .ruled_arc_z_frame()
         .expect("placed local_sys ruled_srf arc_z carrier");
     assert_eq!(
-        placed_frame.first.center.get(),
+        placed_frame.first.arc_z().expect("arc_z rail").center.get(),
         cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
     );
     assert_eq!(
-        placed_frame.second.center.get(),
+        placed_frame
+            .second
+            .arc_z()
+            .expect("arc_z rail")
+            .center
+            .get(),
         cadmpeg_ir::math::Point3::new(1.0, 2.0, 13.0)
     );
     assert_eq!(
-        *placed_frame.first.ref_direction.as_raw(),
+        *placed_frame
+            .first
+            .arc_z()
+            .expect("arc_z rail")
+            .ref_direction
+            .as_raw(),
         cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
     );
 
@@ -566,4 +583,50 @@ fn positional_torus_cone_and_cylinder_decode_general_orthonormal_local_systems()
     assert!((cyl.frame().axis()[0] + sin_a).abs() < 1.0e-12);
     assert!((cyl.frame().axis()[2] - cos_a).abs() < 1.0e-12);
     assert!((cyl.radius.get() - 2.5).abs() < 1.0e-12);
+}
+
+#[test]
+fn a_cone_reads_the_twelve_slots_before_its_half_angle() {
+    use crate::surface::{
+        compact_cone_body_end, decode_compact_matrix_cone_frame, local_system_starts,
+    };
+    for end in [0, 1, 191, 192, 193, 100_000] {
+        assert!(local_system_starts(end).eq(end - end.min(192)..end));
+    }
+
+    // Twelve scalars of eight bytes, after more than 192 bytes of other data.
+    let third = 1.0_f64 / 3.0;
+    let mut slots = Vec::new();
+    for value in [
+        2.0 * third,
+        -third,
+        2.0 * third,
+        2.0 * third,
+        2.0 * third,
+        -third,
+        -third,
+        2.0 * third,
+        2.0 * third,
+        2.0,
+        3.0,
+        4.0,
+    ] {
+        let bytes = value.to_be_bytes();
+        slots.push(match bytes[0] {
+            0x3f => 0x28,
+            0x40 => 0x2d,
+            _ => 0x41,
+        });
+        slots.extend_from_slice(&bytes[1..]);
+    }
+    assert_eq!(slots.len(), 96);
+    let half_angle = [0xb3, 0, 0, 0, 0, 0, 0];
+    let body = [&[0xf0; 200][..], &slots, &half_angle].concat();
+    let cache = crate::scalar::ScalarCache::default();
+    let frame = decode_compact_matrix_cone_frame(&body, &cache).expect("cone frame");
+    assert_eq!(frame.frame().origin(), [2.0, 3.0, 4.0]);
+    assert!(decode_compact_matrix_cone_frame(&half_angle, &cache).is_none());
+    assert!(decode_compact_matrix_cone_frame(&half_angle[1..], &cache).is_none());
+    let closed = [&body[..], &[0xe3]].concat();
+    assert_eq!(compact_cone_body_end(&closed, &cache), Some(body.len()));
 }

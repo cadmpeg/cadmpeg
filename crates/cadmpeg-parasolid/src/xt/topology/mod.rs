@@ -496,7 +496,9 @@ impl Node {
             at += 1;
             pointer::read_at(bytes, &mut at)?;
             let body_type = *bytes.get(at)?;
-            matches!(body_type, 1 | 2 | 3 | 6).then_some(())?;
+            crate::records::stored_body_kind(body_type)
+                .is_some()
+                .then_some(())?;
             at += 2;
             skip_sequence_at(bytes, &mut at, 7)?;
             body_resolution_plausible(size, linear).then_some((linear, body_type))
@@ -853,37 +855,28 @@ pub struct SurfaceCurve {
 }
 
 /// Admitted serialized offset-surface status discriminator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "char", into = "char")]
+#[wire(repr = char, error = "invalid offset-surface discriminator")]
 pub enum OffsetSurfaceDiscriminator {
     /// Standard serialized status.
+    #[wire(code = 'V')]
     V,
     /// Standard serialized status.
+    #[wire(code = 'I')]
     I,
     /// Standard serialized status.
+    #[wire(code = 'U')]
     U,
-}
-
-impl From<OffsetSurfaceDiscriminator> for char {
-    fn from(value: OffsetSurfaceDiscriminator) -> Self {
-        match value {
-            OffsetSurfaceDiscriminator::V => 'V',
-            OffsetSurfaceDiscriminator::I => 'I',
-            OffsetSurfaceDiscriminator::U => 'U',
-        }
-    }
-}
-
-impl TryFrom<char> for OffsetSurfaceDiscriminator {
-    type Error = &'static str;
-    fn try_from(value: char) -> Result<Self, Self::Error> {
-        match value {
-            'V' => Ok(Self::V),
-            'I' => Ok(Self::I),
-            'U' => Ok(Self::U),
-            _ => Err("invalid offset-surface discriminator"),
-        }
-    }
 }
 
 /// A type-60 offset surface referencing its support carrier.
@@ -970,12 +963,7 @@ pub fn composite_curves(stream: &[u8], layout: &dyn FixedLayout) -> Vec<Composit
 }
 
 fn valid_intersection_references(references: [u32; 6]) -> bool {
-    let chart_with_optional_terms =
-        references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
-    let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-    references.iter().all(|reference| *reference != 0)
-        && (chart_with_optional_terms || null_witness)
-        && (references[0] > 1 || references[1] > 1)
+    references.iter().all(|reference| *reference != 0) && (references[0] > 1 || references[1] > 1)
 }
 
 impl Graph {
@@ -1139,9 +1127,7 @@ impl Graph {
 }
 
 /// Whether `value` is the null real of the format.
-fn is_null_real(value: f64) -> bool {
-    value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
-}
+use crate::records::fields::is_null_real;
 
 /// The profile bounds that a `SPUN_SURF` states with `start_param` and
 /// `end_param`: none where one is null or not finite, or where both are the
@@ -1438,8 +1424,8 @@ impl Graph {
         }
     }
 
-    /// Mark the bytes inside complete numeric attribute records (types 81, 82
-    /// and 83) that end at a record boundary (`parasolid.md` §4.1). Their
+    /// Mark the bytes inside complete numeric attribute records (types 81, 82,
+    /// 83 and 88) that end at a record boundary (`parasolid.md` §4.1). Their
     /// references, counts and values can read as node tags, and a tag match
     /// there can otherwise take the bytes of the node that follows or
     /// duplicate a real node's identity.
@@ -1450,7 +1436,7 @@ impl Graph {
     ) -> Vec<bool> {
         let mut interior: Vec<_> = stream.iter().map(|_| false).collect();
         for pos in 0..stream.len() {
-            if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53)) {
+            if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53 | 0x58)) {
                 continue;
             }
             let is_node_index = pos.checked_sub(2).is_some_and(|start| {

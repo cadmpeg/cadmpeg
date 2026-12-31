@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-aware STEP-to-IR decoding entry point.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::kind;
 use crate::lost::{Lists, Lost};
@@ -35,19 +36,27 @@ use crate::parse::{self, Exchange, ParseDiagnostic, PartialRecord, RawRecord, Va
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
 
+pub(crate) mod additive_manufacturing;
 mod anchors;
 mod byte_classes;
 mod claims;
 mod composites;
+pub(crate) mod configuration_control;
 mod csg;
 pub(crate) mod dependencies;
+pub(crate) mod design_recipe;
 mod drawing;
 pub(crate) use self::drawing::ORIGIN_ASSUMED;
 pub(crate) mod geometry;
 mod groups;
+pub(crate) mod harness;
 mod header;
 mod index;
+pub(crate) mod kinematics;
+pub(crate) mod laminate;
+mod locally_refined;
 mod management;
+mod manufacturing;
 mod measures;
 mod ownership;
 mod placement2;
@@ -62,7 +71,7 @@ pub(crate) mod tessellation;
 pub(crate) mod topology;
 mod torus_sheet;
 mod user_attributes;
-mod validation;
+pub(crate) mod validation;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Packaging<'a> {
@@ -218,6 +227,9 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
                     StepLossCode::ImplementationLevelUnverified,
                     "implementation_level",
                 ),
+                crate::parse::ParseDiagnosticKind::ReferenceUnresolved => {
+                    (StepLossCode::ParseNoncanonicalSyntax, "reference")
+                }
             };
             let message = diagnostic.message.clone();
             let loss = code.note(message).with_provenance(
@@ -249,7 +261,7 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
             self.admitted_ir_entities = current_entities;
             return Ok(());
         }
-        let additional_entities = current_entities - self.admitted_ir_entities;
+        let additional_entities = current_entities.abs_diff(self.admitted_ir_entities);
         self.ctx.charge_entities(additional_entities, operation)?;
         self.admitted_ir_entities = current_entities;
         Ok(())
@@ -375,10 +387,34 @@ fn decode_exchange_mode(
             header_spans.push(record.offset..record.end);
         }
     }
-    let (derived_csg, faces_by_source, length_unit_record) = if exchange.is_draft()
-        && uses_draft_attribute_layout(exchange)
-    {
-        (Vec::new(), BTreeMap::new(), None)
+    let (
+        derived_csg,
+        computed_tolerances,
+        faces_by_source,
+        length_unit_record,
+        mut locally_refined_records,
+        manufacturing_out,
+        design_recipes_out,
+        config_control_out,
+        kinematics_out,
+        harness_out,
+        additive_out,
+        laminate_out,
+    ) = if exchange.is_draft() && uses_draft_attribute_layout(exchange) {
+        (
+            Vec::new(),
+            BTreeMap::new(),
+            BTreeMap::new(),
+            None,
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
     } else {
         let withheld = match composites::find(exchange, session.ctx)? {
             Some(composites) => {
@@ -398,7 +434,11 @@ fn decode_exchange_mode(
 
         let mut topology =
             topology::decode(exchange, &mut session.ir, &carrier_index, session.ctx)?;
-        geometry::infer_edge_parameter_ranges(&mut session.ir, session.ctx, &mut geometry.losses)?;
+        let computed_tolerances = geometry::infer_edge_parameter_ranges(
+            &mut session.ir,
+            session.ctx,
+            &mut geometry.losses,
+        )?;
         topology::outer_bounds::settle(
             exchange,
             &topology.value,
@@ -518,7 +558,8 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_validation_decode")?;
-        let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
+        let mut counts =
+            pmi::counts::decode(exchange, &product.value, &mut session.ir, session.ctx)?;
         let mut validation = validation::decode(
             validation::ValidationSources {
                 input,
@@ -558,12 +599,49 @@ fn decode_exchange_mode(
             session.ctx,
             &mut session.admitted_ir_entities,
         )?;
-        if !session.ir.geometry.points.is_empty()
-            || !session.ir.geometry.curves.is_empty()
-            || !session.ir.geometry.surfaces.is_empty()
-            || !session.ir.geometry.bodies.is_empty()
-            || !session.ir.model.tessellations.is_empty()
-        {
+        let mut mfg = manufacturing::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut mfg.losses);
+        session.typed_records.append(mfg.claims);
+        let mut recipes = design_recipe::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut recipes.losses);
+        session.typed_records.append(recipes.claims);
+        let mut config_control = configuration_control::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut config_control.losses);
+        session.typed_records.append(config_control.claims);
+        let mut kinematics = kinematics::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut kinematics.losses);
+        session.typed_records.append(kinematics.claims);
+        let mut harness = harness::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut harness.losses);
+        session.typed_records.append(harness.claims);
+        let mut additive = additive_manufacturing::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut additive.losses);
+        session.typed_records.append(additive.claims);
+        if session.ir.has_transferred_geometry() || !session.ir.geometry.bodies.is_empty() {
             session.body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
@@ -635,10 +713,26 @@ fn decode_exchange_mode(
             )?;
         }
         exchange.restore(withheld_records, session.ctx)?;
+        let mut laminate = laminate::decode(
+            input,
+            exchange,
+            geometry.value.length_unit_record.factor_to_mm,
+        );
+        session.body.losses.append(&mut laminate.losses);
+        session.typed_records.append(laminate.claims);
         (
             csg.value.derived,
+            computed_tolerances,
             topology.value.faces_by_source,
             Some(geometry.value.length_unit_record),
+            geometry.value.locally_refined,
+            Some((mfg.histories, mfg.task_graphs)),
+            recipes.recipes,
+            config_control.records,
+            kinematics.records,
+            harness.records,
+            additive.records,
+            laminate.records,
         )
     };
     if matches!(mode, DecodeMode::Decode(_)) {
@@ -678,11 +772,20 @@ fn decode_exchange_mode(
     let mut source_targets = BTreeMap::new();
     let mut opaque_sources = Vec::new();
     let mut source_fidelity = SourceFidelity::new(decode_digest);
-    if !derived_csg.is_empty() {
+    if !derived_csg.is_empty() || !computed_tolerances.is_empty() {
         let mut annotations =
             cadmpeg_ir::AnnotationBuilder::resume(std::mem::take(&mut source_fidelity.annotations));
         for identity in &derived_csg {
             annotations.exactness(identity, cadmpeg_ir::Exactness::Derived);
+        }
+        for edge in &session.ir.geometry.edges {
+            // A larger context uncertainty replaces a computed tolerance.
+            if computed_tolerances
+                .get(&edge.id)
+                .is_some_and(|computed| edge.tolerance == Some(*computed))
+            {
+                annotations.derived_field(&edge.id, cadmpeg_ir::field_name!("tolerance"));
+            }
         }
         source_fidelity.annotations = annotations.build();
     }
@@ -719,7 +822,7 @@ fn decode_exchange_mode(
             if session.typed_records.contains(id) {
                 continue;
             }
-            count_unknown_kind(&mut counts, record);
+            count_unknown_kind(&mut counts, record)?;
             let mut links = BTreeSet::new();
             for partial in &record.partials {
                 for value in &partial.parameters {
@@ -749,7 +852,7 @@ fn decode_exchange_mode(
             if session.typed_records.contains(id) {
                 continue;
             }
-            count_unknown_kind(&mut counts, record);
+            count_unknown_kind(&mut counts, record)?;
         }
     }
     let accounting = {
@@ -822,7 +925,7 @@ fn decode_exchange_mode(
             counts
                 .entry(String::from("SIGNATURE"))
                 .or_default()
-                .add(signature.start);
+                .add(signature.start)?;
             opaque.push(UnknownRecord::retained(
                 ids::signature(index),
                 u64_from_index(signature.start),
@@ -841,6 +944,52 @@ fn decode_exchange_mode(
                     std::slice::from_ref(length_unit_record),
                 )?;
             }
+        }
+        if !locally_refined_records.is_empty() {
+            locally_refined::attach_associations(&mut locally_refined_records, &session.ir);
+            locally_refined::store_native(
+                &mut session.ir,
+                token,
+                &locally_refined_records,
+                session.ctx,
+            )?;
+        }
+        if let Some((histories, task_graphs)) = manufacturing_out.as_ref() {
+            manufacturing::store_native(
+                &mut session.ir,
+                token,
+                histories,
+                task_graphs,
+                session.ctx,
+            )?;
+        }
+        if !design_recipes_out.is_empty() {
+            design_recipe::store_native(&mut session.ir, token, &design_recipes_out, session.ctx)?;
+        }
+        if !config_control_out.is_empty() {
+            configuration_control::store_native(
+                &mut session.ir,
+                token,
+                &config_control_out,
+                session.ctx,
+            )?;
+        }
+        if !kinematics_out.is_empty() {
+            kinematics::store_native(&mut session.ir, token, &kinematics_out, session.ctx)?;
+        }
+        if !harness_out.is_empty() {
+            harness::store_native(&mut session.ir, token, &harness_out, session.ctx)?;
+        }
+        if !additive_out.is_empty() {
+            additive_manufacturing::store_native(
+                &mut session.ir,
+                token,
+                &additive_out,
+                session.ctx,
+            )?;
+        }
+        if !laminate_out.is_empty() {
+            laminate::store_native(&mut session.ir, token, &laminate_out, session.ctx)?;
         }
         source_fidelity.attach_native_unknown_records(
             &mut session.ir,
@@ -1343,7 +1492,7 @@ fn retain_unowned_carriers(
         .iter()
         .filter(|id| protected.contains(**id))
         .count();
-    let opaque_pcurves = unowned_pcurves.len() - protected_pcurves;
+    let opaque_pcurves = unowned_pcurves.len().abs_diff(protected_pcurves);
     losses.push(StepLossCode::DecodeWarning.note(format!(
         "unowned STEP carrier retention: opaque_pcurves={opaque_pcurves}, protected_pcurves={protected_pcurves}, deleted pcurves={deleted_pcurves}, points={deleted_points}, curves={deleted_curves}, surfaces={deleted_surfaces}, procedural_curves={deleted_procedural_curves}, procedural_surfaces={deleted_procedural_surfaces}"
     )));
@@ -1551,24 +1700,31 @@ struct OpaqueKind {
 }
 
 impl OpaqueKind {
-    fn add(&mut self, offset: usize) {
+    fn add(&mut self, offset: usize) -> Result<(), CodecError> {
         self.first = if self.count == 0 {
             offset
         } else {
             self.first.min(offset)
         };
-        self.count += 1;
+        self.count = self
+            .count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("opaque STEP record count overflows usize"))?;
+        Ok(())
     }
 }
 
-fn count_unknown_kind(counts: &mut BTreeMap<String, OpaqueKind>, record: &parse::RawRecord) {
+fn count_unknown_kind(
+    counts: &mut BTreeMap<String, OpaqueKind>,
+    record: &parse::RawRecord,
+) -> Result<(), CodecError> {
     let kind = record
         .partials
         .iter()
         .map(|partial| partial.name.as_str())
         .collect::<Vec<_>>()
         .join("+");
-    counts.entry(kind).or_default().add(record.span.start);
+    counts.entry(kind).or_default().add(record.span.start)
 }
 
 fn opaque_record_id(id: u64, record: &RawRecord) -> Result<UnknownId, CodecError> {
@@ -1694,8 +1850,8 @@ fn byte_accounting(
         .map(|record| record.span.clone())
         .collect::<Vec<_>>();
     record_spans.sort_unstable_by_key(|span| span.start);
-    let mut next_record = 0;
-    let mut cursor = 0;
+    let mut next_record: usize = 0;
+    let mut cursor: usize = 0;
     loop {
         let token = match lexer.next_token() {
             Ok(Some(token)) => token,
@@ -1723,7 +1879,9 @@ fn byte_accounting(
             .get(next_record)
             .is_some_and(|span| span.start < token.span.start)
         {
-            next_record += 1;
+            next_record = next_record
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP record index overflow"))?;
         }
         if let Some(span) = record_spans
             .get(next_record)
@@ -1732,7 +1890,9 @@ fn byte_accounting(
             claim_trivia(input, cursor..span.start, &mut classes, draft)?;
             lexer.seek(span.end);
             cursor = span.end;
-            next_record += 1;
+            next_record = next_record
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP record index overflow"))?;
             continue;
         }
         claim_range(
@@ -1786,15 +1946,20 @@ fn claim_trivia(
             return Ok(());
         };
         if classes.get(at) != Some(ByteClass::Unclassified) {
-            at += 1;
+            at = at
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP trivia offset overflow"))?;
         } else if byte.is_ascii_control() || byte == b' ' {
+            let next_at = at
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("STEP trivia offset overflow"))?;
             claim_range(
                 classes,
-                &(at..at + 1),
+                &(at..next_at),
                 ByteClass::Structural,
                 format_args!("trivia byte at {at}"),
             )?;
-            at += 1;
+            at = next_at;
         } else if let Some(after_print_control) = (byte == b'\\')
             .then(|| cadmpeg_ir::part21::lex::print_control_end(input, at))
             .flatten()
@@ -1811,22 +1976,17 @@ fn claim_trivia(
                 format_args!("print control directive at byte {at}"),
             )?;
             at = after_print_control;
-        } else if input[at..end].starts_with(b"/*") || (draft && input[at..end].starts_with(b"!*"))
-        {
-            let close = if input[at] == b'/' { b"*/" } else { b"*!" };
-            let Some(relative_end) = input[at + 2..end]
-                .windows(2)
-                .position(|window| window == close)
-            else {
+        } else if let Some(comment) = cadmpeg_ir::part21::lex::comment_end(input, at, end, draft) {
+            let Ok(comment_end) = comment else {
                 return Ok(());
             };
             claim_range(
                 classes,
-                &(at..at + relative_end + 4),
+                &(at..comment_end),
                 ByteClass::Structural,
                 format_args!("comment at byte {at}"),
             )?;
-            at += relative_end + 4;
+            at = comment_end;
         } else {
             return Ok(());
         }
@@ -1845,10 +2005,65 @@ fn decode_text(
     match string_text(exchange, value, record_id, field) {
         Ok(text) => text,
         Err(message) => {
-            losses.push(code.note(message));
+            let subject = string_subject(exchange, value, record_id, field);
+            losses.push(code.note(message).about(subject));
             None
         }
     }
+}
+
+/// The one string that `value` is in the record `record_id`, read as `field`.
+/// Two parameters of a record can hold equal text.
+fn string_subject(exchange: &Exchange, value: &Value, record_id: u64, field: &str) -> String {
+    let parameter = exchange.records().get(record_id).and_then(|record| {
+        record
+            .partials
+            .iter()
+            .flat_map(|partial| partial.parameters.iter())
+            .position(|parameter| std::ptr::eq(parameter, value))
+    });
+    match parameter {
+        Some(parameter) => format!("parameter {parameter} of #{record_id} as {field}"),
+        None => format!("#{record_id} as {field}"),
+    }
+}
+
+fn decode_metadata_text(
+    exchange: &Exchange,
+    value: &Value,
+    losses: &mut Vec<LossNote>,
+    record_id: u64,
+    field: &str,
+) -> Option<String> {
+    decode_text(
+        exchange,
+        value,
+        losses,
+        record_id,
+        field,
+        StepLossCode::MetadataStringInvalid,
+    )
+}
+
+fn item_name_value<'a>(record: &'a RawRecord, extra_types: &[&str]) -> Option<&'a Value> {
+    if record.partials.len() == 1 {
+        return record.parameter(0);
+    }
+    std::iter::once("REPRESENTATION_ITEM")
+        .chain(extra_types.iter().copied())
+        .find_map(|name| record.partial(name)?.parameters.first())
+}
+
+fn decode_metadata_name(
+    exchange: &Exchange,
+    record: &RawRecord,
+    id: u64,
+    extra_types: &[&str],
+    field: &str,
+    losses: &mut Vec<LossNote>,
+) -> Option<String> {
+    let value = item_name_value(record, extra_types)?;
+    decode_metadata_text(exchange, value, losses, id, field).filter(|name| !name.is_empty())
 }
 
 fn string_text(
@@ -1872,6 +2087,8 @@ trait RecordExt {
     fn parameters(&self) -> &[Value];
     fn parameter(&self, index: usize) -> Option<&Value>;
     fn partial(&self, name: &str) -> Option<&PartialRecord>;
+    fn any_partial(&self, matches: impl FnMut(&str) -> bool) -> bool;
+    fn has_any_partial(&self, names: &[&str]) -> bool;
 }
 
 impl RecordExt for RawRecord {
@@ -1886,6 +2103,12 @@ impl RecordExt for RawRecord {
     }
     fn partial(&self, name: &str) -> Option<&PartialRecord> {
         self.partials.iter().find(|partial| partial.name == name)
+    }
+    fn any_partial(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+        self.partials.iter().any(|partial| matches(&partial.name))
+    }
+    fn has_any_partial(&self, names: &[&str]) -> bool {
+        self.any_partial(|name| names.contains(&name))
     }
 }
 
@@ -1955,7 +2178,12 @@ fn named_parameter<'a>(record: &'a RawRecord, name: &str, index: usize) -> Optio
     record.partial(name)?.parameters.get(index)
 }
 
-const SURFACE_CURVE_NAMES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
+pub(super) const SURFACE_CURVE_NAMES: [&str; 4] = [
+    "SURFACE_CURVE",
+    "SEAM_CURVE",
+    "INTERSECTION_CURVE",
+    "BOUNDED_SURFACE_CURVE",
+];
 
 fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
     names
@@ -1983,14 +2211,11 @@ fn inherited_attribute<'a, T>(
         .find_map(read)
 }
 
-fn listed_pcurves<'a>(
-    record: &'a RawRecord,
-    complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,
-) -> impl Iterator<Item = u64> + 'a {
+fn listed_pcurves(record: &RawRecord) -> impl Iterator<Item = u64> + '_ {
     let value = if record.partials.len() == 1 {
         record.parameter(2)
     } else {
-        first_partial(record, &SURFACE_CURVE_NAMES).and_then(complex_list)
+        first_partial(record, &SURFACE_CURVE_NAMES).and_then(|partial| partial.parameters.get(1))
     };
     value
         .and_then(ValueExt::list)

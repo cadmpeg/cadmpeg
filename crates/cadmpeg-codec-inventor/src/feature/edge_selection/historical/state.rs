@@ -7,6 +7,7 @@
 //! feature. That state holds the named edge in one piece, or in several pieces
 //! when an earlier feature cut it. A piece that the treatment's own step
 //! removes or changes is an input edge of the treatment.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -148,11 +149,13 @@ fn window<'a>(
             let Some(child) = at(archive, versions, *reference) else {
                 continue;
             };
-            if !windowed(child.head()) {
+            if !windowed(crate::feature::naming_attribute::record_head(child)) {
                 continue;
             }
             records.insert(*reference, child);
-            queue.push_back((*reference, depth + 1));
+            if let Some(next_depth) = depth.checked_add(1) {
+                queue.push_back((*reference, next_depth));
+            }
         }
     }
     records
@@ -247,7 +250,9 @@ pub(super) fn selected(
             continue;
         };
         let (features, wanted) = before.entry(older).or_default();
-        *features += 1;
+        *features = features
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor input-state feature count overflow"))?;
         wanted.extend(keys.iter().copied());
         after.insert(ordinal);
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse solid primitive construction frames and their parameter owners.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::records::identity::located_references_at;
@@ -176,6 +178,7 @@ pub(super) fn exact_solid_primitive(
                     offset_y_record_index: offset_y.record_index(),
                     offset_y_offset: offset_y.evaluated_value_offset(),
                     transform: frame_transform,
+                    support_selection: None,
                     operation,
                     operation_offset: u64_from_index(operation_offset),
                 },
@@ -206,6 +209,7 @@ pub(super) fn exact_solid_primitive(
                     diameter_offset: diameter.evaluated_value_offset(),
                     construction: cylinder_prologue.map(|prologue| prologue.construction),
                     transform: frame_transform,
+                    support_selection: None,
                     operation,
                     operation_offset: u64_from_index(operation_offset),
                 },
@@ -223,9 +227,12 @@ struct ExactShiftedCylinderPrimitivePrologue {
 }
 
 fn exact_named_solid_primitive_operation(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes.get(start + solid_prologue::ZERO_RUN_9..start + solid_prologue::OPERATION)? != [0; 9]
-        || bytes.get(start + solid_prologue::ZERO_FLAG) != Some(&0)
-        || bytes.get(start + solid_prologue::FORM_MARKER) != Some(&1)
+    if bytes.get(
+        start.checked_add(solid_prologue::ZERO_RUN_9)?
+            ..start.checked_add(solid_prologue::OPERATION)?,
+    )? != [0; 9]
+        || bytes.get(start.checked_add(solid_prologue::ZERO_FLAG)?) != Some(&0)
+        || bytes.get(start.checked_add(solid_prologue::FORM_MARKER)?) != Some(&1)
     {
         return None;
     }
@@ -274,7 +281,8 @@ fn exact_marked_reference_box_prologue(
         Some(offsets) => offsets,
         None => (
             relative_count.checked_sub(BOX_GUID_TO_REFERENCE_COUNT)?,
-            relative_count.checked_sub(marked_box::REFERENCE_COUNT - marked_box::ZERO_RUN_3)?,
+            relative_count
+                .checked_sub(const { marked_box::REFERENCE_COUNT - marked_box::ZERO_RUN_3 })?,
         ),
     };
     let prefix_at = |offset: usize| at(offset)?.checked_add(prefix_shift);
@@ -314,8 +322,8 @@ fn exact_marked_reference_box_prologue(
     if fixed.is_none() || !matches!(count, 8 | 10) {
         let runs = prefix_at(marked_box::MATRIX)?.checked_add(MATRIX_LEN)?..at(guid)?;
         let bodies = cylinder::read_bodies(bytes.get(runs)?)?;
-        let first = members_end - BOX_MEMBERS;
-        let outside = [&members[..first], &members[members_end..]].concat();
+        let first = members_end.checked_sub(BOX_MEMBERS)?;
+        let outside = [members.get(..first)?, members.get(members_end..)?].concat();
         let named = match bodies.target_group {
             Some(group) => outside.contains(&group),
             None => outside.is_empty(),
@@ -416,8 +424,8 @@ fn is_null_guid_utf16(bytes: &[u8], count_at: usize) -> bool {
         return false;
     }
     let Some(text) = count_at
-        .checked_add(4)
-        .and_then(|from| bytes.get(from..from + 2 * NULL_GUID.len()))
+        .checked_add(4_usize)
+        .and_then(|from| bytes.get(from..from.checked_add(const { 2 * NULL_GUID.len() })?))
     else {
         return false;
     };
@@ -476,26 +484,33 @@ fn exact_shifted_cylinder_primitive_prologue(
             shifted_cylinder_502::REFERENCE_GAP,
         )
     };
-    let reference_count = if compact { 5 } else { 7 };
+    let slice =
+        |from: usize, to: usize| bytes.get(start.checked_add(from)?..start.checked_add(to)?);
+    let at = |offset: usize| start.checked_add(offset);
+    let reference_count: usize = if compact { 5 } else { 7 };
     if scope.reference_members().len() != reference_count
-        || scope.paired_byte_offset() != u64::try_from(start.checked_add(frame_length)?).ok()?
-        || bytes.get(start + zero_run_10..start + form_marker)? != [0; 10]
-        || bytes.get(start + form_marker) != Some(&1)
-        || bytes.get(start + reference_gap) != Some(&0)
-        || bytes.get(start + operation + 1..start + first_reference)? != [0; 3]
+        || scope.paired_byte_offset() != u64::try_from(at(frame_length)?).ok()?
+        || slice(zero_run_10, form_marker)? != [0; 10]
+        || bytes.get(at(form_marker)?) != Some(&1)
+        || bytes.get(at(reference_gap)?) != Some(&0)
+        || slice(operation.checked_add(1_usize)?, first_reference)? != [0; 3]
     {
         return None;
     }
-    let operation_offset = start.checked_add(operation)?;
+    let operation_offset = at(operation)?;
     let operation = extrude_operation_at(bytes, operation_offset)?;
-    if bytes.get(start + first_reference) != Some(&1)
-        || bytes.get(start + first_reference + 1) != Some(&1)
-        || View::u32_le_at(bytes, start + first_reference + 2)?
+    let first_at = at(first_reference)?;
+    if bytes.get(first_at) != Some(&1)
+        || bytes.get(first_at.checked_add(1_usize)?) != Some(&1)
+        || View::u32_le_at(bytes, first_at.checked_add(2_usize)?)?
             != *scope
                 .reference_members()
                 .values()
-                .nth(reference_count - 1)?
-        || bytes.get(start + first_reference + 6..start + first_reference + 11)? != [0; 5]
+                .nth(reference_count.checked_sub(1_usize)?)?
+        || slice(
+            first_reference.checked_add(6_usize)?,
+            first_reference.checked_add(11_usize)?,
+        )? != [0; 5]
     {
         return None;
     }
@@ -505,30 +520,28 @@ fn exact_shifted_cylinder_primitive_prologue(
             *scope
                 .reference_members()
                 .values()
-                .nth(reference_count - 2)?,
+                .nth(reference_count.checked_sub(2_usize)?)?,
         ),
         (
             third_reference,
             *scope
                 .reference_members()
                 .values()
-                .nth(reference_count - 3)?,
+                .nth(reference_count.checked_sub(3_usize)?)?,
         ),
         (
             fourth_reference,
             *scope
                 .reference_members()
                 .values()
-                .nth(reference_count - 4)?,
+                .nth(reference_count.checked_sub(4_usize)?)?,
         ),
     ] {
-        if marked_record_reference(bytes, start.checked_add(relative_offset)?)
-            != Some(expected_record_index)
-        {
+        if marked_record_reference(bytes, at(relative_offset)?) != Some(expected_record_index) {
             return None;
         }
     }
-    let absolute = |relative_offset: usize| u64::try_from(start.checked_add(relative_offset)?).ok();
+    let absolute = |relative_offset: usize| u64::try_from(at(relative_offset)?).ok();
     let (
         reference_count_offset,
         kind_offset,
@@ -559,27 +572,23 @@ fn exact_shifted_cylinder_primitive_prologue(
     }
     let transform = match scope.frame_length() {
         352 => {
-            if bytes.get(start + shifted_cylinder_352::COMPACT_TAIL_MARKER) != Some(&1)
-                || View::u32_le_at(bytes, start + shifted_cylinder_352::COMPACT_TAIL_COUNT)? != 1
-                || marked_record_reference(
-                    bytes,
-                    start + shifted_cylinder_352::COMPACT_TAIL_REFERENCE,
-                )
-                .is_none_or(|record_index| record_index == 0)
-                || bytes.get(
-                    start + shifted_cylinder_352::COMPACT_TAIL_ZERO_RUN_8
-                        ..start + shifted_cylinder_352::GUID_CODE_UNIT_COUNT,
+            if bytes.get(at(shifted_cylinder_352::COMPACT_TAIL_MARKER)?) != Some(&1)
+                || View::u32_le_at(bytes, at(shifted_cylinder_352::COMPACT_TAIL_COUNT)?)? != 1
+                || marked_record_reference(bytes, at(shifted_cylinder_352::COMPACT_TAIL_REFERENCE)?)
+                    .is_none_or(|record_index| record_index == 0)
+                || slice(
+                    shifted_cylinder_352::COMPACT_TAIL_ZERO_RUN_8,
+                    shifted_cylinder_352::GUID_CODE_UNIT_COUNT,
                 )? != [0; 8]
-                || View::u32_le_at(bytes, start + shifted_cylinder_352::GUID_CODE_UNIT_COUNT)? != 36
+                || View::u32_le_at(bytes, at(shifted_cylinder_352::GUID_CODE_UNIT_COUNT)?)? != 36
             {
                 return None;
             }
-            let guid_end =
-                fixed_guid_end(bytes, start + shifted_cylinder_352::GUID_CODE_UNIT_COUNT)?;
-            if guid_end != start + shifted_cylinder_352::ZERO_RUN_3_AFTER_GUID
-                || bytes.get(
-                    start + shifted_cylinder_352::ZERO_RUN_3_AFTER_GUID
-                        ..start + shifted_cylinder_352::REFERENCE_COUNT,
+            let guid_end = fixed_guid_end(bytes, at(shifted_cylinder_352::GUID_CODE_UNIT_COUNT)?)?;
+            if guid_end != at(shifted_cylinder_352::ZERO_RUN_3_AFTER_GUID)?
+                || slice(
+                    shifted_cylinder_352::ZERO_RUN_3_AFTER_GUID,
+                    shifted_cylinder_352::REFERENCE_COUNT,
                 )? != [0; 3]
             {
                 return None;
@@ -587,43 +596,43 @@ fn exact_shifted_cylinder_primitive_prologue(
             None
         }
         502 => {
-            if bytes.get(start + shifted_cylinder_502::ZERO_BEFORE_MATRIX) != Some(&0)
-                || bytes.get(
-                    start + shifted_cylinder_502::ZERO_RUN_8_AFTER_MATRIX
-                        ..start + shifted_cylinder_502::CONSTRUCTION_REFERENCE,
+            if bytes.get(at(shifted_cylinder_502::ZERO_BEFORE_MATRIX)?) != Some(&0)
+                || slice(
+                    shifted_cylinder_502::ZERO_RUN_8_AFTER_MATRIX,
+                    shifted_cylinder_502::CONSTRUCTION_REFERENCE,
                 )? != [0; 8]
-                || bytes.get(start + shifted_cylinder_502::CONSTRUCTION_REFERENCE) != Some(&1)
+                || bytes.get(at(shifted_cylinder_502::CONSTRUCTION_REFERENCE)?) != Some(&1)
                 || View::u32_le_at(
                     bytes,
-                    start + shifted_cylinder_502::CONSTRUCTION_REFERENCE + 1,
+                    at(const { shifted_cylinder_502::CONSTRUCTION_REFERENCE + 1 })?,
                 )? != 0x0100_0000
                 || View::u32_le_at(
                     bytes,
-                    start + shifted_cylinder_502::CONSTRUCTION_REFERENCE + 5,
+                    at(const { shifted_cylinder_502::CONSTRUCTION_REFERENCE + 5 })?,
                 )? != *scope.reference_members().values().next()?
-                || bytes.get(
-                    start + shifted_cylinder_502::CONSTRUCTION_REFERENCE + 9
-                        ..start + shifted_cylinder_502::GUID_CODE_UNIT_COUNT,
+                || slice(
+                    const { shifted_cylinder_502::CONSTRUCTION_REFERENCE + 9 },
+                    shifted_cylinder_502::GUID_CODE_UNIT_COUNT,
                 )? != [0; 6]
-                || View::u32_le_at(bytes, start + shifted_cylinder_502::GUID_CODE_UNIT_COUNT)? != 36
-                || bytes.get(
-                    start + shifted_cylinder_502::ZERO_RUN_3_AFTER_GUID
-                        ..start + shifted_cylinder_502::REFERENCE_COUNT,
+                || View::u32_le_at(bytes, at(shifted_cylinder_502::GUID_CODE_UNIT_COUNT)?)? != 36
+                || slice(
+                    shifted_cylinder_502::ZERO_RUN_3_AFTER_GUID,
+                    shifted_cylinder_502::REFERENCE_COUNT,
                 )? != [0; 3]
             {
                 return None;
             }
-            let transform = rigid_transform_at(bytes, start + shifted_cylinder_502::MATRIX)?;
-            let guid_end =
-                fixed_guid_end(bytes, start + shifted_cylinder_502::GUID_CODE_UNIT_COUNT)?;
-            if guid_end != start + shifted_cylinder_502::ZERO_RUN_3_AFTER_GUID
+            let matrix_at = at(shifted_cylinder_502::MATRIX)?;
+            let transform = rigid_transform_at(bytes, matrix_at)?;
+            let guid_end = fixed_guid_end(bytes, at(shifted_cylinder_502::GUID_CODE_UNIT_COUNT)?)?;
+            if guid_end != at(shifted_cylinder_502::ZERO_RUN_3_AFTER_GUID)?
                 || !cylinder_transform_preserves_projected_geometry(&transform)
             {
                 return None;
             }
             Some(cadmpeg_f3d_native::records::identity::Located {
                 value: transform,
-                offset: u64::try_from(start + shifted_cylinder_502::MATRIX).ok()?,
+                offset: u64::try_from(matrix_at).ok()?,
             })
         }
         _ => return None,

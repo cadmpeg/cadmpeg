@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global field 23 declarations and their relationship to parser grammars.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::IgesVersion;
 
@@ -49,7 +50,7 @@ pub(crate) enum VersionFlag {
 }
 
 const _: () = {
-    let mut index = 0;
+    let mut index = 0_usize;
     let mut expected = VersionFlag::MIN;
     let mut flag = VersionFlag::ALL[0];
     loop {
@@ -57,14 +58,20 @@ const _: () = {
         assert!(VersionFlag::ALL[index].value() == flag.value());
         match flag.next() {
             Some(following) => {
-                index += 1;
-                expected += 1;
+                index = match index.checked_add(1) {
+                    Some(next) => next,
+                    None => break,
+                };
+                expected = match expected.checked_add(1) {
+                    Some(next) => next,
+                    None => break,
+                };
                 flag = following;
             }
             None => break,
         }
     }
-    assert!(index + 1 == VersionFlag::ALL.len());
+    assert!(matches!(index.checked_add(1), Some(len) if len == VersionFlag::ALL.len()));
 };
 
 impl VersionFlag {
@@ -100,13 +107,16 @@ impl VersionFlag {
     }
 
     pub(crate) const fn exact(value: i64) -> Option<Self> {
-        let mut index = 0;
+        let mut index = 0_usize;
         while index < Self::ALL.len() {
             let flag = Self::ALL[index];
             if flag.value() == value {
                 return Some(flag);
             }
-            index += 1;
+            index = match index.checked_add(1) {
+                Some(next) => next,
+                None => break,
+            };
         }
         None
     }

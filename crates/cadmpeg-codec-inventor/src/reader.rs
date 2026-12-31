@@ -8,7 +8,7 @@
 
 use cadmpeg_core::decode::{utf16le_lossy, utf16le_units, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal, PositiveReal};
 
 pub(crate) fn u8(view: &mut View<'_>, field: &'static str) -> Result<u8, CodecError> {
     Ok(view.req_u8().map_err(|error| error.during(field))?)
@@ -109,6 +109,18 @@ pub(crate) fn utf16_text(
     let value = cadmpeg_core::decode::utf16le_text(bytes, count, false)?;
     *source = candidate;
     Ok(value)
+}
+
+/// A u32-counted UTF-16LE text. The count is the number of code units, and a
+/// trailing NUL unit stays in the text.
+pub(crate) fn counted_utf16_text(
+    _ctx: &DecodeContext<'_>,
+    view: &mut View<'_>,
+    field: &'static str,
+    _operation: &'static str,
+) -> Result<String, CodecError> {
+    cadmpeg_core::decode::utf16le_counted(view)
+        .map_err(|err| CodecError::malformed(format_args!("{field}: {err}")))
 }
 
 pub(crate) fn take_child<'a>(
@@ -270,6 +282,23 @@ impl<'a> Cursor<'a> {
         })
     }
 
+    pub(crate) fn f32(&mut self, field: &'static str) -> Result<FiniteBinary32, CodecError> {
+        let value = self
+            .view
+            .req_f32_le()
+            .map_err(|error| error.during(field))?;
+        FiniteBinary32::new(value).ok_or_else(|| {
+            CodecError::malformed(format_args!("{} {field} is not finite", self.scope))
+        })
+    }
+
+    pub(crate) fn positive_f64(&mut self, field: &'static str) -> Result<PositiveReal, CodecError> {
+        let value = self.f64(field)?;
+        PositiveReal::new(value.get()).ok_or_else(|| {
+            CodecError::malformed(format_args!("{} {field} is not positive", self.scope))
+        })
+    }
+
     pub(crate) fn f64_array<const N: usize>(
         &mut self,
         field: &'static str,
@@ -392,11 +421,6 @@ impl<'a> Cursor<'a> {
         utf16_text(ctx, &mut self.view, count, field, "retain Inventor text")
     }
 
-    pub(crate) fn counted_units(&mut self, field: &'static str) -> Result<&'a [u8], CodecError> {
-        let count = self.count(field, MAX_TEXT_UNITS)?;
-        self.take(2 * count, field)
-    }
-
     pub(crate) fn utf16_units(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -449,6 +473,7 @@ mod tests {
             ("i32", displayed_truncation({ empty }.i32("i32"))),
             ("u64", displayed_truncation({ empty }.u64("u64"))),
             ("f64", displayed_truncation({ empty }.f64("f64"))),
+            ("f32", displayed_truncation({ empty }.f32("f32"))),
             ("peek", displayed_truncation(empty.peek_u32("peek"))),
             (
                 "reference",
@@ -507,6 +532,34 @@ mod tests {
         assert_eq!(head(2, 1, &[1; 11]).0, None);
         assert_eq!(head(2, u32::MAX, &[1; 12]).0, None);
         assert_eq!(head(6, 1, &[1; 12]).0, None);
+    }
+
+    #[test]
+    fn finite_scalars_refuse_bad_values_and_counted_text_keeps_a_nul_unit() {
+        let zero_bytes = 0_f64.to_le_bytes();
+        let zero = Cursor::new(View::over_retained(&zero_bytes));
+        assert!(matches!(
+            { zero }.positive_f64("circle radius"),
+            Err(CodecError::Malformed(_))
+        ));
+        let two_bytes = 2_f64.to_le_bytes();
+        let two = Cursor::new(View::over_retained(&two_bytes));
+        assert_eq!({ two }.positive_f64("circle radius").unwrap().get(), 2.0);
+        let nan_bytes = f32::NAN.to_le_bytes();
+        let nan = Cursor::scoped("Inventor presentation", View::over_retained(&nan_bytes));
+        assert!({ nan }
+            .f32("component")
+            .unwrap_err()
+            .to_string()
+            .contains("Inventor presentation component is not finite"));
+        let ctx = service_decode_context();
+        let bytes = [2, 0, 0, 0, b'A', 0, 0, 0];
+        let mut view = View::over_retained(&bytes);
+        assert_eq!(
+            super::counted_utf16_text(&ctx, &mut view, "name", "retain Inventor text").unwrap(),
+            "A\0"
+        );
+        assert!(view.is_empty());
     }
 
     #[test]

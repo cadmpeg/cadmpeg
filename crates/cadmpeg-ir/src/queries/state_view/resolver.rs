@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Document-borrowing evaluation-state resolver session with indexed lookup,
 //! memoized chain validation, structural sharing, and bounded state caching.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::super::EditError;
-use super::chains::StateChains;
-use super::{ResolvedState, StateResolutionError};
+use super::chains::{evaluation_holds, is_usable_chain, is_usable_root, StateChains};
+use super::{ResolvedState, StateResolutionError, UsableState};
 use crate::brep::Topology;
 use crate::design::evaluation::{Evaluation, StateDelta};
-use crate::design::ids::EvaluationId;
+use crate::design::ids::{ConfigurationId, EvaluationId};
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Position, RecordRef};
+use crate::design::refs::{EntityRef, Evaluated, Position, RecordRef};
+use crate::design::scope::at_most_one;
 use crate::design::selection::OccurrencePath;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::products::first_listing;
 use crate::products::ProductDefinition;
-use crate::queries::entities::{apply_map, State};
+use crate::queries::entities::{apply_map, upsert_records, write_record, Records, State};
 use crate::schema::ArenaRecord;
 use crate::topology_arenas;
 use crate::transform::Transform;
@@ -78,23 +81,11 @@ impl<T> Default for SharedArena<T> {
 }
 
 impl<T: Clone> SharedArena<T> {
-    fn from_slice(records: &[T]) -> Self {
-        if records.is_empty() {
+    fn from_exact(records: impl ExactSizeIterator<Item = T>) -> Self {
+        if records.len() == 0 {
             return Self::default();
         }
-        Self(Arc::new(
-            records
-                .iter()
-                .map(|record| Arc::new(record.clone()))
-                .collect(),
-        ))
-    }
-
-    fn from_vec(records: Vec<T>) -> Self {
-        if records.is_empty() {
-            return Self::default();
-        }
-        Self(Arc::new(records.into_iter().map(Arc::new).collect()))
+        Self(Arc::new(records.map(Arc::new).collect()))
     }
 
     fn to_vec(&self) -> Vec<T> {
@@ -114,6 +105,18 @@ impl<T: Clone> SharedArena<T> {
 
 type ArenaIndex = Option<HashMap<Arc<str>, usize, FastBuildHasher>>;
 
+fn bump_count(counter: &mut usize, delta: usize) {
+    if let Some(next) = counter.checked_add(delta) {
+        *counter = next;
+    }
+}
+
+fn bump_cell(cell: &std::cell::Cell<usize>) {
+    if let Some(next) = cell.get().checked_add(1_usize) {
+        cell.set(next);
+    }
+}
+
 fn drop_contains(
     id: &str,
     drop_ids: &[&str],
@@ -121,7 +124,7 @@ fn drop_contains(
     hashed: &mut usize,
 ) -> bool {
     if let Some(set) = drop_set {
-        *hashed += 1;
+        bump_count(hashed, 1_usize);
         set.contains(id)
     } else {
         drop_ids.contains(&id)
@@ -140,12 +143,14 @@ fn remove_from_arena<T: ArenaRecord + Clone>(
     }
     if let Some(idx_map) = index.as_mut() {
         if drop_ids.len() == 1 && idx_map.len() == arena.0.len() {
-            *hashed += 1;
+            bump_count(hashed, 1_usize);
             if let Some(slot) = idx_map.remove(drop_ids[0]) {
                 Arc::make_mut(&mut arena.0).remove(slot);
                 for index_slot in idx_map.values_mut() {
                     if *index_slot > slot {
-                        *index_slot -= 1;
+                        if let Some(prev) = index_slot.checked_sub(1_usize) {
+                            *index_slot = prev;
+                        }
                     }
                 }
             }
@@ -153,7 +158,7 @@ fn remove_from_arena<T: ArenaRecord + Clone>(
         }
         let mut any_match = false;
         for &id in drop_ids {
-            *hashed += 1;
+            bump_count(hashed, 1_usize);
             if idx_map.contains_key(id) {
                 any_match = true;
                 break;
@@ -186,72 +191,49 @@ fn upsert_arena<T: ArenaRecord + PartialEq + Clone>(
     if incoming.is_empty() {
         return;
     }
-    if arena.0.is_empty() {
-        if incoming.len() == 1 {
-            let record = &incoming[0];
-            arena.0 = Arc::new(vec![Arc::new(record.clone())]);
-            if let Some(idx_map) = index.as_mut() {
-                *hashed += 1;
-                idx_map.insert(Arc::from(record.record_identity()), 0);
-            }
-            return;
-        }
-        let mut vec = Vec::with_capacity(incoming.len());
-        let mut at = HashMap::with_capacity_and_hasher(incoming.len(), FastBuildHasher::default());
-        for record in incoming {
-            let id = record.record_identity();
-            *hashed += 1;
-            if let Some(&slot) = at.get(id) {
-                vec[slot] = Arc::new(record.clone());
-            } else {
-                let slot = vec.len();
-                at.insert(Arc::from(id), slot);
-                vec.push(Arc::new(record.clone()));
-            }
-        }
-        arena.0 = Arc::new(vec);
-        *index = Some(at);
-        return;
+    if arena.0.is_empty() && incoming.len() > 1 {
+        arena.0 = Arc::new(Vec::with_capacity(incoming.len()));
+        *index = Some(HashMap::with_capacity_and_hasher(
+            incoming.len(),
+            FastBuildHasher::default(),
+        ));
     }
     if index.is_none() && incoming.len() == 1 && arena.0.len() <= LINEAR_UPSERT_LIMIT {
         let record = &incoming[0];
         let id = record.record_identity();
-        if let Some(slot) = arena
-            .0
-            .iter()
-            .rposition(|existing| existing.record_identity() == id)
-        {
-            if *arena.0[slot] != *record {
-                Arc::make_mut(&mut arena.0)[slot] = Arc::new(record.clone());
-            }
-        } else {
-            Arc::make_mut(&mut arena.0).push(Arc::new(record.clone()));
-        }
+        let mut held = arena.0.iter();
+        let slot = held.rposition(|existing| existing.record_identity() == id);
+        write_record(arena, slot, Cow::Borrowed(record));
         return;
     }
     let at = index.get_or_insert_with(|| {
-        let mut map = HashMap::with_capacity_and_hasher(
-            arena.0.len() + incoming.len(),
-            FastBuildHasher::default(),
-        );
+        let mut cap = arena.0.len();
+        if let Some(sum) = cap.checked_add(incoming.len()) {
+            cap = sum;
+        }
+        let mut map = HashMap::with_capacity_and_hasher(cap, FastBuildHasher::default());
         for (slot, existing) in arena.0.iter().enumerate() {
-            *hashed += 1;
+            bump_count(hashed, 1_usize);
             map.insert(Arc::from(existing.record_identity()), slot);
         }
         map
     });
-    for record in incoming {
-        let id = record.record_identity();
-        *hashed += 1;
-        if let Some(&slot) = at.get(id) {
-            if *arena.0[slot] != *record {
-                Arc::make_mut(&mut arena.0)[slot] = Arc::new(record.clone());
-            }
-        } else {
-            let slot = arena.0.len();
-            at.insert(Arc::from(id), slot);
-            Arc::make_mut(&mut arena.0).push(Arc::new(record.clone()));
-        }
+    bump_count(hashed, incoming.len());
+    let incoming = incoming.iter().map(Cow::Borrowed);
+    upsert_records(arena, at, incoming, &(), |record, ()| {
+        record.record_identity()
+    });
+}
+
+impl<T: Clone> Records<T> for SharedArena<T> {
+    type Held = Arc<T>;
+
+    fn held(&self) -> &[Arc<T>] {
+        &self.0
+    }
+
+    fn held_mut(&mut self) -> &mut Vec<Arc<T>> {
+        Arc::make_mut(&mut self.0)
     }
 }
 
@@ -284,13 +266,13 @@ macro_rules! shared_topology_impl {
         impl SharedTopology {
             fn from_topology_ref(topology: &Topology) -> Self {
                 Self {
-                    $($field: SharedArena::from_slice(&topology.$field),)*
+                    $($field: SharedArena::from_exact(topology.$field.iter().cloned()),)*
                 }
             }
 
             fn from_topology(topology: Topology) -> Self {
                 Self {
-                    $($field: SharedArena::from_vec(topology.$field),)*
+                    $($field: SharedArena::from_exact(topology.$field.into_iter()),)*
                 }
             }
 
@@ -332,7 +314,7 @@ macro_rules! shared_topology_impl {
                 arena_ptrs: &mut HashSet<*const ()>,
             ) {
                 $(
-                    *logical_records += self.$field.0.len();
+                    bump_count(logical_records, self.$field.0.len());
                     if !self.$field.0.is_empty() {
                         arena_ptrs.insert(Arc::as_ptr(&self.$field.0).cast::<()>());
                         for record in self.$field.0.iter() {
@@ -419,14 +401,14 @@ impl WorkingState {
     }
 
     fn apply(&mut self, delta: &StateDelta, stats: &mut ResolverStats) {
-        stats.applied_deltas += 1;
+        bump_count(&mut stats.applied_deltas, 1_usize);
         if !delta.removed.is_empty() {
             let drop_ids: Vec<&str> = delta.removed.iter().map(RecordRef::id).collect();
             let drop_set = (drop_ids.len() > 2).then(|| {
                 let mut set =
                     HashSet::with_capacity_and_hasher(drop_ids.len(), FastBuildHasher::default());
                 for &id in &drop_ids {
-                    stats.hashed_identities += 1;
+                    bump_count(&mut stats.hashed_identities, 1_usize);
                     set.insert(id);
                 }
                 set
@@ -531,24 +513,32 @@ impl StateCache {
     }
 
     fn next_tick(&mut self) -> u64 {
-        self.tick += 1;
+        if let Some(next) = self.tick.checked_add(1_u64) {
+            self.tick = next;
+        }
         self.tick
     }
 
     fn budgets(&self) -> (usize, usize) {
-        let Some(snapshot_budget) = self.max_states.checked_sub(1) else {
+        let Some(snapshot_budget) = self.max_states.checked_sub(1_usize) else {
             return (0, 0);
         };
         if snapshot_budget == 0 {
             return (0, 0);
         }
         let recent_window = (snapshot_budget / 2).max(1);
-        let ckpt_budget = snapshot_budget - recent_window;
+        let mut ckpt_budget = 0_usize;
+        if let Some(diff) = snapshot_budget.checked_sub(recent_window) {
+            ckpt_budget = diff;
+        }
         (recent_window, ckpt_budget)
     }
 
     fn len(&self) -> usize {
-        usize::from(self.cursor.is_some()) + self.recent.len() + self.ckpts.len()
+        let mut count = usize::from(self.cursor.is_some());
+        bump_count(&mut count, self.recent.len());
+        bump_count(&mut count, self.ckpts.len());
+        count
     }
 
     fn clear(&mut self) {
@@ -734,7 +724,8 @@ pub struct EvaluationResolver<'a> {
 
 impl<'a> EvaluationResolver<'a> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
-        let hashed = ir.design.evaluations.len() + ir.design.scopes.len();
+        let mut hashed = ir.design.evaluations.len();
+        bump_count(&mut hashed, ir.design.scopes.len());
         let mut scope_by_id =
             HashMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
         for (index, scope) in ir.design.scopes.iter().enumerate() {
@@ -857,10 +848,10 @@ impl<'a> EvaluationResolver<'a> {
         };
         let state =
             if let Some(cursor) = self.cache.cursor.as_ref().filter(|entry| entry.key == key) {
-                self.stats.cache_hits += 1;
+                bump_count(&mut self.stats.cache_hits, 1_usize);
                 cursor.working.shared.to_state()
             } else if let Some((shared, _)) = self.cache.take_snapshot(key) {
-                self.stats.cache_hits += 1;
+                bump_count(&mut self.stats.cache_hits, 1_usize);
                 let state = shared.to_state();
                 self.cache
                     .set_cursor(key, 0, WorkingState::from_shared(shared));
@@ -894,6 +885,86 @@ impl<'a> EvaluationResolver<'a> {
         limits: &ResourceLimits,
     ) -> Result<ResolvedState, StateResolutionError> {
         self.resolve_internal(id, None, limits)
+    }
+
+    /// The state that [`CadIr::usable_state_at`] gives, reusing session caches.
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::usable_state_at`].
+    pub fn usable_state_at<'p>(
+        &mut self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+        positions: impl IntoIterator<Item = &'p Position>,
+        limits: &ResourceLimits,
+    ) -> Result<Option<(&'a Evaluation, ResolvedState)>, ResourceLimit> {
+        Ok(
+            match self.usable_state_or_error(scope, configuration, positions, limits)? {
+                UsableState::Found(evaluation, state) => Some((evaluation, *state)),
+                UsableState::Failed(..) | UsableState::Absent => None,
+            },
+        )
+    }
+
+    /// Like [`Self::usable_state_at`], also returning the first non-limit
+    /// resolution error.
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::usable_state_at`].
+    pub(super) fn usable_state_or_error<'p>(
+        &mut self,
+        scope: &ProductDefinitionId,
+        configuration: Option<&ConfigurationId>,
+        positions: impl IntoIterator<Item = &'p Position>,
+        limits: &ResourceLimits,
+    ) -> Result<UsableState<'a>, ResourceLimit> {
+        let design = &self.ir.design;
+        let mut first_error = None;
+        let mut failed = |evaluation: &'a Evaluation, error: StateResolutionError| {
+            if let Some(limit) = error.resource_limit() {
+                return Err(limit);
+            }
+            first_error.get_or_insert((evaluation, error));
+            Ok(())
+        };
+        for position in positions {
+            let holding = design.evaluations.iter().enumerate();
+            let Ok(Some((index, _))) = at_most_one(holding.filter(|(_, evaluation)| {
+                matches!(&evaluation.of, Evaluated::State(at) if at == position)
+                    && evaluation_holds(scope, configuration, evaluation)
+            })) else {
+                continue;
+            };
+            let evaluation = &design.evaluations[index];
+            let chain = match self.chains.chain(index, limits) {
+                Ok(chain) => chain,
+                Err(error) => {
+                    failed(evaluation, error)?;
+                    continue;
+                }
+            };
+            if !is_usable_chain(scope, configuration, &chain, |(scope_idx, current_idx)| {
+                is_usable_root(
+                    design,
+                    scope,
+                    configuration,
+                    &design.scopes[scope_idx].current[current_idx],
+                )
+            }) {
+                continue;
+            }
+            match self.resolve(&evaluation.id, limits) {
+                Ok(state) => return Ok(UsableState::Found(evaluation, Box::new(state))),
+                Err(error) => failed(evaluation, error)?,
+            }
+        }
+        Ok(
+            first_error.map_or(UsableState::Absent, |(evaluation, error)| {
+                UsableState::Failed(evaluation, error)
+            }),
+        )
     }
 
     /// Resolves each evaluation for which `wanted` holds, once and after its
@@ -969,16 +1040,16 @@ impl<'a> EvaluationResolver<'a> {
         parent_hint: Option<(&EvaluationId, &ResolvedState)>,
         limits: &ResourceLimits,
     ) -> Result<(usize, State), StateResolutionError> {
-        self.stats.evaluation_lookups += 1;
-        self.stats.hashed_identities += 1;
+        bump_count(&mut self.stats.evaluation_lookups, 1_usize);
+        bump_count(&mut self.stats.hashed_identities, 1_usize);
         let Some(target_idx) = self.chains.index(id.as_str()) else {
             return Err(StateResolutionError::MissingEvaluation(id.clone()));
         };
         let chain = self.chains.root(target_idx, limits);
         let followed = self.chains.take_followed();
-        self.stats.traversed_links += followed;
-        self.stats.evaluation_lookups += followed;
-        self.stats.hashed_identities += followed;
+        bump_count(&mut self.stats.traversed_links, followed);
+        bump_count(&mut self.stats.evaluation_lookups, followed);
+        bump_count(&mut self.stats.hashed_identities, followed);
         let (target_depth, root) = chain?;
 
         let target_key = StateKey::Evaluation(target_idx);
@@ -988,11 +1059,11 @@ impl<'a> EvaluationResolver<'a> {
             .as_ref()
             .filter(|entry| entry.key == target_key)
         {
-            self.stats.cache_hits += 1;
+            bump_count(&mut self.stats.cache_hits, 1_usize);
             return Ok((target_idx, cursor.working.shared.to_state()));
         }
         if let Some((shared, depth)) = self.cache.take_snapshot(target_key) {
-            self.stats.cache_hits += 1;
+            bump_count(&mut self.stats.cache_hits, 1_usize);
             let state = shared.to_state();
             self.cache
                 .set_cursor(target_key, depth, WorkingState::from_shared(shared));
@@ -1000,8 +1071,8 @@ impl<'a> EvaluationResolver<'a> {
         }
 
         let parent_hint_match = parent_hint.and_then(|(pid, parent_state)| {
-            self.stats.evaluation_lookups += 1;
-            self.stats.hashed_identities += 1;
+            bump_count(&mut self.stats.evaluation_lookups, 1_usize);
+            bump_count(&mut self.stats.hashed_identities, 1_usize);
             self.chains
                 .index(pid.as_str())
                 .map(|idx| (idx, parent_state))
@@ -1030,7 +1101,7 @@ impl<'a> EvaluationResolver<'a> {
             let chain = self.chains.walk(idx);
             suffix.push((idx, chain.depth));
             if chain.base.is_some() {
-                self.stats.traversed_links += 1;
+                bump_count(&mut self.stats.traversed_links, 1_usize);
             }
             cur = chain.base;
         };
@@ -1056,7 +1127,7 @@ impl<'a> EvaluationResolver<'a> {
                 };
                 if self.cache.has_cursor(&current_key) {
                     if let Some(working) = self.cache.take_cursor_and_snapshot_parent() {
-                        self.stats.cache_hits += 1;
+                        bump_count(&mut self.stats.cache_hits, 1_usize);
                         working
                     } else {
                         self.cache.flush_cursor();
@@ -1067,7 +1138,7 @@ impl<'a> EvaluationResolver<'a> {
                         WorkingState::from_shared(shared)
                     }
                 } else if let Some(shared) = self.cache.touch_and_clone_snapshot(current_key) {
-                    self.stats.cache_hits += 1;
+                    bump_count(&mut self.stats.cache_hits, 1_usize);
                     self.cache.flush_cursor();
                     WorkingState::from_shared(shared)
                 } else {
@@ -1084,17 +1155,21 @@ impl<'a> EvaluationResolver<'a> {
         let total = suffix.len();
         let (recent_window, ckpt_budget) = self.cache.budgets();
         let mut shift = 0_u32;
-        let recent_start = if total > 1 + recent_window {
-            let uncovered = total - 1 - recent_window;
+        let mut recent_start = 0_usize;
+        if let Some(uncovered) = total
+            .checked_sub(1_usize)
+            .and_then(|n| n.checked_sub(recent_window))
+            .filter(|&u| u > 0)
+        {
             if ckpt_budget > 0 {
                 while (uncovered >> shift) > ckpt_budget && shift < 63 {
-                    shift += 1;
+                    if let Some(next_shift) = shift.checked_add(1_u32) {
+                        shift = next_shift;
+                    }
                 }
             }
-            uncovered
-        } else {
-            0
-        };
+            recent_start = uncovered;
+        }
 
         for (step_idx, &(eval_idx, eval_depth)) in suffix.iter().rev().enumerate() {
             let evaluation = &self.ir.design.evaluations[eval_idx];
@@ -1102,7 +1177,11 @@ impl<'a> EvaluationResolver<'a> {
                 return Err(StateResolutionError::MissingContent(evaluation.id.clone()));
             };
             working.apply(&content.delta, &mut self.stats);
-            if step_idx + 1 < total && self.cache.max_states >= 2 {
+            if step_idx
+                .checked_add(1_usize)
+                .is_some_and(|next| next < total)
+                && self.cache.max_states >= 2
+            {
                 let keep_recent = step_idx >= recent_start;
                 let keep_ckpt = ckpt_budget > 0 && eval_depth.trailing_zeros() >= shift;
                 if keep_recent || keep_ckpt {
@@ -1131,10 +1210,7 @@ impl<'a> EvaluationResolver<'a> {
         at: &Position,
     ) -> Option<(usize, usize)> {
         let &scope_idx = self.scope_by_id.get(scope.as_str())?;
-        let current_idx = self.ir.design.scopes[scope_idx]
-            .current
-            .iter()
-            .position(|current| &current.at == at)?;
+        let current_idx = self.ir.design.scopes[scope_idx].current_place(at).ok()??;
         Some((scope_idx, current_idx))
     }
 
@@ -1146,7 +1222,7 @@ impl<'a> EvaluationResolver<'a> {
         if let Some(err) = self.extent_errors.get(&(scope_idx, current_idx)) {
             return Err(StateResolutionError::Composition(err.clone()));
         }
-        self.stats.extent_computations += 1;
+        bump_count(&mut self.stats.extent_computations, 1_usize);
         let scope = &self.ir.design.scopes[scope_idx].definition;
         let current = &self.ir.design.scopes[scope_idx].current[current_idx];
         if current.bodies.is_empty() {
@@ -1155,7 +1231,12 @@ impl<'a> EvaluationResolver<'a> {
                 ..SharedState::default()
             });
         }
-        self.ensure_body_owners();
+        ensure_first_owners(
+            &mut self.body_owners,
+            self.ir,
+            &mut self.stats.hashed_identities,
+            |definition| &definition.bodies,
+        );
         self.ensure_spanned_for(scope);
         let body_owners = self.body_owners.as_ref();
         let extent =
@@ -1168,7 +1249,7 @@ impl<'a> EvaluationResolver<'a> {
                 .insert((scope_idx, current_idx), error.clone());
             StateResolutionError::Composition(error)
         })?;
-        self.stats.hashed_identities += extent.hashed;
+        bump_count(&mut self.stats.hashed_identities, extent.hashed);
         Ok(SharedState {
             records: match extent.records {
                 Cow::Borrowed(records) => SharedTopology::from_topology_ref(records),
@@ -1176,24 +1257,6 @@ impl<'a> EvaluationResolver<'a> {
             },
             ..SharedState::from_state(extent.state)
         })
-    }
-
-    fn ensure_body_owners(
-        &mut self,
-    ) -> &HashMap<&'a BodyId, &'a ProductDefinitionId, FastBuildHasher> {
-        let ir = self.ir;
-        let hashed = &mut self.stats.hashed_identities;
-        self.body_owners
-            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.bodies))
-    }
-
-    fn ensure_occurrence_owners(
-        &mut self,
-    ) -> &HashMap<&'a OccurrenceId, &'a ProductDefinitionId, FastBuildHasher> {
-        let ir = self.ir;
-        let hashed = &mut self.stats.hashed_identities;
-        self.occurrence_owners
-            .get_or_insert_with(|| first_owners(ir, hashed, |definition| &definition.occurrences))
     }
 
     fn ensure_spanned_for(&mut self, scope: &'a ProductDefinitionId) {
@@ -1221,12 +1284,22 @@ impl<'a> EvaluationResolver<'a> {
     ) -> ResolvedState {
         let records = std::mem::take(&mut state.records);
         if !records.bodies.is_empty() {
-            self.ensure_body_owners();
+            ensure_first_owners(
+                &mut self.body_owners,
+                self.ir,
+                &mut self.stats.hashed_identities,
+                |definition| &definition.bodies,
+            );
         }
         self.ensure_spanned_for(scope);
         let has_spanned_occurrences = !self.spanned_occurrences[scope.as_str()].is_empty();
         if has_spanned_occurrences || !state.members.is_empty() {
-            self.ensure_occurrence_owners();
+            ensure_first_owners(
+                &mut self.occurrence_owners,
+                self.ir,
+                &mut self.stats.hashed_identities,
+                |definition| &definition.occurrences,
+            );
         }
         let spanned_occurrences = &self.spanned_occurrences[scope.as_str()];
         let body_owners = self.body_owners.as_ref();
@@ -1240,18 +1313,19 @@ impl<'a> EvaluationResolver<'a> {
             spanned_occurrences,
             |body| {
                 body_owners.and_then(|map| {
-                    hashed_body_lookups.set(hashed_body_lookups.get() + 1);
+                    bump_cell(&hashed_body_lookups);
                     map.get(body).copied()
                 })
             },
             |occurrence| {
                 occurrence_owners.and_then(|map| {
-                    hashed_occ_lookups.set(hashed_occ_lookups.get() + 1);
+                    bump_cell(&hashed_occ_lookups);
                     map.get(occurrence).copied()
                 })
             },
         );
-        self.stats.hashed_identities += hashed_body_lookups.get() + hashed_occ_lookups.get();
+        bump_count(&mut self.stats.hashed_identities, hashed_body_lookups.get());
+        bump_count(&mut self.stats.hashed_identities, hashed_occ_lookups.get());
         resolved
     }
 }
@@ -1259,17 +1333,21 @@ impl<'a> EvaluationResolver<'a> {
 #[cfg(test)]
 mod tests;
 
-fn first_owners<'a, K: Eq + std::hash::Hash>(
+fn ensure_first_owners<'a, K: Eq + std::hash::Hash>(
+    slot: &mut Option<HashMap<&'a K, &'a ProductDefinitionId, FastBuildHasher>>,
     ir: &'a CadIr,
     hashed: &mut usize,
-    members: impl Fn(&'a ProductDefinition) -> &'a [K],
-) -> HashMap<&'a K, &'a ProductDefinitionId, FastBuildHasher> {
-    let mut owners = HashMap::with_hasher(FastBuildHasher::default());
-    for definition in &ir.model.product_definitions {
-        for member in members(definition) {
-            *hashed += 1;
-            owners.entry(member).or_insert(&definition.id);
+    members: fn(&'a ProductDefinition) -> &'a [K],
+) {
+    slot.get_or_insert_with(|| {
+        let definitions = &ir.model.product_definitions;
+        for definition in definitions {
+            bump_count(hashed, members(definition).len());
         }
-    }
-    owners
+        let owners: HashMap<_, _, FastBuildHasher> = first_listing(definitions, members);
+        owners
+            .into_iter()
+            .map(|(member, definition)| (member, &definition.id))
+            .collect()
+    });
 }

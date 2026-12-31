@@ -15,6 +15,8 @@
 //! matrix when it has one, with `structure.subassembly-placement-assumed`,
 //! and the identity otherwise.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{btree_map, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::iter::successors;
 
@@ -81,6 +83,7 @@ struct Totals {
     t_junction_splits: usize,
     crack_merged_points: usize,
     fine_weld_bodies: usize,
+    nesting_budget_exhausted_bodies: usize,
     reversed_bodies: Vec<String>,
     reversed_components: usize,
 }
@@ -308,7 +311,18 @@ struct BodySets {
     dangling: usize,
 }
 
-fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
+fn bump_by(count: &mut usize, delta: usize, what: &'static str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed(what))?;
+    Ok(())
+}
+
+fn bump(count: &mut usize, what: &'static str) -> Result<(), CodecError> {
+    bump_by(count, 1, what)
+}
+
+fn body_sets(structure: &Structure, instances: &[usize]) -> Result<BodySets, CodecError> {
     let mut by_path_id: HashMap<u32, usize> = HashMap::with_capacity(structure.bodies.len());
     for (index, body) in structure.bodies.iter().enumerate() {
         by_path_id.entry(body.path_id).or_insert(index);
@@ -335,14 +349,18 @@ fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
                         set.push(body);
                     }
                 }
-                None => missing += 1,
+                None => bump(&mut missing, "missing body count overflow")?,
             }
         }
         if set.is_empty() {
             result.unresolved.push(index);
             continue;
         }
-        result.dangling += missing;
+        bump_by(
+            &mut result.dangling,
+            missing,
+            "dangling body count overflow",
+        )?;
         let next = result.sets.len();
         let slot = *known.entry(set.clone()).or_insert_with(|| {
             result.sets.push(set);
@@ -350,7 +368,7 @@ fn body_sets(structure: &Structure, instances: &[usize]) -> BodySets {
         });
         result.of_instance.insert(index, slot);
     }
-    result
+    Ok(result)
 }
 
 struct MeshExtras {
@@ -379,7 +397,7 @@ fn compact_if_nonfinite(
     mesh: &MeshData,
     mut uvs: Option<Vec<FinitePoint2>>,
     drops: &mut TessellationDrops,
-) -> Option<CompactedMesh> {
+) -> Result<Option<CompactedMesh>, CodecError> {
     let any_bad_pos = mesh
         .positions
         .iter()
@@ -394,11 +412,14 @@ fn compact_if_nonfinite(
                 .any(|n| !n[0].is_finite() || !n[1].is_finite() || !n[2].is_finite())
         });
     if !any_bad_pos && !any_bad_norm {
-        let positions: Vec<FinitePoint3> = mesh
+        let Some(positions): Option<Vec<FinitePoint3>> = mesh
             .positions
             .iter()
             .map(|&[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)))
-            .collect::<Option<Vec<_>>>()?;
+            .collect()
+        else {
+            return Ok(None);
+        };
         let normals = if has_matching_normals {
             mesh.normals.as_deref().and_then(|ns| {
                 ns.iter()
@@ -408,12 +429,12 @@ fn compact_if_nonfinite(
         } else {
             None
         };
-        return Some(CompactedMesh {
+        return Ok(Some(CompactedMesh {
             positions,
             triangles: mesh.triangles.clone(),
             normals,
             uvs,
-        });
+        }));
     }
 
     let mut remap: Vec<Option<u32>> = vec![None; mesh.positions.len()];
@@ -427,14 +448,25 @@ fn compact_if_nonfinite(
     for &[a, b, c] in &mesh.triangles {
         let mut mapped = [0_u32; 3];
         for (slot, old_u32) in mapped.iter_mut().zip([a, b, c]) {
-            let old = usize::try_from(old_u32).ok()?;
+            let Ok(old) = usize::try_from(old_u32) else {
+                return Ok(None);
+            };
+            let Some(mapped_slot) = remap.get(old).copied() else {
+                return Ok(None);
+            };
             let new_idx =
-                match *remap.get(old)? {
+                match mapped_slot {
                     Some(idx) => idx,
                     None => {
-                        let &[x, y, z] = mesh.positions.get(old)?;
-                        let pos = FinitePoint3::new(Point3::new(x, y, z))?;
-                        let idx = u32::try_from(positions.len()).ok()?;
+                        let Some(&[x, y, z]) = mesh.positions.get(old) else {
+                            return Ok(None);
+                        };
+                        let Some(pos) = FinitePoint3::new(Point3::new(x, y, z)) else {
+                            return Ok(None);
+                        };
+                        let Ok(idx) = u32::try_from(positions.len()) else {
+                            return Ok(None);
+                        };
                         positions.push(pos);
                         if let Some(norm_out) = normals.as_mut() {
                             match mesh.normals.as_deref().and_then(|ns| ns.get(old)).and_then(
@@ -443,14 +475,19 @@ fn compact_if_nonfinite(
                                 Some(n) => norm_out.push(n),
                                 None => {
                                     normals = None;
-                                    drops.normals += 1;
+                                    bump(&mut drops.normals, "dropped normals count overflow")?;
                                 }
                             }
                         }
                         if let (Some(uv_in), Some(uv_out)) = (uvs.as_ref(), out_uvs.as_mut()) {
-                            uv_out.push(uv_in[old]);
+                            let Some(&uv) = uv_in.get(old) else {
+                                return Ok(None);
+                            };
+                            uv_out.push(uv);
                         }
-                        remap[old] = Some(idx);
+                        if let Some(entry) = remap.get_mut(old) {
+                            *entry = Some(idx);
+                        }
                         idx
                     }
                 };
@@ -459,16 +496,16 @@ fn compact_if_nonfinite(
         triangles.push(mapped);
     }
     if uvs.is_some() && !uvs_aligned {
-        drops.uvs += 1;
+        bump(&mut drops.uvs, "dropped uv count overflow")?;
         uvs = None;
         out_uvs = uvs;
     }
-    Some(CompactedMesh {
+    Ok(Some(CompactedMesh {
         positions,
         triangles,
         normals,
         uvs: out_uvs,
-    })
+    }))
 }
 
 fn build_tessellation(
@@ -477,31 +514,31 @@ fn build_tessellation(
     mesh: &MeshData,
     extras: MeshExtras,
     drops: &mut TessellationDrops,
-) -> Option<Tessellation> {
+) -> Result<Option<Tessellation>, CodecError> {
     if mesh.positions.is_empty() || mesh.triangles.is_empty() {
-        return None;
+        return Ok(None);
     }
     let Some(CompactedMesh {
         positions,
         triangles,
         normals,
         uvs,
-    }) = compact_if_nonfinite(mesh, extras.uvs, drops)
+    }) = compact_if_nonfinite(mesh, extras.uvs, drops)?
     else {
-        drops.mesh += 1;
-        return None;
+        bump(&mut drops.mesh, "dropped mesh count overflow")?;
+        return Ok(None);
     };
     let vert_count = positions.len();
     let tri_count = triangles.len();
     let Ok(lanes) = TessellationMesh::from_list_lanes(positions, triangles, normals) else {
-        drops.mesh += 1;
-        return None;
+        bump(&mut drops.mesh, "dropped mesh count overflow")?;
+        return Ok(None);
     };
     let Ok(mut tessellation) =
         Tessellation::from_parts(crate::ids::tessellation(scope), lanes, Vec::new())
     else {
-        drops.mesh += 1;
-        return None;
+        bump(&mut drops.mesh, "dropped mesh count overflow")?;
+        return Ok(None);
     };
     tessellation = tessellation.with_of(Meshed::Body {
         body: body.clone(),
@@ -515,11 +552,11 @@ fn build_tessellation(
             })) {
                 tessellation = updated;
             } else {
-                drops.mesh += 1;
-                return None;
+                bump(&mut drops.mesh, "dropped mesh count overflow")?;
+                return Ok(None);
             }
         } else {
-            drops.colours += 1;
+            bump(&mut drops.colours, "dropped colour count overflow")?;
         }
     }
     if let Some(uv_values) = uvs {
@@ -534,8 +571,8 @@ fn build_tessellation(
             if let Ok(updated) = tessellation.with_texture_coordinates(vec![uv_set]) {
                 tessellation = updated;
             } else {
-                drops.mesh += 1;
-                return None;
+                bump(&mut drops.mesh, "dropped mesh count overflow")?;
+                return Ok(None);
             }
             if !extras.tri_textures.is_empty() {
                 if extras.tri_textures.len() == tri_count {
@@ -557,19 +594,22 @@ fn build_tessellation(
                         if let Ok(updated) = tessellation.with_texture_assignments(assignments) {
                             tessellation = updated;
                         } else {
-                            drops.mesh += 1;
-                            return None;
+                            bump(&mut drops.mesh, "dropped mesh count overflow")?;
+                            return Ok(None);
                         }
                     }
                 } else {
-                    drops.tex_assignments += 1;
+                    bump(
+                        &mut drops.tex_assignments,
+                        "dropped texture assignment count overflow",
+                    )?;
                 }
             }
         } else {
-            drops.uvs += 1;
+            bump(&mut drops.uvs, "dropped uv count overflow")?;
         }
     }
-    Some(tessellation)
+    Ok(Some(tessellation))
 }
 fn body_id(scope: &str) -> BodyId {
     BodyId::compose(
@@ -590,8 +630,12 @@ fn structure_losses(structure: &Structure, losses: &mut Vec<LossNote>) {
              configuration; the first candidate was used",
         ));
     }
-    if structure.configurations.len() > 1 {
-        let inactive = structure.configurations.len() - 1;
+    if let Some(inactive) = structure
+        .configurations
+        .len()
+        .checked_sub(1)
+        .filter(|&n| n > 0)
+    {
         losses.push(
             EdrawingsLossCode::StructureConfigurationsReduced.note(format!(
             "{inactive} inactive saved configurations were named without duplicating their geometry"
@@ -696,16 +740,25 @@ fn emit_design(
                     let node_index = match matcher.resolve(&component.path) {
                         NodeMatch::Unique(idx) => idx,
                         NodeMatch::Ambiguous => {
-                            ambiguous_components += 1;
+                            bump(
+                                &mut ambiguous_components,
+                                "ambiguous component count overflow",
+                            )?;
                             continue;
                         }
                         NodeMatch::None => {
-                            unmatched_components += 1;
+                            bump(
+                                &mut unmatched_components,
+                                "unmatched component count overflow",
+                            )?;
                             continue;
                         }
                     };
                     let Some(occ_id) = emitted.get(&node_index) else {
-                        unemitted_components += 1;
+                        bump(
+                            &mut unemitted_components,
+                            "unemitted component count overflow",
+                        )?;
                         continue;
                     };
                     overrides
@@ -718,7 +771,7 @@ fn emit_design(
                 }
             }
             if state.key != state.segment {
-                dup_state_keys += 1;
+                bump(&mut dup_state_keys, "duplicate state key count overflow")?;
             }
             let arrangement_id = crate::ids::arrangement(&state.key)?;
             if structure.current_state_idx == Some(state_idx) {
@@ -838,7 +891,7 @@ pub(super) fn emit(
         .filter(|&i| structure.nodes.get(i).is_some_and(|n| n.is_instance))
         .collect();
     let single = instances.len() == 1 && structure.nodes.len() == 1;
-    let sets = body_sets(structure, &instances);
+    let sets = body_sets(structure, &instances)?;
 
     let mut order: Vec<usize> = Vec::new();
     let mut position: HashMap<usize, usize> = HashMap::new();
@@ -847,18 +900,21 @@ pub(super) fn emit(
     for (set_index, set) in sets.sets.iter().enumerate() {
         for &body in set {
             position.entry(body).or_insert_with(|| {
+                let order_idx = order.len();
+                let build_idx = builds.len();
                 order.push(body);
-                builds.push((body, format!("body{}", order.len() - 1)));
-                build_of.insert((set_index, body), builds.len() - 1);
-                order.len() - 1
+                builds.push((body, format!("body{order_idx}")));
+                build_of.insert((set_index, body), build_idx);
+                order_idx
             });
         }
     }
     for (set_index, set) in sets.sets.iter().enumerate() {
         for &body in set {
             if let (Some(&k), None) = (position.get(&body), build_of.get(&(set_index, body))) {
+                let build_idx = builds.len();
                 builds.push((body, format!("body{k}-{set_index}")));
-                build_of.insert((set_index, body), builds.len() - 1);
+                build_of.insert((set_index, body), build_idx);
             }
         }
     }
@@ -940,7 +996,10 @@ pub(super) fn emit(
                 &mut mesh,
             ) {
                 Ok(attributes) => {
-                    let added_tris = mesh.triangles.len() - tri_start;
+                    let added_tris =
+                        mesh.triangles.len().checked_sub(tri_start).ok_or_else(|| {
+                            CodecError::malformed("shell triangle count underflow")
+                        })?;
                     if prepared.has_diff_groups {
                         tri_groups.extend(std::iter::repeat_n(group_id, added_tris));
                     }
@@ -962,7 +1021,10 @@ pub(super) fn emit(
                             .get(usize::try_from(group_id).unwrap_or(0))
                             .cloned()
                             .flatten();
-                        let added_pos = mesh.positions.len() - pos_start;
+                        let added_pos =
+                            mesh.positions.len().checked_sub(pos_start).ok_or_else(|| {
+                                CodecError::malformed("shell vertex count underflow")
+                            })?;
                         let shell_uvs = parse_shell_uvs(
                             attributes,
                             u32::try_from(added_pos).unwrap_or(0),
@@ -989,14 +1051,14 @@ pub(super) fn emit(
                             uvs.push(uv);
                         }
                         if shell_missing_uv {
-                            missing_uv_shells += 1;
+                            bump(&mut missing_uv_shells, "missing uv shell count overflow")?;
                         }
                         tri_textures.extend(std::iter::repeat_n(tex_id, added_tris));
                     }
                 }
                 Err(error) => {
                     if group_id != 0 {
-                        failed_sub_slots += 1;
+                        bump(&mut failed_sub_slots, "failed sub slot count overflow")?;
                     }
                     if let btree_map::Entry::Vacant(entry) = shell_parts.entry(slot) {
                         let part = match tree.objects.get(&slot) {
@@ -1033,21 +1095,35 @@ pub(super) fn emit(
             }
         }
         if failed_sub_slots > 0 {
-            reduced_sub_bodies += 1;
-            reduced_sub_faces += failed_sub_slots;
+            bump(&mut reduced_sub_bodies, "reduced sub body count overflow")?;
+            bump_by(
+                &mut reduced_sub_faces,
+                failed_sub_slots,
+                "reduced sub face count overflow",
+            )?;
         }
         if mesh.dropped_normal_shells > 0 {
-            dropped_normal_shells += mesh.dropped_normal_shells;
+            bump_by(
+                &mut dropped_normal_shells,
+                mesh.dropped_normal_shells,
+                "dropped normal shell count overflow",
+            )?;
             dropped_normal_bodies.push(name.clone());
             if let Some(error) = mesh.dropped_normals_error {
                 dropped_normal_reasons.insert(error.text());
             }
         }
-        ctx.retain_bytes(
-            u64_from_index(mesh.positions.len()) * (POSITION_BYTES + NORMAL_BYTES)
-                + u64_from_index(mesh.triangles.len()) * TRIANGLE_BYTES,
-            RETAIN_MESH,
-        )?;
+        let vertex_bytes = POSITION_BYTES
+            .checked_add(NORMAL_BYTES)
+            .and_then(|stride| u64_from_index(mesh.positions.len()).checked_mul(stride))
+            .ok_or_else(|| CodecError::malformed("mesh vertex byte size overflow"))?;
+        let triangle_bytes = u64_from_index(mesh.triangles.len())
+            .checked_mul(TRIANGLE_BYTES)
+            .ok_or_else(|| CodecError::malformed("mesh triangle byte size overflow"))?;
+        let mesh_bytes = vertex_bytes
+            .checked_add(triangle_bytes)
+            .ok_or_else(|| CodecError::malformed("mesh byte size overflow"))?;
+        ctx.retain_bytes(mesh_bytes, RETAIN_MESH)?;
         let face_start = ir.geometry.faces.len();
         let input = MeshInput {
             scope,
@@ -1062,37 +1138,85 @@ pub(super) fn emit(
             .and_then(|_| add_mesh_body(ir, &input, options))
         {
             Ok(summary) => {
-                totals.bodies += 1;
-                totals.faces += summary.faces;
-                totals.triangles += summary.triangles;
-                totals.dropped += summary.dropped_degenerate_triangles;
-                totals.deduped_double_sided += summary.deduped_double_sided_triangles;
-                totals.collapsed_faces += summary.collapsed_faces;
-                totals.t_junction_splits += summary.t_junction_splits;
-                totals.crack_merged_points += summary.crack_merged_points;
-                totals.fine_weld_bodies += usize::from(summary.fine_weld);
+                bump(&mut totals.bodies, "body total overflow")?;
+                bump_by(&mut totals.faces, summary.faces, "face total overflow")?;
+                bump_by(
+                    &mut totals.triangles,
+                    summary.triangles,
+                    "triangle total overflow",
+                )?;
+                bump_by(
+                    &mut totals.dropped,
+                    summary.dropped_degenerate_triangles,
+                    "dropped triangle total overflow",
+                )?;
+                bump_by(
+                    &mut totals.deduped_double_sided,
+                    summary.deduped_double_sided_triangles,
+                    "deduped triangle total overflow",
+                )?;
+                bump_by(
+                    &mut totals.collapsed_faces,
+                    summary.collapsed_faces,
+                    "collapsed face total overflow",
+                )?;
+                bump_by(
+                    &mut totals.t_junction_splits,
+                    summary.t_junction_splits,
+                    "t-junction split total overflow",
+                )?;
+                bump_by(
+                    &mut totals.crack_merged_points,
+                    summary.crack_merged_points,
+                    "crack merged point total overflow",
+                )?;
+                bump_by(
+                    &mut totals.fine_weld_bodies,
+                    usize::from(summary.fine_weld),
+                    "fine weld body total overflow",
+                )?;
+                bump_by(
+                    &mut totals.nesting_budget_exhausted_bodies,
+                    usize::from(summary.nesting_budget_exhausted > 0),
+                    "exhausted nesting body total overflow",
+                )?;
                 if summary.reversed {
                     totals.reversed_bodies.push(name.clone());
-                    totals.reversed_components += summary.reversed_components;
+                    bump_by(
+                        &mut totals.reversed_components,
+                        summary.reversed_components,
+                        "reversed component total overflow",
+                    )?;
                 }
                 if !summary.closed {
                     totals.open_bodies.push(name.clone());
-                    totals.open_edges += summary.open_edges + summary.non_manifold_edges;
+                    let open_total = summary
+                        .open_edges
+                        .checked_add(summary.non_manifold_edges)
+                        .ok_or_else(|| CodecError::malformed("open edge total overflow"))?;
+                    bump_by(
+                        &mut totals.open_edges,
+                        open_total,
+                        "open edge total overflow",
+                    )?;
                 }
                 if prepared.has_diff_colours && tri_colours.is_none() {
-                    uncoloured_mesh_bodies += 1;
+                    bump(
+                        &mut uncoloured_mesh_bodies,
+                        "uncoloured mesh body count overflow",
+                    )?;
                 }
                 if prepared.has_textures {
                     if any_uv && missing_uv_shells > 0 {
                         appearance.record_texture_note(
                             "shells of textured bodies had no readable texture coordinates and received (0, 0)",
                             missing_uv_shells,
-                        );
+                        )?;
                     } else if !any_uv {
                         appearance.record_texture_note(
                             "textured bodies had no readable texture coordinates and mesh textures were omitted",
                             1,
-                        );
+                        )?;
                     }
                 }
                 appearance.bind_body_and_faces(
@@ -1109,7 +1233,7 @@ pub(super) fn emit(
                     tri_textures,
                 };
                 if let Some(tessellation) =
-                    build_tessellation(scope, &summary.body, &mesh, extras, &mut tess_drops)
+                    build_tessellation(scope, &summary.body, &mesh, extras, &mut tess_drops)?
                 {
                     ir.model.tessellations.push(tessellation);
                 }
@@ -1174,13 +1298,13 @@ pub(super) fn emit(
         appearance.record_texture_note(
             "display meshes dropped texture coordinates because their length did not match the vertices",
             tess_drops.uvs,
-        );
+        )?;
     }
     if tess_drops.tex_assignments > 0 {
         appearance.record_texture_note(
             "display meshes dropped texture assignments because their length did not match the triangles",
             tess_drops.tex_assignments,
-        );
+        )?;
     }
 
     if !shell_failures.is_empty() {
@@ -1249,7 +1373,7 @@ pub(super) fn emit(
         return Ok(false);
     }
     let mut clauses: Vec<String> = Vec::new();
-    if totals.t_junction_splits + totals.crack_merged_points > 0 {
+    if totals.t_junction_splits > 0 || totals.crack_merged_points > 0 {
         clauses.push(format!(
             "{} T-junction edge splits, {} crack points merged",
             totals.t_junction_splits, totals.crack_merged_points
@@ -1259,6 +1383,12 @@ pub(super) fn emit(
         clauses.push(format!(
             "{} bodies welded finer to keep features as thin as the weld tolerance",
             totals.fine_weld_bodies
+        ));
+    }
+    if totals.nesting_budget_exhausted_bodies > 0 {
+        clauses.push(format!(
+            "{} bodies hit the nesting ray-test budget; remaining shells were left unnested",
+            totals.nesting_budget_exhausted_bodies
         ));
     }
     let repairs = if clauses.is_empty() {
@@ -1888,6 +2018,7 @@ mod tests {
             },
             &mut drops,
         )
+        .unwrap()
         .expect("bad colours keep mesh and uvs");
         assert_eq!(drops.colours, 1);
         assert!(tess.colors().is_none());
@@ -1905,6 +2036,7 @@ mod tests {
             },
             &mut drops,
         )
+        .unwrap()
         .expect("bad uvs keep mesh and colours");
         assert_eq!(drops.uvs, 1);
         assert!(tess.colors().is_some());
@@ -1922,6 +2054,7 @@ mod tests {
             },
             &mut drops,
         )
+        .unwrap()
         .expect("bad texture assignments keep mesh, colours, and uvs");
         assert_eq!(drops.tex_assignments, 1);
         assert!(tess.colors().is_some());
@@ -2045,5 +2178,107 @@ mod tests {
             run_with_limit(exact - 1, true),
             Err(CodecError::ResourceLimit(_))
         ));
+    }
+
+    #[test]
+    fn mirrored_single_part_preserves_outward_winding_and_normals() {
+        let mirror = [
+            -1.0_f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ];
+        let face_normals: [[f32; 3]; 6] = [
+            [0.0, 0.0, -1.0],
+            [0.0, 0.0, 1.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+        ];
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0")
+            .open("part")
+            .modelling_matrix(&mirror)
+            .open("/include library/shared/body0");
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close()
+            .include("/include library/shared/body0")
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close()
+            .close();
+        s.separator();
+        for (idx, item) in box_shells([0.01, 0.01, 0.01]).into_iter().enumerate() {
+            let Item::Shell { points, strips } = item else {
+                continue;
+            };
+            let mut raw = vec![b'S', 0x0e];
+            raw.extend_from_slice(&u32::try_from(idx).unwrap().to_le_bytes());
+            raw.push(0);
+            raw.extend_from_slice(&u32::try_from(points.len()).unwrap().to_le_bytes());
+            for point in &points {
+                for component in point {
+                    raw.extend_from_slice(&component.to_le_bytes());
+                }
+            }
+            let mut list = vec![8_u8];
+            for strip in &strips {
+                list.push(u8::try_from(strip.len()).unwrap());
+                for &vertex in strip {
+                    list.push(u8::try_from(vertex).unwrap());
+                }
+            }
+            raw.push(1);
+            raw.extend_from_slice(&u32::try_from(list.len()).unwrap().to_le_bytes());
+            raw.extend_from_slice(&list);
+            raw.push(17);
+            for _ in 0..points.len() {
+                for component in face_normals[idx] {
+                    raw.extend_from_slice(&component.to_le_bytes());
+                }
+            }
+            raw.push(0);
+            s.raw(&raw);
+        }
+        s.separator().trailer_and_end();
+
+        let (ir, losses) = decode(&part_package(&s.into_bytes()));
+        assert!(
+            !losses.iter().any(|l| l.message.contains("were reversed")),
+            "mirrored body should already face outward: {losses:?}"
+        );
+        let tess = &ir.model.tessellations[0];
+        let positions = tess.vertices();
+        let normals = tess.vertex_normals();
+        assert_eq!(normals.len(), positions.len());
+        let origin = cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0);
+        let mut signed_volume = 0.0_f64;
+        for [a, b, c] in tess.triangles() {
+            let p = |idx: u32| positions[usize::try_from(idx).unwrap()].get();
+            let (pa, pb, pc) = (p(a), p(b), p(c));
+            let face_normal = pb.vector_from(pa).cross(pc.vector_from(pa));
+            let vn = normals[usize::try_from(a).unwrap()].get();
+            assert!(
+                vn.dot(face_normal) > 0.0,
+                "vertex normal {vn:?} disagrees with geometric normal {face_normal:?}"
+            );
+            signed_volume += pa
+                .vector_from(origin)
+                .dot(pb.vector_from(origin).cross(pc.vector_from(origin)))
+                / 6.0;
+        }
+        assert!(
+            (signed_volume - 1000.0).abs() < 1e-3,
+            "expected outward volume +1000, got {signed_volume}"
+        );
     }
 }

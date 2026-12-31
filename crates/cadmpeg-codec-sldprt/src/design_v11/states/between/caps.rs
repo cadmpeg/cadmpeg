@@ -10,6 +10,7 @@
 //! stores after the extrusion no later feature has changed the caps.
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::scalar::FinitePoint2;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -26,7 +27,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, LoopBoundary};
 
 use super::super::super::profile_check;
@@ -40,10 +41,12 @@ const END_FACE_CODES: [i64; 2] = [40, 81];
 const EPS_ON_CURVE_MM: f64 = 1.0e-3;
 
 const EDGE_SAMPLES: u32 = 3;
+const EDGE_SAMPLE_DIVISOR: u32 = EDGE_SAMPLES + 1;
 
 pub(in crate::design_v11) struct Caps<'a> {
     pub(in crate::design_v11) sketches: &'a [Sketch],
     pub(in crate::design_v11) entities: &'a [SketchEntity<Planar>],
+    pub(in crate::design_v11) evaluated_ends: &'a HashMap<SketchEntityId, [FinitePoint2; 2]>,
     pub(in crate::design_v11) producers: HashMap<FeatureId, u32>,
     pub(in crate::design_v11) generators: &'a HashMap<(u32, u32), SketchEntityId>,
 }
@@ -76,7 +79,13 @@ impl Caps<'_> {
         ) else {
             return Ok(None);
         };
-        if let Some(loops) = cap_loops(state, i64::from(producer), frame, &curves)? {
+        if let Some(loops) = cap_loops(
+            self.evaluated_ends,
+            state,
+            i64::from(producer),
+            frame,
+            &curves,
+        )? {
             return Ok(Self::picks(sketch, &loops, &curves));
         }
         Ok(
@@ -183,6 +192,7 @@ fn side_loops(
 }
 
 fn cap_loops(
+    evaluated: &HashMap<SketchEntityId, [FinitePoint2; 2]>,
     state: &HeldState,
     producer: i64,
     (origin, normal, u_axis): (Point3, Vector3, Vector3),
@@ -254,7 +264,7 @@ fn cap_loops(
             }
             let on = ring
                 .iter()
-                .map(|points| curve_through(points.iter().map(local), curves))
+                .map(|points| curve_through(points.iter().map(local), curves, evaluated))
                 .collect::<Vec<_>>();
             if on.iter().all(Option::is_none) {
                 continue;
@@ -278,22 +288,26 @@ fn cap_loops(
 fn curve_through<'c>(
     points: impl Iterator<Item = (f64, f64, f64)>,
     curves: &HashMap<&'c SketchEntityId, &PlanarCurve>,
+    evaluated_ends: &HashMap<SketchEntityId, [FinitePoint2; 2]>,
 ) -> Option<&'c SketchEntityId> {
     let points = points.collect::<Vec<_>>();
     let on = curves
         .iter()
         .filter(|(_, curve)| {
-            points
-                .iter()
-                .all(|&(x, y, _)| distance(curve, x, y).is_some_and(|d| d <= EPS_ON_CURVE_MM))
+            !matches!(curve, PlanarCurve::Point(_))
+                && points
+                    .iter()
+                    .all(|&(x, y, _)| curve.passes_through(Point2::new(x, y), EPS_ON_CURVE_MM))
         })
         .collect::<Vec<_>>();
     if let [(entity, _)] = on.as_slice() {
         return Some(**entity);
     }
     let ends = points.get(..2)?;
-    let ending = on.into_iter().filter(|(_, curve)| {
-        curve.ends().is_some_and(|curve_ends| {
+    let ending = on.into_iter().filter(|(entity, curve)| {
+        let stated = curve.ends();
+        let curve_ends = stated.or_else(|| evaluated_ends.get(**entity).copied());
+        curve_ends.is_some_and(|curve_ends| {
             ends.iter().all(|&(x, y, _)| {
                 curve_ends
                     .iter()
@@ -304,28 +318,7 @@ fn curve_through<'c>(
     sole(ending).map(|(entity, _)| *entity)
 }
 
-fn distance(curve: &PlanarCurve, u: f64, v: f64) -> Option<f64> {
-    Some(match curve {
-        PlanarCurve::Line { start, end } => {
-            let (from, to) = (start.get(), end.get());
-            let (du, dv) = (to.u - from.u, to.v - from.v);
-            let length = du.hypot(dv);
-            if length == 0.0 {
-                return None;
-            }
-            let along =
-                (((u - from.u) * du + (v - from.v) * dv) / (length * length)).clamp(0.0, 1.0);
-            (u - from.u - along * du).hypot(v - from.v - along * dv)
-        }
-        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
-            let center = center.get();
-            ((u - center.u).hypot(v - center.v) - radius.get()).abs()
-        }
-        _ => return None,
-    })
-}
-
-fn edge_samples(
+pub(in crate::design_v11) fn edge_samples(
     records: &TopologyRecords<'_>,
     edge: &EdgeId,
 ) -> Result<Option<Vec<Point3>>, ResourceLimit> {
@@ -363,7 +356,7 @@ fn edge_samples(
         return Ok((!points.is_empty()).then_some(points));
     };
     for sample in 1..=EDGE_SAMPLES {
-        let at = start + (end - start) * f64::from(sample) / f64::from(EDGE_SAMPLES + 1);
+        let at = start + (end - start) * f64::from(sample) / f64::from(EDGE_SAMPLE_DIVISOR);
         let Some(point) =
             finite_or_refusal(curve_point(EvaluationAdmission::Standard, solved, at))?
         else {

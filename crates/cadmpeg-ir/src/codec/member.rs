@@ -202,12 +202,7 @@ impl Decoded {
         ir.design.names = std::mem::take(&mut ir.design.names)
             .into_entries()
             .into_iter()
-            .map(|(entity, entry)| {
-                Ok((
-                    rescoped_def(ctx, &entity, "EntityRef", identity)?,
-                    rescoped_def(ctx, &entry, "NameEntry", identity)?,
-                ))
-            })
+            .map(|(entity, entry)| Ok((scope.rewrite(entity)?, scope.rewrite(entry)?)))
             .collect::<Result<std::collections::BTreeMap<_, _>, CodecError>>()?
             .into();
         for namespace in ir.native.0.values_mut() {
@@ -217,11 +212,9 @@ impl Decoded {
         }
         self.source_fidelity.rescope(identity, stream)?;
         for loss in &mut self.body.losses {
-            if let Some(entity) = &mut loss.entity {
-                if let Some(moved) = identity(entity) {
-                    *entity = moved;
-                }
-            }
+            loss.map_subjects(|subject| {
+                moved(subject, identity).unwrap_or_else(|| subject.to_owned())
+            });
             crate::unknown::part::rescope_give_up(loss, |id| {
                 Ok(identity(id).unwrap_or_else(|| id.to_owned()))
             })?;

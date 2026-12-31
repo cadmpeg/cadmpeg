@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Signed Q1.55 scalars used by datum-CSYS pairs.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Q155 {
@@ -16,10 +17,10 @@ impl Q155 {
         let signed = if unsigned & (1_u64 << 55) == 0 {
             signed
         } else {
-            signed - (1_i64 << 56)
+            signed.checked_sub(1_i64 << 56)?
         };
-        let high = i32::try_from(signed.div_euclid(1_i64 << 24)).ok()?;
-        let low = u32::try_from(signed.rem_euclid(1_i64 << 24)).ok()?;
+        let high = i32::try_from(signed.checked_div_euclid(1_i64 << 24)?).ok()?;
+        let low = u32::try_from(signed.checked_rem_euclid(1_i64 << 24)?).ok()?;
         let value = f64::from(high) / 2_147_483_648.0 + f64::from(low) / 36_028_797_018_963_968.0;
         Some(Self {
             raw,
@@ -36,45 +37,59 @@ impl Q155 {
     }
 
     pub(crate) fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
-        let scalar =
-            Self::from_raw(raw).ok_or("signed Q1.55 raw_values must form a valid signed atom")?;
-        if scalar.value() != value {
-            return Err("values must match signed Q1.55 raw_values");
-        }
-        Ok(scalar)
+        super::check_wire(
+            Self::from_raw(raw),
+            |s| s.value() == value,
+            "signed Q1.55 raw_values must form a valid signed atom",
+            "values must match signed Q1.55 raw_values",
+        )
+    }
+}
+
+pub(crate) trait Fixed7Scalar: Copy {
+    fn raw(self) -> [u8; 7];
+    fn value(self) -> f64;
+    fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str>;
+}
+
+impl Fixed7Scalar for Q155 {
+    fn raw(self) -> [u8; 7] {
+        self.raw()
+    }
+    fn value(self) -> f64 {
+        self.value()
+    }
+    fn from_wire(value: f64, raw: [u8; 7]) -> Result<Self, &'static str> {
+        Self::from_wire(value, raw)
     }
 }
 
 pub(crate) mod pair_wire {
-    use super::Q155;
-    use serde::{Deserialize, Deserializer};
-    #[cfg(test)]
-    use serde::{Serialize, Serializer};
+    use super::Fixed7Scalar;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    #[derive(Deserialize)]
-    #[cfg_attr(test, derive(Serialize))]
+    #[derive(Serialize, Deserialize)]
     struct Wire {
         values: [f64; 2],
         raw_values: [cadmpeg_ir::native::bytes::NativeBytes<[u8; 7]>; 2],
     }
 
-    #[cfg(test)]
-    pub(crate) fn serialize<S: Serializer>(
-        values: &[Q155; 2],
+    pub(crate) fn serialize<T: Fixed7Scalar, S: Serializer>(
+        values: &[T; 2],
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         Wire {
-            values: values.map(Q155::value),
-            raw_values: (values.map(Q155::raw)).map(Into::into),
+            values: values.map(T::value),
+            raw_values: values.map(T::raw).map(Into::into),
         }
         .serialize(serializer)
     }
 
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, T: Fixed7Scalar, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<[Q155; 2], D::Error> {
+    ) -> Result<[T; 2], D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        let [a, b] = std::array::from_fn(|i| Q155::from_wire(wire.values[i], *wire.raw_values[i]));
+        let [a, b] = std::array::from_fn(|i| T::from_wire(wire.values[i], *wire.raw_values[i]));
         Ok([
             a.map_err(serde::de::Error::custom)?,
             b.map_err(serde::de::Error::custom)?,

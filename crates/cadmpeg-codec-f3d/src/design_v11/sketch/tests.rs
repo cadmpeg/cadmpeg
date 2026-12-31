@@ -58,6 +58,7 @@ mod derivations;
 mod loci;
 mod ownership;
 mod patterns;
+mod poles;
 mod relations;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cross-group partition of one treatment scope's transition edge set.
 
-use super::{group, identity, recipe_edge_operand};
+use super::{group, group_with_members, identity, recipe_edge_operand};
 use crate::design::edge_resolve::group_edges::GroupEdges;
 use crate::design::edge_resolve::{
     fillet_scope_groups, partition_leftover_treatment_groups, ScopeGroupSelection,
     ScopeTreatmentGroup, ScopeTreatmentInputs,
 };
 use crate::design::scope_members::Operands;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityLayout, DesignEdgeIdentityOperand, DesignEdgeOperand,
@@ -26,22 +25,6 @@ fn plain(mut edges: GroupEdges) -> GroupEdges {
         *inferred = false;
     }
     edges
-}
-
-fn group_with_members(record_index: u32, members: &[u32]) -> DesignConstructionOperandGroup {
-    let mut selection_group = group(record_index, members[0]);
-    selection_group
-        .try_set_members(
-            members
-                .iter()
-                .map(|&value| Located {
-                    value,
-                    offset: u64::from(value) * 11,
-                })
-                .collect(),
-        )
-        .unwrap();
-    selection_group
 }
 
 fn transition_identity(record_index: u32, group_record_index: u32) -> DesignEdgeIdentityOperand {
@@ -203,4 +186,21 @@ fn fillet_scope_keeps_a_resolved_face_group_beside_a_lost_sibling_group() {
     assert_eq!(selections[0], GroupEdges::Unresolved);
     assert_eq!(selections[1], historical(&TRANSITION));
     assert!(losses.is_empty());
+}
+
+#[test]
+fn scope_partition_rejects_incomplete_sibling_missing_from_operands() {
+    let groups = [group(2, 10), group(3, 20), group(4, 30)];
+    let mut resolved = recipe_edge_operand(10, &[101, 102], &[101, 102]);
+    resolved.resolved_edge_slot = Some(101);
+    let unresolved = recipe_edge_operand(20, &[101, 102], &[101, 102]);
+    let operands = [resolved, unresolved];
+    let ops = Operands::held(&operands);
+    let result = crate::design::edge_resolve::scope_partition_edge_group_candidates(
+        &groups[1],
+        &groups,
+        ops,
+        groups[1].members(),
+    );
+    assert_eq!(result, None, "missing sibling group 4 must abort partition");
 }

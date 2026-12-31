@@ -24,11 +24,43 @@ impl AxisTail {
     /// The tail at `at`: a positive length, a finite point and a unit
     /// direction.
     pub(crate) fn at(bytes: &[u8], at: usize) -> Option<Self> {
-        let at = |offset: usize| at.checked_add(offset);
-        Some(Self {
-            length: finite_f64(bytes, at(record_tail::LENGTH)?).filter(|length| *length > 0.0)?,
-            point: triple(bytes, at(record_tail::POINT)?)?,
-            direction: unit_direction(bytes, at(record_tail::DIRECTION)?)?,
+        let length = finite_f64(bytes, at.checked_add(record_tail::LENGTH)?)?;
+        let point = triple(bytes, at.checked_add(record_tail::POINT)?)?;
+        let direction = triple(bytes, at.checked_add(record_tail::DIRECTION)?)?;
+        Self::from_values([
+            length,
+            point[0],
+            point[1],
+            point[2],
+            direction[0],
+            direction[1],
+            direction[2],
+        ])
+    }
+
+    /// The tail that has these seven values: a positive length, a finite point
+    /// and a unit direction.
+    pub(crate) fn from_values(values: [f64; 7]) -> Option<Self> {
+        Self::from_values_checked(values, false)
+    }
+
+    /// Like [`Self::from_values`], also accepting `+0.0` length for an
+    /// infinite axis that stores no finite segment.
+    pub(crate) fn from_axis_values(values: [f64; 7]) -> Option<Self> {
+        Self::from_values_checked(values, true)
+    }
+
+    fn from_values_checked(
+        [length, px, py, pz, dx, dy, dz]: [f64; 7],
+        allow_zero_length: bool,
+    ) -> Option<Self> {
+        let point = [px, py, pz];
+        let valid_length = length.is_finite()
+            && (length > 0.0 || (allow_zero_length && length == 0.0 && !length.is_sign_negative()));
+        (valid_length && point.iter().all(|value| value.is_finite())).then_some(Self {
+            length,
+            point,
+            direction: unit_direction_values([dx, dy, dz])?,
         })
     }
 
@@ -56,11 +88,24 @@ impl AxisTail {
     }
 }
 
+/// `direction`, where its three numbers are finite and of unit length.
+pub(crate) fn unit_direction_values(direction: [f64; 3]) -> Option<[f64; 3]> {
+    unit_direction_within(direction, EPS_UNIT_DIRECTION)
+}
+
+/// `direction`, where its three numbers are finite and their squared length
+/// lies within `tolerance` of one.
+pub(crate) fn unit_direction_within(direction: [f64; 3], tolerance: f64) -> Option<[f64; 3]> {
+    if !direction.iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let square: f64 = direction.iter().map(|value| value * value).sum();
+    ((square - 1.0).abs() <= tolerance).then_some(direction)
+}
+
 /// The three numbers at `at`, where they are a direction of unit length.
 pub(crate) fn unit_direction(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
-    let direction = triple(bytes, at)?;
-    let square: f64 = direction.iter().map(|value| value * value).sum();
-    ((square - 1.0).abs() <= EPS_UNIT_DIRECTION).then_some(direction)
+    unit_direction_values(triple(bytes, at)?)
 }
 
 #[cfg(test)]

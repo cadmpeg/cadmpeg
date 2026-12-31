@@ -6959,6 +6959,12 @@
           },
           "kind": "fields"
         },
+        "alibre:m0/m0@brep:entity#106": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:m0/m0@brep:entity#109": {
           "fields": {
             "geometry.value.direction": "derived"
@@ -6997,10 +7003,34 @@
           },
           "kind": "fields"
         },
+        "alibre:m0/m0@brep:entity#25": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:m0/m0@brep:entity#31": {
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0/m0@brep:entity#36": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0/m0@brep:entity#38": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0/m0@brep:entity#40": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -7017,9 +7047,27 @@
           },
           "kind": "fields"
         },
+        "alibre:m0/m0@brep:entity#56": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0/m0@brep:entity#58": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:m0/m0@brep:entity#61": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0/m0@brep:entity#63": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -7032,6 +7080,12 @@
         "alibre:m0/m0@brep:entity#70": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0/m0@brep:entity#71": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -7049,9 +7103,21 @@
           },
           "kind": "fields"
         },
+        "alibre:m0/m0@brep:entity#82": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:m0/m0@brep:entity#85": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0/m0@brep:entity#87": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -7067,6 +7133,12 @@
           },
           "kind": "fields"
         },
+        "alibre:m0/m0@brep:entity#98": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:m0/m1@brep:entity#13": {
           "fields": {
             "geometry.value.normal": "derived",
@@ -7078,18 +7150,6 @@
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:m0/m1@brep:entity#23": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:m0/m1@brep:entity#27": {
-          "fields": {
-            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved extrusion B-rep transfer.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[cfg(test)]
 use super::super::feature_history::draft::feature_allows_additive_linear_extrusion;
 use super::super::feature_history::draft::feature_allows_additive_linear_extrusion_with;
@@ -8,7 +10,7 @@ use super::super::feature_history::link::generated_profile_entry_is_admissible;
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::native::annotate;
 use super::super::sketch::intersect::section_point_in_model;
-use super::super::sketch_ids::model_sketch_id;
+use super::super::sketch_ids::{definition_id_counts, model_sketch_id_with_counts};
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
@@ -19,10 +21,12 @@ use super::nurbs::{
     translated_nurbs_curve,
 };
 use super::pcurves::{add_extrusion_pcurve, SweptPcurve};
+#[cfg(test)]
+use super::profiles::resolved_sketch_profiles;
 use super::profiles::{
     arc_axis_sign, extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve,
-    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles, ProfileEntity,
-    ProfileGeometry, ValidatedProfile,
+    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles_with_reason,
+    ProfileEntity, ProfileGeometry,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
@@ -47,7 +51,7 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const GENERATED_EXTRUSION_SIDE_KINDS: &[crate::surface::SurfaceKind] = &[
     crate::surface::SurfaceKind::Plane,
@@ -55,17 +59,14 @@ const GENERATED_EXTRUSION_SIDE_KINDS: &[crate::surface::SurfaceKind] = &[
     crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
 ];
 
-fn refused_lane_message(record: &str, records: &[String]) -> String {
-    format!("Refused lanes on {record}: {}", JoinedLaneRecords(records))
-}
-
-fn generated_extrusion_identity<I>(
-    key: impl std::fmt::Display,
+fn extrusion_identity<I>(
+    feature_id: u32,
+    suffix: impl std::fmt::Display,
 ) -> Result<I, cadmpeg_core::CodecError>
 where
     I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>,
 {
-    crate::identity::compose_checked(&crate::identity::FEATURE_EXTRUSION, key)
+    super::feature_brep_identity(&crate::identity::FEATURE_EXTRUSION, feature_id, suffix)
 }
 
 /// The sense of the side face over a profile entity that runs with the
@@ -90,13 +91,17 @@ fn cap_coedge_ids(
     let mut ids = Vec::new();
     for position in 0..count {
         let index = if reversed {
-            count - 1 - position
+            count
+                .checked_sub(1)
+                .and_then(|last| last.checked_sub(position))
+                .ok_or_else(|| cadmpeg_core::CodecError::malformed("cap coedge index overflow"))?
         } else {
             position
         };
-        ids.push(generated_extrusion_identity(format_args!(
-            "{feature_id}:coedge:{profile_index}:{index}:{side}"
-        ))?);
+        ids.push(extrusion_identity(
+            feature_id,
+            format_args!("coedge:{profile_index}:{index}:{side}"),
+        )?);
     }
     Ok(ids)
 }
@@ -111,19 +116,26 @@ fn copy_ring_coedges(ids: &[CoedgeId]) -> Result<Vec<CoedgeId>, cadmpeg_core::Co
 
 fn sketch_profiles_cover_generated_extrusion_sides(
     scan: &ContainerScan,
-    definition: &crate::feature::definitions::FeatureDefinition,
     feature_id: u32,
     section: &Section,
 ) -> bool {
+    let curve_entity_set: BTreeSet<&str> = section
+        .curves
+        .iter()
+        .map(|curve| curve.stored.id.as_str())
+        .collect();
     let mut profile_entity_set = BTreeSet::<&str>::new();
-    let mut profile_count = 0;
+    let mut profile_count = 0_usize;
     for entity_use in section.profiles.iter().flatten() {
-        profile_count += 1;
+        let Some(next_count) = profile_count.checked_add(1) else {
+            return false;
+        };
+        profile_count = next_count;
         let id = entity_use.entity.as_str();
         profile_entity_set.insert(id);
     }
     let mut expected_entity_set = BTreeSet::<&str>::new();
-    let mut expected_count = 0;
+    let mut expected_count = 0_usize;
     for table in scan
         .features
         .entity_tables
@@ -134,23 +146,33 @@ fn sketch_profiles_cover_generated_extrusion_sides(
             let Some(external_id) = entry.source_entity_id() else {
                 continue;
             };
-            let entity = format!(
-                "creo:featdefs:sketch_entity#{}:{external_id}",
-                definition.identity.id()
+            let entity = super::super::sketch_ids::sketch_member_text(
+                &section.id,
+                "sketch_entity",
+                external_id,
             );
-            let Some(matched) = profile_entity_set.get(entity.as_str()) else {
-                continue;
-            };
-            if !generated_profile_entry_is_admissible(
+            let admissible = generated_profile_entry_is_admissible(
                 feature_id,
                 table,
                 entry,
                 GENERATED_EXTRUSION_SIDE_KINDS,
                 &scan.surfaces.rows,
-            ) {
+            );
+            let Some(matched) = profile_entity_set.get(entity.as_str()) else {
+                // An open inner chain dropped from `section.profiles` still lives in
+                // `section.curves`; if it owns a generated side surface, refuse the body.
+                if admissible && curve_entity_set.contains(entity.as_str()) {
+                    return false;
+                }
+                continue;
+            };
+            if !admissible {
                 continue;
             }
-            expected_count += 1;
+            let Some(next_count) = expected_count.checked_add(1) else {
+                return false;
+            };
+            expected_count = next_count;
             expected_entity_set.insert(*matched);
         }
     }
@@ -160,18 +182,130 @@ fn sketch_profiles_cover_generated_extrusion_sides(
         && profile_entity_set == expected_entity_set
 }
 
-struct ExtrusionPlan {
-    span: ExtrusionSpan,
-    profiles: Vec<ValidatedProfile>,
-    /// The curves of the profile entities on the cap planes, for each profile.
-    cap_pcurves: Vec<Vec<PcurveGeometry>>,
+struct PreparedExtrusionEntity {
+    start: [f64; 2],
+    side_surface: SurfaceGeometry,
+    side_sense: Sense,
+    side_uvs: [[[f64; 2]; 2]; 4],
+    cap_pcurve: PcurveGeometry,
+    bottom_curve: CurveGeometry,
+    top_curve: CurveGeometry,
+    param_range: Option<[f64; 2]>,
 }
 
-/// The extent and the profiles of the body that an extrusion feature makes, or
-/// why the feature makes none.
+type PreparedEdgeCurve = (CurveGeometry, Option<[f64; 2]>);
+
+fn prepare_extrusion_edge_curve(
+    transform: &crate::placement::FeatureSectionTransform,
+    geometry: &ProfileGeometry,
+    sketch_geometry: &SectionGeometry,
+    reversed: bool,
+    start: [f64; 2],
+    end: [f64; 2],
+    offset: f64,
+) -> Result<Option<PreparedEdgeCurve>, cadmpeg_core::CodecError> {
+    let shifted = |point: [f64; 3]| {
+        Point3::new(
+            point[0] + offset * transform.normal()[0],
+            point[1] + offset * transform.normal()[1],
+            point[2] + offset * transform.normal()[2],
+        )
+    };
+    let (curve, param_range) = match geometry {
+        ProfileGeometry::Line { .. } => {
+            let placed_start = section_point_in_model(transform, start);
+            let placed_end = section_point_in_model(transform, end);
+            let Some(direction) = normalize(std::array::from_fn(|axis| {
+                placed_end[axis] - placed_start[axis]
+            })) else {
+                return Ok(None);
+            };
+            let shifted_start = shifted(placed_start);
+            if ![shifted_start.x, shifted_start.y, shifted_start.z]
+                .into_iter()
+                .all(f64::is_finite)
+            {
+                return Ok(None);
+            }
+            (
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        shifted_start,
+                        Vector3::from(direction),
+                    )
+                    .map_err(cadmpeg_core::CodecError::malformed)?,
+                )),
+                Some([0.0, (end[0] - start[0]).hypot(end[1] - start[1])]),
+            )
+        }
+        ProfileGeometry::Arc { center, radius, .. }
+        | ProfileGeometry::Circle { center, radius } => {
+            let center = section_point_in_model(transform, [center.u, center.v]);
+            let axis_sign = arc_axis_sign(reversed);
+            let param_range = match geometry {
+                ProfileGeometry::Arc {
+                    start_angle,
+                    end_angle,
+                    ..
+                } => oriented_arc_range(reversed, start_angle.get(), end_angle.get()),
+                _ => Some(IncreasingParameterInterval::TURN.endpoints()),
+            };
+            (
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                        shifted(center),
+                        Vector3::new(
+                            axis_sign * transform.normal()[0],
+                            axis_sign * transform.normal()[1],
+                            axis_sign * transform.normal()[2],
+                        ),
+                        transform.u_axis_vector(),
+                        radius.get(),
+                    )
+                    .map_err(cadmpeg_core::CodecError::malformed)?,
+                )),
+                param_range,
+            )
+        }
+        ProfileGeometry::Nurbs { .. } => {
+            let Some(nurbs) = oriented_sketch_nurbs_curve(sketch_geometry, reversed) else {
+                return Ok(None);
+            };
+            let range = nurbs_intrinsic_parameter_range(&nurbs)
+                .map(cadmpeg_ir::scalar::FiniteReal::raw_array);
+            let Some(placed) = placed_section_nurbs(transform, &nurbs) else {
+                return Ok(None);
+            };
+            let Some(translated) = translated_nurbs_curve(
+                &placed,
+                [
+                    offset * transform.normal()[0],
+                    offset * transform.normal()[1],
+                    offset * transform.normal()[2],
+                ],
+            ) else {
+                return Ok(None);
+            };
+            (
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(translated)),
+                range,
+            )
+        }
+    };
+    Ok(Some((curve, param_range)))
+}
+
+struct ExtrusionPlan {
+    span: ExtrusionSpan,
+    profiles: Vec<Vec<PreparedExtrusionEntity>>,
+}
+
+/// The extent and the prevalidated profiles of the body that an extrusion
+/// feature makes, or why the feature makes none.
 fn extrusion_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
+    counts: &BTreeMap<u32, usize>,
     ir: &CadIr,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     transform: &crate::placement::FeatureSectionTransform,
@@ -184,7 +318,7 @@ fn extrusion_plan(
             "the placed section has no single feature definition".to_owned()
         ));
     };
-    let Some(sketch_id) = model_sketch_id(scan, definition) else {
+    let Some(sketch_id) = model_sketch_id_with_counts(counts, definition) else {
         return Ok(Err("the section has no sketch".to_owned()));
     };
     let Some(span) =
@@ -203,20 +337,21 @@ fn extrusion_plan(
         SectionGeometry::circle(Point2::new(u, v), Length::new(radius)?).ok()
     });
     let profiles = if let Some(circle) = circle {
-        ProfileEntity::new(ctx, circle, false)?.map(|entity| vec![vec![entity]])
+        ProfileEntity::new(ctx, circle, false)?
+            .map(|entity| vec![vec![entity]])
+            .ok_or_else(|| "a section profile is not a closed chain of resolved curves".to_owned())
     } else if source_carriers.section(&sketch_id).is_some_and(|section| {
-        sketch_profiles_cover_generated_extrusion_sides(scan, definition, feature_id, section)
+        sketch_profiles_cover_generated_extrusion_sides(scan, feature_id, section)
     }) {
-        resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
+        resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id, 1)?
     } else {
         return Ok(Err(
             "the section profiles are not the curves of the generated side surfaces".to_owned(),
         ));
     };
-    let Some(profiles) = profiles else {
-        return Ok(Err(
-            "a section profile is not a closed chain of resolved curves".to_owned(),
-        ));
+    let profiles = match profiles {
+        Ok(profiles) => profiles,
+        Err(reason) => return Ok(Err(reason)),
     };
     let mut refusal = LaneRefusals::new();
     let Some(profiles) = ordered_extrusion_profiles(ctx, profiles, &mut refusal)? else {
@@ -227,12 +362,12 @@ fn extrusion_plan(
     };
     let mut cap_refusal = LaneRefusals::new();
     let mut missing_cap = None;
-    let mut cap_pcurves = Vec::new();
+    let mut prepared_profiles = Vec::new();
     let entities = profiles.iter().map(|profile| profile.entities().len());
     let mut names = (0..entities.sum::<usize>())
         .map(|index| format!("extrusion feature {feature_id} profile entity {index}"));
     for profile in &profiles {
-        let mut profile_caps = Vec::new();
+        let mut prepared = Vec::with_capacity(profile.entities().len());
         for (entity, name) in profile.entities().iter().zip(names.by_ref()) {
             let geometry = entity.geometry().to_sketch();
             let side = geometry.as_ref().and_then(|geometry| {
@@ -245,7 +380,7 @@ fn extrusion_plan(
                     &mut LaneRefusalContext::new(&name, &mut refusal),
                 )
             });
-            let (Some(geometry), Some(_)) = (geometry, side) else {
+            let (Some(sketch_geometry), Some(side_surface)) = (geometry, side) else {
                 let records = refusal.take_records();
                 return Ok(Err(if records.is_empty() {
                     format!("{name} states no side surface")
@@ -256,22 +391,61 @@ fn extrusion_plan(
                     )
                 }));
             };
+            let Some((bottom_curve, param_range)) = prepare_extrusion_edge_curve(
+                transform,
+                entity.geometry(),
+                &sketch_geometry,
+                entity.reversed(),
+                entity.start(),
+                entity.end(),
+                span.lower(),
+            )?
+            else {
+                return Ok(Err(format!("{name} states no bottom edge curve")));
+            };
+            let Some((top_curve, _)) = prepare_extrusion_edge_curve(
+                transform,
+                entity.geometry(),
+                &sketch_geometry,
+                entity.reversed(),
+                entity.start(),
+                entity.end(),
+                span.upper(),
+            )?
+            else {
+                return Ok(Err(format!("{name} states no top edge curve")));
+            };
             let cap = extrusion_cap_pcurve(
-                &geometry,
+                &sketch_geometry,
                 entity.reversed(),
                 entity.start(),
                 entity.end(),
                 &format_args!("{name} cap"),
                 &mut cap_refusal,
             );
-            match cap {
-                Some(cap) => profile_caps.push(cap),
-                None => {
-                    missing_cap.get_or_insert(name);
-                }
-            }
+            let Some(cap_pcurve) = cap else {
+                missing_cap.get_or_insert(name);
+                continue;
+            };
+            let side_uvs = extrusion_side_uvs(
+                &sketch_geometry,
+                entity.reversed(),
+                entity.start(),
+                entity.end(),
+                span,
+            );
+            prepared.push(PreparedExtrusionEntity {
+                start: entity.start(),
+                side_surface,
+                side_sense: side_sense(&sketch_geometry, entity.reversed()),
+                side_uvs,
+                cap_pcurve,
+                bottom_curve,
+                top_curve,
+                param_range,
+            });
         }
-        cap_pcurves.push(profile_caps);
+        prepared_profiles.push(prepared);
     }
     let records = cap_refusal.take_records();
     if !records.is_empty() {
@@ -285,8 +459,7 @@ fn extrusion_plan(
     }
     Ok(Ok(ExtrusionPlan {
         span,
-        profiles,
-        cap_pcurves,
+        profiles: prepared_profiles,
     }))
 }
 
@@ -299,12 +472,14 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
-    let mut transferred = 0;
+    let counts = definition_id_counts(scan);
+    let native_solid_features = super::revolution_carriers::native_solid_feature_ids(scan, ir);
+    let mut transferred = 0_usize;
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
-        if super::revolution_carriers::native_solid_contains_feature(scan, ir, feature_id) {
+        if native_solid_features.contains(&feature_id) {
             continue;
         }
         if !feature_allows_additive_linear_extrusion_with(scan, &schema_classes, feature_id)
@@ -314,7 +489,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         }
         macro_rules! extrusion_id {
             ($id:ident, $suffix:literal $(, $part:expr)*) => {
-                generated_extrusion_identity::<$id>(format_args!(concat!("{}:", $suffix), feature_id $(, $part)*))?
+                extrusion_identity::<$id>(feature_id, format_args!($suffix $(, $part)*))?
             };
         }
         macro_rules! copy_id {
@@ -326,11 +501,15 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
             continue;
         }
-        let ExtrusionPlan {
-            span,
-            profiles,
-            cap_pcurves,
-        } = match extrusion_plan(ctx, scan, ir, source_carriers, transform, feature_id)? {
+        let ExtrusionPlan { span, profiles } = match extrusion_plan(
+            ctx,
+            scan,
+            &counts,
+            ir,
+            source_carriers,
+            transform,
+            feature_id,
+        )? {
             Ok(plan) => plan,
             Err(reason) => {
                 diagnostics
@@ -344,20 +523,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         let shell_id = extrusion_id!(ShellId, "shell");
         let bottom_face = extrusion_id!(FaceId, "face:bottom");
         let top_face = extrusion_id!(FaceId, "face:top");
-        let mut shell_faces = Vec::new();
-        for face in [&bottom_face, &top_face] {
-            shell_faces.push(copy_id!(face));
-        }
-        for (profile_index, profile) in profiles.iter().enumerate() {
-            for index in 0..profile.entities().len() {
-                shell_faces.push(extrusion_id!(
-                    FaceId,
-                    "face:{}:side:{}",
-                    profile_index,
-                    index
-                ));
-            }
-        }
         let shell = Shell::new(copy_id!(shell_id), copy_id!(region_id));
         let bottom_surface = extrusion_id!(SurfaceId, "surface:bottom");
         let top_surface = extrusion_id!(SurfaceId, "surface:top");
@@ -396,24 +561,25 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
 
         let mut bottom_loops = Vec::new();
         let mut top_loops = Vec::new();
-        for (profile_index, validated) in profiles.iter().enumerate() {
-            let profile = validated.entities();
+        for (profile_index, profile) in profiles.into_iter().enumerate() {
             let count = profile.len();
             let mut bottom_vertices = Vec::new();
             let mut top_vertices = Vec::new();
             for (index, entity) in profile.iter().enumerate() {
-                let start = entity.start();
-
-                for (side, offset, arena) in [
-                    ("bottom", span.lower(), &mut bottom_vertices),
-                    ("top", span.upper(), &mut top_vertices),
+                let start = entity.start;
+                for (side_key, offset, arena) in [
+                    (
+                        cadmpeg_ir::identity_key!("bottom"),
+                        span.lower(),
+                        &mut bottom_vertices,
+                    ),
+                    (
+                        cadmpeg_ir::identity_key!("top"),
+                        span.upper(),
+                        &mut top_vertices,
+                    ),
                 ] {
                     let position = section_point_in_model(transform, start);
-                    let side_key = match side {
-                        "bottom" => cadmpeg_ir::identity_key!("bottom"),
-                        "top" => cadmpeg_ir::identity_key!("top"),
-                        _ => continue,
-                    };
                     let point_id =
                         extrusion_id!(PointId, "point:{}:{}:{}", profile_index, index, &side_key);
                     let vertex_id =
@@ -438,112 +604,31 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
             let mut top_edges = Vec::new();
             let mut vertical_edges = Vec::new();
             for (index, entity) in profile.iter().enumerate() {
-                let geometry = entity.geometry();
-                let Some(sketch_geometry) = geometry.to_sketch() else {
-                    continue;
-                };
-                let reversed = entity.reversed();
-                let start = entity.start();
-                let end = entity.end();
-
-                let next = (index + 1) % count;
-                for (side, offset, vertices, arena) in [
-                    ("bottom", span.lower(), &bottom_vertices, &mut bottom_edges),
-                    ("top", span.upper(), &top_vertices, &mut top_edges),
+                let next = index
+                    .checked_add(1)
+                    .and_then(|next| next.checked_rem(count))
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("profile ring index overflow")
+                    })?;
+                for (side_key, curve, vertices, arena) in [
+                    (
+                        cadmpeg_ir::identity_key!("bottom"),
+                        entity.bottom_curve.clone(),
+                        &bottom_vertices,
+                        &mut bottom_edges,
+                    ),
+                    (
+                        cadmpeg_ir::identity_key!("top"),
+                        entity.top_curve.clone(),
+                        &top_vertices,
+                        &mut top_edges,
+                    ),
                 ] {
-                    let side_key = match side {
-                        "bottom" => cadmpeg_ir::identity_key!("bottom"),
-                        "top" => cadmpeg_ir::identity_key!("top"),
-                        _ => continue,
-                    };
                     let curve_id =
                         extrusion_id!(CurveId, "curve:{}:{}:{}", profile_index, index, &side_key);
                     let edge_id =
                         extrusion_id!(EdgeId, "edge:{}:{}:{}", profile_index, index, &side_key);
-                    let curve = match geometry {
-                        ProfileGeometry::Line { .. } => {
-                            let placed_start = section_point_in_model(transform, start);
-                            let placed_end = section_point_in_model(transform, end);
-                            let Some(direction) = normalize(std::array::from_fn(|axis| {
-                                placed_end[axis] - placed_start[axis]
-                            })) else {
-                                continue;
-                            };
-                            CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                                    Point3::new(
-                                        placed_start[0] + offset * transform.normal()[0],
-                                        placed_start[1] + offset * transform.normal()[1],
-                                        placed_start[2] + offset * transform.normal()[2],
-                                    ),
-                                    Vector3::from(direction),
-                                )
-                                .map_err(cadmpeg_core::CodecError::malformed)?,
-                            ))
-                        }
-                        ProfileGeometry::Arc { center, radius, .. }
-                        | ProfileGeometry::Circle { center, radius } => {
-                            let center = section_point_in_model(transform, [center.u, center.v]);
-                            let axis_sign = arc_axis_sign(reversed);
-                            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                                    Point3::new(
-                                        center[0] + offset * transform.normal()[0],
-                                        center[1] + offset * transform.normal()[1],
-                                        center[2] + offset * transform.normal()[2],
-                                    ),
-                                    Vector3::new(
-                                        axis_sign * transform.normal()[0],
-                                        axis_sign * transform.normal()[1],
-                                        axis_sign * transform.normal()[2],
-                                    ),
-                                    transform.u_axis_vector(),
-                                    radius.get(),
-                                )
-                                .map_err(cadmpeg_core::CodecError::malformed)?,
-                            ))
-                        }
-                        ProfileGeometry::Nurbs { .. } => {
-                            let Some(nurbs) =
-                                oriented_sketch_nurbs_curve(&sketch_geometry, reversed)
-                            else {
-                                continue;
-                            };
-                            let Some(placed) = placed_section_nurbs(transform, &nurbs) else {
-                                continue;
-                            };
-                            let Some(translated) = translated_nurbs_curve(
-                                &placed,
-                                [
-                                    offset * transform.normal()[0],
-                                    offset * transform.normal()[1],
-                                    offset * transform.normal()[2],
-                                ],
-                            ) else {
-                                continue;
-                            };
-                            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(translated))
-                        }
-                    };
                     source_carriers.admit_curve(ctx, ir, Curve::new(copy_id!(curve_id), curve))?;
-                    let param_range = match geometry {
-                        ProfileGeometry::Line { .. } => {
-                            Some([0.0, (end[0] - start[0]).hypot(end[1] - start[1])])
-                        }
-                        ProfileGeometry::Arc {
-                            start_angle,
-                            end_angle,
-                            ..
-                        } => oriented_arc_range(reversed, start_angle.get(), end_angle.get()),
-                        ProfileGeometry::Circle { .. } => {
-                            Some(IncreasingParameterInterval::TURN.endpoints())
-                        }
-                        ProfileGeometry::Nurbs { .. } => {
-                            oriented_sketch_nurbs_curve(&sketch_geometry, reversed)
-                                .and_then(|nurbs| nurbs_intrinsic_parameter_range(&nurbs))
-                                .map(cadmpeg_ir::scalar::FiniteReal::raw_array)
-                        }
-                    };
                     ctx.charge_entities(1, "admit Creo model edges")?;
                     source_carriers.admit_edge(
                         ctx,
@@ -555,8 +640,11 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             )),
                             ..Edge::new(
                                 copy_id!(edge_id),
-                                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), param_range)
-                                    .map_err(cadmpeg_core::CodecError::malformed)?,
+                                cadmpeg_ir::topology::EdgeCarrier::new(
+                                    Some(curve_id),
+                                    entity.param_range,
+                                )
+                                .map_err(cadmpeg_core::CodecError::malformed)?,
                             )
                         },
                     )?;
@@ -564,7 +652,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 }
                 let curve_id = extrusion_id!(CurveId, "curve:{}:{}:vertical", profile_index, index);
                 let edge_id = extrusion_id!(EdgeId, "edge:{}:{}:vertical", profile_index, index);
-                let origin = section_point_in_model(transform, start);
+                let origin = section_point_in_model(transform, entity.start);
                 source_carriers.admit_curve(
                     ctx,
                     ir,
@@ -636,9 +724,13 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     .map_err(cadmpeg_core::CodecError::malformed)?,
                 ),
             });
-            let caps = &cap_pcurves[profile_index];
             for ring_index in 0..count {
-                let edge_index = count - 1 - ring_index;
+                let edge_index = count
+                    .checked_sub(1)
+                    .and_then(|last| last.checked_sub(ring_index))
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("bottom cap edge index overflow")
+                    })?;
                 let id = copy_id!(bottom_coedges[ring_index]);
                 let bottom_pcurve = add_extrusion_pcurve(
                     ctx,
@@ -654,7 +746,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             edge_index
                         ),
                         source_offset: transform.offset,
-                        geometry: caps[edge_index].clone(),
+                        geometry: profile[edge_index].cap_pcurve.clone(),
                     },
                 )?;
                 ctx.charge_entities(1, "admit Creo model coedges")?;
@@ -692,7 +784,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                             ring_index
                         ),
                         source_offset: transform.offset,
-                        geometry: caps[ring_index].clone(),
+                        geometry: profile[ring_index].cap_pcurve.clone(),
                     },
                 )?;
                 ctx.charge_entities(1, "admit Creo model coedges")?;
@@ -717,41 +809,19 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 )?;
             }
 
-            for (index, entity) in profile.iter().enumerate() {
-                let geometry = entity.geometry();
-                let Some(sketch_geometry) = geometry.to_sketch() else {
-                    continue;
-                };
-                let start = entity.start();
-
-                let next = (index + 1) % count;
+            for (index, entity) in profile.into_iter().enumerate() {
+                let next = index
+                    .checked_add(1)
+                    .and_then(|next| next.checked_rem(count))
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("profile side index overflow")
+                    })?;
                 let surface_id =
                     extrusion_id!(SurfaceId, "surface:{}:side:{}", profile_index, index);
-                let mut refusal = LaneRefusals::new();
-                let record =
-                    format!("extrusion feature {feature_id} profile {profile_index} side {index}");
-                let mut diagnostics = LaneRefusalContext::new(&record, &mut refusal);
-                let surface_geometry = extrusion_brep_side_surface(
-                    transform,
-                    &sketch_geometry,
-                    profile[index].reversed(),
-                    [start, profile[index].end()],
-                    span,
-                    &mut diagnostics,
-                );
-                let records = refusal.take_records();
-                if !records.is_empty() {
-                    return Err(cadmpeg_core::CodecError::malformed(refused_lane_message(
-                        &record, &records,
-                    )));
-                }
-                let Some(surface_geometry) = surface_geometry else {
-                    break;
-                };
                 source_carriers.admit_surface(
                     ctx,
                     ir,
-                    Surface::new(copy_id!(surface_id), surface_geometry),
+                    Surface::new(copy_id!(surface_id), entity.side_surface),
                 )?;
                 let face_id = extrusion_id!(FaceId, "face:{}:side:{}", profile_index, index);
                 let loop_id = extrusion_id!(LoopId, "loop:{}:side:{}", profile_index, index);
@@ -789,16 +859,19 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     (copy_id!(top_edges[index]), Sense::Reversed),
                     (copy_id!(vertical_edges[index]), Sense::Reversed),
                 ];
-                let side_uvs = extrusion_side_uvs(
-                    &sketch_geometry,
-                    profile[index].reversed(),
-                    start,
-                    profile[index].end(),
-                    span,
-                );
                 for use_index in 0..4 {
                     let radial_next = match use_index {
-                        0 => copy_id!(bottom_coedges[count - 1 - index]),
+                        0 => {
+                            let bottom_index = count
+                                .checked_sub(1)
+                                .and_then(|last| last.checked_sub(index))
+                                .ok_or_else(|| {
+                                    cadmpeg_core::CodecError::malformed(
+                                        "bottom coedge index overflow",
+                                    )
+                                })?;
+                            copy_id!(bottom_coedges[bottom_index])
+                        }
                         1 => extrusion_id!(
                             CoedgeId,
                             "coedge:{}:{}:side-vertical-in",
@@ -829,8 +902,11 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                                 use_index
                             ),
                             source_offset: transform.offset,
-                            geometry: line_pcurve(side_uvs[use_index][0], side_uvs[use_index][1])
-                                .ok_or_else(|| {
+                            geometry: line_pcurve(
+                                entity.side_uvs[use_index][0],
+                                entity.side_uvs[use_index][1],
+                            )
+                            .ok_or_else(|| {
                                 cadmpeg_core::CodecError::malformed(
                                     "extrusion pcurve geometry is invalid",
                                 )
@@ -860,7 +936,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         copy_id!(face_id),
                         copy_id!(shell_id),
                         surface_id,
-                        side_sense(&sketch_geometry, entity.reversed()),
+                        entity.side_sense,
                         cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
                     ),
                 );
@@ -898,7 +974,9 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         ));
         ctx.charge_entities(1, "admit Creo model bodies")?;
         source_carriers.admit_body(ir, Body::new(body_id, BodyKind::Solid))?;
-        transferred += 1;
+        transferred = transferred.checked_add(1).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("extrusion B-rep transfer count overflow")
+        })?;
     }
     Ok(transferred)
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The Inventor compound container and the streams that it opens.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
 
@@ -63,8 +64,6 @@ const PRESENTATION_SUBTYPE_GUID: &str = "76283a80-50dd-11d3-a7e3-00c04f79d7bc";
 const FMTID_DESIGN_TRACKING: [u8; 16] = [
     0x0f, 0x3f, 0x85, 0x32, 0x44, 0x34, 0xd1, 0x11, 0x9e, 0x93, 0x00, 0x60, 0xb0, 0x3c, 0x1c, 0xa6,
 ];
-
-const REFERENCE_STREAM_READ_LIMIT: usize = 262_144;
 
 pub(crate) fn is_inventor_class(class: CompoundClassId) -> bool {
     matches!(
@@ -153,6 +152,9 @@ pub(crate) struct InventorContainer<'a> {
     pub(crate) property_sets: Vec<PropertySetDescriptor<'a>>,
     pub(crate) protein: ProteinState<'a>,
     pub(crate) ufrx: UfrxState<'a>,
+    /// The model file names that the reference streams of a drawing or a
+    /// presentation state, each once.
+    pub(crate) reference_models: Vec<String>,
     pub(crate) streams: StreamLedger<'a>,
 }
 
@@ -178,17 +180,27 @@ impl<'a> InventorContainer<'a> {
         let protein = parse_protein(ctx, &snapshot, &mut streams)?;
         let ufrx = parse_ufrx(ctx, &snapshot, &mut streams, &rse.document_kind())?;
         let property_sets = property_set_inventory(ctx, &snapshot, &mut streams)?;
-        streams.inventory_rest(&snapshot, |entry, bytes| {
-            stream_part(entry, "compound-stream")(bytes)
-        })?;
-        Ok(Self {
+        let mut container = Self {
             snapshot,
             rse,
             property_sets,
             protein,
             ufrx,
+            reference_models: Vec::new(),
             streams,
-        })
+        };
+        if matches!(
+            container.document_kind(),
+            DocumentKind::Drawing | DocumentKind::Presentation
+        ) {
+            container.read_reference_models(ctx)?;
+        }
+        container
+            .streams
+            .inventory_rest(&container.snapshot, |entry, bytes| {
+                stream_part(entry, "compound-stream")(bytes)
+            })?;
+        Ok(container)
     }
 
     pub(crate) fn document_kind(&self) -> DocumentKind {
@@ -272,39 +284,38 @@ impl<'a> InventorContainer<'a> {
         }
     }
 
-    /// Extracts deduplicated Inventor model filenames (`.ipt`, `.iam`, `.ipn`,
-    /// `.idw`) from dedicated OLE2 reference streams (`RSeStorage/RefdFiles/*`
-    /// or `RefdFiles` / `ModelReferences` / `References` streams).
-    pub(crate) fn referenced_stream_models(
-        &self,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<Vec<String>, CodecError> {
+    /// Reads the Inventor model file names (`.ipt`, `.iam`, `.ipn`, `.idw`)
+    /// from the reference streams (`RSeStorage/RefdFiles/*`, and `RefdFiles`,
+    /// `ModelReferences` and `References` streams).
+    fn read_reference_models(&mut self, ctx: &DecodeContext<'a>) -> Result<(), CodecError> {
         let mut seen = BTreeSet::new();
-        let mut results = Vec::new();
         for entry in self.snapshot.entries() {
             let CompoundEntry::Stream(stream) = entry else {
                 continue;
             };
-            if !is_model_reference_stream(stream.path()) {
-                continue;
-            }
-            if stream.logical_size() == 0
-                || stream.logical_size()
-                    > cadmpeg_core::decode::u64_from_index(REFERENCE_STREAM_READ_LIMIT)
+            if !is_model_reference_stream(stream.path())
+                || self.streams.failure(stream.id()).is_some()
             {
                 continue;
             }
-            let Some(view) = cadmpeg_core::error::readable(self.snapshot.open(ctx, stream))? else {
-                continue;
-            };
-            for candidate in extract_model_filenames(view.window()) {
-                let key = candidate.to_ascii_lowercase();
-                if seen.insert(key) {
-                    results.push(candidate);
-                }
-            }
+            let names = self.streams.read(
+                ctx,
+                &self.snapshot,
+                stream,
+                stream_part(stream, "compound-stream"),
+                |view| {
+                    let mut names = Vec::new();
+                    for name in model_filenames(view.window()) {
+                        if seen.insert(name.to_ascii_lowercase()) {
+                            names.push(ctx.retain_text(&name, "retain Inventor reference name")?);
+                        }
+                    }
+                    Ok(names)
+                },
+            )?;
+            self.reference_models.extend(names.into_iter().flatten());
         }
-        Ok(results)
+        Ok(())
     }
 
     pub(crate) fn give_ups(
@@ -344,62 +355,50 @@ fn is_model_reference_stream(path: &str) -> bool {
         || leaf.eq_ignore_ascii_case("References")
 }
 
-fn has_inventor_model_extension(value: &str) -> bool {
-    value.rsplit_once('.').is_some_and(|(stem, ext)| {
-        !stem.is_empty()
-            && (ext.eq_ignore_ascii_case("ipt")
-                || ext.eq_ignore_ascii_case("iam")
-                || ext.eq_ignore_ascii_case("ipn")
-                || ext.eq_ignore_ascii_case("idw"))
-    })
-}
-
 fn is_valid_path_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '\\' | ':' | ' ' | '(' | ')')
 }
 
-fn extract_model_filenames(bytes: &[u8]) -> Vec<String> {
-    let mut found = Vec::new();
-    // 1. Scan NUL-separated or length-bounded UTF-16LE runs.
-    for alignment in [0_usize, 1] {
-        let mut units = Vec::new();
-        let mut index = alignment;
-        while index + 1 < bytes.len() {
-            let unit = u16::from(bytes[index]) | (u16::from(bytes[index + 1]) << 8);
-            index += 2;
-            if let Some(ch) = char::from_u32(u32::from(unit)).filter(|ch| is_valid_path_char(*ch)) {
-                units.push(ch);
-            } else {
-                collect_model_candidate(&units, &mut found);
-                units.clear();
-            }
-        }
-        collect_model_candidate(&units, &mut found);
-    }
-    // 2. Scan ASCII / UTF-8 runs.
-    let mut ascii = Vec::new();
-    for &byte in bytes {
-        let ch = char::from(byte);
-        if byte.is_ascii() && is_valid_path_char(ch) {
-            ascii.push(ch);
-        } else {
-            collect_model_candidate(&ascii, &mut found);
-            ascii.clear();
-        }
-    }
-    collect_model_candidate(&ascii, &mut found);
-    found
+/// The model file names in the UTF-16LE text of `bytes` at each alignment,
+/// then those in its ASCII text.
+fn model_filenames(bytes: &[u8]) -> impl Iterator<Item = String> + '_ {
+    let ascii = |byte: &u8| Some(char::from(*byte)).filter(|ch| is_valid_path_char(*ch));
+    let unit = move |[low, high]: &[u8; 2]| ascii(low).filter(|_| *high == 0);
+    [0_usize, 1]
+        .into_iter()
+        .flat_map(move |alignment| {
+            let (pairs, _) = bytes.get(alignment..).unwrap_or(&[]).as_chunks::<2>();
+            pairs
+                .split(move |pair| unit(pair).is_none())
+                .filter_map(move |run| model_filename(run, unit))
+        })
+        .chain(
+            bytes
+                .split(move |byte| ascii(byte).is_none())
+                .filter_map(move |run| model_filename(run, ascii)),
+        )
 }
 
-fn collect_model_candidate(chars: &[char], out: &mut Vec<String>) {
-    if chars.len() < 5 {
-        return;
+/// The text of `run` without outer spaces, if it is a model file name.
+fn model_filename<T>(run: &[T], read: impl Fn(&T) -> Option<char>) -> Option<String> {
+    let inner = |item: &T| read(item).is_some_and(|ch| ch != ' ');
+    let start = run.iter().position(inner)?;
+    let last = run.iter().rposition(inner)?;
+    let (stem, extension) = run.get(start..=last)?.split_last_chunk::<4>()?;
+    let extension = extension.iter().filter_map(&read).collect::<String>();
+    if stem.is_empty()
+        || ![".ipt", ".iam", ".ipn", ".idw"]
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    {
+        return None;
     }
-    let text: String = chars.iter().collect();
-    let trimmed = text.trim();
-    if has_inventor_model_extension(trimmed) {
-        out.push(trimmed.to_owned());
-    }
+    Some(
+        stem.iter()
+            .filter_map(read)
+            .chain(extension.chars())
+            .collect(),
+    )
 }
 
 pub(crate) fn deviation_losses(

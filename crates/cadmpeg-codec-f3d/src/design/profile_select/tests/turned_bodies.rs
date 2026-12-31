@@ -106,6 +106,7 @@ fn bind_about(
         axis,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere,
     }];
     let resolution = SketchProfileResolution {
@@ -113,13 +114,15 @@ fn bind_about(
         histories: &histories,
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
     };
+    let header_index =
+        crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
     let bound = with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ProfileGeometryWork::new(),
             scan,
             &mut groups,
-            &headers,
+            &header_index,
             &resolution,
             (std::slice::from_ref(&scope), &mut revolutions),
         )

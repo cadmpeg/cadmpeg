@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Definition-local poses from direct operation-table paths (spec §1.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
@@ -199,19 +201,20 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     if !name.is_ascii() {
         return None;
     }
-    let end = at.checked_add(prefix)?;
-    if body.get(at..end)?.iter().any(|b| *b != 0) {
+    if cadmpeg_core::bytes::take_at(body, &mut at, prefix)?
+        .iter()
+        .any(|b| *b != 0)
+    {
         return None;
     }
-    at = end;
     let deps = View::u32_le_at(body, at)?;
-    at += 4;
+    at = at.checked_add(4)?;
     bounded_len(u64::from(deps), 1, body.len().checked_sub(at)?)?;
     for _ in 0..deps {
         take_owned_reference(body, &mut at)?;
     }
     let path_count = View::u32_le_at(body, at)?;
-    at += 4;
+    at = at.checked_add(4)?;
     bounded_len(u64::from(path_count), 11, body.len().checked_sub(at)?)?;
     let mut path_record_indices = Vec::with_capacity(usize::try_from(path_count).ok()?);
     for _ in 0..path_count {
@@ -227,7 +230,7 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     }
     let mut path_numbers = Vec::new();
     if form == TableForm::PathOrdinals {
-        let ordinal_count = View::u32_le_at(body, at + 1)?;
+        let ordinal_count = View::u32_le_at(body, at.checked_add(1)?)?;
         let admitted = match *body.get(at)? {
             PATH_ORDINAL_FIELD => ordinal_count == path_count,
             EMPTY_PATH_ORDINAL_FIELD => path_count == 0,
@@ -236,11 +239,11 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
         if !admitted {
             return None;
         }
-        at += 5;
+        at = at.checked_add(5)?;
         bounded_len(u64::from(ordinal_count), 4, body.len().checked_sub(at)?)?;
         for _ in 0..ordinal_count {
             path_numbers.push(View::u32_le_at(body, at)?);
-            at += 4;
+            at = at.checked_add(4)?;
         }
     }
     let mut reference = take_owned_reference(body, &mut at)?;
@@ -293,7 +296,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<ParsedTable> {
             path_ordinal: header.path_numbers.first().copied(),
             crosses_segment: header.crosses_segment,
             applied_count: u32::try_from(cursor).ok()?.checked_add(1)?,
-            rolled_back: cursor + 1 < entries.len(),
+            rolled_back: cursor.checked_add(1)? < entries.len(),
             current_flags: current.flags,
         })
     })
@@ -369,21 +372,26 @@ pub(crate) struct StreamPoseHistories {
 
 impl StreamPoseHistories {
     /// Adds the table with the poses `history`, or one that no grammar reads.
-    fn add(&mut self, history: Option<PoseHistory>) {
+    fn add(&mut self, history: Option<PoseHistory>) -> Result<(), CodecError> {
         match history {
             Some(history) if !history.entries.is_empty() => self.histories.push(history),
             Some(history)
                 if history.path_record_indices.is_empty() && history.path_numbers.is_empty() => {}
-            _ => self.unread += 1,
+            _ => {
+                self.unread = self.unread.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("F3D unread operation-table count overflow")
+                })?;
+            }
         }
+        Ok(())
     }
 }
 
 /// The cursor and the entry run at `at`, which ends the table.
 fn parse_entries(body: &[u8], mut at: usize) -> Option<(Option<usize>, Vec<PoseEntry>)> {
     let cursor = View::u32_le_at(body, at)?;
-    let count = View::u32_le_at(body, at + 4)?;
-    at += 8;
+    let count = View::u32_le_at(body, at.checked_add(4)?)?;
+    at = at.checked_add(8)?;
     let cursor = match cursor {
         u32::MAX => None,
         cursor if cursor < count => Some(usize::try_from(cursor).ok()?),
@@ -392,20 +400,20 @@ fn parse_entries(body: &[u8], mut at: usize) -> Option<(Option<usize>, Vec<PoseE
     let count = bounded_len(u64::from(count), 14, body.len().checked_sub(at)?)?;
     let mut entries = Vec::with_capacity(count);
     for _ in 0..count {
-        let flags = [*body.get(at)?, *body.get(at + 1)?];
+        let flags = [*body.get(at)?, *body.get(at.checked_add(1)?)?];
         if !matches!(flags, [0 | 1, 0] | [1, 1]) {
             return None;
         }
-        at += 2;
+        at = at.checked_add(2)?;
         let (operation_record_index, _) = take_owned_reference(body, &mut at)?.into_local()?;
         let matrix = match body.get(at)? {
             1 => {
-                at += 1;
+                at = at.checked_add(1)?;
                 IDENTITY_ROWS
             }
             0 => {
-                let matrix = decode_matrix::<XrefPlacementTransform>(body, at + 1)?;
-                at += 129;
+                let matrix = decode_matrix::<XrefPlacementTransform>(body, at.checked_add(1)?)?;
+                at = at.checked_add(129)?;
                 matrix
             }
             _ => return None,
@@ -434,6 +442,78 @@ pub(crate) fn parse_history(body: &[u8], version: u32) -> Option<PoseHistory> {
     });
     let history = matches.next()?;
     matches.next().is_none().then_some(history)
+}
+
+/// The operation of the final entry of each operation table that gives a pose.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct LastOperations {
+    /// By stream and record of the placed occurrence, then by the occurrence
+    /// path of the table. `None` where several tables store one path.
+    by_target: BTreeMap<(String, u64), BTreeMap<Vec<u64>, Option<u64>>>,
+}
+
+impl LastOperations {
+    pub(crate) fn read(scan: &crate::container::ContainerScan<'_>) -> Result<Self, CodecError> {
+        let numbers = occurrence_numbers(scan)?;
+        let mut last = Self::default();
+        for_each_table(scan, |stream, _, record| {
+            if let Some(history) = record.and_then(|(version, body)| parse_history(body, version)) {
+                last.add(
+                    cadmpeg_f3d_native::ids::native_scope(stream),
+                    &history,
+                    &numbers,
+                );
+            }
+            Ok(())
+        })?;
+        Ok(last)
+    }
+
+    /// Adds the table with the poses `history` of the Design stream with the
+    /// native scope `stream`.
+    pub(crate) fn add(
+        &mut self,
+        stream: String,
+        history: &PoseHistory,
+        numbers: &BTreeMap<u32, u64>,
+    ) {
+        let path = if history.path_record_indices.is_empty() {
+            let records = history.path_numbers.iter();
+            records.map(|number| numbers.get(number).copied()).collect()
+        } else {
+            Some(history.path_record_indices.clone())
+        };
+        let entry = history
+            .cursor
+            .and_then(|cursor| history.entries.get(cursor));
+        let (Some(path), Some(entry)) = (path, entry.filter(|entry| !entry.removed())) else {
+            return;
+        };
+        let Some(&target) = path.last() else {
+            return;
+        };
+        self.by_target
+            .entry((stream, target))
+            .or_default()
+            .entry(path)
+            .and_modify(|operation| *operation = None)
+            .or_insert(Some(entry.operation_record_index));
+    }
+
+    /// The last operation that gave the occurrence `placement` of `stream` a
+    /// pose: that of the table whose path is the placement alone, or else of
+    /// the only table that names it.
+    pub(crate) fn of(&self, stream: &str, placement: u64) -> Option<u64> {
+        let tables = self.by_target.get(&(stream.to_owned(), placement))?;
+        if let Some(operation) = tables.get([placement].as_slice()) {
+            return *operation;
+        }
+        let mut operations = tables.values();
+        match (operations.next(), operations.next()) {
+            (Some(operation), None) => *operation,
+            _ => None,
+        }
+    }
 }
 
 fn class_tag(body: &[u8]) -> Option<&str> {
@@ -537,7 +617,7 @@ fn read_histories(
             cadmpeg_core::decode::u64_from_index(entries),
             "read F3D operation-table poses",
         )?;
-        found.add(history);
+        found.add(history)?;
         Ok(())
     })?;
     if streams.is_empty() {
@@ -638,24 +718,24 @@ fn instance_number(body: &[u8], entity: u64) -> Option<(u32, u64)> {
     const INDEXED_HEADER: usize = 11;
     class_tag(body)?;
     if u64::from(View::u32_le_at(body, header::RECORD_INDEX)?) != entity
-        || body.get(INDEXED_HEADER..INDEXED_HEADER + 4)? != [0; 4]
+        || body.get(INDEXED_HEADER..INDEXED_HEADER.checked_add(4)?)? != [0; 4]
     {
         return None;
     }
-    let (_, after_name) = lp_ascii_strict(body, INDEXED_HEADER + 4, 0..=64)?;
-    if body.get(after_name..after_name + 3)? != [0; 3] {
+    let (_, after_name) = lp_ascii_strict(body, INDEXED_HEADER.checked_add(4)?, 0..=64)?;
+    if body.get(after_name..after_name.checked_add(3)?)? != [0; 3] {
         return None;
     }
-    let mut at = after_name + 3;
+    let mut at = after_name.checked_add(3)?;
     let names = View::u32_le_at(body, at)?;
-    at += 4;
+    at = at.checked_add(4)?;
     for _ in 0..bounded_len(u64::from(names), 5, body.len().checked_sub(at)?)? {
         at = lp_ascii_strict(body, at, 1..=64)?.1;
     }
     if body.get(at) != Some(&0) {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     if take_owned_reference(body, &mut at)?.into_local()? != (entity, None) {
         return None;
     }
@@ -669,7 +749,7 @@ fn instance_number(body: &[u8], entity: u64) -> Option<(u32, u64)> {
     if body.get(at) != Some(&0) {
         return None;
     }
-    at += 1;
+    at = at.checked_add(1)?;
     let cadmpeg_f3d_native::bytes::Reference::CrossSegment { target, .. } =
         take_owned_reference(body, &mut at)?
     else {

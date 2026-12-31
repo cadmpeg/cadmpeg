@@ -2225,7 +2225,7 @@
                 "target": "iges:entity:directory#3"
               },
               {
-                "expected": "type-214-form-1-through-12",
+                "expected": "type-214-form-4",
                 "kind": "parameter",
                 "parameter_index": 5,
                 "raw_pointer": 9,

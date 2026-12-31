@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::HistoryDraft;
 use crate::design::test_support::{
     component_naming_space, placed_sketch, synthetic_feature_timelines,
 };
@@ -28,6 +29,7 @@ struct Document {
     implicit_roots: BTreeSet<ProductDefinitionId>,
     components: HashMap<String, StoredOwner>,
     changed: BTreeMap<String, HistoryOwner>,
+    settled: Option<ScopeHistories>,
 }
 impl Document {
     fn new(scopes: impl IntoIterator<Item = (u32, DesignFeatureKind)>) -> Self {
@@ -57,6 +59,7 @@ impl Document {
             implicit_roots: BTreeSet::new(),
             components: HashMap::new(),
             changed: BTreeMap::new(),
+            settled: None,
         }
     }
 
@@ -95,9 +98,29 @@ impl Document {
         self.scope(record).output_bodies.push(body);
     }
 
+    fn derived_histories(&self) -> HistoryDraft {
+        let native = &self.native;
+        crate::history::scope_histories::read(
+            &native.design_parameter_scopes,
+            &native.design_body_bindings,
+            &native.design_body_recipe_operands,
+            crate::history::edge_recipe_scope::Sources {
+                operands: &native.design_edge_operands,
+                recipes: &native.construction_recipes,
+                tags: &native.persistent_subentity_tags,
+                primary_brep: None,
+            },
+            &native.asm_histories,
+            &native.design_feature_timelines,
+            &mut Vec::new(),
+        )
+    }
+
     fn read(&self) -> (Vec<Owned>, Vec<LossNote>) {
         let mut losses = Vec::new();
+        let made = crate::test_support::producers::made_bodies(&self.native);
         let sources = Sources {
+            made: &made,
             sketches: &self.sketches,
             definitions: &self.definitions,
             bodies: &[],
@@ -122,20 +145,10 @@ impl Document {
             },
             &mut Vec::new(),
         );
-        let scope_histories = crate::history::scope_histories::bind_scope_histories(
-            &native.design_parameter_scopes,
-            &native.design_body_bindings,
-            &native.design_body_recipe_operands,
-            crate::history::edge_recipe_scope::Sources {
-                operands: &native.design_edge_operands,
-                recipes: &native.construction_recipes,
-                tags: &native.persistent_subentity_tags,
-                primary_brep: None,
-            },
-            &native.asm_histories,
-            &native.design_feature_timelines,
-            &mut Vec::new(),
-        );
+        let scope_histories = self
+            .settled
+            .clone()
+            .unwrap_or_else(|| self.derived_histories().settle(&[]));
         let owned =
             super::read(native, &sources, &parameters, &scope_histories, &mut losses).unwrap();
         (owned, losses)
@@ -590,18 +603,19 @@ fn changed(
     inactive: &[u32],
     owners: &[PairOwner],
 ) -> BTreeMap<String, HistoryOwner> {
-    let scope_histories = document
-        .native
-        .design_parameter_scopes
-        .iter()
-        .filter(|scope| bound.contains(&scope.record_index))
-        .map(|scope| {
-            (
-                scope.id.clone(),
-                "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
-            )
-        })
-        .collect();
+    let scope_histories = crate::test_support::history::settled_histories(
+        document
+            .native
+            .design_parameter_scopes
+            .iter()
+            .filter(|scope| bound.contains(&scope.record_index))
+            .map(|scope| {
+                (
+                    scope.id.clone(),
+                    "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
+                )
+            }),
+    );
     let history_owners = owners
         .iter()
         .map(|owner| {
@@ -621,12 +635,19 @@ fn changed(
             )
         })
         .collect();
-    let inactive_outputs = document
+    let made = document
         .native
         .design_parameter_scopes
         .iter()
         .filter(|scope| inactive.contains(&scope.record_index))
-        .map(|scope| scope.id.clone())
+        .map(|scope| {
+            let made = Made::Changed {
+                bodies: Vec::new(),
+                unbound: Vec::new(),
+                inactive: true,
+            };
+            (scope.id.clone(), made)
+        })
         .collect();
     changed_histories(
         &document.native,
@@ -636,7 +657,7 @@ fn changed(
             sketches: &document.sketches,
             parameters: &[],
             scope_histories: &scope_histories,
-            inactive_outputs: &inactive_outputs,
+            made: &made,
             history_owners: &history_owners,
         },
     )
@@ -738,11 +759,12 @@ fn history_state(history: &str, state_id: i64, node: i64) -> crate::test_support
         Vec::new(),
     )
 }
-#[test]
-fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
-    let mut document =
-        Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
-    for (record, previous, state) in [(20, 1, 2), (40, 2, 3), (50, 1, 5)] {
+fn with_history_chain(
+    document: &mut Document,
+    steps: &[(u32, i64, i64)],
+    histories: &[(&str, &[i64])],
+) {
+    for &(record, previous, state) in steps {
         document
             .scope(record)
             .try_edit(|draft| {
@@ -752,26 +774,30 @@ fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
             })
             .unwrap();
     }
-    document.native.asm_histories = vec![
-        crate::test_support::history::history(
-            "a".into(),
-            0,
-            None,
-            false,
-            vec![
-                history_state("a", 3, 0),
-                history_state("a", 2, 1),
-                history_state("a", 1, 2),
-            ],
-        ),
-        crate::test_support::history::history(
-            "b".into(),
-            0,
-            None,
-            false,
-            vec![history_state("b", 5, 0), history_state("b", 1, 1)],
-        ),
-    ];
+    document.native.asm_histories = histories
+        .iter()
+        .map(|&(name, state_ids)| {
+            let states = state_ids
+                .iter()
+                .enumerate()
+                .map(|(node_index, &state_id)| {
+                    history_state(name, state_id, i64::try_from(node_index).unwrap())
+                })
+                .collect();
+            crate::test_support::history::history(name.into(), 0, None, false, states)
+        })
+        .collect();
+}
+
+#[test]
+fn product_history_owner_follows_the_component_that_creates_the_edited_body() {
+    let mut document =
+        Document::new([20, 40, 50].map(|record| (record, DesignFeatureKind::Extrude)));
+    with_history_chain(
+        &mut document,
+        &[(20, 1, 2), (40, 2, 3), (50, 1, 5)],
+        &[("a", &[3, 2, 1]), ("b", &[5, 1])],
+    );
     assert_eq!(document.owner(20), Some(0));
     assert_eq!(document.owner(40), Some(0));
     assert_eq!(document.owner(50), Some(1));

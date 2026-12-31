@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
 use cadmpeg_f3d_native::records::feature::direction_frame::DesignDirectionFrame;
@@ -211,26 +213,35 @@ fn normal_at_point_inputs(
         }
 }
 
-fn scalar_option(
-    options: &mut NativeOptions,
-    key: cadmpeg_ir::design::names::CodecName,
-    value: ReadField<FiniteReal>,
-) {
-    if let ReadField::Value(value) = value {
-        options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+trait IntoAxisOption {
+    fn into_axis_option(self) -> NativeOption;
+}
+
+impl IntoAxisOption for FiniteReal {
+    fn into_axis_option(self) -> NativeOption {
+        NativeOption::Real(Dimension::Literal(self))
     }
 }
 
-fn integer_option(
+impl IntoAxisOption for u32 {
+    fn into_axis_option(self) -> NativeOption {
+        NativeOption::Integer(Dimension::Literal(i64::from(self)))
+    }
+}
+
+impl IntoAxisOption for u8 {
+    fn into_axis_option(self) -> NativeOption {
+        NativeOption::Integer(Dimension::Literal(i64::from(self)))
+    }
+}
+
+fn insert_option<T: IntoAxisOption>(
     options: &mut NativeOptions,
     key: cadmpeg_ir::design::names::CodecName,
-    value: ReadField<u32>,
+    value: ReadField<T>,
 ) {
     if let ReadField::Value(value) = value {
-        options.insert(
-            key,
-            NativeOption::Integer(Dimension::Literal(i64::from(value))),
-        );
+        options.insert(key, value.into_axis_option());
     }
 }
 
@@ -335,10 +346,14 @@ pub(crate) fn read(
         ) => Some(inputs),
         _ => None,
     };
-    let count = run.map_or(0, |v| v.references.len()) + 1;
+    let count = run
+        .map_or(0_usize, |v| v.references.len())
+        .checked_add(1_usize)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input count overflow"))?;
     let width = std::mem::size_of::<ConstructionInput>()
-        + std::mem::size_of::<Option<[f64; 3]>>()
-        + std::mem::size_of::<Picked>();
+        .checked_add(std::mem::size_of::<Option<[f64; 3]>>())
+        .and_then(|sum| sum.checked_add(std::mem::size_of::<Picked>()))
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input width overflow"))?;
     let bytes = count
         .checked_mul(width)
         .ok_or_else(|| cadmpeg_core::CodecError::malformed("WorkAxis input allocation overflow"))?;
@@ -383,12 +398,12 @@ pub(crate) fn read(
             tangent,
             inputs: run,
         }) => {
-            integer_option(
+            insert_option(
                 &mut axis.native_options,
                 cadmpeg_ir::codec_name!("f3d:bounding_box_index"),
                 *bounding_box_index,
             );
-            integer_option(
+            insert_option(
                 &mut axis.native_options,
                 cadmpeg_ir::codec_name!("f3d:reference_type"),
                 *reference_type,
@@ -400,15 +415,13 @@ pub(crate) fn read(
             .into_iter()
             .zip(point_parameters)
             {
-                scalar_option(&mut axis.native_options, key, *value);
+                insert_option(&mut axis.native_options, key, *value);
             }
-            if let ReadField::Value(prefix) = tangent_prefix {
-                integer_option(
-                    &mut axis.native_options,
-                    cadmpeg_ir::codec_name!("f3d:tangent_prefix"),
-                    ReadField::Value(u32::from(*prefix)),
-                );
-            }
+            insert_option(
+                &mut axis.native_options,
+                cadmpeg_ir::codec_name!("f3d:tangent_prefix"),
+                *tangent_prefix,
+            );
             for ((index, value), key) in tangent.iter().enumerate().zip([
                 cadmpeg_ir::codec_name!("f3d:tangent_0"),
                 cadmpeg_ir::codec_name!("f3d:tangent_1"),

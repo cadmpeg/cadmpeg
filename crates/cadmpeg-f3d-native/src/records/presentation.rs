@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable Design identities and library markers for body presentation records.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::bytes::{is_guid_prefix, lp_utf16_bounded};
 
@@ -11,10 +12,10 @@ pub fn visual_token(value: &str) -> Option<usize> {
         return None;
     }
     let mut suffix = &value[GUID_LEN..];
-    let mut post_2015_revisions = 0;
+    let mut post_2015_revisions: usize = 0;
     while let Some(rest) = suffix.strip_prefix(POST_2015_SUFFIX) {
         suffix = rest;
-        post_2015_revisions += 1;
+        post_2015_revisions = post_2015_revisions.checked_add(1)?;
     }
     suffix.is_empty().then_some(post_2015_revisions)
 }
@@ -40,7 +41,6 @@ pub const BODY_SCENE_NODE_TYPE_GUID: &str = "702b9cd2-537c-429e-8cc4-22beeeb98c3
 pub const BODY_SCENE_NODE_TYPE_VERSION: u32 = 1;
 
 pub const BROWSER_NODE_TYPE_GUID: &str = "D26351F0-5940-4D23-AA20-2C35475A6D9E";
-pub const BROWSER_NODE_BASE_TYPE_GUID: &str = "CB844AB6-240D-4fc9-9C9F-3679DC896D6F";
 pub const BROWSER_NODE_TYPE_VERSION: u32 = 2;
 
 pub const BODY_PRESENTATION_MATERIAL_ENVELOPE_ID: &str = "D87FBE62-3B12-4CA8-9014-BAD31ABDB101";

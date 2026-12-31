@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode MetaStream-bounded common sheet-metal settings frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::sheet_metal_rule_record;
 use crate::container::ContainerScan;
@@ -14,9 +15,10 @@ use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::references::tagged_row;
 use cadmpeg_f3d_native::records::sheet_metal_settings::{
     slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
-    DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
-    SETTINGS_GUID, SETTINGS_VERSIONS,
+    DesignSheetMetalSettingsWire, V3RuleReferenceTail, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
+    SETTINGS_VERSIONS,
 };
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
@@ -367,13 +369,13 @@ fn parse_order(
     } else {
         None
     };
-    let mut inline_types = 0;
+    let mut inline_types = 0_u32;
     let mut reference = |view: &mut View<'_>| -> Option<Option<u64>> {
         if version != 1 {
             return local(view).ok();
         }
         let (target, inline_type) = typed_local(view, types)?;
-        inline_types += u32::from(inline_type);
+        inline_types = inline_types.checked_add(u32::from(inline_type))?;
         Some(target)
     };
     let (mask, mut inputs, rule) = match version {
@@ -455,7 +457,7 @@ fn parse_order(
     let paired_class = header(&mut view, frame.entity_id)?;
     if !registrations
         .get(tagged_row(paired_class)?)?
-        .is_type(PAIRED_GUID)
+        .is_type(DATA_MODEL_BASE_TYPE_GUID)
     {
         return None;
     }

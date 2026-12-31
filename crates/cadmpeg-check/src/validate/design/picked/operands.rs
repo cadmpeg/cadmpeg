@@ -13,6 +13,7 @@ use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, OrderedSelection, Picked, Picks, Selection, SetSelection,
 };
+use cadmpeg_ir::queries::design::MemberKey;
 
 use super::super::constructions::input_selections;
 use super::super::matching::StateTopology;
@@ -75,20 +76,6 @@ impl<'a> Operands<'a> {
             Entity::Vertex(_) | Entity::Other => None,
         }
     }
-}
-
-fn holding_bodies<'a>(
-    topology: &StateTopology<'a>,
-    entity: Entity<'a>,
-) -> Option<BTreeSet<&'a str>> {
-    let bodies: BTreeSet<&'a str> = match entity {
-        Entity::Body(body) => BTreeSet::from([body]),
-        Entity::Face(face) => BTreeSet::from([topology.face_body(face)?.id.as_str()]),
-        Entity::Edge(edge) => topology.edge_bodies(edge),
-        Entity::Vertex(vertex) => topology.vertex_bodies(vertex),
-        Entity::Other => return None,
-    };
-    (!bodies.is_empty()).then_some(bodies)
 }
 
 fn connector_selections(connector: &JointConnector) -> Vec<&OrderedSelection> {
@@ -244,7 +231,7 @@ impl<'a> Probe<'_, 'a> {
                         .iter()
                         .try_fold(BTreeSet::new(), |mut held, groups| {
                             for entity in all_from(&topology, groups)? {
-                                held.extend(holding_bodies(&topology, entity)?);
+                                held.extend(topology.entity_bodies(entity.id()?)?);
                             }
                             Some(held)
                         });
@@ -319,15 +306,28 @@ impl<'a> Probe<'_, 'a> {
         if corners.at != Anchor::Input || !has_resolvable_picks(corners) {
             return;
         }
+        let readings = sheets::readings(self.index, MemberKey::Feature(self.feature.id.as_str()));
         let mut short = BTreeMap::new();
         for state in self.states(&corners.at) {
-            let Some(thinnest) = sheets::entering(
-                self.index,
-                self.feature.id.as_str(),
-                sheets::Reading::of(state.configuration),
-            )
-            .and_then(|entering| entering.thicknesses)
-            .and_then(|thicknesses| thicknesses.into_iter().reduce(f64::min)) else {
+            let Some(thinnest) = readings
+                .iter()
+                .copied()
+                .filter(|reading| {
+                    reading.configuration == state.configuration
+                        && reading.suppressed(self.index, self.feature) != Some(true)
+                        && self
+                            .index
+                            .records
+                            .definition_in(self.feature, reading.configuration, reading.arrangement)
+                            .is_some_and(|definition| std::ptr::eq(definition, self.definition))
+                })
+                .filter_map(|reading| {
+                    sheets::entering(self.index, self.feature.id.as_str(), reading)
+                        .and_then(|entering| entering.thicknesses)
+                        .and_then(|thicknesses| thicknesses.into_iter().reduce(f64::min))
+                })
+                .reduce(f64::max)
+            else {
                 continue;
             };
             let groups = resolve_selection_ids(&state.matcher, corners);

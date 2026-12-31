@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The BREP stream of the entities that a body operand selects, where the
-//! history of its scope is that of another stream.
+//! history of its scope is not known to be that of this stream.
 
 use super::binding_histories::scope_index;
 use super::body_recipe_operands::{
@@ -8,6 +8,7 @@ use super::body_recipe_operands::{
 };
 use super::brep_source::historical_brep_source;
 use super::{finalized_documents, projection_was_finalized};
+use crate::design::scope_histories::HistoryDraft;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::states::history_state_pair;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -24,7 +25,7 @@ pub(crate) fn bind(
     scopes: &[DesignParameterScope],
     naming_spaces: &[DesignComponentNamingSpace],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Vec<LossNote> {
     if projection_was_finalized(histories) {
         return Vec::new();
@@ -39,6 +40,14 @@ pub(crate) fn bind(
     if histories.len() < 2 {
         return Vec::new();
     }
+    let several_histories = |id: &str| {
+        let document = document_prefix(id);
+        histories
+            .iter()
+            .filter(|history| document_prefix(&history.id) == document)
+            .nth(1)
+            .is_some()
+    };
     let scopes_by_key = scope_index(scopes);
     let recipes = recipes_by_id(recipes);
     let mut read = Vec::new();
@@ -46,6 +55,7 @@ pub(crate) fn bind(
     for (position, operand) in operands.iter().enumerate() {
         if is_finalized(&operand.id)
             || (operand.resolved_body_slot.is_none() && operand.resolved_face_slot.is_none())
+            || !several_histories(&operand.id)
         {
             continue;
         }
@@ -92,17 +102,20 @@ pub(crate) fn bind(
             continue;
         };
         let held = &histories[history];
+        let bound = scope_histories.of(&scope.id);
         let source = historical_brep_source(&held.id).filter(|source| {
-            scope_histories
-                .get(&scope.id)
-                .and_then(|bound| historical_brep_source(bound))
-                .is_some_and(|bound| bound != *source)
+            bound
+                .and_then(historical_brep_source)
+                .is_none_or(|bound| bound != *source)
         });
         if by_state {
             let Some(source) = source else {
                 continue;
             };
-            let committer = committer(scopes, scope, held, scope_histories);
+            let committer = match committer(scopes, scope, held, scope_histories) {
+                Committer::Other if bound.is_none() => Committer::Unknown,
+                committer => committer,
+            };
             if committer != Committer::Scope {
                 let slot = links
                     .get_or_init(|| LastBodyLinks::new(histories))
@@ -135,8 +148,8 @@ pub(crate) fn bind(
     losses
 }
 
-/// The loss of an operand whose state can be that of a scope of an unknown
-/// history, where its Design link does not confirm the body of that state.
+/// The loss of an operand whose state another scope can commit, where its Design
+/// link does not confirm the body of that state.
 fn state_assumed(
     operand: &DesignBodyRecipeOperand,
     source: &str,
@@ -150,7 +163,7 @@ fn state_assumed(
         |slot| format!("body slot {slot}, which the Design link of its recipe names"),
     );
     Some(F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
-        "body-recipe operand {} of scope {}: the history of {source} holds the state of the scope, and another scope whose history is not known stores the same state; the operand is assumed to select {selected}",
+        "body-recipe operand {} of scope {}: the history of {source} holds the state of the scope, and another scope can be the one that commits this state there; the operand is assumed to select {selected}",
         operand.id, operand.scope_record_index
     )))
 }
@@ -170,7 +183,7 @@ enum Committer {
     /// The scope that stores the state, as no other scope can.
     Scope,
     Other,
-    /// A scope whose history is not known can commit the state.
+    /// The history of one of the scopes that can commit the state is not known.
     Unknown,
 }
 
@@ -181,15 +194,15 @@ fn committer(
     scopes: &[DesignParameterScope],
     scope: &DesignParameterScope,
     history: &AsmHistory,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Committer {
     let mut committer = Committer::Scope;
     for other in scopes {
         if other.id == scope.id || other.history_state_id() != scope.history_state_id() {
             continue;
         }
-        match scope_histories.get(&other.id) {
-            Some(bound) if *bound == history.id => return Committer::Other,
+        match scope_histories.of(&other.id) {
+            Some(bound) if bound == history.id => return Committer::Other,
             None if can_commit(other, history) => committer = Committer::Unknown,
             Some(_) | None => {}
         }

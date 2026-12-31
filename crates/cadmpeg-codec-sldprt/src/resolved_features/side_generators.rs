@@ -9,6 +9,8 @@
 //! that no `+84` names. The decoder states nothing for a face the rule does
 //! not settle.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::curve_cells::{is_identity, marker_locus, Locus};
@@ -97,14 +99,14 @@ impl SurfaceClasses {
         let mut cells = BTreeSet::new();
         let mut bound = BTreeMap::new();
         let mut side = None;
-        let mut missing_end = 0;
+        let mut missing_end = 0_usize;
         for identity in &lane.generated_surface_identities {
             if let Some(cell) = last_instance(identity) {
                 cells.insert(cell);
             }
         }
         for class in &lane.classes {
-            if !class.name.ends_with("SurfIdRep_c") {
+            if !crate::word::is_surf_id_rep_class(&class.name) {
                 continue;
             }
             let first = inline_identity_offset(class)?;
@@ -114,7 +116,7 @@ impl SurfaceClasses {
                 .find(|identity| identity.offset == first && last_instance(identity).is_none());
             let Some(inline) = inline else {
                 if END_CLASSES.contains(&class.name.as_str()) {
-                    missing_end += 1;
+                    missing_end = missing_end.checked_add(1)?;
                 } else {
                     return None;
                 }
@@ -166,7 +168,7 @@ impl SurfaceClasses {
         let mut inline = Vec::new();
         let mut declared = Vec::new();
         for class in &lane.classes {
-            if !class.name.ends_with("SurfIdRep_c") {
+            if !crate::word::is_surf_id_rep_class(&class.name) {
                 continue;
             }
             let first = inline_identity_offset(class)?;
@@ -641,7 +643,9 @@ impl SideGenerators {
                         .ok()
                         .is_some_and(|offset| zero_tail_geometry_line(&lane.native_payload, offset))
                 }))
-                && !by_marker.get(marker.id()).is_some_and(&excluded)
+                && by_marker
+                    .get(marker.id())
+                    .is_none_or(|entity| !excluded(entity))
         });
         let record_ids = stream.iter().map(|marker| marker.id()).collect::<Vec<_>>();
         for entity in entities.iter().filter(|entity| !excluded(entity)) {
@@ -807,12 +811,14 @@ impl SideGenerators {
                 stated_face(tail_line_sides(prev)).filter(|face| *face != StatedFace::Explicit(0))
             } else {
                 let header_start = offset.checked_sub(14);
-                let header_clear = index == 0
-                    || header_start.is_some_and(|header| {
-                        tails[index - 1].is_none_or(|prev| {
+                let header_clear = match index.checked_sub(1) {
+                    None => true,
+                    Some(prev_index) => header_start.is_some_and(|header| {
+                        tails[prev_index].is_none_or(|prev| {
                             prev.short_end == Some(header) || prev.full_end <= header
                         })
-                    });
+                    }),
+                };
                 header_clear
                     .then(|| curve_list_header(&lane.native_payload, offset))
                     .flatten()

@@ -1,0 +1,1962 @@
+#usda 1.0
+(
+    """
+    Design history as an interchange description: parameters, sketches,
+    features, selections, persistent names, and stored states. OpenUSD
+    does not evaluate it. The B-rep and mesh prims of the stage are
+    complete without it.
+
+    SPDX-License-Identifier: Apache-2.0
+    """
+    subLayers = [
+        @usdGeom/schema.usda@
+    ]
+)
+
+over "GLOBAL" (
+    customData = {
+        string libraryName = "cadmpegDesign"
+        string libraryPath = "."
+        bool skipCodeGeneration = true
+    }
+)
+{
+}
+
+class CadmpegDesign "CadmpegDesign" (
+    inherits = </Typed>
+    customData = {
+        string className = "Design"
+    }
+    doc = """
+    The design history of one component. It is a child of the prim that
+    defines the component, or names a prim that places the component. Its
+    histories, parameters, sketches, features, and names are its
+    descendants. Unauthored properties are not stated by the source.
+    """
+)
+{
+    rel cadmpeg:design:component (
+        doc = """
+        A prim that places the component, where that is not the parent
+        prim. All instances of the component have the design.
+        """
+    )
+
+    rel cadmpeg:design:histories (
+        doc = """
+        Root CadmpegHistory prims, in order.
+        """
+    )
+
+    uniform double cadmpeg:design:linearTolerance (
+        doc = """
+        Linear model tolerance.
+        """
+    )
+
+    uniform double cadmpeg:design:angularTolerance (
+        doc = """
+        Angular model tolerance, in degrees.
+        """
+    )
+
+    rel cadmpeg:design:unproducedBodies (
+        doc = """
+        Current bodies that no feature produces.
+        """
+    )
+
+    uniform token[] cadmpeg:design:omitted (
+        doc = """
+        Kinds of design data that the source has and the stage does
+        not hold.
+        """
+    )
+}
+
+class CadmpegHistory "CadmpegHistory" (
+    inherits = </Typed>
+    customData = {
+        string className = "History"
+    }
+    doc = """
+    A list of features and nested histories. The members relationship
+    holds the order. The order of child prims has no meaning.
+    """
+)
+{
+    uniform token cadmpeg:history:order (
+        allowedTokens = [
+            "ordered", "unordered", "unstated"
+        ]
+        doc = """
+        Whether the order of the members is the build order.
+        """
+    )
+
+    uniform token cadmpeg:history:role (
+        allowedTokens = [
+            "timeline", "body", "geometricalSet", "group"
+        ]
+        doc = """
+        Role of the list in the source application.
+        """
+    )
+
+    rel cadmpeg:history:members (
+        doc = """
+        CadmpegFeature, joint, and CadmpegHistory prims, in order.
+        """
+    )
+
+    rel cadmpeg:history:rollbackBefore (
+        doc = """
+        First member that is rolled back. The model state is the state
+        before it. With no target, no member is rolled back.
+        """
+    )
+
+    uniform string[] cadmpeg:history:folderNames (
+        doc = """
+        Names of the folders that group members for display.
+        """
+    )
+
+    uniform int[] cadmpeg:history:folderStarts (
+        doc = """
+        Index in members of the first member of each folder.
+        """
+    )
+
+    uniform int[] cadmpeg:history:folderCounts (
+        doc = """
+        Number of members of each folder.
+        """
+    )
+}
+
+class CadmpegParameter "CadmpegParameter" (
+    inherits = </Typed>
+    customData = {
+        string className = "Parameter"
+    }
+    doc = """
+    A named or anonymous design value. A driven attribute has a connection
+    to one value property of this prim, and keeps its own evaluated value.
+    """
+)
+{
+    uniform token cadmpeg:parameter:kind (
+        allowedTokens = [
+            "quantity", "integer", "boolean", "text", "native"
+        ]
+        doc = """
+        Kind of the value. It selects the value property.
+        """
+    )
+
+    double cadmpeg:parameter:value (
+        doc = """
+        Evaluated number. A length is in layer units and an angle is
+        in degrees.
+        """
+    )
+
+    int64 cadmpeg:parameter:integerValue (
+        doc = """
+        Evaluated integer.
+        """
+    )
+
+    bool cadmpeg:parameter:booleanValue (
+        doc = """
+        Evaluated Boolean.
+        """
+    )
+
+    string cadmpeg:parameter:textValue (
+        doc = """
+        Evaluated text.
+        """
+    )
+
+    uniform int4 cadmpeg:parameter:dimension (
+        doc = """
+        Exponents of length, mass, angle, and time.
+        """
+    )
+
+    uniform string cadmpeg:parameter:displayUnit (
+        doc = """
+        Unit that the source displays.
+        """
+    )
+
+    uniform token cadmpeg:parameter:definition (
+        allowedTokens = [
+            "expression", "driven", "assigned", "unset"
+        ]
+        doc = """
+        How the value is defined. An expression is in
+        CadmpegExpressionAPI:value.
+        """
+    )
+
+    rel cadmpeg:parameter:owner (
+        doc = """
+        The feature, sketch, or component that owns the parameter.
+        """
+    )
+
+    rel cadmpeg:parameter:program (
+        doc = """
+        The CadmpegRecord of the program that assigns the value.
+        """
+    )
+
+    uniform token cadmpeg:parameter:toleranceType (
+        allowedTokens = [
+            "deviations", "fit", "general", "basic", "minimum",
+            "maximum"
+        ]
+        doc = """
+        Tolerance type of the parameter.
+        """
+    )
+
+    uniform double cadmpeg:parameter:upperDeviation (
+        doc = """
+        Upper deviation.
+        """
+    )
+
+    uniform double cadmpeg:parameter:lowerDeviation (
+        doc = """
+        Lower deviation.
+        """
+    )
+
+    uniform string cadmpeg:parameter:holeFit (
+        doc = """
+        Tolerance class of the hole.
+        """
+    )
+
+    uniform string cadmpeg:parameter:shaftFit (
+        doc = """
+        Tolerance class of the shaft.
+        """
+    )
+
+    uniform string cadmpeg:parameter:comment (
+        doc = """
+        Comment of the source.
+        """
+    )
+}
+
+class "CadmpegExpressionAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ExpressionAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:expression"
+    }
+    doc = """
+    The formula of one property. The instance name is the property name
+    without its schema namespace. OpenUSD does not evaluate it. The
+    property holds the evaluated value.
+    """
+)
+{
+    uniform string text (
+        doc = """
+        Formula. $0, $1, and so on stand for the entries of inputs,
+        and @0, @1, and so on stand for the entries of measures.
+        """
+    )
+
+    uniform token language (
+        doc = """
+        cadmpeg for the grammar of CADIR, or the name of the source
+        language.
+        """
+    )
+
+    rel inputs (
+        doc = """
+        Parameters that the formula reads. A target can be in another
+        component or in an instance. A namespace edit corrects the
+        targets.
+        """
+    )
+
+    uniform token[] measures (
+        doc = """
+        Instance names of the CadmpegSelectionAPI operands that the
+        formula measures.
+        """
+    )
+
+    uniform token[] measureTypes (
+        allowedTokens = [
+            "length", "area", "volume", "mass", "distance",
+            "angle", "radius", "coordinate"
+        ]
+        doc = """
+        Quantity that each entry of measures gives.
+        """
+    )
+}
+
+class "CadmpegBindingAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "BindingAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    Modifiers of the attribute connections of a prim to CadmpegParameter
+    prims.
+    """
+)
+{
+    uniform token[] cadmpeg:binding:negated (
+        doc = """
+        Names of the attributes of this prim whose value is the
+        negative of the connected parameter.
+        """
+    )
+}
+
+class CadmpegFeature "CadmpegFeature" (
+    inherits = </Typed>
+    customData = {
+        string className = "Feature"
+    }
+    doc = """
+    One operation of a design history. Applied API schemas hold the common
+    operands. The other operands are additional typed properties below
+    cadmpeg:op, by the record encoding of the proposal.
+    """
+)
+{
+    uniform token cadmpeg:feature:operation (
+        doc = """
+        Operation, by its CADIR name in camel case.
+        """
+    )
+
+    uniform string cadmpeg:feature:sourceType (
+        doc = """
+        Operation name in the source application.
+        """
+    )
+
+    bool cadmpeg:feature:suppressed (
+        doc = """
+        Whether the feature is suppressed.
+        """
+    )
+
+    rel cadmpeg:feature:component (
+        doc = """
+        Component in which the feature works.
+        """
+    )
+
+    rel cadmpeg:feature:drivenBy (
+        doc = """
+        Feature that controls this feature.
+        """
+    )
+
+    rel cadmpeg:feature:outputs (
+        doc = """
+        Current bodies or joints that the feature produces.
+        """
+    )
+
+    uniform token cadmpeg:feature:status (
+        allowedTokens = [
+            "current", "stale", "failed"
+        ]
+        doc = """
+        Build status that the source stored.
+        """
+    )
+
+    uniform double cadmpeg:feature:fuzzyTolerance (
+        doc = """
+        Tolerance that this operation uses in place of the model
+        tolerance.
+        """
+    )
+}
+
+class "CadmpegSelectionAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "SelectionAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:selection"
+    }
+    doc = """
+    The operand of a feature, sketch, mate, or annotation. The instance
+    name is the operand name. A pick can hold a persistent name, a stored
+    element, and witness geometry. These are parallel arrays, so that a
+    reader can use the best one that it can resolve.
+    """
+)
+{
+    uniform token anchor (
+        allowedTokens = [
+            "input", "pinned", "current", "native"
+        ]
+        doc = """
+        State in which the picks hold: the input state of the feature,
+        the state in anchorState, or the current state.
+        """
+    )
+
+    rel anchorState (
+        doc = """
+        The CadmpegState of a pinned selection.
+        """
+    )
+
+    uniform bool ordered (
+        doc = """
+        Whether the order of the picks has a meaning.
+        """
+    )
+
+    uniform token form (
+        allowedTokens = [
+            "named", "rule", "unread"
+        ]
+        doc = """
+        Whether the source names each pick, gives a rule, or gives
+        data that the writer did not read.
+        """
+    )
+
+    rel targets (
+        doc = """
+        Prims that the picks refer to. Each prim occurs one time.
+        """
+    )
+
+    uniform int[] pickTargets (
+        doc = """
+        Index into targets for each pick. -1 is none.
+        """
+    )
+
+    uniform token[] pickTypes (
+        allowedTokens = [
+            "body", "region", "face", "edge", "vertex", "sketch",
+            "sketchEntity", "sketchRegion", "datum", "feature",
+            "featureResult", "component", "publication",
+            "principal", "native"
+        ]
+        doc = """
+        Type of each pick.
+        """
+    )
+
+    uniform int[] pickElements (
+        doc = """
+        Element index in the PrelimBrep, or entity identity in the
+        CadmpegSketch, for each pick. -1 is the whole target or not
+        resolved.
+        """
+    )
+
+    rel topologyNames (
+        doc = """
+        The CadmpegTopologyNames prim that pickNameNodes indexes.
+        """
+    )
+
+    uniform int[] pickNameNodes (
+        doc = """
+        Node index of the persistent name of each pick. -1 is none.
+        """
+    )
+
+    uniform token[] pickPrincipals (
+        allowedTokens = [
+            "none", "xyPlane", "xzPlane", "yzPlane", "xAxis",
+            "yAxis", "zAxis", "origin", "frame"
+        ]
+        doc = """
+        Principal element of the target frame for each pick.
+        """
+    )
+
+    rel occurrences (
+        doc = """
+        Occurrence prims through which the picks were made.
+        """
+    )
+
+    uniform int[] pickOccurrences (
+        doc = """
+        Index into occurrences for each pick. -1 is none.
+        """
+    )
+
+    uniform point3d[] witnessPoints (
+        doc = """
+        Point on each pick, in the space of the design.
+        """
+    )
+
+    uniform vector3d[] witnessDirections (
+        doc = """
+        Direction at each pick. A zero vector is not stated.
+        """
+    )
+
+    uniform token[] resolutions (
+        allowedTokens = [
+            "resolved", "notFound", "conflicting", "multiple",
+            "differentState"
+        ]
+        doc = """
+        Resolution of each pick when the stage was written.
+        """
+    )
+
+    uniform token[] ruleTerms (
+        allowedTokens = [
+            "explicit", "all", "of", "loopEdges", "boundary",
+            "chain", "region", "intersection", "affected",
+            "native"
+        ]
+        doc = """
+        Terms of a rule. The picks are the seeds.
+        """
+    )
+
+    uniform int[] ruleTermPickCounts (
+        doc = """
+        Number of picks that each term uses.
+        """
+    )
+
+    uniform token propagation (
+        allowedTokens = [
+            "off", "minimal", "connected", "native"
+        ]
+        doc = """
+        How the selection grows from its picks.
+        """
+    )
+
+    uniform token continuity (
+        allowedTokens = [
+            "g0", "g1", "g2", "g3", "native"
+        ]
+        doc = """
+        Lowest continuity at which connected propagation continues.
+        """
+    )
+
+    uniform double continuityAngle (
+        doc = """
+        Largest angle at which connected propagation continues, in
+        degrees.
+        """
+    )
+}
+
+class "CadmpegLimitAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "LimitAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:limit"
+    }
+    doc = """
+    One end of an extent. The usual instance names are start and end.
+    Geometry of the limit is in the CadmpegSelectionAPI instance
+    <instance>Limit.
+    """
+)
+{
+    uniform token type (
+        allowedTokens = [
+            "atOrigin", "amount", "throughAll", "next", "last",
+            "toGeometry", "toPlane", "toPoint", "native", "unread"
+        ]
+        doc = """
+        Rule that ends the extent.
+        """
+    )
+
+    double amount (
+        doc = """
+        Signed distance along the direction of the extent, or angle in
+        degrees.
+        """
+    )
+
+    double offset (
+        doc = """
+        Offset from the limit geometry.
+        """
+    )
+
+    uniform bool extend (
+        doc = """
+        Whether the limit geometry is extended.
+        """
+    )
+
+    uniform bool far (
+        doc = """
+        Whether the extent stops at the far side of the limit
+        geometry.
+        """
+    )
+
+    double draftAngle (
+        doc = """
+        Draft angle of the extent, in degrees.
+        """
+    )
+}
+
+class "CadmpegResultAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ResultAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    How the bodies that an operation makes join the model.
+    """
+)
+{
+    uniform token cadmpeg:result:bodyType (
+        allowedTokens = [
+            "solid", "thin", "sheet"
+        ]
+        doc = """
+        Type of the bodies.
+        """
+    )
+
+    uniform token cadmpeg:result:boolean (
+        allowedTokens = [
+            "newBody", "join", "cut", "intersect", "assemble",
+            "sew", "compound", "native"
+        ]
+        doc = """
+        Boolean operation. newBody does no operation.
+        """
+    )
+
+    uniform token cadmpeg:result:targetScope (
+        allowedTokens = [
+            "all", "selected"
+        ]
+        doc = """
+        Bodies that take part. The selected bodies are in
+        CadmpegSelectionAPI:resultTargets.
+        """
+    )
+
+    uniform token cadmpeg:result:wallSide (
+        allowedTokens = [
+            "oneSide", "symmetric", "offsets", "native"
+        ]
+        doc = """
+        Side of a thin wall.
+        """
+    )
+
+    double cadmpeg:result:thickness (
+        doc = """
+        Wall thickness.
+        """
+    )
+
+    double cadmpeg:result:secondThickness (
+        doc = """
+        Wall thickness on the second side.
+        """
+    )
+}
+
+class "CadmpegDatumAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "DatumAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A construction point, axis, plane, or frame. The frame is evaluated.
+    Its definition is in the selections and additional operands of the
+    feature.
+    """
+)
+{
+    uniform token cadmpeg:datum:type (
+        allowedTokens = [
+            "points", "axis", "plane", "frame"
+        ]
+        doc = """
+        Type of the datum.
+        """
+    )
+
+    uniform point3d cadmpeg:datum:origin (
+        doc = """
+        Origin.
+        """
+    )
+
+    uniform vector3d cadmpeg:datum:xAxis (
+        doc = """
+        Unit X direction.
+        """
+    )
+
+    uniform vector3d cadmpeg:datum:zAxis (
+        doc = """
+        Unit Z direction: the normal of a plane, or the direction of
+        an axis.
+        """
+    )
+
+    uniform token cadmpeg:datum:construction (
+        allowedTokens = [
+            "none", "offset", "angle", "midway", "tangent",
+            "normal", "throughPoints", "projection",
+            "atParameter", "native"
+        ]
+        doc = """
+        Principal relation of the datum to its inputs.
+        """
+    )
+
+    double cadmpeg:datum:distance (
+        doc = """
+        Distance of an offset construction.
+        """
+    )
+
+    double cadmpeg:datum:angle (
+        doc = """
+        Angle of an angular construction, in degrees.
+        """
+    )
+}
+
+class "CadmpegExtrudeAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ExtrudeAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A linear extrusion of the selection profile. The extent is in
+    CadmpegLimitAPI:start and CadmpegLimitAPI:end.
+    """
+)
+{
+    uniform token cadmpeg:extrude:directionType (
+        allowedTokens = [
+            "profileNormal", "along"
+        ]
+        doc = """
+        How the direction is defined.
+        """
+    )
+
+    uniform bool cadmpeg:extrude:reversed (
+        doc = """
+        Whether the direction is opposite to the profile normal.
+        """
+    )
+
+    uniform vector3d cadmpeg:extrude:direction (
+        doc = """
+        Evaluated unit direction.
+        """
+    )
+
+    uniform token cadmpeg:extrude:symmetry (
+        allowedTokens = [
+            "none", "perSide", "total"
+        ]
+        doc = """
+        For a symmetric extent, whether the end amount is the length
+        of each side or of both sides.
+        """
+    )
+}
+
+class "CadmpegRevolveAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "RevolveAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A revolution of the selection profile about the selection axis. The
+    extent is in CadmpegLimitAPI:start and CadmpegLimitAPI:end, in
+    degrees.
+    """
+)
+{
+    uniform point3d cadmpeg:revolve:axisOrigin (
+        doc = """
+        Evaluated point on the axis.
+        """
+    )
+
+    uniform vector3d cadmpeg:revolve:axisDirection (
+        doc = """
+        Evaluated unit direction of the axis.
+        """
+    )
+
+    uniform token cadmpeg:revolve:symmetry (
+        allowedTokens = [
+            "none", "perSide", "total"
+        ]
+        doc = """
+        For a symmetric extent, whether the end amount is the angle of
+        each side or of both sides.
+        """
+    )
+}
+
+class "CadmpegSweepAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "SweepAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A sweep of the selection profile along the selection path, with
+    optional selection guides.
+    """
+)
+{
+    uniform token cadmpeg:sweep:orientation (
+        allowedTokens = [
+            "followPath", "minimumTwist", "frenet", "fixed",
+            "guides", "direction", "surface", "point", "curve",
+            "native"
+        ]
+        doc = """
+        Rule that orients the section along the path.
+        """
+    )
+
+    uniform token cadmpeg:sweep:transition (
+        allowedTokens = [
+            "mitre", "round", "open", "carried", "native"
+        ]
+        doc = """
+        Rule at corners of the path.
+        """
+    )
+
+    double cadmpeg:sweep:twistAngle (
+        doc = """
+        Total twist, in degrees.
+        """
+    )
+
+    double cadmpeg:sweep:endScale (
+        doc = """
+        Scale of the section at the end of the path.
+        """
+    )
+}
+
+class "CadmpegLoftAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "LoftAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A loft through the selections section0, section1, and so on, with
+    optional selections guides and spine.
+    """
+)
+{
+    uniform int cadmpeg:loft:sectionCount (
+        doc = """
+        Number of sections.
+        """
+    )
+
+    uniform bool cadmpeg:loft:ruled (
+        doc = """
+        Whether the surfaces between the sections are ruled.
+        """
+    )
+
+    uniform bool cadmpeg:loft:closed (
+        doc = """
+        Whether the last section joins the first.
+        """
+    )
+
+    uniform token[] cadmpeg:loft:conditions (
+        allowedTokens = [
+            "free", "default", "direction", "normalToProfile",
+            "tangent", "curvature", "native"
+        ]
+        doc = """
+        Condition at the start and at the end.
+        """
+    )
+
+    uniform double[] cadmpeg:loft:conditionMagnitudes (
+        doc = """
+        Weight of each condition.
+        """
+    )
+}
+
+class "CadmpegFilletAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "FilletAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:fillet"
+    }
+    doc = """
+    One set of blended edges or faces. The instance name is the set name,
+    and the edges are in the selection of the same name.
+    """
+)
+{
+    uniform token selectionType (
+        allowedTokens = [
+            "edges", "faces", "fullRound"
+        ]
+        doc = """
+        What the set blends.
+        """
+    )
+
+    uniform token sizeType (
+        allowedTokens = [
+            "radius", "chord", "offsets", "variable", "held",
+            "byProfile", "native"
+        ]
+        doc = """
+        How the size is defined.
+        """
+    )
+
+    double radius (
+        doc = """
+        Constant radius or chord length.
+        """
+    )
+
+    double secondOffset (
+        doc = """
+        Second offset of an asymmetric blend.
+        """
+    )
+
+    uniform double[] stations (
+        doc = """
+        Parameters along the edge chain, from 0 to 1, of a variable
+        blend.
+        """
+    )
+
+    uniform double[] stationRadii (
+        doc = """
+        Radius at each station.
+        """
+    )
+
+    uniform token profile (
+        allowedTokens = [
+            "circular", "conic", "curvatureContinuous", "native"
+        ]
+        doc = """
+        Cross section of the blend.
+        """
+    )
+
+    double conicRho (
+        doc = """
+        Rho value of a conic cross section.
+        """
+    )
+}
+
+class "CadmpegChamferAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ChamferAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:chamfer"
+    }
+    doc = """
+    One set of chamfered edges. The instance name is the set name, and the
+    edges are in the selection of the same name.
+    """
+)
+{
+    uniform token sizeType (
+        allowedTokens = [
+            "distance", "distances", "distanceAngle",
+            "widthAngle", "heightAngle", "vertex", "native"
+        ]
+        doc = """
+        How the size is defined.
+        """
+    )
+
+    double distance (
+        doc = """
+        First distance.
+        """
+    )
+
+    double secondDistance (
+        doc = """
+        Second distance.
+        """
+    )
+
+    double thirdDistance (
+        doc = """
+        Third distance of a vertex chamfer.
+        """
+    )
+
+    double angle (
+        doc = """
+        Angle, in degrees.
+        """
+    )
+}
+
+class "CadmpegHoleAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "HoleAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    Holes at the selection positions. The depth is in CadmpegLimitAPI:end.
+    """
+)
+{
+    uniform token cadmpeg:hole:headType (
+        allowedTokens = [
+            "plain", "counterbore", "countersink", "counterdrill",
+            "spotface", "native"
+        ]
+        doc = """
+        Form of the head.
+        """
+    )
+
+    double cadmpeg:hole:diameter (
+        doc = """
+        Bore diameter.
+        """
+    )
+
+    double cadmpeg:hole:headDiameter (
+        doc = """
+        Head diameter.
+        """
+    )
+
+    double cadmpeg:hole:headDepth (
+        doc = """
+        Head depth.
+        """
+    )
+
+    double cadmpeg:hole:headAngle (
+        doc = """
+        Included head angle, in degrees.
+        """
+    )
+
+    uniform token cadmpeg:hole:bottomType (
+        allowedTokens = [
+            "flat", "drillPoint", "trimmed", "native"
+        ]
+        doc = """
+        Form of the bottom.
+        """
+    )
+
+    double cadmpeg:hole:drillPointAngle (
+        doc = """
+        Included drill point angle, in degrees.
+        """
+    )
+
+    uniform token cadmpeg:hole:depthTo (
+        allowedTokens = [
+            "shoulder", "tip"
+        ]
+        doc = """
+        Point that the depth goes to.
+        """
+    )
+
+    uniform string cadmpeg:hole:standardSize (
+        doc = """
+        Size designation of the source.
+        """
+    )
+}
+
+class "CadmpegThreadAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ThreadAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A thread on the selection threadFaces, or on the bore of a hole.
+    """
+)
+{
+    uniform string cadmpeg:thread:standard (
+        doc = """
+        Thread standard.
+        """
+    )
+
+    uniform string cadmpeg:thread:designation (
+        doc = """
+        Thread designation.
+        """
+    )
+
+    uniform string cadmpeg:thread:threadClass (
+        doc = """
+        Thread class.
+        """
+    )
+
+    uniform token cadmpeg:thread:hand (
+        allowedTokens = [
+            "right", "left"
+        ]
+        doc = """
+        Hand of the thread.
+        """
+    )
+
+    double cadmpeg:thread:majorDiameter (
+        doc = """
+        Major diameter.
+        """
+    )
+
+    double cadmpeg:thread:minorDiameter (
+        doc = """
+        Minor diameter.
+        """
+    )
+
+    double cadmpeg:thread:pitch (
+        doc = """
+        Pitch.
+        """
+    )
+
+    double cadmpeg:thread:length (
+        doc = """
+        Thread length. Unauthored is not stated.
+        """
+    )
+
+    uniform bool cadmpeg:thread:modeled (
+        doc = """
+        Whether the B-rep has the helical geometry.
+        """
+    )
+}
+
+class "CadmpegShellAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ShellAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A hollow of the selection bodies, open at the selection openFaces.
+    """
+)
+{
+    double cadmpeg:shell:thickness (
+        doc = """
+        Wall thickness.
+        """
+    )
+
+    uniform token cadmpeg:shell:side (
+        allowedTokens = [
+            "inside", "outside", "both", "native"
+        ]
+        doc = """
+        Side on which the wall grows.
+        """
+    )
+
+    uniform token cadmpeg:shell:joinType (
+        allowedTokens = [
+            "round", "sharp", "native"
+        ]
+        doc = """
+        Join of offset faces.
+        """
+    )
+}
+
+class "CadmpegDraftAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "DraftAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A draft of the selection faces from the selection neutral.
+    """
+)
+{
+    double cadmpeg:draft:angle (
+        doc = """
+        Draft angle, in degrees.
+        """
+    )
+
+    double cadmpeg:draft:secondAngle (
+        doc = """
+        Draft angle on the second side, in degrees.
+        """
+    )
+
+    uniform vector3d cadmpeg:draft:pullDirection (
+        doc = """
+        Evaluated unit pull direction.
+        """
+    )
+}
+
+class "CadmpegPatternAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "PatternAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:pattern"
+    }
+    doc = """
+    Copies of the selection seeds. The instance names of this API are the
+    pattern directions.
+    """
+)
+{
+    uniform token layout (
+        allowedTokens = [
+            "linear", "circular", "path", "points", "table",
+            "mirror", "scale", "follow", "native"
+        ]
+        doc = """
+        Layout of this direction.
+        """
+    )
+
+    int count (
+        doc = """
+        Number of instances, with the seed.
+        """
+    )
+
+    double spacing (
+        doc = """
+        Pitch, or angle between instances, in degrees.
+        """
+    )
+
+    uniform token spacingType (
+        allowedTokens = [
+            "pitch", "span", "pitchSpan", "fit", "upTo", "list",
+            "native"
+        ]
+        doc = """
+        How the spacing is defined.
+        """
+    )
+
+    double span (
+        doc = """
+        Total length or angle.
+        """
+    )
+
+    uniform vector3d direction (
+        doc = """
+        Evaluated unit direction, axis direction, or mirror normal.
+        """
+    )
+
+    uniform point3d origin (
+        doc = """
+        Evaluated point on the axis or mirror plane.
+        """
+    )
+
+    uniform token sides (
+        allowedTokens = [
+            "one", "against", "symmetric", "reverse"
+        ]
+        doc = """
+        Sides of the seed that get instances.
+        """
+    )
+
+    uniform int[] skipped (
+        doc = """
+        Positions that have no instance. The seed is position 0.
+        """
+    )
+}
+
+class "CadmpegPrimitiveAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "PrimitiveAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    A primitive solid in a frame.
+    """
+)
+{
+    uniform token cadmpeg:primitive:shape (
+        allowedTokens = [
+            "box", "cylinder", "cone", "sphere", "torus",
+            "ellipsoid", "prism", "wedge", "plane", "native"
+        ]
+        doc = """
+        Shape.
+        """
+    )
+
+    uniform point3d cadmpeg:primitive:origin (
+        doc = """
+        Origin of the frame.
+        """
+    )
+
+    uniform vector3d cadmpeg:primitive:xAxis (
+        doc = """
+        Unit X direction of the frame.
+        """
+    )
+
+    uniform vector3d cadmpeg:primitive:zAxis (
+        doc = """
+        Unit Z direction of the frame.
+        """
+    )
+
+    double cadmpeg:primitive:sizeX (
+        doc = """
+        Size along X.
+        """
+    )
+
+    double cadmpeg:primitive:sizeY (
+        doc = """
+        Size along Y.
+        """
+    )
+
+    double cadmpeg:primitive:sizeZ (
+        doc = """
+        Size or height along Z.
+        """
+    )
+
+    double cadmpeg:primitive:radius (
+        doc = """
+        Radius, bottom radius, or major radius.
+        """
+    )
+
+    double cadmpeg:primitive:secondRadius (
+        doc = """
+        Top radius or minor radius.
+        """
+    )
+}
+
+class CadmpegSketch "CadmpegSketch" (
+    inherits = </Xformable>
+    customData = {
+        string className = "Sketch"
+    }
+    doc = """
+    A planar or spatial sketch. The sketch is one prim, and its entities
+    and constraints are arrays. A planar sketch lies in the plane z = 0 of
+    its own space, and xformOps place it. A child BasisCurves prim can
+    show it.
+    """
+)
+{
+    uniform token cadmpeg:sketch:space (
+        allowedTokens = [
+            "planar", "spatial"
+        ]
+        doc = """
+        Whether the sketch is planar.
+        """
+    )
+
+    rel cadmpeg:sketch:plane (
+        doc = """
+        The datum feature or sketch that holds the sketch plane.
+        """
+    )
+
+    uniform token cadmpeg:sketch:solveState (
+        allowedTokens = [
+            "full", "under", "notFull", "over", "inconsistent",
+            "native"
+        ]
+        doc = """
+        State of the constraint system.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:entityIds (
+        doc = """
+        Identity of each entity. An identity is unique in the sketch
+        and does not change when entities are added or removed.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:entityTypes (
+        allowedTokens = [
+            "point", "line", "infiniteLine", "circle", "arc",
+            "ellipse", "ellipseArc", "parabola", "hyperbola",
+            "nurbs", "conic", "text", "blockInstance", "frame",
+            "native"
+        ]
+        doc = """
+        Type of each entity.
+        """
+    )
+
+    uniform string[] cadmpeg:sketch:entityNames (
+        doc = """
+        Name of each entity. An empty string is no name.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:entityPointCounts (
+        doc = """
+        Number of points of each entity.
+        """
+    )
+
+    uniform point3d[] cadmpeg:sketch:entityPoints (
+        doc = """
+        Points of all entities. A line has its ends. An infinite line
+        has one point. A circle, an arc, and an ellipse have the
+        center. A nurbs has its poles.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:entityScalarCounts (
+        doc = """
+        Number of scalars of each entity.
+        """
+    )
+
+    uniform double[] cadmpeg:sketch:entityScalars (
+        doc = """
+        Scalars of all entities. An infinite line has its direction,
+        as two numbers. A circle has the radius. An arc has the radius
+        and the start and end angles in degrees, counterclockwise
+        about the sketch normal. An ellipse has the direction of its
+        first axis, as two numbers, and its two radii, and an
+        elliptical arc adds its start and end angles in degrees. A
+        nurbs has its order, its knots, and, where it is rational, the
+        weight of each pole.
+        """
+    )
+
+    uniform vector3d[] cadmpeg:sketch:entityNormals (
+        doc = """
+        Normal of each circular or elliptical entity of a spatial
+        sketch. A zero vector is not applicable.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:entityUses (
+        allowedTokens = [
+            "unstated", "model", "construction"
+        ]
+        doc = """
+        Use of each entity.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:centerlineEntities (
+        doc = """
+        Identities of centerlines.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:roleEntities (
+        doc = """
+        Entities that are a part of another entity, for example the
+        point at the center of a circle. The next three arrays are
+        parallel to this one.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:roleOwners (
+        doc = """
+        Identity of the other entity.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:roleTypes (
+        allowedTokens = [
+            "start", "end", "center", "apex", "focus",
+            "majorAxis", "minorAxis", "fit", "pole", "knot",
+            "handle", "anchor"
+        ]
+        doc = """
+        Part of the other entity.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:roleIndices (
+        doc = """
+        Index of a fit point, pole, knot, handle, or focus. -1 is not
+        applicable.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:loopCounts (
+        doc = """
+        Number of entity uses of each boundary loop of the sketch
+        profile.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:loopEntities (
+        doc = """
+        Entity identities of all loops, in loop order.
+        """
+    )
+
+    uniform bool[] cadmpeg:sketch:loopReversed (
+        doc = """
+        Whether each loop use goes against the direction of its
+        entity.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:derivedEntities (
+        doc = """
+        Identities of entities that model geometry defines.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:derivationModes (
+        allowedTokens = [
+            "project", "include", "intersect", "silhouette",
+            "offset", "ontoFaces", "native"
+        ]
+        doc = """
+        Derivation of each entry of derivedEntities.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:derivationSelections (
+        doc = """
+        Instance name of the CadmpegSelectionAPI operand that gives
+        the source of each entry of derivedEntities.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:constraintIds (
+        doc = """
+        Identity of each constraint, with the rule of entityIds.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:constraintTypes (
+        allowedTokens = [
+            "coincident", "concentric", "collinear", "parallel",
+            "perpendicular", "tangent", "curvature", "horizontal",
+            "vertical", "midpoint", "symmetric", "equal",
+            "equalDistance", "fixed", "distance",
+            "horizontalDistance", "verticalDistance", "angle",
+            "radius", "diameter", "majorRadius", "minorRadius",
+            "length", "offset", "pattern", "polygon", "slot",
+            "pierce", "weight", "fixedLength", "fixedAngle",
+            "native"
+        ]
+        doc = """
+        Type of each constraint.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:constraintOperandCounts (
+        doc = """
+        Number of operands of each constraint.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:operandEntities (
+        doc = """
+        Entity identity of each operand. -1 is the sketch frame, and
+        -2 is the selection in operandSelections.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:operandRoles (
+        allowedTokens = [
+            "self", "start", "end", "center", "apex", "focus",
+            "majorAxis", "minorAxis", "xAxis", "yAxis", "origin",
+            "fit", "pole", "knot", "handle", "anchor", "native"
+        ]
+        doc = """
+        Part of the entity that each operand uses.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:operandRoleIndices (
+        doc = """
+        Index of a fit point, pole, knot, handle, or focus. -1 is not
+        applicable.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:operandSelections (
+        doc = """
+        CadmpegSelectionAPI instance name of each operand that is
+        model geometry. An empty token is not applicable.
+        """
+    )
+
+    uniform double[] cadmpeg:sketch:constraintValues (
+        doc = """
+        Evaluated dimension of each constraint. NaN is a constraint
+        with no dimension.
+        """
+    )
+
+    rel cadmpeg:sketch:parameters (
+        doc = """
+        CadmpegParameter prims that the dimensions use. Each prim
+        occurs one time.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:constraintParameters (
+        doc = """
+        Index into parameters for each constraint. -1 is none.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:negatedConstraints (
+        doc = """
+        Identities of constraints whose dimension is the negative of
+        the parameter.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:referenceConstraints (
+        doc = """
+        Identities of dimensions that measure and do not control.
+        """
+    )
+}
+
+class CadmpegTopologyNames "CadmpegTopologyNames" (
+    inherits = </Typed>
+    customData = {
+        string className = "TopologyNames"
+    }
+    doc = """
+    A table of persistent topological names. A name tells how the history
+    made an element. Each name is one node, and a node can refer to other
+    nodes. The graph has no cycle.
+    """
+)
+{
+    uniform token[] cadmpeg:topologyNames:nodeTypes (
+        allowedTokens = [
+            "generated", "instance", "blend", "bounded",
+            "meeting", "modified", "split", "merged", "root",
+            "native"
+        ]
+        doc = """
+        Type of each node.
+        """
+    )
+
+    uniform token[] cadmpeg:topologyNames:elementTypes (
+        allowedTokens = [
+            "body", "surface", "face", "curve", "edge", "vertex"
+        ]
+        doc = """
+        Type of the element that each node names.
+        """
+    )
+
+    rel cadmpeg:topologyNames:features (
+        doc = """
+        Features and histories that the nodes refer to. Each prim
+        occurs one time.
+        """
+    )
+
+    uniform int[] cadmpeg:topologyNames:nodeFeatures (
+        doc = """
+        Index into features for each node. -1 is none.
+        """
+    )
+
+    uniform token[] cadmpeg:topologyNames:nodeRoles (
+        doc = """
+        Role of the element in the result of its feature, or the side
+        of a split.
+        """
+    )
+
+    rel cadmpeg:topologyNames:sketches (
+        doc = """
+        Sketches that the nodes refer to. Each prim occurs one time.
+        """
+    )
+
+    uniform int[] cadmpeg:topologyNames:nodeSketches (
+        doc = """
+        Index into sketches of the generator of each node. -1 is none.
+        """
+    )
+
+    uniform int[] cadmpeg:topologyNames:nodeEntities (
+        doc = """
+        Sketch entity identity of the generator of each node. -1 is
+        none.
+        """
+    )
+
+    uniform int[] cadmpeg:topologyNames:nodeOrdinals (
+        doc = """
+        Index that separates equal names. -1 is none.
+        """
+    )
+
+    uniform int[] cadmpeg:topologyNames:childCounts (
+        doc = """
+        Number of child nodes of each node.
+        """
+    )
+
+    uniform int[] cadmpeg:topologyNames:children (
+        doc = """
+        Child node indices of all nodes.
+        """
+    )
+
+    uniform string[] cadmpeg:topologyNames:nativeNames (
+        doc = """
+        Name of each node in the source format. An empty string is
+        none.
+        """
+    )
+}
+
+class CadmpegState "CadmpegState" (
+    inherits = </Typed>
+    customData = {
+        string className = "State"
+    }
+    doc = """
+    A stored model state at one position of a history. Its PrelimBrep
+    prims are its descendants. The prim has the class specifier, so that
+    usual traversals do not reach it, and can be behind a payload.
+    """
+)
+{
+    rel cadmpeg:state:history (
+        doc = """
+        History that holds the position.
+        """
+    )
+
+    rel cadmpeg:state:after (
+        doc = """
+        Member after which the state holds. With no target, the state
+        is the start of the history.
+        """
+    )
+
+    rel cadmpeg:state:toolOf (
+        doc = """
+        Feature whose tool bodies the state holds.
+        """
+    )
+
+    uniform token cadmpeg:state:configuration (
+        doc = """
+        Name of the configuration variant in which the state holds.
+        """
+    )
+
+    uniform token cadmpeg:state:status (
+        allowedTokens = [
+            "current", "stale", "failed"
+        ]
+        doc = """
+        Status that the source stored.
+        """
+    )
+}
+
+class "CadmpegConfigurationAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "ConfigurationAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:configuration"
+    }
+    doc = """
+    Facts about a native variant set that holds the configurations of a
+    component. The instance name is the variant set name. Each
+    configuration is one variant. OpenUSD variant selection gives its
+    values and its geometry.
+    """
+)
+{
+    uniform token role (
+        allowedTokens = [
+            "configuration", "arrangement", "display", "exploded"
+        ]
+        doc = """
+        What the variant set selects.
+        """
+    )
+
+    uniform token[] variants (
+        doc = """
+        Variants, in the order of the source.
+        """
+    )
+
+    uniform token[] parents (
+        doc = """
+        Parent variant of each variant. An empty token is none.
+        """
+    )
+
+    uniform token[] builtVariants (
+        doc = """
+        Variants that hold evaluated geometry. The other variants hold
+        design values only.
+        """
+    )
+
+    rel inherited (
+        doc = """
+        Authored in a variant: the properties that the variant repeats
+        from its parent and does not itself control.
+        """
+    )
+}
+
+class CadmpegRecord "CadmpegRecord" (
+    inherits = </Typed>
+    customData = {
+        string className = "Record"
+    }
+    doc = """
+    A CAD record that has no schema of its own, for example a rule table,
+    a spreadsheet, a program, a drawing view, or a manufacturing setup.
+    Its content is additional typed properties below cadmpeg:op, by the
+    record encoding of the proposal.
+    A saved view can have a child Camera, and a cable route or a motion
+    trace a child BasisCurves with the purpose guide.
+    """
+)
+{
+    uniform token cadmpeg:record:domain (
+        allowedTokens = [
+            "design", "drawing", "process", "presentation",
+            "native"
+        ]
+        doc = """
+        Domain of the record.
+        """
+    )
+
+    uniform token cadmpeg:record:recordType (
+        doc = """
+        Type of the record, by its CADIR name in camel case.
+        """
+    )
+}
+
+class "CadmpegMaterialDataAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "MaterialDataAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    The engineering data of a physical material. It applies to a Material
+    with PhysicsMaterialAPI. The other designations, the sources, and the
+    properties with their conditions are additional typed properties below
+    cadmpeg:op, by the record encoding of the proposal.
+    """
+)
+{
+    uniform string cadmpeg:material:designation (
+        doc = """
+        Designation of the material, for example the number of a standard.
+        """
+    )
+
+    uniform token cadmpeg:material:family (
+        allowedTokens = [
+            "wood", "polymer", "glass", "metal", "other"
+        ]
+        doc = """
+        Family of the material.
+        """
+    )
+
+    uniform string cadmpeg:material:description (
+        doc = """
+        Description of the material.
+        """
+    )
+}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Nullable and required operation-state index tokens.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IndexBytes {
@@ -40,27 +41,26 @@ impl StateIndexToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read_at(raw, 0)
-            .filter(|token| token.raw().len() == raw.len())
-            .ok_or("invalid non-null state-index token")?;
-        if token.value() != value {
-            return Err("decoded value disagrees with raw token");
-        }
-        Ok(token)
+        super::check_wire(
+            Self::read_at(raw, 0).filter(|t| t.raw().len() == raw.len()),
+            |t| t.value() == value,
+            "invalid non-null state-index token",
+            "decoded value disagrees with raw token",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
         match self.0 {
             IndexBytes::Direct(value) => u32::from(value),
             IndexBytes::Compact([marker, value]) => {
-                (u32::from(marker - 0x80) << 8) | u32::from(value)
+                (u32::from(marker & 0x0f) << 8) | u32::from(value)
             }
             IndexBytes::Word([_, a, b]) => (u32::from(a) << 8) | u32::from(b),
             IndexBytes::Packed([marker, a, b]) => {
-                (u32::from(marker - 0xa0) << 16) | (u32::from(a) << 8) | u32::from(b)
+                (u32::from(marker & 0x0f) << 16) | (u32::from(a) << 8) | u32::from(b)
             }
             IndexBytes::Extended([marker, a, b, c]) => {
-                (u32::from(marker - 0xc0) << 24)
+                (u32::from(marker & 0x1f) << 24)
                     | (u32::from(a) << 16)
                     | (u32::from(b) << 8)
                     | u32::from(c)
@@ -70,7 +70,7 @@ impl StateIndexToken {
 
     /// The object number that the token states. The one-byte form is one more
     /// than the number, so `00` is none; the longer forms start at 127.
-    pub(super) fn object_number(self) -> Option<u32> {
+    pub(crate) fn object_number(self) -> Option<u32> {
         match self.0 {
             IndexBytes::Direct(value) => value.checked_sub(1).map(u32::from),
             _ => Some(self.value()),
@@ -108,13 +108,13 @@ pub(super) fn read_framed_row<T>(
     if tail.first() != Some(&open) {
         return None;
     }
-    let mut cursor = 1;
+    let mut cursor: usize = 1;
     let value = body(tail, &mut cursor)?;
     if tail.get(cursor) != Some(&close) {
         return None;
     }
     let offset = base.checked_add(at)?;
-    offset.checked_add(cursor + 1)?;
+    offset.checked_add(cursor.checked_add(1)?)?;
     Some((offset, value))
 }
 

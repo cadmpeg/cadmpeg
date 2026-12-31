@@ -220,7 +220,7 @@ fn boss_of(
     Boss {
         extrude: extrude.as_ref().clone(),
         unstated: feature.unstated,
-        notes: typed.operations,
+        notes: typed.operation_notes(),
         dimensions: dimensions
             .iter()
             .map(|(name, _)| (*name, entries.owned(&feature.id, name).unwrap().clone()))
@@ -600,7 +600,9 @@ fn an_extrude_to_a_face_that_no_vector_names_keeps_the_reference_of_its_lane() {
 #[test]
 fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly() {
     use crate::carchive::reader::{ComponentPath, ForeignEntity};
-    use cadmpeg_ir::design::selection::{PickContext, StepRef};
+    use cadmpeg_ir::design::selection::{PickContext, StepRef, Witness};
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::InlineSurface;
 
     let place = |instance: &str| {
         Some(std::sync::Arc::new(ComponentPath {
@@ -609,7 +611,7 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
             configuration: Some("Default".into()),
         }))
     };
-    let to_face = |target| {
+    let to_face = |target, plane: Option<PlaneSurface>| {
         ended(
             &[],
             Some(Termination::Face {
@@ -622,12 +624,19 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
                         target,
                         own: place("Belt-1"),
                     }),
+                    plane: plane.map(Box::new),
                 }),
                 identity: "face".into(),
             }),
         )
     };
-    let boss = to_face(place("Plate-2"));
+    let plane = PlaneSurface::try_new(
+        Point3::new(4.0, 5.0, 6.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let boss = to_face(place("Plate-2"), Some(plane));
     let Limit::ToGeometry { target, .. } = ends(&boss).1 else {
         panic!("a face limit: {:?}", boss.extrude.span);
     };
@@ -638,6 +647,13 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
         panic!("one face")
     };
     assert!(matches!(pick.target, PickTarget::Native { within: None }));
+    // The stored plane is a witness beside the native name.
+    assert!(pick.native.is_some());
+    let witness = Witness {
+        surface: Some(InlineSurface::Plane(plane)),
+        ..Witness::default()
+    };
+    assert_eq!(pick.witness, Some(witness));
     let Some(PickContext::InContext {
         assembly,
         own: Some(own),
@@ -666,7 +682,16 @@ fn an_extrude_to_a_face_of_another_part_picks_it_in_the_context_of_the_assembly(
     assert!(boss.noted(SldprtLossCode::DesignInContextConfigurationAssumed));
     assert!(!boss.noted(SldprtLossCode::DesignOperandNative));
 
-    let boss = to_face(None);
+    let boss = to_face(place("Plate-2"), None);
+    let Limit::ToGeometry { target, .. } = ends(&boss).1 else {
+        panic!("a face limit: {:?}", boss.extrude.span);
+    };
+    let Picks::Named(picks) = &target.picks else {
+        panic!("a named face")
+    };
+    assert_eq!(picks.as_slice()[0].witness, None);
+
+    let boss = to_face(None, Some(plane));
     assert!(boss.unread("the face an extrude ends at"));
 }
 
@@ -1513,4 +1538,62 @@ fn an_extrude_up_to_a_vertex_of_an_edge_names_the_edge() {
             named
         );
     }
+}
+
+/// The regions of a contour chooser, here one known by its box, are what the extrude takes.
+#[test]
+fn an_extrude_picks_the_contour_that_its_profile_names() {
+    use crate::carchive::reader::{ContourBox, WalkedRegion, WalkedSelection};
+
+    let (_, native, stated) =
+        fixture_of("moExtrusion_c", boss_keywords(&[("D1", "10")]).as_bytes());
+    let lane = native.feature_input_lanes[0].id.clone();
+    // The hole of the fixture, about its center (25, 15).
+    let radius = 5.0;
+    let mut entities = stated.sketch_entities.iter();
+    let hole = entities.find(|entity| entity.id().as_str().contains("hole"));
+    let hole = hole.unwrap().id().clone();
+    let (origin, normal, across) = stated.sketches[0].resolved_placement().unwrap();
+    let up = normal.as_raw().cross(*across.as_raw());
+    let center = origin.get() + across.as_raw().scale(25.0) + up.scale(15.0);
+    let taken = |offset: f64, chains: Vec<Vec<u32>>| {
+        let around = ContourBox {
+            center: [center.x + offset, center.y, center.z].map(|value| value / 1000.0),
+            diagonal: 2.0 * 2.0_f64.sqrt() * radius / 1000.0,
+        };
+        let selection = WalkedSelection {
+            name: "Sketch1".to_owned(),
+            regions: if chains.is_empty() {
+                vec![WalkedRegion {
+                    curves: Vec::new(),
+                    around: Some(around),
+                }]
+            } else {
+                Vec::new()
+            },
+            chosen: chains.is_empty(),
+            chains,
+        };
+        let selected = |objects: &mut Objects<'_>, _: &str, _: &mut DesignRead| {
+            let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+            walk_of(&mut exact, &lane).selections = vec![selection];
+            objects.witnessed.exact_profiles = Box::leak(Box::new(exact));
+        };
+        let boss = boss_of("moExtrusion_c", &[("D1", "10")], None, selected, |_| {
+            Vec::new()
+        });
+        let Picks::Named(picks) = &boss.extrude.profile.picks else {
+            panic!("a named profile")
+        };
+        let picks = picks.as_slice().iter().map(|pick| match &pick.target {
+            PickTarget::SketchRegion { region, .. } => Some(region.outer[0].entity.clone()),
+            _ => None,
+        });
+        let unmatched = boss.noted(SldprtLossCode::DesignProfileContourUnmatched);
+        (picks.collect::<Vec<_>>(), unmatched)
+    };
+    assert_eq!(taken(0.0, Vec::new()), (vec![Some(hole)], false));
+    assert_eq!(taken(1.0, Vec::new()), (vec![None], true));
+    // A chain alone that names no curve of the sketch selects nothing.
+    assert_eq!(taken(0.0, vec![vec![9999]]), (vec![None], true));
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Regenerate a user-knot extension while retaining its control-cage records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt::Write;
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
@@ -45,10 +47,13 @@ pub(crate) fn rewrite(
         .iter()
         .rposition(|line| record_kind(line) == Some("e"))
         .ok_or_else(|| super::malformed(name, "control cage has no edge records"))?;
+    let next_edge = last_edge
+        .checked_add(1)
+        .ok_or_else(|| super::malformed(name, "control cage edge index overflows"))?;
     let insertion = lines
         .iter()
         .position(|line| record_kind(line) == Some("106ek"))
-        .unwrap_or(last_edge + 1);
+        .unwrap_or(next_edge);
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let present = desired.iter().any(|edge| edge.user_knot.is_some());
     let mut run = String::new();

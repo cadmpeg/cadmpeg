@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source locations for decoded and synthetic ASM entities.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::attributes::unknown_record_id;
 use super::dense::{
     u32_to_usize, IdCache, ReachableBits, RecordKind, RecordTableView, R_EMITTED_ATTR,
@@ -109,7 +111,11 @@ fn merge_lcp_runs<'a>(
         &l_first.id.as_str().as_bytes()[..lcp],
         r_last.id.as_str().as_bytes(),
     );
-    let mut out = Vec::with_capacity(left.len() + right.len());
+    let mut out = if let Some(cap) = left.len().checked_add(right.len()) {
+        Vec::with_capacity(cap)
+    } else {
+        Vec::new()
+    };
     let (mut li, mut ri) = (0_usize, 0_usize);
     while li < left.len() && ri < right.len() {
         let l = left[li];
@@ -119,10 +125,16 @@ fn merge_lcp_runs<'a>(
             .then_with(|| l.1.cmp(&r.1));
         if cmp.is_le() {
             out.push(l);
-            li += 1;
+            let Some(next) = li.checked_add(1) else {
+                break;
+            };
+            li = next;
         } else {
             out.push(r);
-            ri += 1;
+            let Some(next) = ri.checked_add(1) else {
+                break;
+            };
+            ri = next;
         }
     }
     out.extend_from_slice(&left[li..]);
@@ -141,7 +153,14 @@ fn sort_records_lcp<'a>(entries: &mut Vec<(&'a AnnotationRecord, usize)>, worker
         return;
     }
     let chunk_count = workers.min(entries.len() / 2_048).max(1);
-    let chunk_len = entries.len().div_ceil(chunk_count);
+    let Some(chunk_len) = entries
+        .len()
+        .checked_sub(1)
+        .and_then(|last| last.checked_div(chunk_count))
+        .and_then(|q| q.checked_add(1))
+    else {
+        return;
+    };
     let schedule = Schedule::at_once(workers);
     let chunks: Vec<&mut [(&'a AnnotationRecord, usize)]> = entries.chunks_mut(chunk_len).collect();
     let mut runs = schedule.map_owned(chunks, |chunk: &mut [(&'a AnnotationRecord, usize)]| {
@@ -238,12 +257,19 @@ fn annotate_sorted_with_workers<'a>(
     let mut idx = 0_usize;
     while idx < entries.len() {
         let id = entries[idx].0.id.as_str();
-        let mut end = idx + 1;
+        let mut end = idx
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("annotation index overflow"))?;
         while end < entries.len() && entries[end].0.id.as_str() == id {
-            end += 1;
+            end = end
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("annotation index overflow"))?;
         }
         // Last occurrence wins for provenance note; derived fields union across all occurrences.
-        let last_record = entries[end - 1].0;
+        let last_index = end
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::malformed("annotation index underflow"))?;
+        let last_record = entries[last_index].0;
         let stream = streams
             .entry(last_record.stream.as_str())
             .or_insert_with(|| StreamHandle::new(stream_name(&last_record.stream)));
@@ -401,7 +427,7 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
                 && record
                     .ref_at(8)
                     .and_then(|curve| view.pos_of(curve))
-                    .is_some_and(|curve| view.kinds[curve] == RecordKind::Ellipse)
+                    .is_some_and(|curve| view.kinds[curve] == RecordKind::Straight)
             {
                 derived_fields.push("carrier.param_range");
             }

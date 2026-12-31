@@ -5,6 +5,8 @@
 //! Each is a function of the written document, so two writes of one
 //! document are equal.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
@@ -19,7 +21,7 @@ use crate::writer::generate::presentation::deterministic_guid;
 const COMPONENT_TIME: u64 = 1_767_225_600_000_000;
 const SCOPE_DELAY: u64 = 1000;
 const RESULT_DELAY: u64 = 7;
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 /// The timestamps of the three record-timestamp tables, `t_c ≤ t_s ≤ t_r`
 /// (f3d.md §3.1, "Record timestamps and evaluation values").
@@ -129,6 +131,10 @@ impl Values {
 
     pub(super) fn lower_guid(&self, role: &str) -> String {
         self.guid(role).to_ascii_lowercase()
+    }
+
+    pub(super) fn guid_basename(&self, prefix: &str, role: &str, ext: &str) -> String {
+        format!("{prefix}.{}.{ext}", self.lower_guid(role))
     }
 }
 

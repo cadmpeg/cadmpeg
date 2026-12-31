@@ -71,7 +71,7 @@ fn two_b_reps_pack_after_one_another() {
     assert_eq!(packed.extent.len(), 4);
     let decoded = decode(&packed).expect("decode");
     assert_eq!(decoded.breps.len(), 2);
-    assert_eq!(decoded.faces[1], (6..12).collect::<Vec<_>>());
+    assert_eq!(decoded.places[1].faces, (6..12).collect::<Vec<_>>());
     assert!(packed.push(&brep, false).is_err());
 }
 

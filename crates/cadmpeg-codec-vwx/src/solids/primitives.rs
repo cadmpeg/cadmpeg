@@ -2,6 +2,8 @@
 //! Native `Vectorworks` meshes, analytic primitives, NURBS surfaces, NURBS
 //! curves, 3D polygons, and 3D loci.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
@@ -67,7 +69,8 @@ pub(crate) fn parse_primitive_95(raw: &[u8], ab: usize) -> Option<Primitive95> {
     }
     let mut params = [0.0_f64; 5];
     for (i, slot) in params.iter_mut().enumerate() {
-        *slot = View::f64_le_at(raw, param_off + i * 8)?;
+        let off = param_off.checked_add(i.checked_mul(8)?)?;
+        *slot = View::f64_le_at(raw, off)?;
     }
     Some(Primitive95 {
         kind,
@@ -83,7 +86,8 @@ pub(crate) fn read_matrix_12(raw: &[u8], offset: usize) -> Option<Transform> {
     }
     let mut v = [0.0_f64; 12];
     for (i, slot) in v.iter_mut().enumerate() {
-        *slot = View::f64_le_at(raw, offset + i * 8)?;
+        let off = offset.checked_add(i.checked_mul(8)?)?;
+        *slot = View::f64_le_at(raw, off)?;
     }
     // Row-vector storage `[r0, r1, r2, t]` maps `(x, y, z)` to `x*r0 + y*r1 + z*r2 + t`.
     Transform::affine([
@@ -461,19 +465,28 @@ pub(crate) fn emit_mesh_85(
     ab: usize,
     parent_transform: Option<Transform>,
     tessellations: &mut Vec<Tessellation>,
-) -> Result<TessellationId, MeshError> {
+) -> Result<(TessellationId, usize), MeshError> {
     if raw.len() < ab.checked_add(16).ok_or("offset overflow")? {
         return Err("type 85 record truncated before counts".into());
     }
     let np =
         usize::try_from(View::u32_le_at(raw, ab).ok_or("bad np")?).map_err(|_| "np overflow")?;
-    let nc = usize::try_from(View::u32_le_at(raw, ab + 4).ok_or("bad nc")?)
-        .map_err(|_| "nc overflow")?;
-    let nf = usize::try_from(View::u32_le_at(raw, ab + 8).ok_or("bad nf")?)
-        .map_err(|_| "nf overflow")?;
-    let ne = usize::try_from(View::u32_le_at(raw, ab + 12).ok_or("bad ne")?)
-        .map_err(|_| "ne overflow")?;
-    if np > MAX_MESH_VERTICES || nf > MAX_PRIMITIVE_ITEMS || nc > MAX_MESH_VERTICES * 8 {
+    let nc = usize::try_from(
+        View::u32_le_at(raw, ab.checked_add(4).ok_or("offset overflow")?).ok_or("bad nc")?,
+    )
+    .map_err(|_| "nc overflow")?;
+    let nf = usize::try_from(
+        View::u32_le_at(raw, ab.checked_add(8).ok_or("offset overflow")?).ok_or("bad nf")?,
+    )
+    .map_err(|_| "nf overflow")?;
+    let ne = usize::try_from(
+        View::u32_le_at(raw, ab.checked_add(12).ok_or("offset overflow")?).ok_or("bad ne")?,
+    )
+    .map_err(|_| "ne overflow")?;
+    let max_corners = MAX_MESH_VERTICES
+        .checked_mul(8)
+        .ok_or("corner cap overflow")?;
+    if np > MAX_MESH_VERTICES || nf > MAX_PRIMITIVE_ITEMS || nc > max_corners {
         return Err("type 85 counts exceed resource cap".into());
     }
     let expected = ab
@@ -488,45 +501,48 @@ pub(crate) fn emit_mesh_85(
     }
 
     let mirrored = is_mirrored(parent_transform);
-    let mut pos = ab + 16;
+    let mut pos = ab.checked_add(16).ok_or("offset overflow")?;
     let mut positions = Vec::with_capacity(np);
     for _ in 0..np {
         let p = read_point_3d(raw, pos)?;
         positions.push(apply_opt_point(parent_transform, p)?);
-        pos += 24;
+        pos = pos.checked_add(24).ok_or("offset overflow")?;
     }
     let mut corners = Vec::with_capacity(nc);
     for _ in 0..nc {
         let idx = View::u32_le_at(raw, pos).ok_or("bad corner")?;
         corners.push(idx);
-        pos += 4;
+        pos = pos.checked_add(4).ok_or("offset overflow")?;
     }
     let mut triangles = Vec::new();
+    let mut scratch = TriangulateScratch::default();
     for _ in 0..nf {
         let count = usize::try_from(View::u32_le_at(raw, pos).ok_or("bad face count")?)
             .map_err(|_| "face count overflow")?;
-        let first = usize::try_from(View::u32_le_at(raw, pos + 4).ok_or("bad face first")?)
-            .map_err(|_| "face first overflow")?;
-        pos += 8;
+        let first = usize::try_from(
+            View::u32_le_at(raw, pos.checked_add(4).ok_or("offset overflow")?)
+                .ok_or("bad face first")?,
+        )
+        .map_err(|_| "face first overflow")?;
+        pos = pos.checked_add(8).ok_or("offset overflow")?;
         let end = first.checked_add(count).ok_or("face range overflow")?;
-        if end > corners.len() {
-            return Err("type 85 face references out-of-range corner".into());
-        }
-        fan_triangulate(
+        let slice = corners
+            .get(first..end)
+            .ok_or("type 85 face references out-of-range corner")?;
+        triangulate_face(
             ctx,
             work,
-            &corners[first..end],
-            np,
+            slice,
+            &positions,
             mirrored,
+            &mut scratch,
             &mut triangles,
         )?;
     }
-    Ok(push_tessellation(
-        scope,
-        positions,
-        triangles,
-        tessellations,
-    )?)
+    Ok((
+        push_tessellation(scope, positions, triangles, tessellations)?,
+        scratch.approximated,
+    ))
 }
 
 /// Budget and record-layout inputs for decoding a type-40/41 mesh.
@@ -546,7 +562,7 @@ pub(crate) fn emit_mesh_40_41(
     faces41: &[&[u8]],
     parent_transform: Option<Transform>,
     tessellations: &mut Vec<Tessellation>,
-) -> Result<TessellationId, MeshError> {
+) -> Result<(TessellationId, usize), MeshError> {
     let Mesh40Context {
         ctx,
         work,
@@ -569,16 +585,26 @@ pub(crate) fn emit_mesh_40_41(
     let mirrored = is_mirrored(parent_transform);
     let mut positions = Vec::with_capacity(npts);
     for i in 0..npts {
-        let p = read_point_3d(raw40, pts_off + i * 28)?;
+        let off = pts_off
+            .checked_add(i.checked_mul(28).ok_or("offset overflow")?)
+            .ok_or("offset overflow")?;
+        let p = read_point_3d(raw40, off)?;
         positions.push(apply_opt_point(parent_transform, p)?);
     }
 
     let mut triangles = Vec::new();
+    let mut scratch = TriangulateScratch::default();
     for raw41 in faces41 {
         let (cnt_off, idx_off) = if is_v195_or_199 {
-            (ab + 0x02, ab + 0x40)
+            (
+                ab.checked_add(0x02).ok_or("offset overflow")?,
+                ab.checked_add(0x40).ok_or("offset overflow")?,
+            )
         } else {
-            (ab + 0x40, ab + 0x42)
+            (
+                ab.checked_add(0x40).ok_or("offset overflow")?,
+                ab.checked_add(0x42).ok_or("offset overflow")?,
+            )
         };
         let cnt = usize::from(View::u16_le_at(raw41, cnt_off).ok_or("bad 41 count")?);
         let face_expected = idx_off
@@ -594,36 +620,51 @@ pub(crate) fn emit_mesh_40_41(
         }
         let mut ring = Vec::with_capacity(cnt);
         for i in 0..cnt {
-            ring.push(View::u32_le_at(raw41, idx_off + i * 4).ok_or("bad 41 index")?);
+            let off = idx_off
+                .checked_add(i.checked_mul(4).ok_or("offset overflow")?)
+                .ok_or("offset overflow")?;
+            ring.push(View::u32_le_at(raw41, off).ok_or("bad 41 index")?);
         }
-        fan_triangulate(ctx, work, &ring, npts, mirrored, &mut triangles)?;
+        triangulate_face(
+            ctx,
+            work,
+            &ring,
+            &positions,
+            mirrored,
+            &mut scratch,
+            &mut triangles,
+        )?;
     }
 
-    Ok(push_tessellation(
-        scope,
-        positions,
-        triangles,
-        tessellations,
-    )?)
+    Ok((
+        push_tessellation(scope, positions, triangles, tessellations)?,
+        scratch.approximated,
+    ))
 }
 
-fn fan_triangulate(
+#[derive(Default)]
+struct TriangulateScratch {
+    pts: Vec<Point3>,
+    local: Vec<[usize; 3]>,
+    approximated: usize,
+}
+
+fn triangulate_face(
     ctx: &DecodeContext<'_>,
     work: &WorkBudget,
     raw_one_based: &[u32],
-    vertex_count: usize,
+    positions: &[Point3],
     mirrored: bool,
+    scratch: &mut TriangulateScratch,
     out: &mut Vec<[u32; 3]>,
 ) -> Result<(), MeshError> {
+    let vertex_count = positions.len();
     if !work.charge_by(raw_one_based.len().max(1)) {
         return Err(MeshError::BudgetExceeded);
     }
     let mut ring: Vec<u32> = Vec::with_capacity(raw_one_based.len());
     for &idx1 in raw_one_based {
-        if idx1 == 0 {
-            return Err("zero 1-based vertex index".into());
-        }
-        let idx0 = idx1 - 1;
+        let idx0 = idx1.checked_sub(1).ok_or("zero 1-based vertex index")?;
         let idx0_usize = usize::try_from(idx0).map_err(|_| "vertex index overflow")?;
         if idx0_usize >= vertex_count {
             return Err(format!("vertex index {idx1} out of range (1..={vertex_count})").into());
@@ -638,12 +679,28 @@ fn fan_triangulate(
     if ring.len() < 3 {
         return Ok(());
     }
-    let tri_count = ring.len() - 2;
+    let tri_count = ring.len().checked_sub(2).ok_or("ring underflow")?;
     ctx.charge_entities(u64_from_index(tri_count), "admit vwx mesh triangles")?;
-    let v0 = ring[0];
-    for i in 1..(ring.len() - 1) {
-        let v1 = ring[i];
-        let v2 = ring[i + 1];
+    scratch.pts.clear();
+    scratch.pts.extend(
+        ring.iter()
+            .filter_map(|&idx| positions.get(usize::try_from(idx).ok()?).copied()),
+    );
+    scratch.local.clear();
+    if scratch.pts.len() != ring.len() {
+        return Err("face polygon vertex lookup failed".into());
+    }
+    if !cadmpeg_tessellate::polygon(
+        &scratch.pts,
+        cadmpeg_tessellate::POLYGON_EAR_LIMIT,
+        &mut scratch.local,
+    ) {
+        if let Some(next) = scratch.approximated.checked_add(1) {
+            scratch.approximated = next;
+        }
+    }
+    for [a, b, c] in scratch.local.iter().copied() {
+        let (v0, v1, v2) = (ring[a], ring[b], ring[c]);
         if v0 != v1 && v1 != v2 && v2 != v0 {
             if mirrored {
                 out.push([v0, v2, v1]);
@@ -692,7 +749,10 @@ pub(crate) fn emit_locus_9(
             raw.len()
         ));
     }
-    let p = apply_opt_point(parent_transform, read_point_3d(raw, raw.len() - 24)?)?;
+    let p = apply_opt_point(
+        parent_transform,
+        read_point_3d(raw, raw.len().checked_sub(24).ok_or("offset overflow")?)?,
+    )?;
     let pos = FinitePoint3::new(p).ok_or_else(|| "non-finite 3D locus".to_owned())?;
     let pt_id = mint_id::<PointId>(scope, "point#0")?;
     let v_id = mint_id::<VertexId>(scope, "vertex#0")?;
@@ -724,9 +784,15 @@ pub(crate) fn emit_poly3d_25(
     topology: &mut Topology,
 ) -> Result<BodyId, String> {
     let (cnt_off, pts_off) = if is_v195_or_199 {
-        (ab + 0x02, ab + 0x44)
+        (
+            ab.checked_add(0x02).ok_or("offset overflow")?,
+            ab.checked_add(0x44).ok_or("offset overflow")?,
+        )
     } else {
-        (ab + 0x44, ab + 0x46)
+        (
+            ab.checked_add(0x44).ok_or("offset overflow")?,
+            ab.checked_add(0x46).ok_or("offset overflow")?,
+        )
     };
     let count = usize::from(View::u16_le_at(raw, cnt_off).ok_or("bad 25 count")?);
     let expected = pts_off
@@ -743,10 +809,10 @@ pub(crate) fn emit_poly3d_25(
     }
     let mut pts = Vec::with_capacity(count);
     for i in 0..count {
-        pts.push(apply_opt_point(
-            parent_transform,
-            read_point_3d(raw, pts_off + i * 24)?,
-        )?);
+        let off = pts_off
+            .checked_add(i.checked_mul(24).ok_or("offset overflow")?)
+            .ok_or("offset overflow")?;
+        pts.push(apply_opt_point(parent_transform, read_point_3d(raw, off)?)?);
     }
 
     let body_id = mint_id::<BodyId>(scope, "body#0")?;
@@ -771,7 +837,9 @@ pub(crate) fn emit_poly3d_25(
     }
 
     let first = pts[0];
-    let last = pts[pts.len() - 1];
+    let Some(&last) = pts.last() else {
+        return Err("type 25 has zero vertices".to_owned());
+    };
     let closed = dist3(first, last) <= CLOSED_ENDPOINT_TOL;
     let curve_id = mint_id::<CurveId>(scope, "curve#0")?;
     let edge_id = mint_id::<EdgeId>(scope, "edge#0")?;
@@ -844,10 +912,13 @@ fn parse_nurbs_curve_111(raw: &[u8], ab: usize) -> Result<Vec<NurbsPiece>, Strin
         }
         let ncp = usize::try_from(View::u32_le_at(raw, pos).ok_or("bad ncp")?)
             .map_err(|_| "ncp overflow")?;
-        let nk = usize::try_from(View::u32_le_at(raw, pos + 4).ok_or("bad nk")?)
-            .map_err(|_| "nk overflow")?;
-        let deg = View::u32_le_at(raw, pos + 8).ok_or("bad deg")?;
-        pos += 16;
+        let nk = usize::try_from(
+            View::u32_le_at(raw, pos.checked_add(4).ok_or("offset overflow")?).ok_or("bad nk")?,
+        )
+        .map_err(|_| "nk overflow")?;
+        let deg =
+            View::u32_le_at(raw, pos.checked_add(8).ok_or("offset overflow")?).ok_or("bad deg")?;
+        pos = pos.checked_add(16).ok_or("offset overflow")?;
         let data_bytes = ncp
             .checked_mul(32)
             .and_then(|v| v.checked_add(nk.checked_mul(8)?))
@@ -865,12 +936,12 @@ fn parse_nurbs_curve_111(raw: &[u8], ab: usize) -> Result<Vec<NurbsPiece>, Strin
             }
             pts.push(p);
             ws.push(w);
-            pos += 32;
+            pos = pos.checked_add(32).ok_or("offset overflow")?;
         }
         let mut knots = Vec::with_capacity(nk);
         for _ in 0..nk {
             knots.push(View::f64_le_at(raw, pos).ok_or("bad knot")?);
-            pos += 8;
+            pos = pos.checked_add(8).ok_or("offset overflow")?;
         }
         pieces.push(NurbsPiece {
             degree: deg,
@@ -975,14 +1046,25 @@ pub(crate) fn emit_nurbs_surface_113(
     }
     let nu = usize::try_from(View::u32_le_at(raw113, hdr_off).ok_or("bad nu")?)
         .map_err(|_| "nu overflow")?;
-    let nv = usize::try_from(View::u32_le_at(raw113, hdr_off + 4).ok_or("bad nv")?)
-        .map_err(|_| "nv overflow")?;
-    let ku = usize::try_from(View::u32_le_at(raw113, hdr_off + 8).ok_or("bad ku")?)
-        .map_err(|_| "ku overflow")?;
-    let kv = usize::try_from(View::u32_le_at(raw113, hdr_off + 12).ok_or("bad kv")?)
-        .map_err(|_| "kv overflow")?;
-    let du = View::u32_le_at(raw113, hdr_off + 16).ok_or("bad du")?;
-    let dv = View::u32_le_at(raw113, hdr_off + 20).ok_or("bad dv")?;
+    let nv = usize::try_from(
+        View::u32_le_at(raw113, hdr_off.checked_add(4).ok_or("offset overflow")?)
+            .ok_or("bad nv")?,
+    )
+    .map_err(|_| "nv overflow")?;
+    let ku = usize::try_from(
+        View::u32_le_at(raw113, hdr_off.checked_add(8).ok_or("offset overflow")?)
+            .ok_or("bad ku")?,
+    )
+    .map_err(|_| "ku overflow")?;
+    let kv = usize::try_from(
+        View::u32_le_at(raw113, hdr_off.checked_add(12).ok_or("offset overflow")?)
+            .ok_or("bad kv")?,
+    )
+    .map_err(|_| "kv overflow")?;
+    let du = View::u32_le_at(raw113, hdr_off.checked_add(16).ok_or("offset overflow")?)
+        .ok_or("bad du")?;
+    let dv = View::u32_le_at(raw113, hdr_off.checked_add(20).ok_or("offset overflow")?)
+        .ok_or("bad dv")?;
     let data_off = ab.checked_add(0x24).ok_or("offset overflow")?;
     let pole_count = nu.checked_mul(nv).ok_or("pole count overflow")?;
     let expected = data_off
@@ -1011,7 +1093,7 @@ pub(crate) fn emit_nurbs_surface_113(
             }
             row.push(apply_opt_point(parent_transform, p)?);
             w_row.push(w);
-            pos += 32;
+            pos = pos.checked_add(32).ok_or("offset overflow")?;
         }
         rows.push(row);
         w_rows.push(w_row);
@@ -1019,12 +1101,12 @@ pub(crate) fn emit_nurbs_surface_113(
     let mut u_knots = Vec::with_capacity(ku);
     for _ in 0..ku {
         u_knots.push(View::f64_le_at(raw113, pos).ok_or("bad u knot")?);
-        pos += 8;
+        pos = pos.checked_add(8).ok_or("offset overflow")?;
     }
     let mut v_knots = Vec::with_capacity(kv);
     for _ in 0..kv {
         v_knots.push(View::f64_le_at(raw113, pos).ok_or("bad v knot")?);
-        pos += 8;
+        pos = pos.checked_add(8).ok_or("offset overflow")?;
     }
 
     let grid = NurbsPoleGrid::from_lanes(rows, rational.then_some(w_rows))
@@ -1063,7 +1145,9 @@ pub(crate) fn emit_nurbs_surface_113(
     let mirrored = is_mirrored(parent_transform);
     for (ti, raw111) in trims111.iter().enumerate() {
         let Ok(pieces) = parse_nurbs_curve_111(raw111, ab) else {
-            skipped_trims += 1;
+            skipped_trims = skipped_trims
+                .checked_add(1)
+                .ok_or("trim counter overflow")?;
             continue;
         };
         let mut prepared = Vec::with_capacity(pieces.len());
@@ -1131,7 +1215,9 @@ pub(crate) fn emit_nurbs_surface_113(
             prepared.push((geom, p0, p1));
         }
         if !loop_ok {
-            skipped_trims += 1;
+            skipped_trims = skipped_trims
+                .checked_add(1)
+                .ok_or("trim counter overflow")?;
             continue;
         }
         let loop_id = mint_id::<LoopId>(scope, &format!("loop#{ti}"))?;
@@ -1165,10 +1251,14 @@ pub(crate) fn emit_nurbs_surface_113(
             prev_vertex = Some((p1.get(), v_end.clone()));
 
             let pcurve_id = mint_id::<PcurveId>(scope, &format!("pcurve#{pcurve_counter}"))?;
-            pcurve_counter += 1;
+            pcurve_counter = pcurve_counter
+                .checked_add(1)
+                .ok_or("pcurve counter overflow")?;
             let edge_id = mint_id::<EdgeId>(scope, &format!("edge#{coedge_counter}"))?;
             let coedge_id = mint_id::<CoedgeId>(scope, &format!("coedge#{coedge_counter}"))?;
-            coedge_counter += 1;
+            coedge_counter = coedge_counter
+                .checked_add(1)
+                .ok_or("coedge counter overflow")?;
             topology.pcurves.push(Pcurve {
                 id: pcurve_id.clone(),
                 geometry: geom,
@@ -1239,8 +1329,8 @@ fn read_point_3d(raw: &[u8], off: usize) -> Result<Point3, String> {
         return Err("point truncated".to_owned());
     }
     let x = View::f64_le_at(raw, off).ok_or("bad x")?;
-    let y = View::f64_le_at(raw, off + 8).ok_or("bad y")?;
-    let z = View::f64_le_at(raw, off + 16).ok_or("bad z")?;
+    let y = View::f64_le_at(raw, off.checked_add(8).ok_or("offset overflow")?).ok_or("bad y")?;
+    let z = View::f64_le_at(raw, off.checked_add(16).ok_or("offset overflow")?).ok_or("bad z")?;
     if !(x.is_finite() && y.is_finite() && z.is_finite()) {
         return Err("non-finite coordinate".to_owned());
     }
@@ -1249,9 +1339,9 @@ fn read_point_3d(raw: &[u8], off: usize) -> Result<Point3, String> {
 
 fn read_homog_point(raw: &[u8], off: usize) -> Result<(Point3, f64), String> {
     let xw = View::f64_le_at(raw, off).ok_or("bad xw")?;
-    let yw = View::f64_le_at(raw, off + 8).ok_or("bad yw")?;
-    let zw = View::f64_le_at(raw, off + 16).ok_or("bad zw")?;
-    let w = View::f64_le_at(raw, off + 24).ok_or("bad w")?;
+    let yw = View::f64_le_at(raw, off.checked_add(8).ok_or("offset overflow")?).ok_or("bad yw")?;
+    let zw = View::f64_le_at(raw, off.checked_add(16).ok_or("offset overflow")?).ok_or("bad zw")?;
+    let w = View::f64_le_at(raw, off.checked_add(24).ok_or("offset overflow")?).ok_or("bad w")?;
     if !(xw.is_finite() && yw.is_finite() && zw.is_finite() && w.is_finite() && w != 0.0) {
         return Err("invalid homogeneous pole".to_owned());
     }
@@ -1273,10 +1363,7 @@ fn apply_opt_point(transform: Option<Transform>, p: Point3) -> Result<Point3, St
 }
 
 fn dist3(a: Point3, b: Point3) -> f64 {
-    let dx = a.x - b.x;
-    let dy = a.y - b.y;
-    let dz = a.z - b.z;
-    (dx * dx + dy * dy + dz * dz).sqrt()
+    a.distance(b)
 }
 
 fn push_vertex(
@@ -1286,7 +1373,7 @@ fn push_vertex(
     topology: &mut Topology,
 ) -> Result<VertexId, String> {
     let idx = *counter;
-    *counter += 1;
+    *counter = counter.checked_add(1).ok_or("vertex counter overflow")?;
     let pt_id = mint_id::<PointId>(scope, &format!("point#{idx}"))?;
     let v_id = mint_id::<VertexId>(scope, &format!("vertex#{idx}"))?;
     topology.points.push(Point::new(pt_id.clone(), pos, None));
@@ -1300,4 +1387,95 @@ where
     T::Error: std::fmt::Debug,
 {
     T::try_from(format!("vwx:{scope}:{suffix}")).map_err(|e| format!("{e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{triangulate_face, TriangulateScratch};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
+    use cadmpeg_ir::math::Point3;
+
+    #[test]
+    fn concave_l_shape_face_is_ear_cut_with_correct_area() {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(4.0, 0.0, 0.0),
+            Point3::new(4.0, 1.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(1.0, 4.0, 0.0),
+            Point3::new(0.0, 4.0, 0.0),
+        ];
+        let ring = [2_u32, 3, 4, 5, 6, 1];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
+        let work = WorkBudget::new(1024);
+        let mut tris = Vec::new();
+        let mut scratch = TriangulateScratch::default();
+        triangulate_face(
+            &ctx,
+            &work,
+            &ring,
+            &positions,
+            false,
+            &mut scratch,
+            &mut tris,
+        )
+        .expect("triangulate");
+        ctx.finish_session().expect("finish");
+        assert_eq!(scratch.approximated, 0);
+        assert_eq!(tris.len(), 4);
+        let mut area = 0.0_f64;
+        for [a, b, c] in tris {
+            let pa = positions[usize::try_from(a).unwrap()];
+            let pb = positions[usize::try_from(b).unwrap()];
+            let pc = positions[usize::try_from(c).unwrap()];
+            let cross = pb.vector_from(pa).cross(pc.vector_from(pa));
+            assert!(cross.z > 0.0, "inverted concave triangle: {cross:?}");
+            area += 0.5 * cross.z;
+        }
+        assert!((area - 7.0).abs() < 1.0e-12, "area={area}");
+    }
+
+    #[test]
+    fn self_crossing_face_keeps_mesh_and_counts_approximation() {
+        let positions = vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(3.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 0.0),
+            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(10.0, 0.0, 0.0),
+            Point3::new(11.0, 0.0, 0.0),
+            Point3::new(10.0, 1.0, 0.0),
+        ];
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
+        let work = WorkBudget::new(1024);
+        let mut tris = Vec::new();
+        let mut scratch = TriangulateScratch::default();
+        triangulate_face(
+            &ctx,
+            &work,
+            &[1, 2, 3, 4],
+            &positions,
+            false,
+            &mut scratch,
+            &mut tris,
+        )
+        .expect("bowtie keeps fan triangles");
+        triangulate_face(
+            &ctx,
+            &work,
+            &[5, 6, 7],
+            &positions,
+            false,
+            &mut scratch,
+            &mut tris,
+        )
+        .expect("good triangle kept");
+        ctx.finish_session().expect("finish");
+        assert_eq!(scratch.approximated, 1);
+        assert_eq!(tris.len(), 3);
+    }
 }

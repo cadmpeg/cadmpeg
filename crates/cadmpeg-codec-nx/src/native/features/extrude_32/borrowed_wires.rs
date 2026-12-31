@@ -3,26 +3,20 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::super::borrowed_wires::{
+    serialize_feature_header, serialize_located_tokens, serialize_token_pair,
+};
 use super::FeatureExtrudePayload32Branch;
 use crate::om::compact::RawCompactIndex;
 use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
-struct RawFeatureToken(crate::om::reference_index::FeatureReferenceToken);
-
-impl Serialize for RawFeatureToken {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        cadmpeg_ir::native::bytes::NativeBytes::from(self.0.raw()).serialize(serializer)
-    }
-}
-
 impl Serialize for FeatureExtrudePayload32Branch {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
         let frame = &self.frame;
-        wire.serialize_entry("id", &self.id)?;
-        wire.serialize_entry("operation_label", &self.operation_label)?;
+        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
         wire.serialize_entry("body_object_index", &frame.terminal().value())?;
         wire.serialize_entry("scalar", &frame.scalar().value().get())?;
         wire.serialize_entry("raw_scalar", &NativeBytes::from(frame.scalar().raw()))?;
@@ -42,17 +36,12 @@ impl Serialize for FeatureExtrudePayload32Branch {
             "atom_data_blocks",
             &IterWire(frame.atoms().map(|(_, binding, _)| binding.as_deref())),
         )?;
-        wire.serialize_entry(
-            "first_indices",
-            &IterWire(frame.first_indices().map(|(token, _, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_first_indices",
-            &IterWire(
-                frame
-                    .first_indices()
-                    .map(|(token, _, _)| RawCompactIndex(token)),
-            ),
+        serialize_located_tokens(
+            &mut wire,
+            ("first_indices", "raw_first_indices", None, None),
+            frame
+                .first_indices()
+                .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
         )?;
         wire.serialize_entry(
             "first_index_source_offsets",
@@ -66,17 +55,12 @@ impl Serialize for FeatureExtrudePayload32Branch {
                     .map(|(_, binding, _)| binding.as_deref()),
             ),
         )?;
-        wire.serialize_entry(
-            "second_indices",
-            &IterWire(frame.second_indices().map(|(token, _, _)| token.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_second_indices",
-            &IterWire(
-                frame
-                    .second_indices()
-                    .map(|(token, _, _)| RawCompactIndex(token)),
-            ),
+        serialize_located_tokens(
+            &mut wire,
+            ("second_indices", "raw_second_indices", None, None),
+            frame
+                .second_indices()
+                .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
         )?;
         wire.serialize_entry(
             "second_index_source_offsets",
@@ -90,10 +74,12 @@ impl Serialize for FeatureExtrudePayload32Branch {
                     .map(|(_, binding, _)| binding.as_deref()),
             ),
         )?;
-        wire.serialize_entry("terminal_object_index", &frame.terminal().value())?;
-        wire.serialize_entry(
+        serialize_token_pair(
+            &mut wire,
+            "terminal_object_index",
             "raw_terminal_object_index",
-            &RawFeatureToken(frame.terminal()),
+            frame.terminal().value(),
+            frame.terminal().raw(),
         )?;
         wire.serialize_entry("terminal_source_offset", &frame.terminal_offset())?;
         wire.serialize_entry("source_offset", &frame.origin())?;

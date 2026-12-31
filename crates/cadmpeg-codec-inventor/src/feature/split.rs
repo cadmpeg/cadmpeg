@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split feature property grammars and projection.
 
+use crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE;
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -15,12 +16,12 @@ use super::motion::BODY_SELECTION_TYPE;
 use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{
-    parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    parse_enumeration, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-    ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE,
-    SURFACE_BODY_TYPE,
+    ProjectionIndex, PropertyDispatch, FEATURE_TYPE, SURFACE_BODY_TYPE,
 };
 use crate::label::{ClassId, PmDcFeatureLabel};
+use crate::pmdc::class_offsets::{BOUNDARY_PATCH_TYPE, PROFILE_SELECTION_TYPE};
 
 pub(crate) mod face;
 pub(crate) mod trim;
@@ -41,15 +42,12 @@ pub(crate) const SPLIT_ENUM_TYPE: [u8; 16] = [
 pub(crate) const TOOL_ENUM_TYPE: [u8; 16] = [
     0x17, 0x90, 0xe1, 0xb8, 0xd3, 0x11, 0x46, 0x7b, 0xc0, 0x00, 0xe3, 0x95, 0x45, 0xdf, 0x72, 0x4f,
 ];
-pub(crate) const SPLIT_BOOLEAN_TYPE: [u8; 16] = [
-    0x9f, 0x8f, 0x2a, 0x40, 0xd2, 0x11, 0x20, 0xe6, 0x60, 0x00, 0xaa, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
-];
 
-pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
+pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
     match type_id {
-        SPLIT_ENUM_TYPE => Some(parse_split_enum),
-        TOOL_ENUM_TYPE => Some(parse_tool_enum),
-        SPLIT_BOOLEAN_TYPE => Some(parse_split_boolean),
+        SPLIT_ENUM_TYPE => Some(PropertyDispatch::Full(parse_split_enum)),
+        TOOL_ENUM_TYPE => Some(PropertyDispatch::Full(parse_tool_enum)),
+        SPLIT_BOOLEAN_TYPE => Some(PropertyDispatch::Boolean("split Boolean", true)),
         _ => None,
     }
 }
@@ -535,38 +533,6 @@ fn charge_assumptions(
         }
         _ => {}
     }
-}
-
-fn parse_split_boolean(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "split Boolean", |cursor| {
-        let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
-            0
-        } else {
-            let name_count = cursor.u32("split Boolean name count")?;
-            let name_value = cursor.u32("split Boolean name value")?;
-            if name_count != 0 || name_value != 0 {
-                return Err(CodecError::malformed(
-                    "Inventor PmDc split Boolean requires an empty name and zero name value",
-                ));
-            }
-            name_value
-        };
-        let raw = cursor.u8("split Boolean value")?;
-        if raw > 1 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor PmDc split Boolean value is {raw}"
-            )));
-        }
-        Ok(PmDcFeaturePropertyKind::Boolean {
-            name: String::new(),
-            name_value,
-            value: raw != 0,
-        })
-    })
 }
 
 fn parse_split_enum(

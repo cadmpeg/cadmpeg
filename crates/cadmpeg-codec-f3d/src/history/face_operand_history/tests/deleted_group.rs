@@ -18,7 +18,6 @@ use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParam
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use std::collections::HashMap;
 
 fn bind_between(
     operand: DesignFaceOperand,
@@ -108,7 +107,10 @@ pub(super) fn bind_recipe_member(
             std::slice::from_ref(&group),
             recipes,
             std::slice::from_ref(&history),
-            &HashMap::from([(scope.id.clone(), history.id.clone())]),
+            &crate::test_support::history::drafted_histories([(
+                scope.id.clone(),
+                history.id.clone(),
+            )]),
         )
     })
     .unwrap();
@@ -134,24 +136,7 @@ pub(super) fn named_in_part(
         .collect();
     (operand, tags)
 }
-pub(super) fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
-    let mut topology = two_tetrahedra_topology();
-    let names = (0..4).map(|face| face_name_tag(100 + face, "copied", &[face, 9]));
-    let copies = (0..4).map(|face| face_name_tag(104 + face, "copied", &[face]));
-    topology.persistent_subentity_tags = names.chain(copies).collect();
-    let mut operand = standard_prefix_operand();
-    operand.recipe_references = operand
-        .recipe_references
-        .into_iter()
-        .flat_map(|mut reference| {
-            reference.token = "copied".into();
-            let mut second = reference.clone();
-            second.design_reference = 9;
-            [reference, second]
-        })
-        .collect();
-    (operand, topology)
-}
+pub(super) use crate::test_support::history::copied_body;
 #[test]
 fn a_member_whose_boundary_binds_a_kept_copy_takes_its_deleted_own_face() {
     let own_name = F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind();

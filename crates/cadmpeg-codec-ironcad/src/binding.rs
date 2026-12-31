@@ -2,6 +2,8 @@
 //! Binding of `Public Access` records to `Shape Contents` objects and to the
 //! `Brep Data` tree (`ironcad.md` §§5, 6).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -138,10 +140,10 @@ pub(crate) fn bind(
                         .map(Place::Assembly)
                 } else {
                     let rank = taken.entry(object.end).or_insert(0usize);
-                    trees.get(*rank).map(|&tree| {
-                        *rank += 1;
+                    trees.get(*rank).and_then(|&tree| {
+                        *rank = rank.checked_add(1)?;
                         bound.entry(key).or_insert(tree);
-                        Place::Assembly(tree)
+                        Some(Place::Assembly(tree))
                     })
                 }
             }

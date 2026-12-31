@@ -1,0 +1,258 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "configurations": [],
+      "containers": [],
+      "evaluations": [],
+      "features": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [],
+      "coedges": [],
+      "curves": [],
+      "edges": [],
+      "faces": [],
+      "loops": [],
+      "pcurves": [],
+      "points": [],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [],
+      "shells": [],
+      "subds": [],
+      "surfaces": [],
+      "vertices": []
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [
+        {
+          "content": {
+            "data": "Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            "kind": "embedded"
+          },
+          "id": "dwg:asset:asset#preview-h0",
+          "media_type": "image/bmp",
+          "name": "preview.bmp"
+        }
+      ],
+      "attributes": [
+        {
+          "id": "dwg:attr:attribute#struct-h0-dwg.header.units",
+          "name": "dwg.header.units",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "inches"
+            },
+            null,
+            {
+              "kind": "integer",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "dwg:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "assembly",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "length": "in"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "dwg.appid_count": "0",
+        "dwg.class_count": "0",
+        "dwg.codepage": "30",
+        "dwg.container_generation": "r13-r15-flat",
+        "dwg.control_count": "0",
+        "dwg.dictionary_count": "0",
+        "dwg.handle_map_entries": "0",
+        "dwg.maintenance_version": "15",
+        "dwg.measurement": "0",
+        "dwg.object_count": "0",
+        "dwg.preview_bytes": "44",
+        "dwg.preview_formats": "bmp",
+        "dwg.release": "R13",
+        "dwg.section_count": "5",
+        "dwg.section_logical_bytes": "104",
+        "dwg.sections": "AcDb:Header,AcDb:Classes,AcDb:Handles,AcDb:ObjFreeSpace,AcDb:Template",
+        "dwg.units": "inches",
+        "dwg.version_tag": "AC1012"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "codepage": "30",
+              "release": "R13",
+              "version_tag": "AC1012"
+            },
+            "dialect": "dwg:ac1012"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "codepage": "30",
+            "release": "R13",
+            "version_tag": "AC1012"
+          },
+          "dialect": "dwg:ac1012"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "classes.unreadable",
+            "kind": "metadata_not_transferred",
+            "namespace": "dwg"
+          }
+        },
+        "message": "AcDb:Classes could not be parsed: unexpected end of bit stream",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "header.unreadable",
+            "kind": "metadata_not_transferred",
+            "namespace": "dwg"
+          }
+        },
+        "message": "AcDb:Header could not be parsed completely: unexpected end of bit stream",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "objects.decode-pending",
+            "kind": "object_records_untransferred",
+            "namespace": "dwg"
+          }
+        },
+        "message": "drawing database sections declared without readable object records; entity decoding is pending",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": false,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "dc81cd3bcdb2a2c4f9cb4253a06d037e32d64ede973e117a575af03f3b1d256f",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

@@ -66,6 +66,23 @@ pub(super) fn try_decode_geometry(
     };
     drop(xt_host);
 
+    let carrier_losses = decoded.finish_carriers(
+        ctx,
+        None,
+        false,
+        &cadmpeg_ir::identity_namespace!("nx", "brep", "torus-sheet"),
+        |loss| match loss {
+            cadmpeg_parasolid::xt::driver::CarrierLoss::SupportPcurvesCleared(msg) => {
+                crate::loss::NxLossCode::GeometryPcurveNotTransferred.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetUnresolved(msg) => {
+                crate::loss::NxLossCode::SurfaceTorusSheetUnresolved.note(msg)
+            }
+            cadmpeg_parasolid::xt::driver::CarrierLoss::TorusSheetAssumed(msg) => {
+                crate::loss::NxLossCode::SurfaceTorusSheetAssumed.note(msg)
+            }
+        },
+    )?;
     let Some(model) = host.native_model() else {
         return Err(CodecError::malformed("NX native model is not extracted"));
     };
@@ -82,6 +99,7 @@ pub(super) fn try_decode_geometry(
         },
         &decoded.ir,
     );
+    report.losses.extend(carrier_losses);
     report
         .losses
         .extend(decoded.losses.primary.iter().map(xt_loss));
@@ -104,6 +122,43 @@ pub(super) fn try_decode_geometry(
     )?);
     report.losses.extend(host.take_selection_losses());
     report.losses.extend(host.take_attach_losses());
+    let external_ids: std::collections::BTreeSet<_> = decoded
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|def| matches!(def.storage, cadmpeg_ir::products::Storage::External(_)))
+        .map(|def| &def.id)
+        .collect();
+    let external_docs = external_ids.len();
+    let names_other = scan.container.names_another_part() == Some(true);
+    if external_docs > 0 {
+        let occ_count = decoded
+            .ir
+            .model
+            .occurrences
+            .iter()
+            .filter(|occ| external_ids.contains(&occ.prototype))
+            .count();
+        let extref_note = if names_other {
+            " (EXTREFSTREAM names external part(s))"
+        } else {
+            ""
+        };
+        report.losses.push(
+            crate::loss::NxLossCode::AssemblyExternalComponentsNotOpened
+                .note(format!(
+                    "{occ_count} occurrence(s) reference {external_docs} external document(s)\
+                     {extref_note} that are not opened"
+                ))
+                .with_count(cadmpeg_core::decode::u64_from_index(occ_count)),
+        );
+    } else if names_other {
+        report.losses.push(
+            crate::loss::NxLossCode::AssemblyExternalComponentsNotOpened
+                .note("EXTREFSTREAM names external part(s) that are not opened"),
+        );
+    }
     report_untransferred_streams(scan, &mut report, crate::native::TypedNative::Available);
     Ok(Ok((
         decoded.ir,

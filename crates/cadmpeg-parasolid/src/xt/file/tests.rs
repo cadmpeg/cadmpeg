@@ -217,6 +217,38 @@ fn wrapped_line_followed_by_end_of_header_marks_unterminated_tail_noncanonical()
     assert_eq!(preamble.noncanonical_lines, [at]);
 }
 
+#[test]
+fn guise_classifies_transmit_schema_journal_and_other() {
+    use super::TransmitFileGuise;
+
+    let replace_guise = |replacement: &[u8]| {
+        let mut bytes = transmit_file_preamble("text", "\n");
+        let needle = b"GUISE=transmit;\n";
+        let at = bytes
+            .windows(needle.len())
+            .position(|window| window == needle)
+            .expect("fixture contains GUISE=transmit;");
+        bytes.splice(at..at + needle.len(), replacement.iter().copied());
+        bytes
+    };
+
+    for (value, expected) in [
+        ("transmit", TransmitFileGuise::Transmit),
+        ("schema", TransmitFileGuise::Schema),
+        ("journal", TransmitFileGuise::Journal),
+        ("custom", TransmitFileGuise::Other),
+    ] {
+        let bytes = replace_guise(format!("GUISE={value};\n").as_bytes());
+        let preamble = read(&bytes).expect("preamble frames");
+        assert_eq!(preamble.guise(), expected, "guise={value}");
+    }
+    let without = replace_guise(b"");
+    assert_eq!(
+        read(&without).expect("preamble frames").guise(),
+        TransmitFileGuise::Other
+    );
+}
+
 trait FindPart1End {
     fn find_part1_end(&self) -> usize;
 }

@@ -169,13 +169,13 @@ pub enum XtKeySources {
 /// The exactness a policy assigns to a site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum XtExactness {
-    /// Read verbatim from the source.
+    /// Stated by the source, in the unit and the convention of the model.
     ByteExact,
-    /// Computed deterministically from byte-exact inputs.
+    /// Computed deterministically from other values.
     Derived,
-    /// Inferred from the surrounding records.
+    /// Supplied where the source states no value.
     Inferred,
-    /// The source does not state the value.
+    /// Of an origin the decoder does not establish.
     Unknown,
 }
 
@@ -302,29 +302,10 @@ const fn default_exactness(site: XtProjectionSite) -> Option<XtExactness> {
 const fn default_fields(site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
     match site {
         XtProjectionSite::Region => &[("body", XtExactness::Derived)],
-        XtProjectionSite::Vertex | XtProjectionSite::Edge | XtProjectionSite::Face => {
-            &[("tolerance", XtExactness::Derived)]
-        }
-        XtProjectionSite::Point => &[("position", XtExactness::Derived)],
-        XtProjectionSite::Surface
-        | XtProjectionSite::NurbsSurface
-        | XtProjectionSite::Curve
-        | XtProjectionSite::NurbsCurve
-        | XtProjectionSite::Pcurve
-        | XtProjectionSite::MeshSurface
-        | XtProjectionSite::PolylineCurve
-        | XtProjectionSite::BlendSurface
-        | XtProjectionSite::OffsetSurface
-        | XtProjectionSite::SweptSurface
-        | XtProjectionSite::SpunSurface
-        | XtProjectionSite::IntersectionCurve
+        XtProjectionSite::IntersectionCurve
         | XtProjectionSite::TolerantEdgeCurve
         | XtProjectionSite::EdgeParametricCurve => &[("geometry", XtExactness::Derived)],
-        XtProjectionSite::BlendConstruction
-        | XtProjectionSite::OffsetConstruction
-        | XtProjectionSite::SweptConstruction
-        | XtProjectionSite::SpunConstruction
-        | XtProjectionSite::IntersectionConstruction
+        XtProjectionSite::IntersectionConstruction
         | XtProjectionSite::EdgeParametricConstruction => &[("definition", XtExactness::Derived)],
         XtProjectionSite::IntersectionPcurve => &[
             ("geometry", XtExactness::Derived),
@@ -375,6 +356,39 @@ impl EmittedProjectionHost for ParasolidProjectionPolicy<'_> {
 
     fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
         default_fields(site)
+    }
+}
+
+/// [`ParasolidProjectionPolicy`] that selects [`XtKeySources::Composite`]
+/// whenever a candidate carries composite key data.
+pub struct CompositeProjectionPolicy<'a>(pub ParasolidProjectionPolicy<'a>);
+
+impl EmittedProjectionHost for CompositeProjectionPolicy<'_> {
+    fn profiles(&self) -> XtProfiles<'_> {
+        self.0.profiles()
+    }
+
+    fn identity_key(
+        &self,
+        site: XtProjectionSite,
+        candidate: &IdentityCandidate<'_>,
+    ) -> XtKeySources {
+        if candidate.composite.is_some() {
+            return XtKeySources::Composite;
+        }
+        self.0.identity_key(site, candidate)
+    }
+
+    fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
+        self.0.annotation_label(site)
+    }
+
+    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
+        self.0.annotation_exactness(site)
+    }
+
+    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
+        self.0.annotation_fields(site)
     }
 }
 

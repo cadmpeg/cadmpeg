@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The model's general tolerance record (`tol_default_ptr`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::parameter::Deviations;
@@ -15,7 +17,7 @@ use crate::legacy::{
 };
 use crate::loss::CreoLossCode;
 use crate::psb::{expect, framing};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const RECORD: &str = "tol_default_ptr";
 const OWNERS: [&str; 2] = ["Solid", "Sld_BasicData"];
@@ -151,8 +153,8 @@ fn text_class(
     let [ranges, ..] = rows.as_slice() else {
         return None;
     };
-    (rows.len() == CLASSES.len() + 1).then_some(())?;
-    let stored = cells(persistence, tree, rows.get(index + 1)?.offset)?;
+    (CLASSES.len().checked_add(1) == Some(rows.len())).then_some(())?;
+    let stored = cells(persistence, tree, rows.get(index.checked_add(1)?)?.offset)?;
     (equal(cells(persistence, tree, ranges.offset)?, RANGES)
         && equal(stored, deviations.map(|deviation| [deviation, -deviation])))
     .then_some(*class)
@@ -214,7 +216,8 @@ pub(crate) fn from_binary<'a>(
 ) -> Option<Result<Record, &'static str>> {
     const FIELD: &[u8] = b"\xe0\x00tol_default_ptr\x00";
     let mut records = sections.into_iter().flat_map(|section| {
-        find_iter(section, FIELD).map(move |offset| (section, offset + FIELD.len()))
+        find_iter(section, FIELD)
+            .filter_map(move |offset| offset.checked_add(FIELD.len()).map(|at| (section, at)))
     });
     let (section, offset) = records.next()?;
     if records.next().is_some() {
@@ -278,13 +281,13 @@ fn array<T: Copy + Default>(
             }
             _ => {
                 *values.get_mut(filled)? = element(view)?;
-                filled += 1;
+                filled = filled.checked_add(1)?;
                 continue;
             }
         };
         let previous = *values.get(filled.checked_sub(1)?)?;
         (repeats > 0).then_some(())?;
-        let end = filled + repeats;
+        let end = filled.checked_add(repeats)?;
         values.get_mut(filled..end)?.fill(previous);
         filled = end;
     }

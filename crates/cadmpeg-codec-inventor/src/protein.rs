@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inventor Protein package framing and inventory.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::num::NonZeroU32;
 
@@ -106,7 +107,7 @@ fn parse_stream<'a>(
         .window()
         .len()
         .checked_sub(protein_header::LEN)
-        .ok_or_else(|| CodecError::Malformed("Inventor Protein header is truncated".into()))?;
+        .ok_or_else(|| CodecError::truncated(source.location_at(source.end()), "Protein header"))?;
     if usize::try_from(declared_len.get())
         .map_err(|_| CodecError::Malformed("Inventor numeric value exceeds target range".into()))?
         != payload_len
@@ -115,8 +116,12 @@ fn parse_stream<'a>(
             "Inventor Protein declares {declared_len} bytes but stores {payload_len}"
         )));
     }
+    let payload_start = source
+        .start()
+        .checked_add(protein_header::LEN)
+        .ok_or_else(|| CodecError::Malformed("Inventor Protein payload offset overflows".into()))?;
     let payload = source
-        .child(source.start() + protein_header::LEN, source.end())
+        .child(payload_start, source.end())
         .ok_or_else(|| CodecError::Malformed("Inventor Protein payload range is invalid".into()))?;
     let archive = ArchiveSnapshot::new(ctx, payload)?;
     Ok(ParsedProtein::Package {
@@ -276,13 +281,16 @@ fn member_part<'a>(
     ordinal: usize,
     entry: &EntryRecord,
 ) -> Result<Part<'a>, CodecError> {
-    let (offset, bytes) =
-        entry
-            .evidence(payload)
-            .map_or((entry.declaration_range().start, &[][..]), |stored| {
-                let offset = u64_from_index(stored.start() - payload.start());
-                (offset, stored.window())
-            });
+    let (offset, bytes) = match entry.evidence(payload) {
+        Some(stored) => {
+            let offset =
+                u64_from_index(stored.start().checked_sub(payload.start()).ok_or_else(|| {
+                    CodecError::malformed("Inventor Protein member precedes payload start")
+                })?);
+            (offset, stored.window())
+        }
+        None => (entry.declaration_range().start, &[][..]),
+    };
     Ok(Part::at(
         "inventor",
         "protein-member",

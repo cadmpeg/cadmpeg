@@ -22,6 +22,7 @@ use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{ArenaHome, ArenaName};
 use crate::test_support::design::{id, parameter, unresolved};
+use crate::test_support::scope_records::scope_records;
 use crate::CadIr;
 
 const SOLVE: SketchSolve = SketchSolve::new(EvaluationStatus::Current);
@@ -189,6 +190,26 @@ fn add_scoped(ir: &mut CadIr, key: &str) {
         Evaluated::State(Position::Start(id("container", key))),
         EvaluationStatus::Stale,
     ));
+    let joint = format!("{key}-planar");
+    let mut records = scope_records(key, &joint, key, key);
+    for scope in [
+        &mut records.welds[0].scope,
+        &mut records.cable_routes[0].scope,
+        &mut records.motion_studies[0].scope,
+        &mut records.motion_traces[0].scope,
+        &mut records.contact_sets[0].scope,
+        &mut records.configuration_rules[0].scope,
+    ] {
+        *scope = definition_id(key);
+    }
+    design.welds.extend(records.welds);
+    design.cable_routes.extend(records.cable_routes);
+    design.motion_studies.extend(records.motion_studies);
+    design.motion_traces.extend(records.motion_traces);
+    design.contact_sets.extend(records.contact_sets);
+    design
+        .configuration_rules
+        .extend(records.configuration_rules);
 }
 
 fn outputs(ir: &CadIr) -> (Vec<CadIr>, Vec<String>) {

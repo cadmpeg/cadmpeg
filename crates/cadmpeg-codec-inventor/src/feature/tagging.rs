@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native Tagging selection diagnostics.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -46,7 +47,10 @@ fn selected_body<'a>(
     if !local(*reference) {
         return Err("slot 0 requires a qualified non-null collection reference");
     }
-    let collection_ordinal = reference.index() - 1;
+    let collection_ordinal = reference
+        .index()
+        .checked_sub(1)
+        .ok_or("slot 0 requires a qualified non-null collection reference")?;
     let Some(collection) = property(collection_ordinal) else {
         return Err("slot 0 requires one typed collection record");
     };
@@ -73,7 +77,10 @@ fn selected_body<'a>(
     if !local(*member) {
         return Err("slot 0 member requires a qualified non-null body-wrapper reference");
     }
-    let body_ordinal = member.index() - 1;
+    let body_ordinal = member
+        .index()
+        .checked_sub(1)
+        .ok_or("slot 0 member requires a qualified non-null body-wrapper reference")?;
     let Some(body) = property(body_ordinal) else {
         return Err("slot 0 member requires one typed surface-body wrapper");
     };
@@ -243,7 +250,8 @@ pub(crate) fn native_losses(inventory: &FeatureInventory) -> Vec<LossNote> {
             other.identity.segment_token == label.identity.segment_token
                 && other.class_id() == super::derived::CLASS_ID
         });
-        *counts.entry((derived, reason)).or_insert(0_usize) += 1;
+        let entry = counts.entry((derived, reason)).or_insert(Some(0_usize));
+        *entry = entry.and_then(|count| count.checked_add(1));
     }
     counts
         .into_iter()
@@ -253,9 +261,13 @@ pub(crate) fn native_losses(inventory: &FeatureInventory) -> Vec<LossNote> {
             } else {
                 InventorLossCode::FeatureTaggingNative
             };
-            code.note(format!(
-                "{count} Tagging feature(s) remain native: {reason}."
-            ))
+            let message = match count {
+                Some(count) => format!("{count} Tagging feature(s) remain native: {reason}."),
+                None => {
+                    format!("Tagging feature(s) (count overflows usize) remain native: {reason}.")
+                }
+            };
+            code.note(message)
         })
         .collect()
 }

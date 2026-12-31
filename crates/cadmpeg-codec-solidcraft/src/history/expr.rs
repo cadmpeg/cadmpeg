@@ -8,6 +8,8 @@
 //! degrees. A parameter's value is its own expression, evaluated in its
 //! unit; a reference cycle has no value.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -28,7 +30,7 @@ pub(super) enum Kind {
     Angle,
 }
 
-const DEGREE: f64 = PI / 180.0;
+const DEGREE: f64 = UnitSymbol::Deg.canonical().0;
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 64;
 // resource-cap: MAX_REFERENCES = 2
@@ -211,12 +213,16 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
     let chars: Vec<char> = expression_text(text).chars().collect();
     let mut out = Vec::new();
     let mut depth = 0_usize;
-    let mut at = 0;
+    let mut at = 0_usize;
     while let Some(&c) = chars.get(at) {
         if c.is_whitespace() {
-            at += 1;
+            at = at.checked_add(1)?;
         } else if c.is_ascii_digit()
-            || (c == '.' && chars.get(at + 1).is_some_and(char::is_ascii_digit))
+            || (c == '.'
+                && at
+                    .checked_add(1)
+                    .and_then(|next| chars.get(next))
+                    .is_some_and(char::is_ascii_digit))
         {
             let start = at;
             while chars
@@ -224,21 +230,25 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
                 .is_some_and(|c| c.is_ascii_digit() || *c == '.')
                 || (chars.get(at) == Some(&',')
                     && depth == 0
-                    && chars.get(at + 1).is_some_and(char::is_ascii_digit))
+                    && at
+                        .checked_add(1)
+                        .and_then(|next| chars.get(next))
+                        .is_some_and(char::is_ascii_digit))
             {
-                at += 1;
+                at = at.checked_add(1)?;
             }
             if matches!(chars.get(at), Some('e' | 'E'))
-                && chars
-                    .get(at + 1)
+                && at
+                    .checked_add(1)
+                    .and_then(|next| chars.get(next))
                     .is_some_and(|c| c.is_ascii_digit() || *c == '-' || *c == '+')
             {
-                at += 2;
+                at = at.checked_add(2)?;
                 while chars.get(at).is_some_and(char::is_ascii_digit) {
-                    at += 1;
+                    at = at.checked_add(1)?;
                 }
             }
-            let literal: String = chars[start..at].iter().collect();
+            let literal: String = chars.get(start..at)?.iter().collect();
             out.push(Token::Number(literal.replace(',', ".").parse().ok()?));
         } else if c.is_alphabetic() || c == '_' {
             let start = at;
@@ -246,11 +256,11 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
                 .get(at)
                 .is_some_and(|c| c.is_alphanumeric() || *c == '_')
             {
-                at += 1;
+                at = at.checked_add(1)?;
             }
-            out.push(Token::Name(chars[start..at].iter().collect()));
+            out.push(Token::Name(chars.get(start..at)?.iter().collect()));
         } else {
-            at += 1;
+            at = at.checked_add(1)?;
             out.push(match c {
                 '°' => Token::Name("deg".to_owned()),
                 '"' | '″' => Token::Name("in".to_owned()),
@@ -260,7 +270,7 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
                 '÷' => Token::Operator('/'),
                 '−' => Token::Operator('-'),
                 '(' => {
-                    depth += 1;
+                    depth = depth.checked_add(1)?;
                     Token::Open
                 }
                 ')' => {
@@ -286,7 +296,7 @@ pub(super) struct Parameter {
 #[derive(Debug, Default)]
 pub(super) struct Scope {
     parameters: BTreeMap<String, Parameter>,
-    feature: Cell<u64>,
+    feature: RefCell<String>,
     values: RefCell<BTreeMap<String, Known>>,
     /// The parameters that the compound expressions of one feature need.
     formulas: RefCell<BTreeMap<ParameterId, Formula>>,
@@ -294,6 +304,9 @@ pub(super) struct Scope {
     unit_param_assumed: Cell<bool>,
     power_sign_assumed: Cell<bool>,
 }
+
+/// The key of a feature, with the parameters that it needs.
+pub(super) type Owned = (String, BTreeMap<ParameterId, Formula>);
 
 /// A parameter that the document does not store: a compound expression of a
 /// feature, to which its dimensions bind.
@@ -353,7 +366,7 @@ impl Scope {
         }
         Self {
             parameters,
-            feature: Cell::default(),
+            feature: RefCell::default(),
             values: RefCell::default(),
             formulas: RefCell::default(),
             rounded_counts: Cell::default(),
@@ -363,7 +376,9 @@ impl Scope {
     }
 
     pub(super) fn note_rounded_count(&self) {
-        self.rounded_counts.set(self.rounded_counts.get() + 1);
+        if let Some(next) = self.rounded_counts.get().checked_add(1) {
+            self.rounded_counts.set(next);
+        }
     }
 
     pub(super) fn take_assumptions(&self) -> (usize, bool, bool) {
@@ -417,19 +432,25 @@ impl Scope {
 
     /// The parameter that holds `formula` for the feature that is read.
     pub(super) fn mint(&self, formula: Formula) -> ParameterId {
-        let id = make::parameter_id(&format!("{}:{}", self.feature.get(), formula.name()));
+        let id = make::parameter_id(&format!("{}:{}", self.feature.borrow(), formula.name()));
         self.formulas.borrow_mut().insert(id.clone(), formula);
         id
     }
 
-    /// Starts the feature `feature`.
-    pub(super) fn enter(&self, feature: u64) {
-        self.feature.set(feature);
+    /// Starts the feature whose key is `feature`.
+    pub(super) fn enter(&self, feature: String) {
+        self.feature.replace(feature);
     }
 
     /// The parameters that the feature that is read needs.
     pub(super) fn take_formulas(&self) -> BTreeMap<ParameterId, Formula> {
         self.formulas.take()
+    }
+
+    /// The expression `text` where it states a value of `kind` in terms that
+    /// are neutral.
+    pub(super) fn neutral(&self, text: &str, kind: Kind) -> Option<Node<ParameterRef>> {
+        self.parse(text, 0, true)?.0.in_kind(kind)
     }
 
     pub(super) fn knows(&self, name: &str) -> bool {
@@ -457,7 +478,7 @@ impl Scope {
         for (at, token) in tokens.iter().enumerate() {
             if let Token::Name(name) = token {
                 if self.parameters.contains_key(name)
-                    && tokens.get(at + 1) != Some(&Token::Open)
+                    && at.checked_add(1).and_then(|next| tokens.get(next)) != Some(&Token::Open)
                     && !names.contains(name)
                 {
                     names.push(name.clone());
@@ -470,7 +491,10 @@ impl Scope {
     fn reference(&self, name: &str, references: usize) -> Option<Known> {
         let known = self.values.borrow().get(name).copied();
         if let Some(known) = known {
-            return (references + known.chain <= MAX_REFERENCES).then_some(known);
+            return references
+                .checked_add(known.chain)
+                .is_some_and(|total| total <= MAX_REFERENCES)
+                .then_some(known);
         }
         let (parsed, chain) = self.parameter(name, references, false)?;
         let known = Known {
@@ -500,7 +524,8 @@ impl Scope {
             return None;
         }
         let parameter = self.parameters.get(name)?;
-        let (mut parsed, chain) = self.parse(&parameter.expression, references + 1, project)?;
+        let next_refs = references.checked_add(1)?;
+        let (mut parsed, chain) = self.parse(&parameter.expression, next_refs, project)?;
         if parsed.value.kind == Kind::Unitless && parameter.kind != Kind::Unitless {
             parsed.value.v *= parameter.scale;
             parsed.value.kind = parameter.kind;
@@ -514,7 +539,7 @@ impl Scope {
         if !parameter.matches(parsed.value.kind) {
             parsed.node = None;
         }
-        Some((parsed, chain + 1))
+        Some((parsed, chain.checked_add(1)?))
     }
 }
 
@@ -555,27 +580,29 @@ impl Parser<'_> {
         if depth > MAX_DEPTH {
             return None;
         }
-        let mut left = self.product(depth + 1)?;
+        let next_depth = depth.checked_add(1)?;
+        let mut left = self.product(next_depth)?;
         while let Some(Token::Operator(op @ ('+' | '-'))) = self.peek().cloned() {
-            self.at += 1;
-            left = left.sum(op, self.product(depth + 1)?)?;
+            self.at = self.at.checked_add(1)?;
+            left = left.sum(op, self.product(next_depth)?)?;
         }
         Some(left)
     }
 
     fn product(&mut self, depth: usize) -> Option<Parsed> {
-        let mut left = self.power(depth + 1)?;
+        let next_depth = depth.checked_add(1)?;
+        let mut left = self.power(next_depth)?;
         loop {
             let op = match self.peek() {
                 Some(Token::Operator(op @ ('*' | '/' | '%'))) => {
                     let op = *op;
-                    self.at += 1;
+                    self.at = self.at.checked_add(1)?;
                     op
                 }
                 Some(Token::Name(_) | Token::Number(_) | Token::Open) => '*',
                 _ => break,
             };
-            let right = self.power(depth + 1)?;
+            let right = self.power(next_depth)?;
             if op == '%' {
                 let (a, b, kind) = combine(left.value, right.value)?;
                 left = Parsed {
@@ -590,14 +617,15 @@ impl Parser<'_> {
     }
 
     fn power(&mut self, depth: usize) -> Option<Parsed> {
+        let next_depth = depth.checked_add(1)?;
         let starts_with_minus = self.peek() == Some(&Token::Operator('-'));
-        let base = self.unary(depth + 1)?;
+        let base = self.unary(next_depth)?;
         if self.peek() == Some(&Token::Operator('^')) {
             if starts_with_minus {
                 self.scope.power_sign_assumed.set(true);
             }
-            self.at += 1;
-            let exponent = self.power(depth + 1)?;
+            self.at = self.at.checked_add(1)?;
+            let exponent = self.power(next_depth)?;
             let value = Value {
                 v: base.value.v.powf(exponent.value.v),
                 kind: base.value.kind,
@@ -615,10 +643,11 @@ impl Parser<'_> {
         if depth > MAX_DEPTH {
             return None;
         }
+        let next_depth = depth.checked_add(1)?;
         match self.peek() {
             Some(Token::Operator('-')) => {
-                self.at += 1;
-                let mut parsed = self.unary(depth + 1)?;
+                self.at = self.at.checked_add(1)?;
+                let mut parsed = self.unary(next_depth)?;
                 parsed.value.v = -parsed.value.v;
                 parsed.node = parsed.node.map(|operand| {
                     Box::new(Node::Unary {
@@ -629,15 +658,16 @@ impl Parser<'_> {
                 Some(parsed)
             }
             Some(Token::Operator('+')) => {
-                self.at += 1;
-                self.unary(depth + 1)
+                self.at = self.at.checked_add(1)?;
+                self.unary(next_depth)
             }
-            _ => self.postfix(depth + 1),
+            _ => self.postfix(next_depth),
         }
     }
 
     fn postfix(&mut self, depth: usize) -> Option<Parsed> {
-        let mut parsed = self.primary(depth + 1)?;
+        let next_depth = depth.checked_add(1)?;
+        let mut parsed = self.primary(next_depth)?;
         while let Some(Token::Name(name)) = self.peek() {
             if parsed.value.kind != Kind::Unitless {
                 break;
@@ -648,7 +678,7 @@ impl Parser<'_> {
             parsed.node = parsed
                 .node
                 .and_then(|node| with_unit(*node, symbol(name)?).map(Box::new));
-            self.at += 1;
+            self.at = self.at.checked_add(1)?;
             parsed.value = Value {
                 v: parsed.value.v * size,
                 kind,
@@ -660,7 +690,7 @@ impl Parser<'_> {
     fn primary(&mut self, depth: usize) -> Option<Parsed> {
         match self.peek()?.clone() {
             Token::Number(v) => {
-                self.at += 1;
+                self.at = self.at.checked_add(1)?;
                 Some(Parsed {
                     value: Value::num(v),
                     node: NonNegativeReal::new(v)
@@ -674,27 +704,31 @@ impl Parser<'_> {
                 })
             }
             Token::Open => {
-                self.at += 1;
-                let value = self.sum(depth + 1)?;
-                (self.peek() == Some(&Token::Close)).then(|| self.at += 1)?;
+                self.at = self.at.checked_add(1)?;
+                let value = self.sum(depth.checked_add(1)?)?;
+                if self.peek() != Some(&Token::Close) {
+                    return None;
+                }
+                self.at = self.at.checked_add(1)?;
                 Some(value)
             }
             Token::Name(name) => {
-                self.at += 1;
+                self.at = self.at.checked_add(1)?;
                 if self.peek() == Some(&Token::Open) {
-                    self.at += 1;
+                    self.at = self.at.checked_add(1)?;
                     let mut arguments = Vec::new();
                     if self.peek() != Some(&Token::Close) {
+                        let next_depth = depth.checked_add(1)?;
                         loop {
-                            arguments.push(self.sum(depth + 1)?);
+                            arguments.push(self.sum(next_depth)?);
                             match self.peek()? {
-                                Token::Separator => self.at += 1,
+                                Token::Separator => self.at = self.at.checked_add(1)?,
                                 Token::Close => break,
                                 _ => return None,
                             }
                         }
                     }
-                    self.at += 1;
+                    self.at = self.at.checked_add(1)?;
                     let values: Vec<_> = arguments.iter().map(|arg| arg.value).collect();
                     let value = function(&name, &values)?;
                     let node = if self.project {

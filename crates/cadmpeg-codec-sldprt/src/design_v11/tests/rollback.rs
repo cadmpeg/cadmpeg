@@ -4,6 +4,8 @@
 use super::*;
 use crate::test_support::design;
 
+mod cut_targets;
+
 fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
         name: Some(name.to_owned()),
@@ -97,6 +99,11 @@ fn stored_marks_state_how_many_members_are_built() {
             })
         )),
         "an unbuilt Sketch2 after the last record sets no mark either"
+    );
+    assert_eq!(
+        super::super::stated(&features, end("Cut-Extrude1", &["Boss-Extrude1"])),
+        Ok((5, None)),
+        "a suppressed Fillet1 without a record leaves the tree built through its end"
     );
     assert_eq!(
         super::super::stated(&features, end("Boss-Extrude2", &[])),

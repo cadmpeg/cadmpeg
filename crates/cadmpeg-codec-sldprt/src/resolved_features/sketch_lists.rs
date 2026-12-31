@@ -13,6 +13,8 @@
 //! point record or a curve record"). A curve record of curve type `2` states a
 //! spline by its knot vector and control points.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::curve_cells::{is_identity, locus_at, marker_locus, shorter_head_locus, Locus};
 use super::lane_cache::LaneScanCache;
 use super::profiles::DEGENERATE_LINE_PLACEHOLDER;
@@ -64,7 +66,7 @@ const LEGACY_FIELDS: usize = legacy_arc::START;
 const SELECTOR: usize = head::SELECTOR;
 /// The selector bit of a helper record. What the indices of a curve record
 /// with this bit set select is open item EV-27.
-const SELECTOR_OPEN_BIT: u16 = 1;
+pub(super) const SELECTOR_OPEN_BIT: u16 = 1;
 /// The selector bit of a record that the sketch made. With bit 0 it is the
 /// record of a deleted entity, whatever other bits the selector sets.
 const SELECTOR_MADE_BIT: u16 = 4;
@@ -94,8 +96,10 @@ const COUNTERCLOCKWISE: i32 = 1;
 const CLOCKWISE: i32 = -1;
 const LINE_TYPE_MASK: i32 = 0xffff;
 /// A point record's coordinate masks: bit 4 set writes two coordinates.
-const PLANAR_POINT_MASKS: [u16; 6] = [0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f];
-pub(super) const SPATIAL_POINT_MASKS: [u16; 3] = [0x06, 0x0e, 0x0f];
+const PLANAR_POINT_MASKS: [u16; 8] = [0x10, 0x12, 0x13, 0x16, 0x1a, 0x1e, 0x1f, TEXT_POINT_MASK];
+/// The mask of the two points that a sketch text stands on.
+const TEXT_POINT_MASK: u16 = 0x5e;
+pub(super) const SPATIAL_POINT_MASKS: [u16; 5] = [0x02, 0x06, 0x0a, 0x0e, 0x0f];
 const PLANAR_POINT_TYPE: usize = 18;
 const SPATIAL_POINT_TYPE: usize = 26;
 const SPLINE_SENSE: i32 = 2;
@@ -115,8 +119,8 @@ const F64_MINUS_THOUSAND: [u8; 8] = [0, 0, 0, 0, 0, 0x40, 0x8f, 0xc0];
 /// Where a spline's u32 knot count stands after its second f64 `-1000`.
 const SPLINE_KNOT_COUNT: usize = 62;
 /// The u32 after the eight zero bytes that follow a spline's second f64
-/// `-1000`: `13` where the spline has tangency controls. Bit 1 of `15` is open item DI-5389.
-const KNOT_WORDS: [u32; 4] = [9, 11, 13, 15];
+/// `-1000`: `13` where the spline has tangency controls. Bits 1 and 3 are open item DI-5389.
+const KNOT_WORDS: [u32; 5] = [1, 9, 11, 13, 15];
 const CONTROL_POINT_LEN: usize = 24;
 
 /// The head form of a sketch record (`docs/formats/sldprt.md`, "Sketch
@@ -303,6 +307,24 @@ impl SketchRecordList {
     pub(super) fn point(&self, index: usize) -> Option<usize> {
         self.points.get(index).copied()
     }
+
+    /// The lines of the sketch that follow the object of a projected line, whose own sketch
+    /// records part them from the lines before it. `after` holds the heads after the list.
+    fn missing_lines(&self, payload: &[u8], after: &[usize]) -> usize {
+        let count = self.curves.first();
+        let count = count.and_then(|&first| list_count(payload, first));
+        let after = after.iter();
+        let projected = after.take_while(|&&head| external_record(payload, head));
+        let projected = projected.count();
+        if projected == 0 {
+            return 0;
+        }
+        let read = self.curves.len().checked_add(projected);
+        let missing = count
+            .zip(read)
+            .and_then(|(count, read)| count.checked_sub(read));
+        missing.unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -347,16 +369,29 @@ impl SketchRecordLists {
         let heads = record_heads(payload);
         let mut lists: Vec<SketchRecordList> = Vec::new();
         let mut later_curves = Vec::new();
-        let mut index = 0;
+        let mut missing = Vec::new();
+        let mut index = 0_usize;
         while index < heads.len() {
             let Some(list) = sketch_at(payload, &heads, index) else {
                 if curve_record(payload, heads[index]) {
                     later_curves.push(heads[index]);
                 }
-                index += 1;
+                let Some(next_index) = index.checked_add(1_usize) else {
+                    break;
+                };
+                index = next_index;
                 continue;
             };
-            index += list.points.len() + list.curves.len();
+            let Some(next_index) = list
+                .points
+                .len()
+                .checked_add(list.curves.len())
+                .and_then(|step| index.checked_add(step))
+            else {
+                break;
+            };
+            index = next_index;
+            missing.push(list.missing_lines(payload, &heads[index..]));
             lists.push(list);
         }
         let mut records = BTreeMap::new();
@@ -369,7 +404,7 @@ impl SketchRecordLists {
             }
         }
         let mut owner = None;
-        let mut next = 0;
+        let mut next = 0_usize;
         for curve in later_curves {
             while lists
                 .get(next)
@@ -377,9 +412,20 @@ impl SketchRecordLists {
                 .is_some_and(|&last| last < curve)
             {
                 owner = Some(next);
-                next += 1;
+                let Some(after) = next.checked_add(1_usize) else {
+                    break;
+                };
+                next = after;
             }
-            if let Some(owner) = owner {
+            let mut lines = missing.iter_mut().enumerate().take(next).rev();
+            let around = lines.find_map(|(around, lines)| {
+                let left = lines.checked_sub(1)?;
+                line_record(payload, curve).then_some((around, lines, left))
+            });
+            if let Some((around, lines, left)) = around {
+                *lines = left;
+                records.insert(curve, (around, RecordPlace::FirstCurveList));
+            } else if let Some(owner) = owner {
                 records.insert(curve, (owner, RecordPlace::LaterCurveList));
             }
         }
@@ -415,7 +461,7 @@ impl SketchRecordLists {
     pub(crate) fn is_entity(&self, payload: &[u8], offset: usize) -> bool {
         self.is_curve(payload, offset)
             || (matches!(self.records.get(&offset), Some((_, RecordPlace::Point)))
-                && point_array_record(payload, offset)
+                && point_record(payload, offset)
                 && !external_record(payload, offset))
     }
 
@@ -488,6 +534,10 @@ impl SketchRecordLists {
 
     pub(super) fn list_of(&self, offset: usize) -> Option<usize> {
         self.records.get(&offset).map(|&(list, _)| list)
+    }
+
+    pub(super) fn points_of(&self, list_index: usize) -> &[usize] {
+        self.lists.get(list_index).map_or(&[], |list| &list.points)
     }
 
     pub(super) fn curves_of(&self, list_index: usize) -> Vec<usize> {
@@ -589,7 +639,7 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     let points = heads.get(first..end)?;
     if !points
         .iter()
-        .all(|&point| point_array_record(payload, point) || external_record(payload, point))
+        .all(|&point| point_record(payload, point) || external_record(payload, point))
     {
         return None;
     }
@@ -666,7 +716,8 @@ fn record_heads(payload: &[u8]) -> Vec<usize> {
 
 fn record_marks(payload: &[u8]) -> impl Iterator<Item = usize> + '_ {
     let marks = memchr::memchr_iter(0xff, payload);
-    marks.filter(|&offset| payload.get(offset + 1) == Some(&0xff))
+    marks
+        .filter(|&offset| offset.checked_add(1_usize).and_then(|at| payload.get(at)) == Some(&0xff))
 }
 
 fn record_head(payload: &[u8], offset: usize) -> bool {
@@ -767,13 +818,19 @@ fn curve_fields(payload: &[u8], offset: usize) -> Option<usize> {
 /// Whether the curve fields at `fields` are those of a spline with a list of its fit points: a
 /// positive f64, the curve type, u16 `4`, and a class declaration or a class reference.
 fn spline_fields(payload: &[u8], fields: usize) -> Option<bool> {
-    let u16_at = |field: usize| View::u16_le_at(payload, fields.checked_add(field)?);
     let value = View::f64_le_at(payload, fields.checked_add(MINUS_ONE)?)?;
     let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
+    let list = fit_point_list(payload, fields)?;
+    Some(value.is_normal() && value > 0.0 && sense == SPLINE_SENSE && list)
+}
+
+/// Whether u16 `4` and a class declaration or a class reference follow the curve type of the curve
+/// fields at `fields`.
+fn fit_point_list(payload: &[u8], fields: usize) -> Option<bool> {
+    let u16_at = |field: usize| View::u16_le_at(payload, fields.checked_add(field)?);
     let list = u16_at(SPLINE_POINT_LIST)?;
     let list = list & CLASS_TAG_BIT != 0 || list == LONG_TAG_WORD;
-    let marked = u16_at(SPLINE_LIST_MARK)? == SPLINE_MARK;
-    Some(value.is_normal() && value > 0.0 && sense == SPLINE_SENSE && marked && list)
+    Some(u16_at(SPLINE_LIST_MARK)? == SPLINE_MARK && list)
 }
 
 /// Whether the record at `offset` is a spline with a positive value in place of the f64 `-1`.
@@ -785,21 +842,8 @@ fn valued_spline(payload: &[u8], offset: usize) -> bool {
 /// The u16 after the curve type of a spline.
 const SPLINE_MARK: u16 = 4;
 
-fn point_record(payload: &[u8], offset: usize) -> bool {
+pub(super) fn point_record(payload: &[u8], offset: usize) -> bool {
     point_fields(payload, offset).is_some() && curve_fields(payload, offset).is_none()
-}
-
-/// Whether the record at `offset` stands in the point array of a sketch.
-pub(super) fn point_array_record(payload: &[u8], offset: usize) -> bool {
-    point_record(payload, offset) || opaque_point_record(payload, offset)
-}
-
-fn opaque_point_record(payload: &[u8], offset: usize) -> bool {
-    field_starts(payload, offset)
-        .into_iter()
-        .flatten()
-        .any(|fields| View::u16_le_at(payload, fields) == Some(0x5e))
-        && !curve_record(payload, offset)
 }
 
 pub(super) fn curve_record(payload: &[u8], offset: usize) -> bool {
@@ -809,9 +853,10 @@ pub(super) fn curve_record(payload: &[u8], offset: usize) -> bool {
 /// Whether four i32 `-2` follow the centre index of the arc fields that start
 /// at `fields`.
 fn arc_tail(payload: &[u8], fields: usize) -> bool {
+    const TAIL_LEN: usize = 4 * I32_MINUS_TWO.len();
     fields
         .checked_add(MINUS_TWO)
-        .and_then(|tail| payload.get(tail..tail.checked_add(4 * I32_MINUS_TWO.len())?))
+        .and_then(|tail| payload.get(tail..tail.checked_add(TAIL_LEN)?))
         .is_some_and(|words| words.chunks_exact(4).all(|word| word == I32_MINUS_TWO))
 }
 
@@ -823,9 +868,13 @@ fn arc_tail(payload: &[u8], fields: usize) -> bool {
 /// which writes no curve type: its sense word is `0` where its 68 bytes end
 /// at a record head (`ff ff`), at a curve list header or the zero bytes that
 /// close the list (`00 00`), or at a u32 count of the records of a list and
-/// u16 `0`, and `None` elsewhere.
+/// u16 `0`, and `None` elsewhere. A record of curve type `0` with a list of fit
+/// points is a spline, and has the sense word of one.
 fn sense_word(payload: &[u8], offset: usize, fields: usize) -> Option<i32> {
     let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
+    if sense == 0 && fit_point_list(payload, fields)? {
+        return Some(SPLINE_SENSE);
+    }
     let class = View::u16_le_at(payload, fields.checked_add(SENSE)?)?;
     if RecordHead::at(payload, offset).form != HeadForm::Head42
         || (matches!(sense, COUNTERCLOCKWISE | CLOCKWISE) && arc_tail(payload, fields))
@@ -905,6 +954,10 @@ fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
         }
         _ => None,
     }
+}
+
+fn line_record(payload: &[u8], offset: usize) -> bool {
+    matches!(framed_curve(payload, offset), Some((_, FramedCurve::Line)))
 }
 
 /// The two endpoint indices of the line record at `offset` whose selector
@@ -1025,7 +1078,12 @@ pub(super) fn spatial_arc(payload: &[u8], offset: usize) -> Option<([usize; 4], 
             fields.checked_add(at)?,
         )?))
     };
-    let points = [index(0)?, index(2)?, index(CENTER)?, index(CENTER + 2)?];
+    let points = [
+        index(0)?,
+        index(2)?,
+        index(CENTER)?,
+        index(CENTER.checked_add(2_usize)?)?,
+    ];
     Some((points, sense == CLOCKWISE))
 }
 
@@ -1119,9 +1177,9 @@ pub(super) fn record_selector(payload: &[u8], offset: usize) -> Option<u16> {
 
 /// Why the record at `offset` is no entity of its sketch: a text's record;
 /// a point record whose selector has bit 0 set, listed or after a 48-byte or
-/// 42-byte head, where every such record is a marker; a line, arc or circle
-/// record ([`line_or_arc_record`]), listed or after those heads, whose
-/// selector has bit 0 set and no bit but 0, 2 and 3, or whose selector is the
+/// 42-byte head, where every such record is a marker; a listed point of a text;
+/// a line, arc or circle record ([`line_or_arc_record`]), listed or after those heads, whose
+/// selector has bit 0 set and no bit but 0, 2 and 3, or is `0`, or whose selector is the
 /// construction bit alone, listed or not; or a listed point record of type 2
 /// or 19, or of type 6 or 8 under [`Helper::PointType`], or of selector 0 and
 /// point type 0 under [`Helper::SelectorZero`]. Another curve record, such as a spline, is
@@ -1141,7 +1199,7 @@ pub(crate) fn helper_record(
     }
     let selector = record_selector(payload, offset)?;
     let open = selector & SELECTOR_OPEN_BIT != 0;
-    let open_kind = if deleted_selector(selector) {
+    let open_kind = if deleted_selector(selector) || selector == 0 {
         Helper::Deleted
     } else {
         Helper::Stated
@@ -1159,8 +1217,9 @@ pub(crate) fn helper_record(
         return Some(open_kind);
     }
     lists.record(offset)?;
-    if open && point_fields(payload, offset).is_some() {
-        return Some(open_kind);
+    let (_, mask) = point_fields(payload, offset)?;
+    if open || mask == TEXT_POINT_MASK {
+        return Some(if open { open_kind } else { Helper::Stated });
     }
     match point_type(payload, offset)? {
         2 | 19 => Some(Helper::Stated),
@@ -1176,10 +1235,13 @@ fn deleted_selector(selector: u16) -> bool {
     selector & bits == bits
 }
 
-/// Whether a line, arc or circle record of `selector` is a helper by bit 0: the
-/// record of a deleted entity, or a record of selector `1` or `9`.
+/// Whether a line, arc or circle record of `selector` is a helper: the record of a
+/// deleted entity, one of selector `1` or `9`, or one of selector `0`, a copy that
+/// a pattern leaves out.
 fn helper_curve_selector(selector: u16) -> bool {
-    deleted_selector(selector) || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
+    selector == 0
+        || deleted_selector(selector)
+        || selector & !SELECTOR_CONSTRUCTION_BIT == SELECTOR_OPEN_BIT
 }
 
 /// Whether the curve record at `offset` is a line or an arc or a full circle:
@@ -1375,7 +1437,11 @@ fn spline_points(payload: &[u8], fields: usize) -> Result<(Vec<u16>, usize), &'s
     let mut fit = Vec::new();
     for _ in 0..fit_points {
         let tag = class_tag_at(payload, at).map(|(_, slot)| slot);
-        let slot = tag.filter(|slot| View::i32_le_at(payload, *slot + 2) == Some(-1));
+        let slot = tag.filter(|slot| {
+            slot.checked_add(2_usize)
+                .and_then(|at| View::i32_le_at(payload, at))
+                == Some(-1)
+        });
         let slot = slot.ok_or("a fit point is no handle reference")?;
         fit.push(u16_at(slot)?);
         at = add(slot, FIT_POINT_LEN)?;
@@ -1404,7 +1470,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     let (fit, mut at) = spline_points(payload, fields)?;
     let word = View::u32_le_at(payload, add(at, 8)?).ok_or(TRUNCATED)?;
     if bytes(at, 8)? != [0; 8] || !KNOT_WORDS.contains(&word) {
-        return Err("no eight zero bytes and u32 9, 11, 13 or 15 follow the two f64 -1000");
+        return Err("no eight zero bytes and u32 1, 9, 11, 13 or 15 follow the two f64 -1000");
     }
     at = add(at, SPLINE_KNOT_COUNT)?;
     let knot_count = u32_at(at)?;
@@ -1433,7 +1499,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     let domain = usize::try_from(degree)
         .ok()
         .and_then(|degree| Some([*knots.get(degree)?, *knots.get(pole_count)?]));
-    if !domain.is_some_and(|[low, high]| low < high) {
+    if domain.is_none_or(|[low, high]| low.partial_cmp(&high) != Some(std::cmp::Ordering::Less)) {
         return Err("the knots give the spline an empty domain");
     }
     Ok(SplineRecord {
@@ -1450,7 +1516,10 @@ fn passes_near<const N: usize>(spline: &SplineRecord<N>, point: [f64; N]) -> Opt
     let degree = usize::try_from(spline.degree).ok()?;
     let mut near = Some(false);
     for (first, poles) in spline.poles.windows(degree.checked_add(1)?).enumerate() {
-        let knots = spline.knots.get(first..)?.get(..2 * poles.len())?;
+        let knots = spline
+            .knots
+            .get(first..)?
+            .get(..2_usize.checked_mul(poles.len())?)?;
         if knots[degree] >= knots[poles.len()] {
             continue;
         }
@@ -1548,8 +1617,8 @@ fn read_style_spline(
     let form = payload
         .get(at..)
         .and_then(|rest| rest.split_at_checked(STYLE_SPLINE_ZEROS));
-    if !form.is_some_and(|(zeros, rest)| {
-        zeros.iter().all(|byte| *byte == 0) && rest.starts_with(&[1, 0])
+    if form.is_none_or(|(zeros, rest)| {
+        !zeros.iter().all(|byte| *byte == 0) || !rest.starts_with(&[1, 0])
     }) {
         return Err("no 60 zero bytes and u16 1 follow the control points of a style spline");
     }
@@ -1981,11 +2050,13 @@ fn fit_point_records<const N: usize>(
     };
     let count = spline.poles.len();
     let knots = spline.knots.len();
-    let degree = knots
+    let span = knots
         .checked_sub(count)
-        .and_then(|order| order.checked_sub(1));
-    let degree = degree.ok_or("the knots give the spline no end span")?;
-    [count, knots - count]
+        .ok_or("the knots give the spline no end span")?;
+    let degree = span
+        .checked_sub(1)
+        .ok_or("the knots give the spline no end span")?;
+    [count, span]
         .into_iter()
         .try_fold(spline.fit.len(), usize::checked_mul)
         .filter(|work| *work <= MAX_FIT_POINT_WORK)
@@ -2084,12 +2155,24 @@ fn passing<const N: usize>(spline: &SplineRecord<N>, point: [f64; N], usual: f64
         if low >= high {
             continue;
         }
-        let step = (high - low) / f64::from(SPAN_SAMPLES);
-        let samples = (0..=SPAN_SAMPLES).map(|sample| low + step * f64::from(sample));
-        let gaps = samples.clone().map(gap).collect::<Option<Vec<_>>>()?;
-        for (index, at) in samples.enumerate() {
+        let samples = (0..=SPAN_SAMPLES)
+            .map(|sample| {
+                cadmpeg_ir::scalar::interpolate(
+                    low,
+                    high,
+                    f64::from(sample) / f64::from(SPAN_SAMPLES),
+                )
+                .map(cadmpeg_ir::scalar::FiniteReal::get)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let gaps = samples
+            .iter()
+            .copied()
+            .map(gap)
+            .collect::<Option<Vec<_>>>()?;
+        for (index, &at) in samples.iter().enumerate() {
             let before = index.checked_sub(1).and_then(|index| gaps.get(index));
-            let after = gaps.get(index + 1);
+            let after = index.checked_add(1_usize).and_then(|next| gaps.get(next));
             if before
                 .into_iter()
                 .chain(after)
@@ -2097,27 +2180,29 @@ fn passing<const N: usize>(spline: &SplineRecord<N>, point: [f64; N], usual: f64
             {
                 continue;
             }
-            let near = narrowed([(at - step).max(low), (at + step).min(high)], gap)?;
+            let left = index.checked_sub(1).map_or(low, |prev| samples[prev]);
+            let right = index
+                .checked_add(1)
+                .and_then(|next| samples.get(next).copied())
+                .unwrap_or(high);
+            let near = cadmpeg_ir::numeric::minimum::narrowed(
+                [left, right],
+                cadmpeg_ir::numeric::minimum::Minimum {
+                    parameter: at,
+                    value: gaps[index],
+                },
+                NARROWING_STEPS,
+                EPS_SPLINE_END_M,
+                |parameter| gap(parameter).ok_or(()),
+            )
+            .ok()?
+            .parameter;
             if on(&near) {
                 return Some(near);
             }
         }
     }
     None
-}
-
-/// The parameter in `interval` where `gap` is least, for a gap with one minimum there.
-fn narrowed([mut low, mut high]: [f64; 2], gap: impl Fn(f64) -> Option<f64>) -> Option<f64> {
-    for _ in 0..NARROWING_STEPS {
-        let third = (high - low) / 3.0;
-        let (left, right) = (low + third, high - third);
-        if gap(left)? <= gap(right)? {
-            high = right;
-        } else {
-            low = left;
-        }
-    }
-    Some(f64::midpoint(low, high))
 }
 
 const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / NATIVE_TO_IR;
@@ -2223,7 +2308,9 @@ fn ellipse_record(
     let center_m = stored(center_at)?;
     let mut axes_m = [[0.0; 2]; 4];
     for (index, axis) in axes_m.iter_mut().enumerate() {
-        let end = stored(at(CENTER + 2 * (index + 1))?)?;
+        let end = stored(at(
+            CENTER.checked_add(2_usize.checked_mul(index.checked_add(1_usize)?)?)?
+        )?)?;
         *axis = [end[0] - center_m[0], end[1] - center_m[1]];
     }
     let [first, second, third, fourth] = axes_m;
@@ -2272,7 +2359,7 @@ fn ellipse_record(
         None
     } else {
         let [from, to] = [parameter(ends[0])?, parameter(ends[1])?];
-        let sweep = (to - from).rem_euclid(TAU);
+        let sweep = f64::rem_euclid(to - from, TAU);
         if sweep <= SKETCH_ANGLE_TOLERANCE {
             return None;
         }
@@ -2329,7 +2416,7 @@ fn arc_geometry(
     }
     let angle_m = |point: [f64; 2]| (point[1] - center[1]).atan2(point[0] - center[0]);
     let from_angle_m = angle_m(from);
-    let sweep_m = (angle_m(to) - from_angle_m).rem_euclid(TAU);
+    let sweep_m = f64::rem_euclid(angle_m(to) - from_angle_m, TAU);
     if sweep_m <= SKETCH_ANGLE_TOLERANCE {
         return None;
     }
@@ -2341,8 +2428,8 @@ fn arc_geometry(
     let (from_ir, to_ir) = (project(from)?, project(to)?);
     let angle = |point: Point2| (point.v - center_ir.v).atan2(point.u - center_ir.u);
     let (from_angle, to_angle, middle_angle) = (angle(from_ir), angle(to_ir), angle(middle));
-    let counterclockwise =
-        (middle_angle - from_angle).rem_euclid(TAU) < (to_angle - from_angle).rem_euclid(TAU);
+    let counterclockwise = f64::rem_euclid(middle_angle - from_angle, TAU)
+        < f64::rem_euclid(to_angle - from_angle, TAU);
     let (from, to) = if counterclockwise {
         (from_ir, to_ir)
     } else {

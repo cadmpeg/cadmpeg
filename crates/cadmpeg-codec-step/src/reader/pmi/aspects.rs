@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The geometry that shape aspects identify.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -8,20 +9,19 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::TessellationId;
-use cadmpeg_ir::ids::{CurveId, OccurrenceId, PointId, SurfaceId};
+use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::super::source_entities::{source_entities, topology_entities, SourceEntity};
-use super::super::topology::TopologyData;
-use super::super::{
-    entity_type, named_parameter, source_numeric_id, step_source_id, RecordExt, ValueExt,
+use super::super::source_entities::{
+    all_entities, impl_from_source_entity, Carriers, SourceEntity,
 };
+use super::super::topology::TopologyData;
+use super::super::{entity_type, named_parameter, step_source_id, RecordExt, ValueExt};
 use super::{
-    introduced, is_datum_target_name, is_dimension_name, is_pmi_entity_name, is_shape_aspect_name,
-    references,
+    introduced, is_datum_feature_name, is_datum_target_name, is_dimension_name, is_pmi_entity_name,
+    is_shape_aspect_name, references,
 };
 use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
@@ -36,53 +36,6 @@ struct Usage {
 struct Link {
     id: u64,
     aspect: u64,
-}
-
-#[derive(Default)]
-pub(super) struct Carriers {
-    points: BTreeMap<u64, Vec<PointId>>,
-    pub(super) curves: BTreeMap<u64, Vec<CurveId>>,
-    surfaces: BTreeMap<u64, Vec<SurfaceId>>,
-    meshes: BTreeSet<TessellationId>,
-}
-
-impl Carriers {
-    fn of(ir: &CadIr) -> Self {
-        let mut carriers = Self::default();
-        for point in &ir.geometry.points {
-            if let Some(source) = source_numeric_id(point.id.as_str(), "point") {
-                let ids = carriers.points.entry(source).or_default();
-                ids.push(point.id.clone());
-            }
-        }
-        for curve in &ir.geometry.curves {
-            if let Some(source) = source_numeric_id(curve.id.as_str(), "curve") {
-                let ids = carriers.curves.entry(source).or_default();
-                ids.push(curve.id.clone());
-            }
-        }
-        for surface in &ir.geometry.surfaces {
-            if let Some(source) = source_numeric_id(surface.id.as_str(), "surface") {
-                let ids = carriers.surfaces.entry(source).or_default();
-                ids.push(surface.id.clone());
-            }
-        }
-        let meshes = ir.model.tessellations.iter();
-        carriers.meshes = meshes.map(|mesh| mesh.id.clone()).collect();
-        carriers
-    }
-
-    fn of_record(&self, id: u64) -> impl Iterator<Item = SourceEntity> + '_ {
-        let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), id));
-        source_entities(&self.points, id, SourceEntity::Point)
-            .chain(source_entities(&self.curves, id, SourceEntity::Curve))
-            .chain(source_entities(&self.surfaces, id, SourceEntity::Surface))
-            .chain(
-                self.meshes
-                    .contains(&mesh)
-                    .then_some(SourceEntity::Mesh(mesh)),
-            )
-    }
 }
 
 pub(in crate::reader) struct Aspects<'a> {
@@ -256,9 +209,7 @@ impl<'a> Aspects<'a> {
     }
 
     pub(super) fn datum_of(&self, feature: u64) -> Option<u64> {
-        if !self.has_partial(feature, |name| {
-            name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
-        }) {
+        if !self.has_partial(feature, is_datum_feature_name) {
             return None;
         }
         let links = self.related.get(&feature).into_iter().flatten();
@@ -324,11 +275,11 @@ impl<'a> Aspects<'a> {
         self.occurrences.get(&occurrence_id(usage)).cloned()
     }
 
-    fn has_partial(&self, id: u64, matches: impl Fn(&str) -> bool) -> bool {
+    fn has_partial(&self, id: u64, matches: impl FnMut(&str) -> bool) -> bool {
         self.exchange
             .records()
             .get(id)
-            .is_some_and(|record| record.partials.iter().any(|part| matches(&part.name)))
+            .is_some_and(|record| record.any_partial(matches))
     }
 
     fn charge(&mut self, id: u64) {
@@ -382,12 +333,24 @@ impl<'a> Aspects<'a> {
             self.claims.insert(link.id);
             return self.collect(link.aspect, place, found, ctx);
         }
-        let stated = found.targets.len() + found.unresolved.len();
+        let stated = found
+            .targets
+            .len()
+            .checked_add(found.unresolved.len())
+            .ok_or_else(|| CodecError::malformed("shape aspect target count overflow"))?;
         self.own_items(aspect, place, found);
         if place.is_some() {
-            let added = found.targets.len() + found.unresolved.len() - stated;
+            let after = found
+                .targets
+                .len()
+                .checked_add(found.unresolved.len())
+                .ok_or_else(|| CodecError::malformed("shape aspect target count overflow"))?;
+            let added = after
+                .checked_sub(stated)
+                .and_then(|count| count.checked_add(1))
+                .ok_or_else(|| CodecError::malformed("shape aspect charge count overflow"))?;
             ctx.charge_entities(
-                cadmpeg_core::decode::u64_from_index(added + 1),
+                cadmpeg_core::decode::u64_from_index(added),
                 "STEP shape aspect of a component",
             )?;
         }
@@ -419,7 +382,7 @@ impl<'a> Aspects<'a> {
                 by_targets |= self.collect(link.aspect, place, found, ctx)?;
             }
         }
-        if !by_targets && found.targets.len() + found.unresolved.len() == stated {
+        if !by_targets && found.targets.len().checked_add(found.unresolved.len()) == Some(stated) {
             found.unresolved.push(aspect);
         } else {
             self.claims.insert(aspect);
@@ -428,9 +391,7 @@ impl<'a> Aspects<'a> {
     }
 
     fn sole_datum_with_items(&self, feature: u64) -> Option<u64> {
-        if !self.has_partial(feature, |name| {
-            name == "DATUM_FEATURE" || name.ends_with("_WITH_DATUM_FEATURE")
-        }) {
+        if !self.has_partial(feature, is_datum_feature_name) {
             return None;
         }
         let is_datum = |id: &u64| self.has_partial(*id, |name| name == "DATUM");
@@ -528,13 +489,12 @@ impl<'a> Aspects<'a> {
         if self.has_partial(aspect, |name| name == "DATUM") {
             let links = self.relating.get(&aspect).into_iter().flatten();
             let links = links.chain(related).copied().collect::<Vec<_>>();
-            for established_by in ["DATUM_FEATURE", "DATUM_TARGET"] {
+            let established: [fn(&str) -> bool; 2] = [is_datum_feature_name, is_datum_target_name];
+            for established_by in established {
                 let parts = links
                     .iter()
                     .copied()
-                    .filter(|link| {
-                        self.has_partial(link.aspect, |name| name.contains(established_by))
-                    })
+                    .filter(|link| self.has_partial(link.aspect, established_by))
                     .collect::<Vec<_>>();
                 if !parts.is_empty() {
                     return parts;
@@ -576,8 +536,8 @@ impl<'a> Aspects<'a> {
                 self.usages.contains_key(&link.aspect)
                     && !self.has_partial(link.aspect, |name| {
                         name == "COMMON_DATUM"
-                            || name.contains("DATUM_TARGET")
-                            || name.starts_with("DATUM") && name != "DATUM_FEATURE"
+                            || is_datum_target_name(name)
+                            || name.starts_with("DATUM") && !is_datum_feature_name(name)
                     })
             })
             .collect()
@@ -635,9 +595,7 @@ impl<'a> Aspects<'a> {
     }
 
     fn entities(&self, item: u64) -> Vec<SourceEntity> {
-        topology_entities(item, self.topology)
-            .chain(self.carriers.of_record(item))
-            .collect()
+        all_entities(item, self.topology, &self.carriers).collect()
     }
 }
 
@@ -656,28 +614,13 @@ fn pmi_targets(targets: Vec<InstanceTarget<SourceEntity>>) -> Vec<InstanceTarget
         .collect()
 }
 
-impl From<SourceEntity> for PmiTarget {
-    fn from(entity: SourceEntity) -> Self {
-        match entity {
-            SourceEntity::Body(body) => Self::Body { body },
-            SourceEntity::Face(face) => Self::Face { face },
-            SourceEntity::Edge(edge) => Self::Edge { edge },
-            SourceEntity::Vertex(vertex) => Self::Vertex { vertex },
-            SourceEntity::Point(point) => Self::Point { point },
-            SourceEntity::Curve(curve) => Self::Curve { curve },
-            SourceEntity::Surface(surface) => Self::Surface { surface },
-            SourceEntity::Mesh(tessellation) => Self::Tessellation { tessellation },
-        }
-    }
-}
+impl_from_source_entity!(named PmiTarget);
 
 fn is_aspect(exchange: &Exchange, id: u64) -> bool {
-    exchange.records().get(id).is_some_and(|record| {
-        record
-            .partials
-            .iter()
-            .any(|partial| is_shape_aspect_name(&partial.name))
-    })
+    exchange
+        .records()
+        .get(id)
+        .is_some_and(|record| record.any_partial(is_shape_aspect_name))
 }
 
 pub(super) fn unresolved(id: u64) -> PmiTarget {
@@ -697,11 +640,7 @@ fn item_usage(
     record: &RawRecord,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(u64, Vec<u64>)>, CodecError> {
-    if record.partials.iter().any(|partial| {
-        partial
-            .name
-            .starts_with("DRAUGHTING_MODEL_ITEM_ASSOCIATION")
-    }) {
+    if record.any_partial(|name| name.starts_with("DRAUGHTING_MODEL_ITEM_ASSOCIATION")) {
         return Ok(None);
     }
     let Some(parameters) = [
@@ -723,10 +662,10 @@ fn item_usage(
 
 fn aspect_relationship(record: &RawRecord) -> Option<(u64, u64)> {
     let partial = record.partial("SHAPE_ASPECT_RELATIONSHIP")?;
-    let specific = record.partials.iter().any(|partial| {
-        is_dimension_name(&partial.name)
-            || partial.name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
-            || partial.name == "SHAPE_ASPECT_DERIVING_RELATIONSHIP"
+    let specific = record.any_partial(|name| {
+        is_dimension_name(name)
+            || name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
+            || name == "SHAPE_ASPECT_DERIVING_RELATIONSHIP"
     });
     if specific {
         return None;

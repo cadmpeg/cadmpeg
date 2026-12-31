@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-closed outer Fill inputs and directed planar boundary components.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -35,6 +37,20 @@ struct Graph<'a, 's> {
     source: View<'s>,
 }
 
+fn add_to(dst: &mut usize, delta: usize, label: &'static str) -> Result<(), CodecError> {
+    *dst = dst
+        .checked_add(delta)
+        .ok_or_else(|| CodecError::malformed(label))?;
+    Ok(())
+}
+
+fn next_ring_index(index: usize, len: usize) -> Result<usize, CodecError> {
+    let next = index
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed("outer sheet component index overflow"))?;
+    Ok(if next == len { 0 } else { next })
+}
+
 fn allocate<T: Clone>(
     ctx: &DecodeContext<'_>,
     count: usize,
@@ -65,10 +81,7 @@ fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&
 }
 
 fn definition_identity(entity: &CatiaEntityRecord) -> Option<(u32, u32)> {
-    match entity.definition_class_and_keys()? {
-        (class, [Some(key), None] | [None, Some(key)]) => Some((class, key)),
-        _ => None,
-    }
+    entity.definition_class_and_key()
 }
 
 impl<'a, 's> Graph<'a, 's> {
@@ -189,8 +202,8 @@ impl<'a, 's> Graph<'a, 's> {
         if payload.u8() != Some(0xfe) || !payload.is_empty() {
             return Ok(false);
         }
-        let mut fill_count = 0;
-        let mut sketch_count = 0;
+        let mut fill_count = 0_usize;
+        let mut sketch_count = 0_usize;
         for (id, key) in members {
             let Some(member) = self.record(id) else {
                 return Ok(false);
@@ -198,8 +211,16 @@ impl<'a, 's> Graph<'a, 's> {
             if member.owner != parent.entity.entity_id {
                 return Ok(false);
             }
-            fill_count += usize::from(id == fill.entity.entity_id && key == fill.key);
-            sketch_count += usize::from(id == sketch.entity.entity_id && key == sketch.key);
+            add_to(
+                &mut fill_count,
+                usize::from(id == fill.entity.entity_id && key == fill.key),
+                "outer sheet fill match count overflow",
+            )?;
+            add_to(
+                &mut sketch_count,
+                usize::from(id == sketch.entity.entity_id && key == sketch.key),
+                "outer sheet sketch match count overflow",
+            )?;
         }
         Ok(fill_count == 1 && sketch_count == 1)
     }
@@ -381,7 +402,7 @@ impl<'a, 's> Graph<'a, 's> {
         };
         let mut chart = None;
         let mut lines = allocate(ctx, members.len(), None::<SheetLine>)?;
-        let mut line_count = 0;
+        let mut line_count = 0_usize;
         for id in &members {
             let Some(member) = self.record(*id) else {
                 return Ok(None);
@@ -418,7 +439,7 @@ impl<'a, 's> Graph<'a, 's> {
                         return Ok(None);
                     };
                     lines[line_count] = Some(line);
-                    line_count += 1;
+                    add_to(&mut line_count, 1, "outer sheet line count overflow")?;
                 }
                 ["SolveManager", "SolveManager"]
                 | ["2DPoint", "Point"]
@@ -509,7 +530,7 @@ fn components(
     let mut seen = allocate(ctx, lines.len(), false)?;
     let mut path = allocate(ctx, lines.len(), 0usize)?;
     let mut result = allocate(ctx, lines.len() / 3, Vec::<SheetLine>::new())?;
-    let mut component_count = 0;
+    let mut component_count = 0_usize;
     for seed in 0..lines.len() {
         if seen[seed] {
             continue;
@@ -517,14 +538,14 @@ fn components(
         let Some(first) = lines[seed] else { continue };
         let initial = ports(&first).0;
         let mut current = seed;
-        let mut count = 0;
+        let mut count = 0_usize;
         let closed = loop {
             if seen[current] {
                 break false;
             }
             seen[current] = true;
             path[count] = current;
-            count += 1;
+            add_to(&mut count, 1, "outer sheet path length overflow")?;
             let Some(line) = lines[current] else {
                 break false;
             };
@@ -551,13 +572,30 @@ fn components(
                 *slot = line;
             }
             result[component_count] = component;
-            component_count += 1;
+            add_to(
+                &mut component_count,
+                1,
+                "outer sheet component count overflow",
+            )?;
         }
     }
     result.truncate(component_count);
     if !valid_components(ctx, &result)? {
         result.clear();
     }
+    let scale = result
+        .iter()
+        .flatten()
+        .flat_map(|line| [line.start, line.end])
+        .chain(
+            lines
+                .iter()
+                .flatten()
+                .flat_map(|line| [line.start, line.end]),
+        )
+        .flat_map(|point| [point.u.abs(), point.v.abs()])
+        .fold(1.0, f64::max);
+    let tolerance = CONTOUR_TOLERANCE * scale;
     for line in lines.iter().flatten() {
         if result
             .iter()
@@ -572,13 +610,7 @@ fn components(
                 .zip(component.iter().cycle().skip(1))
                 .take(component.len())
             {
-                if segments_intersect(
-                    line.start,
-                    line.end,
-                    vertex(a),
-                    vertex(b),
-                    CONTOUR_TOLERANCE,
-                ) {
+                if segments_intersect(line.start, line.end, vertex(a), vertex(b), tolerance) {
                     return Ok(Vec::new());
                 }
             }
@@ -616,28 +648,30 @@ fn valid_components(
         }
         for (left, a) in component.iter().enumerate() {
             let a0 = vertex(a);
-            let a1 = vertex(&component[(left + 1) % component.len()]);
+            let next_left = next_ring_index(left, component.len())?;
+            let a1 = vertex(&component[next_left]);
             if (a1.u - a0.u).hypot(a1.v - a0.v) <= coordinate_tolerance {
                 return Ok(false);
             }
             for (other, candidate) in components.iter().enumerate().skip(outer) {
                 for (right, b) in candidate.iter().enumerate() {
-                    if outer == other
-                        && (left == right
-                            || (left + 1) % component.len() == right
-                            || (right + 1) % component.len() == left)
+                    let next_right = next_ring_index(right, candidate.len())?;
+                    if outer == other && (left == right || next_left == right || next_right == left)
                     {
                         continue;
                     }
                     let b0 = vertex(b);
-                    let b1 = vertex(&candidate[(right + 1) % candidate.len()]);
+                    let b1 = vertex(&candidate[next_right]);
                     if segments_intersect(a0, a1, b0, b1, coordinate_tolerance) {
                         return Ok(false);
                     }
                 }
             }
         }
-        for (index, other) in components.iter().enumerate().skip(outer + 1) {
+        let next_outer = outer
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("outer sheet component index overflow"))?;
+        for (index, other) in components.iter().enumerate().skip(next_outer) {
             let polygon = &polygons[index];
             let reverse = &polygons[outer];
             if strictly_inside_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
@@ -656,9 +690,9 @@ pub(super) fn plans(
     native: &CatiaNative,
     scope: &ModelingGraphScope,
     linear_tolerance: f64,
-) -> Result<Vec<SheetPlan>, CodecError> {
+) -> Result<(Vec<SheetPlan>, usize), CodecError> {
     if !linear_tolerance.is_finite() || linear_tolerance <= 0.0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let linear_tolerance = ENDPOINT_TOLERANCE.min(linear_tolerance);
     let mut by_graph = std::collections::BTreeMap::new();
@@ -678,7 +712,7 @@ pub(super) fn plans(
     );
     let catalog =
         |graph: &CatiaObjectGraph| catalogs.get(graph.catalog.as_deref()?).copied().flatten();
-    let fill_count = native
+    let fill_count: usize = native
         .object_graphs
         .iter()
         .filter(|graph| scope.contains(&graph.id))
@@ -688,9 +722,12 @@ pub(super) fn plans(
                 .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
                 .count()
         })
-        .sum();
+        .try_fold(0_usize, |acc, n| {
+            acc.checked_add(n)
+                .ok_or_else(|| CodecError::malformed("outer sheet fill count overflow"))
+        })?;
     if fill_count == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let mut result = allocate(
         ctx,
@@ -703,23 +740,44 @@ pub(super) fn plans(
             components: Vec::new(),
         },
     )?;
-    let mut count = 0;
+    let mut count = 0_usize;
+    let mut refused = 0_usize;
     for graph in &native.object_graphs {
-        if !scope.contains(&graph.id) || !unique_graphs.contains(graph.id.as_str()) {
+        if !scope.contains(&graph.id) {
             continue;
         }
         let Some(catalog) = catalog(graph) else {
             continue;
         };
-        if !records(&graph.id).any(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
-        {
+        let graph_fills = records(&graph.id)
+            .filter(|entity| names(entity, catalog) == Some(["GSMFill", "GSMFill"]))
+            .count();
+        if graph_fills == 0 {
+            continue;
+        }
+        if !unique_graphs.contains(graph.id.as_str()) {
+            add_to(
+                &mut refused,
+                graph_fills,
+                "outer sheet refused fill count overflow",
+            )?;
             continue;
         }
         let Some(graph_view) = framed(source, graph.byte_offset, graph.byte_len, 8) else {
+            add_to(
+                &mut refused,
+                graph_fills,
+                "outer sheet refused fill count overflow",
+            )?;
             continue;
         };
         let selected = || records(&graph.id);
         let Some(first) = selected().next() else {
+            add_to(
+                &mut refused,
+                graph_fills,
+                "outer sheet refused fill count overflow",
+            )?;
             continue;
         };
         let mut entities = allocate(ctx, selected().count(), first)?;
@@ -738,16 +796,19 @@ pub(super) fn plans(
                 continue;
             }
             let Some(fill) = graph.record(entity.entity_id) else {
+                add_to(&mut refused, 1, "outer sheet refused fill count overflow")?;
                 continue;
             };
             if let Some(plan) = graph.plan(ctx, fill, linear_tolerance)? {
                 result[count] = plan;
-                count += 1;
+                add_to(&mut count, 1, "outer sheet plan count overflow")?;
+            } else {
+                add_to(&mut refused, 1, "outer sheet refused fill count overflow")?;
             }
         }
     }
     result.truncate(count);
-    Ok(result)
+    Ok((result, refused))
 }
 
 #[cfg(test)]

@@ -516,12 +516,7 @@ fn sprocket_shape<'a>(
                     return Err(NOT_WIRES);
                 };
                 let edge = records.stored.edges(id.as_str()).ok_or(MISSING)?;
-                if !used.insert(&edge.id) {
-                    return Err("two loops of its stored shape share a curve");
-                }
-                if used.len() > MAX_TEXT_CURVES {
-                    return Err("it has more curves than one sketch states");
-                }
+                reserve_edge(used, &edge.id)?;
                 body_edges.push(edge);
             }
         }
@@ -533,9 +528,7 @@ fn sprocket_shape<'a>(
             return Err("it has more loops than one sketch states");
         }
         if body_rings.len() > 1 {
-            let outer_idx = outer(&body_rings)?;
-            let outer_ring = body_rings.remove(outer_idx);
-            body_rings.insert(0, outer_ring);
+            move_outer_first(&mut body_rings)?;
         }
         placed_alike(
             records,
@@ -683,11 +676,26 @@ fn rings<'a>(
         .map(|id| ring(records, face, plane, id, used))
         .collect::<Result<Vec<_>, _>>()?;
     if matches!(boundary, FaceBoundary::Unspecified(_)) {
-        let outer = outer(&rings)?;
-        let outer = rings.remove(outer);
-        rings.insert(0, outer);
+        move_outer_first(&mut rings)?;
     }
     Ok(rings)
+}
+
+fn reserve_edge<'a>(used: &mut BTreeSet<&'a EdgeId>, id: &'a EdgeId) -> Result<(), Reason> {
+    if !used.insert(id) {
+        return Err("two loops of its stored shape share a curve");
+    }
+    if used.len() > MAX_TEXT_CURVES {
+        return Err("it has more curves than one sketch states");
+    }
+    Ok(())
+}
+
+fn move_outer_first(rings: &mut Vec<Ring>) -> Result<(), Reason> {
+    let outer = outer(rings)?;
+    let outer = rings.remove(outer);
+    rings.insert(0, outer);
+    Ok(())
 }
 
 fn outer(rings: &[Ring]) -> Result<usize, Reason> {
@@ -713,12 +721,7 @@ fn ring<'a>(
     for coedge in boundary.coedges() {
         let coedge = records.stored.coedges(coedge.as_str()).ok_or(MISSING)?;
         let edge = records.stored.edges(coedge.edge.as_str()).ok_or(MISSING)?;
-        if !used.insert(&edge.id) {
-            return Err("two loops of its stored shape share a curve");
-        }
-        if used.len() > MAX_TEXT_CURVES {
-            return Err("it has more curves than one sketch states");
-        }
+        reserve_edge(used, &edge.id)?;
         let ends = edge.ends.as_ref().ok_or(OPEN)?;
         let from = records.vertex(&ends.start)?;
         let to = records.vertex(&ends.end)?;

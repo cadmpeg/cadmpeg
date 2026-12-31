@@ -185,15 +185,7 @@ fn edge_parameter_range_rejects_reversed_nonperiodic_interval() {
 
 #[test]
 fn a_closed_edge_spans_one_period_of_a_periodic_carrier() {
-    let circle = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("finite circle"),
-    );
+    let circle = cadmpeg_test_support::model::xy_circle(1.0);
     let tau = std::f64::consts::TAU;
     let range = edge_parameter_range(circle.period(), [1.0, 1.0], true).expect("one period");
     assert!((range[0] - 1.0).abs() < 1.0e-12 && (range[1] - (1.0 + tau)).abs() < 1.0e-12);
@@ -240,15 +232,7 @@ fn edge_parameter_range_normalizes_periodic_interval_in_constant_time() {
 
 #[test]
 fn periodic_edge_range_reduces_finite_endpoints_separately_when_difference_overflows() {
-    let circle = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("finite circle"),
-    );
+    let circle = cadmpeg_test_support::model::xy_circle(1.0);
     let range = edge_parameter_range(circle.period(), [-f64::MAX, f64::MAX], false)
         .expect("finite cyclic sweep");
     assert!(range[0].is_finite() && range[1].is_finite());
@@ -525,4 +509,209 @@ fn infer_edge_parameter_ranges_reports_nothing_for_ordinary_precision() {
         "rounding is not a defect: {:?}",
         losses.iter().map(|l| &l.message).collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn infer_edge_parameter_ranges_honors_vertex_tolerance_and_off_carrier_ellipse() {
+    use cadmpeg_ir::geometry::analytic::EllipseCurve;
+    use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, Point, Vertex};
+
+    let mut ir = CadIr::empty();
+    ir.tolerances.linear =
+        cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).expect("positive tolerance");
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("step:test:curve#line0").expect("id"),
+        CurveGeometry::Solved(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("p"),
+                cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("d"),
+            ),
+        )),
+    ));
+    for (id, position) in [
+        ("lp0", Point3::new(0.0, 2.5e-3, 0.0)),
+        ("lp1", Point3::new(1.0, 2.5e-3, 0.0)),
+    ] {
+        ir.geometry.points.push(Point::new(
+            PointId::mint(format!("step:test:point#{id}")).expect("id"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("p"),
+            None,
+        ));
+    }
+    for (v, p) in [("lv0", "lp0"), ("lv1", "lp1")] {
+        ir.geometry.vertices.push(Vertex {
+            tolerance: cadmpeg_ir::scalar::PositiveLength::new(5.0e-3),
+            ..Vertex::new(
+                VertexId::mint(format!("step:test:vertex#{v}")).expect("id"),
+                PointId::mint(format!("step:test:point#{p}")).expect("id"),
+            )
+        });
+    }
+    ir.geometry.edges.push(Edge {
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+            VertexId::mint("step:test:vertex#lv0").expect("id"),
+            VertexId::mint("step:test:vertex#lv1").expect("id"),
+        )),
+        ..Edge::new(
+            EdgeId::mint("step:test:edge#le0").expect("id"),
+            EdgeCarrier::unbounded(Some(CurveId::mint("step:test:curve#line0").expect("id"))),
+        )
+    });
+    let mut losses = Vec::new();
+    crate::test_support::with_service_context(b"", |_, ctx| {
+        infer_edge_parameter_ranges(&mut ir, ctx, &mut losses).expect("inference");
+    });
+    assert!(
+        ir.geometry.edges[0].param_range().is_some(),
+        "vertex tolerance 5e-3 admits a 2.5e-3 off-line vertex"
+    );
+
+    let mut eir = CadIr::empty();
+    eir.tolerances.linear =
+        cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).expect("positive tolerance");
+    eir.geometry.curves.push(Curve::new(
+        CurveId::mint("step:test:curve#el0").expect("id"),
+        CurveGeometry::Solved(cadmpeg_ir::geometry::SolvedCurveGeometry::Ellipse(
+            EllipseCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                3.0,
+                2.0,
+            )
+            .expect("ellipse"),
+        )),
+    ));
+    for (id, position) in [
+        ("ep0", Point3::new(3.0, 0.0, 0.0)),
+        ("ep1", Point3::new(0.0, 2.0, 2.5e-3)),
+    ] {
+        eir.geometry.points.push(Point::new(
+            PointId::mint(format!("step:test:point#{id}")).expect("id"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("p"),
+            None,
+        ));
+    }
+    for (v, p) in [("ev0", "ep0"), ("ev1", "ep1")] {
+        eir.geometry.vertices.push(Vertex::new(
+            VertexId::mint(format!("step:test:vertex#{v}")).expect("id"),
+            PointId::mint(format!("step:test:point#{p}")).expect("id"),
+        ));
+    }
+    eir.geometry.edges.push(Edge {
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+            VertexId::mint("step:test:vertex#ev0").expect("id"),
+            VertexId::mint("step:test:vertex#ev1").expect("id"),
+        )),
+        ..Edge::new(
+            EdgeId::mint("step:test:edge#ee0").expect("id"),
+            EdgeCarrier::unbounded(Some(CurveId::mint("step:test:curve#el0").expect("id"))),
+        )
+    });
+    let mut elosses = Vec::new();
+    crate::test_support::with_service_context(b"", |_, ctx| {
+        infer_edge_parameter_ranges(&mut eir, ctx, &mut elosses).expect("inference");
+    });
+    let erange = eir.geometry.edges[0]
+        .param_range()
+        .expect("off-carrier ellipse range is inferred");
+    assert!((erange[1] - erange[0] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-9);
+
+    // Off-carrier Line also uses the shared analytic fallback.
+    let mut lir = CadIr::empty();
+    lir.tolerances.linear =
+        cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).expect("positive tolerance");
+    lir.geometry.curves.push(Curve::new(
+        CurveId::mint("step:test:curve#ol0").expect("id"),
+        CurveGeometry::Solved(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+            cadmpeg_ir::geometry::analytic::LineCurve::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("p"),
+                cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("d"),
+            ),
+        )),
+    ));
+    for (id, position) in [
+        ("olp0", Point3::new(0.0, 2.5e-3, 0.0)),
+        ("olp1", Point3::new(1.0, 2.5e-3, 0.0)),
+    ] {
+        lir.geometry.points.push(Point::new(
+            PointId::mint(format!("step:test:point#{id}")).expect("id"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("p"),
+            None,
+        ));
+    }
+    for (v, p) in [("olv0", "olp0"), ("olv1", "olp1")] {
+        lir.geometry.vertices.push(Vertex::new(
+            VertexId::mint(format!("step:test:vertex#{v}")).expect("id"),
+            PointId::mint(format!("step:test:point#{p}")).expect("id"),
+        ));
+    }
+    lir.geometry.edges.push(Edge {
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+            VertexId::mint("step:test:vertex#olv0").expect("id"),
+            VertexId::mint("step:test:vertex#olv1").expect("id"),
+        )),
+        ..Edge::new(
+            EdgeId::mint("step:test:edge#ole0").expect("id"),
+            EdgeCarrier::unbounded(Some(CurveId::mint("step:test:curve#ol0").expect("id"))),
+        )
+    });
+    let mut llosses = Vec::new();
+    crate::test_support::with_service_context(b"", |_, ctx| {
+        infer_edge_parameter_ranges(&mut lir, ctx, &mut llosses).expect("inference");
+    });
+    let lrange = lir.geometry.edges[0]
+        .param_range()
+        .expect("off-carrier line range is inferred");
+    assert!((lrange[1] - lrange[0] - 1.0).abs() < 1.0e-9);
+    assert!(!llosses.is_empty());
+
+    // World-space axis proximity under a scaled Transformed(Circle).
+    let scale = cadmpeg_ir::transform::Transform::affine([
+        [100.0, 0.0, 0.0, 0.0],
+        [0.0, 100.0, 0.0, 0.0],
+        [0.0, 0.0, 100.0, 0.0],
+    ])
+    .expect("scale");
+    let placed_circle = SolvedCurveGeometry::Transformed(
+        cadmpeg_ir::geometry::PlacedCurve::try_new(
+            Box::new(solved_circle(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )),
+            scale,
+        )
+        .expect("placed circle"),
+    );
+    // World distance 0.005 > 0.001, even though local distance is 0.00005 < 0.001.
+    assert!(cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+        &placed_circle,
+        Point3::new(0.005, 0.0, 0.0),
+        0.001,
+    ));
+    assert!(!cadmpeg_ir::eval::edge_range::analytic_fallback_allowed(
+        &placed_circle,
+        Point3::new(0.0005, 0.0, 0.0),
+        0.001,
+    ));
+}
+
+#[test]
+fn infer_edge_parameter_ranges_reports_reversed_nonperiodic_edge() {
+    let mut ir = parameter_inference_ir();
+    let ends = ir.geometry.edges[0].ends.take().expect("ends");
+    ir.geometry.edges[0].ends = Some(cadmpeg_ir::topology::EdgeEnds::new(ends.end, ends.start));
+    let mut losses = Vec::new();
+    crate::test_support::with_service_context(b"", |_, ctx| {
+        infer_edge_parameter_ranges(&mut ir, ctx, &mut losses).expect("inference");
+    });
+    assert!(ir.geometry.edges[0].param_range().is_none());
+    assert!(crate::test_support::has_loss(
+        &losses,
+        crate::loss::StepLossCode::DecodeWarning.kind(),
+        &["non-periodic curve"],
+    ));
 }

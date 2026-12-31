@@ -18,6 +18,8 @@
 //! records it names and each record that needs them, then the next part of
 //! the design scope's form, then the design scope.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -27,8 +29,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{
-    leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
-    NativeDisposition, NativeDispositions,
+    leave_out, output_empty, partial_topology_omitted, record_invalid, sorted_unique_ids,
+    MissingStateForm, NativeDisposition, NativeDispositions,
 };
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -63,6 +65,7 @@ use cadmpeg_lower::subset_lowering::{lower_subset_curves, SubsetLowering};
 use serde_json::Value;
 
 use crate::design_v11::configurations::rebase::rebased_features;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 
 use super::design::{Culprit, RecordFailure};
@@ -298,12 +301,7 @@ impl Failure {
             error: CodecError::InvalidInput(format!(
                 "F3D native records {}: {}",
                 unwritable.reason,
-                unwritable
-                    .records
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                unwritable.records.iter().collect::<NamedRecords>()
             )),
             culprit: None,
             native: Some(Box::new(unwritable)),
@@ -451,7 +449,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterFaceOmitted.note(format!(
                 "body {body} is written as a {kind} body without {} face(s) whose carriers F3D has no form for: {}",
                 faces.len(),
-                faces.join(", ")
+                faces.iter().collect::<NamedRecords>()
             )));
         }
         let written = self
@@ -503,7 +501,7 @@ impl<'a> Reduction<'a> {
         self.drop_past_tags();
         self.drop_rolled_back_native_design();
         self.write_sketches_beside_empty_native();
-        self.drop_native_design_beside_neutral_timeline();
+        self.drop_native_design_beside_neutral_timeline()?;
         self.drop_unwritable_asm_histories();
         if !self.writes_design() && !self.writes_neutral_design() {
             let dropped = self.remove_native_arenas(|arena| arena == "design_configurations");
@@ -560,7 +558,7 @@ impl<'a> Reduction<'a> {
                     Some(culprit) => self.drop_records(&reason, &culprit)?,
                     None => false,
                 };
-                named || self.drop_design_part(&reason) || self.drop_neutral_design(&reason)
+                named || self.drop_design_part(&reason)? || self.drop_neutral_design(&reason)
             }
             Stage::Brep => {
                 self.drop_unwritable_bodies(&reason, Stage::Brep, &writes_alone)?
@@ -938,7 +936,7 @@ impl<'a> Reduction<'a> {
                 format!(
                     "{} edge(s) are written with a vertex off their curve, ranged between the vertices' feet: {}",
                     invalid.len(),
-                    invalid.join(", ")
+                    invalid.iter().collect::<NamedRecords>()
                 ),
             ));
         }
@@ -1260,7 +1258,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterEdgeCurvesFitted.note(format!(
                 "{} edge curve(s) state only a construction that F3D has no form for, and are written as curves fitted to it within the model tolerance: {}",
                 fitted.len(),
-                fitted.join(", ")
+                fitted.iter().collect::<NamedRecords>()
             )));
         }
         Ok(())
@@ -1504,7 +1502,9 @@ impl<'a> Reduction<'a> {
                 use_.pcurve.clone_from(&copy.id);
                 geometry.pcurves.push(copy);
             }
-            *earlier += 1;
+            *earlier = earlier.checked_add(1_usize).ok_or_else(|| {
+                CodecError::NotImplemented("pcurve copy count overflows usize".into())
+            })?;
         }
         Ok(())
     }
@@ -1541,7 +1541,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterPcurveOmitted.note(format!(
                 "{} pcurve(s) were omitted with their coedge uses, and Fusion recomputes them ({reason}): {}",
                 ids.len(),
-                ids.into_iter().collect::<Vec<_>>().join(", ")
+                ids.into_iter().collect::<NamedRecords>()
             )));
         }
         Ok(())
@@ -1567,13 +1567,7 @@ impl<'a> Reduction<'a> {
                 }
             }
         }
-        if !allocated.is_empty() {
-            self.losses.push(F3dLossCode::WriterAppearanceGuidAllocated.note(format!(
-                "{} appearance(s) state no asset GUID; each Protein asset is written under a GUID the writer allocates from the appearance id: {}",
-                allocated.len(),
-                allocated.join(", ")
-            )));
-        }
+        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&allocated.iter().collect(), "appearance(s) state no asset GUID; each Protein asset is written under a GUID the writer allocates from the appearance id"));
     }
 
     fn drop_unwritable_appearances(&mut self) {
@@ -1649,13 +1643,7 @@ impl<'a> Reduction<'a> {
                 replaced.push(format!("{} from {stated} to {guid}", appearance.id));
             }
         }
-        if !replaced.is_empty() {
-            self.losses.push(F3dLossCode::WriterAppearanceGuidAllocated.note(format!(
-                "{} appearance(s) state a GUID that an earlier appearance holds for a different asset; each is written under a GUID the writer allocates from its id: {}",
-                replaced.len(),
-                replaced.join(", ")
-            )));
-        }
+        self.losses.extend(F3dLossCode::WriterAppearanceGuidAllocated.note_named_list(&replaced.iter().collect(), "appearance(s) state a GUID that an earlier appearance holds for a different asset; each is written under a GUID the writer allocates from its id"));
     }
 
     /// Write no native Design record from here on. A native Design states
@@ -1848,32 +1836,42 @@ impl<'a> Reduction<'a> {
 
     /// Write a timeline from the neutral records (W2). A scope that states
     /// no timeline keeps its native Design records.
-    fn drop_native_design_beside_neutral_timeline(&mut self) {
+    fn drop_native_design_beside_neutral_timeline(&mut self) -> Result<(), CodecError> {
         if !self.writes_design() || !super::design::states_timeline(&self.ir) {
-            return;
+            return Ok(());
         }
         let rebased = rebased_features(&self.ir);
         let ir = rebased.as_ref().unwrap_or(&self.ir);
-        let timeline = super::design::plan(ir, self.missing_states, &self.fallback)
-            .ok()
-            .flatten()
-            .is_some_and(|plan| plan.writes_timeline() || plan.writes_features());
+        let timeline = match super::design::plan(
+            ir,
+            self.missing_states,
+            &self.ctx.policy().limits,
+            &self.fallback,
+        ) {
+            Ok(plan) => plan.is_some_and(|plan| plan.writes_timeline() || plan.writes_features()),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => false,
+        };
         if timeline {
             self.drop_design_stream(
                 "of the Design stream, which the generator writes from the design's neutral records because it writes the design's timeline only from them",
             );
         }
+        Ok(())
     }
 
-    fn drop_design_part(&mut self, reason: &str) -> bool {
+    fn drop_design_part(&mut self, reason: &str) -> Result<bool, CodecError> {
         let dropped = self.writes_neutral_design()
-            && self
-                .fallback
-                .drop_next(&self.ir, self.missing_states, reason);
+            && self.fallback.drop_next(
+                &self.ir,
+                self.missing_states,
+                &self.ctx.policy().limits,
+                reason,
+            )?;
         if dropped && self.fallback.drops_items() {
             self.unhold();
         }
-        dropped
+        Ok(dropped)
     }
 
     fn drop_records(&mut self, reason: &str, culprit: &Culprit) -> Result<bool, CodecError> {
@@ -1881,10 +1879,13 @@ impl<'a> Reduction<'a> {
             return Ok(false);
         }
         let earlier = self.fallback.clone();
-        if !self
-            .fallback
-            .drop_records(&self.ir, self.missing_states, culprit, reason)
-        {
+        if !self.fallback.drop_records(
+            &self.ir,
+            self.missing_states,
+            &self.ctx.policy().limits,
+            culprit,
+            reason,
+        )? {
             return Ok(false);
         }
         if self.fallback.drops_items() {
@@ -1904,9 +1905,11 @@ impl<'a> Reduction<'a> {
             &self.ir,
             scope,
             self.missing_states,
+            &self.ctx.policy().limits,
             earlier,
             &self.fallback,
-        ) else {
+        )?
+        else {
             return Ok(());
         };
         if self.unheld.is_none() {
@@ -2042,7 +2045,10 @@ impl<'a> Reduction<'a> {
                 continue;
             }
             let whole = Some(Rc::new(alone));
-            let (first, second) = group.split_at(group.len() / 2);
+            let mid = group.len().checked_div(2_usize).ok_or_else(|| {
+                CodecError::NotImplemented("body split midpoint overflows usize".into())
+            })?;
+            let (first, second) = group.split_at(mid);
             pending.push((second, whole.clone()));
             pending.push((first, whole));
         }
@@ -2132,7 +2138,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterGeometryOmitted.note(format!(
                 "{} topology and geometry record(s) of omitted bodies, or used by no written body, were not written ({reason}): {}",
                 unreachable.len(),
-                unreachable.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
+                unreachable.iter().collect::<NamedRecords>()
             )));
         }
         let named = unreachable.union(omitted).cloned().collect::<BTreeSet<_>>();
@@ -2456,14 +2462,23 @@ fn split_shells(geometry: &mut Topology, shells: &BTreeSet<ShellId>) {
     .split_shells(
         Join::EdgeOrVertex,
         |shell| shells.contains(&shell.id),
-        |shell, mut ordinal, _| loop {
-            let id = ShellId::from(Identity::from(shell).with_key_tail(
-                &IdentityKeyTail::percent_encode(&format!("/component-{ordinal}")),
-            ));
-            if used.insert(id.clone()) {
-                break id;
+        |shell, mut ordinal, _| {
+            let mut extra = String::new();
+            loop {
+                let id = ShellId::from(Identity::from(shell).with_key_tail(
+                    &IdentityKeyTail::percent_encode(&format!("/component-{ordinal}{extra}")),
+                ));
+                if used.insert(id.clone()) {
+                    break id;
+                }
+                match ordinal.checked_add(1_usize) {
+                    Some(next) => ordinal = next,
+                    None => {
+                        extra.push_str("-next");
+                        ordinal = 0_usize;
+                    }
+                }
             }
-            ordinal += 1;
         },
     );
 }
@@ -2480,11 +2495,7 @@ pub(super) fn named_loss<I: IntoIterator<Item = String>>(
     reason: &str,
     ids: I,
 ) -> Option<LossNote> {
-    let mut ids = ids.into_iter().collect::<Vec<_>>();
-    if ids.is_empty() {
-        return None;
-    }
-    ids.sort_unstable();
+    let ids = sorted_unique_ids(ids)?;
     Some(code.note(format!(
         "{} {family} record(s) were not written, because {reason}: {}",
         ids.len(),
@@ -2656,8 +2667,7 @@ pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
                         .$field
                         .iter()
                         .map(|row| row.id.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                        .collect::<NamedRecords>()
                 ));
             }
         )*};
@@ -2677,7 +2687,7 @@ pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> 
             let outside = geometry
                 .$field
                 .iter()
-                .filter(|row| !by_id.get(row.id.as_str()).is_some_and(|rows| rows.contains(row)))
+                .filter(|row| by_id.get(row.id.as_str()).is_none_or(|rows| !rows.contains(row)))
                 .map(|row| row.id.as_str())
                 .collect::<Vec<_>>();
             if !outside.is_empty() {
@@ -2685,7 +2695,7 @@ pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> 
                     "{} {}: {}",
                     outside.len(),
                     stringify!($field),
-                    outside.join(", ")
+                    outside.iter().collect::<NamedRecords>()
                 ));
             }
         )*};
@@ -2716,7 +2726,7 @@ fn unranged_open_edges(geometry: &Topology) -> Option<LossNote> {
         format!(
             "{} open edge(s) are written with the parameter range [0, 1]: the writer finds no range on the curve from the start vertex to the end vertex: {}",
             edges.len(),
-            edges.join(", ")
+            edges.iter().collect::<NamedRecords>()
         ),
     ))
 }
@@ -2994,5 +3004,20 @@ mod tests {
                 "unwritten sketch wire should be restored: {remaining:?}"
             );
         });
+    }
+
+    #[test]
+    fn named_loss_deduplicates_repeated_ids() {
+        let note = super::named_loss(
+            crate::loss::F3dLossCode::WriterDesignRecordOmitted,
+            "test",
+            "repeated",
+            ["b".to_owned(), "a".to_owned(), "b".to_owned()],
+        )
+        .expect("nonempty loss");
+        assert_eq!(
+            note.message,
+            "2 test record(s) were not written, because repeated: a, b"
+        );
     }
 }

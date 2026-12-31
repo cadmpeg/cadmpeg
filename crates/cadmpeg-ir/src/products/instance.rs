@@ -42,6 +42,17 @@ impl InstanceState {
         state.or((*occurrence).into())
     }
 
+    /// The place of the last instance of `path`, which lists its occurrences
+    /// outermost first, in the definition that holds the occurrence at
+    /// `from`. `None` where the product of the placements is not finite.
+    #[must_use]
+    pub fn placement(path: &[&Occurrence], from: usize) -> Option<Transform> {
+        (from + 1..=path.len()).try_fold(Transform::identity(), |placed, depth| {
+            let step = Self::of(&path[..depth]).transform;
+            placed.compose(step.unwrap_or_default()).ok()
+        })
+    }
+
     /// This state, with the fields of `other` that this one does not hold.
     #[must_use]
     pub fn or(self, other: Self) -> Self {
@@ -73,6 +84,27 @@ impl From<&NestedOverride> for InstanceState {
     }
 }
 
+fn owners_above<'ir, 'p, 'o>(
+    root: &'ir ProductDefinition,
+    path: &'p [&'o Occurrence],
+    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition> + 'p,
+) -> Option<impl Iterator<Item = (usize, Option<&'ir ProductDefinition>)> + 'p>
+where
+    'ir: 'p,
+    'o: 'p,
+{
+    let (_, above) = path.split_last()?;
+    Some(
+        std::iter::once(Some(root))
+            .chain(
+                above
+                    .iter()
+                    .map(move |occurrence| definition(&occurrence.prototype)),
+            )
+            .enumerate(),
+    )
+}
+
 /// The bodies that the last instance of `path`, which starts at an occurrence
 /// of `root`, shows in place of its prototype's bodies: those that the
 /// outermost definition above it lists for its path. `None` where no
@@ -82,18 +114,33 @@ pub fn instance_bodies<'ir>(
     path: &[&Occurrence],
     definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition>,
 ) -> Option<&'ir [BodyId]> {
-    let (_, above) = path.split_last()?;
-    let owners = std::iter::once(Some(root)).chain(
-        above
-            .iter()
-            .map(|occurrence| definition(&occurrence.prototype)),
-    );
-    owners.enumerate().find_map(|(depth, owner)| {
+    owners_above(root, path, definition)?.find_map(|(depth, owner)| {
         owner?
             .instance_bodies
             .iter()
             .find(|instance| instance.occurrence.names(ids(&path[depth..])))
             .map(|instance| instance.bodies.as_slice())
+    })
+}
+
+/// Whether any definition above the last instance of `path` (starting at an
+/// occurrence of `root`) lists `instance_bodies` that apply to `path` or a
+/// descendant of it.
+pub fn has_instance_bodies_on<'ir>(
+    root: &'ir ProductDefinition,
+    path: &[&Occurrence],
+    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition>,
+) -> bool {
+    let Some(mut owners) = owners_above(root, path, definition) else {
+        return false;
+    };
+    owners.any(|(depth, owner)| {
+        owner.is_some_and(|owner| {
+            owner.instance_bodies.iter().any(|instance| {
+                let ids = path[depth..].iter().map(|occurrence| &occurrence.id);
+                instance.occurrence.past(ids).is_some()
+            })
+        })
     })
 }
 

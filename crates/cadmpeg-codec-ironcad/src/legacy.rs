@@ -4,6 +4,8 @@
 //! `0x9d`), `Shape Data` placement and B-rep references, and flat
 //! `u32`-length-prefixed ACIS SAT records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -30,7 +32,7 @@ const FACET_MESH_ITEM: u16 = 0x0a;
 const ITEM_LEN: usize = 24;
 const ITEM_FLAGS: [u16; 3] = [0x0000, 0x0014, 0x8003];
 
-const CM_TO_MM: f64 = 10.0;
+const CM_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 // resource-cap: MAX_TREE_DEPTH = 1
 const MAX_TREE_DEPTH: usize = 64;
@@ -190,8 +192,11 @@ fn parse_access_node(
             .counted(u64::from(count), 18)
             .ok_or_else(|| malformed("legacy `Public Access` child count exceeds stream"))?;
         children.reserve(count.get());
+        let next_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| malformed("legacy `Public Access` nesting depth overflows"))?;
         for _ in 0..count.get() {
-            children.push(parse_access_node(cursor, tag, depth + 1)?);
+            children.push(parse_access_node(cursor, tag, next_depth)?);
         }
         skip_prop_blocks(cursor)?;
         cursor.req_take(trailer_len)?;
@@ -250,7 +255,10 @@ pub(crate) fn parse_shape_contents(view: View<'_>) -> Result<LegacyShapeContents
             }
             at = next;
         } else {
-            at = found + 1;
+            let Some(next) = found.checked_add(1) else {
+                break;
+            };
+            at = next;
         }
     }
     Ok(LegacyShapeContents { version, parts })
@@ -266,9 +274,9 @@ pub(crate) struct Item {
 /// start of its second item list.
 pub(crate) fn object_head(contents: &[u8], at: usize) -> Option<(u32, String, usize)> {
     let id = View::u32_le_at(contents, at)?;
-    let mut after = at + 4;
+    let mut after = at.checked_add(4)?;
     let name = ascii_string(contents, &mut after)?;
-    (View::u32_le_at(contents, after)? == 0).then_some((id, name, after + 4))
+    (View::u32_le_at(contents, after)? == 0).then_some((id, name, after.checked_add(4)?))
 }
 
 /// The items of the list at `at` of a legacy object, and the end of the list.
@@ -276,10 +284,12 @@ pub(crate) fn object_head(contents: &[u8], at: usize) -> Option<(u32, String, us
 pub(crate) fn object_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
     let mut starts = Vec::new();
     loop {
-        contents.get(at..at.checked_add(ITEM_LEN)?)?;
+        let next = at.checked_add(ITEM_LEN)?;
+        contents.get(at..next)?;
         let kind = View::u16_le_at(contents, at)?;
-        let start = usize::try_from(View::u64_le_at(contents, at + 16)?).ok()?;
-        at += ITEM_LEN;
+        let start = usize::try_from(View::u64_le_at(contents, at.checked_add(16)?)?).ok()?;
+        let prev = at;
+        at = next;
         if kind == 0 {
             let ends = starts
                 .iter()
@@ -296,8 +306,8 @@ pub(crate) fn object_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>,
                 .collect();
             return Some((items, at));
         }
-        if View::u32_le_at(contents, at - ITEM_LEN + 4)? != 1
-            || View::u32_le_at(contents, at - ITEM_LEN + 12)? != 0
+        if View::u32_le_at(contents, prev.checked_add(4)?)? != 1
+            || View::u32_le_at(contents, prev.checked_add(12)?)? != 0
             || starts.len() == MAX_SC_ITEMS
         {
             return None;
@@ -311,7 +321,7 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
     if kind != PART_BREP_ITEM {
         return None;
     }
-    let flags = View::u16_le_at(bytes, start + 2)?;
+    let flags = View::u16_le_at(bytes, start.checked_add(2)?)?;
     if !ITEM_FLAGS.contains(&flags) {
         return None;
     }
@@ -326,10 +336,10 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
         .map(|item| item.span.clone());
     let facet_span = start.checked_sub(ITEM_LEN).and_then(|prev| {
         let prev_kind = View::u16_le_at(bytes, prev)?;
-        let prev_flags = View::u16_le_at(bytes, prev + 2)?;
-        let prev_one = View::u32_le_at(bytes, prev + 4)?;
-        let prev_zero = View::u32_le_at(bytes, prev + 12)?;
-        let prev_start = usize::try_from(View::u64_le_at(bytes, prev + 16)?).ok()?;
+        let prev_flags = View::u16_le_at(bytes, prev.checked_add(2)?)?;
+        let prev_one = View::u32_le_at(bytes, prev.checked_add(4)?)?;
+        let prev_zero = View::u32_le_at(bytes, prev.checked_add(12)?)?;
+        let prev_start = usize::try_from(View::u64_le_at(bytes, prev.checked_add(16)?)?).ok()?;
         (prev_kind == FACET_MESH_ITEM
             && ITEM_FLAGS.contains(&prev_flags)
             && prev_one == 1
@@ -340,15 +350,23 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
     let (id, name, mut s2) = object_head(bytes, head)?;
     let mut placement_span = None;
     let mut s2_items = 0usize;
-    while s2 + ITEM_LEN <= bytes.len() && s2_items < MAX_SC_ITEMS {
+    while let Some(next_s2) = s2.checked_add(ITEM_LEN) {
+        if next_s2 > bytes.len() || s2_items >= MAX_SC_ITEMS {
+            break;
+        }
         let item_kind = View::u16_le_at(bytes, s2)?;
         if item_kind == 0 {
-            s2 += ITEM_LEN;
+            s2 = next_s2;
             break;
         }
         if item_kind == PLACEMENT_ITEM {
-            let p_start = usize::try_from(View::u64_le_at(bytes, s2 + 16)?).ok();
-            let p_end = View::u64_le_at(bytes, s2 + ITEM_LEN + 16)
+            let p_start = s2
+                .checked_add(16)
+                .and_then(|off| View::u64_le_at(bytes, off))
+                .and_then(|val| usize::try_from(val).ok());
+            let p_end = next_s2
+                .checked_add(16)
+                .and_then(|off| View::u64_le_at(bytes, off))
                 .and_then(|end| usize::try_from(end).ok());
             if let (Some(p_start), Some(p_end)) = (p_start, p_end) {
                 if p_end > p_start {
@@ -356,8 +374,11 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
                 }
             }
         }
-        s2 += ITEM_LEN;
-        s2_items += 1;
+        s2 = next_s2;
+        let Some(next_items) = s2_items.checked_add(1) else {
+            break;
+        };
+        s2_items = next_items;
     }
     Some((
         LegacyPartObject {
@@ -418,7 +439,10 @@ pub(crate) fn brep_record_sats(
         .counted(u64::from(record_len), 1)
         .ok_or_else(|| malformed("legacy B-rep record exceeds payload"))?;
     let record_view = cursor.req_take_child(record_len.get())?;
-    let record_end = offset + 4 + record_len.get();
+    let record_end = offset
+        .checked_add(4)
+        .and_then(|base| base.checked_add(record_len.get()))
+        .ok_or_else(|| malformed("legacy B-rep record end overflow"))?;
     let sats = parse_sat_record_body(record_view)?;
     Ok((record_end, sats))
 }
@@ -477,26 +501,41 @@ pub(crate) fn embedded_shape_data_sats<'a>(
     let prefix = [1_u32.to_le_bytes(), 1_u32.to_le_bytes()].concat();
     let mut at = 0usize;
     while let Some(found) = find_from(bytes, &prefix, at) {
-        if let Some(sat_len) = View::u32_le_at(bytes, found + 8) {
-            let sat_start = found + 12;
-            if let Some(sat_end) = usize::try_from(sat_len)
-                .ok()
-                .filter(|len| *len > 0)
-                .and_then(|len| sat_start.checked_add(len))
-                .filter(|end| *end <= bytes.len())
-            {
-                let candidate = &bytes[sat_start..sat_end];
-                if cadmpeg_asm::sat::has_text_magic(candidate)
-                    && candidate.trim_ascii_end().ends_with(b"End-of-ACIS-data")
+        if let Some(sat_len) = found
+            .checked_add(8)
+            .and_then(|off| View::u32_le_at(bytes, off))
+        {
+            if let Some(sat_start) = found.checked_add(12) {
+                if let Some(sat_end) = usize::try_from(sat_len)
+                    .ok()
+                    .filter(|len| *len > 0)
+                    .and_then(|len| sat_start.checked_add(len))
+                    .filter(|end| *end <= bytes.len())
                 {
-                    let view = chunk
-                        .child(chunk.start() + sat_start, chunk.start() + sat_end)
-                        .ok_or_else(|| malformed("embedded SAT view escapes span"))?;
-                    return Ok(vec![view]);
+                    let candidate = &bytes[sat_start..sat_end];
+                    if cadmpeg_asm::sat::has_text_magic(candidate)
+                        && candidate.trim_ascii_end().ends_with(b"End-of-ACIS-data")
+                    {
+                        let view_start = chunk
+                            .start()
+                            .checked_add(sat_start)
+                            .ok_or_else(|| malformed("embedded SAT view start overflow"))?;
+                        let view_end = chunk
+                            .start()
+                            .checked_add(sat_end)
+                            .ok_or_else(|| malformed("embedded SAT view end overflow"))?;
+                        let view = chunk
+                            .child(view_start, view_end)
+                            .ok_or_else(|| malformed("embedded SAT view escapes span"))?;
+                        return Ok(vec![view]);
+                    }
                 }
             }
         }
-        at = found + 1;
+        let Some(next_at) = found.checked_add(1) else {
+            break;
+        };
+        at = next_at;
     }
     Err(malformed(
         "legacy `Shape Data` part item holds no ACIS SAT stream",
@@ -515,19 +554,28 @@ pub(crate) fn feature_records_in_range<'a>(
     let bytes = brep.window();
     let limit = limit.min(bytes.len());
     let mut pos = 0usize;
-    while pos + 4 <= limit {
+    while let Some(hdr_end) = pos.checked_add(4) {
+        if hdr_end > limit {
+            break;
+        }
         let Some(rlen) = View::u32_le_at(bytes, pos).and_then(|len| usize::try_from(len).ok())
         else {
             break;
         };
-        let Some(end) = pos.checked_add(4).and_then(|base| base.checked_add(rlen)) else {
+        let Some(end) = hdr_end.checked_add(rlen) else {
             break;
         };
         if end > limit {
             break;
         }
         if rlen != 4 && !part_offsets.contains(&pos) {
-            if let Some(rec_view) = brep.child(brep.start() + pos + 4, brep.start() + end) {
+            let Some(rec_start) = brep.start().checked_add(hdr_end) else {
+                break;
+            };
+            let Some(rec_end) = brep.start().checked_add(end) else {
+                break;
+            };
+            if let Some(rec_view) = brep.child(rec_start, rec_end) {
                 if let Ok(sats) = parse_sat_record_body(rec_view) {
                     out.extend(sats.into_iter().map(|sat| (pos, sat)));
                 } else {
@@ -546,12 +594,15 @@ pub(crate) fn fallback_brep_records(brep: View<'_>) -> Vec<(bool, Vec<View<'_>>)
     let bytes = brep.window();
     let mut records = Vec::new();
     let mut pos = 0usize;
-    while pos + 4 <= bytes.len() {
+    while let Some(hdr_end) = pos.checked_add(4) {
+        if hdr_end > bytes.len() {
+            break;
+        }
         let Some(rlen) = View::u32_le_at(bytes, pos).and_then(|len| usize::try_from(len).ok())
         else {
             break;
         };
-        let Some(end) = pos.checked_add(4).and_then(|base| base.checked_add(rlen)) else {
+        let Some(end) = hdr_end.checked_add(rlen) else {
             break;
         };
         if end > bytes.len() {
@@ -561,7 +612,13 @@ pub(crate) fn fallback_brep_records(brep: View<'_>) -> Vec<(bool, Vec<View<'_>>)
             pos = end;
             continue;
         }
-        let Some(rec_view) = brep.child(brep.start() + pos + 4, brep.start() + end) else {
+        let Some(rec_start) = brep.start().checked_add(hdr_end) else {
+            break;
+        };
+        let Some(rec_end) = brep.start().checked_add(end) else {
+            break;
+        };
+        let Some(rec_view) = brep.child(rec_start, rec_end) else {
             break;
         };
         match parse_sat_record_body(rec_view) {

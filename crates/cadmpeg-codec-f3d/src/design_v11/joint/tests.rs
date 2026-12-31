@@ -97,6 +97,7 @@ fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
         frame: frame(rows),
         member_root: None,
         origin: None,
+        joint_origin: None,
     }
 }
 
@@ -1461,6 +1462,60 @@ fn a_datum_of_another_definition_is_picked_through_its_occurrence() {
 }
 
 #[test]
+fn a_root_side_picks_the_joint_origin_that_has_a_feature() {
+    let root_path = Operand::root(ZERO_GUID.to_owned(), Vec::new());
+    let unread_path = Operand::native_connector(scope(92), 80);
+    for operand in [root_path.clone(), unread_path] {
+        let pair = joint(
+            "root-origin",
+            92,
+            fixed(),
+            [
+                Connector {
+                    joint_origin: Some(feature_id("origin")),
+                    ..connector(operand, STORED)
+                },
+                connector(on("a"), STORED),
+            ],
+        );
+        let mut features = [joint_origin("origin"), unresolved("root-origin", &pair)];
+        restate(&mut features, &[pair], &[(92, Source::default())]);
+        let side = construction(&the_joint(&features[1]).connectors[0]);
+        assert_eq!(
+            only_pick(side).target,
+            PickTarget::Datum {
+                feature: FeatureId::mint(feature_id("origin")).unwrap(),
+                part: None,
+            }
+        );
+        assert_eq!(side.resolved, FrameValue::from_transform(&frame(STORED)));
+    }
+
+    let unlisted = joint(
+        "root-origin",
+        92,
+        fixed(),
+        [
+            Connector {
+                joint_origin: Some(feature_id("origin")),
+                ..connector(root_path, STORED)
+            },
+            connector(on("a"), STORED),
+        ],
+    );
+    let mut features = [unresolved("root-origin", &unlisted)];
+    restate(&mut features, &[unlisted], &[(92, Source::default())]);
+    assert_eq!(
+        the_joint(&features[0]).connectors[0],
+        JointConnector::on_component(
+            None,
+            cadmpeg_ir::design::selection::Anchor::Current,
+            frame(STORED)
+        )
+    );
+}
+
+#[test]
 fn an_operand_key_that_names_a_child_occurrence_reaches_it() {
     let carried = joint(
         "carried",
@@ -1596,4 +1651,28 @@ fn places_matches_ir_placements_first_wins_on_duplicate_owner() {
     let places = Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[]));
     let expected = ir_placements.owner(&shared).map(|def| &def.id);
     assert_eq!(places.owner(&shared), expected);
+}
+
+#[test]
+fn a_yielding_key_of_another_document_leaves_the_occurrence_of_a_settled_key() {
+    let mut model = Model::new();
+    let insert =
+        crate::test_support::keyed_insert("f3d:k1@Design1/BulkStream.dat", (90, 9), CARRIED, true);
+    model.occurrences[3].native_ref = cadmpeg_ir::native::native_record_id(insert.id.clone());
+    let key = CARRIED.to_owned().try_into().unwrap();
+    let carriers = [carrier()];
+    for (carriers, reached) in [(&carriers[..], "part-c"), (&[], "part-b")] {
+        let scopes = [insert.clone()];
+        if carriers.is_empty() {
+            model.definitions[1].occurrences.push(occurrence("d"));
+            model.definitions.pop();
+        }
+        let keys = OperandKeys::new(carriers, &[], &scopes).among(&model.occurrences);
+        let places = Places::new(&model.definitions, &model.occurrences, &keys);
+        let owner = definition("root");
+        let named = places
+            .named_since(std::slice::from_ref(&key), &owner)
+            .unwrap();
+        assert_eq!(*named.definition, definition(reached));
+    }
 }

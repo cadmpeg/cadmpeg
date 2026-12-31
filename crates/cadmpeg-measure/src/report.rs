@@ -5,6 +5,8 @@
 //! order of the output contract. Maps are ordered by key. Fields are private;
 //! the crate builds rows and readers use the accessors.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::report::loss::LossNote;
@@ -203,9 +205,17 @@ pub(crate) struct StatusTally {
 impl QuantityVisitor for StatusTally {
     fn visit<T>(&mut self, quantity: &Quantity<T>) {
         match quantity.unavailable_category() {
-            None => self.measured += 1,
+            None => {
+                if let Some(next) = self.measured.checked_add(1_usize) {
+                    self.measured = next;
+                }
+            }
             Some(Category::Undefined) => {}
-            Some(_) => self.unavailable += 1,
+            Some(_) => {
+                if let Some(next) = self.unavailable.checked_add(1_usize) {
+                    self.unavailable = next;
+                }
+            }
         }
     }
 }
@@ -225,12 +235,15 @@ pub(crate) struct Histogram(pub(crate) BTreeMap<Category, BTreeMap<String, usize
 
 impl Histogram {
     pub(crate) fn count<T>(&mut self, unavailable: &Unavailable<T>) {
-        *self
+        let slot = self
             .0
             .entry(unavailable.category())
             .or_default()
             .entry(unavailable.reason().code().to_owned())
-            .or_default() += 1;
+            .or_default();
+        if let Some(next) = slot.checked_add(1_usize) {
+            *slot = next;
+        }
     }
 }
 
@@ -960,8 +973,9 @@ accessors!(ShellMeasures {
     shell: String;
     /// Outer or void.
     role: ShellRole;
-    /// Whether every edge is used twice with opposite senses and no face
-    /// reaches an uncovered natural domain edge.
+    /// Whether every edge has as many forward as reversed uses, with material
+    /// and empty space alternating around an edge used more than twice, and no
+    /// face reaches an uncovered natural domain edge.
     closed: bool;
     /// The first open edges.
     open_edges: Vec<String>;

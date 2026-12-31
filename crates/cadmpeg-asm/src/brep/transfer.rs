@@ -240,8 +240,9 @@ pub fn transfer_typed(
     ))
 }
 
-/// The record counts of the topology and carrier arenas, which [`AsmBrep`] and
-/// [`Topology`] name alike.
+/// The record counts of [`AsmBrep`]'s topology and carrier arenas (separate
+/// type from [`Topology`], which derives `entity_count()` via
+/// `declare_home_arenas!`).
 macro_rules! arena_counts {
     ($graph:ident) => {
         [
@@ -261,53 +262,27 @@ macro_rules! arena_counts {
     };
 }
 
-/// Localizes subset curves, charges entity counts, and attaches procedural
-/// arenas directly onto `geometry` without an intermediate [`AsmBrep`].
-pub fn finalize_state_topology(
-    ctx: &DecodeContext<'_>,
-    geometry: &mut Topology,
-    procedural_surfaces: Vec<(
-        cadmpeg_ir::ids::SurfaceId,
-        cadmpeg_ir::geometry::ProceduralSurface,
-    )>,
-    procedural_curves: Vec<(
-        cadmpeg_ir::ids::CurveId,
-        cadmpeg_ir::geometry::ProceduralCurve,
-    )>,
-    attributes: usize,
-) -> Result<(), CodecError> {
-    super::subsets::localize_subsets(
-        &mut geometry.curves,
-        &mut geometry.edges,
-        &mut geometry.coedges,
-        &procedural_curves,
-    )?;
-    charge_graph(
-        ctx,
-        arena_counts!(geometry),
-        [
-            procedural_surfaces.len(),
-            procedural_curves.len(),
-            attributes,
-        ],
-    )?;
-    attach_constructions(geometry, procedural_surfaces, procedural_curves)
+/// Charges `total` entities against `ctx` using the shared ASM admission label.
+pub fn charge_entity_count(ctx: &DecodeContext<'_>, total: u64) -> Result<(), CodecError> {
+    ctx.charge_entities(total, "admit ASM entities")
 }
 
-fn charge_graph(
+fn add_counts(counts: impl IntoIterator<Item = usize>) -> Result<u64, CodecError> {
+    counts.into_iter().try_fold(0_u64, |total, count| {
+        total
+            .checked_add(u64_from_index(count))
+            .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
+    })
+}
+
+/// Charges the entities of `topology` (via [`Topology::entity_count`], generated
+/// by `declare_home_arenas!`) plus `attributes` against `ctx`.
+pub fn charge_topology(
     ctx: &DecodeContext<'_>,
-    arenas: [usize; 12],
-    others: [usize; 3],
+    topology: &Topology,
+    attributes: usize,
 ) -> Result<(), CodecError> {
-    let total = arenas
-        .into_iter()
-        .chain(others)
-        .try_fold(0_u64, |total, count| {
-            total
-                .checked_add(u64_from_index(count))
-                .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
-        })?;
-    ctx.charge_entities(total, "admit ASM entities")
+    charge_entity_count(ctx, add_counts([topology.entity_count(), attributes])?)
 }
 
 /// Moves the geometry arenas of `brep` into `geometry` as
@@ -328,21 +303,20 @@ pub fn transfer_geometry(
         }
     }
 
+    let surfaces = std::mem::take(&mut brep.procedural_surfaces);
+    let curves = std::mem::take(&mut brep.procedural_curves);
+    let base_count = add_counts(arena_counts!(brep))?;
     super::subsets::localize_subsets(
         &mut brep.curves,
         &mut brep.edges,
         &mut brep.coedges,
-        &brep.procedural_curves,
+        &curves,
     )?;
-    charge_graph(
-        ctx,
-        arena_counts!(brep),
-        [
-            brep.procedural_surfaces.len(),
-            brep.procedural_curves.len(),
-            attributes,
-        ],
-    )?;
+    let extra = add_counts([surfaces.len(), curves.len(), attributes])?;
+    let total = base_count
+        .checked_add(extra)
+        .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))?;
+    charge_entity_count(ctx, total)?;
     move_arena(&mut geometry.bodies, &mut brep.bodies);
     move_arena(&mut geometry.regions, &mut brep.regions);
     move_arena(&mut geometry.shells, &mut brep.shells);
@@ -355,24 +329,6 @@ pub fn transfer_geometry(
     move_arena(&mut geometry.surfaces, &mut brep.surfaces);
     move_arena(&mut geometry.curves, &mut brep.curves);
     move_arena(&mut geometry.pcurves, &mut brep.pcurves);
-    attach_constructions(
-        geometry,
-        std::mem::take(&mut brep.procedural_surfaces),
-        std::mem::take(&mut brep.procedural_curves),
-    )
-}
-
-fn attach_constructions(
-    geometry: &mut Topology,
-    surfaces: Vec<(
-        cadmpeg_ir::ids::SurfaceId,
-        cadmpeg_ir::geometry::ProceduralSurface,
-    )>,
-    curves: Vec<(
-        cadmpeg_ir::ids::CurveId,
-        cadmpeg_ir::geometry::ProceduralCurve,
-    )>,
-) -> Result<(), CodecError> {
     geometry
         .add_procedural_batch(surfaces)?
         .map_err(CodecError::malformed)?;

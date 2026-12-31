@@ -67,8 +67,7 @@ impl<'a> Points<'a> {
                 at.entities
                     .iter()
                     .map(|entity| entity.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             ))
         }));
         Ok(Self {
@@ -259,6 +258,19 @@ impl<'a> Points<'a> {
         points_close(position, FinitePoint2::ZERO.get(), self.linear)
     }
 
+    pub(super) fn within_linear(&self, a: FinitePoint2, b: FinitePoint2) -> bool {
+        (a.get().u - b.get().u).hypot(a.get().v - b.get().v) <= self.linear
+    }
+
+    /// The point entity that stands at the stored `point` of `curve`.
+    pub(super) fn standing(
+        &self,
+        curve: &SketchEntityId,
+        point: CurvePoint,
+    ) -> Option<&'a SketchEntityId> {
+        self.stored.standing(curve, point)
+    }
+
     pub(super) fn is_origin(&self, id: &SketchEntityId) -> bool {
         self.origins.contains(id)
     }
@@ -302,5 +314,9 @@ impl SketchPlaces<Planar> for Points<'_> {
 
     fn class(&self, id: &SketchEntityId) -> Option<EntityClass> {
         self.curve(id).map(EntityClass::from)
+    }
+
+    fn bounded(&self, id: &SketchEntityId) -> Option<bool> {
+        self.curve(id).map(PlanarCurve::is_bounded)
     }
 }

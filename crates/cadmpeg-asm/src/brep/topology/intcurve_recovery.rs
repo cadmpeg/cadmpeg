@@ -2,13 +2,17 @@
 //! Recover 3D curve carriers for procedural `intcurve` edges that store no
 //! inline B-spline cache.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::count_kind;
 use super::super::entity::{edge_tolerance, evaluated_vertex_tolerance};
 use super::super::geometry::{collect_carrier, sense_at};
 use super::super::stats::{Stats, INTERSECTION_WAY_ASSUMED};
 use crate::nurbs::proc_curve::{
-    analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, CachelessCurveSupports,
+    analytic_surface_isoline_along, conic_edge_arc, exact_line_nurbs, nurbs_curve_parameter_domain,
+    CachelessCurveSupports,
 };
+use crate::nurbs::proc_surface::{DecodedProceduralSurface, DecodedProceduralSurfaceDefinition};
 use crate::sab::{Record, Token};
 use crate::units::millimetres;
 use crate::units::LEN_TO_MM;
@@ -16,6 +20,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface};
+use cadmpeg_ir::geometry::blends::BlendCrossSection;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::section::{
@@ -43,7 +48,15 @@ const MARCH_STEP_TURNS: [f64; 2] = [0.1, 0.2];
 /// Distance from its start, in millimetres, at which a march has left the model.
 const MARCH_REACH_MM: f64 = 1.0e5;
 const PCURVE_FIT_SAMPLES: usize = 33;
+// resource-cap: MAX_PCURVE_FIT_SAMPLES = 1
+const MAX_PCURVE_FIT_SAMPLES: usize = 513;
+const EPS_PARAM_MERGE: f64 = 1.0e-9;
 const MARCH_REFINEMENTS: usize = 4;
+const BLEND_CONTACT_SAMPLES: usize = 17;
+const BLEND_CONTACT_SPANS: usize = BLEND_CONTACT_SAMPLES - 1;
+const BLEND_CONTACT_FIT_TOL_MM: f64 = 1.0e-4;
+const BLEND_CONTACT_MIN_TOL_MM: f64 = 1.0e-7;
+const EPS_BLEND_RADIUS_AGREE: f64 = 1.0e-6;
 
 pub(crate) struct EdgeUseContext {
     pub(crate) start: Option<Point3>,
@@ -101,7 +114,9 @@ impl RecoveredCurve {
     }
 
     pub(crate) fn count_in(&self, stats: &mut Stats) {
-        stats.nurbs_curves += 1;
+        if let Some(next) = stats.nurbs_curves.checked_add(1) {
+            stats.nurbs_curves = next;
+        }
         if self.way == WayRound::Assumed {
             count_kind(&mut stats.other_record_kinds, INTERSECTION_WAY_ASSUMED);
         }
@@ -208,10 +223,18 @@ struct SurfacePairIter<'a> {
     j: usize,
 }
 
+fn is_evaluable_surface(surface: &SurfaceGeometry) -> bool {
+    surface
+        .solved()
+        .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+}
+
 impl<'a> SurfacePairIter<'a> {
     fn new(embedded: Option<&'a CachelessCurveSupports>, adj: &'a [&'a SurfaceGeometry]) -> Self {
         let embedded = embedded.and_then(|emb| match [&emb.surfaces[0], &emb.surfaces[1]] {
-            [Some(s0), Some(s1)] => Some([s0, s1]),
+            [Some(s0), Some(s1)] if is_evaluable_surface(s0) && is_evaluable_surface(s1) => {
+                Some([s0, s1])
+            }
             _ => None,
         });
         Self {
@@ -245,21 +268,40 @@ impl<'a> Iterator for SurfacePairIter<'a> {
         while self.i < self.adj.len() {
             if self.j < self.adj.len() {
                 let pair = [self.adj[self.i], self.adj[self.j]];
-                self.j += 1;
+                self.j = self.j.checked_add(1)?;
                 return Some(pair);
             }
-            self.i += 1;
-            self.j = self.i + 1;
+            self.i = self.i.checked_add(1)?;
+            self.j = self.i.checked_add(1)?;
         }
         None
     }
 }
 
+#[cfg(test)]
 pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
     ctx: &DecodeContext<'_>,
     record_reversed: bool,
     embedded: Option<&'e CachelessCurveSupports>,
     surface_lookup: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
+    uses: &[EdgeUseContext],
+) -> Result<Option<RecoveredCurve>, CodecError> {
+    recover_cacheless_intcurve_with_blends(
+        ctx,
+        record_reversed,
+        embedded,
+        surface_lookup,
+        |_| None,
+        uses,
+    )
+}
+
+pub(in crate::brep) fn recover_cacheless_intcurve_with_blends<'e, 's: 'e, 'b: 'e>(
+    ctx: &DecodeContext<'_>,
+    record_reversed: bool,
+    embedded: Option<&'e CachelessCurveSupports>,
+    surface_lookup: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
+    blend_lookup: impl Fn(i64) -> Option<&'b DecodedProceduralSurface>,
     uses: &[EdgeUseContext],
 ) -> Result<Option<RecoveredCurve>, CodecError> {
     let Some(primary) = uses.first() else {
@@ -286,6 +328,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
         .adjacent_surfaces
         .iter()
         .filter_map(|&si| surface_lookup(si))
+        .filter(|surface| is_evaluable_surface(surface))
         .collect();
     let pairs = SurfacePairIter::new(embedded, &adj_surfaces);
 
@@ -305,14 +348,15 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
 
     for &(surf, pcurve, from_intcurve) in &pcurve_sources {
         if let SurfaceGeometry::Solved(solved) = surf {
-            if let Some(mut curve) = analytic_surface_isoline_along(solved, pcurve) {
-                if (from_intcurve && record_reversed)
-                    || (!from_intcurve && primary.sense == Sense::Reversed)
-                {
-                    curve.reverse_parameterization();
-                }
-                if verify_candidate(ctx, &curve, uses, &[], primary.tolerance)? {
-                    return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
+            if let Some(base_curve) = analytic_surface_isoline_along(solved, pcurve) {
+                for negate in pcurve_negations(from_intcurve, record_reversed, primary.sense) {
+                    let mut curve = base_curve.clone();
+                    if negate {
+                        curve.reverse_parameterization();
+                    }
+                    if verify_candidate(ctx, &curve, uses, &[], [primary.tolerance; 2])? {
+                        return Ok(Some(RecoveredCurve::exact((curve, WayRound::Stated))));
+                    }
                 }
             }
         }
@@ -328,7 +372,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
 
     for [s0, s1] in pairs.clone() {
         if let Some(found) = exact_analytic_ssi(s0, s1, span, mid_hint) {
-            if verify_candidate(ctx, &found.0, uses, &[s0, s1], primary.tolerance)? {
+            if verify_candidate(ctx, &found.0, uses, &[s0, s1], [primary.tolerance; 2])? {
                 return Ok(Some(RecoveredCurve::exact(found)));
             }
         }
@@ -336,27 +380,23 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
 
     let first_pair = pairs.first_pair();
     for &(surf, pcurve, from_intcurve) in &pcurve_sources {
-        if let Some((curve, residual)) = fit_from_pcurve(
-            ctx,
-            surf,
-            pcurve,
-            (from_intcurve && record_reversed)
-                || (!from_intcurve && primary.sense == Sense::Reversed),
-            first_pair,
-            span,
-        )? {
-            if verify_candidate(
-                ctx,
-                &curve,
-                uses,
-                first_pair.as_ref().map_or(&[][..], |p| &p[..]),
-                primary.tolerance.max(residual),
-            )? {
-                return Ok(Some(RecoveredCurve {
-                    curve,
-                    max_residual: Some(residual),
-                    way: WayRound::Stated,
-                }));
+        for negate in pcurve_negations(from_intcurve, record_reversed, primary.sense) {
+            if let Some((curve, residual)) =
+                fit_from_pcurve(ctx, surf, pcurve, negate, first_pair, span)?
+            {
+                if verify_candidate(
+                    ctx,
+                    &curve,
+                    uses,
+                    first_pair.as_ref().map_or(&[][..], |p| &p[..]),
+                    [primary.tolerance, primary.tolerance.max(residual)],
+                )? {
+                    return Ok(Some(RecoveredCurve {
+                        curve,
+                        max_residual: Some(residual),
+                        way: WayRound::Stated,
+                    }));
+                }
             }
         }
     }
@@ -370,7 +410,7 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
                 &curve,
                 uses,
                 &[s0, s1],
-                primary.tolerance.max(residual),
+                [primary.tolerance, primary.tolerance.max(residual)],
             )? {
                 return Ok(Some(RecoveredCurve {
                     curve,
@@ -381,6 +421,225 @@ pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
         }
     }
 
+    if let Some(found) = recover_blend_contact_curve(
+        ctx,
+        record_reversed,
+        &surface_lookup,
+        &blend_lookup,
+        uses,
+        span,
+    )? {
+        return Ok(Some(found));
+    }
+
+    Ok(None)
+}
+
+/// Recover a cacheless rolling-ball blend contact curve (spring curve) by
+/// projecting the blend's solved spine onto the bordering analytic support
+/// surface via [`SolvedSurfaceGeometry::nearest_point`].
+fn recover_blend_contact_curve<'s, 'b>(
+    ctx: &DecodeContext<'_>,
+    record_reversed: bool,
+    surface_lookup: &impl Fn(i64) -> Option<&'s SurfaceGeometry>,
+    blend_lookup: &impl Fn(i64) -> Option<&'b DecodedProceduralSurface>,
+    uses: &[EdgeUseContext],
+    span: CurveSpan,
+) -> Result<Option<RecoveredCurve>, CodecError> {
+    let Some(primary) = uses.first() else {
+        return Ok(None);
+    };
+    let [lo, hi] = span.domain;
+    let range = hi - lo;
+    let primary_sign = if record_reversed { -1.0 } else { 1.0 };
+    let signs = [primary_sign, -primary_sign];
+    let target_tol = span
+        .tol
+        .clamp(BLEND_CONTACT_MIN_TOL_MM, BLEND_CONTACT_FIT_TOL_MM);
+
+    for &blend_id in &primary.adjacent_surfaces {
+        let Some(decoded) = blend_lookup(blend_id) else {
+            continue;
+        };
+        let DecodedProceduralSurfaceDefinition::Blend {
+            spine: Some(spine),
+            radius_offsets: [r0, r1],
+            cross_section: BlendCrossSection::Circular,
+            ..
+        } = decoded.definition()
+        else {
+            continue;
+        };
+        if !(r0.is_finite() && r1.is_finite()) {
+            continue;
+        }
+        let radius = r0.abs();
+        if radius <= 0.0 || (radius - r1.abs()).abs() > EPS_BLEND_RADIUS_AGREE * radius.max(1.0) {
+            continue;
+        }
+        let Some([sd0, sd1]) = nurbs_curve_parameter_domain(spine) else {
+            continue;
+        };
+        let slack = EPS_DOMAIN_SLACK * (sd1 - sd0).abs().max(1.0);
+        let spine_solved = SolvedCurveGeometry::Nurbs(spine.clone());
+
+        for &support_id in &primary.adjacent_surfaces {
+            if support_id == blend_id {
+                continue;
+            }
+            let Some(support_geo) = surface_lookup(support_id) else {
+                continue;
+            };
+            let Some(support) = support_geo.solved() else {
+                continue;
+            };
+            if matches!(
+                support,
+                SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Unknown { .. }
+            ) {
+                continue;
+            }
+            for sign in signs {
+                let (t_a, t_b) = if sign > 0.0 { (lo, hi) } else { (-hi, -lo) };
+                if t_a < sd0 - slack || t_b > sd1 + slack {
+                    continue;
+                }
+                let foot_at = |t: f64| -> Result<Option<(Point3, Point3)>, CodecError> {
+                    let s_t = (sign * t).clamp(sd0, sd1);
+                    let spine_pt = cadmpeg_ir::eval::decode::curve_point(ctx, &spine_solved, s_t);
+                    let Some(spine_pt) = settled(spine_pt)? else {
+                        return Ok(None);
+                    };
+                    let sp = spine_pt.get();
+                    Ok(support.nearest_point(sp).map(|fp| (sp, fp.get())))
+                };
+                let (Some((_, f0)), Some((_, f1))) = (foot_at(lo)?, foot_at(hi)?) else {
+                    continue;
+                };
+                if f0.distance(span.p_lo) > span.tol || f1.distance(span.p_hi) > span.tol {
+                    continue;
+                }
+                let denom = f64::from(u32::try_from(BLEND_CONTACT_SPANS).unwrap_or(1));
+                let mut params = Vec::with_capacity(BLEND_CONTACT_SAMPLES);
+                for i in 0..BLEND_CONTACT_SAMPLES {
+                    let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
+                    params.push(lo + range * frac);
+                }
+                if let Some(last) = params.last_mut() {
+                    *last = hi;
+                }
+                let mut valid = true;
+                let mut points = Vec::with_capacity(params.len());
+                for &t in &params {
+                    let Some((_, fp)) = foot_at(t)? else {
+                        valid = false;
+                        break;
+                    };
+                    points.push(fp);
+                }
+                if !valid || points.len() < 2 {
+                    continue;
+                }
+                points[0] = span.p_lo;
+                if let Some(last) = points.last_mut() {
+                    *last = span.p_hi;
+                }
+                for refinement in 0..=MARCH_REFINEMENTS {
+                    let tangents = vec![None; points.len()];
+                    let Some(curve) = build_cubic_hermite_nurbs(&params, &points, &tangents) else {
+                        break;
+                    };
+                    let Some(residuals) = span_residuals(ctx, &curve, &params, |t, pt| {
+                        Ok(foot_at(t)?.map(|(_, fp)| pt.distance(fp)))
+                    })?
+                    else {
+                        break;
+                    };
+                    let need_split = residuals.iter().any(|&r| r > target_tol);
+                    if refinement == MARCH_REFINEMENTS
+                        || !need_split
+                        || params.len() >= MAX_PCURVE_FIT_SAMPLES
+                    {
+                        let residual = worst(&residuals);
+                        if !residual.is_finite() {
+                            break;
+                        }
+                        if verify_candidate(
+                            ctx,
+                            &curve,
+                            uses,
+                            &[support_geo],
+                            [span.tol, span.tol.max(residual)],
+                        )? {
+                            let is_exact = matches!(support, SolvedSurfaceGeometry::Plane(_))
+                                && spine.degree() == 1
+                                && spine.pole_count() == 2;
+                            return Ok(Some(RecoveredCurve {
+                                curve,
+                                max_residual: (!is_exact).then_some(residual),
+                                way: WayRound::Stated,
+                            }));
+                        }
+                        break;
+                    }
+                    let mut budget = MAX_PCURVE_FIT_SAMPLES
+                        .checked_sub(params.len())
+                        .ok_or_else(|| {
+                            CodecError::malformed("blend contact refinement sample overflow")
+                        })?;
+                    let grown = params.len().checked_add(budget).ok_or_else(|| {
+                        CodecError::malformed("blend contact refinement capacity overflow")
+                    })?;
+                    let mut next_params = Vec::with_capacity(grown);
+                    let mut next_points = Vec::with_capacity(grown);
+                    for (idx, &r) in residuals.iter().enumerate() {
+                        next_params.push(params[idx]);
+                        next_points.push(points[idx]);
+                        let next_idx = idx.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("blend contact refinement index overflow")
+                        })?;
+                        if r > target_tol && budget > 0 {
+                            let mid_t = params[idx].midpoint(params[next_idx]);
+                            if let Some((_, fp)) = foot_at(mid_t)? {
+                                next_params.push(mid_t);
+                                next_points.push(fp);
+                                budget = budget.checked_sub(1).ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "blend contact refinement budget underflow",
+                                    )
+                                })?;
+                            }
+                        }
+                    }
+                    if let (Some(&last_t), Some(&last_p)) = (params.last(), points.last()) {
+                        next_params.push(last_t);
+                        next_points.push(last_p);
+                    }
+                    if next_params.len() == params.len() {
+                        let residual = worst(&residuals);
+                        if residual.is_finite()
+                            && verify_candidate(
+                                ctx,
+                                &curve,
+                                uses,
+                                &[support_geo],
+                                [span.tol, span.tol.max(residual)],
+                            )?
+                        {
+                            return Ok(Some(RecoveredCurve {
+                                curve,
+                                max_residual: Some(residual),
+                                way: WayRound::Stated,
+                            }));
+                        }
+                        break;
+                    }
+                    params = next_params;
+                    points = next_points;
+                }
+            }
+        }
+    }
     Ok(None)
 }
 
@@ -401,6 +660,20 @@ fn forward_domain_and_endpoints(
     }
 }
 
+fn pcurve_negations(
+    from_intcurve: bool,
+    record_reversed: bool,
+    edge_sense: Sense,
+) -> impl Iterator<Item = bool> {
+    let primary = if from_intcurve {
+        record_reversed
+    } else {
+        edge_sense == Sense::Reversed
+    };
+    let alt = (!from_intcurve && record_reversed != primary).then_some(record_reversed);
+    std::iter::once(primary).chain(alt)
+}
+
 fn midpoint_hint(
     ctx: &DecodeContext<'_>,
     pcurve_sources: &[(&SurfaceGeometry, &PcurveNurbs, bool)],
@@ -410,23 +683,20 @@ fn midpoint_hint(
 ) -> Result<Option<Point3>, CodecError> {
     let [lo, hi] = span.domain;
     for &(surface, pcurve, from_intcurve) in pcurve_sources {
-        let negate = if from_intcurve {
-            record_reversed
-        } else {
-            edge_sense == Sense::Reversed
-        };
-        let Some(lifted) = LiftedPcurve::over(surface, pcurve, negate, span.domain) else {
-            continue;
-        };
-        let (Some(q0), Some(q1), Some(qm)) = (
-            lifted.at(ctx, lo)?,
-            lifted.at(ctx, hi)?,
-            lifted.at(ctx, lo.midpoint(hi))?,
-        ) else {
-            continue;
-        };
-        if q0.distance(span.p_lo) <= span.tol && q1.distance(span.p_hi) <= span.tol {
-            return Ok(Some(qm));
+        for negate in pcurve_negations(from_intcurve, record_reversed, edge_sense) {
+            let Some(lifted) = LiftedPcurve::over(surface, pcurve, negate, span.domain) else {
+                continue;
+            };
+            let (Some(q0), Some(q1), Some(qm)) = (
+                lifted.at(ctx, lo)?,
+                lifted.at(ctx, hi)?,
+                lifted.at(ctx, lo.midpoint(hi))?,
+            ) else {
+                continue;
+            };
+            if q0.distance(span.p_lo) <= span.tol && q1.distance(span.p_hi) <= span.tol {
+                return Ok(Some(qm));
+            }
         }
     }
     Ok(None)
@@ -534,7 +804,11 @@ fn plane_plane_intersection(
     let line = plane_plane(from_start(a), from_start(b), EPS_ANALYTIC_PARALLEL)?;
     let origin = line.origin().get();
     line_over_span(
-        span.p_lo + Vector3::new(origin.x, origin.y, origin.z),
+        Point3::new(
+            span.p_lo.x + origin.x,
+            span.p_lo.y + origin.y,
+            span.p_lo.z + origin.z,
+        ),
         *line.direction().as_raw(),
         span,
     )
@@ -685,7 +959,7 @@ fn conic_arc_from_endpoints(
     };
     let theta0 = angle_of(span.p_lo)?;
     let theta1_raw = angle_of(span.p_hi)?;
-    let mut delta_pos = (theta1_raw - theta0).rem_euclid(std::f64::consts::TAU);
+    let mut delta_pos = f64::rem_euclid(theta1_raw - theta0, std::f64::consts::TAU);
     if delta_pos < EPS_CLOSED_LOOP {
         delta_pos = std::f64::consts::TAU;
     }
@@ -694,7 +968,7 @@ fn conic_arc_from_endpoints(
     let delta = if (delta_pos - std::f64::consts::TAU).abs() < EPS_CLOSED_LOOP {
         if let Some(mid) = mid_hint {
             let tm = angle_of(mid)?;
-            let dm = (tm - theta0).rem_euclid(std::f64::consts::TAU);
+            let dm = f64::rem_euclid(tm - theta0, std::f64::consts::TAU);
             if dm > std::f64::consts::PI {
                 -std::f64::consts::TAU
             } else {
@@ -742,6 +1016,59 @@ fn conic_arc_from_endpoints(
     Some((arc.curve(center, major, minor).ok()?, way))
 }
 
+/// Uniform sample parameters across `forward_domain`, enriched with the
+/// pcurve's own interior knots (mapped into curve parameter space) so
+/// clustered C⁰/C¹ joints are not aliased by uniform sampling.
+fn pcurve_fit_params(
+    pcurve: &PcurveNurbs,
+    negate_parameter: bool,
+    forward_domain: [f64; 2],
+) -> Vec<f64> {
+    const PCURVE_FIT_SPANS: usize = PCURVE_FIT_SAMPLES - 1;
+    // resource-cap: MAX_EXTRA_KNOTS = 1
+    const MAX_EXTRA_KNOTS: usize = MAX_PCURVE_FIT_SAMPLES - PCURVE_FIT_SAMPLES;
+    let [lo, hi] = forward_domain;
+    let span = hi - lo;
+    let merge_eps = EPS_PARAM_MERGE * span.abs().max(1.0);
+    let mut params = Vec::with_capacity(PCURVE_FIT_SAMPLES);
+    let denom = f64::from(u32::try_from(PCURVE_FIT_SPANS).unwrap_or(1));
+    for i in 0..PCURVE_FIT_SAMPLES {
+        let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
+        params.push(lo + span * frac);
+    }
+    let sign = if negate_parameter { -1.0 } else { 1.0 };
+    let mut knot_count = 0_usize;
+    let mut prev_knot: Option<f64> = None;
+    for &knot in pcurve.knots() {
+        if prev_knot.is_some_and(|prev| (knot - prev).abs() <= merge_eps) {
+            continue;
+        }
+        prev_knot = Some(knot);
+        if knot_count >= MAX_EXTRA_KNOTS {
+            break;
+        }
+        let t = sign * knot;
+        if t.is_finite() && t > lo + merge_eps && t < hi - merge_eps {
+            params.push(t);
+            let Some(next) = knot_count.checked_add(1) else {
+                break;
+            };
+            knot_count = next;
+        }
+    }
+    params.sort_by(f64::total_cmp);
+    let mut deduped: Vec<f64> = Vec::with_capacity(params.len());
+    for t in params {
+        if deduped.last().is_none_or(|&prev| (t - prev) > merge_eps) {
+            deduped.push(t);
+        }
+    }
+    if let Some(last) = deduped.last_mut() {
+        *last = hi;
+    }
+    deduped
+}
+
 fn fit_from_pcurve(
     ctx: &DecodeContext<'_>,
     surf: &SurfaceGeometry,
@@ -760,13 +1087,10 @@ fn fit_from_pcurve(
     let Some(lifted) = LiftedPcurve::over(surf, pcurve, negate_parameter, forward_domain) else {
         return Ok(None);
     };
-    let mut params = Vec::with_capacity(PCURVE_FIT_SAMPLES);
-    let mut points = Vec::with_capacity(PCURVE_FIT_SAMPLES);
-    let mut tangents: Vec<Option<Vector3>> = Vec::with_capacity(PCURVE_FIT_SAMPLES);
-    let denom = f64::from(u32::try_from(PCURVE_FIT_SAMPLES - 1).unwrap_or(1));
-    for i in 0..PCURVE_FIT_SAMPLES {
-        let frac = f64::from(u32::try_from(i).unwrap_or(0)) / denom;
-        let t = forward_domain[0] + (forward_domain[1] - forward_domain[0]) * frac;
+    let params = pcurve_fit_params(pcurve, negate_parameter, forward_domain);
+    let mut points = Vec::with_capacity(params.len());
+    let mut tangents: Vec<Option<Vector3>> = Vec::with_capacity(params.len());
+    for &t in &params {
         let Some(mut pt) = lifted.at(ctx, t)? else {
             return Ok(None);
         };
@@ -777,11 +1101,11 @@ fn fit_from_pcurve(
                 tan = Some(along);
             }
         }
-        params.push(t);
         points.push(pt);
         tangents.push(tan);
     }
-    if points[0].distance(p_lo) > tol || points[points.len() - 1].distance(p_hi) > tol {
+    if points[0].distance(p_lo) > tol || points.last().is_none_or(|last| last.distance(p_hi) > tol)
+    {
         return Ok(None);
     }
     points[0] = p_lo;
@@ -802,7 +1126,9 @@ fn fit_from_pcurve(
         let off = farthest_support_distance(ctx, pt, supports)?;
         Ok(aside.zip(off).map(|(aside, off)| aside.max(off)))
     })?;
-    Ok(residuals.map(|errors| (curve, worst(&errors))))
+    Ok(residuals
+        .map(|errors| (curve, worst(&errors)))
+        .filter(|(_, residual)| residual.is_finite()))
 }
 
 fn worst(residuals: &[f64]) -> f64 {
@@ -866,7 +1192,10 @@ impl Way {
     ) -> Result<Option<Self>, CodecError> {
         let mut finer = Self::from_start((self.points[0], self.tangents[0]));
         for (span, residual) in residuals.iter().enumerate() {
-            let ends = [self.points[span], self.points[span + 1]];
+            let next_span = span
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("curve refinement span overflow"))?;
+            let ends = [self.points[span], self.points[next_span]];
             if *residual > tol {
                 let middle = near(ends[0].translated(ends[1].vector_from(ends[0]), 0.5))?;
                 if let Some(middle) = middle.filter(|(point, _)| {
@@ -876,7 +1205,7 @@ impl Way {
                     finer.extend(middle);
                 }
             }
-            finer.extend((ends[1], self.tangents[span + 1]));
+            finer.extend((ends[1], self.tangents[next_span]));
         }
         Ok((finer.points.len() > self.points.len()).then_some(finer))
     }
@@ -988,7 +1317,9 @@ fn march_surface_intersection(
         match march_way(near, (start.0, along), end, tol)? {
             March::Arrived(way) => {
                 arrived.push(way);
-                if mid_hint.is_some_and(|sample| arrived[arrived.len() - 1].passes(sample)) {
+                if mid_hint
+                    .is_some_and(|sample| arrived.last().is_some_and(|way| way.passes(sample)))
+                {
                     break;
                 }
             }
@@ -1063,7 +1394,8 @@ fn build_cubic_hermite_nurbs(
     if n == 2 {
         return exact_line_nurbs(points[0], points[1], [params[0], params[1]]);
     }
-    let mut spans = Vec::with_capacity(n - 1);
+    let m = n.checked_sub(1)?;
+    let mut spans = Vec::with_capacity(m);
     for (points, params) in points.windows(2).zip(params.windows(2)) {
         let width = params[1] - params[0];
         if !width.is_finite() || width <= 0.0 {
@@ -1073,16 +1405,19 @@ fn build_cubic_hermite_nurbs(
     }
     let mut derivs = Vec::with_capacity(n);
     for i in 0..n {
+        let next_i = i.checked_add(1)?;
         // The slope at a point of the parabola through three points.
         let ((h0, d0), (h1, d1), sign) = if i == 0 {
             (spans[0], spans[1], -1.0)
-        } else if i + 1 == n {
-            (spans[n - 2], spans[n - 3], -1.0)
+        } else if next_i == n {
+            (spans[n.checked_sub(2)?], spans[n.checked_sub(3)?], -1.0)
         } else {
-            (spans[i - 1], spans[i], 1.0)
+            (spans[i.checked_sub(1)?], spans[i], 1.0)
         };
         let weight = sign * h0 / (h0 + h1);
-        let raw = d0.scale(1.0 - weight) + d1.scale(weight);
+        let s0 = d0.scale(1.0 - weight);
+        let s1 = d1.scale(weight);
+        let raw = Vector3::new(s0.x + s1.x, s0.y + s1.y, s0.z + s1.z);
         let d = if let Some(unit_tan) = tangents[i] {
             let along = raw.dot(unit_tan);
             let speed = along.abs().max(raw.norm() * 0.5);
@@ -1092,18 +1427,19 @@ fn build_cubic_hermite_nurbs(
         };
         derivs.push(d);
     }
-    let m = n - 1;
-    let mut poles = Vec::with_capacity(3 * m + 1);
-    let mut knots = Vec::with_capacity(3 * m + 5);
+    let three_m = 3_usize.checked_mul(m)?;
+    let mut poles = Vec::with_capacity(three_m.checked_add(1)?);
+    let mut knots = Vec::with_capacity(three_m.checked_add(5)?);
     knots.extend_from_slice(&[params[0], params[0], params[0], params[0]]);
     poles.push(points[0]);
     for (i, (width, _)) in spans.into_iter().enumerate() {
+        let next_i = i.checked_add(1)?;
         poles.push(points[i].translated(derivs[i], width / 3.0));
-        poles.push(points[i + 1].translated(derivs[i + 1], -width / 3.0));
-        poles.push(points[i + 1]);
-        let mult = if i + 1 == m { 4 } else { 3 };
+        poles.push(points[next_i].translated(derivs[next_i], -width / 3.0));
+        poles.push(points[next_i]);
+        let mult = if next_i == m { 4 } else { 3 };
         for _ in 0..mult {
-            knots.push(params[i + 1]);
+            knots.push(params[next_i]);
         }
     }
     NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points: poles }, false).ok()
@@ -1156,7 +1492,7 @@ fn verify_candidate(
     curve: &NurbsCurve,
     uses: &[EdgeUseContext],
     surfaces: &[&SurfaceGeometry],
-    tol: f64,
+    [endpoint_tol, support_tol]: [f64; 2],
 ) -> Result<bool, CodecError> {
     let mut reversed = curve.clone();
     reversed.reverse_parameterization();
@@ -1177,7 +1513,7 @@ fn verify_candidate(
         let (Some(at_start), Some(at_end)) = (eval_pt(range[0])?, eval_pt(range[1])?) else {
             return Ok(false);
         };
-        if at_start.distance(start) > tol || at_end.distance(end) > tol {
+        if at_start.distance(start) > endpoint_tol || at_end.distance(end) > endpoint_tol {
             return Ok(false);
         }
         if !surfaces.is_empty() {
@@ -1190,7 +1526,7 @@ fn verify_candidate(
                     let Some(d) = point_surface_distance(ctx, mid, surf)? else {
                         return Ok(false);
                     };
-                    if d > tol {
+                    if d > support_tol {
                         return Ok(false);
                     }
                 }
@@ -1220,8 +1556,8 @@ fn point_surface_distance(
 mod tests {
     use super::{
         build_cubic_hermite_nurbs, farthest_support_distance, fit_from_pcurve, intersection_near,
-        march_surface_intersection, plane_plane_intersection, plane_sphere_intersection, CurveSpan,
-        WayRound,
+        march_surface_intersection, plane_plane_intersection, plane_sphere_intersection,
+        recover_cacheless_intcurve, CurveSpan, EdgeUseContext, Sense, WayRound,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::{
@@ -1620,6 +1956,383 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!(off < 2.0e-4);
+        });
+    }
+
+    #[test]
+    fn a_pcurve_fit_with_a_large_residual_is_kept_but_does_not_widen_endpoint_checks() {
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint2;
+
+        let cyl_solved = SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                10.0,
+            )
+            .unwrap(),
+        );
+        let cyl = SurfaceGeometry::Solved(cyl_solved.clone());
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.5, 50.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+                ],
+            },
+            false,
+        )
+        .expect("a polyline pcurve with a sharp corner");
+        let (kept, rejected) = with_context(|ctx| {
+            let start = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 0.0, 0.0)
+                .unwrap()
+                .get();
+            let end = cadmpeg_ir::eval::decode::surface_point(ctx, &cyl_solved, 1.0, 0.0)
+                .unwrap()
+                .get();
+            let primary = EdgeUseContext {
+                start: Some(start),
+                end: Some(end),
+                raw_range: Some([0.0, 1.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: vec![1],
+                coedge_pcurves: vec![(1, pcurve)],
+            };
+            let kept = recover_cacheless_intcurve(
+                ctx,
+                false,
+                None,
+                |id| (id == 1).then_some(&cyl),
+                std::slice::from_ref(&primary),
+            )
+            .unwrap();
+            let mismatched_use = EdgeUseContext {
+                start: Some(Point3::new(start.x, start.y, start.z + 0.1)),
+                end: Some(end),
+                raw_range: Some([0.0, 1.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: Vec::new(),
+                coedge_pcurves: Vec::new(),
+            };
+            let rejected = recover_cacheless_intcurve(
+                ctx,
+                false,
+                None,
+                |id| (id == 1).then_some(&cyl),
+                &[primary, mismatched_use],
+            )
+            .unwrap();
+            (kept, rejected)
+        });
+        let kept = kept.expect("a fitted curve with exact endpoints is kept with its residual");
+        let residual = kept.max_residual.expect("residual reported in loss");
+        assert!(residual > 0.1, "expected large residual, got {residual}");
+        assert!(
+            rejected.is_none(),
+            "endpoint check must use primary.tolerance instead of widening to residual {residual}"
+        );
+    }
+
+    #[test]
+    fn point_surface_distance_finds_true_foot_on_tightly_folded_surface() {
+        use super::point_surface_distance;
+
+        let u_count = 33usize;
+        let mut u_knots = vec![0.0; 4];
+        for i in 1..=(u_count - 4) {
+            u_knots.push(
+                f64::from(u32::try_from(i).unwrap())
+                    / f64::from(u32::try_from(u_count - 3).unwrap()),
+            );
+        }
+        u_knots.extend([1.0; 4]);
+        let u_axis = NurbsSurfaceAxis::new(3, u_knots, false);
+        let v_axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let denom = f64::from(u32::try_from(u_count - 1).unwrap());
+        let rows: Vec<Vec<Point3>> = (0..u_count)
+            .map(|i| {
+                let u = f64::from(u32::try_from(i).unwrap()) / denom;
+                let x = 100.0 * u;
+                let z = 20.0 * (TAU * 8.0 * u).sin();
+                vec![Point3::new(x, -10.0, z), Point3::new(x, 10.0, z)]
+            })
+            .collect();
+        let nurbs =
+            NurbsSurface::new(u_axis, v_axis, NurbsPoleGrid::Polynomial { rows }, false).unwrap();
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs.clone()));
+        let on_peak = with_context(|ctx| {
+            let point = cadmpeg_ir::eval::decode::surface_point(
+                ctx,
+                &SolvedSurfaceGeometry::Nurbs(nurbs),
+                1.0 / 32.0,
+                0.5,
+            )
+            .unwrap()
+            .get();
+            let dist = point_surface_distance(ctx, point, &surface)
+                .unwrap()
+                .expect("distance to folded surface");
+            (point, dist)
+        });
+        assert!(
+            on_peak.1 < 1.0e-3,
+            "point {:?} on the surface reported distance {} mm",
+            on_peak.0,
+            on_peak.1
+        );
+    }
+
+    #[test]
+    fn a_coedge_pcurve_recovers_a_reversed_intcurve_on_a_forward_edge() {
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ));
+        // Coedge pcurve parameterized in the un-reversed curve domain [10, 20]:
+        // t = 10 -> (10, 0), t = 20 -> (20, 0).
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![10.0, 10.0, 20.0, 20.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(10.0, 0.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(20.0, 0.0))
+                        .unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        // Forward edge using a reversed intcurve spans t in [-20, -10] from (20, 0, 0) to (10, 0, 0).
+        let uses = [EdgeUseContext {
+            start: Some(Point3::new(20.0, 0.0, 0.0)),
+            end: Some(Point3::new(10.0, 0.0, 0.0)),
+            raw_range: Some([-20.0, -10.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![0],
+            coedge_pcurves: vec![(0, pcurve)],
+        }];
+        let recovered = with_context(|ctx| {
+            recover_cacheless_intcurve(ctx, true, None, |id| (id == 0).then_some(&plane), &uses)
+                .unwrap()
+                .expect("reversed intcurve should recover from un-reversed coedge pcurve")
+        });
+        let solved = SolvedCurveGeometry::Nurbs(recovered.curve);
+        with_context(|ctx| {
+            let p_start = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, -20.0)
+                .unwrap()
+                .get();
+            let p_end = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, -10.0)
+                .unwrap()
+                .get();
+            assert!(p_start.distance(Point3::new(20.0, 0.0, 0.0)) < 1.0e-6);
+            assert!(p_end.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-6);
+        });
+    }
+
+    #[test]
+    fn a_coedge_pcurve_recovers_an_intcurve_beside_an_unknown_surface() {
+        let unknown = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        let cyl = cylinder(Vector3::new(0.0, 0.0, 1.0), 10.0);
+        // Non-isoline quadratic pcurve on a cylinder so recovery goes through
+        // `fit_from_pcurve` rather than `analytic_surface_isoline_along`.
+        let pcurve = PcurveNurbs::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.5, 5.0))
+                        .unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 10.0))
+                        .unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        let on_cyl = |u: f64, v: f64| {
+            // `cylinder(axis = +Z)` uses reference `(0, 1, 0)` and `axis × ref = (-1, 0, 0)`.
+            Point3::new(-10.0 * u.sin(), 10.0 * u.cos(), v)
+        };
+        let uses = [EdgeUseContext {
+            start: Some(on_cyl(0.0, 0.0)),
+            end: Some(on_cyl(1.0, 10.0)),
+            raw_range: Some([0.0, 1.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![0, 1],
+            coedge_pcurves: vec![(1, pcurve)],
+        }];
+        let lookup = |id| match id {
+            0 => Some(&unknown),
+            1 => Some(&cyl),
+            _ => None,
+        };
+        let recovered = with_context(|ctx| {
+            recover_cacheless_intcurve(ctx, false, None, lookup, &uses)
+                .unwrap()
+                .expect("curved coedge pcurve should still fit beside an unknown adjacent surface")
+        });
+        assert!(recovered.max_residual.is_some());
+        let solved = SolvedCurveGeometry::Nurbs(recovered.curve);
+        with_context(|ctx| {
+            for (t, u, v) in [(0.0, 0.0, 0.0), (0.5, 0.5, 5.0), (1.0, 1.0, 10.0)] {
+                let p = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, t)
+                    .unwrap()
+                    .get();
+                assert!(p.distance(on_cyl(u, v)) < 1.0e-3, "at t={t}: {p:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn pcurve_fit_includes_clustered_interior_knots() {
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint2;
+
+        // Place a tight cluster of interior knots inside a single 1/32 uniform bin.
+        let pcurve = PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 0.010, 0.012, 0.014, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.0, 1.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.0, 5.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.0, 1.0)).unwrap(),
+                    FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        let params = super::pcurve_fit_params(&pcurve, false, [0.0, 1.0]);
+        for expected in [0.010, 0.012, 0.014] {
+            assert!(
+                params.iter().any(|&t| (t - expected).abs() < 1.0e-9),
+                "missing clustered knot {expected} in {params:?}"
+            );
+        }
+        let rev_params = super::pcurve_fit_params(&pcurve, true, [-1.0, 0.0]);
+        for expected in [-0.014, -0.012, -0.010] {
+            assert!(
+                rev_params.iter().any(|&t| (t - expected).abs() < 1.0e-9),
+                "missing negated clustered knot {expected} in {rev_params:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn blend_contact_recovery_projects_spine_onto_adjacent_analytic_support() {
+        use crate::nurbs::proc_surface::{
+            DecodedProceduralSurface, DecodedProceduralSurfaceDefinition,
+        };
+        use cadmpeg_ir::geometry::blends::BlendCrossSection;
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+
+        // Plane z = 0 with a circular rolling-ball blend (r = 2) whose spine runs along
+        // (t, 5, 2) for t in [0, 10]. Contact track on the plane is (t, 5, 0).
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ));
+        let blend_surf = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        let spine = NurbsCurve::new(
+            1,
+            vec![0.0, 0.0, 10.0, 10.0],
+            NurbsPoles3::Polynomial {
+                points: vec![Point3::new(0.0, 5.0, 2.0), Point3::new(10.0, 5.0, 2.0)],
+            },
+            false,
+        )
+        .unwrap();
+        let blend = DecodedProceduralSurface::legacy(
+            DecodedProceduralSurfaceDefinition::Blend {
+                supports: Box::new([Some(plane.clone()), None]),
+                spine: Some(spine),
+                radius_offsets: [2.0, 2.0],
+                cross_section: BlendCrossSection::Circular,
+                native: None,
+            },
+            None,
+        );
+        let uses = [EdgeUseContext {
+            start: Some(Point3::new(2.0, 5.0, 0.0)),
+            end: Some(Point3::new(8.0, 5.0, 0.0)),
+            raw_range: Some([2.0, 8.0]),
+            sense: Sense::Forward,
+            tolerance: 1.0e-3,
+            adjacent_surfaces: vec![0, 1],
+            coedge_pcurves: Vec::new(),
+        }];
+        with_context(|ctx| {
+            let recovered = super::recover_cacheless_intcurve_with_blends(
+                ctx,
+                false,
+                None,
+                |id| match id {
+                    0 => Some(&plane),
+                    1 => Some(&blend_surf),
+                    _ => None,
+                },
+                |id| (id == 1).then_some(&blend),
+                &uses,
+            )
+            .unwrap()
+            .expect("blend contact curve should recover");
+            let solved = SolvedCurveGeometry::Nurbs(recovered.curve);
+            for t in [2.0, 5.0, 8.0] {
+                let p = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, t)
+                    .unwrap()
+                    .get();
+                assert!(
+                    p.distance(Point3::new(t, 5.0, 0.0)) < 1.0e-6,
+                    "at t={t}: {p:?}"
+                );
+            }
+            // Mismatched vertex off the contact track must be rejected.
+            let bad_uses = [EdgeUseContext {
+                start: Some(Point3::new(2.0, 9.0, 0.0)),
+                end: Some(Point3::new(8.0, 5.0, 0.0)),
+                raw_range: Some([2.0, 8.0]),
+                sense: Sense::Forward,
+                tolerance: 1.0e-3,
+                adjacent_surfaces: vec![0, 1],
+                coedge_pcurves: Vec::new(),
+            }];
+            let rejected = super::recover_cacheless_intcurve_with_blends(
+                ctx,
+                false,
+                None,
+                |id| match id {
+                    0 => Some(&plane),
+                    1 => Some(&blend_surf),
+                    _ => None,
+                },
+                |id| (id == 1).then_some(&blend),
+                &bad_uses,
+            )
+            .unwrap();
+            assert!(rejected.is_none());
         });
     }
 }

@@ -6,6 +6,8 @@
 //! otherwise. The rows every sketch-driven item shares are here; each family
 //! adds its own.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
@@ -278,7 +280,9 @@ pub(super) fn plan<'a>(
     let stateful = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !super::is_stateless(target, feature))
+        .filter(|(_, feature)| {
+            !super::is_stateless_in(target, feature, scope.active_configuration.as_ref())
+        })
         .map(|(position, feature)| (position, *feature))
         .collect::<Vec<_>>();
     let Some(feature) = stateful
@@ -486,19 +490,26 @@ impl<'a, 'p> Rows<'a, 'p> {
         if planned.mirrored {
             return Err("its sketch is written mirrored on its origin plane");
         }
+        let planes_before = self
+            .sketches
+            .planes
+            .iter()
+            .filter(|plane| plane.first < after)
+            .count();
+        let items_weight = self
+            .items_before
+            .checked_mul(2)
+            .ok_or("its preceding timeline item count overflows")?;
+        let preceding = after
+            .checked_add(planes_before)
+            .and_then(|count| count.checked_add(items_weight))
+            .ok_or("its preceding timeline item count overflows")?;
         Ok(Profiled {
             body,
             sketch,
             planned,
             after,
-            preceding: after
-                + self
-                    .sketches
-                    .planes
-                    .iter()
-                    .filter(|plane| plane.first < after)
-                    .count()
-                + 2 * self.items_before,
+            preceding,
             region,
             linear,
         })
@@ -569,6 +580,8 @@ impl<'a, 'p> Rows<'a, 'p> {
             .map(|&feature| Position::After(Member::Feature(feature.clone())))
             .collect::<Vec<_>>();
         let mut results = self.target.current_results_at(self.scope, &positions);
+        // F3D stores no stale mark: a stale state is written as the current
+        // bodies, and `ListedExportLoss::EvaluationStale` names it.
         let state = match (self.scope.current.len(), results.next()) {
             (1, Some(CurrentResult::Stated(state))) => state,
             // §3.4: the current geometry is the result of the last feature.

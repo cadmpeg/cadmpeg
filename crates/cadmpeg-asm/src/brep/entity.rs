@@ -2,6 +2,8 @@
 //! The rules that turn one topology record into its neutral entity. The decode
 //! of a whole record table and the decode of one history step both apply them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
@@ -133,7 +135,15 @@ pub(super) fn edge_chart_range(
 ) -> Option<[f64; 2]> {
     let range = [double_at(edge, 4)?, double_at(edge, 6)?];
     Some(match curve {
-        Some((RecordKind::Ellipse, _)) => {
+        Some((RecordKind::Ellipse, curve)) => {
+            let carrier = super::geometry::collect_carrier(curve);
+            let shift = super::geometry::ellipse_carrier(&carrier).map_or(0.0, |(_, shift)| shift);
+            // A reversed edge states the negated parameters of its record.
+            let shift = match sense_at(edge, 9) {
+                Sense::Forward => shift,
+                Sense::Reversed => -shift,
+            };
+            let range = range.map(|parameter| parameter + shift);
             let seam = seam_allowance(IncreasingParameterInterval::TURN);
             canonical_conic_range(range, seam).unwrap_or(range)
         }
@@ -289,7 +299,13 @@ impl TolerantUse {
             return Ok(None);
         }
         let start = tolerant_coedge_parameter_start(record);
-        let (Some(first), Some(last)) = (double_at(record, start), double_at(record, start + 1))
+        let second = start
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("tolerant coedge slot overflow"))?;
+        let ext_slot = start
+            .checked_add(2)
+            .ok_or_else(|| CodecError::malformed("tolerant coedge slot overflow"))?;
+        let (Some(first), Some(last)) = (double_at(record, start), double_at(record, second))
         else {
             return Ok(None);
         };
@@ -299,10 +315,10 @@ impl TolerantUse {
         let none = Some(TolerantCoedgeExtension::None {});
         let extension = match inputs.save_format_major {
             Some(218..=224) => {
-                tolerant_coedge_extension(record, start + 2, ExtensionTail::RecordEnd)
+                tolerant_coedge_extension(record, ext_slot, ExtensionTail::RecordEnd)
             }
-            Some(225..) => tolerant_coedge_extension(record, start + 2, ExtensionTail::LongField),
-            Some(214 | 216..=217) => match record.chunk(start + 2) {
+            Some(225..) => tolerant_coedge_extension(record, ext_slot, ExtensionTail::LongField),
+            Some(214 | 216..=217) => match record.chunk(ext_slot) {
                 Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
                     target: (*target >= 0).then_some(*target),
                 }),
@@ -339,7 +355,9 @@ impl TolerantUse {
 
     /// Whether the read of a `tcoedge` record depends on the curve of its edge.
     pub(super) fn reads_edge_curve(record: &Record) -> bool {
-        let selector = tolerant_coedge_parameter_start(record) + 3;
+        let Some(selector) = tolerant_coedge_parameter_start(record).checked_add(3) else {
+            return false;
+        };
         matches!(record.chunk(selector), Some(Token::Long(1)))
             && matches!(record.chunks().next_back(), Some(Token::Long(value)) if *value > 0)
     }

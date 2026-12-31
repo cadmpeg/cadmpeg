@@ -1048,6 +1048,29 @@ fn charges_assumed_encoding_for_used_narrow_dim_option() {
 }
 
 #[test]
+fn charges_assumed_encoding_for_malformed_wide_dim_option() {
+    let mut s = Stream::new();
+    s.header(2).open("dim_annot").open("dim1").raw(&[0x16]);
+    let mut units: Vec<u16> = "entitytype=0:,annotdimcategory=2:,mbvname="
+        .encode_utf16()
+        .collect();
+    units.push(0xD800);
+    s.raw(&u16::try_from(units.len()).unwrap().to_le_bytes());
+    for unit in units {
+        s.raw(&unit.to_le_bytes());
+    }
+    s.close().close().trailer_and_end();
+
+    let (_, losses) = run_annotations(s, true);
+    assert!(
+        losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind()),
+        "expected encoding-assumed loss for malformed UTF-16 UserOptionWide, got {losses:?}"
+    );
+}
+
+#[test]
 fn does_not_charge_assumed_encoding_for_unused_narrow_options() {
     let mut s = Stream::new();
     s.header(2).open("animations").open("animation0").raw(b"U");
@@ -1622,7 +1645,7 @@ fn projects_dim_annot_strokes_into_presentation_curves_and_layer() {
 }
 
 #[test]
-fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
+fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_ellipse() {
     let mut s = Stream::new();
     s.header(2).camera("").user_option("length=3,angle=0");
     s.open("config0")
@@ -1649,13 +1672,13 @@ fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
     s.separator();
     // 0: line without layer ancestor — left unclaimed
     side_line(&mut s, 0, [0.0, 0.0, 0.0], [0.01, 0.0, 0.0]);
-    // 1: reopened object mixing a line and an unsupported marker — left unclaimed
+    // 1: reopened object mixing a line and an unsupported ellipse — left unclaimed
     s.raw(b"s");
     s.raw(&1_u32.to_le_bytes());
     s.raw(b"l");
     push_f32s(&mut s, &[0.0, 0.0, 0.0, 0.01, 0.0, 0.0]);
-    s.raw(b"X");
-    push_f32s(&mut s, &[0.0, 0.0, 0.0]);
+    s.raw(b"E");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.01, 0.0]);
     s.close();
     s.separator().trailer_and_end();
 

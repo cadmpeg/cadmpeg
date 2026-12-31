@@ -13,7 +13,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::feature_list::feature_id;
-use crate::sketches::sketch_id;
+use crate::feature_list::sketch_id;
 use crate::test_support::decode;
 use crate::test_support::{
     cluster_and_map, document, part_body, profile_group, type_table, Member2d, Object,
@@ -649,4 +649,21 @@ fn lofted_flange_reads_both_sides_and_moves_slots_after_a_third_section() {
             expected.is_none()
         );
     }
+}
+
+#[test]
+fn lofted_flange_keeps_unread_slot_for_unreadable_section() {
+    let mut sections = flange_sections();
+    sections[1].0.origin[0] = f64::NAN;
+    let result = flange_decode(&sections, &FLANGE_SLOTS, false);
+    let loft = flange_loft(&result);
+    assert_eq!(loft.sections.len(), 2);
+    let SectionForm::Profile(second) = &loft.sections[1].form else {
+        panic!("expected profile section");
+    };
+    assert_eq!(second.picks, cadmpeg_ir::design::selection::Picks::Unread);
+    assert!(charges(
+        &result,
+        SolidEdgeLossCode::SheetMetalLoftedFlangeUnread
+    ));
 }

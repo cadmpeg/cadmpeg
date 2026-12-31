@@ -1385,9 +1385,9 @@ fn sources<'e>(
                 native
             }
         };
-        let shared = members.len() > 1;
+        let count = members.len();
         for (index, member) in members.into_iter().enumerate() {
-            let piece = shared.then(|| u32::try_from(index).ok()).flatten();
+            let piece = Derivation::piece_of(index, count);
             out.insert(member, (selection.clone(), piece));
         }
     }
@@ -1802,9 +1802,8 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
 }
 
 fn support_property<'a>(source: &Source<'a>, object: &str) -> Option<&'a PropertyRecord> {
-    crate::attachment::SUPPORT_NAMES
-        .iter()
-        .find_map(|name| source.property(object, name))
+    crate::native::support_property(|name| source.property(object, name))
+        .map(|chosen| chosen.property)
 }
 
 pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {
@@ -1890,14 +1889,9 @@ pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
     attachment_mode(scope, object).is_some() && !support_links(scope.source, object).is_empty()
 }
 
-fn attachment_mode<'a>(scope: &Scope<'a>, object: &str) -> Option<&'a str> {
-    match scope.source.property(object, "MapMode") {
-        Some(mode) => crate::attachment::map_mode_name(mode),
-        None => {
-            support_property(scope.source, object).and_then(crate::attachment::implied_map_mode)
-        }
-    }
-    .filter(|mode| *mode != "Deactivated")
+fn attachment_mode(scope: &Scope<'_>, object: &str) -> Option<&'static str> {
+    crate::attachment::effective_map_mode_name(|name| scope.source.property(object, name))
+        .filter(|mode| *mode != "Deactivated")
 }
 
 /// The frame of an attached object (§6.1 Placement): no input where its

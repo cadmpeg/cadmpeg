@@ -193,7 +193,7 @@ impl Serialize for CurveWire<'_> {
     }
 }
 
-trait ProceduralWireCarrier: procedural::ProceduralCarrier {
+pub(crate) trait ProceduralWireCarrier: procedural::ProceduralCarrier {
     fn serialize_row<S: Serializer>(
         owner: Self::Id,
         procedural: &Self::Construction,
@@ -221,9 +221,9 @@ impl ProceduralWireCarrier for Curve {
     }
 }
 
-struct ProceduralWire<'a, C: ProceduralWireCarrier> {
-    owner: Option<&'a C::Id>,
-    procedural: &'a C::Construction,
+pub(crate) struct ProceduralWire<'a, C: ProceduralWireCarrier> {
+    pub(crate) owner: Option<&'a C::Id>,
+    pub(crate) procedural: &'a C::Construction,
 }
 
 impl<C: ProceduralWireCarrier> crate::arena_records::RecordWeight for ProceduralWire<'_, C> {
@@ -236,10 +236,9 @@ impl<C: ProceduralWireCarrier> Serialize for ProceduralWire<'_, C> {
         S: Serializer,
     {
         let owner = self.owner.ok_or_else(|| {
-            <S::Error as serde::ser::Error>::custom(format_args!(
-                "procedural {noun} {id} has no unique owning {noun}",
-                noun = C::NOUN,
-                id = C::construction_id_str(C::construction_id(self.procedural)),
+            <S::Error as serde::ser::Error>::custom(procedural::missing_owner_message(
+                C::NOUN,
+                C::construction_id_str(C::construction_id(self.procedural)),
             ))
         })?;
         C::serialize_row(owner.clone(), self.procedural, serializer)
@@ -382,10 +381,16 @@ macro_rules! declare_topology {
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
+            }
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("nested topology references")?;
                 let mut local = std::collections::HashSet::new();
-                $(for entity in &self.$field {local.insert(entity.id.as_str());})*
-                $(self.$field.visit_identity_references(ctx, &mut |id| if local.contains(id) {Ok(())} else {visitor(id)})?;)*
+                $(for entity in &self.$field {local.insert((entity.id.as_str(), <$ty as crate::schema::EntitySchema>::KIND));})*
+                $(self.$field.visit_typed_references(ctx, &mut |id, kind| match kind {
+                    crate::schema::rewrite::typed::ReferenceKind::Arena(arena) if local.contains(&(id, arena)) => Ok(()),
+                    _ => visitor(id, kind),
+                })?;)*
                 Ok(())
             }
             fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self,cadmpeg_core::CodecError> {
@@ -533,10 +538,11 @@ macro_rules! declare_topology {
                 SortedTopology { $($field: sorted_model_value!(self, $field),)* }
             }
 
-            pub(crate) fn identities(&self) -> Vec<&str> {
-                let mut ids = Vec::new();
-                $(ids.extend(self.$field.iter().map(crate::schema::ArenaRecord::record_identity));)*
-                ids
+            /// The identity of each record, arena by arena.
+            #[doc(hidden)]
+            pub fn identities(&self) -> impl Iterator<Item = &str> {
+                std::iter::empty()
+                    $(.chain(self.$field.iter().map(crate::schema::ArenaRecord::record_identity)))*
             }
 
             #[doc(hidden)]
@@ -803,5 +809,65 @@ impl Topology {
     #[must_use]
     pub fn child_lists(&self) -> ChildLists<'_> {
         ChildLists::of(&self.bodies, &self.regions, &self.shells, &self.faces)
+    }
+
+    /// Identifiers of all region-through-pcurve topology records in this
+    /// geometry (`regions`, `shells`, `faces`, `loops`, `coedges`, `edges`,
+    /// `vertices`, and `pcurves`).
+    pub fn topology_and_pcurve_ids(&self) -> impl Iterator<Item = &str> {
+        self.regions
+            .iter()
+            .map(|record| record.id.as_str())
+            .chain(self.shells.iter().map(|record| record.id.as_str()))
+            .chain(self.faces.iter().map(|record| record.id.as_str()))
+            .chain(self.loops.iter().map(|record| record.id.as_str()))
+            .chain(self.coedges.iter().map(|record| record.id.as_str()))
+            .chain(self.edges.iter().map(|record| record.id.as_str()))
+            .chain(self.vertices.iter().map(|record| record.id.as_str()))
+            .chain(self.pcurves.iter().map(|record| record.id.as_str()))
+    }
+
+    /// Returns whether any transferred geometric carrier is populated: points,
+    /// vertices, edges, coedges, loops, faces, subds, pcurves, or a known
+    /// solved or procedural surface or curve. Empty container records
+    /// (`bodies`, `regions`, `shells`) alone do not count.
+    #[must_use]
+    pub fn has_transferred_geometry(&self) -> bool {
+        use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+        use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+
+        !self.points.is_empty()
+            || !self.vertices.is_empty()
+            || !self.edges.is_empty()
+            || !self.coedges.is_empty()
+            || !self.loops.is_empty()
+            || !self.faces.is_empty()
+            || !self.subds.is_empty()
+            || !self.pcurves.is_empty()
+            || self.surfaces.iter().any(|surface| {
+                surface
+                    .geometry
+                    .solved()
+                    .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+            })
+            || self.curves.iter().any(|curve| {
+                curve
+                    .geometry
+                    .solved()
+                    .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
+            })
+            || self.procedural_surfaces.iter().any(|surface| {
+                !matches!(
+                    surface.definition(),
+                    ProceduralSurfaceDefinition::Unknown { .. }
+                )
+            })
+            || self.procedural_curves.iter().any(|curve| {
+                !matches!(
+                    curve.definition(),
+                    ProceduralCurveDefinition::Unknown { .. }
+                )
+            })
     }
 }

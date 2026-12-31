@@ -6,7 +6,9 @@
 //! it.
 
 use super::super::types;
+use super::sketches::{ORIGIN_AXES, ORIGIN_PLANES, ORIGIN_POINT};
 use crate::writer::generate::presentation::TypeRow;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 const fn row(
     guid: &'static str,
@@ -198,13 +200,13 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
         ),
     ),
     (24, types::ORIGIN),
-    (25, types::ORIGIN_POINT),
-    (26, types::ORIGIN_AXIS),
-    (27, types::ORIGIN_AXIS),
-    (28, types::ORIGIN_AXIS),
-    (29, types::ORIGIN_PLANE),
-    (30, types::ORIGIN_PLANE),
-    (31, types::ORIGIN_PLANE),
+    (ORIGIN_POINT, types::ORIGIN_POINT),
+    (ORIGIN_AXES, types::ORIGIN_AXIS),
+    (ORIGIN_AXES + 1, types::ORIGIN_AXIS),
+    (ORIGIN_AXES + 2, types::ORIGIN_AXIS),
+    (ORIGIN_PLANES, types::ORIGIN_PLANE),
+    (ORIGIN_PLANES + 1, types::ORIGIN_PLANE),
+    (ORIGIN_PLANES + 2, types::ORIGIN_PLANE),
     (
         32,
         row(
@@ -1370,7 +1372,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
         162,
         row(
             "B4CDE096-07DE-4272-BA4A-B257EFE0B470",
-            Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             0,
             "Fusion",
         ),
@@ -1397,7 +1399,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
         165,
         row(
             "1787C882-91E2-4363-9C18-80C98EBE4C77",
-            Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             0,
             "CommonData",
         ),
@@ -1415,7 +1417,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
         167,
         row(
             "1787C882-91E2-4363-9C18-80C98EBE4C77",
-            Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             0,
             "CommonData",
         ),
@@ -1433,7 +1435,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
         169,
         row(
             "1787C882-91E2-4363-9C18-80C98EBE4C77",
-            Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             0,
             "CommonData",
         ),
@@ -1451,7 +1453,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
         171,
         row(
             "1787C882-91E2-4363-9C18-80C98EBE4C77",
-            Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             0,
             "CommonData",
         ),
@@ -1696,7 +1698,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
         224,
         row(
             "D26351F0-5940-4D23-AA20-2C35475A6D9E",
-            Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             2,
             "Fusion",
         ),
@@ -1719,7 +1721,7 @@ pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
     row("1666C0B1-46B3-45b7-8AA1-C618F7CFA703", None, 1, ""),
     row(
         "199B8352-4C51-4cb3-9756-26722AE44E76",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE_GUID),
         0,
         "CommonData",
     ),
@@ -1779,7 +1781,7 @@ pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
     ),
     row(
         "63D6AD42-466A-40B7-9CCD-EB21BC500EF6",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE_GUID),
         0,
         "CommonData",
     ),
@@ -1797,7 +1799,7 @@ pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
     ),
     row(
         "834C9DEF-4C39-4587-A08D-A5BD1267B7B4",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE_GUID),
         2,
         "DataModel",
     ),
@@ -1812,7 +1814,7 @@ pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
     row("98F3955C-FE39-404A-8724-36D0C15A456C", None, 0, ""),
     row(
         "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE_GUID),
         2,
         "Fusion",
     ),
@@ -1839,7 +1841,7 @@ pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
     row("B728301A-AB43-43A5-A612-8A1F6D5014E4", None, 0, ""),
     row("C9898782-7161-4519-8F36-6F7C317AEA29", None, 0, ""),
     row(
-        "CB844AB6-240D-4fc9-9C9F-3679DC896D6F",
+        DATA_MODEL_BASE_TYPE_GUID,
         Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
         1,
         "DataModel",
@@ -1876,7 +1878,7 @@ pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
     ),
     row(
         "E47053DB-8AF6-4521-81D6-523964C0C97A",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
+        Some(DATA_MODEL_BASE_TYPE_GUID),
         0,
         "DataModel",
     ),

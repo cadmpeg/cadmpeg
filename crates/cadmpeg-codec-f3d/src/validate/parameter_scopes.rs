@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of parameter scopes and their feature operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::assembly::{
     as_built_locator_layout, as_built_operand_frame_link, combine_form_frame_holds,
@@ -11,7 +12,7 @@ use super::assembly::{
 };
 use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
-    design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
+    design_stream, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
 };
 use crate::design;
@@ -225,9 +226,10 @@ pub(super) fn ruled_surface_operation_valid(
         .copied()
         .collect::<Vec<_>>();
     let at = |field: usize| {
-        scope
-            .byte_offset()
-            .checked_add(u64_from_index(operation.controls_offset() + field))
+        operation
+            .controls_offset()
+            .checked_add(field)
+            .and_then(|offset| scope.byte_offset().checked_add(u64_from_index(offset)))
     };
     operation.header_holds()
         && at(ruled_controls::ALTERNATE_FACE) == Some(operation.alternate_face_offset)
@@ -694,9 +696,10 @@ pub(super) fn validate_parameter_scopes(
                             <= EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8
                         && instances.frames().enumerate().all(|(ordinal, frame)| {
                             let transform = &frame.transform.value;
-                            let (Some(ordinal), Some(divisor)) =
-                                (f64_from_index(ordinal), f64_from_index(count - 1))
-                            else {
+                            let (Some(ordinal), Some(divisor)) = (
+                                f64_from_index(ordinal),
+                                count.checked_sub(1).and_then(f64_from_index),
+                            ) else {
                                 return false;
                             };
                             let fraction = ordinal / divisor;
@@ -831,7 +834,9 @@ pub(super) fn validate_parameter_scopes(
                     {
                         carriers.operands.references().into_iter().enumerate().all(
                             |(ordinal, reference)| {
-                                let reference_ordinal = ordinal * 2;
+                                let Some(reference_ordinal) = ordinal.checked_mul(2) else {
+                                    return false;
+                                };
                                 scope
                                     .reference_members()
                                     .values()
@@ -864,14 +869,31 @@ pub(super) fn validate_parameter_scopes(
                                     } else {
                                         operand_frame_variant.is_some_and(|variant| {
                                             let offsets = variant.frame_offsets();
+                                            let Some(base_index) = ordinal.checked_mul(2) else {
+                                                return false;
+                                            };
+                                            let Some(second_index) = base_index.checked_add(1)
+                                            else {
+                                                return false;
+                                            };
+                                            let (Some(reference_at), Some(transform_at)) = (
+                                                offsets
+                                                    .get(base_index)
+                                                    .and_then(|offset| offset.checked_add(1))
+                                                    .map(u64_from_index),
+                                                offsets
+                                                    .get(second_index)
+                                                    .copied()
+                                                    .map(u64_from_index),
+                                            ) else {
+                                                return false;
+                                            };
                                             frame.reference_offset.checked_sub(scope.byte_offset())
-                                                == Some(u64_from_index(offsets[2 * ordinal] + 1))
+                                                == Some(reference_at)
                                                 && frame
                                                     .transform_offset
                                                     .checked_sub(scope.byte_offset())
-                                                    == Some(u64_from_index(
-                                                        offsets[2 * ordinal + 1],
-                                                    ))
+                                                    == Some(transform_at)
                                         })
                                     };
                                     let reference_exists = if as_built_frames {
@@ -965,8 +987,9 @@ pub(super) fn validate_parameter_scopes(
                                     let stride = if rigid_as_built || compact_as_built {
                                         as_built_locator_layout(scope, path, stream_types)?.reference_stride()
                                     } else { 11 };
-                                    u64::try_from(path_wrapper::PATH_REFERENCE + stride)
-                                        .ok()?
+                                    path_wrapper::PATH_REFERENCE
+                                        .checked_add(stride)
+                                        .and_then(|base| u64::try_from(base).ok())?
                                         .checked_add(u64::from(continuation_count).checked_mul(u64_from_index(stride))?)
                                         .and_then(|length| {
                                             path.link().wrapper_byte_offset.checked_add(length)
@@ -1123,8 +1146,10 @@ pub(super) fn validate_parameter_scopes(
                                 |(ordinal, (lane, value))| {
                                     scope_owners.clone().any(|owner| {
                                         owner.record_index() == lane.value
-                                            && u32::try_from(alignment_start + ordinal)
-                                                == Ok(owner.local_ordinal())
+                                            && alignment_start
+                                                .checked_add(ordinal)
+                                                .and_then(|expected| u32::try_from(expected).ok())
+                                                == Some(owner.local_ordinal())
                                             && owner.evaluated_value().get() == *value
                                             && owner.evaluated_value_offset() == lane.offset
                                     })
@@ -1177,9 +1202,9 @@ pub(super) fn validate_parameter_scopes(
                 } else if variable_reference {
                     (0..scope.reference_members().len())
                         .filter(|&start| {
-                            scope
-                                .reference_members()
-                                .values_in(start..start + alignment.owners.len())
+                            start
+                                .checked_add(alignment.owners.len())
+                                .and_then(|end| scope.reference_members().values_in(start..end))
                                 .is_some_and(|values| {
                                     values.eq(alignment.owners.iter().map(|owner| &owner.value))
                                 })
@@ -1194,21 +1219,28 @@ pub(super) fn validate_parameter_scopes(
                         .map_or(count == 0, |run| {
                             use crate::layout::assembly_as_built_scope_owner_run as layout;
                             usize::try_from(run.count.value).ok() == Some(count)
-                                && run.count.offset
-                                    == scope.byte_offset()
-                                        + u64_from_index(layout::ADDITIONAL_OWNER_COUNT)
+                                && scope
+                                    .byte_offset()
+                                    .checked_add(u64_from_index(layout::ADDITIONAL_OWNER_COUNT))
+                                    == Some(run.count.offset)
                                 && run.references.len() == count
                                 && run
                                     .references
                                     .iter()
                                     .enumerate()
                                     .all(|(ordinal, reference)| {
-                                        reference.offset
-                                            == scope.byte_offset()
-                                                + u64_from_index(
-                                                    layout::ADDITIONAL_OWNER_REFERENCES
-                                                        + 11 * ordinal,
-                                                )
+                                        ordinal
+                                            .checked_mul(11)
+                                            .and_then(|delta| {
+                                                layout::ADDITIONAL_OWNER_REFERENCES
+                                                    .checked_add(delta)
+                                            })
+                                            .and_then(|offset| {
+                                                scope
+                                                    .byte_offset()
+                                                    .checked_add(u64_from_index(offset))
+                                            })
+                                            == Some(reference.offset)
                                             && scope
                                                 .reference_members()
                                                 .values()
@@ -1258,6 +1290,8 @@ pub(super) fn validate_parameter_scopes(
             None => scope.component_insert_placement().is_none_or(|placement| {
                 let relation = scope.reference_members().values().next().copied();
                 scope.reference_members().len() == 1
+                    && (placement.occurrence_key.is_none()
+                        || placement.carrier_record_index.is_some())
                     && placement.carrier_record_index.is_none_or(|carrier| {
                         relation.is_some_and(|relation| {
                             carrier != relation
@@ -1281,14 +1315,16 @@ pub(super) fn validate_parameter_scopes(
                             .checked_add(u64_from_index(
                             crate::layout::component_insert_matrix_scope_414_264_prefix::TRANSFORM,
                         )) == Some(matrix.offset),
-                        (Some(frame @ (400 | 404)), Some(matrix)) => scope
-                            .byte_offset()
-                            .checked_add(
-                            u64_from_index(
-                                crate::layout::component_insert_matrix_scope_400_prefix::TRANSFORM,
-                            ) + frame
-                                - 400,
-                        ) == Some(matrix.offset),
+                        (Some(frame @ (400 | 404)), Some(matrix)) => frame
+                            .checked_sub(400)
+                            .and_then(|delta| {
+                                u64_from_index(
+                                    crate::layout::component_insert_matrix_scope_400_prefix::TRANSFORM,
+                                )
+                                .checked_add(delta)
+                            })
+                            .and_then(|offset| scope.byte_offset().checked_add(offset))
+                            == Some(matrix.offset),
                         _ => false,
                     }
             }),
@@ -1329,7 +1365,7 @@ pub(super) fn validate_parameter_scopes(
                             && (matrix
                                 .carrier_offset
                                 .is_some_and(|offset| offset < construction.neutron_role_offset)
-                                || construction.carrier_moved())
+                                || construction.carrier_moved)
                     }
                     (393, _, Some(matrix)) => {
                         scope.byte_offset().checked_add(54).is_some_and(|expected_offset| {
@@ -1544,7 +1580,7 @@ pub(super) fn validate_parameter_scopes(
                     };
                 scope.reference_members().len() >= 4
                     && scope.reference_members().len().is_multiple_of(2)
-                    && selections.len() == scope.reference_members().len() / 2
+                    && Some(selections.len()) == scope.reference_members().len().checked_div(2)
                     && actual_selections.len() == selections.len()
                     && actual_selections == expected_selections
                     && operation.tools.iter().all(valid_external)
@@ -1630,6 +1666,7 @@ pub(super) fn validate_parameter_scopes(
                         | records::feature::thread::DesignThreadForm::StandardLegacy
                         | records::feature::thread::DesignThreadForm::StandardExtended
                         | records::feature::thread::DesignThreadForm::StandardOwnersLeading
+                        | records::feature::thread::DesignThreadForm::StandardOwnersTrailing
                         | records::feature::thread::DesignThreadForm::StandardCompact
                         | records::feature::thread::DesignThreadForm::CompactLegacy
                         | records::feature::thread::DesignThreadForm::CompactOwnersLeading
@@ -1650,6 +1687,7 @@ pub(super) fn validate_parameter_scopes(
                                     | records::feature::thread::DesignThreadForm::CompactOwnersLeading
                                     | records::feature::thread::DesignThreadForm::CompactOwnersTrailing
                                     | records::feature::thread::DesignThreadForm::StandardOwnersLeading
+                                    | records::feature::thread::DesignThreadForm::StandardOwnersTrailing
                             ) {
                                 let Some(reference_ordinal) =
                                     group_ordinal.checked_mul(2).and_then(|ordinal| {
@@ -1804,68 +1842,97 @@ pub(super) fn validate_parameter_scopes(
             });
             sole_row(rows.map(|kind| &**kind).enumerate(), u64::from(index)).is_some()
         };
-        let valid = scope.extrude_prologue().is_none_or(|prologue| {
-            frame_layouts::frame_stores(scope, prologue)
-                && match prologue {
-                    records::feature::extrude::DesignExtrudePrologue::ReferenceAware {
-                        common,
-                        first_side_target_ordinal: Some(target),
-                        ..
-                    } => shape_target_ordinal_valid(
-                        scope,
-                        target,
-                        common.side_extent_discriminator_offsets[0],
-                        scope_groups.clone(),
-                    ),
-                    _ => true,
+        let mut failed = Vec::new();
+        let mut check = |name: &'static str, ok: bool| {
+            if !ok {
+                failed.push(name);
+            }
+        };
+        check(
+            "extrude_prologue",
+            scope.extrude_prologue().is_none_or(|prologue| {
+                frame_layouts::frame_stores(scope, prologue)
+                    && match prologue {
+                        records::feature::extrude::DesignExtrudePrologue::ReferenceAware {
+                            common,
+                            first_side_target_ordinal: Some(target),
+                            ..
+                        } => shape_target_ordinal_valid(
+                            scope,
+                            target,
+                            common.side_extent_discriminator_offsets[0],
+                            scope_groups.clone(),
+                        ),
+                        _ => true,
+                    }
+            }),
+        );
+        check(
+            "surface_stitch",
+            match &scope.payload() {
+                records::feature::scope::DesignScopePayload::SurfaceStitch(Some(operation)) => {
+                    operation.gap_tolerance_offset > scope.paired_byte_offset()
+                        && scope.reference_members().len() >= 4
+                        && scope.reference_members().len().is_multiple_of(2)
+                        && scope.reference_members().values().rev().nth(1)
+                            == Some(&operation.tolerance_record_index)
+                        && scope.reference_members().values().next_back()
+                            == Some(&operation.settings_record_index)
                 }
-        }) && match &scope.payload() {
-            records::feature::scope::DesignScopePayload::SurfaceStitch(Some(operation)) => {
-                operation.gap_tolerance_offset > scope.paired_byte_offset()
-                    && scope.reference_members().len() >= 4
-                    && scope.reference_members().len().is_multiple_of(2)
-                    && scope.reference_members().values().rev().nth(1)
-                        == Some(&operation.tolerance_record_index)
-                    && scope.reference_members().values().next_back()
-                        == Some(&operation.settings_record_index)
-            }
-            _ => true,
-        } && match &scope.payload() {
-            records::feature::scope::DesignScopePayload::SurfaceRuled(Some(operation)) => {
-                ruled_surface_operation_valid(scope, operation)
-                    && operation.direction.as_ref().is_none_or(|direction| {
-                        stream_types
-                            .get(u64::from(direction.carrier_record_index))
-                            .is_some_and(|(guid, version)| {
-                                records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, version)
-                            })
-                    })
-            }
-            _ => true,
-        } && deleted_members_hold(scope, records_by_index, native_stream)
-            && scope.reference_members().values().all(|record_index| {
+                _ => true,
+            },
+        );
+        check(
+            "surface_ruled",
+            match &scope.payload() {
+                records::feature::scope::DesignScopePayload::SurfaceRuled(Some(operation)) => {
+                    ruled_surface_operation_valid(scope, operation)
+                        && operation.direction.as_ref().is_none_or(|direction| {
+                            stream_types
+                                .get(u64::from(direction.carrier_record_index))
+                                .is_some_and(|(guid, version)| {
+                                    records::feature::surface_ops::DesignRuledSurfaceDirection::carrier_type_holds(guid, version)
+                                })
+                        })
+                }
+                _ => true,
+            },
+        );
+        check(
+            "deleted_members",
+            deleted_members_hold(scope, records_by_index, native_stream),
+        );
+        check(
+            "reference_members",
+            scope.reference_members().values().all(|record_index| {
                 records_by_index.contains_key(&(native_stream, *record_index))
                     || scope.deleted_members.as_ref().is_some_and(|deleted| {
                         deleted.members.iter().any(|member| member == record_index)
                     })
-            })
-            && records_by_index.contains_key(&(native_stream, scope.record_index))
-            && entity_link.unwrap_or(true)
-            && extrude_profile_link
-            && sweep_profile_link
-            && base_flange_profile_link
-            && emboss_profile_link
-            && move_link
-            && offset_faces_link
-            && split_face_link
-            && base_flange_link
-            && fold_links
-            && edge_flange_link
-            && hem_link
-            && copy_paste_link
-            && rectangular_pattern_link
-            && assembly_alignment_link
-            && scope.align_envelope().is_none_or(|envelope| {
+            }),
+        );
+        check(
+            "scope_header",
+            records_by_index.contains_key(&(native_stream, scope.record_index)),
+        );
+        check("entity_link", entity_link.unwrap_or(true));
+        check("extrude_profile_link", extrude_profile_link);
+        check("sweep_profile_link", sweep_profile_link);
+        check("base_flange_profile_link", base_flange_profile_link);
+        check("emboss_profile_link", emboss_profile_link);
+        check("move_link", move_link);
+        check("offset_faces_link", offset_faces_link);
+        check("split_face_link", split_face_link);
+        check("base_flange_link", base_flange_link);
+        check("fold_links", fold_links);
+        check("edge_flange_link", edge_flange_link);
+        check("hem_link", hem_link);
+        check("copy_paste_link", copy_paste_link);
+        check("rectangular_pattern_link", rectangular_pattern_link);
+        check("assembly_alignment_link", assembly_alignment_link);
+        check(
+            "align_envelope",
+            scope.align_envelope().is_none_or(|envelope| {
                 design::decode::scopes::align::align_envelope_links_hold(scope, envelope)
                     && envelope.construction.as_ref().is_none_or(|construction| {
                         records_by_index
@@ -1875,29 +1942,41 @@ pub(super) fn validate_parameter_scopes(
                                     && header.class_tag == construction.class_tag
                             })
                     })
-            })
-            && component_insert_link
-            && copy_paste_component_link
-            && scope.occurrence_transfer.as_ref().is_none_or(|operation| {
+            }),
+        );
+        check("component_insert_link", component_insert_link);
+        check("copy_paste_component_link", copy_paste_component_link);
+        check(
+            "occurrence_transfer",
+            scope.occurrence_transfer.as_ref().is_none_or(|operation| {
                 operation.links_valid(scope, record_offset, |index, guid| has_type(index, guid))
-            })
-            && scope
+            }),
+        );
+        check(
+            "occurrence_transfer_intent",
+            scope
                 .occurrence_transfer_intent
                 .as_ref()
                 .is_none_or(|intent| {
                     intent.links_valid(scope, before_scope, before, |index, guid| {
                         has_type(index, guid)
                     })
-                })
-            && draft_link
-            && combine_link
-            && thread_link
-            && joint_origin_link
-            && design::assembly::joint_code_holds(scope)
-            && work_point_link
-            && work_plane_link
-            && super::sketch_scope::placement_link(ctx, scope)
-            && scope.extrude_side_controls().is_none_or(|controls| {
+                }),
+        );
+        check("draft_link", draft_link);
+        check("combine_link", combine_link);
+        check("thread_link", thread_link);
+        check("joint_origin_link", joint_origin_link);
+        check("joint_code", design::assembly::joint_code_holds(scope));
+        check("work_point_link", work_point_link);
+        check("work_plane_link", work_plane_link);
+        check(
+            "sketch_placement_link",
+            super::sketch_scope::placement_link(ctx, scope),
+        );
+        check(
+            "extrude_side_controls",
+            scope.extrude_side_controls().is_none_or(|controls| {
                 scope.extrude_prologue().is_some_and(|prologue| {
                     extrude_side_controls_admitted(
                         controls,
@@ -1905,32 +1984,57 @@ pub(super) fn validate_parameter_scopes(
                         scope.reference_members().len(),
                     )
                 })
-            })
-            && scope.extrude_target_words().is_none_or(|words| {
+            }),
+        );
+        check(
+            "extrude_target_words",
+            scope.extrude_target_words().is_none_or(|words| {
                 scope
                     .extrude_prologue()
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
-            })
-            && extrude_limit_faces_hold(scope, &scope_groups)
-            && extrude_limit_vertices_hold(scope, &scope_groups)
-            && scope.extrude_opposed_normal().is_none_or(|opposed| {
+            }),
+        );
+        check(
+            "extrude_limit_faces",
+            extrude_limit_faces_hold(scope, &scope_groups),
+        );
+        check(
+            "extrude_limit_vertices",
+            extrude_limit_vertices_hold(scope, &scope_groups),
+        );
+        check(
+            "extrude_opposed_normal",
+            scope.extrude_opposed_normal().is_none_or(|opposed| {
                 scope
                     .extrude_prologue()
                     .is_some_and(|prologue| opposed_normal_admitted(opposed, prologue))
-            })
-            && extrude_profile_places_hold(scope, &scope_groups)
-            && extrude_profile_faces_hold(scope, &scope_groups)
-            && extrude_cap_profile_holds(scope)
-            && operand_places_hold(scope, &scope_groups)
-            && combine_tool_entities_hold(scope)
-            && unique_index;
-        if !valid {
-            push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design parameter scope has an invalid paired frame",
-                Some(scope.id.clone()),
-            );
+            }),
+        );
+        check(
+            "extrude_profile_places",
+            extrude_profile_places_hold(scope, &scope_groups),
+        );
+        check(
+            "extrude_profile_faces",
+            extrude_profile_faces_hold(scope, &scope_groups),
+        );
+        check("extrude_cap_profile", extrude_cap_profile_holds(scope));
+        check("operand_places", operand_places_hold(scope, &scope_groups));
+        check("combine_tool_entities", combine_tool_entities_hold(scope));
+        check("unique_index", unique_index);
+        if !failed.is_empty() {
+            findings.push(Finding {
+                entity: Some(scope.id.clone()),
+                ..Finding::new(
+                    Check::NativeLinks,
+                    super::NATIVE_CONSTANT_RULE,
+                    Severity::Error,
+                    format!(
+                        "Fusion Design parameter scope has an invalid paired frame: {}",
+                        failed.join(", ")
+                    ),
+                )
+            });
         }
         if scope.ruled_surface_operation().is_some_and(|operation| {
             !ruled_surface_inputs_hold(

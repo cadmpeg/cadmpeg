@@ -11,8 +11,8 @@ use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DistanceAxis, EntityDefinition, EntityForm, Operand, SketchConstraint,
-    SketchEntity, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
+    BoundedCurve, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand,
+    SketchConstraint, SketchEntity, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
@@ -41,7 +41,7 @@ pub(in crate::design_v11) struct Restated {
     pub(in crate::design_v11) configuration: Option<String>,
     pub(in crate::design_v11) entities: Vec<SketchEntity<Spatial>>,
     pub(in crate::design_v11) constraints: Vec<SketchConstraint<Spatial>>,
-    pub(in crate::design_v11) native_entities: Vec<SpatialSketchEntityId>,
+    pub(in crate::design_v11) native_entities: Vec<(SpatialSketchEntityId, &'static str)>,
     pub(in crate::design_v11) native_relations: Vec<SpatialSketchConstraintId>,
     pub(in crate::design_v11) unbound: Vec<SpatialSketchConstraintId>,
     pub(in crate::design_v11) helper_points:
@@ -99,6 +99,26 @@ pub(super) fn restate(
         unbound: Vec::new(),
         helper_points: HashMap::new(),
     };
+    let mut roles_by_ref = HashMap::<&str, Vec<EntityRole<Spatial>>>::new();
+    for entity in &stated.entities {
+        if matches!(entity.geometry.definition(), Geometry::Point { .. }) {
+            continue;
+        }
+        for (role, reference) in [
+            (DefiningRole::Start, entity.endpoint_refs.first()),
+            (DefiningRole::End, entity.endpoint_refs.get(1)),
+        ] {
+            if let Some(reference) = reference {
+                roles_by_ref
+                    .entry(reference.as_str())
+                    .or_default()
+                    .push(EntityRole {
+                        of: entity.id().clone(),
+                        role,
+                    });
+            }
+        }
+    }
     for entity in &stated.entities {
         if let Some(helper) = entity.helper.filter(|helper| helper.no_position()) {
             restated.helper_points.insert(entity.id().clone(), helper);
@@ -111,9 +131,15 @@ pub(super) fn restate(
             Geometry::Nurbs(_) | Geometry::UnreadSpline => "spline",
         };
         if curve.is_none() {
-            restated.native_entities.push(entity.id().clone());
+            restated.native_entities.push((entity.id().clone(), shape));
         }
+        let roles = entity
+            .native_ref
+            .as_deref()
+            .and_then(|native| roles_by_ref.remove(native))
+            .unwrap_or_default();
         restated.entities.push(SketchEntity {
+            roles,
             construction: entity.construction,
             native_ref: entity.native_ref.clone().and_then(native_record_id),
             ..SketchEntity::new(
@@ -129,16 +155,21 @@ pub(super) fn restate(
             )
         });
     }
-    let mut places = Places(
-        stated
+    let mut places = Places {
+        entities: stated
             .entities
             .iter()
-            .map(|entity| (entity.id(), &entity.geometry))
+            .map(|entity| (entity.id(), *entity))
             .collect(),
-    );
+        carried: &carried,
+    };
     let mut minted = Minted::default();
     for constraint in &stated.constraints {
         let id = constraint.id.clone();
+        if context.records.unapplied(constraint.native_ref.as_deref()) {
+            out.spatial_not_applied.push(id);
+            continue;
+        }
         let kind = constraint.definition.kind();
         let dimension = dimension(kind, context.records);
         let binding = dimension.and_then(|dimension| {
@@ -166,6 +197,29 @@ pub(super) fn restate(
                     doubled: false,
                     signed: false,
                 },
+                Vec::new(),
+                NativeOptions::new(),
+            ),
+            Kind::PointPointDistance {
+                points: [first, second],
+                ..
+            } => (
+                "point_point_distance",
+                StatedRelation::Distance {
+                    between: [(first, None), (second, None)],
+                    along: DistanceAxis::Aligned,
+                    doubled: false,
+                    signed: false,
+                },
+                Vec::new(),
+                NativeOptions::new(),
+            ),
+            Kind::LineLineAngle {
+                lines: [first, second],
+                ..
+            } => (
+                "line_line_angle",
+                StatedRelation::Angle([(first, None), (second, None)]),
                 Vec::new(),
                 NativeOptions::new(),
             ),
@@ -244,7 +298,7 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     let turn = if arc.start == arc.end {
         TAU
     } else {
-        angle.rem_euclid(TAU)
+        f64::rem_euclid(angle, TAU)
     };
     let circle = CircleCurve::try_new(center, normal, across, radius).ok()?;
     Some(SpatialCurve::Bounded(BoundedCurve {
@@ -255,7 +309,10 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
 
 fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k ParameterId, Quantity)> {
     match kind {
-        Kind::PointLineDistance { parameter, .. } => Some((parameter, Quantity::LENGTH)),
+        Kind::PointLineDistance { parameter, .. } | Kind::PointPointDistance { parameter, .. } => {
+            Some((parameter, Quantity::LENGTH))
+        }
+        Kind::LineLineAngle { parameter, .. } => Some((parameter, Quantity::ANGLE)),
         Kind::Native { parameter, .. } => {
             let parameter = parameter.as_ref()?;
             Some((parameter, records.parameter(parameter)?.quantity()?))
@@ -263,15 +320,29 @@ fn dimension<'k>(kind: &'k Kind, records: &Records<'_>) -> Option<(&'k Parameter
     }
 }
 
-struct Places<'a>(HashMap<&'a SpatialSketchEntityId, &'a record::SpatialSketchGeometry>);
+struct Places<'a> {
+    entities: HashMap<&'a SpatialSketchEntityId, &'a record::SpatialSketchEntity>,
+    carried: &'a HashMap<&'a str, &'a SpatialSketchEntityId>,
+}
 
 impl SketchPlaces<Spatial> for Places<'_> {
     fn entity(&self, entity: &SpatialSketchEntityId) -> Operand<Spatial> {
         Operand::Entity(entity.clone())
     }
 
-    fn point(&mut self, _: &SpatialSketchEntityId, _: CurvePoint) -> Option<Operand<Spatial>> {
-        None
+    fn point(
+        &mut self,
+        curve: &SpatialSketchEntityId,
+        point: CurvePoint,
+    ) -> Option<Operand<Spatial>> {
+        let entity = self.entities.get(curve)?;
+        let reference = match point {
+            CurvePoint::Start => entity.endpoint_refs.first()?,
+            CurvePoint::End => entity.endpoint_refs.get(1)?,
+            CurvePoint::Center => return None,
+        };
+        let target = self.carried.get(reference.as_str())?;
+        Some(Operand::Entity((*target).clone()))
     }
 
     fn position(&mut self, _: Place<'_, SpatialSketchEntityId>) -> Option<[f64; 2]> {
@@ -279,11 +350,20 @@ impl SketchPlaces<Spatial> for Places<'_> {
     }
 
     fn class(&self, entity: &SpatialSketchEntityId) -> Option<EntityClass> {
-        Some(match self.0.get(entity)?.definition() {
+        Some(match self.entities.get(entity)?.geometry.definition() {
             Geometry::Point { .. } => EntityClass::Point,
             Geometry::Line { .. } => EntityClass::Line,
             Geometry::Arc(_) => EntityClass::Circle,
             Geometry::Nurbs(_) | Geometry::UnreadSpline => EntityClass::Curve,
+        })
+    }
+
+    fn bounded(&self, entity: &SpatialSketchEntityId) -> Option<bool> {
+        Some(match self.entities.get(entity)?.geometry.definition() {
+            Geometry::Point { .. } => false,
+            Geometry::Line { .. } | Geometry::Nurbs(_) => true,
+            Geometry::Arc(arc) => arc.start != arc.end,
+            Geometry::UnreadSpline => return None,
         })
     }
 }
@@ -313,5 +393,84 @@ mod tests {
                 assert!(arc_curve(&arc).is_some());
             }
         }
+    }
+
+    #[test]
+    fn spatial_point_receives_endpoint_role_from_line() {
+        use cadmpeg_ir::design::ids::{FeatureId, SpatialSketchEntityId, SpatialSketchId};
+        use cadmpeg_ir::design::selection::Anchor;
+        use cadmpeg_test_support::ids::mint;
+
+        let owner = mint::<FeatureId>("synthetic:test:feature#s3d");
+        let sketch_id = mint::<SpatialSketchId>("synthetic:test:spatial-sketch#one");
+        let pt_id = mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#p0");
+        let ln_id = mint::<SpatialSketchEntityId>("synthetic:test:spatial-entity#l0");
+        let mut read = crate::design_read::DesignRead::default();
+        read.spatial_sketch_entities.push(
+            super::record::SpatialSketchEntity::new(
+                pt_id.clone(),
+                sketch_id.clone(),
+                super::record::SpatialSketchGeometry::try_from(super::Geometry::Point {
+                    position: Point3::new(0.0, 0.0, 0.0),
+                })
+                .unwrap(),
+            )
+            .with_native_ref(Some("pt-ref".to_owned())),
+        );
+        read.spatial_sketch_entities.push(
+            super::record::SpatialSketchEntity::new(
+                ln_id.clone(),
+                sketch_id.clone(),
+                super::record::SpatialSketchGeometry::try_from(super::Geometry::Line {
+                    start: Point3::new(0.0, 0.0, 0.0),
+                    end: Point3::new(10.0, 0.0, 0.0),
+                })
+                .unwrap(),
+            )
+            .with_endpoint_refs(vec!["pt-ref".to_owned(), "other-ref".to_owned()]),
+        );
+        let spatial_sketch = super::record::SpatialSketch {
+            id: sketch_id.clone(),
+            name: None,
+            configuration: None,
+            native_ref: None,
+        };
+        let records = super::Records::of(&read);
+        let entries = crate::design_v11::parameters::Entries::default();
+        let scope = mint::<cadmpeg_ir::ids::ProductDefinitionId>("synthetic:test:pd#root");
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let context = super::Context {
+            ctx: &ctx,
+            records: &records,
+            entries: &entries,
+            scope: &scope,
+            supports: &std::collections::HashMap::new(),
+            outside_profile: &std::collections::HashSet::new(),
+            geometry: &cadmpeg_ir::brep::Topology::default(),
+            linear: 1e-6,
+        };
+        let mut out = super::Sketches::default();
+        super::restate(
+            &owner,
+            &spatial_sketch,
+            &context,
+            &Anchor::Current,
+            &mut out,
+        );
+        let pt = out.spatial[0]
+            .entities
+            .iter()
+            .find(|entity| entity.id == pt_id)
+            .unwrap();
+        assert!(
+            !pt.roles.is_empty(),
+            "expected endpoint role on spatial point"
+        );
     }
 }

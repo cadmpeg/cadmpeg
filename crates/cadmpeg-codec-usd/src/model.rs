@@ -10,6 +10,8 @@
 //! Lengths are scaled from scene units to millimetres (spec §10.1). The up
 //! axis is recorded and coordinates are not rotated.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
@@ -62,8 +64,11 @@ use crate::stage::{Prim, Stage};
 use crate::text::syntax::{Layer, MetaValue, Value};
 
 mod brep;
+mod design;
 mod physics;
 mod physx;
+
+use physics::chain::Chains;
 
 const MILLIMETRES_PER_METRE: f64 = 1000.0;
 /// `metersPerUnit` when a layer does not state it (spec §10.1).
@@ -147,9 +152,11 @@ enum Role {
     BasisCurves,
     NurbsCurves,
     NurbsPatch,
-    /// A `BrepArray` prim (spec §17).
-    BrepArray,
+    /// A B-rep prim (spec §17).
+    Brep,
     Intrinsic,
+    /// A prim of the design schemas (spec §19).
+    Design,
     Skipped,
     Consumed,
 }
@@ -172,11 +179,12 @@ fn role(type_name: Option<&str>) -> Role {
         Some("BasisCurves") => Role::BasisCurves,
         Some("NurbsCurves") => Role::NurbsCurves,
         Some("NurbsPatch") => Role::NurbsPatch,
-        Some(crate::brep::solid::PRIM_TYPE) => Role::BrepArray,
+        name if crate::brep::solid::is_brep_type(name) => Role::Brep,
         Some(
             "Cube" | "Sphere" | "Cylinder" | "Cone" | "Capsule" | "Plane" | "Cylinder_1"
             | "Capsule_1",
         ) => Role::Intrinsic,
+        name if design::is_design_type(name) => Role::Design,
         Some("Material" | "Shader" | "NodeGraph" | "GeomSubset") => Role::Consumed,
         Some(_) => Role::Skipped,
     }
@@ -188,8 +196,10 @@ struct Tallies {
     unread_properties: BTreeMap<String, usize>,
     intrinsic: BTreeMap<String, usize>,
     brep_elements: BTreeMap<String, usize>,
+    brep_carriers: BTreeMap<String, usize>,
     brep_subsets: BTreeMap<String, usize>,
     brep_underived_pcurves: BTreeMap<String, usize>,
+    brep_untraced_pcurves: BTreeMap<String, usize>,
     unstated_boundaries: Vec<String>,
     xform: Vec<String>,
     xform_unread: Vec<String>,
@@ -222,6 +232,20 @@ struct Tallies {
     charged: BTreeSet<String>,
 }
 
+impl Tallies {
+    /// Counts each applied schema of `prim` that `reads` does not hold.
+    fn schemas(&mut self, prim: &Prim<'_>, reads: impl Fn(&str) -> bool) {
+        for schema in crate::schema::physx::applied(prim) {
+            if !reads(schema) {
+                let entry = self.api_schemas.entry(schema.to_owned()).or_default();
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
+            }
+        }
+    }
+}
+
 /// Layer metadata keys the model reads (spec §4.3).
 const LAYER_KEYS_READ: &[&str] = &[
     "upAxis",
@@ -238,13 +262,17 @@ const API_SCHEMAS_READ: &[&str] = &[
     "PhysicsMeshCollisionAPI",
     "PhysicsArticulationRootAPI",
     "PhysicsMaterialAPI",
+    crate::schema::physics::FILTERED_PAIRS_API,
+    crate::design::MATERIAL_DATA_API,
     crate::brep::solid::VERTEX_POINT_API,
     crate::brep::solid::EDGE_CURVE_API,
     crate::brep::solid::SURFACE_API,
     crate::brep::solid::TRIM_CURVE_API,
+    crate::brep::solid::MESH_API,
 ];
 
 const DRIVE_API_PREFIX: &str = "PhysicsDriveAPI:";
+const LIMIT_API_PREFIX: &str = "PhysicsLimitAPI:";
 
 /// Prim metadata keys the model or the stage reads (spec §4.4).
 const PRIM_KEYS_READ: &[&str] = &[
@@ -266,6 +294,7 @@ struct Builder<'s, 'l, 'c, 'a> {
     ctx: &'c DecodeContext<'a>,
     layers: &'s crate::layers::Layers<'a>,
     stage: &'s Stage<'l>,
+    chains: Chains,
     scale: f64,
     kilograms_per_unit: f64,
     ir: &'s mut CadIr,
@@ -289,7 +318,13 @@ struct Builder<'s, 'l, 'c, 'a> {
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
     transferred: bool,
-    joints_beyond_depth: bool,
+    design_beyond_depth: bool,
+    /// The path of the first prim of each definition key.
+    first_paths: BTreeMap<String, String>,
+    joint_paths: BTreeMap<String, cadmpeg_ir::design::ids::FeatureId>,
+    elements: BTreeMap<String, design::Elements>,
+    /// The mesh record of each prim that is the fallback of a B-rep.
+    fallback_ids: BTreeMap<String, String>,
 }
 
 pub(crate) fn build<'a>(
@@ -305,6 +340,7 @@ pub(crate) fn build<'a>(
         ctx,
         layers,
         stage: &stage,
+        chains: Chains::of(&stage, metrics.scale),
         scale: metrics.scale,
         kilograms_per_unit: metrics.kilograms_per_unit,
         ir,
@@ -328,7 +364,11 @@ pub(crate) fn build<'a>(
         pending_physx: Vec::new(),
         admitted,
         transferred: false,
-        joints_beyond_depth: false,
+        design_beyond_depth: false,
+        first_paths: BTreeMap::new(),
+        joint_paths: BTreeMap::new(),
+        elements: BTreeMap::new(),
+        fallback_ids: BTreeMap::new(),
     };
     for prim in &stage.prims {
         let preview = crate::schema::shading::states_preview(prim);
@@ -341,16 +381,39 @@ pub(crate) fn build<'a>(
             if !name.starts_with("material:binding") {
                 continue;
             }
+            if matches!(name, "material:binding" | "material:binding:preview") {
+                if let Some(stated) = prim.relationship_metadata_text(name, "bindMaterialAs") {
+                    let mut unread = Vec::new();
+                    if crate::schema::choose(
+                        stated,
+                        "bindMaterialAs",
+                        crate::schema::shading::BIND_STRENGTH,
+                        &mut unread,
+                    )
+                    .is_none()
+                    {
+                        for note in unread {
+                            builder
+                                .tallies
+                                .binding_drops
+                                .insert(format!("{}: {name} {note}", prim.path));
+                        }
+                    }
+                }
+            }
             let dropped = if name == "material:binding:physics" {
                 !physics::reads_physics_binding(&stage, prim)
             } else {
                 name.starts_with("material:binding:") && name != "material:binding:preview"
             };
-            let mut targets = prim.relationship_targets(name);
-            let unmapped = targets.is_empty()
-                && matches!(name, "material:binding" | "material:binding:preview");
+            let (mut targets, has_unmapped) = prim.relationship_targets_checked(name);
+            let unmapped = (targets.is_empty() || has_unmapped)
+                && matches!(
+                    name,
+                    "material:binding" | "material:binding:preview" | "material:binding:physics"
+                );
             if dropped || (preview && name == "material:binding") || unmapped {
-                if targets.is_empty() {
+                if targets.is_empty() || has_unmapped {
                     targets = prim.authored_relationship_targets(name);
                 }
                 if !targets.is_empty() {
@@ -400,12 +463,24 @@ pub(crate) fn build<'a>(
                 .insert(format!("{}: material {material}", prim.path));
         }
     }
+    if stage.roots.iter().any(|root| {
+        stage
+            .prims
+            .get(*root)
+            .is_some_and(|root| design::is_design_type(root.type_name()))
+    }) {
+        builder.owned.entry(None).or_default();
+    }
     builder.own_occurrences()?;
     let pending = std::mem::take(&mut builder.pending_joints);
+    builder.materials_with_data()?;
     builder.joints(pending)?;
     builder.finish_physx()?;
+    if builder.reads_design() {
+        builder.design()?;
+    }
     let transferred = builder.transferred;
-    let joints_beyond_depth = builder.joints_beyond_depth;
+    let design_beyond_depth = builder.design_beyond_depth;
     let mut issues = std::mem::take(&mut builder.issues);
     for entry in std::mem::take(&mut builder.breps).into_values() {
         brep::merge_issues(&mut issues, entry.issues);
@@ -442,7 +517,7 @@ pub(crate) fn build<'a>(
     }
     body.losses.extend(composition_losses(&stage));
     body.losses.extend(tally_losses(&tallies, &issues, metrics));
-    if joints_beyond_depth {
+    if design_beyond_depth {
         body.source_holds(ArenaClass::Design);
     }
     Ok(transferred)
@@ -486,13 +561,21 @@ impl Builder<'_, '_, '_, '_> {
 
     fn definition_key(&mut self, prim: &Prim<'_>) -> String {
         let (key, relative) = match (&prim.in_instance, &prim.instance_key) {
+            _ if prim
+                .nested
+                .as_ref()
+                .is_some_and(|(_, relative)| !relative.is_empty() || places_only(prim)) =>
+            {
+                let (key, relative) = prim.nested.clone().unwrap_or_default();
+                (key, (!relative.is_empty()).then_some(relative))
+            }
             (Some((root, relative)), _) => (
                 self.stage
                     .prims
                     .get(*root)
                     .and_then(|root| root.instance_key.clone())
                     .unwrap_or_default(),
-                Some(relative.as_str()),
+                Some(relative.clone()),
             ),
             (None, Some(key)) if places_only(prim) => (key.clone(), None),
             _ => return prim.path.clone(),
@@ -523,25 +606,45 @@ impl Builder<'_, '_, '_, '_> {
             .type_name()
             .and_then(crate::schema::physics::JointType::of)
         {
+            self.tallies.schemas(prim, |schema| {
+                schema.starts_with(DRIVE_API_PREFIX)
+                    || schema.starts_with(LIMIT_API_PREFIX)
+                    || crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_some()
+            });
             let data = crate::schema::physics::joint(prim, kind, &mut self.issues);
             self.pending_joints.push(physics::PendingJoint {
                 path: prim.path.clone(),
+                chained: false,
                 data,
             });
+            return Ok(false);
+        }
+        if self.chains.link(prim) {
             return Ok(false);
         }
         let role = role(prim.type_name());
         match role {
             Role::Skipped => {
                 let name = prim.type_name().unwrap_or("untyped").to_owned();
-                *self.tallies.skipped_types.entry(name).or_default() += 1;
+                let entry = self.tallies.skipped_types.entry(name).or_default();
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
                 return Ok(false);
             }
             Role::Consumed => return Ok(false),
+            Role::Design => {
+                self.design_beyond_depth |= !self.reads_design();
+                return Ok(false);
+            }
+            Role::Group if design::holds_only_design(stage, prim) => {
+                self.design_beyond_depth |= !self.reads_design();
+                return Ok(false);
+            }
             Role::Mesh | Role::NurbsPatch if self.is_fallback_brep(prim) => {
                 return Ok(false);
             }
-            Role::Group if holds_only_shading(stage, prim) => {
+            Role::Group if holds_only_shading(stage, prim, &self.chains) => {
                 for child in prim.children.clone() {
                     self.collect_unplaced(child)?;
                 }
@@ -595,22 +698,20 @@ impl Builder<'_, '_, '_, '_> {
                 .push(format!("{}: the transform is not finite", prim.path));
             Transform::identity()
         });
-        for schema in crate::schema::physx::applied(prim) {
-            if !API_SCHEMAS_READ.contains(&schema)
-                && !schema.starts_with(DRIVE_API_PREFIX)
-                && crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_none()
-            {
-                *self
-                    .tallies
-                    .api_schemas
-                    .entry(schema.to_owned())
-                    .or_default() += 1;
-            }
-        }
+        self.tallies.schemas(prim, |schema| {
+            API_SCHEMAS_READ.contains(&schema)
+                || schema.starts_with(DRIVE_API_PREFIX)
+                || (schema.starts_with(crate::brep::solid::exact::API_PREFIX)
+                    && crate::brep::solid::is_brep_type(prim.type_name()))
+                || crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_some()
+        });
         for site in &prim.sites {
             for item in site.metadata {
                 if !PRIM_KEYS_READ.contains(&item.key.as_str()) {
-                    *self.tallies.metadata.entry(item.key.clone()).or_default() += 1;
+                    let entry = self.tallies.metadata.entry(item.key.clone()).or_default();
+                    if let Some(next) = entry.checked_add(1) {
+                        *entry = next;
+                    }
                 }
             }
         }
@@ -643,11 +744,16 @@ impl Builder<'_, '_, '_, '_> {
         )
         .unwrap_or(true);
         for name in unread {
-            *self.tallies.unread_properties.entry(name).or_default() += 1;
+            let entry = self.tallies.unread_properties.entry(name).or_default();
+            if let Some(next) = entry.checked_add(1) {
+                *entry = next;
+            }
         }
         let visible = (!shown || !rendered).then_some(false);
         let first = self.definitions.insert(definition.clone());
         if first {
+            self.first_paths
+                .insert(definition.clone(), prim.path.clone());
             self.definition(prim, role, &definition)?;
         }
         let folded = self.folded.contains_key(&prim.path);
@@ -703,7 +809,11 @@ impl Builder<'_, '_, '_, '_> {
                 .entry(Some(definition.clone()))
                 .or_default()
                 .push(id);
-            self.tallies.external += 1;
+            self.tallies.external = self
+                .tallies
+                .external
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("external reference count overflows"))?;
             self.admit("usd_occurrence")?;
         }
         for child in prim.children.clone() {
@@ -748,11 +858,9 @@ impl Builder<'_, '_, '_, '_> {
 
     fn definition(&mut self, prim: &Prim<'_>, role: Role, key: &str) -> Result<(), CodecError> {
         let kind = match role {
-            Role::Mesh
-            | Role::BasisCurves
-            | Role::NurbsCurves
-            | Role::NurbsPatch
-            | Role::BrepArray => ProductDefinitionKind::Object,
+            Role::Mesh | Role::BasisCurves | Role::NurbsCurves | Role::NurbsPatch | Role::Brep => {
+                ProductDefinitionKind::Object
+            }
             _ => match prim.metadata_text("kind") {
                 Some("component" | "assembly" | "subcomponent") => ProductDefinitionKind::Part,
                 _ => ProductDefinitionKind::Group,
@@ -787,7 +895,7 @@ impl Builder<'_, '_, '_, '_> {
                     None => Vec::new(),
                 }
             }
-            (Role::BrepArray, _) => self.brep_array(prim, &[], key, false)?,
+            (Role::Brep, _) => self.brep_array(prim, &[], key, false)?,
             _ => self.single_body(prim, role, key)?.into_iter().collect(),
         };
         if matches!(
@@ -853,17 +961,23 @@ impl Builder<'_, '_, '_, '_> {
                     Ok(body) => Some(body),
                     Err(reason) => {
                         let name = format!("{}: {reason}", prim.path);
-                        *self.tallies.intrinsic.entry(name).or_default() += 1;
+                        let entry = self.tallies.intrinsic.entry(name).or_default();
+                        if let Some(next) = entry.checked_add(1) {
+                            *entry = next;
+                        }
                         None
                     }
                 },
                 Err(reason) => {
                     let name = format!("{}: {reason}", prim.path);
-                    *self.tallies.intrinsic.entry(name).or_default() += 1;
+                    let entry = self.tallies.intrinsic.entry(name).or_default();
+                    if let Some(next) = entry.checked_add(1) {
+                        *entry = next;
+                    }
                     None
                 }
             },
-            Role::Group | Role::Skipped | Role::Consumed | Role::BrepArray => None,
+            Role::Group | Role::Skipped | Role::Consumed | Role::Brep | Role::Design => None,
         })
     }
 
@@ -875,11 +989,14 @@ impl Builder<'_, '_, '_, '_> {
             if name.starts_with("primvars:") {
                 self.tallies.dropped_primvars.insert(name.to_owned());
             } else {
-                *self
+                let entry = self
                     .tallies
                     .unread_properties
                     .entry(name.to_owned())
-                    .or_default() += 1;
+                    .or_default();
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
             }
         }
     }
@@ -978,11 +1095,14 @@ impl Builder<'_, '_, '_, '_> {
         mesh: &MeshData,
     ) -> Result<Option<(Tessellation, Option<Color>)>, CodecError> {
         for name in &mesh.unread_tokens {
-            *self
+            let entry = self
                 .tallies
                 .unread_properties
                 .entry(name.clone())
-                .or_default() += 1;
+                .or_default();
+            *entry = entry
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("unread property count overflows"))?;
         }
         let coordinate_values: usize = mesh
             .texture_coordinates
@@ -993,31 +1113,63 @@ impl Builder<'_, '_, '_, '_> {
             crate::color::ColorSpace::Unsupported => None,
             space => Some(space),
         };
-        self.ctx.retain_bytes(
-            u64_from_index(
-                mesh.points.len() * MESH_VERTEX_BYTES
-                    + mesh.triangles.len() * MESH_TRIANGLE_BYTES
-                    + coordinate_values * MESH_COORDINATE_BYTES
-                    + mesh
-                        .colors
-                        .as_ref()
-                        .map_or(0, |(_, values)| values.len() * MESH_COLOR_BYTES),
-            ),
-            RETAIN_MESH,
-        )?;
+        let retain_bytes = u64_from_index(mesh.points.len())
+            .checked_mul(u64_from_index(MESH_VERTEX_BYTES))
+            .and_then(|total| {
+                total.checked_add(
+                    u64_from_index(mesh.triangles.len())
+                        .checked_mul(u64_from_index(MESH_TRIANGLE_BYTES))?,
+                )
+            })
+            .and_then(|total| {
+                total.checked_add(
+                    u64_from_index(coordinate_values)
+                        .checked_mul(u64_from_index(MESH_COORDINATE_BYTES))?,
+                )
+            })
+            .and_then(|total| {
+                let color_bytes = match mesh.colors.as_ref() {
+                    Some((_, values)) => u64_from_index(values.len())
+                        .checked_mul(u64_from_index(MESH_COLOR_BYTES))?,
+                    None => 0,
+                };
+                total.checked_add(color_bytes)
+            })
+            .ok_or_else(|| CodecError::malformed("retained mesh size overflows u64"))?;
+        self.ctx.retain_bytes(retain_bytes, RETAIN_MESH)?;
         for name in &mesh.dropped_texture_coordinates {
             self.tallies
                 .dropped_primvars
                 .insert(format!("primvars:{name}"));
         }
-        self.tallies.rejected_faces += mesh.rejected_faces;
-        self.tallies.approximated_faces += mesh.approximated_faces;
-        self.tallies.dropped_subsets += mesh.dropped_subsets.len();
+        self.tallies.rejected_faces = self
+            .tallies
+            .rejected_faces
+            .checked_add(mesh.rejected_faces)
+            .ok_or_else(|| CodecError::malformed("rejected face count overflows"))?;
+        self.tallies.approximated_faces = self
+            .tallies
+            .approximated_faces
+            .checked_add(mesh.approximated_faces)
+            .ok_or_else(|| CodecError::malformed("approximated face count overflows"))?;
+        self.tallies.dropped_subsets = self
+            .tallies
+            .dropped_subsets
+            .checked_add(mesh.dropped_subsets.len())
+            .ok_or_else(|| CodecError::malformed("dropped subset count overflows"))?;
         if mesh.dropped_normals {
-            self.tallies.dropped_normals += 1;
+            self.tallies.dropped_normals = self
+                .tallies
+                .dropped_normals
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("dropped normal count overflows"))?;
         }
         if mesh.subdivision.is_some() {
-            self.tallies.subdivision += 1;
+            self.tallies.subdivision = self
+                .tallies
+                .subdivision
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("subdivision count overflows"))?;
         }
         let tessellation = match self.tessellation(key, mesh, space) {
             Ok(tessellation) => tessellation,
@@ -1349,7 +1501,9 @@ impl Builder<'_, '_, '_, '_> {
                 };
                 let count = self.asset_names.entry(name.clone()).or_default();
                 let asset = crate::ids::asset(&name, *count);
-                *count += 1;
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
                 self.assets.insert(identity.clone(), asset.clone());
                 asset
             });
@@ -1365,14 +1519,25 @@ impl Builder<'_, '_, '_, '_> {
                         package,
                         name: member,
                         ..
-                    } => Asset::embed(
-                        self.ctx,
-                        "retain USD texture image",
-                        asset.clone(),
-                        name,
-                        media_type,
-                        package.snapshot.open(self.ctx, &member)?.window(),
-                    )?,
+                    } => match package.snapshot.open(self.ctx, &member) {
+                        Ok(view) => Asset::embed(
+                            self.ctx,
+                            "retain USD texture image",
+                            asset.clone(),
+                            name,
+                            media_type,
+                            view.window(),
+                        )?,
+                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(error) => {
+                            self.tallies.given_up.push(GivenUpRecord::new(
+                                &asset,
+                                Cause::Unreadable,
+                                format!("{member}: {error}"),
+                            ));
+                            None
+                        }
+                    },
                     Resource::Located(_) | Resource::Unlocated => {
                         NonBlankString::new(path).map(|uri| Asset {
                             name: name.and_then(NonBlankString::new),
@@ -1382,6 +1547,7 @@ impl Builder<'_, '_, '_, '_> {
                     }
                 };
                 let Some(stated) = stated else {
+                    self.assets.remove(&identity);
                     self.tallies.materials.insert(surface.material.clone());
                     continue;
                 };
@@ -1457,9 +1623,11 @@ impl Builder<'_, '_, '_, '_> {
         for (ordinal, curve) in curves.curves.iter().enumerate() {
             let mut reject = || {
                 if curve.breaks_rules() {
-                    broken += 1;
-                } else {
-                    unread += 1;
+                    if let Some(next) = broken.checked_add(1) {
+                        broken = next;
+                    }
+                } else if let Some(next) = unread.checked_add(1) {
+                    unread = next;
                 }
             };
             let points: Option<Vec<Point3>> = curve
@@ -1545,7 +1713,7 @@ impl Builder<'_, '_, '_, '_> {
             self.admit("usd_curve")?;
         }
         if edges.is_empty() {
-            if broken + unread > 0 {
+            if broken > 0 || unread > 0 {
                 let cause = if broken > 0 {
                     Cause::Unreadable
                 } else {
@@ -1558,8 +1726,16 @@ impl Builder<'_, '_, '_, '_> {
             }
             return Ok(None);
         }
-        self.tallies.rejected_curves += broken;
-        self.tallies.unread_curves += unread;
+        self.tallies.rejected_curves = self
+            .tallies
+            .rejected_curves
+            .checked_add(broken)
+            .ok_or_else(|| CodecError::malformed("rejected curve count overflows"))?;
+        self.tallies.unread_curves = self
+            .tallies
+            .unread_curves
+            .checked_add(unread)
+            .ok_or_else(|| CodecError::malformed("unread curve count overflows"))?;
         let color = self.display_color(prim);
         let ids = WireBodyIds {
             body: crate::ids::body(key),
@@ -1595,11 +1771,14 @@ impl Builder<'_, '_, '_, '_> {
             }
         };
         for name in &patch.unread_tokens {
-            *self
+            let entry = self
                 .tallies
                 .unread_properties
                 .entry(name.clone())
-                .or_default() += 1;
+                .or_default();
+            *entry = entry
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("unread property count overflows"))?;
         }
         let Some(surface) = self.patch_surface(&patch) else {
             let decreasing = |knots: &[f64]| knots.windows(2).any(|pair| pair[1] < pair[0]);
@@ -1632,7 +1811,11 @@ impl Builder<'_, '_, '_, '_> {
                     }
                 }
                 if bounded.range_ignored {
-                    self.tallies.ranges += 1;
+                    self.tallies.ranges = self
+                        .tallies
+                        .ranges
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("range count overflows"))?;
                 }
                 match self.brep_body(prim, key, &bounded.brep)? {
                     Ok(body) => return Ok(Some(body)),
@@ -1721,7 +1904,7 @@ fn definition_name<'p>(prim: &'p Prim<'_>, key: &str) -> &'p str {
         .unwrap_or(&prim.name)
 }
 
-fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
+fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>, chains: &Chains) -> bool {
     !prim.children.is_empty()
         && prim.children.iter().all(|child| {
             stage.prims.get(*child).is_some_and(|child| {
@@ -1730,9 +1913,10 @@ fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
                     .and_then(crate::schema::physics::JointType::of)
                     .is_some()
                     || physx::is_scene_type(child.type_name())
+                    || chains.link(child)
                     || match role(child.type_name()) {
                         Role::Consumed => true,
-                        Role::Group => holds_only_shading(stage, child),
+                        Role::Group => holds_only_shading(stage, child, chains),
                         _ => false,
                     }
             })
@@ -1757,7 +1941,7 @@ fn group_property_read(prim: &Prim<'_>, name: &str) -> bool {
 fn places_only(prim: &Prim<'_>) -> bool {
     prim.sites
         .iter()
-        .filter(|site| site.origin == crate::stage::Origin::Local && site.specifier.is_some())
+        .filter(|site| prim.is_placed_by(site))
         .flat_map(|site| site.body.properties.iter())
         .all(|property| {
             let name = property.name();
@@ -2006,7 +2190,7 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::BrepSubsetNotTransferred,
         !tallies.brep_subsets.is_empty(),
         format!(
-            "geometry subsets of BrepArray prims that bind no material to faces or B-reps \
+            "geometry subsets of B-rep prims that bind no material to faces or B-reps \
              were not transferred: {}",
             counted(&tallies.brep_subsets)
         ),
@@ -2015,8 +2199,26 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::BrepElementNotTransferred,
         !tallies.brep_elements.is_empty(),
         format!(
-            "wire edges and point shells of BrepArray prims were not transferred: {}",
+            "wire edges and point shells of B-rep prims were not transferred: {}",
             counted(&tallies.brep_elements)
+        ),
+    );
+    push(
+        UsdLossCode::BrepCarrierNotTransferred,
+        !tallies.brep_carriers.is_empty(),
+        format!(
+            "exact carriers of B-rep prims are unread or do not agree with their NURBS \
+             form, and the NURBS form was kept: {}",
+            counted(&tallies.brep_carriers)
+        ),
+    );
+    push(
+        UsdLossCode::NurbsTrimNotTransferred,
+        !tallies.brep_untraced_pcurves.is_empty(),
+        format!(
+            "trim curves do not have the parameters of the exact surfaces of their faces and \
+             were left out: {}",
+            counted(&tallies.brep_untraced_pcurves)
         ),
     );
     push(
@@ -2031,7 +2233,7 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::TopologyFaceBoundaryUnstated,
         !tallies.unstated_boundaries.is_empty(),
         format!(
-            "faces of BrepArray prims do not state their boundary in full and are stated \
+            "faces of B-rep prims do not state their boundary in full and are stated \
              partial: {}",
             joined(tallies.unstated_boundaries.iter().cloned())
         ),

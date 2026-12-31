@@ -3,13 +3,15 @@
 //! component node and the browser entries of the Design records the
 //! browser shows (f3d.md §3.1, "Browser segment of a Base Feature design").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
 
 use super::super::frames::{Bind, DesignRecords};
-use super::fixed::DATA_MODEL_OBJECT;
-use super::segment::{Segment, SegmentKind, TypeTable};
+use super::segment::{OwnedSegment, SegmentKind, TypeTable};
 use super::{count, AGGREGATE, NAMING_SPACE, RECORD_23, ROOT_INSTANCE};
 use crate::layout;
 use crate::writer::generate::presentation::TypeRow;
@@ -358,7 +360,7 @@ const ROWS: [(TypeRow, &[u32]); 41] = [
     (
         row(
             "155685E8-D562-4A1A-9302-A80F34CEC3C3",
-            Some(DATA_MODEL_OBJECT),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             1,
             ADD_IN,
         ),
@@ -366,7 +368,7 @@ const ROWS: [(TypeRow, &[u32]); 41] = [
     ),
     (
         row(
-            DATA_MODEL_OBJECT,
+            DATA_MODEL_BASE_TYPE_GUID,
             Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
             1,
             "DataModel",
@@ -466,243 +468,240 @@ const ENTRIES: [Entry; 28] = [
     entry(30, 2, SETTINGS_FOLDER),
 ];
 
-pub(super) struct Browser {
-    table: TypeTable,
-    records: DesignRecords,
-}
-
-impl Browser {
-    pub(super) fn new() -> Result<Self, CodecError> {
-        let records = ROWS
+pub(super) fn build() -> Result<OwnedSegment, CodecError> {
+    let records = ROWS
+        .iter()
+        .flat_map(|(row, records)| records.iter().map(|record| (*record, *row)))
+        .collect::<Vec<_>>();
+    let known = ROWS.iter().map(|(row, _)| *row).collect::<Vec<_>>();
+    let table = TypeTable::new(&records, &known)?;
+    let class_of = |record: u32| {
+        let (row, _) = ROWS
             .iter()
-            .flat_map(|(row, records)| records.iter().map(|record| (*record, *row)))
-            .collect::<Vec<_>>();
-        let known = ROWS.iter().map(|(row, _)| *row).collect::<Vec<_>>();
-        let table = TypeTable::new(&records, &known)?;
-        let class_of = |record: u32| {
-            let (row, _) = ROWS
-                .iter()
-                .find(|(_, records)| records.contains(&record))
-                .ok_or_else(|| CodecError::malformed(format_args!("Browser record {record}")))?;
-            table.class(row.guid)
-        };
-        let design = |target: u32| Bind::Cross {
-            target,
-            segment: SegmentKind::Design.id(),
-        };
-        let mut out = DesignRecords::default();
-        for entry in &ENTRIES {
-            let children = ENTRIES
-                .iter()
-                .map(|child| child.record)
-                .chain([DOCUMENT_STRUCTURE])
-                .filter(|child| {
-                    ENTRIES
-                        .iter()
-                        .find(|candidate| candidate.record == *child)
-                        .map_or(entry.record == SETTINGS_FOLDER, |candidate| {
-                            candidate.parent == entry.record
-                        })
-                })
-                .collect::<BTreeSet<_>>();
-            let mut record = DesignRecords::default();
-            record.templated(
-                &class_of(entry.record)?,
-                entry.record,
-                &layout::base_feature_browser_entry::TEMPLATE,
-                &layout::base_feature_browser_entry::UNSTATED,
-                &[
-                    (
-                        layout::base_feature_browser_entry::DESIGN_RECORD,
-                        design(entry.shown),
-                    ),
-                    (
-                        layout::base_feature_browser_entry::DESIGN_RECORD_REPEAT,
-                        design(entry.shown),
-                    ),
-                    (
-                        layout::base_feature_browser_entry::PARENT,
-                        Bind::Ref(entry.parent),
-                    ),
-                    (
-                        layout::base_feature_browser_entry::BROWSER_ROOT,
-                        Bind::Ref(ROOT),
-                    ),
-                ],
-            )?;
-            let mut bytes = record.bytes;
-            let at = |offset: usize| offset..offset + 4;
-            bytes[at(layout::base_feature_browser_entry::POSITION)]
-                .copy_from_slice(&entry.position.to_le_bytes());
-            bytes[at(layout::base_feature_browser_entry::CHILD_COUNT)]
-                .copy_from_slice(&count(children.len())?.to_le_bytes());
-            bytes[at(layout::base_feature_browser_entry::KIND_LENGTH)]
-                .copy_from_slice(&count(entry.kind.len())?.to_le_bytes());
-            let mut tail = bytes.split_off(layout::base_feature_browser_entry::TERMINATOR);
-            bytes.extend_from_slice(entry.kind.as_bytes());
-            bytes.append(&mut tail);
-            let mut listed = DesignRecords::default();
-            for child in &children {
-                listed.reference(*child);
-            }
-            let mut rest =
-                bytes.split_off(layout::base_feature_browser_entry::DESIGN_RECORD_REPEAT);
-            bytes.extend_from_slice(&listed.bytes);
-            bytes.append(&mut rest);
-            out.primaries
-                .push((u64::from(entry.record), out.bytes.len()));
-            out.raw(&bytes);
-        }
-        out.templated(
-            &class_of(DOCUMENT_STRUCTURE)?,
-            DOCUMENT_STRUCTURE,
-            &layout::base_feature_browser_document_structure_entry::TEMPLATE,
-            &layout::base_feature_browser_document_structure_entry::UNSTATED,
+            .find(|(_, records)| records.contains(&record))
+            .ok_or_else(|| CodecError::malformed(format_args!("Browser record {record}")))?;
+        table.class(row.guid)
+    };
+    let design = |target: u32| Bind::Cross {
+        target,
+        segment: SegmentKind::Design.id(),
+    };
+    let mut out = DesignRecords::default();
+    for entry in &ENTRIES {
+        let children = ENTRIES
+            .iter()
+            .map(|child| child.record)
+            .chain([DOCUMENT_STRUCTURE])
+            .filter(|child| {
+                ENTRIES
+                    .iter()
+                    .find(|candidate| candidate.record == *child)
+                    .map_or(entry.record == SETTINGS_FOLDER, |candidate| {
+                        candidate.parent == entry.record
+                    })
+            })
+            .collect::<BTreeSet<_>>();
+        let mut record = DesignRecords::default();
+        record.templated(
+            &class_of(entry.record)?,
+            entry.record,
+            &layout::base_feature_browser_entry::TEMPLATE,
+            &layout::base_feature_browser_entry::UNSTATED,
             &[
                 (
-                    layout::base_feature_browser_document_structure_entry::DESIGN_RECORD,
-                    design(NAMING_SPACE),
+                    layout::base_feature_browser_entry::DESIGN_RECORD,
+                    design(entry.shown),
                 ),
                 (
-                    layout::base_feature_browser_document_structure_entry::EXTRA_DESIGN_RECORD,
-                    design(NAMING_SPACE),
+                    layout::base_feature_browser_entry::DESIGN_RECORD_REPEAT,
+                    design(entry.shown),
                 ),
                 (
-                    layout::base_feature_browser_document_structure_entry::PARENT,
-                    Bind::Ref(SETTINGS_FOLDER),
+                    layout::base_feature_browser_entry::PARENT,
+                    Bind::Ref(entry.parent),
                 ),
                 (
-                    layout::base_feature_browser_document_structure_entry::BROWSER_ROOT,
+                    layout::base_feature_browser_entry::BROWSER_ROOT,
                     Bind::Ref(ROOT),
                 ),
             ],
         )?;
-
-        let mut children = DesignRecords::default();
-        for child in ENTRIES
-            .iter()
-            .filter(|entry| entry.parent == COMPONENT_NODE)
-        {
-            children.reference(child.record);
+        let mut bytes = record.bytes;
+        for (offset, value) in [
+            (layout::base_feature_browser_entry::POSITION, entry.position),
+            (
+                layout::base_feature_browser_entry::CHILD_COUNT,
+                count(children.len())?,
+            ),
+            (
+                layout::base_feature_browser_entry::KIND_LENGTH,
+                count(entry.kind.len())?,
+            ),
+        ] {
+            let slot = bytes
+                .get_mut(offset..)
+                .and_then(|rest| rest.first_chunk_mut())
+                .ok_or_else(|| {
+                    CodecError::NotImplemented("Browser record offset overflow".into())
+                })?;
+            *slot = value.to_le_bytes();
         }
-        out.templated(
-            &class_of(COMPONENT_NODE)?,
-            COMPONENT_NODE,
-            &layout::base_feature_browser_component_node::TEMPLATE,
-            &layout::base_feature_browser_component_node::UNSTATED,
-            &[
-                (
-                    layout::base_feature_browser_component_node::AGGREGATE,
-                    design(AGGREGATE),
-                ),
-                (
-                    layout::base_feature_browser_component_node::NAMING_SPACE,
-                    design(NAMING_SPACE),
-                ),
-                (
-                    layout::base_feature_browser_component_node::RECORD_23,
-                    design(RECORD_23),
-                ),
-                (
-                    layout::base_feature_browser_component_node::ROOT_INSTANCE,
-                    design(ROOT_INSTANCE),
-                ),
-                (
-                    layout::base_feature_browser_component_node::ACT_INSTANCE_ROOT,
-                    Bind::Cross {
-                        target: super::component::ACT_INSTANCE_ROOT,
-                        segment: SegmentKind::Act.id(),
-                    },
-                ),
-                (
-                    layout::base_feature_browser_component_node::DESIGN_AGGREGATE,
-                    design(AGGREGATE),
-                ),
-                (
-                    layout::base_feature_browser_component_node::DESIGN_NAMING_SPACE,
-                    design(NAMING_SPACE),
-                ),
-                (
-                    layout::base_feature_browser_component_node::DESIGN_RECORD_23,
-                    design(RECORD_23),
-                ),
-                (
-                    layout::base_feature_browser_component_node::CHILDREN,
-                    Bind::Bytes(&children.bytes),
-                ),
-                (
-                    layout::base_feature_browser_component_node::ROOT_INSTANCE_REPEAT,
-                    design(ROOT_INSTANCE),
-                ),
-                (
-                    layout::base_feature_browser_component_node::BROWSER_ROOT,
-                    Bind::Ref(ROOT),
-                ),
-                (
-                    layout::base_feature_browser_component_node::BROWSER_ROOT_REPEAT,
-                    Bind::Ref(ROOT),
-                ),
-            ],
-        )?;
-
-        let mut pairs = DesignRecords::default();
-        pairs.cross_segment_reference(u64::from(ROOT_INSTANCE), SegmentKind::Design.id());
-        pairs.reference(COMPONENT_NODE);
-        for entry in ENTRIES.iter().filter(|entry| entry.shown != 13) {
-            pairs.cross_segment_reference(u64::from(entry.shown), SegmentKind::Design.id());
-            pairs.reference(entry.record);
+        let mut tail = bytes.split_off(layout::base_feature_browser_entry::TERMINATOR);
+        bytes.extend_from_slice(entry.kind.as_bytes());
+        bytes.append(&mut tail);
+        let mut listed = DesignRecords::default();
+        for child in &children {
+            listed.reference(*child);
         }
-        out.templated(
-            &class_of(ROOT)?,
-            ROOT,
-            &layout::base_feature_browser_root_prefix::TEMPLATE,
-            &layout::base_feature_browser_root_prefix::UNSTATED,
-            &[
-                (
-                    layout::base_feature_browser_root_prefix::ROOT_INSTANCE,
-                    design(ROOT_INSTANCE),
-                ),
-                (
-                    layout::base_feature_browser_root_prefix::ENTRY_PAIRS,
-                    Bind::Bytes(&pairs.bytes),
-                ),
-                (
-                    layout::base_feature_browser_root_prefix::COMPONENT_NODE,
-                    Bind::Ref(COMPONENT_NODE),
-                ),
-            ],
-        )?;
-        out.u32(2)
-            .byte(0)
-            .u32(1)
-            .lp_ascii(DOCUMENT_STRUCTURE_KIND)?;
-        out.reference(DOCUMENT_STRUCTURE)
-            .cross_segment_reference(13, SegmentKind::Design.id());
-        let relationships = ENTRIES
-            .iter()
-            .filter(|entry| entry.shown == 13)
-            .collect::<Vec<_>>();
-        out.u32(count(relationships.len())?);
-        for entry in relationships {
-            out.lp_ascii(entry.kind)?.reference(entry.record);
-        }
-        out.header(&table.class(DATA_MODEL_OBJECT)?, ROOT)
-            .zeros(4)
-            .lp_ascii(ROOT_KEY)?
-            .byte(0);
-        Ok(Self {
-            table,
-            records: out.sorted()?,
-        })
+        let mut rest = bytes.split_off(layout::base_feature_browser_entry::DESIGN_RECORD_REPEAT);
+        bytes.extend_from_slice(&listed.bytes);
+        bytes.append(&mut rest);
+        out.primaries
+            .push((u64::from(entry.record), out.bytes.len()));
+        out.raw(&bytes);
     }
+    out.templated(
+        &class_of(DOCUMENT_STRUCTURE)?,
+        DOCUMENT_STRUCTURE,
+        &layout::base_feature_browser_document_structure_entry::TEMPLATE,
+        &layout::base_feature_browser_document_structure_entry::UNSTATED,
+        &[
+            (
+                layout::base_feature_browser_document_structure_entry::DESIGN_RECORD,
+                design(NAMING_SPACE),
+            ),
+            (
+                layout::base_feature_browser_document_structure_entry::EXTRA_DESIGN_RECORD,
+                design(NAMING_SPACE),
+            ),
+            (
+                layout::base_feature_browser_document_structure_entry::PARENT,
+                Bind::Ref(SETTINGS_FOLDER),
+            ),
+            (
+                layout::base_feature_browser_document_structure_entry::BROWSER_ROOT,
+                Bind::Ref(ROOT),
+            ),
+        ],
+    )?;
 
-    pub(super) fn segment(&self) -> Segment<'_> {
-        Segment {
-            kind: SegmentKind::Browser,
-            table: &self.table,
-            records: &self.records,
-            named: vec![ROOT],
-            next_entity: u64::from(RECORDS),
-        }
+    let mut children = DesignRecords::default();
+    for child in ENTRIES
+        .iter()
+        .filter(|entry| entry.parent == COMPONENT_NODE)
+    {
+        children.reference(child.record);
     }
+    out.templated(
+        &class_of(COMPONENT_NODE)?,
+        COMPONENT_NODE,
+        &layout::base_feature_browser_component_node::TEMPLATE,
+        &layout::base_feature_browser_component_node::UNSTATED,
+        &[
+            (
+                layout::base_feature_browser_component_node::AGGREGATE,
+                design(AGGREGATE),
+            ),
+            (
+                layout::base_feature_browser_component_node::NAMING_SPACE,
+                design(NAMING_SPACE),
+            ),
+            (
+                layout::base_feature_browser_component_node::RECORD_23,
+                design(RECORD_23),
+            ),
+            (
+                layout::base_feature_browser_component_node::ROOT_INSTANCE,
+                design(ROOT_INSTANCE),
+            ),
+            (
+                layout::base_feature_browser_component_node::ACT_INSTANCE_ROOT,
+                Bind::Cross {
+                    target: super::component::ACT_INSTANCE_ROOT,
+                    segment: SegmentKind::Act.id(),
+                },
+            ),
+            (
+                layout::base_feature_browser_component_node::DESIGN_AGGREGATE,
+                design(AGGREGATE),
+            ),
+            (
+                layout::base_feature_browser_component_node::DESIGN_NAMING_SPACE,
+                design(NAMING_SPACE),
+            ),
+            (
+                layout::base_feature_browser_component_node::DESIGN_RECORD_23,
+                design(RECORD_23),
+            ),
+            (
+                layout::base_feature_browser_component_node::CHILDREN,
+                Bind::Bytes(&children.bytes),
+            ),
+            (
+                layout::base_feature_browser_component_node::ROOT_INSTANCE_REPEAT,
+                design(ROOT_INSTANCE),
+            ),
+            (
+                layout::base_feature_browser_component_node::BROWSER_ROOT,
+                Bind::Ref(ROOT),
+            ),
+            (
+                layout::base_feature_browser_component_node::BROWSER_ROOT_REPEAT,
+                Bind::Ref(ROOT),
+            ),
+        ],
+    )?;
+
+    let mut pairs = DesignRecords::default();
+    pairs.cross_segment_reference(u64::from(ROOT_INSTANCE), SegmentKind::Design.id());
+    pairs.reference(COMPONENT_NODE);
+    for entry in ENTRIES.iter().filter(|entry| entry.shown != 13) {
+        pairs.cross_segment_reference(u64::from(entry.shown), SegmentKind::Design.id());
+        pairs.reference(entry.record);
+    }
+    out.templated(
+        &class_of(ROOT)?,
+        ROOT,
+        &layout::base_feature_browser_root_prefix::TEMPLATE,
+        &layout::base_feature_browser_root_prefix::UNSTATED,
+        &[
+            (
+                layout::base_feature_browser_root_prefix::ROOT_INSTANCE,
+                design(ROOT_INSTANCE),
+            ),
+            (
+                layout::base_feature_browser_root_prefix::ENTRY_PAIRS,
+                Bind::Bytes(&pairs.bytes),
+            ),
+            (
+                layout::base_feature_browser_root_prefix::COMPONENT_NODE,
+                Bind::Ref(COMPONENT_NODE),
+            ),
+        ],
+    )?;
+    out.u32(2)
+        .byte(0)
+        .u32(1)
+        .lp_ascii(DOCUMENT_STRUCTURE_KIND)?;
+    out.reference(DOCUMENT_STRUCTURE)
+        .cross_segment_reference(13, SegmentKind::Design.id());
+    let relationships = ENTRIES
+        .iter()
+        .filter(|entry| entry.shown == 13)
+        .collect::<Vec<_>>();
+    out.u32(count(relationships.len())?);
+    for entry in relationships {
+        out.lp_ascii(entry.kind)?.reference(entry.record);
+    }
+    out.header(&table.class(DATA_MODEL_BASE_TYPE_GUID)?, ROOT)
+        .zeros(4)
+        .lp_ascii(ROOT_KEY)?
+        .byte(0);
+    Ok(OwnedSegment {
+        kind: SegmentKind::Browser,
+        table,
+        records: out.sorted()?,
+        named: vec![ROOT],
+        next_entity: u64::from(RECORDS),
+    })
 }

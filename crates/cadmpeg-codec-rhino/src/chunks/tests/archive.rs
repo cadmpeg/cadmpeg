@@ -246,22 +246,13 @@ fn polycurve_nested_past_the_curve_depth_cap_fails_one_object() {
 #[test]
 fn revolution_profile_over_the_join_degree_cap_fails_one_object() {
     let order = 66_i32;
-    let mut nurbs = vec![0x10];
-    for value in [3, 0, order, order, 0, 0] {
-        nurbs.extend(value.to_le_bytes());
-    }
-    nurbs.extend([0_u8; 48]);
-    nurbs.extend((2 * order - 2).to_le_bytes());
-    for index in 0..2 * order - 2 {
-        let knot = if index < order - 1 { 1.0_f64 } else { 2.0 };
-        nurbs.extend(knot.to_le_bytes());
-    }
-    nurbs.extend(order.to_le_bytes());
-    for index in 0..order {
-        for value in [f64::from(index), 1.0, 0.0] {
-            nurbs.extend(value.to_le_bytes());
-        }
-    }
+    let knots = (0..2 * order - 2)
+        .map(|index| if index < order - 1 { 1.0_f64 } else { 2.0 })
+        .collect::<Vec<_>>();
+    let lanes = (0..order)
+        .flat_map(|index| [f64::from(index), 1.0, 0.0])
+        .collect::<Vec<_>>();
+    let nurbs = crate::test_support::test_archive::curve_payload(3, false, order, &knots, &lanes);
     let profile = polycurve_payload(
         &[0.0, 1.0, 2.0],
         &[

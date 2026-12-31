@@ -23,6 +23,7 @@ mod ids;
 mod loss;
 mod parser;
 mod polynomial;
+mod trim;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::dialect::DialectLayers;
@@ -83,3 +84,5 @@ impl CodecBackend for VdaCodec {
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod trim_tests;

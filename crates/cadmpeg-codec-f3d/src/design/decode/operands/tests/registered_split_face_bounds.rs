@@ -1,5 +1,5 @@
 use crate::test_support::split_face::metadata;
-use crate::test_support::{indexed_header, lp_ascii, push_marked_reference};
+use crate::test_support::{indexed_header, push_marked_reference};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
@@ -10,6 +10,7 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::bytes::push_lp;
 
 const PRIMARY_TYPE: &str = "00000000-0000-0000-0000-000000000001";
 const SECONDARY_TYPE: &str = "00000000-0000-0000-0000-000000000002";
@@ -39,7 +40,7 @@ fn fixture(kind: ConstructionRecipeKind, fake_headers: bool) -> Fixture {
         indexed_header(&mut bytes, *b"256", index);
     }
     let name_at = bytes.len() + 4;
-    lp_ascii(
+    push_lp(
         &mut bytes,
         match kind {
             ConstructionRecipeKind::Face => "face_recipe_data",
@@ -108,28 +109,12 @@ fn decode_with_scanned_header(
     let groups: Vec<DesignConstructionOperandGroup> = role
         .into_iter()
         .map(|role| {
-            json::from_value(cadmpeg_core::json!({
-                "id": format!("{STREAM}:group#90"),
-                "scope_record_index": 50,
-                "scope_reference_ordinal": 0,
-                "record_index": 90,
-                "byte_offset": 1000,
-                "class_tag": "256",
-                "members": [100],
-                "member_offsets": [1026],
-                "frame": {
-                    "member_count_offset": 1021,
-                    "opaque_index": 1,
-                    "opaque_index_offset": 1072,
-                    "opaque_scalar": 0.0,
-                    "opaque_scalar_offset": 1076,
-                    "variant": false
-                },
-                "role": role.raw(),
-                "role_offset": 1054,
-                "paired_class_tag": "257",
-                "paired_byte_offset": 1125
-            }))
+            json::from_value(crate::test_support::history::operand_group_with(
+        &format!("{STREAM}:group#90"),
+        50,
+        &[100],
+        &cadmpeg_core::json!({"record_index": 90, "scope_reference_ordinal": 0, "class_tag": "256", "role": role.raw(), "paired_class_tag": "257"}),
+    ))
             .unwrap()
         })
         .collect();
@@ -147,7 +132,9 @@ fn decode_with_scanned_header(
                 scan,
                 &[scope],
                 &groups,
-                &[scanned_header],
+                &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                    std::slice::from_ref(&scanned_header),
+                ),
                 std::slice::from_ref(&fixture.recipe),
                 &[],
             )
@@ -208,7 +195,7 @@ fn registered_face_envelope_cannot_borrow_a_later_record_recipe() {
     fixture.primary[4].1 = u64_from_index(fixture.bytes.len());
     indexed_header(&mut fixture.bytes, *b"256", 104);
     let name_at = fixture.bytes.len() + 4;
-    lp_ascii(&mut fixture.bytes, "face_recipe_data");
+    push_lp(&mut fixture.bytes, "face_recipe_data");
     for word in [0i32, -1] {
         fixture.bytes.extend_from_slice(&word.to_le_bytes());
     }
@@ -251,7 +238,7 @@ fn split_face_with_a_separate_status_record_reads_the_recipe_of_its_second_recor
     for index in [102, 103] {
         open(&mut bytes, index);
         names.push(bytes.len() + 4);
-        lp_ascii(&mut bytes, "face_recipe_data");
+        push_lp(&mut bytes, "face_recipe_data");
         for word in [0i32, -1, 4] {
             bytes.extend_from_slice(&word.to_le_bytes());
         }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-`0xf3` ruled surface carriers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -62,11 +64,12 @@ fn ruled(payload: &[u8], refusal: &mut LaneRefusals) -> Option<SurfaceGeometry> 
     for _ in 0..stations {
         knots.push(view.f64_le()?);
     }
-    for index in 0..stations {
-        let end = index == 0 || index + 1 == stations;
-        if view.u32_le()? != if end { DEGREE + 1 } else { 3 } {
-            return None;
-        }
+    let mut multiplicities = Vec::new();
+    for _ in 0..stations {
+        multiplicities.push(view.u32_le()?);
+    }
+    if !crate::nurbs::is_quintic_jet(knots.iter().copied(), &multiplicities, false, &[3]) {
+        return None;
     }
     let mut lane = || -> Option<Vec<[f64; 6]>> {
         let mut rows = Vec::new();

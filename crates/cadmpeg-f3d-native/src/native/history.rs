@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The arenas that hold the parts of the ASM construction histories, and how
 //! the parts join again.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{hash_map::Entry, HashMap};
 
@@ -170,21 +171,21 @@ fn take_unescaped_json_str(input: &str) -> Option<(&str, &str)> {
     if bytes[end] == b'\\' || bytes[..end].iter().any(|&b| b < 0x20) {
         return None;
     }
-    Some((&input[..end], &input[end + 1..]))
+    Some((input.get(..end)?, input.get(end.checked_add(1)?..)?))
 }
 
 #[inline]
 fn take_json_integer<T: std::str::FromStr>(input: &str) -> Option<(T, &str)> {
     let bytes = input.as_bytes();
-    let mut i = 0;
+    let mut i = 0_usize;
     if bytes.first() == Some(&b'-') {
         i = 1;
     }
     let digits_start = i;
     while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
+        i = i.checked_add(1)?;
     }
-    let digit_len = i - digits_start;
+    let digit_len = i.checked_sub(digits_start)?;
     if digit_len == 0 || (digit_len > 1 && bytes[digits_start] == b'0') {
         return None;
     }
@@ -350,10 +351,17 @@ pub(super) fn store_entity_changes(
         .flat_map(|state| &state.bulletin_boards)
         .flat_map(|board| &board.changes)
         .map(|change| {
-            let mut w = cadmpeg_ir::native::writer::CanonicalWriter::record(
-                &change.id,
-                change.id.len() + change.parent.len() + 96,
-            );
+            let capacity = change
+                .id
+                .len()
+                .checked_add(change.parent.len())
+                .and_then(|sum| sum.checked_add(96))
+                .ok_or_else(|| {
+                    NativeConvertError::Resource(cadmpeg_core::CodecError::malformed(
+                        "entity change record capacity overflow",
+                    ))
+                })?;
+            let mut w = cadmpeg_ir::native::writer::CanonicalWriter::record(&change.id, capacity);
             let mut obj = w.root();
             obj.u64("byte_offset", change.byte_offset);
             match change.kind {
@@ -398,15 +406,26 @@ pub(super) fn store_history_records(
                 }
             };
             let raw = record.raw_bytes.as_slice();
-            let mut w = cadmpeg_ir::native::writer::CanonicalWriter::record(
-                &record.id,
-                record.id.len()
-                    + record.parent.len()
-                    + name.len()
-                    + raw.len() * 2
-                    + entity_references.len() * 6
-                    + 128,
-            );
+            let raw_cap = raw.len().checked_mul(2);
+            let refs_cap = entity_references.len().checked_mul(6);
+            let capacity = raw_cap
+                .zip(refs_cap)
+                .and_then(|(raw_len, refs_len)| {
+                    record
+                        .id
+                        .len()
+                        .checked_add(record.parent.len())?
+                        .checked_add(name.len())?
+                        .checked_add(raw_len)?
+                        .checked_add(refs_len)?
+                        .checked_add(128)
+                })
+                .ok_or_else(|| {
+                    NativeConvertError::Resource(cadmpeg_core::CodecError::malformed(
+                        "history record capacity overflow",
+                    ))
+                })?;
+            let mut w = cadmpeg_ir::native::writer::CanonicalWriter::record(&record.id, capacity);
             let mut obj = w.root();
             obj.u64("byte_offset", record.byte_offset);
             if !entity_references.is_empty() {

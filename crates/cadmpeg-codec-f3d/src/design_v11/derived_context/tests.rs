@@ -48,6 +48,7 @@ fn context(record_index: u32, scopes: &[&[Option<Element>]]) -> DesignDerivedCon
     DesignDerivedContext::try_from(Wire {
         id: format!("{STREAM}:design-derived-context#{record_index}"),
         external_derived: false,
+        empty_body_container: false,
         byte_offset: u64::from(record_index),
         record_index,
         ordinal: 1,
@@ -298,11 +299,18 @@ fn the_item_of_a_derive_of_components_names_what_its_link_leaves_out() {
     assert_eq!(
         losses,
         [
-            F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {}: the design operation does not state the source components and joints that the derive record lists, the source occurrences and the scopes that insert them, the frame of the derived bodies, the associativity of the link.",
-                item.id
-            )),
-            F3dLossCode::FeatureDerivedSourceAssumed.note(format!("feature {}: {assumed}.", item.id)),
+            super::super::omitted_operands_loss(
+                &item.id,
+                [
+                    "the source components and joints that the derive record lists",
+                    "the source occurrences and the scopes that insert them",
+                    "the frame of the derived bodies",
+                    "the associativity of the link",
+                ],
+            ),
+            F3dLossCode::FeatureDerivedSourceAssumed
+                .note(format!("feature {}: {assumed}.", item.id))
+                .with_entity(item.id.as_str()),
         ]
     );
 }
@@ -503,15 +511,64 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         .flat_map(|feature| {
             let assumed = linked(&contexts[0], &[]).assumed;
             [
-                F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                    "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), the frame of the derived bodies, the associativity of the link."
-                )),
+                super::super::omitted_operands_loss(
+                    feature,
+                    [
+                        "the source bodies (the derive record names none for the feature)",
+                        "the frame of the derived bodies",
+                        "the associativity of the link",
+                    ],
+                ),
                 F3dLossCode::FeatureDerivedSourceAssumed
-                    .note(format!("feature {feature}: {assumed}.")),
+                    .note(format!("feature {feature}: {assumed}."))
+                    .with_entity(feature.as_str()),
             ]
         })
         .collect::<Vec<_>>();
     assert_eq!(losses, expected);
+}
+
+#[test]
+fn an_item_states_an_empty_body_list_only_where_the_file_lists_no_body() {
+    let mut empty = context(40, &[]);
+    empty.empty_body_container = true;
+    for (context, stated) in [
+        (empty, true),
+        (context(40, &[]), false),
+        (component_context(40), false),
+    ] {
+        let mut projected = Projected::default();
+        let item = feature(40, native());
+        let key = (STREAM.to_owned(), 40);
+        projected.items.insert(item.id.clone(), key);
+        projected.features.push(item);
+        let mut documents = BTreeMap::from([(String::new(), projected)]);
+        let (mut marks, mut incomplete, mut losses) = (Vec::new(), BTreeSet::new(), Vec::new());
+        link_items(
+            &mut documents,
+            &index(&[context]),
+            &[],
+            (&mut marks, &mut incomplete),
+            &mut losses,
+        );
+        let operation = &documents[""].features[0].definition.operation;
+        let FeatureOperation::Stored { bodies, .. } = operation else {
+            panic!("a stored feature: {operation:?}");
+        };
+        assert_eq!(*bodies, stated.then(Vec::new));
+        let omitted = losses
+            .iter()
+            .find(|loss| loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind())
+            .expect("the omitted operands");
+        let names_frame = omitted.message.contains("the frame of the derived bodies");
+        assert_eq!(names_frame, !stated, "{}", omitted.message);
+        let assumed = losses
+            .iter()
+            .find(|loss| loss.code == F3dLossCode::FeatureDerivedSourceAssumed.kind())
+            .expect("the assumed readings");
+        let names_container = assumed.message.contains("empty Body container");
+        assert_eq!(names_container, stated, "{}", assumed.message);
+    }
 }
 
 /// A design with one feature for each of `contexts`, linked to its source.

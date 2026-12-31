@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! External occurrence and operation-pose composition over `design`, `tree`, and `xref`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceDimension, ResourceLimit};
@@ -225,7 +227,10 @@ pub(crate) fn project_occurrences(
         }
         for parent in parents {
             let used = cadmpeg_core::decode::u64_from_index(local.len())
-                + cadmpeg_core::decode::u64_from_index(projection.occurrences.len());
+                .checked_add(cadmpeg_core::decode::u64_from_index(
+                    projection.occurrences.len(),
+                ))
+                .ok_or_else(|| CodecError::malformed("F3D external occurrence count overflow"))?;
             if used >= sources.limits.max_entities {
                 return Err(ResourceLimit::budget_exceeded(
                     ResourceDimension::Entities,
@@ -248,19 +253,15 @@ pub(crate) fn project_occurrences(
             projection.occurrences.push(child);
         }
     }
-    if !current_poses.is_empty() {
-        projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note_records(
-            &current_poses.iter().map(cadmpeg_ir::ids::OccurrenceId::as_str).collect(),
-            "external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames.",
-        ));
-    }
+    projection.losses.extend(F3dLossCode::XrefPlacementCurrentPose.note_records_if_any(
+        &current_poses.iter().map(cadmpeg_ir::ids::OccurrenceId::as_str).collect(),
+        "external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames.",
+    ));
     projection.at_current_pose = current_poses;
-    if !native_poses.is_empty() {
-        projection.losses.push(F3dLossCode::XrefCurrentPoseNative.note_records(
+    projection.losses.extend(F3dLossCode::XrefCurrentPoseNative.note_records_if_any(
             &native_poses,
             "external placement(s) below a local owner have a component-path carrier whose occurrence chain names no owner; the world pose of that carrier stays native.",
         ));
-    }
     Ok(projection)
 }
 
@@ -652,7 +653,7 @@ pub(crate) mod operation_pose {
             records: &BTreeMap<String, Transform>,
             settled: impl Fn(&str) -> bool,
         ) -> Result<usize, CodecError> {
-            let mut moved = 0;
+            let mut moved = 0_usize;
             for key in &self.followed_chains {
                 let (stream, chain) = key;
                 if self.instances.get(key).is_none_or(|(id, _)| settled(id)) {
@@ -672,7 +673,9 @@ pub(crate) mod operation_pose {
                             *world,
                         )
                     {
-                        moved += 1;
+                        moved = moved.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("F3D moved occurrence count overflow")
+                        })?;
                     }
                     break;
                 }
@@ -733,12 +736,10 @@ pub(crate) mod operation_pose {
             return Ok(BTreeMap::new());
         }
         let table = read(ctx, scan)?;
-        if !table.native.is_empty() {
-            losses.push(F3dLossCode::OperationPoseNative.note_records(
-                &table.native,
-                "operation table(s) have no unique admitted direct occurrence frame; they stay native.",
-            ));
-        }
+        losses.extend(F3dLossCode::OperationPoseNative.note_records_if_any(
+            &table.native,
+            "operation table(s) have no unique admitted direct occurrence frame; they stay native.",
+        ));
         if table.poses.values().all(Option::is_none) {
             return Ok(BTreeMap::new());
         }
@@ -1260,12 +1261,10 @@ pub(crate) mod operation_pose {
                 .filter(|(_, assumed)| *assumed == assumption)
                 .map(|(definition, _)| definition.as_str())
                 .collect::<NamedRecords>();
-            if !assumed.is_empty() {
-                losses.push(F3dLossCode::OperationPoseFrameAssumed.note_records(
+            losses.extend(F3dLossCode::OperationPoseFrameAssumed.note_records_if_any(
                     &assumed,
                     &format!("nested occurrence definition(s) {reason} (DR-1253)."),
                 ));
-            }
         }
     }
 
@@ -1580,14 +1579,16 @@ pub(crate) mod operation_pose {
             })
             .count();
         let identity = Transform::identity().rows();
-        let mut left_identity = 0;
+        let mut left_identity = 0_usize;
         for (i, transform) in placed {
             if let Some(o) = ir.model.occurrences.get_mut(i) {
                 if crate::xref::is_document_definition(&o.prototype)
                     && o.transform.unwrap_or_default().rows() == identity
                     && transform.rows() != identity
                 {
-                    left_identity += 1;
+                    left_identity = left_identity.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("F3D posed occurrence count overflow")
+                    })?;
                 }
                 projection.occurrences.insert(o.id.clone());
                 o.transform = Some(transform);
@@ -1634,18 +1635,14 @@ pub(crate) mod operation_pose {
             })
             .map(String::as_str)
             .collect::<NamedRecords>();
-        if !assumed_versions.is_empty() {
-            losses.push(F3dLossCode::OperationPoseVersionAssumed.note_records(
+        losses.extend(F3dLossCode::OperationPoseVersionAssumed.note_records_if_any(
                 &assumed_versions,
                 "occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253).",
             ));
-        }
-        if !applied.is_empty() {
-            losses.push(F3dLossCode::OperationPoseApplied.note_records(
-                &applied.iter().map(String::as_str).collect(),
-                &format!("occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed."),
-            ));
-        }
+        losses.extend(F3dLossCode::OperationPoseApplied.note_records_if_any(
+            &applied.iter().map(String::as_str).collect(),
+            &format!("occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed."),
+        ));
         Ok(projection)
     }
 }

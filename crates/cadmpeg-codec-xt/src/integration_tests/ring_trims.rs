@@ -8,8 +8,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_parasolid::records::fields::NULL_REAL as MISSING_TOLERANCE;
 use cadmpeg_parasolid::test_support::{transmit::transmit_prefix, xt_nodes::XtNodes};
-use cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE;
 
 use crate::loss::XtLossCode;
 
@@ -416,9 +416,14 @@ fn a_ring_on_a_blend_starts_a_turn_of_its_closed_spine_away() {
 /// parameters of the edges beside it follow on from where it is.
 #[test]
 fn a_trim_between_vertices_stays_in_its_loop() {
-    for around in [CYLINDER, CLOSED_SWEEP, BLEND] {
+    for (around, expects_extended) in [(CYLINDER, false), (CLOSED_SWEEP, true), (BLEND, false)] {
         let decoded = triangle(&around, &[0.0, 1.0]);
-        assert!(decoded.charges(EXTENDED), "{:?}", decoded.losses);
+        assert_eq!(
+            decoded.charges(EXTENDED),
+            expects_extended,
+            "{:?}",
+            decoded.losses
+        );
         assert_eq!(decoded.interval, Some([1.0, 1.25]));
         assert_eq!(decoded.joints.len(), 3);
         for (end, start) in decoded.joints {
@@ -429,7 +434,13 @@ fn a_trim_between_vertices_stays_in_its_loop() {
 
 #[test]
 fn an_interval_that_no_curve_covers_is_reported() {
-    let dropped = triangle(&CYLINDER, &[0.0, 0.5, 1.0]);
+    let closed = triangle(&CYLINDER, &[0.0, 0.5, 1.0]);
+    assert_eq!(closed.interval, Some([1.0, 1.25]));
+    assert!(!closed.charges(XtLossCode::TopologyPcurveIntervalDropped));
+    assert!(!closed.charges(EXTENDED));
+
+    // Open quadratic whose last span extrapolates through both vertices outside [0, 1].
+    let dropped = triangle(&CYLINDER, &[0.2, 0.52, 1.0]);
     assert_eq!(dropped.interval, None);
     assert!(dropped.charges(XtLossCode::TopologyPcurveIntervalDropped));
 }

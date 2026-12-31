@@ -1743,4 +1743,16 @@ mod public_decode_regression_tests {
         assert_eq!(unsupported[0].severity, cadmpeg_ir::report::Severity::Info);
         assert_eq!(unsupported[0].count, Some(6));
     }
+
+    #[test]
+    fn read_var_le_u64_decodes_all_valid_widths_and_rejects_invalid() {
+        use super::super::tlv::read_var_le_u64;
+        assert_eq!(read_var_le_u64(&[]), None);
+        assert_eq!(read_var_le_u64(&[0x42]), Some(0x42));
+        assert_eq!(
+            read_var_le_u64(&[0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]),
+            Some(0x0807_0605_0403_0201)
+        );
+        assert_eq!(read_var_le_u64(&[0_u8; 9]), None);
+    }
 }

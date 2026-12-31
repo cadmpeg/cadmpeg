@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge parameter ranges for lines, NURBS, and conics.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
 use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
@@ -532,9 +534,7 @@ pub(in crate::decode) fn conic_frame(geometry: &CurveGeometry) -> Option<ConicFr
         _ => return None,
     };
     (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
-    let y_axis = normalize(<[f64; 3]>::from(
-        Vector3::from(normal).cross(Vector3::from(x_axis)),
-    ))?;
+    let y_axis = normalize(crate::vecmath::cross(normal, x_axis))?;
     scales
         .iter()
         .all(|scale| *scale > 0.0 && scale.is_finite())
@@ -783,7 +783,7 @@ fn lifted_angle(
     angular_tolerance: f64,
     angle_eps: f64,
 ) -> Option<f64> {
-    let base = bounds[0] + (theta - bounds[0]).rem_euclid(std::f64::consts::TAU);
+    let base = bounds[0] + f64::rem_euclid(theta - bounds[0], std::f64::consts::TAU);
     let mut selected: Option<f64> = None;
     for angle in [
         base - std::f64::consts::TAU,
@@ -821,7 +821,7 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
     let [Some(first_angle), Some(last_angle)] = points.map(parameter) else {
         return None;
     };
-    let positive_span = (last_angle - first_angle).rem_euclid(std::f64::consts::TAU);
+    let positive_span = f64::rem_euclid(last_angle - first_angle, std::f64::consts::TAU);
     (positive_span > tolerances.angle_eps
         && positive_span < std::f64::consts::TAU - tolerances.angle_eps)
         .then_some(())?;
@@ -830,8 +830,13 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
         let origin = frame.frame().origin();
         let n = frame.frame().axis();
         let u = frame.frame().ref_direction();
-        let v = <[f64; 3]>::from(Vector3::from(n).cross(Vector3::from(u)));
-        ((dot(n, axis).abs() - 1.0).abs() <= tolerances.angle_eps).then_some(())?;
+        let v = crate::vecmath::cross(n, u);
+        let sine = if tolerances.angle_eps >= std::f64::consts::FRAC_PI_2 {
+            1.0
+        } else {
+            tolerances.angle_eps.sin()
+        };
+        (Vector3::from(crate::vecmath::cross(n, axis)).norm() <= sine).then_some(())?;
         let radius = frame.radius().get();
         let scale = points
             .into_iter()

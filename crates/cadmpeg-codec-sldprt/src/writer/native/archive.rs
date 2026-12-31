@@ -8,16 +8,15 @@
 //! The `ResolvedFeatures` stream continues the map its `Config-N` stream ended
 //! with ([`Archive::continuing`]).
 
-use crate::framed_string::MARKER as STRING_MARKER;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::word::{back_ref_bytes, class_tag_bytes};
 use std::collections::BTreeMap;
 
+use cadmpeg_core::mfc_string;
 use cadmpeg_core::CodecError;
 
 pub(super) const FIRST_INDEX: u32 = 2;
-
-/// A `CString` length byte of `ff` is followed by a u16 length.
-const LONG_STRING: u8 = 0xff;
 
 #[derive(Debug, Clone)]
 pub(super) struct ClassMap {
@@ -79,6 +78,10 @@ impl Archive {
         })
     }
 
+    pub(super) fn record_overflow(&mut self, field: &'static str) {
+        self.overflow.get_or_insert(field);
+    }
+
     pub(super) fn len(&self) -> usize {
         self.bytes.len()
     }
@@ -93,15 +96,21 @@ impl Archive {
         } else {
             let index = self.map.next;
             self.map.classes.insert(class, index);
-            self.map.next += 1;
-            self.u16(u16::MAX);
-            self.u16(schema);
-            let name = self.count(class.len(), "class name");
-            self.u16(name);
-            self.bytes.extend_from_slice(class.as_bytes());
+            if let Some(next) = self.map.next.checked_add(1) {
+                self.map.next = next;
+            } else {
+                self.record_overflow("object map index");
+            }
+            if crate::declaration::push_declaration(&mut self.bytes, schema, class).is_err() {
+                self.record_overflow("class name");
+            }
         }
         let object = self.map.next;
-        self.map.next += 1;
+        if let Some(next) = self.map.next.checked_add(1) {
+            self.map.next = next;
+        } else {
+            self.record_overflow("object map index");
+        }
         object
     }
 
@@ -154,28 +163,39 @@ impl Archive {
     }
 
     pub(super) fn zeros(&mut self, count: usize) {
-        self.bytes.resize(self.bytes.len() + count, 0);
+        if let Some(new_len) = self.bytes.len().checked_add(count) {
+            self.bytes.resize(new_len, 0);
+        } else {
+            self.record_overflow("stream byte length");
+        }
     }
 
     pub(super) fn bytes(&mut self, bytes: &[u8]) {
         self.bytes.extend_from_slice(bytes);
     }
 
-    /// A Unicode `CString`. `text` holds at most `u16::MAX` UTF-16 code
-    /// units; the callers' texts are names this writer fits.
+    /// A Unicode `CString`.
     pub(super) fn cstring(&mut self, text: &str) {
         let units = text.encode_utf16().collect::<Vec<_>>();
-        self.bytes.extend_from_slice(&STRING_MARKER);
-        match u8::try_from(units.len()) {
-            Ok(short) if short < LONG_STRING => self.u8(short),
-            _ => {
-                self.u8(LONG_STRING);
-                let length = self.count(units.len(), "CString length");
-                self.u16(length);
-            }
+        match mfc_string::encode_units(&units) {
+            Some(encoded) => self.bytes(&encoded),
+            None => self.record_overflow("CString length"),
         }
-        for unit in units.iter().take(usize::from(u16::MAX)) {
-            self.u16(*unit);
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Archive;
+
+    #[test]
+    fn a_count_of_ffff_takes_the_u32_frame() {
+        let mut archive = Archive::new();
+        archive.cstring(&"A".repeat(0xffff));
+        assert_eq!(
+            archive.bytes[..10],
+            [0xff, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00]
+        );
+        assert_eq!(archive.bytes.len(), 10 + 2 * 0xffff);
     }
 }

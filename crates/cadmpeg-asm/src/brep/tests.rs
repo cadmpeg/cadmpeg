@@ -5,7 +5,8 @@
 use cadmpeg_test_support::edit;
 
 use super::dense::{
-    IdCache, ReachableBits, RecordTableView, R_EDGE, R_EMITTED_ATTR, R_EMITTED_SHELL, R_LOOP,
+    IdCache, ReachableBits, RecordTableView, R_CURVE, R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY,
+    R_EMITTED_ENTITY, R_EMITTED_SHELL, R_LOOP, R_POINT, R_SURFACE,
 };
 use super::emit::{emit_attributes_dense, emit_container_rows, emit_edges, CurveSenseRefs};
 use super::geometry::{
@@ -1473,6 +1474,7 @@ fn collapsed_edges_need_one_vertex_and_a_point_carrier() {
 }
 
 mod attribute_limits;
+mod carrier_attributes;
 
 #[test]
 fn a_body_of_single_sided_loopless_faces_is_a_solid() {
@@ -1620,7 +1622,17 @@ fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
     .expect("State decode");
     let unit = ctx
         .scratch(text.len(), |scratch| {
-            super::inspect_with_table(scratch, &parsed.records, (None, &table), "test", FORMAT)
+            super::inspect(
+                scratch,
+                &parsed.records,
+                super::DecodeOptions {
+                    header: None,
+                    source_bytes: None,
+                    subtypes: super::SubtypeSource::Table(&table),
+                    stream: "test",
+                    format: FORMAT,
+                },
+            )
         })
         .expect("scratch context")
         .expect("Unit inspect");
@@ -1856,5 +1868,85 @@ fn out_of_domain_edge_interval_for_pcurve_reports_a_loss() {
         )),
         "expected PcurveIntervalFallback loss, got {:?}",
         brep.losses()
+    );
+}
+
+fn kind_of_face_over_point_edges(
+    surface: &str,
+    sides: &str,
+    equator: bool,
+) -> cadmpeg_ir::topology::BodyKind {
+    let head = "$-1 -1 $-1";
+    let curve = if equator { "$15" } else { "$-1" };
+    let second = if equator { "5 0 0" } else { "0 0 -5" };
+    let end = if equator { std::f64::consts::TAU } else { 1.0 };
+    let text = format!(
+        "23200 0 1 0 \n14 cadmpeg-tests 4 ACIS 0 \n1 1e-06 1e-10 \n\
+         body {head} $1 $-1 $-1 #\n\
+         lump {head} $-1 $2 $0 #\n\
+         shell {head} $-1 $-1 $3 $-1 $1 #\n\
+         face {head} $-1 $5 $2 $-1 $4 forward {sides} #\n\
+         {surface}\n\
+         loop {head} $6 $7 $3 #\n\
+         loop {head} $-1 $8 $3 #\n\
+         coedge {head} $7 $7 $-1 $9 forward $5 0 $-1 #\n\
+         coedge {head} $8 $8 $-1 $10 forward $6 0 $-1 #\n\
+         edge {head} $11 0 $11 1 $7 $-1 forward @7 unknown #\n\
+         edge {head} $12 0 $12 {end} $8 {curve} forward @7 unknown #\n\
+         vertex {head} $9 0 $13 #\n\
+         vertex {head} $10 0 $14 #\n\
+         point {head} 0 0 5 #\n\
+         point {head} {second} #\n\
+         ellipse-curve {head} 0 0 0 0 0 1 5 0 0 1 I I #\n\
+         End-of-ASM-data \n"
+    );
+    let source = text.as_bytes();
+    crate::test_support::with_service_context(source, |ctx| {
+        let parsed = crate::sat::parse(ctx, source).expect("SAT stream");
+        let header = parsed.header.as_kernel_header();
+        let brep = super::decode_with_header(
+            ctx,
+            &parsed.records,
+            source,
+            Some(&header),
+            "stream",
+            FORMAT,
+            DecodePurpose::Model,
+        )
+        .expect("face decodes");
+        assert_eq!(brep.faces.len(), 1);
+        assert_eq!(brep.coedges.len(), 2);
+        assert_eq!(brep.bodies.len(), 1);
+        brep.bodies[0].kind
+    })
+    .expect("service context")
+}
+
+#[test]
+fn a_sphere_whose_edges_are_its_poles_is_a_solid() {
+    use cadmpeg_ir::topology::BodyKind;
+
+    let sphere = "sphere-surface $-1 -1 $-1 0 0 0 5 1 0 0 0 0 1 forward_v I I I I #";
+    assert_eq!(
+        kind_of_face_over_point_edges(sphere, "single", false),
+        BodyKind::Solid
+    );
+    assert_eq!(
+        kind_of_face_over_point_edges(sphere, "double out", false),
+        BodyKind::Sheet
+    );
+    let plane = "plane-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #";
+    assert_eq!(
+        kind_of_face_over_point_edges(plane, "single", false),
+        BodyKind::Sheet
+    );
+}
+
+#[test]
+fn a_sphere_with_an_equator_edge_stays_a_sheet() {
+    let sphere = "sphere-surface $-1 -1 $-1 0 0 0 5 1 0 0 0 0 1 forward_v I I I I #";
+    assert_eq!(
+        kind_of_face_over_point_edges(sphere, "single", true),
+        cadmpeg_ir::topology::BodyKind::Sheet
     );
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preserve a complete exterior loop across subdivisions by other sketch curves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{
     box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
     ProfileBoundary, ProfileGeometryWork, SketchArrangementFace,
@@ -57,7 +59,16 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
             )
         })
         .collect::<Vec<_>>();
-    incidence::lie_on_boundary(&selected, &members, boundary, tolerance, work, ctx)
+    Ok(incidence::validate(
+        &selected,
+        &members,
+        boundary,
+        tolerance,
+        work,
+        ctx,
+        incidence::BoundaryMatch::CoveredByBoundary,
+    )?
+    .is_some())
 }
 
 /// The faces inside `rings`, where only lines, arcs, and circles bound them.
@@ -131,7 +142,7 @@ fn faces_inside(
             ctx,
             assume_twin_circles,
         )?;
-        return Ok(resolved.map(|(regions, reading)| {
+        return Ok(resolved.map(|(regions, reading, _)| {
             if reading == incidence::PieceReading::CoincidentCircleAssumed {
                 work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
             }
@@ -149,7 +160,7 @@ fn faces_inside(
             .filter(|entity| named.contains(entity.id()))
             .cloned()
             .collect::<Vec<_>>();
-        let Some((regions, reading)) = resolve_program(
+        let Some((regions, reading, faces)) = resolve_program(
             sketch,
             &selected,
             program,
@@ -162,13 +173,7 @@ fn faces_inside(
             return Ok(None);
         };
         assumed |= reading == incidence::PieceReading::CoincidentCircleAssumed;
-        if regions.len() != 1 {
-            return Ok(None);
-        }
-        let faces = geometric!(curve_arrangement_faces(
-            sketch, &selected, tolerance, work, ctx, true
-        )?);
-        if faces.len() != 1 {
+        if regions.len() != 1 || faces.len() != 1 {
             return Ok(None);
         }
         ring_faces.extend(faces);
@@ -206,7 +211,13 @@ fn faces_inside(
         .map(|(_, hole)| hole)
         .collect::<Vec<_>>();
     for (index, (left, left_loop)) in holes.iter().enumerate() {
-        for (right, right_loop) in &holes[index + 1..] {
+        let Some(rest) = index
+            .checked_add(1_usize)
+            .and_then(|start| holes.get(start..))
+        else {
+            continue;
+        };
+        for (right, right_loop) in rest {
             if !boxes_overlap(left_loop.bounds, right_loop.bounds, 0.0) {
                 continue;
             }
@@ -229,7 +240,7 @@ fn faces_inside(
         .filter(|entity| !hole_ids.contains(entity.id()))
         .cloned()
         .collect::<Vec<_>>();
-    let Some((mut regions, _)) = resolve_program(
+    let Some((mut regions, _, faces)) = resolve_program(
         sketch,
         &exterior_entities,
         &rings[*exterior],
@@ -241,14 +252,6 @@ fn faces_inside(
     else {
         return Ok(None);
     };
-    let faces = geometric!(curve_arrangement_faces(
-        sketch,
-        &exterior_entities,
-        tolerance,
-        work,
-        ctx,
-        true
-    )?);
     for (hole, hole_loop) in holes {
         let mut owners = Vec::new();
         for (index, region) in regions.iter().enumerate() {
@@ -314,8 +317,14 @@ pub(in crate::design) fn resolve(
         return Ok(None);
     }
     let resolved = resolve_program(sketch, entities, program, tolerance, work, ctx, false)?;
-    Ok(resolved.map(|(regions, _)| regions))
+    Ok(resolved.map(|(regions, _, _)| regions))
 }
+
+type ProgramResolution = (
+    Vec<crate::design::profiles::SketchProfileRegion>,
+    incidence::PieceReading,
+    Vec<SketchArrangementFace>,
+);
 
 fn resolve_program(
     sketch: &crate::design::sketches::Sketch,
@@ -325,13 +334,7 @@ fn resolve_program(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
     assume_twin_circles: bool,
-) -> Result<
-    Option<(
-        Vec<crate::design::profiles::SketchProfileRegion>,
-        incidence::PieceReading,
-    )>,
-    CodecError,
-> {
+) -> Result<Option<ProgramResolution>, CodecError> {
     let unsupported = entities
         .iter()
         .filter(|entity| !supports_entity(sketch, entity))
@@ -345,14 +348,23 @@ fn resolve_program(
         .iter()
         .map(|use_| &use_.entity)
         .collect::<HashSet<_>>();
-    let selected = entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
-        .cloned()
-        .collect::<Vec<_>>();
-    if selected.len() != named.len() {
-        return Ok(None);
-    }
+    let all_selected = named.len() == entities.len()
+        && entities
+            .iter()
+            .all(|entity| entity.sketch == sketch.id && named.contains(entity.id()));
+    let selected: Cow<'_, [crate::design::sketches::SketchEntity]> = if all_selected {
+        Cow::Borrowed(entities)
+    } else {
+        let filtered = entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
+            .cloned()
+            .collect::<Vec<_>>();
+        if filtered.len() != named.len() {
+            return Ok(None);
+        }
+        Cow::Owned(filtered)
+    };
     let selected_faces = geometric!(curve_arrangement_faces(
         sketch, &selected, tolerance, work, ctx, true
     )?);
@@ -376,14 +388,22 @@ fn resolve_program(
                 tolerance,
                 work,
                 ctx,
-                assume_twin_circles,
+                incidence::BoundaryMatch::ExactEdge {
+                    assume_twin_circles,
+                },
             )?
         } else {
             None
         };
         if reading.is_none() && has_coincident {
-            if super::counted_incidence::ring_holds_without_circle_seams(
-                &face.ring, program, &selected, tolerance, work, ctx,
+            if super::counted_incidence::ring_holds(
+                &face.ring,
+                program,
+                &selected,
+                tolerance,
+                work,
+                ctx,
+                super::counted_incidence::CircleSeams::Omit,
             )? {
                 reading = Some(incidence::PieceReading::Stored);
             } else if assume_twin_circles {
@@ -400,11 +420,16 @@ fn resolve_program(
         }
     }
     let (selection, reading) = geometric!(selection);
-    let faces = geometric!(curve_arrangement_faces(
-        sketch, entities, tolerance, work, ctx, true
-    )?);
+    let owned_faces = if all_selected {
+        None
+    } else {
+        Some(geometric!(curve_arrangement_faces(
+            sketch, entities, tolerance, work, ctx, true
+        )?))
+    };
+    let faces = owned_faces.as_deref().unwrap_or(selected_faces.as_slice());
     let mut regions = Vec::new();
-    for face in &faces {
+    for face in faces {
         if !boxes_overlap(face.bounds, selection.bounds, tolerance) {
             continue;
         }
@@ -429,7 +454,8 @@ fn resolve_program(
             ));
         }
     }
-    Ok((!regions.is_empty()).then_some((regions, reading)))
+    let faces = owned_faces.unwrap_or(selected_faces);
+    Ok((!regions.is_empty()).then_some((regions, reading, faces)))
 }
 
 fn charge_pair(
@@ -495,11 +521,19 @@ pub(super) fn interior_side(
             work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
             return None;
         }
-        let [a, b, c] = [
-            face.polyline[index],
-            face.polyline[(index + 1) % n],
-            face.polyline[(index + 2) % n],
-        ];
+        let (Some(next), Some(next2)) = (
+            index.checked_add(1_usize).and_then(|i| i.checked_rem(n)),
+            index.checked_add(2_usize).and_then(|i| i.checked_rem(n)),
+        ) else {
+            return None;
+        };
+        let (Some(&a), Some(&b), Some(&c)) = (
+            face.polyline.get(index),
+            face.polyline.get(next),
+            face.polyline.get(next2),
+        ) else {
+            return None;
+        };
         let point = Point2::new(
             a.u / 3.0 + b.u / 3.0 + c.u / 3.0,
             a.v / 3.0 + b.v / 3.0 + c.v / 3.0,

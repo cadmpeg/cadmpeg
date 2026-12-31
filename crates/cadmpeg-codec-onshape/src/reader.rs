@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part Studio history and assembly projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::archive;
 mod assembly;
 mod derived;
@@ -124,29 +126,27 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
 }
 
 pub(super) fn part_studio_bodies(model: &mut Model) {
-    use cadmpeg_ir::products::owner;
+    use cadmpeg_ir::products::first_listing;
     let rows = &model.ir.model;
     if rows.occurrences.len() < 2 {
         return;
     }
+    let owners: std::collections::HashMap<_, _> =
+        first_listing(&rows.product_definitions, |definition| {
+            &definition.occurrences
+        });
     let owner = rows
         .occurrences
         .first()
-        .and_then(|o| owner(&rows.product_definitions, &o.id));
+        .and_then(|o| owners.get(&o.id).copied());
     if owner.is_some_and(|root| !root.is_root() || root.occurrences.len() != rows.occurrences.len())
     {
         return;
     }
     let owner_id = owner.map(|root| root.id.clone());
     let mut placed = std::collections::BTreeSet::new();
-    let mut owners = std::collections::HashMap::new();
-    for definition in &rows.product_definitions {
-        for id in &definition.occurrences {
-            owners.entry(id).or_insert(&definition.id);
-        }
-    }
     for occurrence in &rows.occurrences {
-        if owners.get(&occurrence.id).copied() != owner_id.as_ref()
+        if owners.get(&occurrence.id).map(|held| &held.id) != owner_id.as_ref()
             || occurrence.transform != Some(cadmpeg_ir::transform::Transform::identity())
             || occurrence.suppressed == Some(true)
             || occurrence.visible == Some(false)
@@ -194,7 +194,9 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
         };
         let mut bump = |id: &str| {
             if let Some(count) = counts.get_mut(id) {
-                *count += 1;
+                if let Some(next) = count.checked_add(1) {
+                    *count = next;
+                }
             }
             Ok(())
         };
@@ -250,9 +252,12 @@ fn creator_made_final_body(
     final_state: usize,
     inputs: &topology::Inputs<'_>,
 ) -> bool {
+    let Some(after_ordinal) = ordinal.checked_add(1) else {
+        return false;
+    };
     let (Ok(before), Ok(after), Ok(last)) = (
         inputs.parts(ordinal),
-        inputs.parts(ordinal + 1),
+        inputs.parts(after_ordinal),
         inputs.parts(final_state),
     ) else {
         return false;
@@ -279,7 +284,10 @@ pub(super) fn part_bodies(
     let last = inputs.parts(final_state).ok();
     let mut claims = Vec::new();
     for &ordinal in creators {
-        let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1)) else {
+        let Some(after_ordinal) = ordinal.checked_add(1) else {
+            continue;
+        };
+        let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(after_ordinal)) else {
             continue;
         };
         for (native, name) in after.iter().filter(|(id, _)| !before.contains_key(*id)) {
@@ -658,10 +666,12 @@ fn studio_in(
         match decoded {
             Ok(mut decoded) => {
                 if depth > 0 {
-                    let label = assembly::component_label(&step_path);
-                    for loss in &mut decoded.body.losses {
-                        loss.message.insert_str(0, &label);
-                    }
+                    decoded.body.losses = decoded
+                        .body
+                        .losses
+                        .into_iter()
+                        .map(|loss| assembly::of_component(loss, &step_path))
+                        .collect();
                 }
                 Some(Model::from_step(
                     decoded,
@@ -1064,8 +1074,10 @@ fn studio_in(
             read = design::Read::Frozen(snapshot);
         }
         if features::is_custom(feature) && suppressed == Ok(false) {
-            if let Ok(snapshot) = inputs.frozen(ordinal + 1) {
-                read = design::Read::Frozen(snapshot);
+            if let Some(after_ordinal) = ordinal.checked_add(1) {
+                if let Ok(snapshot) = inputs.frozen(after_ordinal) {
+                    read = design::Read::Frozen(snapshot);
+                }
             }
         }
         let assignment =
@@ -1130,22 +1142,26 @@ fn studio_in(
                 Some("extrude" | "revolve")
             )
         {
-            if let (Ok(before), Ok(after)) = (inputs.parts(ordinal), inputs.parts(ordinal + 1)) {
-                let made: Vec<_> = after
-                    .iter()
-                    .filter(|(key, _)| !before.contains_key(*key))
-                    .collect();
-                if let [(native, Some(part_name))] = made.as_slice() {
-                    let body = id("body", native);
-                    if single_body.is_none()
-                        && !part_bodies.contains_key(&ordinal)
-                        && !inputs
-                            .parts(features.len())
-                            .is_ok_and(|final_parts| final_parts.contains_key(*native))
-                    {
-                        report.push_coded(name, OnshapeLossCode::HistoricalPartName, format!("intermediate body {body} has name {part_name:?}, but no current body is matched to it"));
+            if let Some(after_ordinal) = ordinal.checked_add(1) {
+                if let (Ok(before), Ok(after)) =
+                    (inputs.parts(ordinal), inputs.parts(after_ordinal))
+                {
+                    let made: Vec<_> = after
+                        .iter()
+                        .filter(|(key, _)| !before.contains_key(*key))
+                        .collect();
+                    if let [(native, Some(part_name))] = made.as_slice() {
+                        let body = id("body", native);
+                        if single_body.is_none()
+                            && !part_bodies.contains_key(&ordinal)
+                            && !inputs
+                                .parts(features.len())
+                                .is_ok_and(|final_parts| final_parts.contains_key(*native))
+                        {
+                            report.push_coded(name, OnshapeLossCode::HistoricalPartName, format!("intermediate body {body} has name {part_name:?}, but no current body is matched to it"));
+                        }
+                        result = Some(vec![body.clone()]);
                     }
-                    result = Some(vec![body.clone()]);
                 }
             }
         }

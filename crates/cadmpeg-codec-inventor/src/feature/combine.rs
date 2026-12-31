@@ -41,6 +41,9 @@ pub(super) fn stated<'a>(
     let tools = members(tools, PmDcFeatureReferenceFamily::ObjectCollection)
         .and_then(|tools| tools.iter().map(body).collect::<Option<Vec<_>>>())
         .ok_or(TOOLS)?;
+    if tools.is_empty() {
+        return Err("slot 1 is an empty tool collection");
+    }
     if tools.contains(&target) {
         return Err("a tool body is the target body");
     }

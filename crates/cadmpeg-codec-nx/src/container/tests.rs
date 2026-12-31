@@ -6,6 +6,7 @@ use crate::test_support::test_prt::append_rmfastload_table;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::without_footer;
+use crate::test_support::test_streams::external_reference_stream_with_strings;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -466,6 +467,100 @@ fn container_ignores_non_canonical_external_references_entries() {
 }
 
 #[test]
+fn external_references_name_another_part_by_a_child_slot_or_a_later_part_name() {
+    let own = external_reference_stream_with_strings(&["own.prt", "code", "dir", "load"]);
+    let mut child_slot = own.clone();
+    // Slot zero of the record at offset 51 follows its count and marker.
+    child_slot[58] = 1;
+    let changed = |offset: usize, value: u8| {
+        let mut payload = own.clone();
+        payload[offset] = value;
+        payload
+    };
+    // The record at offset 51 does not start as a handle set, or states an
+    // entry that it does not hold.
+    let unreadable_record = changed(52, 1);
+    let missing_entry = changed(56, 3);
+    // The record region starts with another byte than zero.
+    let unreadable_directory = changed(24, 1);
+    let later_name =
+        external_reference_stream_with_strings(&["own.prt", "code", "dir", "Child.PRT"]);
+    let other_own_name = external_reference_stream_with_strings(&["item-7", "code", "dir", "load"]);
+    for (payloads, names_another) in [
+        (vec![own.clone()], Some(false)),
+        (vec![child_slot], Some(true)),
+        (vec![own.clone(), later_name], Some(true)),
+        (vec![own.clone(), other_own_name], None),
+        (vec![unreadable_record], None),
+        (vec![missing_entry], None),
+        (vec![unreadable_directory], None),
+        (vec![own.clone(), b"no string table".to_vec()], None),
+        (vec![], None),
+    ] {
+        let entries: Vec<_> = [
+            "/Root/UG_PART/ExternalReferences",
+            "/Root/FastLoad/ExternalReferences",
+        ]
+        .into_iter()
+        .zip(payloads)
+        .collect();
+        let container = container::scan_bytes(prt_with_named_payloads(&entries)).unwrap();
+        assert_eq!(container.names_another_part(), names_another);
+    }
+}
+
+#[test]
+fn corpus_parts_state_whether_they_name_another_part() {
+    for (bytes, names_another, entries) in [
+        (
+            &include_bytes!("../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt")[..],
+            false,
+            6,
+        ),
+        (
+            &include_bytes!("../../../../corpus/nist-pmi/nx/NIST mtc crada assembly.prt")[..],
+            true,
+            49,
+        ),
+    ] {
+        let container = container::scan_bytes(bytes).unwrap();
+        assert_eq!(container.names_another_part(), Some(names_another));
+        assert_eq!(container.external_reference_records().len(), entries);
+    }
+}
+
+#[test]
+fn an_extref_entry_states_its_handles_in_the_shortest_token() {
+    let record = |stated: &[u8], handles: usize, closing: &[u8]| {
+        let mut bytes = vec![1, 0, 0, 0, 0, 2, 1];
+        bytes.extend_from_slice(&[0; 16]);
+        bytes.push(1);
+        bytes.extend_from_slice(stated);
+        bytes.extend([0xe0, 0, 0, 0, 7].repeat(handles));
+        bytes.extend_from_slice(closing);
+        bytes
+    };
+    for (stated, handles, closing, complete) in [
+        (&[0x7f][..], 126, &[0x7f][..], true),
+        (&[0x80, 0x7f], 127, &[0x80, 0x7f], true),
+        (&[0x81, 0x2c], 300, &[0x81, 0x2c], true),
+        (&[0x8f, 0xff], 4095, &[0x8f, 0xff], true),
+        // A count beyond the two-byte form.
+        (&[0x90, 0x10, 0x00], 4096, &[0x90, 0x10, 0x00], false),
+        // One byte holds this count.
+        (&[0x80, 0x7e], 126, &[0x80, 0x7e], false),
+        (&[0x80, 0x7f], 127, &[0x80, 0x80], false),
+        (&[0x01], 0, &[0x01], false),
+    ] {
+        let bytes = record(stated, handles, closing);
+        let parsed = super::extref_entries::parse_record(&bytes).expect("a handle-set record");
+        assert_eq!(parsed.complete, complete, "{stated:02x?}");
+        let read = parsed.entries.first().map(|entry| entry.handle_bytes.len());
+        assert_eq!(read, complete.then_some(handles * 5));
+    }
+}
+
+#[test]
 fn an_extref_record_keeps_its_readable_entries_before_bytes_of_another_form() {
     let stream = crate::test_support::test_streams::external_reference_stream();
     // Record 6 has bytes 51..97: a marker, the count, one entry and the closing marker.
@@ -537,7 +632,7 @@ fn extref_record_parses_all_entries_when_declared_count_exceeds_two() {
         "must parse both entries of declared_count=3"
     );
     assert_eq!(records[0].entry_ordinal, 0);
-    assert_eq!(records[0].id_slots, [0, 1, 2, 3]);
+    assert_eq!(records[0].id_slots, [4, 1, 2, 3]);
     assert_eq!(records[0].offset, 51);
     assert_eq!(records[1].entry_ordinal, 1);
     assert_eq!(records[1].id_slots, [1, 2, 3, 0]);

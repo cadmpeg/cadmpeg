@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! U3D and 3D PDF container detection, opening, and `cadmpeg inspect` summary.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{
@@ -12,18 +14,23 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{ContainerKind, ContainerSummary};
+use cadmpeg_pdf::{
+    OtherPdfStream, Pdf3dAnnotation, Pdf3dView, PdfCalloutAnnotation, PdfExtraction, PdfHeader,
+    StreamEmbedding, Target3dFormat,
+};
 
 use crate::dialect::{self, U3dDialect};
 use crate::loss::U3dLossCode;
-use crate::pdf::{self, PdfHeader, U3dEmbedding};
 use crate::u3d::{self, ParsedU3dStream, U3dBlockKind, U3dFileHeader, MAX_U3D_BLOCK_WORK};
 
 /// One opened U3D stream with its parsed header and block inventory.
 pub(crate) struct OpenedU3dStream<'a> {
     pub(crate) object_id: Option<(u32, u32)>,
-    pub(crate) embedding: Option<U3dEmbedding>,
+    pub(crate) embedding: Option<StreamEmbedding>,
     pub(crate) pdf_compressed: bool,
     pub(crate) pdf_stored_len: usize,
+    pub(crate) page_label: Option<String>,
+    pub(crate) page_title: Option<String>,
     pub(crate) view: View<'a>,
     pub(crate) header: U3dFileHeader,
     pub(crate) parsed: ParsedU3dStream,
@@ -32,9 +39,39 @@ pub(crate) struct OpenedU3dStream<'a> {
 /// An opened standalone U3D stream or 3D PDF container.
 pub(crate) struct OpenedDocument<'a> {
     pub(crate) dialect: U3dDialect,
-    pub(crate) pdf_header: Option<PdfHeader>,
+    /// The PDF document around the streams, without the extracted streams.
+    pub(crate) pdf: Option<PdfExtraction<'a>>,
     pub(crate) streams: Vec<OpenedU3dStream<'a>>,
+    pub(crate) failed_stream_count: usize,
     pub(crate) losses: Vec<LossNote>,
+}
+
+impl OpenedDocument<'_> {
+    pub(crate) fn pdf_header(&self) -> Option<&PdfHeader> {
+        self.pdf.as_ref().map(|pdf| &pdf.header)
+    }
+
+    pub(crate) fn unsupported_streams(&self) -> &[OtherPdfStream] {
+        self.pdf
+            .as_ref()
+            .map_or(&[], |pdf| &pdf.unsupported_streams)
+    }
+
+    pub(crate) fn annotations(&self) -> &[Pdf3dAnnotation] {
+        self.pdf.as_ref().map_or(&[], |pdf| &pdf.annotations)
+    }
+
+    pub(crate) fn views(&self) -> &[Pdf3dView] {
+        self.pdf.as_ref().map_or(&[], |pdf| &pdf.views)
+    }
+
+    pub(crate) fn callouts(&self) -> &[PdfCalloutAnnotation] {
+        self.pdf.as_ref().map_or(&[], |pdf| &pdf.callouts)
+    }
+
+    pub(crate) fn unresolved_link_count(&self) -> usize {
+        self.pdf.as_ref().map_or(0, |pdf| pdf.unresolved_link_count)
+    }
 }
 
 /// Prefix detection for standalone U3D streams and 3D PDFs carrying U3D.
@@ -42,7 +79,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
     if u3d::looks_like_u3d_header(prefix.window()) {
         return Ok(Confidence::High);
     }
-    pdf::detect_pdf(ctx, prefix)
+    cadmpeg_pdf::detect_pdf(ctx, prefix, Target3dFormat::U3d, u3d::looks_like_u3d_header)
 }
 
 /// Whole-input detection for standalone U3D streams and 3D PDFs carrying U3D.
@@ -70,30 +107,47 @@ pub(crate) fn open<'a>(
         let parsed = u3d::parse_stream(root, &header, &budget, &mut losses);
         return Ok(OpenedDocument {
             dialect: U3dDialect::Stream,
-            pdf_header: None,
+            pdf: None,
             streams: vec![OpenedU3dStream {
                 object_id: None,
                 embedding: None,
                 pdf_compressed: false,
                 pdf_stored_len: root.window().len(),
+                page_label: None,
+                page_title: None,
                 view: root,
                 header,
                 parsed,
             }],
+            failed_stream_count: 0,
             losses,
         });
     }
 
-    if pdf::parse_pdf_header(root.window()).is_some() {
-        let mut losses = Vec::new();
-        let pdf_doc = pdf::extract_u3d_streams(ctx, root, &mut losses)?;
-        if pdf_doc.u3d_streams.is_empty() && pdf_doc.declared_u3d_annotations == 0 {
+    if cadmpeg_pdf::parse_pdf_header(root.window()).is_some() {
+        let mut pdf = cadmpeg_pdf::extract_3d_document(
+            ctx,
+            root,
+            Target3dFormat::U3d,
+            u3d::looks_like_u3d_header,
+            |bytes| bytes.starts_with(b"PRC"),
+        )?;
+        let mut losses: Vec<LossNote> = pdf
+            .diagnostics
+            .iter()
+            .map(|diagnostic| {
+                U3dLossCode::for_pdf(&diagnostic.kind).note(diagnostic.message.clone())
+            })
+            .collect();
+        if pdf.streams.is_empty() && pdf.declared_target_annotations == 0 {
             return Err(CodecError::WrongFormat(
                 "PDF document contains no embedded U3D stream".into(),
             ));
         }
-        let mut streams = Vec::with_capacity(pdf_doc.u3d_streams.len());
-        for extracted in pdf_doc.u3d_streams {
+        let mut failed_stream_count = pdf.failed_stream_ids.len();
+        let mut streams = Vec::with_capacity(pdf.streams.len());
+        for mut extracted in std::mem::take(&mut pdf.streams) {
+            extracted.payload = u3d::trim_to_declared_size(extracted.payload);
             match u3d::parse_file_header(extracted.payload, &mut losses) {
                 Ok(header) => {
                     let budget = WorkBudget::new(MAX_U3D_BLOCK_WORK);
@@ -104,6 +158,8 @@ pub(crate) fn open<'a>(
                         embedding: Some(extracted.embedding),
                         pdf_compressed: extracted.compressed,
                         pdf_stored_len: extracted.stored_len,
+                        page_label: extracted.page_label,
+                        page_title: extracted.page_title,
                         view: extracted.payload,
                         header,
                         parsed,
@@ -111,17 +167,26 @@ pub(crate) fn open<'a>(
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
+                    failed_stream_count = failed_stream_count
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("u3d failed stream count overflow"))?;
+                    let owner = match extracted.object_id {
+                        Some((obj, gen_num)) => {
+                            format!("obj {obj} {gen_num} (offset {})", extracted.stream_offset)
+                        }
+                        None => format!("offset {}", extracted.stream_offset),
+                    };
                     losses.push(U3dLossCode::PdfStreamUnreadable.note(format!(
-                        "embedded U3D stream at PDF offset {} has unreadable header: {error}",
-                        extracted.stream_offset
+                        "embedded U3D stream in {owner} has unreadable header: {error}"
                     )));
                 }
             }
         }
         return Ok(OpenedDocument {
             dialect: U3dDialect::Pdf3d,
-            pdf_header: Some(pdf_doc.header),
+            pdf: Some(pdf),
             streams,
+            failed_stream_count,
             losses,
         });
     }
@@ -141,10 +206,10 @@ pub(crate) fn summary(
     let mut entries = Vec::new();
     let mut notes = Vec::new();
 
-    if let Some(pdf_header) = &opened.pdf_header {
+    if let Some(pdf) = &opened.pdf {
         declared.push((
             cadmpeg_core::nonblank_const!("pdf_version"),
-            pdf_header.version.clone(),
+            pdf.header.version.clone(),
         ));
         declared.push((
             cadmpeg_core::nonblank_const!("u3d_stream_count"),
@@ -160,7 +225,7 @@ pub(crate) fn summary(
         }
         notes.push(format!(
             "3D PDF {} container with {} readable U3D stream(s)",
-            pdf_header.version,
+            pdf.header.version,
             opened.streams.len()
         ));
     }
@@ -192,6 +257,12 @@ pub(crate) fn summary(
             let mut attrs = BTreeMap::new();
             if let Some(embedding) = stream.embedding {
                 attrs.insert("embedding".to_owned(), embedding.as_str().to_owned());
+            }
+            if let Some(label) = &stream.page_label {
+                attrs.insert("page_label".to_owned(), label.clone());
+            }
+            if let Some(title) = &stream.page_title {
+                attrs.insert("page_title".to_owned(), title.clone());
             }
             attrs.insert(
                 "version".to_owned(),
@@ -288,6 +359,10 @@ pub(crate) fn summary(
             stream.parsed.mesh_declarations.len(),
             stream.header.file_size
         ));
+    }
+
+    if let Some(pdf) = &opened.pdf {
+        entries.extend(pdf.container_entries());
     }
 
     let container_kind = match opened.dialect {

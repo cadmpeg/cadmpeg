@@ -2,8 +2,8 @@
 //! Bounded lines and circular arcs in a plane, and distances to them.
 
 use super::{
-    joined_bounds, line_circle_intersections, line_projection_parameter, orientation,
-    point_segment_distance, ray_crosses, same_circle,
+    joined_bounds, line_circle_contacts, line_projection_parameter, orientation,
+    point_segment_distance, ray_crosses, same_circle, LineCircleContacts,
 };
 use crate::math::portable::Portable;
 use crate::math::Point2;
@@ -78,6 +78,19 @@ impl PlanarSegment {
                 start_angle,
                 end_angle,
             } => on_circle(*center, radius.get(), start_angle.midpoint(*end_angle)),
+        }
+    }
+
+    /// The length of the line, or the radius times the sweep of the arc.
+    pub fn length(&self) -> f64 {
+        match *self {
+            Self::Line { start, end } => gap(start, end),
+            Self::Arc {
+                radius,
+                start_angle,
+                end_angle,
+                ..
+            } => radius.get() * (end_angle - start_angle).abs(),
         }
     }
 
@@ -316,11 +329,18 @@ impl PlanarSegment {
         }
         let mut points = [None; 2];
         let mut count = 0;
-        let Some(crossings) = line_circle_intersections(start, end, *center, radius) else {
-            return Some(points);
+        let contact = EPS_CROSSING * radius;
+        let (crossings, is_touch) = match line_circle_contacts(start, end, *center, radius, contact)
+        {
+            LineCircleContacts::None => return Some(points),
+            LineCircleContacts::Touch(_, point) => ([point, point], true),
+            LineCircleContacts::Crossings(pair) => (pair.map(|(_, crossing)| crossing), false),
         };
-        let crossings = crossings.map(|(_, crossing)| crossing);
-        let allowance = crossing_allowance(*center, radius, crossings.map(FinitePoint2::get));
+        let allowance = if is_touch {
+            contact
+        } else {
+            crossing_allowance(*center, radius, crossings.map(FinitePoint2::get))
+        };
         let chord = FinitePoint2::new(start).zip(FinitePoint2::new(end));
         for crossing in crossings {
             let point = crossing.get();

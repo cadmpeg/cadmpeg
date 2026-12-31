@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::body::tests::{occurrence, scope, Document};
+use super::super::body::tests::{noted_with, occurrence, scope, Document};
 use super::*;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignPlacedOccurrences;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -12,6 +12,7 @@ fn placing(kind: DesignFeatureKind, keys: &[&str], unjoined: &[u64]) -> DesignPa
     scope.placed_occurrences = Some(DesignPlacedOccurrences {
         occurrences: keys.iter().map(|key| occurrence(key)).collect(),
         unjoined: unjoined.to_vec(),
+        mirror_seed: None,
     });
     scope
 }
@@ -31,6 +32,54 @@ fn set(operation: FeatureOperation) -> (Vec<OccurrenceId>, NativeOptions) {
     };
     assert_eq!(kind(&set.source_settings), "DerivedInstance");
     (set.occurrences, set.native_options)
+}
+
+#[test]
+fn a_copy_that_joins_no_occurrence_is_a_placement_with_its_stored_operands() {
+    let mut scope = scope(DesignFeatureKind::CopyPaste);
+    scope.occurrence_transfer_intent = Some(DesignOccurrenceTransferIntent {
+        mode: DesignOccurrenceTransferMode::Copy,
+        relation_record_index: Some(10),
+        occurrence_record_index: Some(11),
+        component_record_index: Some(12),
+        source_owner_component_record_index: None,
+        target_owner_collection_record_index: None,
+        target_owner_component_record_index: Some(13),
+        source_transform: Some(SketchPlacementMatrix::IDENTITY),
+        target_transform: None,
+    });
+    let mut placed = scope.clone();
+    let intent = placed.occurrence_transfer_intent.as_mut().unwrap();
+    intent.target_transform = Some(SketchPlacementMatrix::IDENTITY);
+    let placed = Document::new([placed]).occurrences(&["a"]).stated();
+    assert!(placed.lost("the copied occurrence") && !placed.lost("the pasted placement"));
+
+    let stated = Document::new([scope]).occurrences(&["a"]).stated();
+    assert!(stated.lost("the copied occurrence") && stated.lost("the pasted placement"));
+    assert!(stated.operation.places_occurrences());
+    let FeatureOperation::Unresolved {
+        family,
+        native_options,
+        source_settings,
+    } = stated.operation
+    else {
+        panic!("expected an unresolved placement")
+    };
+    assert_eq!(family, OperationFamily::Place);
+    assert!(source_settings.is_empty());
+    for (key, value) in [
+        (cadmpeg_ir::codec_name!("f3d:relation"), 10),
+        (cadmpeg_ir::codec_name!("f3d:occurrence"), 11),
+        (cadmpeg_ir::codec_name!("f3d:component"), 12),
+        (cadmpeg_ir::codec_name!("f3d:target_owner"), 13),
+    ] {
+        assert_eq!(
+            native_options.get(&key),
+            Some(&NativeOption::Integer(Dimension::Literal(value)))
+        );
+    }
+    assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:source_transform_cm")));
+    assert_eq!(native_options.len(), 5);
 }
 
 #[test]
@@ -488,6 +537,254 @@ fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
     }
 }
 
+/// A step of a component-mirror item that places `result`, the copy of `seed`
+/// with the axis signs `turn` moved to x = `at` cm, across the plane x = 5 cm
+/// that record 41 selects.
+fn mirror_step(seed: Option<&str>, result: &str, turn: [f64; 3], at: f64) -> DesignParameterScope {
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
+        DesignComponentMirrorPlane, DesignComponentMirrorStep, DesignDerivedInstanceConstruction,
+        DesignDerivedInstancePlacement, DesignDerivedInstanceReference,
+        DesignDerivedInstanceSourcePlacement,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    let mut scope = placing(DesignFeatureKind::DerivedInstance, &[result], &[]);
+    scope.placed_occurrences.as_mut().unwrap().mirror_seed = seed.map(occurrence);
+    let moved = |[i, j, k]: [f64; 3], x: f64| {
+        let mut rows = [
+            [i, 0.0, 0.0, 0.0],
+            [0.0, j, 0.0, 0.0],
+            [0.0, 0.0, k, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        rows[0][3] = x;
+        DesignDerivedInstancePlacement::Matrix {
+            value: rows.map(|row| row.map(|value| value.try_into().unwrap())),
+            offset: 0,
+        }
+    };
+    if let DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
+        *slot = Some(DesignDerivedInstanceConstruction {
+            reference: DesignDerivedInstanceReference::plain(40),
+            placements: vec![DesignDerivedInstanceSourcePlacement {
+                reference: DesignDerivedInstanceReference::plain(70),
+                placement: moved(turn, at),
+            }],
+            auxiliary_pairs: Vec::new(),
+            repeated_references: Vec::new(),
+            primary_reference: DesignDerivedInstanceReference::plain(70),
+            context_placement: moved([1.0; 3], 2.0),
+            trailer_guid: "00000000-0000-0000-0000-000000000000"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            sources: Vec::new(),
+            component_mirror: Some(DesignComponentMirrorStep {
+                seed_path: Vec::new(),
+                plane: Some(DesignComponentMirrorPlane {
+                    selection_record_index: 41,
+                    identity: None,
+                    placement: [
+                        [0.0, 0.0, 1.0, 5.0],
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ]
+                    .try_into()
+                    .unwrap(),
+                }),
+            }),
+        });
+    }
+    scope
+}
+
+#[test]
+fn a_mirror_step_states_its_seed_its_plane_and_its_result() {
+    use super::super::body::tests::picks;
+    use cadmpeg_ir::design::selection::{PickContext, StepRef};
+    const FRAME: F3dLossCode = F3dLossCode::FeatureMirrorPlaneFrameAssumed;
+    let turned = [-1.0, 1.0, -1.0];
+    for (turn, at, resolves, assumed) in [
+        (turned, 8.0, true, false),
+        ([1.0, -1.0, -1.0], 8.0, true, true),
+        (turned, 7.0, false, false),
+    ] {
+        let stated = Document::new([mirror_step(Some("a"), "b", turn, at)])
+            .occurrences(&["a", "b"])
+            .stated();
+        assert_eq!(stated.marked, !resolves);
+        assert_eq!(
+            stated.losses.iter().any(|loss| loss.code == FRAME.kind()),
+            assumed
+        );
+        let FeatureOperation::MirrorComponents(mirror) = stated.operation else {
+            panic!("expected a component mirror")
+        };
+        let [seed] = picks(&mirror.seeds) else {
+            panic!("one seed")
+        };
+        assert_eq!(seed.target, PickTarget::Component);
+        let Some(PickContext::Occurrence(path)) = &seed.context else {
+            panic!("the seed names an occurrence")
+        };
+        assert_eq!(
+            path.0.last().unwrap().occurrence,
+            StepRef::Occurrence(occurrence("a"))
+        );
+        let [result] = mirror.results.as_slice() else {
+            panic!("one result")
+        };
+        assert_eq!(result.occurrence, occurrence("b"));
+        assert!(result.orientation.is_none());
+        assert_eq!(kind(&mirror.source_settings), "DerivedInstance");
+        assert_eq!(mirror.plane.inputs.len(), 1);
+        assert_eq!(mirror.plane.resolved.is_some(), resolves);
+        if let Some(plane) = mirror.plane.resolved {
+            assert_eq!(
+                plane.origin.get(),
+                cadmpeg_ir::math::Point3::new(50.0, 0.0, 0.0)
+            );
+            assert_eq!(*plane.normal.as_raw(), Vector3::new(1.0, 0.0, 0.0));
+        }
+    }
+}
+
+/// The component that holds seed and copy has two occurrences. The second is
+/// turned by 90 degrees about z and stands at x = 30 mm in the component of the
+/// feature. The path of the seed names it.
+#[test]
+fn a_mirror_in_a_placed_component_states_its_plane_in_the_component_of_the_feature() {
+    use super::super::body::tests::picks;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+    use cadmpeg_ir::design::selection::PickContext;
+    let mut step = mirror_step(Some("3"), "4", [-1.0, 1.0, -1.0], 8.0);
+    if let DesignScopePayloadMut::DerivedInstance(Some(stored)) = step.payload_mut() {
+        stored.component_mirror.as_mut().unwrap().seed_path = ["2", "3"]
+            .map(|key| DesignOccurrenceKey::try_from(key.to_owned()).unwrap())
+            .to_vec();
+    }
+    let mut document = Document::new([step]).occurrences(&["1", "2"]);
+    let holder = ProductDefinitionId::mint("f3d:model:component#holder").unwrap();
+    let part = ProductDefinitionId::mint("f3d:model:component#part").unwrap();
+    for placed in &mut document.occurrences {
+        placed.prototype = holder.clone();
+    }
+    document.occurrences[1].transform = Transform::affine([
+        [0.0, -1.0, 0.0, 30.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    let mut definition = ProductDefinition::new(holder, Storage::Embedded);
+    for key in ["3", "4"] {
+        definition.occurrences.push(occurrence(key));
+        document
+            .occurrences
+            .push(Occurrence::new(occurrence(key), part.clone(), None));
+    }
+    document.definitions.push(definition);
+    document
+        .definitions
+        .push(ProductDefinition::new(part, Storage::Embedded));
+    let stated = document.stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureMirrorPlaneFrameAssumed,
+        "the placement of that component"
+    ));
+    let FeatureOperation::MirrorComponents(mirror) = stated.operation else {
+        panic!("expected a component mirror")
+    };
+    let [seed] = picks(&mirror.seeds) else {
+        panic!("one seed")
+    };
+    assert_eq!(
+        seed.context,
+        Some(PickContext::Occurrence(
+            [occurrence("2"), occurrence("3")].into_iter().collect()
+        ))
+    );
+    let plane = mirror.plane.resolved.expect("the mirror plane");
+    assert_eq!(
+        plane.origin.get(),
+        cadmpeg_ir::math::Point3::new(30.0, 50.0, 0.0)
+    );
+    assert_eq!(*plane.normal.as_raw(), Vector3::new(0.0, 1.0, 0.0));
+}
+
+#[test]
+fn a_mirror_across_a_work_plane_of_another_component_names_that_component() {
+    use super::super::body::tests::mirror_plane_placement::{
+        owner, placed_at, with_part, PART_UUID, ROOT_UUID,
+    };
+    use super::super::body::tests::{datum, picks, work_plane};
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::selection::PickContext;
+    for (uuid, context) in [
+        (PART_UUID, Some(PickContext::Occurrence(placed_at("part")))),
+        (ROOT_UUID, None),
+    ] {
+        let mut step = mirror_step(Some("a"), "b", [-1.0, 1.0, -1.0], 8.0);
+        if let DesignScopePayloadMut::DerivedInstance(Some(stored)) = step.payload_mut() {
+            let mirror = stored.component_mirror.as_mut().unwrap();
+            mirror.plane.as_mut().unwrap().identity = Some(900);
+        }
+        let mut plane = work_plane(901);
+        plane.product_owner = Some(owner(uuid));
+        let mut document = with_part(Document::new([step, plane]), false, &["part", "a", "b"]);
+        let seed = ProductDefinitionId::mint("f3d:model:component#seed").unwrap();
+        for occurrence in &mut document.occurrences[1..] {
+            occurrence.prototype = seed.clone();
+        }
+        document
+            .definitions
+            .push(ProductDefinition::new(seed, Storage::Embedded));
+        document
+            .records
+            .design_types
+            .push(crate::test_support::origin_types::plane_row(
+                "f3d:Design/MetaStream.dat",
+                900,
+            ));
+        let FeatureOperation::MirrorComponents(mirror) = document.stated().operation else {
+            panic!("expected a component mirror")
+        };
+        let Some(InputReference::Picks(selection)) = &mirror.plane.inputs[0].reference else {
+            panic!("expected a picked plane")
+        };
+        let [pick] = picks(selection) else {
+            panic!("one plane")
+        };
+        assert_eq!(pick.target, datum(&work_plane(901)));
+        assert_eq!(pick.context, context);
+    }
+}
+
+#[test]
+fn a_mirror_step_without_a_seed_places_its_occurrence() {
+    let stated = Document::new([mirror_step(None, "b", [-1.0, 1.0, -1.0], 8.0)])
+        .occurrences(&["a", "b"])
+        .stated();
+    let FeatureOperation::Place(place) = stated.operation else {
+        panic!("expected a place")
+    };
+    assert_eq!(place.occurrence, occurrence("b"));
+}
+
+#[test]
+fn a_mirror_step_without_a_path_to_its_seed_charges_the_seed() {
+    let stated = Document::new([mirror_step(Some("lost"), "b", [-1.0, 1.0, -1.0], 8.0)])
+        .occurrences(&["a", "b"])
+        .stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureDesignOperandOmitted,
+        "the mirrored component"
+    ));
+    assert!(matches!(stated.operation, FeatureOperation::Place(_)));
+}
+
 #[test]
 fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
     use cadmpeg_f3d_native::records::xref::{XrefPlacementSource, XrefReference};
@@ -518,6 +815,7 @@ fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        nested_contained_poses: Vec::new(),
         hidden_contained: Vec::new(),
     };
     let named = |label: Option<&str>, stored: Option<&str>| {
@@ -643,6 +941,7 @@ fn reparent_pass_two_does_not_override_pass_one_ambiguity() {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        nested_contained_poses: Vec::new(),
         hidden_contained: Vec::new(),
     };
     let group = DesignNewComponent {

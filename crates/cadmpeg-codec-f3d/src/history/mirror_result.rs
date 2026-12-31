@@ -1,52 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The plane of a Mirror that the faces of its result select.
 
-use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use super::selection::{mirror_planes_coincident, HistoricalMirrorPlane};
-use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::keyed_rows::sized_unique_rows;
-use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
+use super::topology_rows::FacePlanes;
+use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
+use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_ir::math::Vector3;
 
 /// The least volume that three unit normals span when they are independent.
 const MIN_NORMAL_VOLUME: f64 = 1.0e-3;
 
-/// The planes of the faces of one state.
-struct FacePlanes<'a> {
-    surfaces: FastMap<i64, Option<i64>>,
-    planes: FastMap<i64, Option<&'a AsmHistoricalPlane>>,
-}
-
-impl<'a> FacePlanes<'a> {
-    fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        Self {
-            surfaces: sized_unique_rows(
-                topology.face_surfaces.len(),
-                topology
-                    .face_surfaces
-                    .iter()
-                    .map(|binding| (binding.entity, binding.carrier)),
-            ),
-            planes: sized_unique_rows(
-                topology.surface_planes.len(),
-                topology
-                    .surface_planes
-                    .iter()
-                    .map(|plane| (plane.surface, plane)),
-            ),
-        }
-    }
-
-    /// The plane of `face`, `None` for a curved face.
-    fn plane(&self, face: i64) -> Option<HistoricalMirrorPlane> {
-        let surface = (*self.surfaces.get(&face)?)?;
-        let plane = (*self.planes.get(&surface)?)?;
-        Some(HistoricalMirrorPlane {
-            origin: plane.origin,
-            normal: plane.normal,
-        })
-    }
+fn mirror_plane(planes: &FacePlanes<'_>, face: i64) -> Option<HistoricalMirrorPlane> {
+    let plane = planes.plane(face)?;
+    Some(HistoricalMirrorPlane {
+        origin: plane.origin,
+        normal: plane.normal,
+    })
 }
 
 /// `plane` reflected in `mirror`, whose normal is a unit vector.
@@ -58,7 +28,14 @@ fn reflected(
     let along = plane.normal.dot(mirror.normal);
     HistoricalMirrorPlane {
         origin: plane.origin.translated(mirror.normal, -2.0 * distance),
-        normal: plane.normal - mirror.normal.scale(2.0 * along),
+        normal: {
+            let flip = mirror.normal.scale(2.0 * along);
+            Vector3::new(
+                plane.normal.x - flip.x,
+                plane.normal.y - flip.y,
+                plane.normal.z - flip.z,
+            )
+        },
     }
 }
 
@@ -89,7 +66,8 @@ pub(super) fn plane(
     named: &[i64],
     before: &AsmHistoricalTopology,
     after: &AsmHistoricalTopology,
-) -> Option<HistoricalMirrorPlane> {
+    work: &WorkBudget,
+) -> Result<Option<HistoricalMirrorPlane>, BudgetExhausted> {
     let old = FacePlanes::new(before);
     let new = FacePlanes::new(after);
     let held = before.faces.iter().copied().collect::<FastSet<_>>();
@@ -97,19 +75,18 @@ pub(super) fn plane(
         .faces
         .iter()
         .filter(|face| !held.contains(*face))
-        .filter_map(|face| new.plane(*face))
+        .filter_map(|face| mirror_plane(&new, *face))
         .collect::<Vec<_>>();
     if !meet_in_a_point(&added) {
-        return None;
+        return Ok(None);
     }
     let sources = before
         .faces
         .iter()
-        .filter_map(|face| old.plane(*face))
+        .filter_map(|face| mirror_plane(&old, *face))
         .collect::<Vec<_>>();
-    let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
     let mut selected: Option<HistoricalMirrorPlane> = None;
-    for candidate in named.iter().filter_map(|face| old.plane(*face)) {
+    for candidate in named.iter().filter_map(|face| mirror_plane(&old, *face)) {
         if selected
             .as_ref()
             .is_some_and(|plane| mirror_planes_coincident(plane, &candidate))
@@ -119,7 +96,7 @@ pub(super) fn plane(
         let mut fits = true;
         for face in &added {
             if !work.charge_by(sources.len()) {
-                return None;
+                return Err(BudgetExhausted);
             }
             let source = reflected(face, &candidate);
             if !sources
@@ -131,10 +108,10 @@ pub(super) fn plane(
             }
         }
         if fits && selected.replace(candidate).is_some() {
-            return None;
+            return Ok(None);
         }
     }
-    selected
+    Ok(selected)
 }
 
 #[cfg(test)]

@@ -1569,3 +1569,187 @@ fn face_overriding_styled_item_keeps_body_styled_item_active_and_typed() {
     }
     assert_valid(result.ir());
 }
+
+#[test]
+fn invisibility_hides_typed_styled_item_reference() {
+    let result = decode_inline(
+        "#1=COLOUR_RGB('red',1.,0.,0.);
+#2=SURFACE_STYLE_RENDERING(#1,$,$,$,$,$);
+#3=PRESENTATION_STYLE_ASSIGNMENT((#2));
+#4=STYLED_ITEM('',(#3),#5);
+#5=(ADVANCED_FACE() FACE_SURFACE());
+#6=INVISIBILITY((STYLED_ITEM(#4)));",
+    );
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
+    assert_eq!(
+        result.ir().model.appearance_bindings[0].visible,
+        Some(false),
+        "INVISIBILITY wrapping STYLED_ITEM(#4) in a typed select must hide the binding"
+    );
+}
+
+#[test]
+fn incompatible_style_branch_is_not_claimed_as_decoded() {
+    let result = decode_inline(
+        "#1=COLOUR_RGB('red',1.,0.,0.);
+#2=COLOUR_RGB('blue',0.,0.,1.);
+#3=CURVE_STYLE('',#1,$,$);
+#4=SURFACE_STYLE_RENDERING(#2,$,$,$,$,$);
+#5=PRESENTATION_STYLE_ASSIGNMENT((#3,#4));
+#6=STYLED_ITEM('',(#5),#7);
+#7=(ADVANCED_FACE() FACE_SURFACE());",
+    );
+    assert_sole_opaque_color(result.ir(), 0.0, 0.0, 1.0);
+    for id in [1u64, 3] {
+        assert!(
+            crate::test_support::retains_record_number(result.ir(), id),
+            "incompatible curve style record #{id} must not be silently claimed as decoded"
+        );
+    }
+}
+
+#[test]
+fn curve_bounded_and_linear_extrusion_surfaces_use_surface_style_domain() {
+    use super::StyleDomain;
+    let domain_cases = [
+        // Points and vertices
+        ("CARTESIAN_POINT", StyleDomain::Point),
+        ("APLL_POINT", StyleDomain::Point),
+        ("APLL_POINT_WITH_SURFACE", StyleDomain::Point),
+        ("VERTEX_POINT", StyleDomain::Point),
+        ("VERTEX_SHELL", StyleDomain::Point),
+        // Surfaces, faces, shells, and solids
+        ("ADVANCED_FACE", StyleDomain::Surface),
+        ("FACE", StyleDomain::Surface),
+        ("FACE_SURFACE", StyleDomain::Surface),
+        ("ORIENTED_FACE", StyleDomain::Surface),
+        ("SUBFACE", StyleDomain::Surface),
+        ("COMPLEX_TRIANGULATED_FACE", StyleDomain::Surface),
+        ("TESSELLATED_FACE", StyleDomain::Surface),
+        ("TRIANGULATED_FACE", StyleDomain::Surface),
+        ("PLANE", StyleDomain::Surface),
+        ("CYLINDER", StyleDomain::Surface),
+        ("CYLINDRICAL_SURFACE", StyleDomain::Surface),
+        ("CONE", StyleDomain::Surface),
+        ("CONICAL_SURFACE", StyleDomain::Surface),
+        ("ECCENTRIC_CONE", StyleDomain::Surface),
+        ("RIGHT_CIRCULAR_CONE", StyleDomain::Surface),
+        ("RIGHT_CIRCULAR_CYLINDER", StyleDomain::Surface),
+        ("SPHERE", StyleDomain::Surface),
+        ("SPHERICAL_SURFACE", StyleDomain::Surface),
+        ("TORUS", StyleDomain::Surface),
+        ("DEGENERATE_TORUS", StyleDomain::Surface),
+        ("TOROIDAL_SURFACE", StyleDomain::Surface),
+        ("DEGENERATE_TOROIDAL_SURFACE", StyleDomain::Surface),
+        ("BEZIER_SURFACE", StyleDomain::Surface),
+        ("B_SPLINE_SURFACE", StyleDomain::Surface),
+        ("B_SPLINE_SURFACE_WITH_KNOTS", StyleDomain::Surface),
+        ("QUASI_UNIFORM_SURFACE", StyleDomain::Surface),
+        ("RATIONAL_B_SPLINE_SURFACE", StyleDomain::Surface),
+        ("UNIFORM_SURFACE", StyleDomain::Surface),
+        ("RECTANGULAR_TRIMMED_SURFACE", StyleDomain::Surface),
+        ("OFFSET_SURFACE", StyleDomain::Surface),
+        ("CURVE_BOUNDED_SURFACE", StyleDomain::Surface),
+        ("SURFACE_OF_LINEAR_EXTRUSION", StyleDomain::Surface),
+        ("SURFACE_OF_REVOLUTION", StyleDomain::Surface),
+        ("SURFACE_REPLICA", StyleDomain::Surface),
+        ("SHELL_BASED_SURFACE_MODEL", StyleDomain::Surface),
+        ("FACE_BASED_SURFACE_MODEL", StyleDomain::Surface),
+        ("TESSELLATED_SURFACE_SET", StyleDomain::Surface),
+        ("TRIANGULATED_SURFACE_SET", StyleDomain::Surface),
+        ("COMPLEX_TRIANGULATED_SURFACE_SET", StyleDomain::Surface),
+        ("CONNECTED_FACE_SET", StyleDomain::Surface),
+        ("CONNECTED_FACE_SUB_SET", StyleDomain::Surface),
+        ("SHELL_BASED_WIREFRAME_MODEL", StyleDomain::Surface),
+        ("OPEN_SHELL", StyleDomain::Surface),
+        ("CLOSED_SHELL", StyleDomain::Surface),
+        ("ORIENTED_OPEN_SHELL", StyleDomain::Surface),
+        ("ORIENTED_CLOSED_SHELL", StyleDomain::Surface),
+        ("TESSELLATED_SHELL", StyleDomain::Surface),
+        ("BREP_WITH_VOIDS", StyleDomain::Surface),
+        ("FACETED_BREP", StyleDomain::Surface),
+        ("MANIFOLD_SOLID_BREP", StyleDomain::Surface),
+        ("CSG_SOLID", StyleDomain::Surface),
+        ("EXTRUDED_AREA_SOLID", StyleDomain::Surface),
+        ("REVOLVED_AREA_SOLID", StyleDomain::Surface),
+        ("TESSELLATED_SOLID", StyleDomain::Surface),
+        // Curves and edges (including Review 2 & 3 exceptions)
+        ("LINE", StyleDomain::Curve),
+        ("POLYLINE", StyleDomain::Curve),
+        ("CIRCLE", StyleDomain::Curve),
+        ("ELLIPSE", StyleDomain::Curve),
+        ("HYPERBOLA", StyleDomain::Curve),
+        ("PARABOLA", StyleDomain::Curve),
+        ("PCURVE", StyleDomain::Curve),
+        ("TRIMMED_CURVE", StyleDomain::Curve),
+        ("OFFSET_CURVE_2D", StyleDomain::Curve),
+        ("OFFSET_CURVE_3D", StyleDomain::Curve),
+        ("CURVE_REPLICA", StyleDomain::Curve),
+        ("BEZIER_CURVE", StyleDomain::Curve),
+        ("B_SPLINE_CURVE", StyleDomain::Curve),
+        ("B_SPLINE_CURVE_WITH_KNOTS", StyleDomain::Curve),
+        ("QUASI_UNIFORM_CURVE", StyleDomain::Curve),
+        ("RATIONAL_B_SPLINE_CURVE", StyleDomain::Curve),
+        ("UNIFORM_CURVE", StyleDomain::Curve),
+        ("COMPOSITE_CURVE", StyleDomain::Curve),
+        ("COMPOSITE_CURVE_ON_SURFACE", StyleDomain::Curve),
+        ("BOUNDARY_CURVE", StyleDomain::Curve),
+        (
+            "BOUNDARY_CURVE_OF_B_SPLINE_OR_RECTANGULAR_COMPOSITE_SURFACE",
+            StyleDomain::Curve,
+        ),
+        ("BOUNDED_SURFACE_CURVE", StyleDomain::Curve),
+        ("OUTER_BOUNDARY_CURVE", StyleDomain::Curve),
+        ("INTERSECTION_CURVE", StyleDomain::Curve),
+        ("SEAM_CURVE", StyleDomain::Curve),
+        ("SURFACE_CURVE", StyleDomain::Curve),
+        ("SURFACE_STYLE_SEGMENTATION_CURVE", StyleDomain::Curve),
+        ("EDGE", StyleDomain::Curve),
+        ("EDGE_CURVE", StyleDomain::Curve),
+        ("ORIENTED_EDGE", StyleDomain::Curve),
+        ("SUBEDGE", StyleDomain::Curve),
+        ("SEAM_EDGE", StyleDomain::Curve),
+        ("CONNECTED_EDGE_SET", StyleDomain::Curve),
+        ("CONNECTED_EDGE_SUB_SET", StyleDomain::Curve),
+        ("TESSELLATED_CURVE_SET", StyleDomain::Curve),
+        ("ANNOTATION_CURVE_OCCURRENCE", StyleDomain::Curve),
+        ("EDGE_BASED_WIREFRAME_MODEL", StyleDomain::Curve),
+        ("WIRE_SHELL", StyleDomain::Curve),
+    ];
+    for (entity, expected) in domain_cases {
+        let source = format!(
+            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('t'),'2;1');FILE_NAME('t','2026-07-14T00:00:00',('c'),('c'),'c','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#7={entity}('',$);ENDSEC;END-ISO-10303-21;"
+        );
+        let (exchange, _) =
+            crate::test_support::with_service_context(source.as_bytes(), crate::parse::parse_inner)
+                .expect("parses");
+        let got = crate::test_support::with_service_context(b"", |_, ctx| {
+            super::record_style_domain(
+                7,
+                &exchange,
+                &mut std::collections::BTreeSet::new(),
+                &mut std::collections::BTreeMap::new(),
+                ctx,
+            )
+            .expect("domain")
+        });
+        assert!(got == expected, "{entity}");
+    }
+    for (entity, (r, g, b)) in [
+        ("SURFACE_OF_LINEAR_EXTRUSION", (1.0, 0.0, 0.0)),
+        ("CURVE_BOUNDED_SURFACE", (1.0, 0.0, 0.0)),
+        ("COMPOSITE_CURVE_ON_SURFACE", (0.0, 0.0, 0.0)),
+        ("SURFACE_CURVE", (0.0, 0.0, 0.0)),
+    ] {
+        let result = decode_inline(&format!(
+            "#1=COLOUR_RGB('curve_black',0.,0.,0.);
+#2=COLOUR_RGB('surface_red',1.,0.,0.);
+#3=CURVE_STYLE('',#1,$,$);
+#4=SURFACE_STYLE_RENDERING(#2,$,$,$,$,$);
+#5=PRESENTATION_STYLE_ASSIGNMENT((#3,#4));
+#6=STYLED_ITEM('',(#5),#7);
+#7={entity}('',$);"
+        ));
+        assert_sole_opaque_color(result.ir(), r, g, b);
+    }
+}

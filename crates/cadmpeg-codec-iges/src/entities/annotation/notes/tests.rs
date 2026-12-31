@@ -1197,11 +1197,7 @@ fn centerlines_and_section_lines_draw_one_segment_for_each_point_pair() {
         );
         assert_eq!(option(annotation, "iges:line_form"), Some(integer(form)));
         assert!(result.ir().geometry.edges.is_empty());
-        assert!(
-            result.report().losses.is_empty(),
-            "{:#?}",
-            result.report().losses
-        );
+        crate::test_support::assert_lossless(&result);
         let validation = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -1232,11 +1228,7 @@ fn a_symbol_draws_the_segments_of_its_centerline() {
             [[1.0, 1.0, 2.0], [5.0, 1.0, 2.0]]
         ]
     );
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    crate::test_support::assert_lossless(&result);
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
@@ -1427,4 +1419,24 @@ fn the_segments_of_a_line_display_have_its_color() {
     let validation =
         cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn a_v5_0_general_note_one_blank_string_states_nothing() {
+    use crate::test_support::test_owned::owned_test_file_with_global;
+    use crate::test_support::GLOBAL_V5_0;
+
+    let result = decode(owned_test_file_with_global(
+        &[note_entity(
+            0,
+            "00000100",
+            "212,1,1,10,2.5,1,,0,0,0,1,2,3,1H ;",
+        )],
+        GLOBAL_V5_0,
+    ));
+    assert!(
+        annotations(&result).is_empty(),
+        "V5.0 RP 45 single-blank General Note should project no PMI note: {:#?}",
+        annotations(&result)
+    );
 }

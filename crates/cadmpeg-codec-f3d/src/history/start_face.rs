@@ -8,7 +8,9 @@ use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::extrude_target::{changed_faces, exact_plane, profile_frame, Inputs};
+use super::extrude_target::{
+    aligned, changed_faces, exact_plane, profile_frame, sole_face_member_by_id, Inputs,
+};
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_recipe::own_name::named_faces;
 use super::face_selections::scope_selection_state;
@@ -17,9 +19,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
-use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 struct Travel {
     sweep: Vector3,
@@ -41,7 +41,7 @@ impl Change<'_> {
     fn starts_at(&self, face: i64, travel: &Travel) -> Option<bool> {
         let plane = exact_plane(self.before, face)?;
         let across = |plane: &AsmHistoricalPlane| {
-            (plane.normal.dot(travel.sweep).abs() - 1.0).abs() <= self.angular_tolerance
+            aligned(plane.normal, travel.sweep, self.angular_tolerance)
         };
         let outward = self.before.outward_normal(face)?.unit()?;
         let start = plane.origin.translated(outward, travel.offset);
@@ -86,23 +86,13 @@ fn bind_start(
         length: extrusion.travel.sign()? * length,
         offset: *offset,
     };
-    let group = sole(input.groups.iter().filter(|held| held.id == *group))?;
-    let [member] = group.members() else {
-        return None;
-    };
-    let is_member = |operand: &&mut DesignFaceOperand| {
-        operand.scope_record_index == group.scope_record_index
-            && operand.group_record_index() == Some(group.record_index)
-            && operand.record_index() == member.value
-            && native_stream(&operand.id) == native_stream(&group.id)
-    };
-    let operand = sole(input.operands.iter_mut().filter(is_member))?;
+    let operand = sole_face_member_by_id(group, input.groups, input.operands)?;
     if !operand.resolved_face_slots.is_empty() || operand.resolved_active_face.is_some() {
         return None;
     }
     let state = scope_selection_state(
         extrusion.scope,
-        input.scope_histories,
+        input.scope_histories.of(&extrusion.scope.id),
         input.histories,
         |_, _| true,
     )?;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Distance of points from the carrier of a face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::hash_map::Entry;
@@ -223,6 +225,21 @@ impl<'a> FaceCarrier<'a> {
         !matches!(self.0, Shape::Unknown)
     }
 
+    pub(crate) fn bounds(&self) -> Option<([[f64; 2]; 3], f64)> {
+        let (sampled, extra) = match &self.0 {
+            Shape::Nurbs(sampled) => (sampled, 0.0),
+            Shape::Offset {
+                support, distance, ..
+            } => (support, distance.abs()),
+            Shape::Analytic(_) | Shape::Swept(_) | Shape::Unknown => return None,
+        };
+        let box_ = sampled
+            .bounds
+            .get_or_init(|| PoleBox::of_surface(sampled.surface))
+            .as_ref()?;
+        Some((box_.bounds(), extra))
+    }
+
     pub(crate) fn can_hold(&self, point: Point3, allowance: f64) -> bool {
         match &self.0 {
             Shape::Nurbs(nurbs) => nurbs.reaches(point, allowance),
@@ -374,7 +391,13 @@ impl Sample {
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        let around = |index: usize| index.checked_sub(1).into_iter().chain([index, index + 1]);
+        let around = |index: usize| {
+            index
+                .checked_sub(1)
+                .into_iter()
+                .chain(std::iter::once(index))
+                .chain(index.checked_add(1))
+        };
         let mut minima = Vec::new();
         for (i, &u) in self.u_stations.iter().enumerate() {
             for (j, &v) in self.v_stations.iter().enumerate() {
@@ -401,7 +424,14 @@ fn stations(knots: &[f64], [low, high]: [f64; 2]) -> Vec<f64> {
             from = knot;
         }
     }
-    let step = stations.len().div_ceil(SAMPLE_STATIONS);
+    let Some(step) = stations
+        .len()
+        .checked_sub(1)
+        .and_then(|last| last.checked_div(SAMPLE_STATIONS))
+        .and_then(|quotient| quotient.checked_add(1))
+    else {
+        return stations;
+    };
     stations.into_iter().step_by(step).collect()
 }
 

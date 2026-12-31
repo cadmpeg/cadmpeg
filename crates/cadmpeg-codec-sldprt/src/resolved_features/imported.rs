@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Values of base-body objects read by the archive walk.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NonBlankString;
 
@@ -66,25 +67,30 @@ pub(crate) fn enrich(
         }
         if !reasons.is_empty() {
             losses.push(
-                crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement.note(format!(
-                    "feature {} ({}): {}; the reading of lane {} is kept where the feature holds no value.",
+                crate::loss::SldprtLossCode::FeatureImportedHeadLaneDisagreement
+                    .note(format!(
+                    "feature {} ({}): {}; the reading of lane {} is kept where the feature holds \
+                     no value.",
                     feature.id,
                     feature.name,
                     reasons.join(" and "),
                     body.lane
-                )),
+                ))
+                    .with_entity(feature.id.as_str()),
             );
         }
         if assumed {
             losses.push(crate::loss::SldprtLossCode::FeatureImportedHeadLayoutAssumed.note(format!(
-                "feature {}: imported head fields use expected field classes or a checked short-tail boundary without a reconciled archive header.", feature.id)));
+                "feature {}: imported head fields use expected field classes or a checked short-tail boundary without a reconciled archive header.", feature.id)).with_entity(feature.id.as_str()));
         }
         if tail_unread {
             losses.push(
-                crate::loss::SldprtLossCode::FeatureImportedTailUnread.note(format!(
-                    "feature {}: fields after its imported head remain in native input bytes.",
-                    feature.id
-                )),
+                crate::loss::SldprtLossCode::FeatureImportedTailUnread
+                    .note(format!(
+                        "feature {}: fields after its imported head remain in native input bytes.",
+                        feature.id
+                    ))
+                    .with_entity(feature.id.as_str()),
             );
         }
         for (key, value) in &body.properties {
@@ -116,7 +122,10 @@ pub(crate) fn recover(
         .collect::<Vec<_>>();
     let mut name_counts = std::collections::HashMap::<&str, usize>::new();
     for feature in &features {
-        *name_counts.entry(feature.name.as_str()).or_default() += 1;
+        let count = name_counts.entry(feature.name.as_str()).or_default();
+        if let Some(next) = count.checked_add(1) {
+            *count = next;
+        }
     }
     let lane_objects = lanes
         .iter()
@@ -142,9 +151,9 @@ pub(crate) fn recover(
             };
             let direct = lane.classes.iter().any(|class| {
                 class.name == "moBaseBody_c"
-                    && class
-                        .offset
-                        .checked_add(u64_from_index(mfc_new_class_header::LEN + class.name.len()))
+                    && u64_from_index(mfc_new_class_header::LEN)
+                        .checked_add(u64_from_index(class.name.len()))
+                        .and_then(|len| class.offset.checked_add(len))
                         == Some(name.offset)
             });
             let Some(span) = objects.span(feature) else {
@@ -165,10 +174,17 @@ pub(crate) fn recover(
                 version(lane),
             )?;
             if reading.depth_stopped {
-                losses.push(crate::loss::SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
-                    "feature {} ({}), lane {}: the archive object nesting limit {} stopped imported head or tail recovery; decoded fields are kept and unread fields remain in native input bytes.",
-                    feature.id, feature.name, lane.id, ctx.policy().limits.max_recursion_depth
-                )));
+                losses.push(
+                    crate::loss::SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
+                        "feature {} ({}), lane {}: the archive object nesting limit {} stopped \
+                     imported head or tail recovery; decoded fields are kept and unread fields \
+                     remain in native input bytes.",
+                        feature.id,
+                        feature.name,
+                        lane.id,
+                        ctx.policy().limits.max_recursion_depth
+                    )),
+                );
             }
             if let Some(mut body) = reading.body {
                 body.lane.clone_from(&lane.id);

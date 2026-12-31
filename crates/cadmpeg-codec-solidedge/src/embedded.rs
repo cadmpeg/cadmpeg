@@ -8,6 +8,8 @@
 //! occurrence. A body without such a link belongs to an embedded definition
 //! that no occurrence places.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};

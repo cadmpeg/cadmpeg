@@ -13,12 +13,13 @@ use std::io::{Cursor, Write};
 
 use zip::CompressionMethod;
 
-use crate::test_support::lp_ascii;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::zip_fixture::with_scan;
+use cadmpeg_test_support::bytes::push_lp;
 
 use super::decode_component_naming_spaces;
+use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
 
 #[test]
 fn stream_type_indexes_refuse_limits_and_match_escaped_scope() {
@@ -145,10 +146,10 @@ fn unreadable_primary_headers_keep_their_indexed_sibling() {
         ("256", 41, vec![42]),
     ] {
         let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, class);
+        push_lp(&mut bytes, class);
         bytes.extend_from_slice(&stored_entity.to_le_bytes());
         let sibling_start = bytes.len();
-        lp_ascii(&mut bytes, "256");
+        push_lp(&mut bytes, "256");
         bytes.extend_from_slice(&42u32.to_le_bytes());
         let meta = crate::metastream::MetaStream {
             types: vec![crate::design::test_support::design_type(
@@ -161,13 +162,14 @@ fn unreadable_primary_headers_keep_their_indexed_sibling() {
             secondary_records: Vec::new(),
         };
         let mut given_up = Vec::new();
-        let (frames, _) = super::collect_design_primary_frames_with_cache(
+        let cached = super::collect_design_primary_frames_with_cache(
             &bytes,
             &meta,
             "Design/BulkStream.dat",
             &mut given_up,
         )
         .unwrap();
+        let frames = super::materialize_primary_frames(&cached, &meta).unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].entity_id, 42);
         assert_eq!(frames[0].start, sibling_start);
@@ -182,8 +184,9 @@ fn unreadable_primary_headers_keep_their_indexed_sibling() {
             given_up[0].reason().0,
             cadmpeg_ir::unknown::part::Cause::Unreadable
         );
-        let typed = super::typed_primary_frames(&bytes, &meta, GUID, "synthetic")
-            .unwrap()
+        let frames = super::design_primary_frames(&bytes, &meta).unwrap();
+        let typed = super::PrimaryRecords::new(&frames, &meta)
+            .typed(GUID, "synthetic")
             .frames;
         assert_eq!(typed.len(), 1);
         assert_eq!(typed[0].entity_id, 42);
@@ -194,10 +197,10 @@ fn unreadable_primary_headers_keep_their_indexed_sibling() {
 fn unread_primary_headers_are_given_up_once_for_the_design_stream() {
     const GUID: &str = "00000000-0000-0000-0000-000000000001";
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "bad");
+    push_lp(&mut bulk, "bad");
     bulk.extend_from_slice(&41u32.to_le_bytes());
     let sibling_start = bulk.len();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&42u32.to_le_bytes());
     let meta = design_metastream_with_records(
         &[(GUID, "", 0, "Test", &[41, 42])],
@@ -233,9 +236,9 @@ fn unread_primary_headers_are_given_up_once_for_the_design_stream() {
 
 fn timeline_with_items(items: &[Option<u64>]) -> Vec<u8> {
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0, 1]);
     bulk.extend_from_slice(&17_u64.to_le_bytes());
     bulk.extend_from_slice(&[0, 0]);
@@ -257,9 +260,9 @@ fn timeline_with_items(items: &[Option<u64>]) -> Vec<u8> {
 fn feature_timeline_id_escapes_its_stream_scope() {
     let stream = "Fusion% Asset:Name[Active]/Design1/BulkStream.dat";
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0, 1]);
     bulk.extend_from_slice(&17_u64.to_le_bytes());
     bulk.extend_from_slice(&[0, 0]);
@@ -629,7 +632,7 @@ fn design_feature_timeline_versions_share_variable_width_local_references() {
         out.push(1);
         out.extend_from_slice(&target.to_le_bytes());
         if inline_type {
-            lp_ascii(out, INLINE_TYPE_GUID);
+            push_lp(out, INLINE_TYPE_GUID);
         }
         out.extend_from_slice(&[0, 0]);
     }
@@ -647,9 +650,9 @@ fn design_feature_timeline_versions_share_variable_width_local_references() {
     }
 
     let mut bulk = Vec::new();
-    lp_ascii(&mut bulk, "256");
+    push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(&mut bulk, "Timeline");
+    push_lp(&mut bulk, "Timeline");
     bulk.extend_from_slice(&[0, 0]);
     local_reference(&mut bulk, 17, false);
     bulk.extend_from_slice(&2_u32.to_le_bytes());
@@ -1043,4 +1046,92 @@ fn only_one_row_with_one_record_registers_the_settings_record() {
         super::registered_asset_settings(&lower),
         super::AssetSettingsRegistration::Record(4)
     );
+}
+
+#[test]
+fn origin_role_cache_reflects_unsampled_changes_at_the_same_address() {
+    let make = |guid: &str| {
+        let mut rows = (0..16_u64)
+            .map(|i| {
+                SegmentType::try_new(
+                    format!("f3d:Design/MetaStream.dat:design-type#{i}"),
+                    SegmentTypeData {
+                        byte_offset: i,
+                        entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(
+                            vec![cadmpeg_f3d_native::records::identity::Located {
+                                value: 100 + i,
+                                offset: 0,
+                            }],
+                        ),
+                        ..crate::design::test_support::design_type(
+                            "11111111-1111-1111-1111-111111111111",
+                            None,
+                            1,
+                            "Fusion",
+                            Vec::new(),
+                        )
+                    },
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        rows[1] = SegmentType::try_new(
+            "f3d:Design/MetaStream.dat:design-type#1".to_owned(),
+            SegmentTypeData {
+                byte_offset: 1,
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+                    cadmpeg_f3d_native::records::identity::Located {
+                        value: 101,
+                        offset: 0,
+                    },
+                ]),
+                ..crate::design::test_support::design_type(guid, None, 1, "Fusion", Vec::new())
+            },
+        )
+        .unwrap();
+        rows
+    };
+    let mut rows = make("11111111-1111-1111-1111-111111111111");
+    let first = super::classify_origin_entity(&rows, "f3d:Design/BulkStream.dat", 101);
+    assert_eq!(first, super::OriginClassification::NotOrigin);
+    // Replace index 1 in place (same ptr, len, and 5-point sample at 0, 4, 8, 12, 15).
+    let updated = make(super::ORIGIN_AXIS_TYPE_GUID);
+    rows[1] = updated[1].clone();
+    let second = super::classify_origin_entity(&rows, "f3d:Design/BulkStream.dat", 101);
+    assert_eq!(second, super::OriginClassification::Unknown);
+}
+
+#[test]
+fn stream_types_fingerprint_hashes_module_and_base_type_guid() {
+    let make = |module: &str, base: Option<&str>| {
+        vec![SegmentType::try_new(
+            "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
+            SegmentTypeData {
+                byte_offset: 0,
+                entities: cadmpeg_f3d_native::records::identity::ReferenceRun::located(vec![
+                    cadmpeg_f3d_native::records::identity::Located {
+                        value: 100,
+                        offset: 0,
+                    },
+                ]),
+                ..crate::design::test_support::design_type(
+                    "11111111-1111-1111-1111-111111111111",
+                    base,
+                    1,
+                    module,
+                    Vec::new(),
+                )
+            },
+        )
+        .unwrap()]
+    };
+    let a = super::full_stream_types_fingerprint(&make("Fusion", None));
+    let b = super::full_stream_types_fingerprint(&make("Other", None));
+    let c = super::full_stream_types_fingerprint(&make(
+        "Fusion",
+        Some("22222222-2222-2222-2222-222222222222"),
+    ));
+    assert_ne!(a, b);
+    assert_ne!(a, c);
+    assert_ne!(b, c);
 }

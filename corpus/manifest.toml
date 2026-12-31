@@ -15,6 +15,58 @@
 # and read the diff as a classification change.
 
 [[file]]
+filename = "freecad_fcstd/fixtures/PartRev.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turn_sense_fixture.py"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "5c4984fcaf9eb53b6b52c6f36c9c0e85fa1767c5daeeae20abfd71c6784f15af"
+notes = "Part revolution through 90 degrees about +Z; a 10 by 5 mm rectangle at radii 10 to 20 mm and heights 5 to 10 mm."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/GrooveFwdtwo.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turn_sense_fixture.py"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "487bb2f25e557abc8688232bfd52790578164c2cd7f0fd3dd3d2e8a0c8309035"
+notes = "PartDesign Groove with Angle 90 degrees, Angle2 45 degrees, and Reversed false; radial end faces at +90 and -45 degrees about +Z."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/GrooveRevtwo.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turn_sense_fixture.py"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "97e535fa90cd0457df4223d6ccad248e70aa2a141c4644c97a288419bbde2ac8"
+notes = "PartDesign Groove with Angle 90 degrees, Angle2 45 degrees, and Reversed true; radial end faces at -90 and +45 degrees about +Z."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/RevolutionRevtwo.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turn_sense_fixture.py"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "4b14218526fd0801d3dd21a0bcff06b402a962fa979dfed1ae2fa762fe9d6138"
+notes = "PartDesign Revolution with Angle 90 degrees, Angle2 45 degrees, and Reversed true; radial end faces at -90 and +45 degrees about +Z."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/application_payloads.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
@@ -182,6 +234,18 @@ generator = "freecad_fcstd/author_assembly_fixture.py"
 license = "CC0-1.0"
 sha256 = "b8e0e92c0155b4182565493deace3e30b42fe1e45e8424ae4fd1d9bc5ddd8340"
 notes = "Deterministic Assembly container with groups, nested, array, and external occurrences, grounding, and a limited revolute joint with persistent subelement operands."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/couplings.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "26.3.0 revision 20261203"
+generator = "freecad_fcstd/author_couplings_fixture.py"
+license = "CC0-1.0"
+sha256 = "dcfa32c6fe52536f779b755e857fc1c1cc3f8eb58797c86a206b2f27cc51680f"
+notes = "Deterministic assembly whose leader drives a gear, a pulley, a rack, and a nut through gear, belt, rack and pinion, and screw joints. FreeCAD turns the gear by -0.5 and the pulley by 0.5 of the leader, and moves the rack by 10 mm and the nut by -200 mm / 2 pi per radian."
 
 [[file]]
 filename = "freecad_fcstd/fixtures/external_component.FCStd"
@@ -1263,6 +1327,18 @@ sha256 = "07690dbbec0bb8bd77b31937795eaa5cacc89b7f1feab7ca6a8980a1ad573576"
 notes = "CC0 Fusion API save. Extrude of two separate selected regions in one profile-region selection."
 
 [[file]]
+filename = "f3d/region_ellipse.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "0fbf3aa310e5f0b8d1d1f968e2aafa6d8faa28ecc6c5a256574737dbacf3e0f0"
+notes = "CC0 Fusion API save. Extrude of a whole ellipse with radii of 10 mm and 5 mm by 5 mm."
+
+[[file]]
 filename = "f3d/region_loop_added_later.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
@@ -1309,6 +1385,18 @@ acquisition_date = "2026-12-24"
 license = "CC0-1.0"
 sha256 = "615ba9b63b7f20edef17389b5e426acbfe18274aa711534efc597f192629c71b"
 notes = "CC0 Fusion API save. Extrude by 5 mm of a rectangle around two inner rectangles that a line joins. The region has one hole ring for each inner rectangle, and no entry names the line."
+
+[[file]]
+filename = "f3d/region_two_sketches.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "9233dc1181dd48c334da4820fcb7a4808e440aef30f786d64c19ca9dc918208e"
+notes = "CC0 Fusion API save. New Body Extrude by 5 mm of one 10 mm square of each of two Sketches on the XY plane."
 
 [[file]]
 filename = "f3d/strip_cut.f3d"
@@ -1405,6 +1493,18 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "f7a002ad1b73898fccfd2cf83db4f106c31b2f9bcf6f039215c8b3a5be91b1ba"
 notes = "CC0 Fusion API save. Body Mirror of box P1 across its own face with Combine on; box P2 stays separate, and Fusion lists 2 bodies."
+
+[[file]]
+filename = "f3d/mirror_component_origin_plane.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "42b12c21546c3d9411cb470087291c1ce44c2003e8b97c7d4efc6b4cbf21e33d"
+notes = "CC0 Fusion API save. Components A and B in the root, B placed at x = 50 mm. A component mirror of B across the YZ origin plane creates B(Mirror)."
 
 [[file]]
 filename = "f3d/mirror_body_root_plane.f3d"
@@ -2979,6 +3079,42 @@ acquisition_date = "2026-12-21"
 license = "CC0-1.0"
 sha256 = "25de4d3d0bacd372cfea9faca21548255030c9caaaeb7a38abcb9bcdb744b51e"
 notes = "CC0 Fusion API save. Components A and B hold one box each; B is moved by 60 mm along X and the position is captured. The Position item is suppressed, and the marker is at the end."
+
+[[file]]
+filename = "f3d/component_step_suppressed_nested.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "991befcddd00138666bf33b9d093137aaa6a9a00b11cd7a4bd8365de1f9cea58"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box at the origin and component B a 10 mm cube at (50, 0, 0) mm. Component D in B holds a 5 mm cube 20 mm above the origin of B. The item that creates B is suppressed, which suppresses the later items of B and D."
+
+[[file]]
+filename = "f3d/component_mirror_suppressed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "02e69278aedb912cb6477061723e5e62dfbb422c490d40a9e02d98fb1edebd64"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box at the origin and component B a 10 mm cube at (50, 0, 0) mm. A component mirror about the YZ plane copies A and B. The mirror item is suppressed."
+
+[[file]]
+filename = "f3d/component_step_rolled_back.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-23"
+license = "CC0-1.0"
+sha256 = "fcb218fa0cea93f3422855105109aab439fc6aa84883d63b48f711993fa66666"
+notes = "CC0 Fusion API save. Component A holds a 40 x 30 x 10 mm box at the origin and component B a 10 mm cube at (50, 0, 0) mm. The timeline marker stands before the item that creates B."
 
 [[file]]
 filename = "f3d/timeline_group_suppressed.f3d"

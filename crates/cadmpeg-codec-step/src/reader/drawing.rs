@@ -3,6 +3,7 @@
 //!
 //! A record this stage does not state in full stays unclaimed, and the
 //! decode keeps it as a named opaque record.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -34,8 +35,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::geometry::GeometryData;
 use super::placement2::{placement2, Placement2};
-use super::reference::references;
-use super::{decode_text, named_parameter, representation, RecordExt, StageOutcome, ValueExt};
+use super::{named_parameter, representation, RecordExt, StageOutcome, ValueExt};
 
 pub(super) mod curves;
 mod saved;
@@ -186,7 +186,7 @@ pub(super) fn decode(
     if has_saved {
         drawings.extend(reader.saved_views(ir)?);
     }
-    reader.check_view_count();
+    reader.check_view_count(ir);
     drawings.sort_by_key(|(offset, _)| *offset);
     ir.model
         .drawings
@@ -224,15 +224,8 @@ impl<'a> Reader<'a> {
     }
 
     fn text(&mut self, id: u64, value: &Value, field: &str) -> Option<NonBlankString> {
-        decode_text(
-            self.exchange,
-            value,
-            &mut self.losses,
-            id,
-            field,
-            StepLossCode::MetadataStringInvalid,
-        )
-        .and_then(NonBlankString::new)
+        super::decode_metadata_text(self.exchange, value, &mut self.losses, id, field)
+            .and_then(NonBlankString::new)
     }
 
     fn name(&mut self, id: u64, value: &Value) -> Option<String> {
@@ -331,19 +324,7 @@ impl<'a> Reader<'a> {
     }
 
     fn hidden_areas(&self) -> Result<BTreeSet<u64>, CodecError> {
-        let mut hidden = BTreeSet::new();
-        for (_, record) in self.exchange.entities("INVISIBILITY") {
-            let Some(items) = record
-                .partial("INVISIBILITY")
-                .and_then(|partial| partial.parameters.first())
-            else {
-                continue;
-            };
-            for item in references(items, self.ctx) {
-                hidden.insert(item?);
-            }
-        }
-        Ok(hidden)
+        super::presentation::hidden_entity_ids(self.exchange, self.ctx)
     }
 
     fn area_drawing(
@@ -1037,7 +1018,7 @@ impl Projection {
         let simple = model_record.simple_name();
         let own = |entity: &str, index: usize| match simple {
             Some(name) => model_record.parameter(index).filter(|_| name == entity),
-            None => named_parameter(model_record, entity, index - 3),
+            None => named_parameter(model_record, entity, index.checked_sub(3)?),
         };
         let removal = own("CAMERA_MODEL_D3_WITH_HLHSR", 3);
         let clipping = model_record

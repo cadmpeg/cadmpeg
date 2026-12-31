@@ -6,6 +6,8 @@
 //! the joints and occurrences that their relationships name exist. Values
 //! are scaled to millimetres, kilograms, and radians.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
@@ -48,8 +50,20 @@ impl super::Builder<'_, '_, '_, '_> {
             let Some(solver) = crate::schema::physx::solver(base) else {
                 continue;
             };
-            let values =
-                crate::schema::physx::read(self.stage, prim, schema, freedom, &mut self.issues);
+            let mut unread = Vec::new();
+            let values = crate::schema::physx::read(
+                self.stage,
+                prim,
+                schema,
+                freedom,
+                &mut self.issues,
+                &mut unread,
+            );
+            for name in unread {
+                self.tallies
+                    .solver_properties
+                    .push(format!("{}.{name}", prim.path));
+            }
             if values.is_empty() && !authored.contains(schema) {
                 continue;
             }
@@ -74,11 +88,21 @@ impl super::Builder<'_, '_, '_, '_> {
         let gravity_direction = data
             .gravity_direction
             .and_then(|[x, y, z]| UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z)));
+        if data.gravity_direction.is_some() && gravity_direction.is_none() {
+            self.tallies
+                .physics_properties
+                .push(format!("{}.physics:gravityDirection", prim.path));
+        }
         let scale = self.scale;
         let gravity_magnitude = data
             .gravity_magnitude
             .filter(|value| value.is_finite() && *value >= 0.0)
             .and_then(|value| NonNegativeReal::new(value * scale));
+        if data.gravity_magnitude.is_some() && gravity_magnitude.is_none() {
+            self.tallies
+                .physics_properties
+                .push(format!("{}.physics:gravityMagnitude", prim.path));
+        }
         self.ir.model.physics_scenes.push(PhysicsScene {
             name: Some(prim.display_name().to_owned()),
             gravity_direction,
@@ -97,7 +121,7 @@ impl super::Builder<'_, '_, '_, '_> {
 
     fn physx_factor(&self, dim: Dim) -> f64 {
         let radians = if dim.degrees {
-            std::f64::consts::PI / 180.0
+            cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0
         } else {
             1.0
         };

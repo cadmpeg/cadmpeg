@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized IGES card streams.
 
-use crate::test_support::decode;
+use crate::test_support::{decode, iges_arena, record_where};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -52,6 +52,7 @@ use crate::test_support::test_surface_fixtures::{
     tabulated_cylinder_file,
 };
 
+mod annotation_writing;
 mod conic_pcurves;
 mod global_attributes;
 mod measured_geometry;
@@ -571,14 +572,8 @@ fn surface_pipeline_composes_nurbs_power_patches_sweeps_revolution_offsets_and_t
 
 #[test]
 fn boundary_vertex_sewing_native_arena_preserves_source_coordinates() {
-    let result =
-        EditableDecodeResult::from(detect_and_decode(bounded_plane_with_significance_gap_file()));
-    let records = &result
-        .ir()
-        .native
-        .namespace_any("iges")
-        .expect("IGES native namespace")
-        .arenas()["boundary_vertex_sewing"];
+    let result = detect_and_decode(bounded_plane_with_significance_gap_file());
+    let records = iges_arena(&result, "boundary_vertex_sewing");
 
     assert!(records.iter().any(|record| {
         record.fields().unwrap()["sewn"] == true
@@ -586,10 +581,7 @@ fn boundary_vertex_sewing_native_arena_preserves_source_coordinates() {
                 .as_array()
                 .is_some_and(|endpoints| endpoints.len() > 1)
     }));
-    let sewn = records
-        .iter()
-        .find(|record| record.fields().unwrap()["sewn"] == true)
-        .expect("a boundary coordinate gap is recorded as sewn");
+    let sewn = record_where(records, "sewn", true);
     let fields = sewn.fields().unwrap();
     assert_eq!(fields["source_entity"], "iges:entity:directory#13");
     assert_eq!(fields["tolerance"], 0.01);
@@ -1092,15 +1084,16 @@ fn defective_flash_display_keeps_reference_points_and_native_values() {
         let input = crate::test_support::test_owned::owned_test_file(&[OwnedTestEntity::new(
             125, form, "FLASH", "00000000", parameters,
         )]);
-        let result = EditableDecodeResult::from(decode(input));
+        let decoded = decode(input);
+        assert_eq!(
+            crate::test_support::iges_arena(&decoded, "flashes").len(),
+            1
+        );
+        let result = EditableDecodeResult::from(decoded);
         assert_eq!(result.ir().geometry.points.len(), 1);
         assert_eq!(
             result.ir().geometry.points[0].position().get(),
             cadmpeg_ir::math::Point3::new(1.0, 2.0, 0.0)
-        );
-        assert_eq!(
-            result.ir().native.namespace_any("iges").unwrap().arenas()["flashes"].len(),
-            1
         );
         assert!(result
             .report()

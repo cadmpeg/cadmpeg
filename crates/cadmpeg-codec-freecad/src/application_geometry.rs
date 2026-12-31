@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer of application-owned mesh and point payloads.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{BoundedCount, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -49,6 +50,13 @@ pub(crate) fn transfer(
             )));
         }
         let root_entry = validate_value_root(ctx, property, geometry_kind.value_tag())?;
+        if property.side_entries().is_empty() {
+            if let Some(entry_name) = &root_entry {
+                if !by_name.contains_key(entry_name.as_str()) {
+                    continue;
+                }
+            }
+        }
         let side_entry_matches_root = property.side_entries().len()
             == usize::from(root_entry.is_some())
             && property.side_entries().first() == root_entry.as_ref();
@@ -161,9 +169,10 @@ pub(crate) fn association(owner: &str) -> Result<SourceObjectAssociation, CodecE
 }
 
 fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, CodecError> {
+    const HEADER_SKIP: usize = mesh_hdr::LEN - mesh_hdr::INFORMATION;
     let mut reader = Reader::new(bytes);
     let byte_order = reader.mesh_byte_order(&property.id)?;
-    reader.skip(mesh_hdr::LEN - mesh_hdr::INFORMATION)?;
+    reader.skip(HEADER_SKIP)?;
     let point_count = reader.count(byte_order, "mesh point count")?;
     let facet_count = reader.count(byte_order, "mesh facet count")?;
     let vertex_bytes = point_count
@@ -316,7 +325,8 @@ fn point_transform(
         })?;
     }
     Ok(std::array::from_fn(|row| {
-        std::array::from_fn(|column| finite[row * 4 + column])
+        let start = row.checked_mul(4).unwrap_or(0);
+        std::array::from_fn(|column| finite[start.checked_add(column).unwrap_or(0)])
     }))
 }
 
@@ -411,10 +421,7 @@ impl<'a> Reader<'a> {
     }
 
     fn f32(&mut self, order: ByteOrder) -> Result<f32, CodecError> {
-        Ok(match order {
-            ByteOrder::Little => self.view.req_f32_le()?,
-            ByteOrder::Big => self.view.req_f32_be()?,
-        })
+        self.u32(order).map(f32::from_bits)
     }
 
     fn count(&mut self, order: ByteOrder, label: &str) -> Result<usize, CodecError> {

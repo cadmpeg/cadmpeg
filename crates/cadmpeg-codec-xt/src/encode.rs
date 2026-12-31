@@ -94,6 +94,7 @@ const COVERAGE: ArenaDispositions = {
         solver_settings: Omitted,
         declared_measures: Omitted,
         point_clouds: Omitted,
+        saved_views: Omitted,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
@@ -142,7 +143,7 @@ pub(crate) fn encode(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let source = input.ir;
+    let source = input.ir();
     let absent = Presence::new(source).absent_parts().bodies;
     let present = if absent.is_empty() {
         Cow::Borrowed(source)

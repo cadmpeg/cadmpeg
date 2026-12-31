@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! DIN 66301 `VDA-FS` inspection, dialect classification, and CADIR v11 decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -39,7 +41,8 @@ use crate::detect;
 use crate::ids;
 use crate::loss::VdaLossCode;
 use crate::parser::{self, VdaDocument, VdaEntity, VdaEntityRecord, VdaLengthUnit};
-use crate::polynomial::{self, PolyCurveSegment, PolySurfPatch};
+use crate::polynomial::{self, PolyCurveSegment, PolySurfPatch, SurfEvalRef};
+use crate::trim::{self, ConsEntry, CurveEntry, TrimmedFaceInfo, TrimmedFaceInput};
 
 const EPS_FULL_CIRCLE_DEG: f64 = 1.0e-5;
 const EPS_VECTOR_NORM: f64 = 1.0e-12;
@@ -178,7 +181,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     ir.source = Some(SourceMeta::classified(dialect.layers(declared), attributes));
     ir.finalize();
 
-    let geometry_transferred = !ir.geometry.bodies.is_empty() || !ir.model.point_clouds.is_empty();
+    let geometry_transferred = ir.has_transferred_geometry() || !ir.geometry.bodies.is_empty();
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
     body.losses = losses;
 
@@ -240,8 +243,11 @@ impl LowerState<'_, '_> {
 
     fn lower_document(&mut self, doc: &VdaDocument) -> Result<(), CodecError> {
         let mut surf_by_name: BTreeMap<String, &VdaEntityRecord> = BTreeMap::new();
+        let mut cons_by_name: BTreeMap<String, ConsEntry<'_>> = BTreeMap::new();
+        let mut curve_by_name: BTreeMap<String, CurveEntry<'_>> = BTreeMap::new();
         let mut face_surfs: BTreeSet<String> = BTreeSet::new();
         let mut face_cons: BTreeSet<String> = BTreeSet::new();
+        let mut top_records: Vec<&VdaEntityRecord> = Vec::new();
         let mut raw_tmats: BTreeMap<String, [[f64; 4]; 3]> = BTreeMap::new();
         let mut raw_tlists: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
@@ -250,13 +256,37 @@ impl LowerState<'_, '_> {
                 VdaEntity::Surf { .. } => {
                     surf_by_name.insert(record.name.clone(), record);
                 }
+                VdaEntity::Curve { knots, segments } => {
+                    curve_by_name.insert(record.name.clone(), CurveEntry { knots, segments });
+                }
+                VdaEntity::Cons {
+                    surf_name,
+                    partner,
+                    knots,
+                    segments,
+                } => {
+                    if polynomial::validate_cons(knots, segments).is_ok() {
+                        cons_by_name.insert(
+                            record.name.clone(),
+                            ConsEntry {
+                                surf_name,
+                                partner: partner.as_ref(),
+                                knots,
+                                segments,
+                            },
+                        );
+                    }
+                }
                 VdaEntity::Face { surf_name, loops } => {
                     face_surfs.insert(surf_name.clone());
                     for lp in loops {
-                        for cons_name in lp {
-                            face_cons.insert(cons_name.clone());
+                        for seg in lp {
+                            face_cons.insert(seg.cons_name.clone());
                         }
                     }
+                }
+                VdaEntity::Top { .. } => {
+                    top_records.push(record);
                 }
                 VdaEntity::Tmat { rows } => {
                     raw_tmats.insert(record.name.clone(), *rows);
@@ -302,6 +332,53 @@ impl LowerState<'_, '_> {
                 }
             }
         }
+
+        // Collect TRANS/COPY statements that precede the earliest TOP statement
+        // referencing a FACE, so transformed faces stitch in common 3D space.
+        let mut pre_top_face_transforms: BTreeMap<String, Transform> = BTreeMap::new();
+        let mut baked_trans_ordinals: BTreeSet<usize> = BTreeSet::new();
+        let first_top_ordinal = top_records.iter().map(|r| r.ordinal).min();
+        if let Some(top_ord) = first_top_ordinal {
+            let face_names: BTreeSet<&str> = doc
+                .entities
+                .iter()
+                .filter_map(|r| matches!(r.kind, VdaEntity::Face { .. }).then_some(r.name.as_str()))
+                .collect();
+            for record in &doc.entities {
+                if record.ordinal >= top_ord {
+                    continue;
+                }
+                if let VdaEntity::Trans {
+                    first,
+                    second,
+                    is_copy: _,
+                } = &record.kind
+                {
+                    let (target, tmat) = if self.reg.transforms_by_name.contains_key(second) {
+                        (first.as_str(), second.as_str())
+                    } else if self.reg.transforms_by_name.contains_key(first) {
+                        (second.as_str(), first.as_str())
+                    } else {
+                        continue;
+                    };
+                    if !face_names.contains(target) {
+                        continue;
+                    }
+                    if let Some(&tf) = self.reg.transforms_by_name.get(tmat) {
+                        let composed = match pre_top_face_transforms.get(target).copied() {
+                            Some(existing) => tf.compose(existing).unwrap_or(tf),
+                            None => tf,
+                        };
+                        pre_top_face_transforms.insert(target.to_owned(), composed);
+                        baked_trans_ordinals.insert(record.ordinal);
+                        self.reg.used_transforms.insert(tmat.to_owned());
+                    }
+                }
+            }
+        }
+
+        let mut trimmed_faces: Vec<TrimmedFaceInfo> = Vec::new();
+        let mut deferred_transforms: Vec<&VdaEntityRecord> = Vec::new();
 
         for record in &doc.entities {
             match &record.kind {
@@ -361,6 +438,7 @@ impl LowerState<'_, '_> {
                 }
                 VdaEntity::Cons {
                     surf_name,
+                    partner: _,
                     knots,
                     segments,
                 } => {
@@ -388,6 +466,51 @@ impl LowerState<'_, '_> {
                             patches,
                         } = &surf_rec.kind
                         {
+                            let pre_tf = pre_top_face_transforms.get(&record.name).copied();
+                            let body_ord = self.next_body_ordinal()?;
+                            let surf_ref = SurfEvalRef {
+                                u_knots,
+                                v_knots,
+                                nu: *nu,
+                                nv: *nv,
+                                patches,
+                                scale: self.scale,
+                            };
+                            if !loops.is_empty() {
+                                match trim::try_lower_trimmed_face(
+                                    self.ctx,
+                                    self.ir,
+                                    &TrimmedFaceInput {
+                                        face_record: record,
+                                        surf_name,
+                                        surf_ref: &surf_ref,
+                                        loops,
+                                        cons_by_name: &cons_by_name,
+                                        curve_by_name: &curve_by_name,
+                                        pre_transform: pre_tf,
+                                        body_ord,
+                                        tolerance: self.tolerance,
+                                    },
+                                )? {
+                                    Ok(info) => {
+                                        self.reg
+                                            .bodies_by_name
+                                            .entry(record.name.clone())
+                                            .or_default()
+                                            .push(info.body_id.clone());
+                                        trimmed_faces.push(info);
+                                        continue;
+                                    }
+                                    Err(reason) => {
+                                        self.losses.push(
+                                            VdaLossCode::FaceTrimmingNotTransferred.note(format!(
+                                                "FACE '{}' on SURF '{}' transferred as untrimmed sheet face: {reason}",
+                                                record.name, surf_name
+                                            )),
+                                        );
+                                    }
+                                }
+                            }
                             self.lower_surf(&SurfSpec {
                                 source_ordinal: record.ordinal,
                                 name: &record.name,
@@ -397,15 +520,20 @@ impl LowerState<'_, '_> {
                                 nv: *nv,
                                 patches,
                             })?;
-                            if !loops.is_empty() {
-                                self.losses.push(VdaLossCode::FaceTrimmingNotTransferred.note(
-                                    format!(
-                                        "FACE '{}' on SURF '{}' transferred as untrimmed sheet face; {} CONS trimming loop(s) not transferred",
-                                        record.name,
-                                        surf_name,
-                                        loops.len()
-                                    ),
-                                ));
+                            if let Some(tf) = pre_tf {
+                                if let Some(ids) = self.reg.bodies_by_name.get(&record.name) {
+                                    for body_id in ids {
+                                        if let Some(body) = self
+                                            .ir
+                                            .geometry
+                                            .bodies
+                                            .iter_mut()
+                                            .find(|b| &b.id == body_id)
+                                        {
+                                            body.transform = Some(tf);
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -415,20 +543,33 @@ impl LowerState<'_, '_> {
                         )));
                     }
                 }
-                VdaEntity::Top { refs } => {
-                    self.losses
-                        .push(VdaLossCode::TopAdjacencyNotTransferred.note(format!(
-                            "TOP '{}' referencing {} entity/entities parsed and inventoried without topological stitching",
-                            record.name,
-                            refs.len()
-                        )));
-                }
-                VdaEntity::Trans {
-                    first,
-                    second,
-                    is_copy,
-                } => {
-                    self.apply_transform_entity(record, first, second, *is_copy);
+                VdaEntity::Top { .. } => {}
+                VdaEntity::Trans { .. } => {
+                    if baked_trans_ordinals.contains(&record.ordinal) {
+                        if let Some(bodies) = self
+                            .reg
+                            .bodies_by_name
+                            .get(match &record.kind {
+                                VdaEntity::Trans { first, second, .. } => {
+                                    if self.reg.transforms_by_name.contains_key(second) {
+                                        first.as_str()
+                                    } else {
+                                        second.as_str()
+                                    }
+                                }
+                                _ => "",
+                            })
+                            .cloned()
+                        {
+                            self.reg
+                                .bodies_by_name
+                                .entry(record.name.clone())
+                                .or_default()
+                                .extend(bodies);
+                        }
+                    } else {
+                        deferred_transforms.push(record);
+                    }
                 }
                 VdaEntity::Unsupported { keyword } => {
                     self.losses
@@ -441,6 +582,30 @@ impl LowerState<'_, '_> {
                 | VdaEntity::Set { .. }
                 | VdaEntity::Tmat { .. }
                 | VdaEntity::Tlist { .. } => {}
+            }
+        }
+
+        trim::stitch_top_records(
+            self.ctx,
+            self.ir,
+            self.losses,
+            &trim::TopStitchInput {
+                top_records: &top_records,
+                trimmed_faces: &trimmed_faces,
+                scale: self.scale,
+                tolerance: self.tolerance,
+            },
+            &mut self.reg.bodies_by_name,
+        )?;
+
+        for record in deferred_transforms {
+            if let VdaEntity::Trans {
+                first,
+                second,
+                is_copy,
+            } = &record.kind
+            {
+                self.apply_transform_entity(record, first, second, *is_copy);
             }
         }
 
@@ -987,7 +1152,8 @@ impl LowerState<'_, '_> {
             return;
         };
 
-        for body_id in &target_bodies {
+        let unique_bodies: BTreeSet<BodyId> = target_bodies.iter().cloned().collect();
+        for body_id in &unique_bodies {
             if let Some(body) = self
                 .ir
                 .geometry
@@ -1091,7 +1257,10 @@ fn resolve_tlist(
     }
     let mut acc = Transform::identity();
     for item in list {
-        let next = resolve_tlist(item, tlists, tmats, visiting, depth + 1)?;
+        let next_depth = depth
+            .checked_add(1)
+            .ok_or_else(|| "transform nesting overflow".to_owned())?;
+        let next = resolve_tlist(item, tlists, tmats, visiting, next_depth)?;
         acc = acc
             .compose(next)
             .map_err(|err| format!("transform composition failed: {err}"))?;
@@ -1125,7 +1294,9 @@ fn collect_member_items(
         }
         if let Some(sub_members) = reg.groups_by_name.get(name) {
             if visited_groups.insert(name.clone()) {
-                collect_member_items(sub_members, reg, items, visited_groups, depth + 1);
+                if let Some(next_depth) = depth.checked_add(1) {
+                    collect_member_items(sub_members, reg, items, visited_groups, next_depth);
+                }
             }
         }
     }

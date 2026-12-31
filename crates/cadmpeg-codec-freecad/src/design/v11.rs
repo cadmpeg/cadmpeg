@@ -123,12 +123,14 @@ pub(crate) fn project(
         .values()
         .map(|read| feature(read, &source, &sheets))
         .collect::<Vec<_>>();
+    let spanned = ir.spanned_definitions(&definition);
     ownership::assign(
         &mut features,
         objects,
         properties,
         &assembly.nodes.records,
         &ir.model.product_definitions,
+        &spanned,
         losses,
     );
     let mut grouped = history
@@ -170,9 +172,14 @@ pub(crate) fn project(
             .tip
             .as_ref()
             .and_then(|tip| body.members.iter().position(|member| member == tip));
-        let empty_tip = source.property(&body.read.object, "Tip").is_some_and(|property| {
-            property.type_name == "App::PropertyLink" && matches!(property.values(), [value] if value.tag == "Link" && value.attributes.get("value").is_some_and(String::is_empty))
-        });
+        let empty_tip = source
+            .property(&body.read.object, "Tip")
+            .is_some_and(|property| {
+                property.type_name == "App::PropertyLink"
+                    && property.sole_value("Link").is_some_and(|value| {
+                        value.attributes.get("value").is_some_and(String::is_empty)
+                    })
+            });
         let built = tip_position
             .map(|index| index + 1)
             .or_else(|| empty_tip.then_some(0));
@@ -226,18 +233,13 @@ pub(crate) fn project(
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let mut minted = joints.parameters;
-    let existing = document
-        .read
-        .parameters
-        .iter()
-        .chain(&minted)
-        .map(|parameter| parameter.id.clone())
-        .collect::<BTreeSet<_>>();
     minted.extend(component_pattern::parameters(
         &assembly.nodes.patterns,
         objects,
+        properties,
+        &document.read.parameters,
+        &minted,
         &source,
-        &existing,
         losses,
     )?);
     let mut parameters = parameters::project(
@@ -260,12 +262,13 @@ pub(crate) fn project(
         &assembly.nodes.patterns,
         &mut features,
         &operations::index(&parameters, &document.read.parameters),
+        &spanned,
         losses,
     );
     let unheld = bindings::unheld([&document.read.parameters, &minted], objects, properties);
     let design_scope = |current| DesignScope {
         roots,
-        occurrences: joints.grounded,
+        occurrences: joints.occurrences,
         current,
         ..DesignScope::new(definition)
     };

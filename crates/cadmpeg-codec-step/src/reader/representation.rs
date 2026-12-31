@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::report::loss::LossNote;
+
 use super::{RecordExt, ValueExt};
+use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 pub(super) fn parameters(record: &RawRecord) -> Option<&[Value]> {
@@ -15,6 +18,22 @@ pub(super) fn parameters(record: &RawRecord) -> Option<&[Value]> {
 
 pub(super) fn items(record: &RawRecord) -> Option<impl DoubleEndedIterator<Item = u64> + '_> {
     item_values(record).map(|items| items.iter().filter_map(ValueExt::reference))
+}
+
+pub(super) fn report_non_reference_items(id: u64, record: &RawRecord, losses: &mut Vec<LossNote>) {
+    let Some(values) = item_values(record) else {
+        return;
+    };
+    let skipped = values
+        .iter()
+        .filter(|value| value.reference().is_none())
+        .count();
+    if skipped > 0 {
+        losses.push(StepLossCode::DecodeWarning.note(format!(
+            "REPRESENTATION #{id} has {skipped} non-reference item entr{}",
+            if skipped == 1 { "y" } else { "ies" }
+        )));
+    }
 }
 
 pub(super) fn item_values(record: &RawRecord) -> Option<&[Value]> {

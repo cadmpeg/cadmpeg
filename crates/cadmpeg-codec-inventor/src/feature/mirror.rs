@@ -126,8 +126,9 @@ pub(crate) struct MirrorIndex<'a> {
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     transforms: HashMap<(&'a str, u32), Option<&'a PmDcTransform>>,
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
+    plane_references: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
     parents: HashMap<(&'a str, u32), Option<&'a super::sheet_metal::flange::Flange>>,
-    generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
+    generated_features: Option<HashMap<(&'a str, u32), Option<&'a super::PmDcFeature>>>,
     labels: HashMap<(&'a str, u32), Option<&'a PmDcFeatureLabel>>,
 }
 
@@ -170,13 +171,57 @@ impl<'a> MirrorIndex<'a> {
         planes: &'a [PmDcWorkPlane],
     ) -> Self {
         Self {
-            generated_nodes: None,
+            generated_features: None,
             labels: HashMap::new(),
             parents: HashMap::new(),
             properties: crate::record_identity::record_index(properties),
             transforms: crate::record_identity::record_index(transforms),
             planes: crate::record_identity::record_index(planes),
+            plane_references: unique_index(properties.iter().filter_map(|record| {
+                let PmDcFeaturePropertyKind::Mirror {
+                    definition: Property::PlaneReference { owner, .. },
+                } = &record.kind
+                else {
+                    return None;
+                };
+                Some((
+                    (
+                        record.identity.segment_token.as_str(),
+                        owner.record_ordinal()?,
+                    ),
+                    record,
+                ))
+            })),
         }
+    }
+
+    /// Record ordinal of the work plane that supplied the plane record
+    /// `plane`, when a plane-reference record owned by `plane` targets a work
+    /// plane that gives the same plane.
+    pub(crate) fn supplying_plane(&self, token: &str, plane: u32) -> Option<u32> {
+        let record = self
+            .plane_references
+            .get(&(token, plane))?
+            .as_ref()
+            .copied()?;
+        let PmDcFeaturePropertyKind::Mirror {
+            definition: Property::PlaneReference { owner, target, .. },
+        } = &record.kind
+        else {
+            return None;
+        };
+        if !plane_reference::reference_form(*owner, *target) || owner.record_ordinal()? != plane {
+            return None;
+        }
+        let supplier = self
+            .planes
+            .get(&(token, target.record_ordinal()?))?
+            .as_ref()?;
+        let snapshot = self.planes.get(&(token, plane))?.as_ref()?;
+        (supplier.identity.type_id
+            == crate::record_identity::RecordTypeId::from_bytes(super::WORK_PLANE_TYPE)
+            && plane_reference::same_plane(supplier, snapshot))
+        .then_some(supplier.identity.record_ordinal)
     }
 
     pub(crate) fn with_sheet_metal_parents(
@@ -196,24 +241,12 @@ impl<'a> MirrorIndex<'a> {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn seed_ordinals(&self, token: &str, ordinal: u32) -> Vec<u32> {
-        match self.parents.get(&(token, ordinal)) {
-            Some(parent) => parent
-                .iter()
-                .flat_map(|parent| parent.children.references())
-                .filter_map(|child| child.record_ordinal())
-                .collect(),
-            None => vec![ordinal],
-        }
-    }
-
     pub(crate) fn with_generated_nodes(
         mut self,
         features: &'a [super::PmDcFeature],
         labels: &'a [PmDcFeatureLabel],
     ) -> Self {
-        self.generated_nodes = Some((features, labels));
+        self.generated_features = Some(crate::record_identity::record_index(features));
         self.labels = crate::label::labels_by_owner(labels);
         self
     }
@@ -264,7 +297,9 @@ impl<'a> MirrorIndex<'a> {
                 Property::PlaneReference { .. } => return None,
             },
             PmDcFeaturePropertyKind::Boolean { .. } => super::BOOLEAN_TYPE,
-            PmDcFeaturePropertyKind::RdxVariable { .. } => super::RDX_VARIABLE_TYPE,
+            PmDcFeaturePropertyKind::RdxVariable { .. } => {
+                crate::pmdc::class_offsets::RDX_VARIABLE_TYPE
+            }
             PmDcFeaturePropertyKind::SurfaceBody { .. } => super::SURFACE_BODY_TYPE,
             PmDcFeaturePropertyKind::References {
                 family: PmDcFeatureReferenceFamily::ObjectCollection,
@@ -273,7 +308,7 @@ impl<'a> MirrorIndex<'a> {
             PmDcFeaturePropertyKind::References {
                 family: PmDcFeatureReferenceFamily::FeatureDimensions,
                 ..
-            } => super::FEATURE_DIMENSIONS_TYPE,
+            } => crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE,
             _ => return None,
         };
         (property.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(type_id))
@@ -284,7 +319,7 @@ impl<'a> MirrorIndex<'a> {
         &self,
         source: &PmDcPatternFeature,
         label: &PmDcFeatureLabel,
-        seed_feature: impl FnMut(u32) -> Option<FeatureId>,
+        mut seed_feature: impl FnMut(u32) -> Option<FeatureId>,
         mut refused: impl FnMut(Refusal),
     ) -> Option<ResolvedMirror> {
         let extension_count = match source.save_version_major {
@@ -307,7 +342,7 @@ impl<'a> MirrorIndex<'a> {
             || label.identity.segment_token != source.identity.segment_token
             || label.identity.type_id
                 != crate::record_identity::RecordTypeId::from_bytes(
-                    crate::label::FEATURE_LABEL_TYPE,
+                    crate::pmdc::class_offsets::FEATURE_LABEL_TYPE,
                 )
             || label.class_id() != MIRROR_CLASS
         {
@@ -421,10 +456,14 @@ impl<'a> MirrorIndex<'a> {
         let normal = cadmpeg_ir::scalar::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
         let origin = FinitePoint3::new(point_mm(&origin))?;
+        let supplier = self
+            .supplying_plane(token, plane.identity.record_ordinal)
+            .and_then(&mut seed_feature);
         let mirror_plane = MirrorPlane {
             origin,
             normal,
             record: plane.id(),
+            supplier,
         };
         let mirrored_plane = if has_instance_map && !bodies_mode {
             let mirrored = self
@@ -758,18 +797,15 @@ pub(super) fn admit_operands(
                     instance_map::parse(ctx, record.payload, version)
                 }
                 super::sheet_metal::flange::FACE_TYPE if participants.contains(&key) => {
-                    super::sheet_metal::flange::parse(record.payload, version)
-                        .and_then(|face| {
-                            super::push_record(
-                                ctx,
-                                &mut inventory.sheet_metal_faces,
-                                face,
-                                segment.pair.token.key(),
-                                record,
-                                "admit Inventor mirror seed face",
-                            )
-                        })
-                        .map(|()| None)
+                    super::push_parsed(
+                        ctx,
+                        &mut inventory.sheet_metal_faces,
+                        super::sheet_metal::flange::parse(record.payload, version),
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor mirror seed face",
+                    )
+                    .map(|()| None)
                 }
                 plane_reference::TYPE => {
                     plane_reference::parse(ctx, record.payload, version).map(|parsed| {

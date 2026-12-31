@@ -2,12 +2,14 @@
 //! The listed features of a document (`docs/formats/solidedge.md` §4): their
 //! kinds, their identities, and the function names of their part objects.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
@@ -132,6 +134,7 @@ pub(crate) fn carrier_candidates(
                 "JMMirrorCopyFunction"
                     | "JMUserDefinedPatternFunction"
                     | "JMFastPatternFunction"
+                    | "JMBodyPatternFunction"
                     | "JMSmartPatternFunction"
                     | "JMFastMirrorFunction"
                     | "JMGroupDummyFastPatternFunction"
@@ -160,7 +163,7 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
     Some((String::from_utf8(name.to_vec()).ok()?, end))
 }
 
-fn part_functions<'c, 'a>(
+pub(crate) fn part_functions<'c, 'a>(
     cluster: &'c Cluster<'a>,
     types: &'c TypeTable,
     listed: &'c [Listed],
@@ -254,6 +257,13 @@ pub(crate) fn feature_id(object: u32) -> FeatureId {
     )
 }
 
+pub(crate) fn sketch_id(profile: u32) -> SketchId {
+    SketchId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch"),
+        profile,
+    )
+}
+
 pub(crate) fn feature_indices(features: &[Feature]) -> BTreeMap<FeatureId, usize> {
     features
         .iter()
@@ -325,7 +335,8 @@ pub(crate) fn holds_assumed_class(
 pub(crate) fn charge_legacy_operands(losses: &mut Vec<LossNote>) {
     let note = SolidEdgeLossCode::FeatureLegacyOperandsAssumed.note(
         "older class names use the corresponding profile, curve, axis, pattern, dimension, \
-         hole-property and topology-proxy layouts, and the current suppression bit",
+         hole-property, topology-proxy, construction and key-point-extent layouts, and the \
+         current suppression bit",
     );
     if losses.iter().all(|loss| loss.code != note.code) {
         losses.push(note);

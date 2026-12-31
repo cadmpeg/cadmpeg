@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The classes of the entries that the root of an assembly lists.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -100,7 +101,7 @@ impl Classes {
             .numbers
             .range(..number)
             .next_back()
-            .map_or(0, |(_, place)| place + 1);
+            .map_or(0, |(_, place)| place.checked_add(1).unwrap_or(declared));
         let before = self
             .numbers
             .range(number..)

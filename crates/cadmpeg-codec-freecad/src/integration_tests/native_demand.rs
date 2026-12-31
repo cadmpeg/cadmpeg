@@ -30,3 +30,30 @@ fn an_external_geometry_setting_names_a_stored_property() {
     assert_eq!(property, "fcstd:native:property#Sketch:ExternalGeometry");
     assert!(stored_properties(ir).contains(property));
 }
+
+#[test]
+fn feature_label_matching_property_id_does_not_retain_unrelated_property() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Box" name="Box"/>
+ <Object type="App::FeaturePython" name="Other"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Box"><Properties Count="4">
+  <Property name="Label" type="App::PropertyString"><String value="fcstd:native:property#Other:Foo"/></Property>
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Other"><Properties Count="1">
+  <Property name="Foo" type="App::PropertyString"><String value="secret"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = decode_without_native(&archive(document));
+    let ir = decoded.ir();
+    assert!(
+        !stored_properties(ir).contains("fcstd:native:property#Other:Foo"),
+        "feature Label must not retain an unrelated property: {:?}",
+        stored_properties(ir)
+    );
+}

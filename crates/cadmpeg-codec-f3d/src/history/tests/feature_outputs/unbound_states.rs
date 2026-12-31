@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bodies_topology, native_base_feature, state};
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use crate::test_support::producers::{bind_feature_outputs, FeatureRow, Made};
 use cadmpeg_f3d_native::history_records::AsmHistory;
-use std::collections::HashMap;
 
 type Bound = (Vec<cadmpeg_ir::ids::BodyId>, Vec<String>);
 
@@ -49,7 +49,7 @@ fn bind(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     histories: &mut [AsmHistory],
     body: &cadmpeg_ir::topology::Body,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Bound {
     let mut feature = feature.clone();
     let losses = bind_feature_outputs(
@@ -74,11 +74,11 @@ fn unlinked(feature: &cadmpeg_ir::design::ids::FeatureId, scope: &str, reason: &
     format!("{feature} has state 1 of scope {scope} in the body history, and {reason}.")
 }
 
-fn producers<'a>(
+fn stored<'a>(
     scopes: &'a [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     item: u64,
     body_bindings: &'a [cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
-) -> Vec<crate::design::stored_results::Producer<'a>> {
+) -> crate::design::stored_results::StoredResults<'a> {
     use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
     use cadmpeg_f3d_native::records::identity::Located;
     use std::num::NonZeroU64;
@@ -115,8 +115,10 @@ fn producers<'a>(
 #[test]
 fn a_held_state_binds_through_the_previous_state_its_histories_link() {
     let (feature, scope, history, body) = unstored_previous();
-    let none = HashMap::new();
-    let bound_to = |id: &str| HashMap::from([(scope.id.clone(), id.to_owned())]);
+    let none = ScopeHistories::default();
+    let bound_to = |id: &str| {
+        crate::test_support::history::settled_histories([(scope.id.clone(), id.to_owned())])
+    };
     let bound = (vec![body.id.clone()], Vec::new());
     assert_eq!(
         bind(&feature, &scope, &mut [history.clone()], &body, &none),
@@ -287,9 +289,9 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
         scope
     };
     let scopes = [derived(70, 1, None), derived(79, 2, Some(1))];
-    let producers = producers(&scopes, 50, &[]);
-    let [producer] = producers.as_slice() else {
-        panic!("one producer: {}", producers.len());
+    let stored = stored(&scopes, 50, &[]);
+    let [producer] = stored.producers.as_slice() else {
+        panic!("one producer: {}", stored.producers.len());
     };
     assert_eq!(producer.scope.id, scopes[0].id);
     let body = super::active_body();
@@ -312,9 +314,9 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
             ),
         ],
     );
-    let none = HashMap::new();
+    let none = ScopeHistories::default();
     let bound = crate::history::feature_outputs::bind_source_outputs(
-        &producers,
+        &stored,
         &mut [history.clone()],
         &bodies,
         &none,
@@ -324,8 +326,8 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
     .unwrap();
     let losses = bound.losses;
     assert_eq!(
-        bound.bodies[&scopes[0].id].as_slice(),
-        bodies.each_ref().map(|body| body.id.clone())
+        bound.made.of(&scopes[0].id).bodies(),
+        Some(bodies.each_ref().map(|body| body.id.clone()).as_slice())
     );
     assert!(losses
         .iter()
@@ -333,7 +335,7 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
 
     let mut histories = [history, linked_tail(7)];
     let unbound = crate::history::feature_outputs::bind_source_outputs(
-        &producers,
+        &stored,
         &mut histories,
         &bodies,
         &none,
@@ -342,7 +344,7 @@ fn a_derived_base_group_reads_the_linked_previous_state_of_its_first_scope() {
     )
     .unwrap();
     let losses = unbound.losses;
-    assert!(unbound.bodies.get(&scopes[0].id).is_none_or(Vec::is_empty));
+    assert!(!unbound.made.of(&scopes[0].id).makes_a_body());
     assert_eq!(
         losses
             .iter()
@@ -450,10 +452,10 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
     .unwrap();
     let scopes = [scope];
     let bindings = [binding];
-    let producers = producers(&scopes, 10, &bindings);
-    assert_eq!(producers.len(), 1);
+    let stored = stored(&scopes, 10, &bindings);
+    assert_eq!(stored.producers.len(), 1);
     assert_eq!(
-        producers[0].results.as_deref(),
+        stored.producers[0].results.as_deref(),
         Some(std::slice::from_ref(&copy.id))
     );
     let bodies = [inferred, copy];
@@ -461,7 +463,7 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
     unread_transition.states_mut()[0].transition = None;
     for history in [inferred_history, unread_transition] {
         let mut histories = [history, copied_history.clone()];
-        let scope_histories = crate::history::scope_histories::bind_scope_histories(
+        let scope_histories = crate::history::scope_histories::read(
             &scopes,
             &bindings,
             &[],
@@ -469,10 +471,11 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &histories,
             &[],
             &mut Vec::new(),
-        );
+        )
+        .settle(&stored.producers);
         assert!(scope_histories.is_empty());
         let result = crate::history::feature_outputs::bind_source_outputs(
-            &producers,
+            &stored,
             &mut histories,
             &bodies,
             &scope_histories,
@@ -480,13 +483,9 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
             &[],
         )
         .unwrap();
-        let outputs = producers[0]
-            .results
-            .clone()
-            .or_else(|| result.bodies.get(&scopes[0].id).cloned());
         assert_eq!(
-            outputs.as_deref(),
-            Some(std::slice::from_ref(&bodies[1].id)),
+            *result.made.of(&scopes[0].id),
+            crate::design::made::Made::Named(vec![bodies[1].id.clone()])
         );
         assert!(result.losses.iter().all(|loss| loss.code
             != F3dLossCode::FeatureOutputStateChainUnbound.kind()
@@ -505,7 +504,7 @@ fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
             &scope,
             &mut [history.clone(), linked_tail(7)],
             &body,
-            &HashMap::new()
+            &ScopeHistories::default()
         ),
         (vec![body.id.clone()], Vec::new())
     );
@@ -517,7 +516,7 @@ fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
             &scope,
             &mut [history.clone(), linked_tail(7)],
             &body,
-            &HashMap::new()
+            &ScopeHistories::default()
         ),
         (vec![body.id.clone()], Vec::new())
     );

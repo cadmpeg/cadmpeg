@@ -4,7 +4,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::{record_undecoded_kind, GivenUpPart};
 
-use super::{decode, stored_exact_streams, MemberGeometry, PackageResidue};
+use super::{decode, stored_exact_streams, stream_part, MemberGeometry, PackageResidue};
 use crate::layout::token::{
     EDGE_TESS_INDEX_TABLE, STREAM_ATTRIBUTES, STREAM_EDGE_TESSELLATION, STREAM_EXACT_F64,
     STREAM_SURFACE_TESSELLATION, TESS_PATCH_HEADER, TESS_VERTEX_BLOCK,
@@ -33,7 +33,7 @@ fn geometry(bytes: &[u8]) -> Result<MemberGeometry, CodecError> {
 
 fn losses(geometry: &MemberGeometry) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     let mut residue = PackageResidue::default();
-    residue.absorb("member.ol", &geometry.residue);
+    residue.absorb("member.ol", &geometry.residue).unwrap();
     residue
         .losses()
         .into_iter()
@@ -542,7 +542,7 @@ fn shaded_patch_scope_records_are_validated_and_stay_reported() {
         [PvzLossCode::TessellationRecordsUndecoded.kind()]
     );
     let mut residue = PackageResidue::default();
-    residue.absorb("member.ol", &decoded.residue);
+    residue.absorb("member.ol", &decoded.residue).unwrap();
     let message = &residue.losses()[0].message;
     assert!(
         message.contains("6 §6.5 scope records decoded")
@@ -618,7 +618,7 @@ fn alternate_and_malformed_scope_records_do_not_drop_geometry() {
     assert_eq!(decoded.meshes[0].triangles, [[0, 1, 2]]);
     assert_eq!(decoded.residue.surface_scope.scopes_balanced, Some(false));
     let mut residue = PackageResidue::default();
-    residue.absorb("member.ol", &decoded.residue);
+    residue.absorb("member.ol", &decoded.residue).unwrap();
     assert!(residue.losses()[0].message.contains("scopes unbalanced"));
 
     let underflow = surface_member(
@@ -655,4 +655,79 @@ fn alternate_and_malformed_scope_records_do_not_drop_geometry() {
     assert_eq!(decoded.residue.surface_scope.patch_indices, 1);
     assert_eq!(decoded.residue.surface_scope.patch_ordinal_matches, 0);
     assert_eq!(decoded.residue.surface_scope.scopes_balanced, None);
+}
+
+fn appearance_reference_with_tail(
+    name: &str,
+    base_index: u32,
+    word: u32,
+    flag: u8,
+    trailer: [u8; 12],
+) -> Vec<u8> {
+    let mut padded = name.as_bytes().to_vec();
+    padded.resize(16, 0);
+    let mut payload = 16_u32.to_le_bytes().to_vec();
+    payload.extend(padded);
+    payload.extend(base_index.to_le_bytes());
+    payload.extend(word.to_le_bytes());
+    payload.push(flag);
+    payload.extend(trailer);
+    tlv(7, &payload)
+}
+
+#[test]
+fn appearance_reference_tails_are_decoded_and_stay_reported() {
+    let bytes = surface_member(
+        &[
+            appearance_values(RED),
+            appearance_reference_with_tail("a", 0, 0xffff_ffff, 1, [0xff; 12]),
+            appearance_values(RED),
+            appearance_reference_with_tail("b", 1, 0, 0, [0xff; 12]),
+            appearance_values(RED),
+            appearance_reference_with_tail("c", 2, 7, 1, [0xff; 12]),
+            appearance_values(RED),
+            appearance_reference_with_tail("d", 3, 0, 2, [0xff; 12]),
+            appearance_values(RED),
+            appearance_reference_with_tail("e", 4, 0, 0, [0xfe; 12]),
+        ],
+        &[],
+    );
+    let decoded = geometry(&bytes).unwrap();
+    assert_eq!(decoded.appearances.defined.len(), 5);
+    let tail = decoded.residue.appearance_tail;
+    assert_eq!(tail.total, 5);
+    assert_eq!(tail.canonical, 2);
+    assert_eq!(tail.word_none, 1);
+    assert_eq!(tail.word_zero, 1);
+    assert_eq!(tail.flag_zero, 1);
+    assert_eq!(tail.flag_one, 1);
+    assert_eq!(tail.other, 3);
+    assert_eq!(
+        losses(&decoded),
+        [PvzLossCode::AttributeAppearanceTail.kind()]
+    );
+    let mut residue = PackageResidue::default();
+    residue.absorb("member.ol", &decoded.residue).unwrap();
+    let message = &residue.losses()[0].message;
+    assert!(
+        message.contains("2 §5.2 tails decoded")
+            && message.contains("word 0xffffffff x1, 0x0 x1")
+            && message.contains("flag 0 x1, 1 x1")
+            && message.contains("3 outside §5.2 pattern"),
+        "{message}"
+    );
+}
+
+#[test]
+fn stream_part_rejects_inverted_member_offset() {
+    let bytes = [0_u8; 16];
+    let root = View::over_retained(&bytes);
+    let member = root.child(8, 16).unwrap();
+    let earlier = root.child(4, 12).unwrap();
+    assert!(matches!(
+        stream_part("member.ol", member, earlier),
+        Err(CodecError::Malformed(_))
+    ));
+    let later = root.child(12, 16).unwrap();
+    assert!(stream_part("member.ol", member, later).is_ok());
 }

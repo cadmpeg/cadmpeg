@@ -34,7 +34,7 @@ use super::item::{new_solid, Profiled, Rows};
 use super::parameters::{OwnedParameter, ParameterPlan};
 use super::sketch::{CurveGeometry, Entity, PlannedSketch};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 /// The expression of the `AlongAngle` parameter of a full turn (f3d.md
 /// §3.1, "Angle owners").
 const FULL_TURN: &str = "360.0 deg";
@@ -463,7 +463,7 @@ fn turn<'a>(
             let value = parameters
                 .value(parameter, Quantity::ANGLE)
                 .ok_or(NOT_AN_ANGLE)?;
-            if (value - TAU).abs() > angular {
+            if (value.abs() - TAU).abs() > angular {
                 return Err(NOT_FULL_TURN);
             }
             let named = parameters.name(parameter).ok_or(NOT_AN_ANGLE)?;
@@ -627,7 +627,7 @@ impl<'a, 'p> Faces<'a, 'p> {
 
     fn about(&self, surface: &SolvedSurfaceGeometry, kind: Kind, line: &ModelLine) -> bool {
         let along = |direction: &UnitVector3| {
-            (dot(vector(direction.as_raw()), line.direction).abs() - 1.0).abs() <= self.angular
+            extrude::parallel(vector(direction.as_raw()), line.direction, self.angular).is_some()
         };
         let on = |at: FinitePoint3| {
             distance_to_axis(point(at.get()), line.origin, line.direction) <= self.linear

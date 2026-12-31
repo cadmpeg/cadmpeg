@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common settings carriers shared by sheet-metal feature families.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::identity::{Located, NativeRecordId};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
@@ -9,7 +10,6 @@ pub const SETTINGS_GUID: &str = "E75C86D6-76D8-4F1F-BC16-AB8CB74958B0";
 pub const SETTINGS_VERSIONS: std::ops::RangeInclusive<u32> = 1..=3;
 pub const RULE_GUID: &str = "B42ED662-8999-4C1B-A744-759D1D446D55";
 pub const PRESENTATION_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
-pub const PAIRED_GUID: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 
 pub const CONVERT_GUID: &str = "ACE707B5-1490-4837-A69A-724A92CEB69F";
 pub const BEND_RADIUS_GUID: &str = "9C4242C5-68AE-4C93-B839-AA1989258D06";
@@ -99,7 +99,9 @@ impl DesignSheetMetalSettingsInputs {
     }
     pub fn inline_type_width(&self) -> u64 {
         match self {
-            Self::V1 { inline_types, .. } => u64::from(*inline_types) * INLINE_TYPE_WIDTH,
+            Self::V1 { inline_types, .. } => u64::from(*inline_types)
+                .checked_mul(INLINE_TYPE_WIDTH)
+                .unwrap_or(0),
             Self::V2 { .. } | Self::V3 { .. } => 0,
         }
     }

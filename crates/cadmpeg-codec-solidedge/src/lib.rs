@@ -17,6 +17,7 @@ mod brep;
 mod carrier;
 mod chart;
 mod collection;
+mod combine;
 mod construction_features;
 mod container;
 mod coord_system;
@@ -27,6 +28,7 @@ mod display;
 mod draft_move;
 mod drawing;
 mod dressup;
+mod dynamic_attrs;
 mod embedded;
 mod extent_proofs;
 mod extents;
@@ -149,7 +151,19 @@ pub(crate) fn counted_words<C: FromIterator<u32>>(bytes: &[u8], at: usize) -> Op
 
 /// The UTF-16LE text at `at`, counted in code units, and the offset after it.
 pub(crate) fn counted_utf16(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    let (raw, end) = counted_span(bytes, at, 2)?;
+    let mut view = View::over_retained(bytes.get(at..)?);
+    let text = cadmpeg_core::decode::utf16le_counted(&mut view).ok()?;
+    Some((text, at.checked_add(view.position())?))
+}
+
+/// The UTF-16LE text from `start`, counted in bytes by the `u32` at `count_at`,
+/// and the offset after it.
+pub(crate) fn counted_utf16_bytes(
+    bytes: &[u8],
+    count_at: usize,
+    start: usize,
+) -> Option<(String, usize)> {
+    let (raw, end) = counted_rows(bytes, count_at, start, 1)?;
     Some((utf16le(raw)?, end))
 }
 

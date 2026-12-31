@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
-use super::super::expr::{parts_copies, pitch_total, turn_degrees};
+use super::super::expr::{parts_copies, pitch_total, positive_extent, turn_degrees};
 use super::{
-    configured_value, indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld,
-    welded, Construct, EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
+    indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld, Construct,
+    EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
 };
-use crate::history::{rounded_turn, COUNT_EXTENT};
+use crate::history::{pattern_keys, rounded_turn, COUNT_EXTENT, RUN_FIELDS};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -14,8 +14,8 @@ use cadmpeg_ir::design::ops::shared::{RunSides, Spacing};
 use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, SketchPattern, SketchPatternDirection, SketchPatternLayout,
 };
-use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::disjoint_set::root;
 use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,11 +27,11 @@ fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<Strin
     let (n, expr) = match dim {
         Dimension::Literal(n) => (*n, None),
         Dimension::Parameter(id) => {
-            let Some(ParameterValue::Integer(n)) = configured_value(ctx.source, id) else {
+            let Some(n) = ctx.source.ir.dimension_value(dim).ok().flatten() else {
                 return Err(bad());
             };
             (
-                u32::try_from(n).map_err(|_| bad())?,
+                n,
                 Some(ctx.lineage.parameters.get(id).ok_or_else(bad)?.clone()),
             )
         }
@@ -43,7 +43,7 @@ fn count(ctx: &Construct<'_>, dim: &Dimension<u32>) -> Result<(u32, Option<Strin
     Ok((n, expr))
 }
 
-fn dimension<T: Copy>(
+fn dimension<T: Copy + serde::de::DeserializeOwned>(
     ctx: &Construct<'_>,
     dim: &Dimension<T>,
     get: fn(T) -> f64,
@@ -161,10 +161,12 @@ fn layout(
                 record["count_expression"] = json!(name);
             }
             if let Some(expr) = expression {
-                expressions["angle"] = json!(expr);
+                expressions[pattern_keys::ANGLE] = json!(expr);
             }
-            record["kind"] =
-                json!({"type":"circular","center":point_id(center),"angle":degrees,"count":n});
+            let mut kind = json!({"type": pattern_keys::CIRCULAR, "center": point_id(center)});
+            kind[pattern_keys::ANGLE] = json!(degrees);
+            kind[pattern_keys::COUNT] = json!(n);
+            record["kind"] = kind;
             (
                 Layout::Turn {
                     center,
@@ -176,7 +178,9 @@ fn layout(
         SketchPatternLayout::Linear { directions } if (1..=2).contains(&directions.len()) => {
             let mut axes = Vec::new();
             let mut counts = [1, 1];
-            let mut kind = json!({"type":"rectangular","count2":1,"spacing2":0.0});
+            let mut kind = json!({"type": pattern_keys::RECTANGULAR});
+            kind[RUN_FIELDS[1].count] = json!(1);
+            kind[RUN_FIELDS[1].spacing] = json!(0.0);
             for (i, axis) in directions.iter().enumerate() {
                 if !matches!(axis.sides, None | Some(RunSides::One)) {
                     return Err(refuse("unsupported rectangular pattern sides"));
@@ -229,11 +233,14 @@ fn layout(
                     expressions[format!("count{suffix}")] = json!(name);
                 }
                 let (mut step, parameter) = dimension(ctx, length, Length::get, " mm")?;
-                if !parts_copies(Some(n), step) || (span && step <= 0.0) {
+                if !parts_copies(Some(n), step) {
                     return Err(refuse("invalid pattern distance"));
                 }
+                let mut reversed = reversed;
                 if span {
-                    let extent = parameter.unwrap_or_else(|| format!("{step} mm"));
+                    let extent = positive_extent(step, parameter);
+                    reversed ^= step < 0.0;
+                    step = step.abs();
                     kind[format!("row{suffix}")] = json!({"distance":COUNT_EXTENT,"extent":extent});
                     step = if n == 1 { 0.0 } else { step / f64::from(n - 1) };
                 } else if let Some(name) = parameter {
@@ -274,13 +281,13 @@ pub(super) fn join_copies(
     patterns: &[&SketchPattern<Planar>],
     map: &SketchEntityMap,
     points: &[[f64; 2]],
-    welds: &mut BTreeMap<usize, usize>,
+    welds: &mut [usize],
 ) {
     let roles = |id: &SketchEntityId| {
         let entity = map.0.get(id);
         entity.map_or([None; 4], |of| [of.point, of.start, of.end, of.center])
     };
-    let join = |welds: &mut BTreeMap<usize, usize>, a: usize, b: usize| {
+    let join = |welds: &mut [usize], a: usize, b: usize| {
         let ([x, y], [u, v]) = (points[a], points[b]);
         (x - u).hypot(y - v) <= POINT_AGREEMENT_MM && weld(welds, a, b)
     };
@@ -295,9 +302,9 @@ pub(super) fn join_copies(
                     .flat_map(|(seed, copy)| roles(seed).into_iter().zip(roles(copy)))
                     .filter_map(|(p, q)| p.zip(q))
                 {
-                    let kept = *copies.entry(welded(welds, p)).or_insert(q);
+                    let kept = *copies.entry(root(welds, p)).or_insert(q);
                     changed |= join(welds, kept, q);
-                    let kept = *seeds.entry(welded(welds, q)).or_insert(p);
+                    let kept = *seeds.entry(root(welds, q)).or_insert(p);
                     changed |= join(welds, kept, p);
                 }
             }

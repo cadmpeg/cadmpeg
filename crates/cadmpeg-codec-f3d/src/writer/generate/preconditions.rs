@@ -2,6 +2,8 @@
 //! Source-less pre-write validators for the neutral `CadIr` and its F3D native
 //! extension.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -19,10 +21,11 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
-use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::edge_balance::Boundaries;
+use cadmpeg_ir::topology::BodyKind;
 
 use super::reduce::{DroppedRecords, Unwritable};
 
@@ -44,7 +47,12 @@ pub(super) fn validate_source_less_recipes(native: &F3dNative) -> Result<(), Cod
                 recipe.id, recipe.recipe_index
             )));
         }
-        *expected += 1;
+        *expected = expected.checked_add(1_u64).ok_or_else(|| {
+            CodecError::InvalidInput(format!(
+                "F3D construction recipe {} group index overflows u64",
+                recipe.id
+            ))
+        })?;
     }
     Ok(())
 }
@@ -826,7 +834,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             }
             Some(SketchCurveGeometry::Ellipse { .. }) | None => None,
         };
-        if !expected.is_some_and(|expected| curve_type.is_registered_as(expected)) {
+        if expected.is_none_or(|expected| !curve_type.is_registered_as(expected)) {
             other_form.insert(id);
             continue;
         }
@@ -1094,17 +1102,52 @@ pub(super) fn validate_source_less_body_kinds(
     Ok(())
 }
 
-/// A face without a loop for which `double_sided` holds does not close its body.
+/// The faces of each sheet body that would read back as a solid because its faces
+/// close in themselves. Such a face bounds no volume, so it is double-sided.
+/// `double_sided` states the faces that the native data states as such.
+pub(super) fn whole_faces_of_sheets<'a>(
+    geometry: &'a cadmpeg_ir::brep::Topology,
+    double_sided: impl Fn(&FaceId) -> bool,
+) -> HashSet<&'a FaceId> {
+    if (geometry.bodies.iter()).all(|body| body.kind != BodyKind::Sheet) {
+        return HashSet::new();
+    }
+    let solids_among = |kinds: Vec<BodyKind>| -> HashSet<&'a BodyId> {
+        (geometry.bodies.iter().zip(kinds))
+            .filter(|(body, derived)| body.kind == BodyKind::Sheet && *derived == BodyKind::Solid)
+            .map(|(body, _)| &body.id)
+            .collect()
+    };
+    let mut sheets = solids_among(derived_body_kinds(geometry, double_sided));
+    if sheets.is_empty() {
+        return HashSet::new();
+    }
+    let closed_by_edges = solids_among(derived_body_kinds(geometry, |_| true));
+    sheets.retain(|body| !closed_by_edges.contains(body));
+    let owners = geometry.body_owners();
+    (geometry.faces.iter())
+        .filter(|face| {
+            owners
+                .of_face(face)
+                .is_some_and(|body| sheets.contains(body))
+        })
+        .map(|face| &face.id)
+        .collect()
+}
+
+/// A face that closes in itself and for which `double_sided` holds does not
+/// close its body.
 pub(super) fn derived_body_kinds(
     geometry: &cadmpeg_ir::brep::Topology,
     double_sided: impl Fn(&FaceId) -> bool,
-) -> Vec<cadmpeg_ir::topology::BodyKind> {
+) -> Vec<BodyKind> {
     let records = TopologyRecords::new(geometry);
     Boundaries {
         bodies: &geometry.bodies,
         regions: &geometry.regions,
         shells: &geometry.shells,
         faces: &geometry.faces,
+        surfaces: &geometry.surfaces,
         loops: &geometry.loops,
         coedges: &geometry.coedges,
     }

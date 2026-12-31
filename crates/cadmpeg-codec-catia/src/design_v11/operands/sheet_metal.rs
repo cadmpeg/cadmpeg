@@ -4,6 +4,8 @@
 //! The kind that a reader states holds the values of the feature. Its
 //! selections are unread: the operands beside it hold what they select.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
@@ -20,7 +22,7 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Selection};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
-use super::{degrees_to_radians, switch, Domain, Reader, FULL_TURN_EPS};
+use super::{degrees_to_radians, Domain, Reader, FULL_TURN_EPS};
 use crate::design_v11::selections;
 use crate::ids::neutral_history_id;
 use crate::native::design_object_id;
@@ -167,9 +169,15 @@ impl<'a> Reader<'_, 'a> {
             "BendExtremity_RadialLength",
             "BendExtremity_AxialLength",
         ];
-        for (at, extremity) in self.records(record, name).into_iter().enumerate() {
+        for (at, extremity) in self.record_slots(record, name).into_iter().enumerate() {
+            let Some(extremity) = extremity else {
+                continue;
+            };
+            let ordinal = at.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("CATIA bend extremity index overflows usize")
+            })?;
             for (field, value) in self.kept(extremity, RELIEF)? {
-                options.push((format!("{field}_{}", at + 1), value));
+                options.push((format!("{field}_{ordinal}"), value));
             }
         }
         Ok(())
@@ -304,7 +312,7 @@ impl<'a> Reader<'_, 'a> {
         )?);
         let factor = self
             .value(record, FACTOR, ScalarKind::Real)?
-            .filter(|factor| factor.stored > 0.0)
+            .filter(|factor| Domain::PositiveReal.holds(factor.stored))
             .map(|factor| factor.id);
         let mut options = self.kept(record, OTHERS)?;
         if factor.is_none() {
@@ -340,7 +348,7 @@ impl<'a> Reader<'_, 'a> {
         let side = if centered {
             Some(NormalSide::Symmetric)
         } else {
-            switch(record, "Wall_MaterialDir").map(|along| {
+            record.properties().flag("Wall_MaterialDir").map(|along| {
                 if along {
                     NormalSide::Along
                 } else {
@@ -626,7 +634,9 @@ impl<'a> Reader<'_, 'a> {
         }
         let length = self.value(record, length, ScalarKind::Length)?;
         Ok(End::Limit(match length {
-            Some(length) if length.stored > 0.0 => Limit::Amount(Dimension::Parameter(length.id)),
+            Some(length) if Domain::PositiveLength.holds(length.stored) => {
+                Limit::Amount(Dimension::Parameter(length.id))
+            }
             Some(length) if length.stored == 0.0 => Limit::AtOrigin,
             _ => Limit::Unread,
         }))

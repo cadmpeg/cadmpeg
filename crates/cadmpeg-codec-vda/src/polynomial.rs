@@ -12,11 +12,14 @@
 //! `b_i = sum_{j=0}^{i} (C(i, j) / C(D, j)) * a_j` for `i = 0..=D`,
 //! where `a_j = 0` for `j > d` (exact degree elevation).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
 /// Maximum polynomial order (`degree + 1`) admitted by the binomial table.
 /// `C(32, 16) = 601_080_390 <= u32::MAX`, so every coefficient is exact in
@@ -26,6 +29,13 @@ pub(crate) const MAX_POLY_ORDER: usize = 32;
 
 const EPS_JOINT_BASE: f64 = 1.0e-5;
 const EPS_JOINT_RELATIVE: f64 = 1.0e-9;
+const EPS_PARAM_SNAP: f64 = 1.0e-12;
+
+// resource-cap: MAX_COMPOSE_DEPTH = 2
+const MAX_COMPOSE_DEPTH: u32 = 14;
+
+// resource-cap: MAX_COMPOSE_NODES = 2
+const MAX_COMPOSE_NODES: usize = 1024;
 
 #[derive(Debug, Clone)]
 pub(crate) struct PolyCurveSegment {
@@ -66,38 +76,72 @@ pub(crate) struct SurfaceConversion {
 }
 
 /// Exact Pascal triangle up to `n = MAX_POLY_ORDER`.
-fn binomial_table(max_n: usize) -> Vec<Vec<u32>> {
-    let mut table: Vec<Vec<u32>> = Vec::with_capacity(max_n + 1);
+fn binomial_table(max_n: usize) -> Result<Vec<Vec<u32>>, String> {
+    if max_n > MAX_POLY_ORDER {
+        return Err(format!(
+            "polynomial degree {max_n} exceeds {MAX_POLY_ORDER}"
+        ));
+    }
+    let rows = max_n
+        .checked_add(1)
+        .ok_or_else(|| "binomial table size overflow".to_owned())?;
+    let mut table: Vec<Vec<u32>> = Vec::with_capacity(rows);
     for n in 0..=max_n {
-        let mut row = Vec::with_capacity(n + 1);
+        let width = n
+            .checked_add(1)
+            .ok_or_else(|| "binomial row size overflow".to_owned())?;
+        let mut row = Vec::with_capacity(width);
         for k in 0..=n {
             if k == 0 || k == n {
                 row.push(1_u32);
             } else {
-                let prev = &table[n - 1];
-                row.push(prev[k - 1] + prev[k]);
+                let prev_idx = n
+                    .checked_sub(1)
+                    .ok_or_else(|| "binomial row index underflow".to_owned())?;
+                let left_idx = k
+                    .checked_sub(1)
+                    .ok_or_else(|| "binomial column index underflow".to_owned())?;
+                let prev = table
+                    .get(prev_idx)
+                    .ok_or_else(|| "binomial row missing".to_owned())?;
+                let left = prev
+                    .get(left_idx)
+                    .ok_or_else(|| "binomial left entry missing".to_owned())?;
+                let right = prev
+                    .get(k)
+                    .ok_or_else(|| "binomial right entry missing".to_owned())?;
+                let entry = left
+                    .checked_add(*right)
+                    .ok_or_else(|| "binomial coefficient overflow".to_owned())?;
+                row.push(entry);
             }
         }
         table.push(row);
     }
-    table
+    Ok(table)
 }
 
 /// Convert 1D power-basis polynomial coefficients `a_0..a_d` on `w in [0, 1]`
 /// into exact Bernstein (Bézier) control values of degree `target_degree >= d`.
-pub(crate) fn power_to_bezier_1d(coeffs: &[f64], target_degree: usize) -> Vec<f64> {
-    let binom = binomial_table(target_degree);
-    let mut out = Vec::with_capacity(target_degree + 1);
+pub(crate) fn power_to_bezier_1d(coeffs: &[f64], target_degree: usize) -> Result<Vec<f64>, String> {
+    let binom = binomial_table(target_degree)?;
+    let out_len = target_degree
+        .checked_add(1)
+        .ok_or_else(|| "Bézier coefficient count overflow".to_owned())?;
+    let mut out = Vec::with_capacity(out_len);
     for i in 0..=target_degree {
+        let take_len = i
+            .checked_add(1)
+            .ok_or_else(|| "Bézier summation bound overflow".to_owned())?;
         let mut sum = 0.0;
-        for (j, &a_j) in coeffs.iter().enumerate().take(i + 1) {
+        for (j, &a_j) in coeffs.iter().enumerate().take(take_len) {
             let num = f64::from(binom[i][j]);
             let den = f64::from(binom[target_degree][j]);
             sum += (num / den) * a_j;
         }
         out.push(sum);
     }
-    out
+    Ok(out)
 }
 
 /// Convert a 2D tensor-product power-basis patch `(u_order x v_order)` on
@@ -110,37 +154,57 @@ fn power_to_bezier_2d(
     v_order: usize,
     target_u_deg: usize,
     target_v_deg: usize,
-) -> Vec<Vec<f64>> {
-    let binom_u = binomial_table(target_u_deg);
-    let binom_v = binomial_table(target_v_deg);
+) -> Result<Vec<Vec<f64>>, String> {
+    let binom_u = binomial_table(target_u_deg)?;
+    let binom_v = binomial_table(target_v_deg)?;
+
+    let u_len = target_u_deg
+        .checked_add(1)
+        .ok_or_else(|| "surface u Bézier count overflow".to_owned())?;
+    let v_len = target_v_deg
+        .checked_add(1)
+        .ok_or_else(|| "surface v Bézier count overflow".to_owned())?;
 
     // Step 1: convert along u for each Bézier index `bu` and stored v power `pv`.
-    let v_limit = v_order.min(target_v_deg + 1);
-    let mut u_stage: Vec<Vec<f64>> = Vec::with_capacity(target_u_deg + 1);
+    let v_limit = v_order.min(v_len);
+    let mut u_stage: Vec<Vec<f64>> = Vec::with_capacity(u_len);
     for bu in 0..=target_u_deg {
-        let mut row = Vec::with_capacity(target_v_deg + 1);
-        let u_limit = (bu + 1).min(u_order);
+        let mut row = Vec::with_capacity(v_len);
+        let u_limit = bu
+            .checked_add(1)
+            .ok_or_else(|| "surface u limit overflow".to_owned())?
+            .min(u_order);
         for pv in 0..v_limit {
-            let row_start = pv * u_order;
+            let row_start = pv
+                .checked_mul(u_order)
+                .ok_or_else(|| "surface coefficient offset overflow".to_owned())?;
             let mut sum = 0.0;
-            for pu in 0..u_limit {
-                let a = coeffs[row_start + pu];
-                let ratio = f64::from(binom_u[bu][pu]) / f64::from(binom_u[target_u_deg][pu]);
+            for (pu, &num) in binom_u[bu].iter().enumerate().take(u_limit) {
+                let idx = row_start
+                    .checked_add(pu)
+                    .ok_or_else(|| "surface coefficient index overflow".to_owned())?;
+                let &a = coeffs
+                    .get(idx)
+                    .ok_or_else(|| "surface coefficient index out of range".to_owned())?;
+                let ratio = f64::from(num) / f64::from(binom_u[target_u_deg][pu]);
                 sum += ratio * a;
             }
             row.push(sum);
         }
-        row.resize(target_v_deg + 1, 0.0);
+        row.resize(v_len, 0.0);
         u_stage.push(row);
     }
 
     // Step 2: convert along v for each Bézier index `bu`.
-    let mut out = Vec::with_capacity(target_u_deg + 1);
+    let mut out = Vec::with_capacity(u_len);
     for u_row in &u_stage {
-        let mut row = Vec::with_capacity(target_v_deg + 1);
+        let mut row = Vec::with_capacity(v_len);
         for bv in 0..=target_v_deg {
             let mut sum = 0.0;
-            let pv_limit = (bv + 1).min(v_order);
+            let pv_limit = bv
+                .checked_add(1)
+                .ok_or_else(|| "surface v limit overflow".to_owned())?
+                .min(v_order);
             for (pv, &val) in u_row.iter().enumerate().take(pv_limit) {
                 let ratio = f64::from(binom_v[bv][pv]) / f64::from(binom_v[target_v_deg][pv]);
                 sum += ratio * val;
@@ -149,7 +213,7 @@ fn power_to_bezier_2d(
         }
         out.push(row);
     }
-    out
+    Ok(out)
 }
 
 fn points_match(a: Point3, b: Point3, tolerance: f64) -> bool {
@@ -160,20 +224,31 @@ fn points_match(a: Point3, b: Point3, tolerance: f64) -> bool {
     a.distance(b) <= limit
 }
 
-fn clamped_bezier_knots(breakpoints: &[f64], degree: usize) -> Vec<f64> {
+fn clamped_bezier_knots(breakpoints: &[f64], degree: usize) -> Result<Vec<f64>, String> {
     let Some(seg_count) = breakpoints.len().checked_sub(1) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let mut knots = Vec::with_capacity(seg_count * degree + degree + 2);
+    let capacity = seg_count
+        .checked_mul(degree)
+        .and_then(|n| n.checked_add(degree))
+        .and_then(|n| n.checked_add(2))
+        .ok_or_else(|| "Bézier knot vector length overflow".to_owned())?;
+    let mut knots = Vec::with_capacity(capacity);
     if let Some(&first) = breakpoints.first() {
         for _ in 0..=degree {
             knots.push(first);
         }
     }
     if breakpoints.len() > 2 {
-        for &interior in &breakpoints[1..breakpoints.len() - 1] {
-            for _ in 0..degree {
-                knots.push(interior);
+        let interior_end = breakpoints
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| "Bézier breakpoint count underflow".to_owned())?;
+        if let Some(interiors) = breakpoints.get(1..interior_end) {
+            for &interior in interiors {
+                for _ in 0..degree {
+                    knots.push(interior);
+                }
             }
         }
     }
@@ -182,7 +257,7 @@ fn clamped_bezier_knots(breakpoints: &[f64], degree: usize) -> Vec<f64> {
             knots.push(last);
         }
     }
-    knots
+    Ok(knots)
 }
 
 /// Convert a multi-segment DIN 66301 `CURVE` into one or more exact clamped
@@ -193,7 +268,11 @@ pub(crate) fn curve_to_nurbs(
     scale: f64,
     tolerance: f64,
 ) -> Result<CurveConversion, String> {
-    if segments.is_empty() || knots.len() != segments.len() + 1 {
+    let expected_knots = segments
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| "curve knot count overflow".to_owned())?;
+    if segments.is_empty() || knots.len() != expected_knots {
         return Err("curve knot count does not match segment count".to_owned());
     }
     if !knots.iter().all(|k| k.is_finite()) || knots.windows(2).any(|pair| pair[0] >= pair[1]) {
@@ -208,18 +287,25 @@ pub(crate) fn curve_to_nurbs(
         if seg.x.len() != seg.order || seg.y.len() != seg.order || seg.z.len() != seg.order {
             return Err("curve segment coefficient count mismatch".to_owned());
         }
-        max_degree = max_degree.max(seg.order - 1);
+        let seg_deg = seg
+            .order
+            .checked_sub(1)
+            .ok_or_else(|| "curve segment order underflow".to_owned())?;
+        max_degree = max_degree.max(seg_deg);
     }
 
     let degree_u32 =
         u32::try_from(max_degree).map_err(|_| "curve degree exceeds u32".to_owned())?;
+    let poles_per_seg = max_degree
+        .checked_add(1)
+        .ok_or_else(|| "curve pole count overflow".to_owned())?;
 
     let mut segment_poles: Vec<Vec<FinitePoint3>> = Vec::with_capacity(segments.len());
     for seg in segments {
-        let bx = power_to_bezier_1d(&seg.x, max_degree);
-        let by = power_to_bezier_1d(&seg.y, max_degree);
-        let bz = power_to_bezier_1d(&seg.z, max_degree);
-        let mut pts = Vec::with_capacity(max_degree + 1);
+        let bx = power_to_bezier_1d(&seg.x, max_degree)?;
+        let by = power_to_bezier_1d(&seg.y, max_degree)?;
+        let bz = power_to_bezier_1d(&seg.z, max_degree)?;
+        let mut pts = Vec::with_capacity(poles_per_seg);
         for i in 0..=max_degree {
             let p = Point3::new(bx[i] * scale, by[i] * scale, bz[i] * scale);
             let fp =
@@ -234,19 +320,35 @@ pub(crate) fn curve_to_nurbs(
     let mut run_start = 0_usize;
 
     while run_start < segments.len() {
-        let mut run_end = run_start + 1;
+        let mut run_end = run_start
+            .checked_add(1)
+            .ok_or_else(|| "curve run index overflow".to_owned())?;
         while run_end < segments.len() {
-            let prev_end = segment_poles[run_end - 1][max_degree].get();
+            let prev_idx = run_end
+                .checked_sub(1)
+                .ok_or_else(|| "curve run index underflow".to_owned())?;
+            let prev_end = segment_poles[prev_idx][max_degree].get();
             let next_start = segment_poles[run_end][0].get();
             if points_match(prev_end, next_start, tolerance) {
-                run_end += 1;
+                run_end = run_end
+                    .checked_add(1)
+                    .ok_or_else(|| "curve run index overflow".to_owned())?;
             } else {
-                discontinuous_joints += 1;
+                discontinuous_joints = discontinuous_joints
+                    .checked_add(1)
+                    .ok_or_else(|| "curve discontinuity count overflow".to_owned())?;
                 break;
             }
         }
 
-        let mut poles = Vec::with_capacity((run_end - run_start) * max_degree + 1);
+        let run_len = run_end
+            .checked_sub(run_start)
+            .ok_or_else(|| "curve run length underflow".to_owned())?;
+        let poles_cap = run_len
+            .checked_mul(max_degree)
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| "curve pole buffer overflow".to_owned())?;
+        let mut poles = Vec::with_capacity(poles_cap);
         for (offset, seg_pts) in segment_poles[run_start..run_end].iter().enumerate() {
             if offset == 0 {
                 poles.extend_from_slice(seg_pts);
@@ -255,11 +357,17 @@ pub(crate) fn curve_to_nurbs(
             }
         }
         let run_breaks = &knots[run_start..=run_end];
-        let knot_vec = KnotVector::new(clamped_bezier_knots(run_breaks, max_degree))
+        let knot_vec = KnotVector::new(clamped_bezier_knots(run_breaks, max_degree)?)
             .map_err(|err| format!("curve knot vector invalid: {err}"))?;
         let nurbs = NurbsCurve::from_checked_lanes(degree_u32, knot_vec, poles, None, false)
             .map_err(|err| format!("curve NURBS construction failed: {err}"))?;
-        runs.push((nurbs, [run_breaks[0], run_breaks[run_breaks.len() - 1]]));
+        let first_break = *run_breaks
+            .first()
+            .ok_or_else(|| "curve run missing start breakpoint".to_owned())?;
+        let last_break = *run_breaks
+            .last()
+            .ok_or_else(|| "curve run missing end breakpoint".to_owned())?;
+        runs.push((nurbs, [first_break, last_break]));
         run_start = run_end;
     }
 
@@ -281,7 +389,14 @@ pub(crate) fn surf_to_nurbs(
     scale: f64,
     tolerance: f64,
 ) -> Result<SurfaceConversion, String> {
-    if nu == 0 || nv == 0 || u_knots.len() != nu + 1 || v_knots.len() != nv + 1 {
+    let expected_u_knots = nu
+        .checked_add(1)
+        .ok_or_else(|| "surface u-knot count overflow".to_owned())?;
+    let expected_v_knots = nv
+        .checked_add(1)
+        .ok_or_else(|| "surface v-knot count overflow".to_owned())?;
+    if nu == 0 || nv == 0 || u_knots.len() != expected_u_knots || v_knots.len() != expected_v_knots
+    {
         return Err("surface knot count does not match patch grid".to_owned());
     }
     let expected_patches = nu
@@ -321,22 +436,36 @@ pub(crate) fn surf_to_nurbs(
         {
             return Err("surface patch coefficient count mismatch".to_owned());
         }
-        max_u_deg = max_u_deg.max(patch.u_order - 1);
-        max_v_deg = max_v_deg.max(patch.v_order - 1);
+        let u_deg = patch
+            .u_order
+            .checked_sub(1)
+            .ok_or_else(|| "surface u order underflow".to_owned())?;
+        let v_deg = patch
+            .v_order
+            .checked_sub(1)
+            .ok_or_else(|| "surface v order underflow".to_owned())?;
+        max_u_deg = max_u_deg.max(u_deg);
+        max_v_deg = max_v_deg.max(v_deg);
     }
 
     let u_deg_u32 = u32::try_from(max_u_deg).map_err(|_| "u degree exceeds u32".to_owned())?;
     let v_deg_u32 = u32::try_from(max_v_deg).map_err(|_| "v degree exceeds u32".to_owned())?;
+    let u_grid_len = max_u_deg
+        .checked_add(1)
+        .ok_or_else(|| "surface u grid count overflow".to_owned())?;
+    let v_grid_len = max_v_deg
+        .checked_add(1)
+        .ok_or_else(|| "surface v grid count overflow".to_owned())?;
 
     // Convert every patch to a (max_u_deg + 1) x (max_v_deg + 1) Bézier grid.
     let mut patch_grids: Vec<Vec<Vec<FinitePoint3>>> = Vec::with_capacity(patches.len());
     for patch in patches {
-        let gx = power_to_bezier_2d(&patch.x, patch.u_order, patch.v_order, max_u_deg, max_v_deg);
-        let gy = power_to_bezier_2d(&patch.y, patch.u_order, patch.v_order, max_u_deg, max_v_deg);
-        let gz = power_to_bezier_2d(&patch.z, patch.u_order, patch.v_order, max_u_deg, max_v_deg);
-        let mut grid = Vec::with_capacity(max_u_deg + 1);
+        let gx = power_to_bezier_2d(&patch.x, patch.u_order, patch.v_order, max_u_deg, max_v_deg)?;
+        let gy = power_to_bezier_2d(&patch.y, patch.u_order, patch.v_order, max_u_deg, max_v_deg)?;
+        let gz = power_to_bezier_2d(&patch.z, patch.u_order, patch.v_order, max_u_deg, max_v_deg)?;
+        let mut grid = Vec::with_capacity(u_grid_len);
         for bu in 0..=max_u_deg {
-            let mut row = Vec::with_capacity(max_v_deg + 1);
+            let mut row = Vec::with_capacity(v_grid_len);
             for bv in 0..=max_v_deg {
                 let p = Point3::new(gx[bu][bv] * scale, gy[bu][bv] * scale, gz[bu][bv] * scale);
                 let fp = FinitePoint3::new(p)
@@ -371,14 +500,27 @@ pub(crate) fn surf_to_nurbs(
     // DIN 66301 patch order: u varies fastest (`idx = jv * nu + iu`).
     for jv in 0..nv {
         for iu in 0..nu {
-            let grid = &patch_grids[jv * nu + iu];
+            let patch_idx = jv
+                .checked_mul(nu)
+                .and_then(|row| row.checked_add(iu))
+                .ok_or_else(|| "surface patch index overflow".to_owned())?;
+            let grid = &patch_grids[patch_idx];
             for (bu, row) in grid.iter().enumerate() {
                 for (bv, &pt) in row.iter().enumerate() {
-                    let gu = iu * max_u_deg + bu;
-                    let gv = jv * max_v_deg + bv;
+                    let gu = iu
+                        .checked_mul(max_u_deg)
+                        .and_then(|base| base.checked_add(bu))
+                        .ok_or_else(|| "surface u pole index overflow".to_owned())?;
+                    let gv = jv
+                        .checked_mul(max_v_deg)
+                        .and_then(|base| base.checked_add(bv))
+                        .ok_or_else(|| "surface v pole index overflow".to_owned())?;
                     if let Some(existing) = unified[gu][gv] {
                         if !points_match(existing.get(), pt.get(), tolerance) {
-                            discontinuous_seams += 1;
+                            discontinuous_seams =
+                                discontinuous_seams.checked_add(1).ok_or_else(|| {
+                                    "surface seam discontinuity count overflow".to_owned()
+                                })?;
                         }
                     } else {
                         unified[gu][gv] = Some(pt);
@@ -398,9 +540,9 @@ pub(crate) fn surf_to_nurbs(
             }
             rows.push(out_row);
         }
-        let uk = KnotVector::new(clamped_bezier_knots(u_knots, max_u_deg))
+        let uk = KnotVector::new(clamped_bezier_knots(u_knots, max_u_deg)?)
             .map_err(|err| format!("surface u-knot vector invalid: {err}"))?;
-        let vk = KnotVector::new(clamped_bezier_knots(v_knots, max_v_deg))
+        let vk = KnotVector::new(clamped_bezier_knots(v_knots, max_v_deg)?)
             .map_err(|err| format!("surface v-knot vector invalid: {err}"))?;
         let surface = NurbsSurface::from_checked_lanes(
             NurbsSurfaceAxis::new(u_deg_u32, uk, false),
@@ -418,11 +560,21 @@ pub(crate) fn surf_to_nurbs(
     // Emit each patch individually when seams have positional discontinuities.
     let mut surfaces = Vec::with_capacity(patches.len());
     for jv in 0..nv {
+        let jv_end = jv
+            .checked_add(1)
+            .ok_or_else(|| "surface v breakpoint index overflow".to_owned())?;
         for iu in 0..nu {
-            let grid = patch_grids[jv * nu + iu].clone();
-            let uk = KnotVector::new(clamped_bezier_knots(&u_knots[iu..=iu + 1], max_u_deg))
+            let iu_end = iu
+                .checked_add(1)
+                .ok_or_else(|| "surface u breakpoint index overflow".to_owned())?;
+            let patch_idx = jv
+                .checked_mul(nu)
+                .and_then(|row| row.checked_add(iu))
+                .ok_or_else(|| "surface patch index overflow".to_owned())?;
+            let grid = patch_grids[patch_idx].clone();
+            let uk = KnotVector::new(clamped_bezier_knots(&u_knots[iu..=iu_end], max_u_deg)?)
                 .map_err(|err| format!("patch u-knot vector invalid: {err}"))?;
-            let vk = KnotVector::new(clamped_bezier_knots(&v_knots[jv..=jv + 1], max_v_deg))
+            let vk = KnotVector::new(clamped_bezier_knots(&v_knots[jv..=jv_end], max_v_deg)?)
                 .map_err(|err| format!("patch v-knot vector invalid: {err}"))?;
             let surface = NurbsSurface::from_checked_lanes(
                 NurbsSurfaceAxis::new(u_deg_u32, uk, false),
@@ -443,7 +595,11 @@ pub(crate) fn surf_to_nurbs(
 
 /// Validate a 2D `(u, v)` piecewise polynomial `CONS` curve on surface.
 pub(crate) fn validate_cons(knots: &[f64], segments: &[PolyConsSegment]) -> Result<(), String> {
-    if segments.is_empty() || knots.len() != segments.len() + 1 {
+    let expected_knots = segments
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| "CONS knot count overflow".to_owned())?;
+    if segments.is_empty() || knots.len() != expected_knots {
         return Err("CONS knot count does not match segment count".to_owned());
     }
     if !knots.iter().all(|k| k.is_finite()) || knots.windows(2).any(|pair| pair[0] >= pair[1]) {
@@ -461,6 +617,728 @@ pub(crate) fn validate_cons(knots: &[f64], segments: &[PolyConsSegment]) -> Resu
         }
     }
     Ok(())
+}
+
+fn eval_horner(coeffs: &[f64], w: f64) -> f64 {
+    coeffs.iter().rev().fold(0.0, |acc, &c| acc * w + c)
+}
+
+fn eval_horner_deriv_local(coeffs: &[f64], w: f64) -> f64 {
+    if coeffs.len() <= 1 {
+        return 0.0;
+    }
+    let mut acc = 0.0;
+    for (idx, &c) in coeffs.iter().enumerate().rev() {
+        if idx == 0 {
+            break;
+        }
+        let degree_coeff = u32::try_from(idx).map_or(0.0, f64::from);
+        acc = acc * w + degree_coeff * c;
+    }
+    acc
+}
+
+fn find_knot_segment(knots: &[f64], t: f64) -> Result<(usize, f64, f64, f64), String> {
+    let seg_count = knots
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| "empty knot vector".to_owned())?;
+    if seg_count == 0 {
+        return Err("knot vector must have at least two breakpoints".to_owned());
+    }
+    let first = knots[0];
+    let last = knots[seg_count];
+    let span = (last - first).abs().max(1.0);
+    if !t.is_finite() || t < first - EPS_PARAM_SNAP * span || t > last + EPS_PARAM_SNAP * span {
+        return Err(format!(
+            "parameter {t} outside knot domain [{first}, {last}]"
+        ));
+    }
+    let tc = t.clamp(first, last);
+    let mut seg_idx = seg_count
+        .checked_sub(1)
+        .ok_or_else(|| "knot segment index underflow".to_owned())?;
+    for i in 0..seg_count {
+        let next_i = i
+            .checked_add(1)
+            .ok_or_else(|| "knot index overflow".to_owned())?;
+        if tc <= knots[next_i] {
+            seg_idx = i;
+            break;
+        }
+    }
+    let next_idx = seg_idx
+        .checked_add(1)
+        .ok_or_else(|| "knot end index overflow".to_owned())?;
+    let t0 = knots[seg_idx];
+    let t1 = knots[next_idx];
+    let dt = t1 - t0;
+    if !dt.is_finite() || dt <= 0.0 {
+        return Err("degenerate knot segment".to_owned());
+    }
+    let w = ((tc - t0) / dt).clamp(0.0, 1.0);
+    Ok((seg_idx, t0, t1, w))
+}
+
+/// Evaluate a 2D `CONS` curve and its derivative `(du/dt, dv/dt)` at global
+/// parameter `t`.
+pub(crate) fn eval_cons_and_deriv(
+    knots: &[f64],
+    segments: &[PolyConsSegment],
+    t: f64,
+) -> Result<([f64; 2], [f64; 2]), String> {
+    let (seg_idx, t0, t1, w) = find_knot_segment(knots, t)?;
+    let seg = segments
+        .get(seg_idx)
+        .ok_or_else(|| "CONS segment index out of range".to_owned())?;
+    let dt = t1 - t0;
+    let u = eval_horner(&seg.u, w);
+    let v = eval_horner(&seg.v, w);
+    let du = eval_horner_deriv_local(&seg.u, w) / dt;
+    let dv = eval_horner_deriv_local(&seg.v, w) / dt;
+    if !u.is_finite() || !v.is_finite() || !du.is_finite() || !dv.is_finite() {
+        return Err("CONS evaluation produced non-finite value".to_owned());
+    }
+    Ok(([u, v], [du, dv]))
+}
+
+/// Evaluate a 3D `CURVE` (scaled to mm) at global parameter `param`.
+pub(crate) fn eval_curve_point(
+    knots: &[f64],
+    segments: &[PolyCurveSegment],
+    param: f64,
+    scale: f64,
+) -> Result<Point3, String> {
+    let (seg_idx, _, _, local_w) = find_knot_segment(knots, param)?;
+    let seg = segments
+        .get(seg_idx)
+        .ok_or_else(|| "CURVE segment index out of range".to_owned())?;
+    let px = eval_horner(&seg.x, local_w) * scale;
+    let py = eval_horner(&seg.y, local_w) * scale;
+    let pz = eval_horner(&seg.z, local_w) * scale;
+    let pt = Point3::new(px, py, pz);
+    if !pt.x.is_finite() || !pt.y.is_finite() || !pt.z.is_finite() {
+        return Err("CURVE evaluation produced non-finite point".to_owned());
+    }
+    Ok(pt)
+}
+
+fn eval_patch_value_and_partials(
+    coeffs: &[f64],
+    u_order: usize,
+    v_order: usize,
+    wu: f64,
+    wv: f64,
+    du: f64,
+    dv: f64,
+) -> Result<(f64, f64, f64), String> {
+    let mut val = 0.0;
+    let mut d_wu = 0.0;
+    let mut d_wv = 0.0;
+    let mut vp = 1.0;
+    for pv in 0..v_order {
+        let row_start = pv
+            .checked_mul(u_order)
+            .ok_or_else(|| "surface coefficient offset overflow".to_owned())?;
+        let row_end = row_start
+            .checked_add(u_order)
+            .ok_or_else(|| "surface coefficient end overflow".to_owned())?;
+        let row = coeffs
+            .get(row_start..row_end)
+            .ok_or_else(|| "surface coefficient slice out of range".to_owned())?;
+        let row_val = eval_horner(row, wu);
+        let row_du = eval_horner_deriv_local(row, wu);
+        val += row_val * vp;
+        d_wu += row_du * vp;
+        if pv > 0 {
+            let pv_prev = pv
+                .checked_sub(1)
+                .ok_or_else(|| "surface v power underflow".to_owned())?;
+            let vp_prev = vp_pow(wv, pv_prev);
+            let pv_f = u32::try_from(pv).map_or(0.0, f64::from);
+            d_wv += row_val * pv_f * vp_prev;
+        }
+        vp *= wv;
+    }
+    Ok((val, d_wu / du, d_wv / dv))
+}
+
+fn vp_pow(w: f64, exp: usize) -> f64 {
+    let mut acc = 1.0;
+    for _ in 0..exp {
+        acc *= w;
+    }
+    acc
+}
+
+/// Evaluate a tensor-product DIN 66301 `SURF` (scaled to mm) and its partial
+/// derivatives `(S_u, S_v)` with respect to global `(u, v)`.
+pub(crate) fn eval_surf_and_partials(
+    surf: &SurfEvalRef<'_>,
+    u_param: f64,
+    v_param: f64,
+) -> Result<(Point3, Vector3, Vector3), String> {
+    let (iu, u0, u1, wu) = find_knot_segment(surf.u_knots, u_param)?;
+    let (jv, v0, v1, wv) = find_knot_segment(surf.v_knots, v_param)?;
+    let patch_idx = jv
+        .checked_mul(surf.nu)
+        .and_then(|row| row.checked_add(iu))
+        .ok_or_else(|| "surface patch index overflow".to_owned())?;
+    let patch = surf
+        .patches
+        .get(patch_idx)
+        .ok_or_else(|| "surface patch index out of range".to_owned())?;
+    let du = u1 - u0;
+    let dv = v1 - v0;
+    let (px, xu, xv) =
+        eval_patch_value_and_partials(&patch.x, patch.u_order, patch.v_order, wu, wv, du, dv)?;
+    let (py, yu, yv) =
+        eval_patch_value_and_partials(&patch.y, patch.u_order, patch.v_order, wu, wv, du, dv)?;
+    let (pz, zu, zv) =
+        eval_patch_value_and_partials(&patch.z, patch.u_order, patch.v_order, wu, wv, du, dv)?;
+    let pos = Point3::new(px * surf.scale, py * surf.scale, pz * surf.scale);
+    let su = Vector3::new(xu * surf.scale, yu * surf.scale, zu * surf.scale);
+    let sv = Vector3::new(xv * surf.scale, yv * surf.scale, zv * surf.scale);
+    if !pos.x.is_finite()
+        || !pos.y.is_finite()
+        || !pos.z.is_finite()
+        || !su.x.is_finite()
+        || !su.y.is_finite()
+        || !su.z.is_finite()
+        || !sv.x.is_finite()
+        || !sv.y.is_finite()
+        || !sv.z.is_finite()
+    {
+        return Err("SURF evaluation produced non-finite value".to_owned());
+    }
+    Ok((pos, su, sv))
+}
+
+/// Split a 1D Bézier control sequence at `t in [0, 1]` using de Casteljau's
+/// algorithm, returning `(left [0, t], right [t, 1])`.
+fn de_casteljau_split_1d(coeffs: &[f64], t: f64) -> Result<(Vec<f64>, Vec<f64>), String> {
+    let n = coeffs.len();
+    if n == 0 {
+        return Err("empty Bézier control sequence".to_owned());
+    }
+    let mut work = coeffs.to_vec();
+    let mut left = Vec::with_capacity(n);
+    let mut right = Vec::with_capacity(n);
+    left.push(work[0]);
+    let last_idx = n
+        .checked_sub(1)
+        .ok_or_else(|| "Bézier length underflow".to_owned())?;
+    right.push(work[last_idx]);
+    let one_minus_t = 1.0 - t;
+    for level in 1..n {
+        let count = n
+            .checked_sub(level)
+            .ok_or_else(|| "de Casteljau level overflow".to_owned())?;
+        for i in 0..count {
+            let next_i = i
+                .checked_add(1)
+                .ok_or_else(|| "de Casteljau index overflow".to_owned())?;
+            work[i] = one_minus_t * work[i] + t * work[next_i];
+        }
+        left.push(work[0]);
+        let r_idx = count
+            .checked_sub(1)
+            .ok_or_else(|| "de Casteljau right index underflow".to_owned())?;
+        right.push(work[r_idx]);
+    }
+    right.reverse();
+    Ok((left, right))
+}
+
+/// Extract the exact Bézier control sequence for sub-interval `[a, b]` inside
+/// `[0, 1]` using two de Casteljau splits.
+fn de_casteljau_subsegment_1d(coeffs: &[f64], a: f64, b: f64) -> Result<Vec<f64>, String> {
+    let a = a.clamp(0.0, 1.0);
+    let b = b.clamp(0.0, 1.0);
+    if b <= a {
+        return Err("degenerate Bézier sub-interval".to_owned());
+    }
+    let (left, a_rel) = if b < 1.0 - EPS_PARAM_SNAP {
+        let (l, _) = de_casteljau_split_1d(coeffs, b)?;
+        (l, (a / b).clamp(0.0, 1.0))
+    } else {
+        (coeffs.to_vec(), a)
+    };
+    if a_rel > EPS_PARAM_SNAP {
+        let (_, r) = de_casteljau_split_1d(&left, a_rel)?;
+        Ok(r)
+    } else {
+        Ok(left)
+    }
+}
+
+/// Exact trimmed 2D `PcurveNurbs` for a `CONS` curve on `[t_min, t_max]`.
+///
+/// Validates continuity across internal segment joins and verifies every pole
+/// stays inside `uv_bounds` (clamping tiny boundary noise within `uv_tol`).
+pub(crate) fn cons_to_nurbs_trimmed(
+    knots: &[f64],
+    segments: &[PolyConsSegment],
+    t_min: f64,
+    t_max: f64,
+    uv_bounds: [[f64; 2]; 2],
+    uv_tol: f64,
+) -> Result<PcurveNurbs, String> {
+    validate_cons(knots, segments)?;
+    if !t_min.is_finite() || !t_max.is_finite() || t_max <= t_min {
+        return Err("CONS trim interval must be finite and increasing".to_owned());
+    }
+    let dom_lo = knots[0];
+    let dom_hi = knots[segments.len()];
+    let dom_span = (dom_hi - dom_lo).abs().max(1.0);
+    if t_min < dom_lo - EPS_PARAM_SNAP * dom_span || t_max > dom_hi + EPS_PARAM_SNAP * dom_span {
+        return Err(format!(
+            "CONS trim interval [{t_min}, {t_max}] outside domain [{dom_lo}, {dom_hi}]"
+        ));
+    }
+    let t_min = t_min.clamp(dom_lo, dom_hi);
+    let t_max = t_max.clamp(dom_lo, dom_hi);
+    if t_max <= t_min {
+        return Err("CONS trim interval collapsed after clamping".to_owned());
+    }
+
+    let mut active_indices = Vec::new();
+    let mut max_degree = 1_usize;
+    for (idx, seg) in segments.iter().enumerate() {
+        let next_idx = idx
+            .checked_add(1)
+            .ok_or_else(|| "CONS segment index overflow".to_owned())?;
+        let lo = knots[idx].max(t_min);
+        let hi = knots[next_idx].min(t_max);
+        if hi > lo + EPS_PARAM_SNAP * dom_span {
+            let deg = seg
+                .order
+                .checked_sub(1)
+                .ok_or_else(|| "CONS segment order underflow".to_owned())?;
+            max_degree = max_degree.max(deg);
+            active_indices.push((idx, lo, hi));
+        }
+    }
+    if active_indices.is_empty() {
+        return Err("CONS trim interval overlaps no segments".to_owned());
+    }
+
+    let [[u_lo, u_hi], [v_lo, v_hi]] = uv_bounds;
+    let clamp_uv = |u: f64, v: f64| -> Result<Point2, String> {
+        if !u.is_finite() || !v.is_finite() {
+            return Err("CONS Bézier pole is non-finite".to_owned());
+        }
+        if u < u_lo - uv_tol || u > u_hi + uv_tol || v < v_lo - uv_tol || v > v_hi + uv_tol {
+            return Err(format!(
+                "CONS UV ({u}, {v}) outside surface domain [{u_lo}, {u_hi}] x [{v_lo}, {v_hi}]"
+            ));
+        }
+        let fp = FinitePoint2::new(Point2::new(u.clamp(u_lo, u_hi), v.clamp(v_lo, v_hi)))
+            .ok_or_else(|| "CONS Bézier pole is non-finite".to_owned())?;
+        Ok(fp.get())
+    };
+
+    let poles_per_seg = max_degree
+        .checked_add(1)
+        .ok_or_else(|| "CONS pole count overflow".to_owned())?;
+    let mut seg_poles: Vec<Vec<Point2>> = Vec::with_capacity(active_indices.len());
+    let mut breaks: Vec<f64> = Vec::with_capacity(
+        active_indices
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| "CONS breakpoint count overflow".to_owned())?,
+    );
+    breaks.push(t_min);
+
+    for (pos, &(idx, lo, hi)) in active_indices.iter().enumerate() {
+        let next_idx = idx
+            .checked_add(1)
+            .ok_or_else(|| "CONS knot index overflow".to_owned())?;
+        let k0 = knots[idx];
+        let k1 = knots[next_idx];
+        let dt = k1 - k0;
+        let a = ((lo - k0) / dt).clamp(0.0, 1.0);
+        let b = ((hi - k0) / dt).clamp(0.0, 1.0);
+        let seg = &segments[idx];
+        let bu_full = power_to_bezier_1d(&seg.u, max_degree)?;
+        let bv_full = power_to_bezier_1d(&seg.v, max_degree)?;
+        let bu = de_casteljau_subsegment_1d(&bu_full, a, b)?;
+        let bv = de_casteljau_subsegment_1d(&bv_full, a, b)?;
+        let mut pts = Vec::with_capacity(poles_per_seg);
+        for i in 0..=max_degree {
+            pts.push(clamp_uv(bu[i], bv[i])?);
+        }
+        if let Some(prev) = seg_poles.last() {
+            let p_end = prev[max_degree];
+            let p_start = pts[0];
+            let gap = ((p_end.u - p_start.u).powi(2) + (p_end.v - p_start.v).powi(2)).sqrt();
+            if gap > uv_tol.max(EPS_JOINT_BASE) {
+                return Err(format!("CONS internal UV discontinuity gap {gap}"));
+            }
+        }
+        seg_poles.push(pts);
+        let end_break = if pos
+            .checked_add(1)
+            .is_some_and(|n| n == active_indices.len())
+        {
+            t_max
+        } else {
+            hi
+        };
+        breaks.push(end_break);
+    }
+
+    let poles_cap = active_indices
+        .len()
+        .checked_mul(max_degree)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| "CONS pole buffer overflow".to_owned())?;
+    let mut poles = Vec::with_capacity(poles_cap);
+    for (offset, pts) in seg_poles.iter().enumerate() {
+        if offset == 0 {
+            poles.extend_from_slice(pts);
+        } else {
+            poles.extend_from_slice(&pts[1..]);
+        }
+    }
+    let degree_u32 = u32::try_from(max_degree).map_err(|_| "CONS degree exceeds u32".to_owned())?;
+    let knot_vec = KnotVector::new(clamped_bezier_knots(&breaks, max_degree)?)
+        .map_err(|err| format!("CONS knot vector invalid: {err}"))?;
+    PcurveNurbs::from_checked_lanes(degree_u32, knot_vec, poles, None, false)
+        .map_err(|err| format!("CONS pcurve construction failed: {err}"))
+}
+
+/// Exact trimmed 3D `NurbsCurve` for a DIN 66301 `CURVE` on `[s_min, s_max]`.
+/// When `reverse` is true, the curve poles are reversed so the parameter runs
+/// forward from `s_max` to `s_min` on increasing knot interval `[0, s_max - s_min]`.
+pub(crate) fn curve_to_nurbs_trimmed(
+    knots: &[f64],
+    segments: &[PolyCurveSegment],
+    s_min: f64,
+    s_max: f64,
+    reverse: bool,
+    scale: f64,
+    tolerance: f64,
+) -> Result<(NurbsCurve, [f64; 2]), String> {
+    let expected_knots = segments
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| "CURVE knot count overflow".to_owned())?;
+    if segments.is_empty() || knots.len() != expected_knots {
+        return Err("CURVE knot count does not match segment count".to_owned());
+    }
+    let dom_lo = knots[0];
+    let dom_hi = knots[segments.len()];
+    let dom_span = (dom_hi - dom_lo).abs().max(1.0);
+    if !s_min.is_finite()
+        || !s_max.is_finite()
+        || s_max <= s_min
+        || s_min < dom_lo - EPS_PARAM_SNAP * dom_span
+        || s_max > dom_hi + EPS_PARAM_SNAP * dom_span
+    {
+        return Err(format!(
+            "CURVE trim interval [{s_min}, {s_max}] outside domain [{dom_lo}, {dom_hi}]"
+        ));
+    }
+    let s_min = s_min.clamp(dom_lo, dom_hi);
+    let s_max = s_max.clamp(dom_lo, dom_hi);
+    if s_max <= s_min {
+        return Err("CURVE trim interval collapsed".to_owned());
+    }
+
+    let mut active_indices = Vec::new();
+    let mut max_degree = 1_usize;
+    for (idx, seg) in segments.iter().enumerate() {
+        let next_idx = idx
+            .checked_add(1)
+            .ok_or_else(|| "CURVE segment index overflow".to_owned())?;
+        let lo = knots[idx].max(s_min);
+        let hi = knots[next_idx].min(s_max);
+        if hi > lo + EPS_PARAM_SNAP * dom_span {
+            let deg = seg
+                .order
+                .checked_sub(1)
+                .ok_or_else(|| "CURVE segment order underflow".to_owned())?;
+            max_degree = max_degree.max(deg);
+            active_indices.push((idx, lo, hi));
+        }
+    }
+    if active_indices.is_empty() {
+        return Err("CURVE trim interval overlaps no segments".to_owned());
+    }
+
+    let poles_per_seg = max_degree
+        .checked_add(1)
+        .ok_or_else(|| "CURVE pole count overflow".to_owned())?;
+    let mut seg_poles: Vec<Vec<FinitePoint3>> = Vec::with_capacity(active_indices.len());
+    let mut breaks: Vec<f64> = Vec::with_capacity(
+        active_indices
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| "CURVE breakpoint count overflow".to_owned())?,
+    );
+    breaks.push(0.0);
+
+    for (pos, &(idx, lo, hi)) in active_indices.iter().enumerate() {
+        let next_idx = idx
+            .checked_add(1)
+            .ok_or_else(|| "CURVE knot index overflow".to_owned())?;
+        let k0 = knots[idx];
+        let k1 = knots[next_idx];
+        let dt = k1 - k0;
+        let a = ((lo - k0) / dt).clamp(0.0, 1.0);
+        let b = ((hi - k0) / dt).clamp(0.0, 1.0);
+        let seg = &segments[idx];
+        let bx_full = power_to_bezier_1d(&seg.x, max_degree)?;
+        let by_full = power_to_bezier_1d(&seg.y, max_degree)?;
+        let bz_full = power_to_bezier_1d(&seg.z, max_degree)?;
+        let bx = de_casteljau_subsegment_1d(&bx_full, a, b)?;
+        let by = de_casteljau_subsegment_1d(&by_full, a, b)?;
+        let bz = de_casteljau_subsegment_1d(&bz_full, a, b)?;
+        let mut pts = Vec::with_capacity(poles_per_seg);
+        for i in 0..=max_degree {
+            let fp = FinitePoint3::new(Point3::new(bx[i] * scale, by[i] * scale, bz[i] * scale))
+                .ok_or_else(|| "CURVE Bézier pole is non-finite".to_owned())?;
+            pts.push(fp);
+        }
+        if let Some(prev) = seg_poles.last() {
+            if !points_match(prev[max_degree].get(), pts[0].get(), tolerance) {
+                return Err("CURVE internal discontinuity in trimmed interval".to_owned());
+            }
+        }
+        seg_poles.push(pts);
+        let end_break = if pos
+            .checked_add(1)
+            .is_some_and(|n| n == active_indices.len())
+        {
+            s_max - s_min
+        } else {
+            hi - s_min
+        };
+        breaks.push(end_break);
+    }
+
+    let poles_cap = active_indices
+        .len()
+        .checked_mul(max_degree)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| "CURVE pole buffer overflow".to_owned())?;
+    let mut poles = Vec::with_capacity(poles_cap);
+    for (offset, pts) in seg_poles.iter().enumerate() {
+        if offset == 0 {
+            poles.extend_from_slice(pts);
+        } else {
+            poles.extend_from_slice(&pts[1..]);
+        }
+    }
+    let total_span = s_max - s_min;
+    if reverse {
+        poles.reverse();
+        let mut rev_breaks = cadmpeg_ir::scalar::reflected_knots(&breaks, [0.0, total_span]);
+        rev_breaks[0] = 0.0;
+        if let Some(last) = rev_breaks.last_mut() {
+            *last = total_span;
+        }
+        breaks = rev_breaks;
+    }
+    let degree_u32 =
+        u32::try_from(max_degree).map_err(|_| "CURVE degree exceeds u32".to_owned())?;
+    let knot_vec = KnotVector::new(clamped_bezier_knots(&breaks, max_degree)?)
+        .map_err(|err| format!("CURVE knot vector invalid: {err}"))?;
+    let nurbs = NurbsCurve::from_checked_lanes(degree_u32, knot_vec, poles, None, false)
+        .map_err(|err| format!("CURVE construction failed: {err}"))?;
+    Ok((nurbs, [0.0, total_span]))
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HermiteNode {
+    tau: f64,
+    p: Point3,
+    dp: Vector3,
+}
+
+fn eval_cubic_hermite(a: &HermiteNode, b: &HermiteNode, frac: f64) -> Point3 {
+    let dt = b.tau - a.tau;
+    let third = dt / 3.0;
+    let p0 = a.p;
+    let p1 = a.p.translated(a.dp, third);
+    let p2 = b.p.translated(b.dp, -third);
+    let p3 = b.p;
+    let om = 1.0 - frac;
+    let w0 = om * om * om;
+    let w1 = 3.0 * om * om * frac;
+    let w2 = 3.0 * om * frac * frac;
+    let w3 = frac * frac * frac;
+    Point3::new(
+        w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x,
+        w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y,
+        w0 * p0.z + w1 * p1.z + w2 * p2.z + w3 * p3.z,
+    )
+}
+
+/// Inputs describing a DIN 66301 `SURF` for composition with a `CONS` curve.
+pub(crate) struct SurfEvalRef<'a> {
+    pub(crate) u_knots: &'a [f64],
+    pub(crate) v_knots: &'a [f64],
+    pub(crate) nu: usize,
+    pub(crate) nv: usize,
+    pub(crate) patches: &'a [PolySurfPatch],
+    pub(crate) scale: f64,
+}
+
+/// Reconstruct a 3D `NurbsCurve` matching `S(u(t), v(t))` along the directed
+/// interval from `t_start` to `t_end` using adaptive cubic Hermite
+/// interpolation with exact analytic chain-rule tangents.
+pub(crate) fn compose_cons_on_surf_to_nurbs(
+    surf: &SurfEvalRef<'_>,
+    cons_knots: &[f64],
+    cons_segs: &[PolyConsSegment],
+    t_start: f64,
+    t_end: f64,
+    target_tol: f64,
+    accept_tol: f64,
+) -> Result<(NurbsCurve, [f64; 2]), String> {
+    let total_span = (t_end - t_start).abs();
+    if !total_span.is_finite() || total_span <= 0.0 {
+        return Err("degenerate CONS parameter interval".to_owned());
+    }
+    let dir = if t_end >= t_start { 1.0 } else { -1.0 };
+    let t_lo = t_start.min(t_end);
+    let t_hi = t_start.max(t_end);
+
+    let eval_node = |tau: f64| -> Result<HermiteNode, String> {
+        let t = t_start + dir * tau;
+        let ([u, v], [du, dv]) = eval_cons_and_deriv(cons_knots, cons_segs, t)?;
+        let (p, su, sv) = eval_surf_and_partials(surf, u, v)?;
+        let dp = Vector3::new(
+            dir * (su.x * du + sv.x * dv),
+            dir * (su.y * du + sv.y * dv),
+            dir * (su.z * du + sv.z * dv),
+        );
+        if !dp.x.is_finite() || !dp.y.is_finite() || !dp.z.is_finite() {
+            return Err("composed 3D tangent is non-finite".to_owned());
+        }
+        Ok(HermiteNode { tau, p, dp })
+    };
+
+    // Seed with endpoints and any interior CONS breakpoints inside (t_lo, t_hi).
+    let mut seed_taus = vec![0.0];
+    for &bk in cons_knots {
+        if bk > t_lo + EPS_PARAM_SNAP * total_span && bk < t_hi - EPS_PARAM_SNAP * total_span {
+            seed_taus.push((bk - t_start) * dir);
+        }
+    }
+    seed_taus.push(total_span);
+    seed_taus.sort_by(f64::total_cmp);
+    seed_taus.dedup_by(|a, b| (*a - *b).abs() <= EPS_PARAM_SNAP * total_span);
+
+    let mut seed_nodes = Vec::with_capacity(seed_taus.len());
+    for tau in seed_taus {
+        seed_nodes.push(eval_node(tau)?);
+    }
+
+    let mut out_nodes: Vec<HermiteNode> = Vec::with_capacity(seed_nodes.len());
+    let mut stack: Vec<(HermiteNode, u32)> = seed_nodes
+        .into_iter()
+        .rev()
+        .map(|node| (node, 0_u32))
+        .collect();
+    let Some((mut start, _)) = stack.pop() else {
+        return Err("empty composed node list".to_owned());
+    };
+    out_nodes.push(start);
+    let mut max_err = 0.0_f64;
+
+    while let Some((end, depth)) = stack.pop() {
+        let mut worst_err = 0.0_f64;
+        for frac in [0.25_f64, 0.5_f64, 0.75_f64] {
+            let tau_mid = start.tau + (end.tau - start.tau) * frac;
+            let approx = eval_cubic_hermite(&start, &end, frac);
+            let exact = eval_node(tau_mid)?.p;
+            let err = approx.distance(exact);
+            if err > worst_err {
+                worst_err = err;
+            }
+        }
+        let room = out_nodes
+            .len()
+            .checked_add(stack.len())
+            .and_then(|n| n.checked_add(1))
+            .is_some_and(|n| n < MAX_COMPOSE_NODES);
+        if worst_err > target_tol && depth < MAX_COMPOSE_DEPTH && room {
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or_else(|| "compose recursion depth overflow".to_owned())?;
+            let mid = eval_node(start.tau.midpoint(end.tau))?;
+            stack.push((end, next_depth));
+            stack.push((mid, next_depth));
+        } else {
+            if worst_err > max_err {
+                max_err = worst_err;
+            }
+            out_nodes.push(end);
+            start = end;
+        }
+    }
+
+    if max_err > accept_tol {
+        return Err(format!(
+            "composed 3D edge curve deviation {max_err} exceeds tolerance {accept_tol}"
+        ));
+    }
+    let span_count = out_nodes
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| "composed curve has too few nodes".to_owned())?;
+    if span_count == 0 {
+        return Err("composed curve has zero spans".to_owned());
+    }
+
+    let poles_cap = span_count
+        .checked_mul(3)
+        .and_then(|n| n.checked_add(1))
+        .ok_or_else(|| "composed curve pole capacity overflow".to_owned())?;
+    let knots_cap = span_count
+        .checked_mul(3)
+        .and_then(|n| n.checked_add(5))
+        .ok_or_else(|| "composed curve knot capacity overflow".to_owned())?;
+
+    let mut poles: Vec<FinitePoint3> = Vec::with_capacity(poles_cap);
+    let mut knot_vals: Vec<f64> = Vec::with_capacity(knots_cap);
+    let first_p = FinitePoint3::new(out_nodes[0].p)
+        .ok_or_else(|| "composed curve start pole is non-finite".to_owned())?;
+    poles.push(first_p);
+    knot_vals.extend(std::iter::repeat_n(0.0, 4));
+    for (idx, pair) in out_nodes.windows(2).enumerate() {
+        let a = &pair[0];
+        let b = &pair[1];
+        let third = (b.tau - a.tau) / 3.0;
+        let p1 = FinitePoint3::new(a.p.translated(a.dp, third))
+            .ok_or_else(|| "composed curve pole is non-finite".to_owned())?;
+        let p2 = FinitePoint3::new(b.p.translated(b.dp, -third))
+            .ok_or_else(|| "composed curve pole is non-finite".to_owned())?;
+        let p3 =
+            FinitePoint3::new(b.p).ok_or_else(|| "composed curve pole is non-finite".to_owned())?;
+        poles.push(p1);
+        poles.push(p2);
+        poles.push(p3);
+        let is_last = idx.checked_add(1).is_some_and(|n| n == span_count);
+        if is_last {
+            for _ in 0..4 {
+                knot_vals.push(total_span);
+            }
+        } else {
+            for _ in 0..3 {
+                knot_vals.push(b.tau);
+            }
+        }
+    }
+
+    let knot_vec = KnotVector::new(knot_vals)
+        .map_err(|err| format!("composed curve knot vector invalid: {err}"))?;
+    let nurbs = NurbsCurve::from_checked_lanes(3, knot_vec, poles, None, false)
+        .map_err(|err| format!("composed curve NURBS construction failed: {err}"))?;
+    Ok((nurbs, [0.0, total_span]))
 }
 
 #[cfg(test)]
@@ -491,11 +1369,12 @@ mod tests {
 
     #[test]
     fn cubic_power_to_bezier_matches_exact_formula() {
-        let b = power_to_bezier_1d(&[1.0, 3.0, 6.0, 2.0], 3);
+        let b = power_to_bezier_1d(&[1.0, 3.0, 6.0, 2.0], 3).expect("convert");
         assert!((b[0] - 1.0).abs() < 1.0e-12);
         assert!((b[1] - 2.0).abs() < 1.0e-12);
         assert!((b[2] - 5.0).abs() < 1.0e-12);
         assert!((b[3] - 12.0).abs() < 1.0e-12);
+        assert!(power_to_bezier_1d(&[1.0], super::MAX_POLY_ORDER + 1).is_err());
     }
 
     #[test]

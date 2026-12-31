@@ -48,7 +48,7 @@ pub(super) fn emit(
     else {
         return Ok(());
     };
-    let several = ir.spanned_definitions(root).len() > 1;
+    let span = ir.spanned_definitions(root);
     let mut features = Vec::new();
     let mut grounded = BTreeSet::new();
     let mut flexible = BTreeSet::new();
@@ -71,9 +71,11 @@ pub(super) fn emit(
             })),
         };
         ctx.charge_entities(1, "catia product constraint")?;
-        let component = several
-            .then(|| definitions.get(&constraint.definition).cloned())
-            .flatten();
+        let component = (span.len() > 1)
+            .then(|| definitions.get(&constraint.definition))
+            .flatten()
+            .filter(|id| span.contains(id.as_str()))
+            .cloned();
         features.push(feature(constraint, operation, component));
     }
     if features.is_empty() && grounded.is_empty() {

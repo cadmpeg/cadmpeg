@@ -4,9 +4,12 @@
 //! The reader frames the transmit header, the partition prefix, and each section
 //! of nodes, maps, and PMARK packets in stream order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::instance::{read_status_instance, StatusInstance};
 use super::{
-    base, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan, UnestablishedBase,
+    base, node_type, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan,
+    UnestablishedBase,
 };
 use crate::records::deltas::partition_prefix::PartitionPrefixState;
 use crate::records::deltas::pmark_state::PmarkState;
@@ -239,9 +242,6 @@ fn header(source: &[u8]) -> HeaderRead {
     let maximum = parsed
         .maximum
         .unwrap_or_else(|| base::maximum(BaseVersion::V13006));
-    if maximum < 4 || user_fields != 0 {
-        return HeaderRead::Stopped(StopReason::InvalidHeader);
-    }
     match TransmitState::new(
         description.to_owned(),
         schema.value().to_owned(),
@@ -268,7 +268,7 @@ fn first_definition(
         let Some(count) = view.u8() else {
             return Ok(None);
         };
-        read_definition(view, BaseVersion::V13006, kind, count)?
+        read_definition(view, BaseVersion::V13006, kind, count)
     } else {
         super::base_plan(BaseVersion::V13006, None, kind)?
     };
@@ -537,6 +537,29 @@ impl<'s> DeltasRecords<'s> {
         Ok(prefix(&mut view, header.embedded)?.is_some())
     }
 
+    /// Whether `source` reads to its end and neither a node nor a map entry of it is a BODY.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an established declaration is missing for a framed node.
+    pub fn states_no_body(source: &'s [u8]) -> Result<bool, CodecError> {
+        let read = Self::read(source)?;
+        let names_body = |event: &Event| match event.content() {
+            EventContent::Instance(instance) => {
+                instance.definition().plan().kind == node_type::BODY
+            }
+            EventContent::Metadata(Metadata::Map { entries, .. }) => {
+                entries.iter().any(|entry| entry.kind() == node_type::BODY)
+            }
+            EventContent::Header(_)
+            | EventContent::PartitionPrefix(_)
+            | EventContent::Metadata(
+                Metadata::Pmark(_) | Metadata::Terminator { .. } | Metadata::FinalTerminator,
+            ) => false,
+        };
+        Ok(*read.end() == DeltasEnd::Complete && !read.events().iter().any(names_body))
+    }
+
     /// Frame one Deltas stream.
     ///
     /// # Errors
@@ -595,7 +618,7 @@ impl<'s> DeltasRecords<'s> {
         };
         let mut established: Vec<Option<Rc<Definition>>> = Vec::new();
         for definition in definitions {
-            result.establish(&mut established, definition);
+            result.establish(&mut established, definition)?;
         }
         result.events.push(Event {
             range: start..view.position(),
@@ -615,7 +638,12 @@ impl<'s> DeltasRecords<'s> {
                         for definition in &section.definitions {
                             let idx = usize::from(definition.plan.kind);
                             if idx >= established.len() {
-                                established.resize(idx + 1, None);
+                                let new_len = idx.checked_add(1).ok_or_else(|| {
+                                    CodecError::Malformed(
+                                        "Parasolid Deltas schema table overflow".into(),
+                                    )
+                                })?;
+                                established.resize(new_len, None);
                             }
                             established[idx] = Some(Rc::clone(definition));
                         }
@@ -722,14 +750,22 @@ impl<'s> DeltasRecords<'s> {
         Ok(result)
     }
 
-    fn establish(&mut self, established: &mut Vec<Option<Rc<Definition>>>, definition: Definition) {
+    fn establish(
+        &mut self,
+        established: &mut Vec<Option<Rc<Definition>>>,
+        definition: Definition,
+    ) -> Result<(), CodecError> {
         let idx = usize::from(definition.plan.kind);
         if idx >= established.len() {
-            established.resize(idx + 1, None);
+            let new_len = idx.checked_add(1).ok_or_else(|| {
+                CodecError::Malformed("Parasolid Deltas schema table overflow".into())
+            })?;
+            established.resize(new_len, None);
         }
         let definition = Rc::new(definition);
         established[idx] = Some(Rc::clone(&definition));
         self.definitions.push(definition);
+        Ok(())
     }
 }
 
@@ -737,7 +773,6 @@ pub(crate) mod census;
 pub mod node;
 pub mod partition_prefix;
 pub mod pmark_state;
-pub(crate) mod record_kind;
 pub mod section;
 pub mod transmit_state;
 

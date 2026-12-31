@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Current-entry dimensional tables for simple drilled-hole recipes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -13,27 +14,31 @@ use cadmpeg_core::decode::View;
 
 use super::super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::SimpleDrilledDimensionFamily;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const ARRAY: &[u8] = b"\xe0\x00feat_defs_911\0";
 const NEXT_ARRAY: &[u8] = b"\xe0\x00feat_defs_";
 const ENTRY_END: &[u8] = b"\xe3\x00\x00\xe2\x00\x18\xe5\xe2\x18\x18\x18";
 
 fn first_entry(data: &[u8], at: usize) -> Option<(usize, u32, usize)> {
-    (data.get(at..at + 3) == Some(&[0xf4, 0x06, 0xf8])).then_some(())?;
-    let (_, after_count) = psb::compact_int(data, at + 3)?;
-    (data.get(after_count) == Some(&0xf7)).then_some(())?;
-    let (_, after_class) = psb::reference_id(data, after_count + 1).ok()?;
-    (data.get(after_class..after_class + 4) == Some(&[0xfb, 0xe3, 0xf7, 0x03])).then_some(())?;
-    let key_at = after_class + 4;
+    let mut view = View::over_retained(data);
+    view.seek(at)?;
+    psb::expect(&mut view, &[0xf4, 0x06])?;
+    psb::raw_array_header(&mut view, psb::complete_compact, psb::reference)?;
+    psb::expect(&mut view, &[0xe3, 0xf7, 0x03])?;
+    let key_at = view.read_len();
     let (key, end) = psb::compact_int(data, key_at)?;
-    (data.get(end..end + 2) == Some(&[0xf6, 0x02])).then_some((key_at, key, end + 2))
+    let after_marker = end.checked_add(2_usize)?;
+    (data.get(end..after_marker) == Some(&[0xf6, 0x02])).then_some((key_at, key, after_marker))
 }
 
 fn entry_range(data: &[u8], key: u32, entry_limit: usize) -> Option<Range<usize>> {
-    let array = cadmpeg_core::bytes::find(data, ARRAY)
-        .filter(|&first| cadmpeg_core::bytes::find_from(data, ARRAY, first + 1).is_none())?;
-    let after_name = array + ARRAY.len();
+    let array = cadmpeg_core::bytes::find(data, ARRAY).filter(|&first| {
+        first
+            .checked_add(1_usize)
+            .is_some_and(|next| cadmpeg_core::bytes::find_from(data, ARRAY, next).is_none())
+    })?;
+    let after_name = array.checked_add(ARRAY.len())?;
     let end = cadmpeg_core::bytes::find_from(data, NEXT_ARRAY, after_name).unwrap_or(data.len());
     let data = &data[..end];
     let (first_at, first_key, first_end) = first_entry(data, after_name)?;
@@ -42,10 +47,16 @@ fn entry_range(data: &[u8], key: u32, entry_limit: usize) -> Option<Range<usize>
         if data.get(at) != Some(&0xe3) {
             continue;
         }
-        let Some((candidate, after)) = psb::compact_int(data, at + 1) else {
+        let Some((candidate, after)) = at
+            .checked_add(1_usize)
+            .and_then(|next| psb::compact_int(data, next))
+        else {
             continue;
         };
-        if data.get(after..after + 2) != Some(&[0xf6, 0x02]) {
+        let Some(after_marker) = after.checked_add(2_usize) else {
+            continue;
+        };
+        if data.get(after..after_marker) != Some(&[0xf6, 0x02]) {
             continue;
         }
         if entries.len() >= entry_limit {
@@ -56,7 +67,7 @@ fn entry_range(data: &[u8], key: u32, entry_limit: usize) -> Option<Range<usize>
             || preceding
                 .strip_suffix(&[0xf4, 0x05])
                 .is_some_and(|bytes| bytes.ends_with(ENTRY_END));
-        entries.push((at, candidate, after + 2, authenticated));
+        entries.push((at, candidate, after_marker, authenticated));
     }
     let index = exactly_one(
         entries
@@ -65,11 +76,17 @@ fn entry_range(data: &[u8], key: u32, entry_limit: usize) -> Option<Range<usize>
             .filter_map(|(index, (_, candidate, _, _))| (*candidate == key).then_some(index)),
     )?;
     entries[index].3.then_some(())?;
-    let end = entries.get(index + 1).map_or(data.len(), |entry| entry.0);
+    let end = index
+        .checked_add(1_usize)
+        .and_then(|next| entries.get(next))
+        .map_or(data.len(), |entry| entry.0);
     let start = entries[index].2;
-    let footer = cadmpeg_core::bytes::find_in(data, ENTRY_END, start, end)
-        .filter(|&first| cadmpeg_core::bytes::find_in(data, ENTRY_END, first + 1, end).is_none())?;
-    Some(start..footer + ENTRY_END.len())
+    let footer = cadmpeg_core::bytes::find_in(data, ENTRY_END, start, end).filter(|&first| {
+        first
+            .checked_add(1_usize)
+            .is_some_and(|next| cadmpeg_core::bytes::find_in(data, ENTRY_END, next, end).is_none())
+    })?;
+    Some(start..footer.checked_add(ENTRY_END.len())?)
 }
 
 fn dimension_core_is_bounded(
@@ -109,7 +126,10 @@ pub(in crate::decode::holes) fn current_entry_range(
     let source = scan.framing.data.as_ref();
     let section = source.get(definitions.offset()..definitions.end())?;
     let local = entry_range(section, feature_id, scan.features.rows.len())?;
-    Some(definitions.offset() + local.start..definitions.offset() + local.end)
+    Some(
+        definitions.offset().checked_add(local.start)?
+            ..definitions.offset().checked_add(local.end)?,
+    )
 }
 
 pub(super) fn current_dimension_table<'a>(
@@ -143,7 +163,11 @@ pub(super) fn current_dimension_table<'a>(
             .map(std::num::NonZeroU32::get)
             != Some(911)
             || !range.contains(&definition.offset)
-            || source.get(definition.offset..definition.offset + 4) != Some(b"\xe3S2D")
+            || definition
+                .offset
+                .checked_add(4_usize)
+                .and_then(|end| source.get(definition.offset..end))
+                != Some(b"\xe3S2D")
         {
             continue;
         }

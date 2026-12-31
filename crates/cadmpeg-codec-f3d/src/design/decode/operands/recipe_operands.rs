@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Vertex, recipe, and edge operand parse.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::edge_operands::edge_recipe_terminal_delta;
 use super::entity_selections::parse_entity_selection_frame;
@@ -7,9 +8,10 @@ use super::recipe_structure::{
     edge_recipe_local_topology_references, edge_recipe_structure_within, RECIPE_SIDE_SEARCH_WORK,
 };
 use super::tail_marker::{nested_record, NESTED_AFTER_MARKER};
-use crate::design::decode::dimension_frames::{
-    contiguous_i32_program, decode_recipe_references, recipe_record_prefix,
-};
+use crate::design::decode::dimension_frames::{recipe_envelope, recipe_record_prefix};
+
+// resource-cap: MAX_RECIPE_OPERAND_PROGRAM_BYTES = 4
+const MAX_RECIPE_OPERAND_PROGRAM_BYTES: usize = 64 * 1024;
 use crate::layout::indexed_design_record_header as indexed_header;
 use crate::metastream::{indexed_record_offsets, next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::DecodeContext;
@@ -172,23 +174,14 @@ pub(crate) fn parse_recipe_operand(
     {
         return None;
     }
-    let (recipe_prefix_at, recipe_prefix_bytes) = recipe_record_prefix(
+    let envelope = recipe_envelope(
         bytes,
         nested.at,
         usize::try_from(recipe.byte_offset).ok()?,
         family_name.len(),
+        usize::try_from(next_byte_offset).ok()?,
+        MAX_RECIPE_OPERAND_PROGRAM_BYTES,
     )?;
-    let recipe_prefix_offset = u64::try_from(recipe_prefix_at).ok()?;
-    let recipe_references = decode_recipe_references(recipe_prefix_bytes, recipe_prefix_offset);
-    let recipe_program_at = usize::try_from(recipe.byte_offset)
-        .ok()?
-        .checked_add(family_name.len())?;
-    let recipe_program_end = usize::try_from(next_byte_offset).ok()?;
-    if recipe_program_end.checked_sub(recipe_program_at)? > 64 * 1024 {
-        return None;
-    }
-    let recipe_program = contiguous_i32_program(bytes, recipe_program_at, recipe_program_end)?;
-    let recipe_prefix_bytes = recipe_prefix_bytes.to_vec();
     let recipe_id = recipe.id.clone();
     Some(ParsedRecipeOperand {
         paired_byte_offset: u64::try_from(nested.paired_at).ok()?,
@@ -197,11 +190,11 @@ pub(crate) fn parse_recipe_operand(
         recipe_record_index: nested.record_index,
         recipe_record_byte_offset,
         recipe_id,
-        recipe_prefix_offset,
-        recipe_prefix_bytes,
-        recipe_references,
-        recipe_program_offset: u64::try_from(recipe_program_at).ok()?,
-        recipe_program,
+        recipe_prefix_offset: envelope.prefix_offset,
+        recipe_prefix_bytes: envelope.prefix_bytes,
+        recipe_references: envelope.references,
+        recipe_program_offset: u64::try_from(envelope.program_at).ok()?,
+        recipe_program: envelope.program,
         next_record_index,
         next_byte_offset,
     })

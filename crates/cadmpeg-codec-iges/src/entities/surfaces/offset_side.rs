@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The side of a Type 140 offset whose indicator states none.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::directory::DirectoryEntry;
 use crate::entities::geometry::SourceSequences;
 use crate::global::ProjectedGlobal;
@@ -17,7 +19,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// Charges each offset that took a likely side, except where the vertices of
 /// its Type 510 faces show that side. `brep_faces` holds those faces: their
@@ -25,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::entities) fn charge_assumed(
     ir: &CadIr,
     brep_faces: &[Face],
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global: &ProjectedGlobal,
     sequences: &SourceSequences,
     ctx: &DecodeContext<'_>,
@@ -38,7 +40,7 @@ pub(in crate::entities) fn charge_assumed(
     for sequence in sequences.assumed_offset_sides() {
         let surface = crate::ids::surface(&crate::ids::Stem::directory(*sequence));
         let (Some(entry), Some(ProceduralSurfaceDefinition::Offset(offset))) = (
-            entries.get(sequence),
+            entries.get(*sequence),
             index
                 .procedural_surface_for_surface(surface.as_str(), StandardIndex)
                 .map(cadmpeg_ir::geometry::ProceduralSurface::definition),

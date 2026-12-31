@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Notes shared by NX decode and inspection summaries.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use crate::container::Container;
 use crate::parasolid::StreamKind;
-use crate::scan::Scan;
+use crate::scan::{BodylessContent, Scan};
 
 pub(super) fn summarize(
     scan: &Scan,
+    bodyless: Option<BodylessContent>,
 ) -> Result<(crate::dialect::LayerClassification, Vec<String>), CodecError> {
     let c = &scan.container;
     let header_entry_count = c.entry_count(crate::container::Region::Header);
@@ -85,8 +88,13 @@ pub(super) fn summarize(
         let blocks = om_sections
             .iter()
             .filter_map(|(_, section)| section.as_offset_only())
-            .map(|(_control, _, records)| records.len() + 1)
-            .sum::<usize>();
+            .try_fold(0_usize, |acc, (_control, _, records)| {
+                records
+                    .len()
+                    .checked_add(1_usize)
+                    .and_then(|count| acc.checked_add(count))
+            })
+            .ok_or_else(|| CodecError::malformed("NX offset-only block count overflow"))?;
         if blocks == 0 {
             notes.push(format!(
                 "NX object model: {} indexed section(s), {} bounded entity record(s)",
@@ -103,18 +111,22 @@ pub(super) fn summarize(
             );
         }
     }
-    if !scan.has_parasolid() && c.has_external_references() {
-        notes.push(
+    match bodyless {
+        Some(BodylessContent::Assembly) => notes.push(
             "no inline Parasolid geometry (assembly .prt: geometry in external child parts)"
                 .to_string(),
-        );
+        ),
+        Some(BodylessContent::Part) => {
+            notes.push("no inline Parasolid geometry (the part has no body)".to_string());
+        }
+        Some(BodylessContent::Unstated) | None => {}
     }
     Ok((crate::dialect::classify_layers(scan), notes))
 }
 
 pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usize) {
-    let mut total = 0;
-    let mut classified = 0;
+    let mut total = 0_usize;
+    let mut classified = 0_usize;
     for ((_, section), form) in container
         .indexed_om_sections()
         .into_iter()
@@ -123,9 +135,13 @@ pub(super) fn offset_store_control_counts(container: &Container) -> (usize, usiz
         if section.as_offset_only().is_none() {
             continue;
         }
-        total += 1;
+        if let Some(next) = total.checked_add(1_usize) {
+            total = next;
+        }
         if form.is_some() {
-            classified += 1;
+            if let Some(next) = classified.checked_add(1_usize) {
+                classified = next;
+            }
         }
     }
     (total, classified)

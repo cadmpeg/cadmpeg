@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact physical-line and fixed-card framing.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
@@ -25,8 +26,21 @@ impl CardWidth {
     pub(crate) const GLOBAL: Self = Self(72);
     pub(crate) const PARAMETER: Self = Self(64);
 
+    pub(crate) const fn columns(self) -> usize {
+        self.0
+    }
+
     pub(crate) const fn crosses(self, span: Range<usize>) -> bool {
-        span.end > span.start && span.start / self.0 != (span.end - 1) / self.0
+        if span.end <= span.start {
+            return false;
+        }
+        let Some(last) = span.end.checked_sub(1) else {
+            return false;
+        };
+        match (span.start.checked_div(self.0), last.checked_div(self.0)) {
+            (Some(a), Some(b)) => a != b,
+            _ => true,
+        }
     }
 }
 
@@ -239,21 +253,30 @@ impl fmt::Display for TrimmedLossyField<'_> {
         let mut output = [0_u8; 24];
         let mut used = 0_usize;
         let mut remaining = self.0;
+        let mut append = |bytes: &[u8]| -> fmt::Result {
+            cadmpeg_core::bytes::overwrite(&mut output, used, bytes).map_err(|_| fmt::Error)?;
+            used = used.checked_add(bytes.len()).ok_or(fmt::Error)?;
+            Ok(())
+        };
         loop {
             match std::str::from_utf8(remaining) {
                 Ok(valid) => {
-                    output[used..used + valid.len()].copy_from_slice(valid.as_bytes());
-                    used += valid.len();
+                    append(valid.as_bytes())?;
                     break;
                 }
                 Err(error) => {
                     let prefix = &remaining[..error.valid_up_to()];
-                    output[used..used + prefix.len()].copy_from_slice(prefix);
-                    used += prefix.len();
-                    output[used..used + 3].copy_from_slice("�".as_bytes());
-                    used += 3;
-                    let invalid = error.error_len().unwrap_or(remaining.len() - prefix.len());
-                    remaining = &remaining[prefix.len() + invalid..];
+                    append(prefix)?;
+                    append("�".as_bytes())?;
+                    let invalid = match error.error_len() {
+                        Some(len) => len,
+                        None => remaining
+                            .len()
+                            .checked_sub(prefix.len())
+                            .ok_or(fmt::Error)?,
+                    };
+                    let next = prefix.len().checked_add(invalid).ok_or(fmt::Error)?;
+                    remaining = remaining.get(next..).ok_or(fmt::Error)?;
                 }
             }
         }
@@ -415,14 +438,16 @@ pub(crate) fn next_line(input: &[u8]) -> Option<(&[u8], LineEnding, &[u8])> {
     let Some(end) = memchr::memchr2(b'\r', b'\n', input) else {
         return Some((input, LineEnding::None, &input[input.len()..]));
     };
-    let (ending, len) = if input[end] == b'\r' && input.get(end + 1) == Some(&b'\n') {
+    let (ending, len) = if input[end] == b'\r'
+        && end.checked_add(1).and_then(|next| input.get(next)) == Some(&b'\n')
+    {
         (LineEnding::CrLf, 2)
     } else if input[end] == b'\r' {
         (LineEnding::Cr, 1)
     } else {
         (LineEnding::Lf, 1)
     };
-    Some((&input[..end], ending, &input[end + len..]))
+    Some((&input[..end], ending, input.get(end.checked_add(len)?..)?))
 }
 
 fn take_line(input: &[u8]) -> Option<(&[u8], &[u8])> {
@@ -449,17 +474,17 @@ pub(crate) fn counted_string(bytes: &[u8], start: usize) -> Option<CountedString
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    let marker = start + digits;
+    let marker = start.checked_add(digits)?;
     if digits == 0 || !matches!(bytes.get(marker), Some(b'H' | b'h')) {
         return None;
     }
-    let header_end = marker + 1;
+    let header_end = marker.checked_add(1)?;
     let end = bytes[start..marker]
         .iter()
         .try_fold(0_usize, |count, digit| {
             count
                 .checked_mul(10)?
-                .checked_add(usize::from(digit - b'0'))
+                .checked_add(usize::from(digit.checked_sub(b'0')?))
         })
         .and_then(|count| header_end.checked_add(count));
     let payload = match end {
@@ -487,7 +512,7 @@ pub(crate) fn right_justified_number(field: &[u8]) -> Option<u32> {
     for digit in digits.iter().copied() {
         value = value
             .checked_mul(10)?
-            .checked_add(u32::from(digit - b'0'))?;
+            .checked_add(u32::from(digit.checked_sub(b'0')?))?;
     }
     (value > 0).then_some(value)
 }
@@ -590,16 +615,22 @@ fn fused_card_count(payload: &[u8]) -> Option<usize> {
         .then_some(count)
 }
 
-fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
-    let mut lines = Vec::new();
-    let mut start = 0_usize;
-    let mut terminated = false;
-    while let Some((line_payload, ending, rest)) = next_line(&source[start..]) {
+fn physical_lines_range<'a>(
+    source: &'a [u8],
+    chunk_start: usize,
+    chunk_end: usize,
+    mut terminated: bool,
+    lines: &mut Vec<UnframedLine<'a>>,
+) -> Result<(), CodecError> {
+    let mut start = chunk_start;
+    while let Some((line_payload, ending, rest)) = next_line(&source[start..chunk_end]) {
         let payload_width = line_payload.len();
         let payload_end = start
             .checked_add(payload_width)
             .ok_or_else(|| CodecError::Malformed("IGES line offset overflow".into()))?;
-        let next = source.len() - rest.len();
+        let next = chunk_end
+            .checked_sub(rest.len())
+            .ok_or_else(|| CodecError::Malformed("IGES line offset underflow".into()))?;
         let cards = if payload_width > CARD_WIDTH && !terminated {
             let fixed_end = start
                 .checked_add(CARD_WIDTH)
@@ -665,6 +696,80 @@ fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
         }
         start = next;
     }
+    Ok(())
+}
+
+fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
+    const PARALLEL_THRESHOLD: usize = 1 << 20;
+    let workers = cadmpeg_core::parallelism();
+    if source.len() >= PARALLEL_THRESHOLD && workers > 1 {
+        let mut ranges = Vec::new();
+        let mut pos = 0_usize;
+        while pos < source.len() {
+            let remaining = source
+                .len()
+                .checked_sub(pos)
+                .ok_or_else(|| malformed("IGES line offset underflow"))?;
+            let target = if remaining <= PARALLEL_THRESHOLD {
+                source.len()
+            } else {
+                pos.checked_add(PARALLEL_THRESHOLD)
+                    .ok_or_else(|| malformed("IGES line offset overflow"))?
+            };
+            let end = if target >= source.len() {
+                source.len()
+            } else if let Some(rel) = memchr::memchr(b'\n', &source[target..]) {
+                target
+                    .checked_add(rel)
+                    .and_then(|at| at.checked_add(1))
+                    .ok_or_else(|| malformed("IGES line offset overflow"))?
+            } else {
+                source.len()
+            };
+            ranges.push((pos, end));
+            pos = end;
+        }
+        if ranges.len() > 1 {
+            let schedule = cadmpeg_core::parallelism::Schedule::at_once(workers);
+            let chunks = schedule.map(ranges.len(), |idx| {
+                let (chunk_start, chunk_end) = ranges[idx];
+                let chunk_cap = chunk_end
+                    .checked_sub(chunk_start)
+                    .and_then(|len| len.checked_div(CARD_WIDTH))
+                    .and_then(|cards| cards.checked_add(1))
+                    .ok_or_else(|| malformed("IGES chunk line capacity overflow"))?;
+                let mut chunk_lines = Vec::with_capacity(chunk_cap);
+                physical_lines_range(source, chunk_start, chunk_end, false, &mut chunk_lines)
+                    .map(|()| chunk_lines)
+            });
+            let line_cap = source
+                .len()
+                .checked_div(CARD_WIDTH)
+                .and_then(|cards| cards.checked_add(1))
+                .ok_or_else(|| malformed("IGES line capacity overflow"))?;
+            let mut lines = Vec::with_capacity(line_cap);
+            let mut terminated = false;
+            for ((chunk_start, chunk_end), chunk_res) in ranges.into_iter().zip(chunks) {
+                if terminated {
+                    physical_lines_range(source, chunk_start, chunk_end, true, &mut lines)?;
+                    continue;
+                }
+                let chunk_lines = chunk_res?;
+                terminated = chunk_lines
+                    .iter()
+                    .any(|line| line.section == Some(Section::Terminate));
+                lines.extend(chunk_lines);
+            }
+            return Ok(lines);
+        }
+    }
+    let line_cap = source
+        .len()
+        .checked_div(CARD_WIDTH)
+        .and_then(|cards| cards.checked_add(1))
+        .ok_or_else(|| malformed("IGES line capacity overflow"))?;
+    let mut lines = Vec::with_capacity(line_cap);
+    physical_lines_range(source, 0, source.len(), false, &mut lines)?;
     Ok(lines)
 }
 
@@ -695,7 +800,7 @@ fn frame_sections<'a>(
     } else {
         None
     };
-    let mut scanned = Vec::new();
+    let mut scanned = Vec::with_capacity(lines.len());
 
     let mut section = None;
     let mut position = 1_usize;
@@ -890,11 +995,14 @@ pub(crate) fn summarize(
         let mut size = 0_u64;
         let mut endings = [0_usize; 4];
         for (_, line) in scan.section(section) {
-            line_count += 1;
+            line_count = line_count
+                .checked_add(1)
+                .ok_or_else(|| malformed("IGES card summary line count overflows"))?;
+            let line_size = u64_from_index(line.payload.len())
+                .checked_add(u64_from_index(line.ending.bytes().len()))
+                .ok_or_else(|| malformed("IGES card summary line size overflows"))?;
             size = size
-                .checked_add(u64_from_index(
-                    line.payload.len() + line.ending.bytes().len(),
-                ))
+                .checked_add(line_size)
                 .ok_or_else(|| malformed("IGES card summary section size overflows"))?;
             let index = match line.ending {
                 LineEnding::Cr => 0,
@@ -902,7 +1010,9 @@ pub(crate) fn summarize(
                 LineEnding::Lf => 2,
                 LineEnding::None => 3,
             };
-            endings[index] += 1;
+            endings[index] = endings[index]
+                .checked_add(1)
+                .ok_or_else(|| malformed("IGES card summary ending count overflows"))?;
         }
         if line_count == 0 {
             continue;
@@ -933,16 +1043,18 @@ pub(crate) fn summarize(
         )
     });
     let post_terminate = terminate_index
-        .and_then(|index| scan.lines.get(index + 1..))
+        .and_then(|index| index.checked_add(1))
+        .and_then(|start| scan.lines.get(start..))
         .unwrap_or_default();
     if !post_terminate.is_empty() {
         let mut size = 0_u64;
         for line in post_terminate {
             let line = line.physical();
+            let line_size = u64_from_index(line.payload.len())
+                .checked_add(u64_from_index(line.ending.bytes().len()))
+                .ok_or_else(|| malformed("IGES card summary trailing line size overflows"))?;
             size = size
-                .checked_add(u64_from_index(
-                    line.payload.len() + line.ending.bytes().len(),
-                ))
+                .checked_add(line_size)
                 .ok_or_else(|| malformed("IGES card summary trailing size overflows"))?;
         }
 
@@ -993,7 +1105,9 @@ impl<'a> CardScan<'a> {
                     }
                 )
             })
-            .map_or(0, |index| self.lines.len() - (index + 1))
+            .and_then(|index| index.checked_add(1))
+            .and_then(|start| self.lines.get(start..))
+            .map_or(0, <[_]>::len)
     }
 }
 

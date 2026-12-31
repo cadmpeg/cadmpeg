@@ -4,10 +4,9 @@
 //! exists is the registry's check of typed references.
 
 use super::record_finding;
-use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed};
 use cadmpeg_ir::ids::DrawingId;
-use cadmpeg_ir::index::identities::BorrowedIdentities;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -16,20 +15,11 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::graph::keyed_cycles;
 
-pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
+pub(super) fn check_drawings(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    let ir = ids.ir();
     if ir.model.drawings.is_empty() {
         return;
     }
-    let drawings = BorrowedIdentities::build(|add| {
-        for drawing in &ir.model.drawings {
-            add(drawing.id.as_str(), drawing);
-        }
-    });
-    let assets = BorrowedIdentities::build(|add| {
-        for asset in &ir.model.assets {
-            add(asset.id.as_str(), ());
-        }
-    });
     let cyclic = keyed_cycles(ir.model.drawings.iter().map(|drawing| {
         let named = drawing.listed().into_iter().chain(drawing.derivation_of());
         (drawing.id.as_str(), named.map(DrawingId::as_str))
@@ -47,29 +37,13 @@ pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
             );
         };
         let accepts = |named: &DrawingId, accepts: fn(&Drawing) -> bool| {
-            drawings
-                .get(named.as_str())
-                .is_some_and(|record| accepts(record))
+            ids.drawings(named.as_str(), StandardIndex)
+                .is_some_and(accepts)
         };
         let lists = |items: &[Placed], listed: fn(&Drawing) -> bool| {
             items.iter().all(|item| accepts(&item.drawing, listed))
         };
-        if drawing
-            .assets
-            .iter()
-            .any(|asset| !assets.contains(asset.as_str()))
-        {
-            error(cadmpeg_ir::rule!(
-                "drawings.asset-unresolved",
-                "drawing asset names no asset"
-            ));
-        }
-        for key in drawing
-            .native_options
-            .keys()
-            .filter(|key| drawing.source_settings.contains_key(*key))
-        {
-            let key = key.as_str();
+        for key in super::shared_option_keys(&drawing.native_options, &drawing.source_settings) {
             error(cadmpeg_ir::rule!(
                 "drawings.key-both-native-options-source-settings",
                 "key {key:?} is in both native_options and source_settings of one record"
@@ -110,12 +84,14 @@ pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
                             "sheet template names no template"
                         ));
                     }
-                    let sized = drawings.get(template.as_str()).is_some_and(|record| {
-                        matches!(
-                            &record.definition,
-                            DrawingDefinition::Template(template) if template.size.is_some()
-                        )
-                    });
+                    let sized =
+                        ids.drawings(template.as_str(), StandardIndex)
+                            .is_some_and(|record| {
+                                matches!(
+                                    &record.definition,
+                                    DrawingDefinition::Template(template) if template.size.is_some()
+                                )
+                            });
                     if sized && sheet.size.is_some() {
                         error(cadmpeg_ir::rule!(
                             "drawings.size-of-sheet-and-template",
@@ -247,7 +223,8 @@ mod tests {
 
     fn flagged(ir: &CadIr) -> Vec<String> {
         let mut findings = Vec::new();
-        check_drawings(ir, &mut findings);
+        let ids = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        check_drawings(&ids, &mut findings);
         findings
             .into_iter()
             .map(|finding| finding.entity.unwrap_or_default())
@@ -432,12 +409,27 @@ mod tests {
     }
 
     #[test]
-    fn an_asset_of_a_drawing_names_an_asset() {
+    fn an_absent_drawing_asset_is_reported_once_in_full_validation() {
         let mut ir = CadIr::empty();
         let mut stated = drawing("view", view());
-        stated.assets = vec![cadmpeg_ir::assets::AssetId::mint("test:model:drawing#view").unwrap()];
+        let missing = cadmpeg_ir::assets::AssetId::mint("test:model:asset#missing").unwrap();
+        stated.assets = vec![missing.clone()];
         ir.model.drawings = vec![stated];
-        assert_eq!(flagged(&ir), ["test:model:drawing#view"]);
+        let report = crate::validate::validate_neutral(&ir).expect("validate");
+        let errors: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|finding| {
+                finding.check == cadmpeg_ir::report::check::Check::ReferentialIntegrity
+                    && finding.entity.as_deref() == Some("test:model:drawing#view")
+            })
+            .collect();
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert!(
+            errors[0].message.contains(missing.as_str()),
+            "expected missing id in {:?}",
+            errors[0].message
+        );
     }
 
     #[test]

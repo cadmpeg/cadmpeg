@@ -3,6 +3,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use super::super::elliptical_arcs::EllipticalArcs;
 use super::super::{ArrangementMode, PointGrid};
 use super::*;
 use crate::design::test_support::sketch_with_loops;
@@ -52,7 +53,7 @@ fn face_count(entities: &[SketchEntity], work: &ProfileGeometryWork) -> Option<u
             work,
             ctx,
             PointGrid::new(TOLERANCE),
-            ArrangementMode::AllCurves,
+            (ArrangementMode::AllCurves, EllipticalArcs::Edges),
         )
     })
     .unwrap()
@@ -166,7 +167,7 @@ fn far_apart_curves_cost_no_pair_work() {
     let nodes = super::super::arrangement_intersection_nodes(
         &sketch_with_loops(sketch_id(), &[]),
         &entities,
-        false,
+        (false, EllipticalArcs::Edges),
         TOLERANCE,
         &work,
     );
@@ -176,6 +177,33 @@ fn far_apart_curves_cost_no_pair_work() {
     assert_eq!(
         super::super::detached_curves(&curves, TOLERANCE, &work),
         Some(vec![true; 300])
+    );
+}
+
+#[test]
+fn the_curves_beside_the_largest_group_lie_apart() {
+    let corner = [
+        line("a", (0.0, 0.0), (4.0, 0.0)),
+        line("b", (4.0, 0.0), (4.0, 3.0)),
+        line("c", (4.0, 3.0), (0.0, 3.0)),
+    ];
+    let away = [
+        line("d", (10.0, 0.0), (14.0, 0.0)),
+        line("e", (14.0, 0.0), (14.0, 3.0)),
+        line("f", (0.0, 9.0), (4.0, 9.0)),
+    ];
+    let detached = |curves: &[&SketchEntity]| {
+        super::super::detached_curves(curves, TOLERANCE, &ProfileGeometryWork::new())
+    };
+    let [bottom, right, top] = corner.each_ref();
+    let [far, beside_far, above] = away.each_ref();
+    assert_eq!(
+        detached(&[bottom, far, right, above, beside_far, top]),
+        Some(vec![false, true, false, true, true, false])
+    );
+    assert_eq!(
+        detached(&[bottom, right, far, beside_far, above]),
+        Some(vec![false, false, false, false, true])
     );
 }
 

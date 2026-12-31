@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Per-layout readers for positional cylinder frames.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::{
-    type24_round_edge_separator_end, type24_round_edge_shell_end, PositionalCylinderFrame,
-    EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE, EPS_SUPPORT_ORTHOGONALITY,
-    EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO,
+    local_system_starts, type24_round_edge_separator_end, type24_round_edge_shell_end,
+    PositionalCylinderFrame, EPS_CYLINDER_GEOMETRY_MIN, EPS_CYLINDER_GEOMETRY_RELATIVE,
+    EPS_SUPPORT_ORTHOGONALITY, EPS_SURFACE_AGREEMENT, EPS_SURFACE_NONZERO, LOCAL_SYSTEM_SPAN,
 };
 use crate::psb;
 use crate::scalar;
@@ -65,7 +67,7 @@ pub(crate) fn bounded_rotation_envelope(
         slot = next;
         cursor = end;
     }
-    (super::revolution::angular_interval_valid([values[0], values[2]]) && values[3] > values[1])
+    (super::angular_interval_valid([values[0], values[2]]) && values[3] > values[1])
         .then_some(())?;
     scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 10, |offset, prev| {
         scalar::decode_stateful_scalar_run(
@@ -90,7 +92,7 @@ pub(crate) fn bounded_rotation_cylinder_frame(
     slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
-    (super::revolution::angular_interval_valid([bounds[0], bounds[2]]) && bounds[3] > bounds[1])
+    (super::angular_interval_valid([bounds[0], bounds[2]]) && bounds[3] > bounds[1])
         .then_some(())?;
     let [.., origin] = local_system_lanes(slots.get());
     let (reference, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
@@ -161,14 +163,15 @@ pub(crate) fn counted_rotation_parameter_bounds(
 ) -> Option<[[f64; 2]; 2]> {
     let (id, owner, offset) = identity;
     let (index, (row, frame_end)) =
-        crate::uniqueness::exactly_one(rows.iter().enumerate().filter(|(_, (row, _))| {
+        cadmpeg_core::decode::exactly_one(rows.iter().enumerate().filter(|(_, (row, _))| {
             row.id == id
                 && row.feature_id == owner
                 && row.offset == offset
                 && row.kind == super::SurfaceKind::Cylinder
         }))?;
-    let end = rows
-        .get(index + 1)
+    let end = index
+        .checked_add(1_usize)
+        .and_then(|next| rows.get(next))
         .map_or(*frame_end, |(next, _)| next.offset.min(*frame_end));
     let start = super::row_prefix::positional_body_start(payload, row)?;
     bounded_rotation_parameter_bounds(payload.get(start..end)?, frame, cache)
@@ -195,11 +198,77 @@ fn rotation_cylinder_body_prefix(
     ))
 }
 
+fn compact_cylinder_frame_scalar(
+    head: u8,
+    view: &mut cadmpeg_core::decode::View<'_>,
+) -> Option<f64> {
+    if head == 0x0d {
+        return scalar::named_constant(0x0d);
+    }
+    scalar::frame_scalar(head, view)
+}
+
+fn compact_cylinder_frame_scalars<const N: usize>(
+    body: &[u8],
+    start: usize,
+    require_grouped: bool,
+) -> Option<(cadmpeg_ir::scalar::FiniteVector<N>, usize)> {
+    let mut view = cadmpeg_core::decode::View::over_retained(body);
+    view.seek(start)?;
+    let mut slots = [0.0_f64; N];
+    let mut filled = 0_usize;
+    let mut saw_grouped = false;
+    while filled < N {
+        let head = view.u8()?;
+        if let 0xe4..=0xe6 = head {
+            let previous = *slots.get(filled.checked_sub(1)?)?;
+            let (count, _) = psb::repeat_run(body, view.read_len().checked_sub(1)?, |_, _| None)?;
+            let next = filled.checked_add(count)?;
+            slots.get_mut(filled..next)?.fill(previous);
+            filled = next;
+        } else {
+            saw_grouped |= matches!(head, 0x19..=0x4a);
+            *slots.get_mut(filled)? = compact_cylinder_frame_scalar(head, &mut view)?;
+            filled = filled.checked_add(1)?;
+        }
+    }
+    (!require_grouped || saw_grouped).then_some(())?;
+    Some((
+        cadmpeg_ir::scalar::FiniteVector::new(slots)?,
+        view.read_len(),
+    ))
+}
+
+fn frame_scalar_rotation_cylinder_body_prefix(
+    body: &[u8],
+) -> Option<(CylinderRotationFrame, usize)> {
+    let (envelope, end) = compact_cylinder_frame_scalars::<10>(body, 0, true)?;
+    let mut view = cadmpeg_core::decode::View::over_retained(body);
+    view.seek(end)?;
+    (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;
+    let (slots, after_frame) = compact_cylinder_frame_scalars::<12>(body, view.read_len(), false)?;
+    view.seek(after_frame)?;
+    let head = view.u8()?;
+    let radius = compact_cylinder_frame_scalar(head, &mut view)?;
+    let values = envelope.get();
+    let bounds = [values[0], values[1], values[2], values[3]];
+    let corners = [
+        values[4], values[5], values[6], values[7], values[8], values[9],
+    ];
+    Some((
+        CylinderRotationFrame::from_frame(bounded_rotation_cylinder_frame(
+            bounds, corners, slots, radius,
+        )),
+        view.read_len(),
+    ))
+}
+
 pub(super) fn compact_rotation_cylinder_body(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<super::InlineSurfaceBody> {
-    let (frame, terminal_close) = rotation_cylinder_body_prefix(body, cache)?;
+    let (frame, terminal_close) = rotation_cylinder_body_prefix(body, cache)
+        .or_else(|| frame_scalar_rotation_cylinder_body_prefix(body))?;
     let mut view = cadmpeg_core::decode::View::over_retained(body);
     view.seek(terminal_close)?;
     (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;
@@ -209,6 +278,7 @@ pub(super) fn compact_rotation_cylinder_body(
         withheld_cone_origin_start: None,
         matrix_frame: true,
         rotation_frame: false,
+        ruled: None,
         carrier: frame
             .frame()
             .map(|frame| super::InlineSurfaceCarrier::Cylinder {
@@ -228,12 +298,12 @@ pub(crate) fn named_rotation_cylinder_frame(
     cache: &scalar::ScalarCache,
 ) -> Option<CylinderRotationFrame> {
     let (frame, own) = super::row_spans(row, rows, frames)?;
-    let mut candidates = super::cylinder_prototypes_in(prototypes, own);
-    if let Some(prototype) = candidates.next() {
-        candidates.next().is_none().then_some(())?;
+    let mut candidates = super::cylinder_prototypes_in(prototypes, own).peekable();
+    if candidates.peek().is_some() {
+        let prototype = cadmpeg_core::decode::exactly_one(candidates)?;
         return named_rotation_cylinder_parameter_frame(parameter, prototype, cache);
     }
-    let prototype = crate::uniqueness::exactly_one(super::cylinder_prototypes_in(
+    let prototype = cadmpeg_core::decode::exactly_one(super::cylinder_prototypes_in(
         prototypes,
         frame.start..row.offset,
     ))?;
@@ -422,9 +492,9 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalCylinderFrame> {
     let selector = |offset: usize| match body.get(offset..) {
-        Some([value @ 0x11..=0x14, ..]) => Some((*value, offset + 1)),
+        Some([value @ 0x11..=0x14, ..]) => Some((*value, offset.checked_add(1_usize)?)),
         Some([0x00, value @ 0x11, 0x13, ..] | [0x00, value @ 0x13, 0x1a, ..]) => {
-            Some((*value, offset + 3))
+            Some((*value, offset.checked_add(3_usize)?))
         }
         _ => None,
     };
@@ -438,8 +508,7 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     for corner in &mut corners {
         for coordinate in corner {
             if matches!(body.get(cursor), Some(0x92 | 0xda)) {
-                body.get(cursor..cursor + 7)?;
-                cursor += 7;
+                cadmpeg_core::bytes::take_at(body, &mut cursor, 7_usize)?;
                 continue;
             }
             let (value, next) =
@@ -452,53 +521,7 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
     let tail = body.get(cursor..)?;
     (tail.is_empty() || psb::is_entity_reference(tail)).then_some(())?;
 
-    let parameter_span = (second_parameter - first_parameter).abs();
-    let mut spans =
-        std::array::from_fn::<_, 3, _>(|axis| Some(corners[1][axis]? - corners[0][axis]?));
-    let scale = corners
-        .iter()
-        .flatten()
-        .filter_map(|value| *value)
-        .chain([first_parameter, second_parameter])
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    (parameter_span > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
-    let close =
-        |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
-    let axis_index = crate::uniqueness::exactly_one(
-        (0..3).filter(|axis| spans[*axis].is_some_and(|span| close(span.abs(), parameter_span))),
-    )?;
-    let [first_radial, second_radial] = match axis_index {
-        0 => [1, 2],
-        1 => [0, 2],
-        2 => [0, 1],
-        _ => return None,
-    };
-    match (spans[first_radial], spans[second_radial]) {
-        (Some(first), Some(second)) => close(first.abs(), second.abs()).then_some(())?,
-        (Some(known), None) => spans[second_radial] = Some(known),
-        (None, Some(known)) => spans[first_radial] = Some(known),
-        (None, None) => return None,
-    }
-    for radial_axis in [first_radial, second_radial] {
-        match corners.map(|corner| corner[radial_axis]) {
-            [None, Some(second)] => corners[0][radial_axis] = Some(second - spans[radial_axis]?),
-            [Some(first), None] => corners[1][radial_axis] = Some(first + spans[radial_axis]?),
-            [Some(_), Some(_)] => {}
-            [None, None] => return None,
-        }
-    }
-    let complete_corner = |[x, y, z]: [Option<f64>; 3]| Some([x?, y?, z?]);
-    let corners = [complete_corner(corners[0])?, complete_corner(corners[1])?];
-    let radius = f64::midpoint(spans[first_radial]?.abs(), spans[second_radial]?.abs());
-    (radius > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
-
-    let (first_axial, second_axial, axis_sign) = axial_origin_and_sign(
-        corners,
-        axis_index,
-        [first_parameter, second_parameter],
-        close,
-    )?;
+    let interval = CornerInterval::solve(corners, [first_parameter, second_parameter])?;
     let transverse_maxima = match [first_selector, second_selector] {
         [0x12, 0x11] => [true, true],
         [0x11, 0x14] => [true, false],
@@ -506,16 +529,7 @@ pub(super) fn decode_selector_corner_interval_cylinder_frame(
         [0x13, 0x12] => [false, true],
         _ => return None,
     };
-    cylinder_frame_from_corner_extrema(
-        corners,
-        (
-            axis_index,
-            axis_sign,
-            f64::midpoint(first_axial, second_axial),
-        ),
-        ([first_radial, second_radial], transverse_maxima),
-        (radius, parameter_span),
-    )
+    interval.frame(transverse_maxima)
 }
 
 fn axial_origin_and_sign(
@@ -524,7 +538,7 @@ fn axial_origin_and_sign(
     parameters: [f64; 2],
     close: impl Fn(f64, f64) -> bool,
 ) -> Option<(f64, f64, f64)> {
-    crate::uniqueness::exactly_one(
+    cadmpeg_core::decode::exactly_one(
         [
             (
                 corners[0][axis_index] - parameters[0],
@@ -542,26 +556,102 @@ fn axial_origin_and_sign(
     )
 }
 
-fn cylinder_frame_from_corner_extrema(
+/// An axis-aligned cylinder from a parameter span and two box corners, before a
+/// layout selects the extrema of its transverse origin.
+struct CornerInterval {
     corners: [[f64; 3]; 2],
-    (axis_index, axis_sign, axial_origin): (usize, f64, f64),
-    (radial_axes, radial_maxima): ([usize; 2], [bool; 2]),
-    (radius, parameter_span): (f64, f64),
-) -> Option<PositionalCylinderFrame> {
-    let mut origin = [0.0; 3];
-    origin[axis_index] = axial_origin;
-    for (radial_axis, take_maximum) in radial_axes.into_iter().zip(radial_maxima) {
-        origin[radial_axis] = if take_maximum {
-            corners[0][radial_axis].max(corners[1][radial_axis])
-        } else {
-            corners[0][radial_axis].min(corners[1][radial_axis])
+    axis_index: usize,
+    axis_sign: f64,
+    axial_origin: f64,
+    radial_axes: [usize; 2],
+    radius: f64,
+    parameter_span: f64,
+}
+
+impl CornerInterval {
+    /// A radial coordinate that is absent from one corner follows from the span
+    /// of the other radial axis.
+    fn solve(mut corners: [[Option<f64>; 3]; 2], parameters: [f64; 2]) -> Option<Self> {
+        let parameter_span = (parameters[1] - parameters[0]).abs();
+        let mut spans =
+            std::array::from_fn::<_, 3, _>(|axis| Some(corners[1][axis]? - corners[0][axis]?));
+        let scale = corners
+            .iter()
+            .flatten()
+            .filter_map(|value| *value)
+            .chain(parameters)
+            .map(f64::abs)
+            .fold(1.0, f64::max);
+        (parameter_span > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
+        let close =
+            |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
+        let axis_index =
+            cadmpeg_core::decode::exactly_one((0..3).filter(|axis| {
+                spans[*axis].is_some_and(|span| close(span.abs(), parameter_span))
+            }))?;
+        let radial_axes = match axis_index {
+            0 => [1, 2],
+            1 => [0, 2],
+            2 => [0, 1],
+            _ => return None,
         };
+        let [first_radial, second_radial] = radial_axes;
+        match (spans[first_radial], spans[second_radial]) {
+            (Some(first), Some(second)) => close(first.abs(), second.abs()).then_some(())?,
+            (Some(known), None) => spans[second_radial] = Some(known),
+            (None, Some(known)) => spans[first_radial] = Some(known),
+            (None, None) => return None,
+        }
+        for radial_axis in radial_axes {
+            match corners.map(|corner| corner[radial_axis]) {
+                [None, Some(second)] => {
+                    corners[0][radial_axis] = Some(second - spans[radial_axis]?);
+                }
+                [Some(first), None] => corners[1][radial_axis] = Some(first + spans[radial_axis]?),
+                [Some(_), Some(_)] => {}
+                [None, None] => return None,
+            }
+        }
+        let complete_corner = |[x, y, z]: [Option<f64>; 3]| Some([x?, y?, z?]);
+        let corners = [complete_corner(corners[0])?, complete_corner(corners[1])?];
+        let radius = f64::midpoint(spans[first_radial]?.abs(), spans[second_radial]?.abs());
+        (radius > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
+        let (first_axial, second_axial, axis_sign) =
+            axial_origin_and_sign(corners, axis_index, parameters, close)?;
+        Some(Self {
+            corners,
+            axis_index,
+            axis_sign,
+            axial_origin: f64::midpoint(first_axial, second_axial),
+            radial_axes,
+            radius,
+            parameter_span,
+        })
     }
-    let mut axis = [0.0; 3];
-    axis[axis_index] = axis_sign;
-    let mut ref_direction = [0.0; 3];
-    ref_direction[radial_axes[0]] = 1.0;
-    PositionalCylinderFrame::new(origin, axis, ref_direction, radius, Some(parameter_span))
+
+    fn frame(&self, radial_maxima: [bool; 2]) -> Option<PositionalCylinderFrame> {
+        let corners = self.corners;
+        let mut origin = [0.0; 3];
+        origin[self.axis_index] = self.axial_origin;
+        for (radial_axis, take_maximum) in self.radial_axes.into_iter().zip(radial_maxima) {
+            origin[radial_axis] = if take_maximum {
+                corners[0][radial_axis].max(corners[1][radial_axis])
+            } else {
+                corners[0][radial_axis].min(corners[1][radial_axis])
+            };
+        }
+        let mut axis = [0.0; 3];
+        axis[self.axis_index] = self.axis_sign;
+        let mut ref_direction = [0.0; 3];
+        ref_direction[self.radial_axes[0]] = 1.0;
+        PositionalCylinderFrame::new(
+            origin,
+            axis,
+            ref_direction,
+            self.radius,
+            Some(self.parameter_span),
+        )
+    }
 }
 
 pub(super) fn decode_type24_axial_interval_corner_candidates(
@@ -589,55 +679,19 @@ pub(super) fn decode_type24_axial_interval_corner_candidates(
     }
     cursor = psb::skip_entity_ref(body, cursor)?;
     if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
-        cursor += 1;
+        cursor = cursor.checked_add(1_usize)?;
     }
     (cursor == body.len()).then_some(())?;
 
-    let parameter_span = (second_parameter - first_parameter).abs();
-    let spans = std::array::from_fn::<_, 3, _>(|axis| corners[1][axis] - corners[0][axis]);
-    let scale = corners
-        .iter()
-        .flatten()
-        .chain([first_parameter, second_parameter].iter())
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    (parameter_span > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
-    let close =
-        |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
-    let axis_index = crate::uniqueness::exactly_one(
-        (0..3).filter(|axis| close(spans[*axis].abs(), parameter_span)),
-    )?;
-    let radial_axes = match axis_index {
-        0 => [1, 2],
-        1 => [0, 2],
-        2 => [0, 1],
-        _ => return None,
-    };
-    let [first_radial, second_radial] = radial_axes;
-    close(spans[first_radial].abs(), spans[second_radial].abs()).then_some(())?;
-    let radius = f64::midpoint(spans[first_radial].abs(), spans[second_radial].abs());
-    (radius > EPS_CYLINDER_GEOMETRY_MIN * scale).then_some(())?;
-
-    let (first_axial, second_axial, axis_sign) = axial_origin_and_sign(
-        corners,
-        axis_index,
+    let interval = CornerInterval::solve(
+        corners.map(|corner| corner.map(Some)),
         [first_parameter, second_parameter],
-        close,
     )?;
-    let axial_origin = f64::midpoint(first_axial, second_axial);
-    let frame = |radial_maxima: [bool; 2]| {
-        cylinder_frame_from_corner_extrema(
-            corners,
-            (axis_index, axis_sign, axial_origin),
-            (radial_axes, radial_maxima),
-            (radius, parameter_span),
-        )
-    };
     Some([
-        frame([true, true])?,
-        frame([true, false])?,
-        frame([false, false])?,
-        frame([false, true])?,
+        interval.frame([true, true])?,
+        interval.frame([true, false])?,
+        interval.frame([false, false])?,
+        interval.frame([false, true])?,
     ])
 }
 
@@ -662,8 +716,9 @@ pub(super) fn decode_complete_directrix_interval_cylinder_frame(
         *value = decoded;
         cursor = next;
     }
-    (body.get(cursor..cursor + 3) == Some(&[0xf7, 0x17, psb::token::COMPOUND_CLOSE]))
-        .then_some(())?;
+    (body.get(cursor..cursor.checked_add(3_usize)?)
+        == Some(&[0xf7, 0x17, psb::token::COMPOUND_CLOSE]))
+    .then_some(())?;
 
     let [axial_low, radial_low, transverse_low, signed_length, radial_high, transverse_center, axial_high] =
         values;
@@ -737,10 +792,11 @@ fn decode_xz_axis_y_radial_cylinder_frame(
 ) -> Option<PositionalCylinderFrame> {
     (body.get(..3) == Some(&[0x20, 0x10, 0x00])).then_some(())?;
     let mut values = [0.0; 9];
-    let mut cursor = 3;
+    let mut cursor = 3_usize;
     for (index, value) in values.iter_mut().enumerate() {
-        if index == 5 && body.get(cursor..cursor + 3) == Some(&[0x34, 0xf0, 0x00]) {
-            cursor += 3;
+        if index == 5 && body.get(cursor..cursor.checked_add(3_usize)?) == Some(&[0x34, 0xf0, 0x00])
+        {
+            cursor = cursor.checked_add(3_usize)?;
             continue;
         }
         let (decoded, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
@@ -783,11 +839,17 @@ fn decode_axial_endpoint_radial_sample_cylinder_frame(
     let (first_leading, first_end) =
         scalar::decode_tabulated_cylinder_first_coordinate(body, 0, cache)?;
     (first_end == 7 && body.get(first_end) == Some(&0x18)).then_some(())?;
-    let (second_leading, second_end) =
-        scalar::decode_tabulated_cylinder_first_coordinate(body, first_end + 1, cache)?;
+    let (second_leading, second_end) = scalar::decode_tabulated_cylinder_first_coordinate(
+        body,
+        first_end.checked_add(1_usize)?,
+        cache,
+    )?;
     (second_end == 15 && body.get(second_end) == Some(&0x0e)).then_some(())?;
-    let (radial_x, mut cursor) =
-        scalar::decode_tabulated_cylinder_first_coordinate(body, second_end + 1, cache)?;
+    let (radial_x, mut cursor) = scalar::decode_tabulated_cylinder_first_coordinate(
+        body,
+        second_end.checked_add(1_usize)?,
+        cache,
+    )?;
     let (axial_start, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
     cursor = next;
     let (auxiliary_radial, next) =
@@ -843,7 +905,7 @@ fn decode_symmetric_revolution_cylinder_frame(
         _ => return None,
     };
     (body.get(cursor) == Some(&separator)).then_some(())?;
-    cursor += 1;
+    cursor = cursor.checked_add(1_usize)?;
     let (second_axial, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
     cursor = next;
     let (radial_low, next) =
@@ -853,7 +915,7 @@ fn decode_symmetric_revolution_cylinder_frame(
     cursor = next;
     if body[0] == 0x15 {
         (body.get(cursor) == Some(&0x18)).then_some(())?;
-        cursor += 1;
+        cursor = cursor.checked_add(1_usize)?;
     } else {
         let (repeated_radial_low, next) =
             scalar::decode_tabulated_cylinder_first_coordinate(body, cursor, cache)?;
@@ -906,6 +968,7 @@ fn decode_symmetric_revolution_cylinder_frame(
         radius,
         Some((first_opposite - first_axial).abs()),
     )
+    .map(PositionalCylinderFrame::with_midpoint_origin)
 }
 
 fn decode_compact_y_axis_cylinder_frame(
@@ -957,7 +1020,7 @@ fn decode_compact_y_axis_cylinder_frame(
         0x12 => {
             let (leading, marker) = decode_values::<1>(body, cache, 1)?;
             (body.get(marker) == Some(&0x14)).then_some(())?;
-            let (trailing, end) = decode_values::<7>(body, cache, marker + 1)?;
+            let (trailing, end) = decode_values::<7>(body, cache, marker.checked_add(1_usize)?)?;
             (end == body.len()).then_some(())?;
             let [axial_end, transverse_edge, repeated_start, radial_low, transverse_center, repeated_end, radial_high] =
                 trailing;
@@ -1017,10 +1080,10 @@ fn decode_referenced_planar_envelope_cylinder_frame(
     );
     let length = cursor.scalar()?;
     let first_radial = cursor.scalar()?;
-    let first_axial = if body.get(cursor.offset) == Some(&0x18)
-        && matches!(body.get(cursor.offset + 1), Some(0x19 | 0x32))
-    {
-        cursor.offset += 1;
+    let first_axial = if let Some(next) = psb::zero_prefix(body, cursor.offset, |next| {
+        matches!(body.get(next), Some(0x19 | 0x32))
+    }) {
+        cursor.offset = next;
         0.0
     } else {
         cursor.scalar()?
@@ -1096,7 +1159,7 @@ impl<'a> ScalarCursor<'a> {
 
     fn expect(&mut self, byte: u8) -> Option<()> {
         (self.body.get(self.offset) == Some(&byte)).then_some(())?;
-        self.offset += 1;
+        self.offset = self.offset.checked_add(1_usize)?;
         Some(())
     }
 
@@ -1285,24 +1348,44 @@ fn solve_six_scalar_envelope(
     close: impl Fn(f64, f64) -> bool,
 ) -> Option<(usize, usize, f64)> {
     let length = envelope[0];
-    let (axis_index, radial_index) =
-        crate::uniqueness::exactly_one((0..2).filter_map(|axis_index| {
-            let radial_index = 1 - axis_index;
-            (close(
-                (envelope[1 + axis_index] - envelope[4 + axis_index]).abs(),
-                length,
-            ) && close(
-                (envelope[1 + radial_index] - envelope[4 + radial_index]).abs(),
-                2.0 * radius,
-            ) && (!require_radial_midpoint
-                || close(
-                    origin[radial_index],
-                    f64::midpoint(envelope[1 + radial_index], envelope[4 + radial_index]),
-                )))
-            .then_some((axis_index, radial_index))
-        }))?;
-    let first_axial = envelope[1 + axis_index];
-    let second_axial = envelope[4 + axis_index];
+    let (axis_index, radial_index, first_axial, second_axial) = cadmpeg_core::decode::exactly_one(
+        [
+            (
+                0_usize,
+                1_usize,
+                envelope[1],
+                envelope[4],
+                envelope[2],
+                envelope[5],
+            ),
+            (
+                1_usize,
+                0_usize,
+                envelope[2],
+                envelope[5],
+                envelope[1],
+                envelope[4],
+            ),
+        ]
+        .into_iter()
+        .filter_map(
+            |(axis_index, radial_index, first_axial, second_axial, first_radial, second_radial)| {
+                (close((first_axial - second_axial).abs(), length)
+                    && close((first_radial - second_radial).abs(), 2.0 * radius)
+                    && (!require_radial_midpoint
+                        || close(
+                            origin[radial_index],
+                            f64::midpoint(first_radial, second_radial),
+                        )))
+                .then_some((
+                    axis_index,
+                    radial_index,
+                    first_axial,
+                    second_axial,
+                ))
+            },
+        ),
+    )?;
     let origin_at_first = close(origin[axis_index], first_axial);
     let origin_at_second = close(origin[axis_index], second_axial);
     (origin_at_first ^ origin_at_second).then_some(())?;
@@ -1329,7 +1412,7 @@ fn decode_local_system_cylinder_frame(
 ) -> Option<PositionalCylinderFrame> {
     let (envelope, cursor) = read_six_scalar_envelope(rest, cache)?;
     let (radius_start, radius) = unique_terminal_positive_scalar(rest, cursor)?;
-    let slots = crate::uniqueness::exactly_one((cursor..radius_start).filter_map(|start| {
+    let slots = cadmpeg_core::decode::exactly_one((cursor..radius_start).filter_map(|start| {
         scalar::decode_positional_plane_local_system_slots(rest.get(start..radius_start)?, cache)
             .map(cadmpeg_ir::scalar::FiniteVector::get)
     }))?;
@@ -1373,7 +1456,8 @@ fn decode_zero_support_cylinder_frame(
     let mut axis = [0.0; 3];
     axis[axis_index] = sign;
     let mut ref_direction = [0.0; 3];
-    ref_direction[radial_index] = (envelope[4 + radial_index] - origin[radial_index]).signum();
+    ref_direction[radial_index] =
+        (*envelope.get(4_usize.checked_add(radial_index)?)? - origin[radial_index]).signum();
     PositionalCylinderFrame::new(origin, axis, ref_direction, radius, Some(length))
 }
 
@@ -1386,7 +1470,7 @@ fn decode_signed_zero_support_cylinder_frame(
     let (signed_length, mut cursor) = scalar::decode_in_surface_row_lane(body, 1, cache)?;
     (signed_length.is_finite() && signed_length != 0.0 && body.get(cursor) == Some(&0x13))
         .then_some(())?;
-    cursor += 1;
+    cursor = cursor.checked_add(1_usize)?;
     let mut stored = [0.0; 6];
     for value in &mut stored {
         let (decoded, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
@@ -1409,7 +1493,7 @@ fn decode_signed_zero_support_cylinder_frame(
         axis: axis_index,
         diameter: diameter_index,
         radius: radius_index,
-    } = crate::uniqueness::exactly_one(crate::axis::Axis::ALL.into_iter().filter_map(
+    } = cadmpeg_core::decode::exactly_one(crate::axis::Axis::ALL.into_iter().filter_map(
         |candidate| {
             let axes = corners.axes(candidate)?;
             (close(corners.spans[axes.radius], radius)
@@ -1474,11 +1558,10 @@ fn decode_signed_axis_aligned_cylinder_frame(
     };
     let corners = AxisAlignedCorners::new(corner_pair[0], corner_pair[1], Some(signed_length));
     (auxiliary.abs() < signed_length.abs()).then_some(())?;
-    let mut witnesses = crate::axis::Axis::ALL
+    let witnesses = crate::axis::Axis::ALL
         .into_iter()
         .filter(|axis| corners.close(corners.spans[axis.index()], signed_length.abs()));
-    let model_axis = witnesses.next()?;
-    witnesses.next().is_none().then_some(())?;
+    let model_axis = cadmpeg_core::decode::exactly_one(witnesses)?;
     let axes = corners.axes(model_axis)?;
     (corners.spans[axes.radius] > EPS_SURFACE_NONZERO * corners.scale).then_some(())?;
     corners.frame(axes, orientation, signed_length.abs())
@@ -1514,13 +1597,14 @@ fn decode_signed_radial_envelope_cylinder_frame(
     (body.first() == Some(&0x11)).then_some(())?;
     let (leading, mut cursor) = scalar::decode_in_surface_row_lane(body, 1, cache)?;
     (leading.is_finite() && body.get(cursor) == Some(&0x13)).then_some(())?;
-    cursor += 1;
+    cursor = cursor.checked_add(1_usize)?;
     let mut values = [0.0; 7];
     let mut terminal_zero = false;
     for (index, value) in values.iter_mut().enumerate() {
-        if index == 6 && body.get(cursor) == Some(&0x18) && cursor + 1 == body.len() {
+        if let Some(next) = psb::zero_prefix(body, cursor, |next| index == 6 && next == body.len())
+        {
             *value = 0.0;
-            cursor += 1;
+            cursor = next;
             terminal_zero = true;
             continue;
         }
@@ -1620,15 +1704,16 @@ fn decode_precise_center_edge_cylinder_frame(
     let scale = values.iter().map(|value| value.abs()).fold(1.0, f64::max);
     let close =
         |left: f64, right: f64| (left - right).abs() <= EPS_CYLINDER_GEOMETRY_RELATIVE * scale;
-    let (first_radial, second_radial, axis_index) =
-        crate::uniqueness::exactly_one([(0, 1, 2), (0, 2, 1), (1, 2, 0)].into_iter().filter_map(
+    let (first_radial, second_radial, axis_index) = cadmpeg_core::decode::exactly_one(
+        [(0, 1, 2), (0, 2, 1), (1, 2, 0)].into_iter().filter_map(
             |(first_radial, second_radial, axis_index)| {
                 (close(spans[first_radial], spans[second_radial])
                     && spans[first_radial] > EPS_CYLINDER_GEOMETRY_MIN * scale
                     && spans[axis_index] > spans[first_radial])
                     .then_some((first_radial, second_radial, axis_index))
             },
-        ))?;
+        ),
+    )?;
     let radius = spans[first_radial];
     let origin_axial = second[axis_index] + signed_length;
     let lower = origin_axial.min(second[axis_index]);
@@ -1720,7 +1805,7 @@ pub(super) fn decode_local_system_suffix_cylinder_frame(
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalCylinderFrame> {
     let (radius_start, radius) = unique_terminal_positive_scalar(body, 1)?;
-    crate::uniqueness::exactly_one((0..radius_start).filter_map(|start| {
+    cadmpeg_core::decode::exactly_one(local_system_starts(radius_start).filter_map(|start| {
         let slots = scalar::decode_positional_cylinder_local_system_slots(
             body.get(start..radius_start)?,
             cache,
@@ -1733,10 +1818,11 @@ pub(super) fn decode_compound_local_system_cylinder_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalCylinderFrame> {
-    // Twelve scalar slots, each at most 9 bytes (`0xed` + 8 payload bytes).
-    const LOCAL_SYSTEM_BYTE_SPAN: usize = 12 * 10;
-    let close_starts: Vec<usize> = (1..body.len())
-        .filter(|&start| body[start - 1] == psb::token::COMPOUND_CLOSE)
+    let close_starts: Vec<usize> = (1_usize..body.len())
+        .filter(|&start| {
+            start.checked_sub(1_usize).and_then(|prev| body.get(prev))
+                == Some(&psb::token::COMPOUND_CLOSE)
+        })
         .collect();
     if close_starts.is_empty() {
         return None;
@@ -1758,9 +1844,14 @@ pub(super) fn decode_compound_local_system_cylinder_frame(
         }
         while window_start < close_starts.len()
             && close_starts[window_start] < radius_start
-            && radius_start - close_starts[window_start] > LOCAL_SYSTEM_BYTE_SPAN
+            && radius_start
+                .checked_sub(close_starts[window_start])
+                .is_some_and(|span| span > LOCAL_SYSTEM_SPAN)
         {
-            window_start += 1;
+            let Some(next) = window_start.checked_add(1_usize) else {
+                break;
+            };
+            window_start = next;
         }
         for &start in &close_starts[window_start..] {
             if start >= radius_start {
@@ -1807,18 +1898,28 @@ fn decode_zero_support_cylinder_origin_radius(
     cache: &scalar::ScalarCache,
 ) -> Option<([f64; 3], f64)> {
     let (radius_start, radius) = unique_terminal_positive_scalar(body, start)?;
-    let origin = crate::uniqueness::exactly_one(
-        (start + zero_support.len()..radius_start).filter_map(|origin_start| {
-            (body.get(origin_start - zero_support.len()..origin_start) == Some(zero_support)).then(
-                || decode_positional_cylinder_origin(body, origin_start, radius_start, cache),
-            )?
-        }),
-    )?;
-    Some((origin, radius))
+    let search_start = start.checked_add(zero_support.len())?;
+    let mut origin = None;
+    for origin_start in search_start..radius_start {
+        let prefix_start = origin_start.checked_sub(zero_support.len())?;
+        if body.get(prefix_start..origin_start) != Some(zero_support) {
+            continue;
+        }
+        let Some(candidate) =
+            decode_positional_cylinder_origin(body, origin_start, radius_start, cache)
+        else {
+            continue;
+        };
+        if origin.is_some() {
+            return None;
+        }
+        origin = Some(candidate);
+    }
+    Some((origin?, radius))
 }
 
 pub(super) fn unique_terminal_positive_scalar(body: &[u8], start: usize) -> Option<(usize, f64)> {
-    crate::uniqueness::exactly_one((start..body.len()).filter_map(|offset| {
+    cadmpeg_core::decode::exactly_one((start..body.len()).filter_map(|offset| {
         let (value, end) = scalar::decode(body, offset)?;
         (end == body.len() && value.is_finite() && value > 0.0).then_some((offset, value))
     }))
@@ -1833,9 +1934,9 @@ fn decode_positional_cylinder_origin(
     let mut cursor = start;
     let mut origin = [0.0; 3];
     for (index, value) in origin.iter_mut().enumerate() {
-        if body.get(cursor) == Some(&0x18) && cursor + 1 == end {
+        if let Some(next) = psb::zero_prefix(body, cursor, |next| next == end) {
             *value = 0.0;
-            cursor += 1;
+            cursor = next;
             continue;
         }
         let row = scalar::decode_in_row_lane(body, cursor, cache);
@@ -1972,14 +2073,13 @@ fn axis_aligned_cylinder_from_corners(
     orientation: AxisAlignedCornerOrientation,
 ) -> Option<PositionalCylinderFrame> {
     let corners = AxisAlignedCorners::new(first, second, stored_length.map(PositiveLength::get));
-    let mut candidates = crate::axis::Axis::ALL.into_iter().filter_map(|axis| {
+    let candidates = crate::axis::Axis::ALL.into_iter().filter_map(|axis| {
         let axes = corners.axes(axis)?;
         stored_length
             .is_none_or(|length| corners.close(corners.spans[axes.axis], length.get()))
             .then_some(axes)
     });
-    let axes = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let axes = cadmpeg_core::decode::exactly_one(candidates)?;
     corners.frame(axes, orientation, corners.spans[axes.axis])
 }
 

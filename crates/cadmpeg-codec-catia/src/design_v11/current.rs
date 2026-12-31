@@ -2,6 +2,8 @@
 //! Current states of a part's bodies (§5.5): each transferred body that the
 //! stored result of a design body names.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
@@ -707,7 +709,8 @@ fn state_status(stated: &Stated<'_>, stale: &StaleRecords, at: &Position) -> Eva
                 let end = members
                     .iter()
                     .position(|member| matches!(member, Member::Feature(id) if id == feature))
-                    .map_or(members.len(), |idx| idx + 1);
+                    .and_then(|idx| idx.checked_add(1))
+                    .unwrap_or(members.len());
                 stale.containers.contains(container)
                     || any_feature_stale(&members[..end], feature_stale)
             }
@@ -1005,26 +1008,38 @@ mod tests {
         }
     }
 
+    fn one_pad_ir(
+        pad: u32,
+        extra: Option<(
+            crate::native::feature_tree::CatiaFeatureContainer,
+            cadmpeg_ir::design::container::Container,
+        )>,
+    ) -> CadIr {
+        let mut native = vec![
+            native_container(1, "MechanicalPart", vec![token_segment("MainTool", 2)]),
+            native_container(
+                2,
+                "MechanicalTool",
+                vec![list_segment(vec![member(pad, "Pad")])],
+            ),
+        ];
+        let mut containers = vec![ordered_body(
+            2,
+            vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
+                pad,
+            ))],
+        )];
+        if let Some((native_extra, container_extra)) = extra {
+            native.push(native_extra);
+            containers.push(container_extra);
+        }
+        current_ir(&native, vec![stored_feature(pad)], containers)
+    }
+
     #[test]
     fn a_feature_owner_keeps_the_solid_off_the_unique_solid_join() {
         let pad = 10;
-        let mut ir = current_ir(
-            &[
-                native_container(1, "MechanicalPart", vec![token_segment("MainTool", 2)]),
-                native_container(
-                    2,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(pad, "Pad")])],
-                ),
-            ],
-            vec![stored_feature(pad)],
-            vec![ordered_body(
-                2,
-                vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                    pad,
-                ))],
-            )],
-        );
+        let mut ir = one_pad_ir(pad, None);
         assign_owner(&mut ir, pad);
         let [state] = ir.design.scopes[0].current.as_slice() else {
             panic!("one current state");
@@ -1058,31 +1073,17 @@ mod tests {
     fn a_gsmtool_owner_without_a_producing_member_leaves_the_body_unproduced() {
         let pad = 10;
         let set = 3;
-        let mut ir = current_ir(
-            &[
-                native_container(1, "MechanicalPart", vec![token_segment("MainTool", 2)]),
-                native_container(
-                    2,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(pad, "Pad")])],
-                ),
+        let mut ir = one_pad_ir(
+            pad,
+            Some((
                 native_container(set, "GSMTool", Vec::new()),
-            ],
-            vec![stored_feature(pad)],
-            vec![
-                ordered_body(
-                    2,
-                    vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                        pad,
-                    ))],
-                ),
                 cadmpeg_ir::design::container::Container::Unordered {
                     id: container_id_of(set),
                     name: None,
                     kind: cadmpeg_ir::design::container::UnorderedKind::GeometricalSet,
                     members: std::collections::BTreeSet::default(),
                 },
-            ],
+            )),
         );
         assign_owner(&mut ir, set);
         assert!(
@@ -1098,26 +1099,12 @@ mod tests {
     fn a_hybridbody_owner_without_a_producing_member_holds_the_body() {
         let pad = 10;
         let hybrid = 4;
-        let mut ir = current_ir(
-            &[
-                native_container(1, "MechanicalPart", vec![token_segment("MainTool", 2)]),
-                native_container(
-                    2,
-                    "MechanicalTool",
-                    vec![list_segment(vec![member(pad, "Pad")])],
-                ),
+        let mut ir = one_pad_ir(
+            pad,
+            Some((
                 native_container(hybrid, "HybridBody", Vec::new()),
-            ],
-            vec![stored_feature(pad)],
-            vec![
-                ordered_body(
-                    2,
-                    vec![cadmpeg_ir::design::refs::Member::Feature(feature_id_of(
-                        pad,
-                    ))],
-                ),
                 ordered_body(hybrid, Vec::new()),
-            ],
+            )),
         );
         assign_owner(&mut ir, hybrid);
         let state = ir.design.scopes[0]

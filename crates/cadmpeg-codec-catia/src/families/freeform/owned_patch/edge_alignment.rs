@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter alignment for two occurrences of the same native edge.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -115,13 +117,7 @@ fn align_with_tolerance(
         }
         let mut ranked = Vec::new();
         for (i, pair) in samples.windows(2).enumerate() {
-            let direction = pair[1].vector_from(pair[0]);
-            let norm = direction.dot(direction);
-            if norm <= 0.0 || !norm.is_finite() {
-                return None;
-            }
-            let fraction = (point.vector_from(pair[0]).dot(direction) / norm).clamp(0.0, 1.0);
-            let distance = point.distance(pair[0].translated(direction, fraction));
+            let distance = point.segment_distance_if_nondegenerate(pair[0], pair[1])?;
             ranked.push((i, distance));
         }
         let &(index, _) = ranked.iter().min_by(|(_, a), (_, b)| a.total_cmp(b))?;
@@ -131,7 +127,9 @@ fn align_with_tolerance(
                 && i.checked_sub(1)
                     .and_then(|j| ranked.get(j))
                     .is_none_or(|&(_, d)| distance < d)
-                && ranked.get(i + 1).is_none_or(|&(_, d)| distance <= d)
+                && i.checked_add(1)
+                    .and_then(|j| ranked.get(j))
+                    .is_none_or(|&(_, d)| distance <= d)
         }) {
             return None;
         }

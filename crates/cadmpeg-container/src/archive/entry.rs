@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Central declarations and deferred admission of local member frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::locate::bytes_at;
 use super::records::LocalHeader;
@@ -88,15 +89,17 @@ pub(super) fn frame_unreadable_members(entries: &mut [EntryRecord], directory: u
             .header_start
             .cmp(&entries[*right].header_start)
     });
-    for (position, index) in order.iter().copied().enumerate() {
+    let mut rest = order.as_slice();
+    while let Some((&index, tail)) = rest.split_first() {
         if entries[index].data_start.is_none() {
-            let end = order
-                .get(position + 1)
-                .map_or(directory, |next| entries[*next].header_start);
+            let end = tail
+                .first()
+                .map_or(directory, |&next| entries[next].header_start);
             entries[index].unreadable_range = Some(ByteRange {
                 start: entries[index].header_start,
                 end,
             });
         }
+        rest = tail;
     }
 }

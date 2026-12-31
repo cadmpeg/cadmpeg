@@ -949,6 +949,266 @@ fn database_fixture(schema: u32) -> Vec<u8> {
     bytes
 }
 
+pub(crate) fn database_fixture_bytes(schema: u32) -> Vec<u8> {
+    database_fixture(schema)
+}
+
+/// Builds a valid CFB v3 container with arbitrary nested storages, streams, and
+/// a root CLSID.
+pub(crate) fn build_cfb(
+    root_class: cadmpeg_container::compound::CompoundClassId,
+    streams: &[(&str, &[u8])],
+) -> Vec<u8> {
+    const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+    const SECTOR_SIZE: usize = 512;
+    const FREE_SECTOR: u32 = 0xffff_ffff;
+    const END_OF_CHAIN: u32 = 0xffff_fffe;
+    const FAT_SECTOR: u32 = 0xffff_fffd;
+    const NO_STREAM: u32 = 0xffff_ffff;
+
+    #[derive(Default)]
+    struct DirNode {
+        name: String,
+        is_storage: bool,
+        children: std::collections::BTreeMap<String, usize>,
+        data: Vec<u8>,
+        start_sector: u32,
+        size: u64,
+    }
+
+    let mut nodes = vec![DirNode {
+        name: "Root Entry".to_owned(),
+        is_storage: true,
+        children: std::collections::BTreeMap::new(),
+        data: Vec::new(),
+        start_sector: END_OF_CHAIN,
+        size: 0,
+    }];
+    for (path, data) in streams {
+        let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        assert!(!parts.is_empty(), "empty CFB path");
+        let mut parent = 0usize;
+        for (idx, part) in parts.iter().enumerate() {
+            let is_leaf = idx + 1 == parts.len();
+            if let Some(&existing) = nodes[parent].children.get(*part) {
+                if is_leaf {
+                    nodes[existing].data = (*data).to_vec();
+                }
+                parent = existing;
+            } else {
+                let id = nodes.len();
+                nodes.push(DirNode {
+                    name: (*part).to_owned(),
+                    is_storage: !is_leaf,
+                    children: std::collections::BTreeMap::new(),
+                    data: if is_leaf {
+                        (*data).to_vec()
+                    } else {
+                        Vec::new()
+                    },
+                    start_sector: END_OF_CHAIN,
+                    size: 0,
+                });
+                nodes[parent].children.insert((*part).to_owned(), id);
+                parent = id;
+            }
+        }
+    }
+    let mut mini_stream = Vec::new();
+    let mut mini_fat = Vec::<u32>::new();
+    let mut regular_streams = Vec::<(usize, Vec<u8>)>::new();
+    for (idx, node) in nodes.iter_mut().enumerate().skip(1) {
+        if node.is_storage {
+            continue;
+        }
+        node.size = u64::try_from(node.data.len()).expect("stream len fits u64");
+        if node.data.is_empty() {
+            node.start_sector = END_OF_CHAIN;
+        } else if node.data.len() < 4096 {
+            let start = u32::try_from(mini_fat.len()).expect("mini sector fits u32");
+            let count = node.data.len().div_ceil(64);
+            for i in 0..count {
+                let begin = i * 64;
+                let end = (begin + 64).min(node.data.len());
+                mini_stream.extend_from_slice(&node.data[begin..end]);
+                mini_stream.resize(mini_stream.len() + (64 - (end - begin)), 0);
+                mini_fat.push(if i + 1 == count {
+                    END_OF_CHAIN
+                } else {
+                    start + u32::try_from(i + 1).expect("mini index fits u32")
+                });
+            }
+            node.start_sector = start;
+        } else {
+            regular_streams.push((idx, node.data.clone()));
+        }
+    }
+    let dir_sectors = nodes.len().div_ceil(4).max(1);
+    let mini_sectors = mini_stream.len().div_ceil(SECTOR_SIZE);
+    mini_stream.resize(mini_sectors * SECTOR_SIZE, 0);
+    let mini_fat_sectors = if mini_fat.is_empty() {
+        0
+    } else {
+        mini_fat.len().div_ceil(SECTOR_SIZE / 4)
+    };
+    mini_fat.resize(mini_fat_sectors * (SECTOR_SIZE / 4), FREE_SECTOR);
+    let mut next_sector = u32::try_from(dir_sectors).expect("dir sectors fit u32");
+    let mini_start = if mini_sectors > 0 {
+        let s = next_sector;
+        next_sector += u32::try_from(mini_sectors).expect("mini sectors fit u32");
+        s
+    } else {
+        END_OF_CHAIN
+    };
+    nodes[0].start_sector = mini_start;
+    nodes[0].size = u64::try_from(mini_stream.len()).expect("mini stream len fits u64");
+    let mini_fat_start = if mini_fat_sectors > 0 {
+        let s = next_sector;
+        next_sector += u32::try_from(mini_fat_sectors).expect("mini fat sectors fit u32");
+        s
+    } else {
+        END_OF_CHAIN
+    };
+    let mut regular_allocs = Vec::new();
+    for (node_idx, data) in regular_streams {
+        let count = data.len().div_ceil(SECTOR_SIZE);
+        let start = next_sector;
+        nodes[node_idx].start_sector = start;
+        next_sector += u32::try_from(count).expect("regular sectors fit u32");
+        regular_allocs.push((start, count, data));
+    }
+    let fat_sector_start = next_sector;
+    let total_data_and_fat = usize::try_from(fat_sector_start).expect("sectors fit usize");
+    let fat_sectors = (total_data_and_fat + 1).div_ceil(SECTOR_SIZE / 4).max(1);
+    let total_sectors = total_data_and_fat + fat_sectors;
+    assert!(fat_sectors <= 109, "synthetic fixture fits in header DIFAT");
+    let mut file = vec![0_u8; (total_sectors + 1) * SECTOR_SIZE];
+    file[..8].copy_from_slice(&CFB_MAGIC);
+    put_u16(&mut file, 24, 0x003e);
+    put_u16(&mut file, 26, 3);
+    put_u16(&mut file, 28, 0xfffe);
+    put_u16(&mut file, 30, 9);
+    put_u16(&mut file, 32, 6);
+    put_u32(
+        &mut file,
+        44,
+        u32::try_from(fat_sectors).expect("fat sectors fit u32"),
+    );
+    put_u32(&mut file, 48, 0);
+    put_u32(&mut file, 56, 4096);
+    put_u32(&mut file, 60, mini_fat_start);
+    put_u32(
+        &mut file,
+        64,
+        u32::try_from(mini_fat_sectors).expect("mini fat count fits u32"),
+    );
+    put_u32(&mut file, 68, END_OF_CHAIN);
+    put_u32(&mut file, 72, 0);
+    for i in 0..109 {
+        put_u32(&mut file, 76 + i * 4, FREE_SECTOR);
+    }
+    for i in 0..fat_sectors {
+        put_u32(
+            &mut file,
+            76 + i * 4,
+            fat_sector_start + u32::try_from(i).expect("fat idx fits u32"),
+        );
+    }
+    let mut directory = vec![0_u8; dir_sectors * SECTOR_SIZE];
+    for entry in directory.chunks_exact_mut(128) {
+        entry[68..80].fill(0xff);
+    }
+    let cfb_cmp = |a: &str, b: &str| {
+        let ua: Vec<u16> = a.to_uppercase().encode_utf16().collect();
+        let ub: Vec<u16> = b.to_uppercase().encode_utf16().collect();
+        ua.len().cmp(&ub.len()).then_with(|| ua.cmp(&ub))
+    };
+    let mut right_sibling = vec![NO_STREAM; nodes.len()];
+    let mut first_child = vec![NO_STREAM; nodes.len()];
+    for parent in 0..nodes.len() {
+        let mut kids: Vec<usize> = nodes[parent].children.values().copied().collect();
+        kids.sort_by(|&a, &b| cfb_cmp(&nodes[a].name, &nodes[b].name));
+        if let Some(&first) = kids.first() {
+            first_child[parent] = u32::try_from(first).expect("child fits u32");
+        }
+        for pair in kids.windows(2) {
+            right_sibling[pair[0]] = u32::try_from(pair[1]).expect("sibling fits u32");
+        }
+    }
+    for (idx, node) in nodes.iter().enumerate() {
+        let entry = &mut directory[idx * 128..(idx + 1) * 128];
+        let units: Vec<u16> = node.name.encode_utf16().collect();
+        for (i, unit) in units.iter().enumerate() {
+            put_u16(entry, i * 2, *unit);
+        }
+        put_u16(
+            entry,
+            64,
+            u16::try_from((units.len() + 1) * 2).expect("name len fits u16"),
+        );
+        entry[66] = if idx == 0 {
+            5
+        } else if node.is_storage {
+            1
+        } else {
+            2
+        };
+        entry[67] = 1;
+        put_u32(entry, 68, NO_STREAM);
+        put_u32(entry, 72, right_sibling[idx]);
+        put_u32(entry, 76, first_child[idx]);
+        if idx == 0 {
+            entry[80..96].copy_from_slice(&root_class.to_bytes());
+        }
+        put_u32(entry, 116, node.start_sector);
+        entry[120..128].copy_from_slice(&node.size.to_le_bytes());
+    }
+    file[SECTOR_SIZE..SECTOR_SIZE + directory.len()].copy_from_slice(&directory);
+    if mini_sectors > 0 {
+        let start = (usize::try_from(mini_start).expect("fits") + 1) * SECTOR_SIZE;
+        file[start..start + mini_stream.len()].copy_from_slice(&mini_stream);
+    }
+    if mini_fat_sectors > 0 {
+        let start = (usize::try_from(mini_fat_start).expect("fits") + 1) * SECTOR_SIZE;
+        for (i, &val) in mini_fat.iter().enumerate() {
+            put_u32(&mut file, start + i * 4, val);
+        }
+    }
+    for (start_sec, _, data) in &regular_allocs {
+        let start = (usize::try_from(*start_sec).expect("fits") + 1) * SECTOR_SIZE;
+        file[start..start + data.len()].copy_from_slice(data);
+    }
+    let mut fat = vec![FREE_SECTOR; fat_sectors * (SECTOR_SIZE / 4)];
+    let mut chain = |start: u32, count: usize| {
+        for i in 0..count {
+            let sec = usize::try_from(start).expect("fits") + i;
+            fat[sec] = if i + 1 == count {
+                END_OF_CHAIN
+            } else {
+                start + u32::try_from(i + 1).expect("fits")
+            };
+        }
+    };
+    chain(0, dir_sectors);
+    if mini_sectors > 0 {
+        chain(mini_start, mini_sectors);
+    }
+    if mini_fat_sectors > 0 {
+        chain(mini_fat_start, mini_fat_sectors);
+    }
+    for (start_sec, count, _) in &regular_allocs {
+        chain(*start_sec, *count);
+    }
+    for i in 0..fat_sectors {
+        fat[total_data_and_fat + i] = FAT_SECTOR;
+    }
+    let fat_off = (total_data_and_fat + 1) * SECTOR_SIZE;
+    for (i, &val) in fat.iter().enumerate() {
+        put_u32(&mut file, fat_off + i * 4, val);
+    }
+    file
+}
+
 fn registry_fixture(
     segments: &[&SegmentIdentity],
     design_version: u8,

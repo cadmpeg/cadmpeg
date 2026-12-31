@@ -40,3 +40,33 @@ fn numerical_0922b_large_line_split() {
         assert_eq!(r, vec![0., 0.5, 1.]);
     }
 }
+
+#[test]
+fn two_nodes_number_both_parts_of_the_piece_through_the_ends_of_a_closed_spline() {
+    let pieces = |ranges: &[[f64; 2]]| CurvePieces {
+        ranges: ranges.to_vec(),
+        parameter_tolerance: EPS_SAME_POINT,
+        periodic: false,
+        closed_spline: true,
+    };
+    let two = pieces(&[[0.0, 1.0], [1.0, 4.0], [4.0, 6.0]]);
+    assert_eq!(two.numbered_through_ends(1, 2, |_| true), Some([0.0, 1.0]));
+    assert_eq!(two.numbered_through_ends(2, 2, |_| true), Some([4.0, 6.0]));
+    assert_eq!(two.numbered_through_ends(2, 2, |_| false), Some([1.0, 4.0]));
+
+    let three = pieces(&[[0.0, 1.0], [1.0, 2.0], [2.0, 4.0], [4.0, 6.0]]);
+    assert_eq!(
+        three.numbered_through_ends(2, 3, |_| true),
+        Some([1.0, 2.0])
+    );
+    assert_eq!(
+        three.numbered_through_ends(3, 3, |_| true),
+        Some([2.0, 4.0])
+    );
+
+    let open = CurvePieces {
+        closed_spline: false,
+        ..pieces(&[[0.0, 1.0], [1.0, 4.0], [4.0, 6.0]])
+    };
+    assert_eq!(open.numbered_through_ends(1, 2, |_| true), None);
+}

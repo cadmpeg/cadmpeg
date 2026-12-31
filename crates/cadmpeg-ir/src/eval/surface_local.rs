@@ -54,7 +54,10 @@ fn nurbs_local_sum(
     u_values: &[f64],
     v_values: &[f64],
 ) -> Option<Homogeneous> {
-    let first = [u_span - u_degree, v_span - v_degree];
+    let first = [
+        *basis::active_pole_range(u_span, u_degree).start(),
+        *basis::active_pole_range(v_span, v_degree).start(),
+    ];
     if let Some(sum) =
         Homogeneous::grid_sum(scratch, surface.pole_grid(), first, [u_values, v_values])
     {
@@ -259,13 +262,25 @@ pub(super) fn nurbs_surface_point_only(
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<[FiniteReal; 3], EvaluationFailure<Point3>> {
+    nurbs_surface_point_only_patched(scratch, surface, u_at, v_at, span_hint, None)
+}
+
+#[inline]
+fn nurbs_surface_point_only_patched(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
+) -> Result<[FiniteReal; 3], EvaluationFailure<Point3>> {
     let (point, spans) = fast_or_exact(
         scratch,
         surface,
         [u_at, v_at],
         |at, charged| {
             let lanes = fast_nurbs::surface_eval_hinted::<0, 1, 1, 1, false, false>(
-                surface, at, *span_hint, None, charged, None,
+                surface, at, *span_hint, patch, charged, None,
             )?;
             let (point, work, spans) = (lanes.point, lanes.point_work, lanes.spans);
             pay_at_once(scratch, work)?;
@@ -278,6 +293,59 @@ pub(super) fn nurbs_surface_point_only(
     )?;
     *span_hint = Some(spans);
     Ok(point)
+}
+
+impl super::NurbsSurfaceSpanPatch<'_> {
+    /// Returns whether this patch is bound to `surface` by pointer identity.
+    #[must_use]
+    pub fn matches_surface(&self, surface: &NurbsSurface) -> bool {
+        std::ptr::eq(self.surface, surface)
+    }
+
+    /// Evaluates only the surface point at `(u_at, v_at)` while reusing this
+    /// patch across consecutive evaluations on the same span.
+    pub fn point_only<'ctx, 'arena: 'ctx>(
+        &mut self,
+        admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+        u_at: f64,
+        v_at: f64,
+        span_hint: &mut Option<[usize; 2]>,
+    ) -> Result<[FiniteReal; 3], EvaluationFailure<Point3>> {
+        decode::Scratch::evaluate(admission, |scratch| {
+            nurbs_surface_point_only_patched(
+                scratch,
+                self.surface,
+                u_at,
+                v_at,
+                span_hint,
+                Some(&mut self.patch),
+            )
+        })
+    }
+
+    /// Evaluates the point and exact rational first and second partials at
+    /// `(u_at, v_at)` while reusing this patch across consecutive evaluations
+    /// on the same span.
+    pub fn second_partials<'ctx, 'arena: 'ctx>(
+        &mut self,
+        admission: impl Into<admission::EvaluationAdmission<'ctx, 'arena>>,
+        u_at: f64,
+        v_at: f64,
+        span_hint: &mut Option<[usize; 2]>,
+    ) -> Result<super::SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>>
+    {
+        decode::Scratch::evaluate(admission, |scratch| {
+            nurbs_surface_jet_patched(
+                scratch,
+                self.surface,
+                u_at,
+                v_at,
+                span_hint,
+                Some(&mut self.patch),
+            )?
+            .second_partials()
+        })
+    }
 }
 
 /// The value at the parameters, moved into the domain of a periodic surface:
@@ -589,6 +657,17 @@ pub(super) fn nurbs_surface_jet(
     v_at: f64,
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
+    nurbs_surface_jet_patched(scratch, surface, u_at, v_at, span_hint, None)
+}
+
+fn nurbs_surface_jet_patched(
+    scratch: &decode::Scratch<'_, '_>,
+    surface: &NurbsSurface,
+    u_at: f64,
+    v_at: f64,
+    span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
+) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
     scratch
         .admission
         .independent_cost(nurbs_surface_partials_evaluation_cost(surface))?;
@@ -596,7 +675,7 @@ pub(super) fn nurbs_surface_jet(
         scratch,
         surface,
         [u_at, v_at],
-        |at, charged| fast_nurbs_surface_jet(scratch, surface, at, span_hint, charged),
+        |at, charged| fast_nurbs_surface_jet(scratch, surface, at, span_hint, patch, charged),
         |at| nurbs_surface_local_exact(scratch, surface, at).map(|local| local.jet_exact(scratch)),
     )
 }
@@ -606,6 +685,7 @@ fn fast_nurbs_surface_jet(
     surface: &NurbsSurface,
     at: [f64; 2],
     span_hint: &mut Option<[usize; 2]>,
+    patch: Option<&mut Option<fast_nurbs::LocalSpanPatch>>,
     charged: bool,
 ) -> Option<SurfaceJet> {
     let mut basis_pair = None;
@@ -613,7 +693,7 @@ fn fast_nurbs_surface_jet(
         surface,
         at,
         *span_hint,
-        None,
+        patch,
         charged,
         Some(&mut basis_pair),
     )?;

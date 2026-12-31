@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Conservative compound property-value scrubbing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_container::property_set::frame::Section;
 use cadmpeg_container::property_set::value::{unit_width, Form, StoredText, Value, ValueHeader};
@@ -8,12 +10,14 @@ use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
     USER_DEFINED_PROPERTIES,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
 
+use crate::container::decode_xml_text;
+use crate::metadata::saved_properties::xml::{property_children, VALUE_NAMESPACE};
+use crate::metadata::{configuration_properties, default_properties};
 use crate::property_sections::{open, stated_code_page};
-use crate::sole::sole;
 
 /// An audit that deliberately excludes source values.
 #[derive(Debug, Serialize)]
@@ -26,11 +30,13 @@ pub struct ScrubReport {
     pub unchecked: Vec<String>,
 }
 
-/// Patch supported property values without reallocating model streams.
-pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
+/// Patch supported property values under `policy` without reallocating model streams.
+pub fn scrub_with_policy(
+    bytes: &[u8],
+    policy: &DecodePolicy,
+) -> Result<(Vec<u8>, ScrubReport), CodecError> {
     let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy)?;
+    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, policy)?;
     let snapshot = CompoundSnapshot::new(&ctx, root)?;
     snapshot.require_canonical()?;
     let mut output = bytes.to_vec();
@@ -74,10 +80,13 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
                     .unchecked
                     .push(format!("{name}: header and unused bytes"));
             }
-            let mut offset = 0;
+            let mut offset = 0_usize;
             for chunk in snapshot.stream_chunks(stream)? {
-                let end = offset + chunk.window().len();
-                output[chunk.start()..chunk.end()].copy_from_slice(&patched[offset..end]);
+                let end = offset
+                    .checked_add(chunk.window().len())
+                    .ok_or_else(|| CodecError::malformed("scrub stream chunk offset overflow"))?;
+                cadmpeg_core::bytes::overwrite(&mut output, chunk.start(), &patched[offset..end])
+                    .map_err(|_| CodecError::malformed("scrub stream chunk offset overflow"))?;
                 offset = end;
             }
             continue;
@@ -86,6 +95,12 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
     }
     report.clean = report.unchecked.is_empty();
     Ok((output, report))
+}
+
+/// Patch supported property values under [`DecodePolicy::service`] without
+/// reallocating model streams.
+pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
+    scrub_with_policy(bytes, &DecodePolicy::service())
 }
 
 fn properties(
@@ -135,15 +150,27 @@ fn properties(
             let (start, width, units) = match Value::read(&mut cursor, type_code, code_page)? {
                 Value::Text(StoredText { view, code_page }) => {
                     let width = unit_width(code_page);
-                    (view.start(), width, view.window().len() / width)
+                    let units = view
+                        .window()
+                        .len()
+                        .checked_div(width)
+                        .ok_or_else(|| CodecError::malformed("zero text unit width"))?;
+                    (view.start(), width, units)
                 }
                 _ => (start, 1, 0),
             };
-            let range = start - stream.start()..slot.view.end() - stream.start();
+            let range_start = start
+                .checked_sub(stream.start())
+                .ok_or_else(|| CodecError::malformed("property value before stream start"))?;
+            let range_end =
+                slot.view.end().checked_sub(stream.start()).ok_or_else(|| {
+                    CodecError::malformed("property slot end before stream start")
+                })?;
+            let range = range_start..range_end;
             let bytes = &mut patched[range.clone()];
             bytes.fill(0);
             for (index, unit) in bytes.chunks_exact_mut(width).take(units).enumerate() {
-                if index + 1 < units {
+                if units.checked_sub(1).is_some_and(|last| index < last) {
                     unit[0] = b' ';
                 }
             }
@@ -155,33 +182,36 @@ fn properties(
     Ok(())
 }
 
+/// Whether `name` can hold saved properties. Every name the reader takes is
+/// one, with either kind of container and with any digits as the index.
 fn xml_carrier(name: &str) -> bool {
+    let member = name.strip_prefix("docProps/").unwrap_or(name);
+    let member = member.strip_suffix(".xml").unwrap_or(member);
     matches!(
         name,
-        "ISolidWorksInformation"
-            | "docProps/ISolidWorksInformation.xml"
+        default_properties::STREAM_NAME
+            | default_properties::BLOCK_NAME
             | "docProps/custom.xml"
             | "Contents/CusProps"
-    ) || name
-        .strip_prefix("docProps/")
-        .unwrap_or(name)
-        .strip_prefix("Config-")
-        .and_then(|name| {
-            name.strip_suffix("-Properties.xml")
-                .or_else(|| name.strip_suffix("-Properties"))
-        })
-        .is_some_and(|number| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    ) || configuration_properties::index_text(member)
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report: &mut ScrubReport) {
-    let Ok(text) = std::str::from_utf8(bytes) else {
+    let decoded = decode_xml_text(bytes, false, |units| {
+        let maximum = units
+            .checked_mul(3)
+            .ok_or_else(|| CodecError::malformed("scrub XML text length overflow"))?;
+        ctx.retain_bytes(u64_from_index(maximum), "admit scrub XML UTF16 text")
+    });
+    let Some(decoded) = decoded.ok().filter(|decoded| !decoded.utf16_damaged) else {
         report
             .unchecked
             .push(format!("{name}: unsupported XML encoding"));
         return;
     };
+    let text = decoded.text.as_ref();
+    let utf16 = matches!(decoded.text, std::borrow::Cow::Owned(_));
     if text.contains("<!DOCTYPE") {
         report
             .unchecked
@@ -204,21 +234,7 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "property")
     {
-        let mut fpvals = Vec::new();
-        let value = sole(
-            property
-                .children()
-                .filter(roxmltree::Node::is_element)
-                .filter(|child| {
-                    if child.tag_name().name() == "FPVals" && child.tag_name().namespace().is_none()
-                    {
-                        fpvals.push(*child);
-                        false
-                    } else {
-                        true
-                    }
-                }),
-        );
+        let (value, fpvals) = property_children(property);
         let equation = property.attributes().any(|attribute| {
             !matches!(attribute.name(), "name" | "pid" | "fmtid" | "IsEquation")
                 || (attribute.name() == "IsEquation" && attribute.value() != "False")
@@ -237,9 +253,29 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
         }
     }
     drop(document);
+    // The ranges are in the decoded text; the bytes keep their encoding.
+    if utf16 {
+        let stored_at = |at: usize| {
+            text.get(..at)?
+                .encode_utf16()
+                .count()
+                .checked_mul(2)?
+                .checked_add(2)
+        };
+        ranges = ranges
+            .into_iter()
+            .filter_map(|range| Some(stored_at(range.start)?..stored_at(range.end)?))
+            .collect();
+    }
+    let space: &[u8] = if utf16 { &[b' ', 0] } else { b" " };
     for range in ranges {
-        if bytes[range.clone()].iter().any(|byte| *byte != b' ') {
-            bytes[range].fill(b' ');
+        let Some(stored) = bytes.get_mut(range) else {
+            continue;
+        };
+        if stored.chunks(space.len()).any(|unit| unit != space) {
+            for unit in stored.chunks_mut(space.len()) {
+                unit.copy_from_slice(space);
+            }
             report.changed.push(format!("{name}: XML string value"));
         }
     }
@@ -257,8 +293,7 @@ fn push_xml_value_ranges(
     ranges: &mut Vec<std::ops::Range<usize>>,
     report: &mut ScrubReport,
 ) {
-    let is_vtype_string = value.tag_name().namespace()
-        == Some("http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes")
+    let is_vtype_string = value.tag_name().namespace() == Some(VALUE_NAMESPACE)
         && matches!(value.tag_name().name(), "lpstr" | "lpwstr" | "bstr");
     let is_fpval =
         allow_fpval && value.tag_name().namespace().is_none() && value.tag_name().name() == "FPVal";

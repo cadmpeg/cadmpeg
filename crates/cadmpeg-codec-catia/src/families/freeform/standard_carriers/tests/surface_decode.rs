@@ -53,7 +53,8 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_no_cache.extend_from_slice(&p30);
     let recs1 = crate::wire::records::consolidated_records(&stream_no_cache);
     let journal1 = AllocationJournal::new(&recs1);
-    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0)
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let plane1 = resolve_b2_plane(&stream_no_cache, &[], &journal1, &recs1[1], 0, &mut refusal)
         .expect("b2 03 30 resolves plane skipping 0x05");
     assert!((plane1.origin().get().z - 5.0).abs() < 1.0e-9);
 
@@ -81,8 +82,15 @@ fn b2_30_skips_05_result_lead_and_avoids_double_offset_via_0x31_cache() {
     stream_with_cache.extend_from_slice(&p31);
     let recs2 = crate::wire::records::consolidated_records(&stream_with_cache);
     let journal2 = AllocationJournal::new(&recs2);
-    let plane2 = resolve_b2_plane(&stream_with_cache, &[], &journal2, &recs2[1], 0)
-        .expect("b2 03 30 with 0x31 cache");
+    let plane2 = resolve_b2_plane(
+        &stream_with_cache,
+        &[],
+        &journal2,
+        &recs2[1],
+        0,
+        &mut refusal,
+    )
+    .expect("b2 03 30 with 0x31 cache");
     assert!((plane2.origin().get().z - 5.0).abs() < 1.0e-9);
 }
 
@@ -493,7 +501,7 @@ fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
         record.extend_from_slice(&payload);
         record
     };
-    for bad in [0.0, -1.0] {
+    for bad in [0.0, -1.0, f64::NAN] {
         let bytes = build(Some(bad), [0xfe, 0xff, 0xfe, 0xff]);
         let records = crate::wire::records::consolidated_records(&bytes);
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -508,7 +516,7 @@ fn u32_a34_non_positive_weight_and_closed_axis_are_reported() {
         assert!(surface.is_none());
         assert!(
             refusal.note_count() > 0,
-            "non-positive weight {bad} must record a refusal"
+            "non-positive or non-finite weight {bad} must record a refusal"
         );
     }
     let closed_bytes = build(None, [0x00, 0x00, 0xfe, 0xff]);

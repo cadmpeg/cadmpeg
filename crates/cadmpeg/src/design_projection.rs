@@ -10,6 +10,8 @@
 //! Numbers print in the parameter's stated unit, rounded to
 //! twelve significant digits.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -18,8 +20,10 @@ use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::Evaluation;
-use cadmpeg_ir::design::expr::{print, Expression, ExpressionToken};
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily, StoredOrigin};
+use cadmpeg_ir::design::expr::{print, ExprError, Expression, ExpressionToken};
+use cadmpeg_ir::design::feature::{
+    Feature, FeatureDefinition, FeatureOperation, OperationFamily, StoredOrigin,
+};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -53,18 +57,21 @@ pub(crate) struct ProjectedParameter<'a> {
 pub(crate) struct ProjectedFeature<'a> {
     pub(crate) entry: HistoryEntry,
     pub(crate) feature: &'a Feature,
+    pub(crate) key: Option<String>,
     configured: Option<ConfiguredFeature>,
     pub(crate) suppressed: Option<bool>,
 }
 
 impl ProjectedFeature<'_> {
-    pub(crate) fn operation(&self) -> &FeatureOperation {
+    pub(crate) fn definition(&self) -> &FeatureDefinition {
         self.configured
             .as_ref()
             .and_then(|state| state.definition.as_ref())
-            .map_or(&self.feature.definition.operation, |definition| {
-                &definition.operation
-            })
+            .unwrap_or(&self.feature.definition)
+    }
+
+    pub(crate) fn operation(&self) -> &FeatureOperation {
+        &self.definition().operation
     }
 
     pub(crate) fn name(&self) -> Option<&str> {
@@ -121,8 +128,25 @@ pub(crate) fn project<'a>(
             suppressed: configured.as_ref().and_then(|state| state.suppressed),
             entry,
             feature,
+            key: None,
             configured,
         });
+    }
+    let unique_features: Vec<Option<String>> = {
+        let unique =
+            cadmpeg_core::decode::unique_keys(features.iter().filter_map(ProjectedFeature::name));
+        features
+            .iter()
+            .map(|feature| {
+                feature
+                    .name()
+                    .filter(|name| unique.contains(name))
+                    .map(str::to_owned)
+            })
+            .collect()
+    };
+    for (feature, key) in features.iter_mut().zip(unique_features) {
+        feature.key = key;
     }
     Ok(ScopeProjection {
         label: definition_name(ir, scope),
@@ -215,17 +239,21 @@ impl<'a> DesignIndex<'a> {
     }
 
     pub(crate) fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
-        self.parameters
-            .get_or_init(|| first_by_id(&self.ir.design.parameters, |parameter| &parameter.id))
-            .get(id)
-            .copied()
+        lookup(
+            &self.parameters,
+            &self.ir.design.parameters,
+            |parameter| &parameter.id,
+            id,
+        )
     }
 
     fn feature(&self, id: &FeatureId) -> Option<&'a Feature> {
-        self.features
-            .get_or_init(|| first_by_id(&self.ir.design.features, |feature| &feature.id))
-            .get(id)
-            .copied()
+        lookup(
+            &self.features,
+            &self.ir.design.features,
+            |feature| &feature.id,
+            id,
+        )
     }
 
     pub(crate) fn feature_name(&self, id: &FeatureId) -> Option<&'a str> {
@@ -235,26 +263,40 @@ impl<'a> DesignIndex<'a> {
     fn label(&self, owner: &ParameterOwner) -> Option<String> {
         let raw = match owner {
             ParameterOwner::Feature(id) => self.feature_name(id),
-            ParameterOwner::Container(id) => match self
-                .containers
-                .get_or_init(|| first_by_id(&self.ir.design.containers, Container::id))
-                .get(id)?
-            {
+            ParameterOwner::Container(id) => match lookup(
+                &self.containers,
+                &self.ir.design.containers,
+                Container::id,
+                id,
+            )? {
                 Container::Ordered { name, .. } | Container::Unordered { name, .. } => {
                     name.as_deref()
                 }
                 Container::Unstated { .. } => None,
             },
-            ParameterOwner::Attribute(id) => self
-                .attributes
-                .get_or_init(|| first_by_id(&self.ir.model.attributes, |attribute| &attribute.id))
-                .get(id)
-                .map(|attribute| attribute.name.as_str()),
+            ParameterOwner::Attribute(id) => lookup(
+                &self.attributes,
+                &self.ir.model.attributes,
+                |attribute| &attribute.id,
+                id,
+            )
+            .map(|attribute| attribute.name.as_str()),
         };
         raw.map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
     }
+}
+
+fn lookup<'a, K: Eq + std::hash::Hash, V>(
+    cell: &OnceCell<HashMap<&'a K, &'a V>>,
+    items: &'a [V],
+    key: impl Fn(&'a V) -> &'a K,
+    id: &K,
+) -> Option<&'a V> {
+    cell.get_or_init(|| first_by_id(items, key))
+        .get(id)
+        .copied()
 }
 
 fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
@@ -400,64 +442,14 @@ pub(crate) fn driver_text(
 
 pub(crate) fn operation_text(operation: &FeatureOperation) -> String {
     match operation {
-        FeatureOperation::Sketch(..) => "sketch".to_owned(),
-        FeatureOperation::SpatialSketch(..) => "spatial_sketch".to_owned(),
-        FeatureOperation::Spreadsheet(..) => "spreadsheet".to_owned(),
-        FeatureOperation::Datum(..) => "datum".to_owned(),
-        FeatureOperation::Extrude(..) => "extrude".to_owned(),
-        FeatureOperation::Revolve(..) => "revolve".to_owned(),
-        FeatureOperation::Sweep(..) => "sweep".to_owned(),
-        FeatureOperation::HelicalSweep(..) => "helical_sweep".to_owned(),
-        FeatureOperation::Rib(..) => "rib".to_owned(),
-        FeatureOperation::Primitive(..) => "primitive".to_owned(),
-        FeatureOperation::Loft(..) => "loft".to_owned(),
-        FeatureOperation::Fillet(..) => "fillet".to_owned(),
-        FeatureOperation::Chamfer(..) => "chamfer".to_owned(),
-        FeatureOperation::Shell(..) => "shell".to_owned(),
-        FeatureOperation::Draft(..) => "draft".to_owned(),
-        FeatureOperation::Thicken(..) => "thicken".to_owned(),
-        FeatureOperation::Offset(..) => "offset".to_owned(),
-        FeatureOperation::Hole(..) => "hole".to_owned(),
-        FeatureOperation::Thread(..) => "thread".to_owned(),
-        FeatureOperation::Emboss(..) => "emboss".to_owned(),
-        FeatureOperation::Dome(..) => "dome".to_owned(),
-        FeatureOperation::Decal(..) => "decal".to_owned(),
-        FeatureOperation::Pattern(..) => "pattern".to_owned(),
-        FeatureOperation::TemplateInstance(..) => "template_instance".to_owned(),
-        FeatureOperation::Combine(..) => "combine".to_owned(),
-        FeatureOperation::Split(..) => "split".to_owned(),
-        FeatureOperation::DeleteBodies(..) => "delete_bodies".to_owned(),
-        FeatureOperation::ReverseBodies(..) => "reverse_bodies".to_owned(),
-        FeatureOperation::Extract(..) => "extract".to_owned(),
-        FeatureOperation::TransformBodies(..) => "transform_bodies".to_owned(),
-        FeatureOperation::Flex(..) => "flex".to_owned(),
-        FeatureOperation::MoveFaces(..) => "move_faces".to_owned(),
-        FeatureOperation::DeleteFaces(..) => "delete_faces".to_owned(),
-        FeatureOperation::ReplaceFaces(..) => "replace_faces".to_owned(),
-        FeatureOperation::Graft(..) => "graft".to_owned(),
-        FeatureOperation::Patch(..) => "patch".to_owned(),
-        FeatureOperation::Knit(..) => "knit".to_owned(),
-        FeatureOperation::Unsew(..) => "unsew".to_owned(),
-        FeatureOperation::UnsewFaces(..) => "unsew_faces".to_owned(),
-        FeatureOperation::Extend(..) => "extend".to_owned(),
-        FeatureOperation::ImplicitSweep(..) => "implicit_sweep".to_owned(),
-        FeatureOperation::BoundaryFill(..) => "boundary_fill".to_owned(),
-        FeatureOperation::Curve(..) => "curve".to_owned(),
-        FeatureOperation::Form(..) => "form".to_owned(),
-        FeatureOperation::SheetMetal(..) => "sheet_metal".to_owned(),
-        FeatureOperation::Mesh(..) => "mesh".to_owned(),
-        FeatureOperation::Place(..) => "place".to_owned(),
-        FeatureOperation::PlaceSet(..) => "place_set".to_owned(),
-        FeatureOperation::Joint(..) => "joint".to_owned(),
-        FeatureOperation::RigidGroup(..) => "rigid_group".to_owned(),
-        FeatureOperation::ComponentPattern(..) => "component_pattern".to_owned(),
-        FeatureOperation::MirrorComponents(..) => "mirror_components".to_owned(),
-        FeatureOperation::MaterialRemoval => "material_removal".to_owned(),
         FeatureOperation::Stored { .. } => "stored".to_owned(),
         FeatureOperation::Unresolved { family, .. } => {
             format!("unresolved:{}", family_name(*family))
         }
         FeatureOperation::Native { kind, .. } => format!("native:{}", kind.as_str()),
+        other => other
+            .family()
+            .map_or_else(|| "native".to_owned(), family_name),
     }
 }
 
@@ -480,25 +472,28 @@ fn family_name(family: OperationFamily) -> String {
     }
 }
 
-pub(crate) fn expression_text(ir: &CadIr, expression: &Expression) -> String {
+pub(crate) fn expression_text(
+    index: &DesignIndex<'_>,
+    expression: &Expression,
+) -> Result<String, ExprError> {
     match expression {
-        Expression::Neutral(neutral) => match print(&neutral.0) {
-            Ok(wire) => substitute(&wire.text, &wire.refs, ir),
-            Err(_) => String::new(),
-        },
-        Expression::Source { tokens, .. } => tokens
+        Expression::Neutral(neutral) => {
+            let wire = print(&neutral.0)?;
+            Ok(substitute(&wire.text, &wire.refs, index))
+        }
+        Expression::Source { tokens, .. } => Ok(tokens
             .iter()
             .map(|token| match token {
                 ExpressionToken::Text(text) => text.clone(),
-                ExpressionToken::Reference(reference) => reference_label(ir, reference),
+                ExpressionToken::Reference(reference) => reference_label(index, reference),
             })
-            .collect(),
+            .collect()),
     }
 }
 
-fn substitute(text: &str, refs: &[ParameterRef], ir: &CadIr) -> String {
+fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>) -> String {
     let mut out = String::new();
-    let mut index = 0;
+    let mut index = 0_usize;
     while index < text.len() {
         if text.as_bytes()[index] == b'"' {
             let end = quoted_end(text, index);
@@ -509,16 +504,21 @@ fn substitute(text: &str, refs: &[ParameterRef], ir: &CadIr) -> String {
         let rest = &text[index..];
         let special = rest.find(['$', '"']).unwrap_or(rest.len());
         if special > 0 {
-            let end = index.checked_add(special).unwrap_or(text.len());
+            let Some(end) = index.checked_add(special) else {
+                break;
+            };
             out.push_str(&text[index..end]);
             index = end;
             continue;
         }
-        let tail = &text[index + 1..];
+        let Some(after_dollar) = index.checked_add(1_usize) else {
+            break;
+        };
+        let tail = &text[after_dollar..];
         let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
         if digits == 0 {
             out.push('$');
-            index = index.checked_add(1).unwrap_or(text.len());
+            index = after_dollar;
             continue;
         }
         let number = &tail[..digits];
@@ -526,7 +526,7 @@ fn substitute(text: &str, refs: &[ParameterRef], ir: &CadIr) -> String {
             .parse::<usize>()
             .ok()
             .and_then(|at| refs.get(at))
-            .map(|reference| reference_label(ir, reference))
+            .map(|reference| reference_label(design_index, reference))
         {
             Some(name) => out.push_str(&name),
             None => {
@@ -534,24 +534,24 @@ fn substitute(text: &str, refs: &[ParameterRef], ir: &CadIr) -> String {
                 out.push_str(number);
             }
         }
-        index = index
-            .checked_add(1)
-            .and_then(|next| next.checked_add(digits))
-            .unwrap_or(text.len());
+        let Some(next) = after_dollar.checked_add(digits) else {
+            break;
+        };
+        index = next;
     }
     out
 }
 
 fn quoted_end(text: &str, open: usize) -> usize {
-    let Some(body) = open.checked_add(1).and_then(|start| text.get(start..)) else {
+    let Some(body_start) = open.checked_add(1_usize) else {
+        return text.len();
+    };
+    let Some(body) = text.get(body_start..) else {
         return text.len();
     };
     let mut chars = body.char_indices();
     while let Some((offset, character)) = chars.next() {
-        let Some(at) = open
-            .checked_add(1)
-            .and_then(|start| start.checked_add(offset))
-        else {
+        let Some(at) = body_start.checked_add(offset) else {
             return text.len();
         };
         if character == '\\' {
@@ -561,19 +561,19 @@ fn quoted_end(text: &str, open: usize) -> usize {
             continue;
         }
         if character == '"' {
-            return at.checked_add(character.len_utf8()).unwrap_or(text.len());
+            let Some(end) = at.checked_add(character.len_utf8()) else {
+                return text.len();
+            };
+            return end;
         }
     }
     text.len()
 }
 
-fn reference_label(ir: &CadIr, reference: &ParameterRef) -> String {
+fn reference_label(index: &DesignIndex<'_>, reference: &ParameterRef) -> String {
     match &reference.target {
-        RefTarget::Parameter(id) => ir
-            .design
-            .parameters
-            .iter()
-            .find(|record| &record.id == id)
+        RefTarget::Parameter(id) => index
+            .parameter(id)
             .and_then(|record| record.name.as_ref())
             .map_or_else(|| id.as_str().to_owned(), |name| spell_name(name.as_str())),
         RefTarget::External { name, .. } => spell_name(name.as_str()),
@@ -595,16 +595,35 @@ fn spell_name(name: &str) -> String {
     }
 }
 
+fn select_from<'a, T>(
+    items: &'a [T],
+    selector: &Selector<'_>,
+    request: &str,
+    keep: impl FnMut(&&'a T) -> bool,
+    candidate: impl FnMut(&'a T) -> Candidate,
+) -> Result<&'a T, String> {
+    let records: Vec<&'a T> = items.iter().filter(keep).collect();
+    let candidates: Vec<Candidate> = records.iter().copied().map(candidate).collect();
+    let index = select(selector, request, &candidates)?;
+    Ok(records[index])
+}
+
 pub(crate) fn select_scope(
     ir: &CadIr,
     flag: &str,
     request: &str,
 ) -> Result<ProductDefinitionId, String> {
-    let candidates: Vec<Candidate> = ir
-        .design
-        .scopes
-        .iter()
-        .map(|scope| {
+    let selector = Selector {
+        kind: "scope",
+        flag,
+        listing: Some("cadmpeg query history FILE"),
+    };
+    select_from(
+        &ir.design.scopes,
+        &selector,
+        request,
+        |_| true,
+        |scope| {
             let definition = ir
                 .model
                 .product_definitions
@@ -615,15 +634,9 @@ pub(crate) fn select_scope(
                 definition.and_then(|definition| definition.label.clone()),
             )
             .with_aliases(definition.and_then(|definition| definition.source_name.clone()))
-        })
-        .collect();
-    let selector = Selector {
-        kind: "scope",
-        flag,
-        listing: Some("cadmpeg query history FILE"),
-    };
-    let index = select(&selector, request, &candidates)?;
-    Ok(ir.design.scopes[index].definition.clone())
+        },
+    )
+    .map(|scope| scope.definition.clone())
 }
 
 pub(crate) fn select_configuration<'a>(
@@ -632,28 +645,23 @@ pub(crate) fn select_configuration<'a>(
     request: &str,
     scope: Option<&ProductDefinitionId>,
 ) -> Result<&'a DesignConfiguration, String> {
-    let records: Vec<_> = ir
-        .design
-        .configurations
-        .iter()
-        .filter(|record| scope.is_none_or(|scope| &record.scope == scope))
-        .collect();
-    let candidates: Vec<Candidate> = records
-        .iter()
-        .map(|record| {
-            Candidate::labeled(
-                record.id.as_str(),
-                record.name.as_ref().map(|name| name.as_str().to_owned()),
-            )
-        })
-        .collect();
     let selector = Selector {
         kind: "configuration",
         flag,
         listing: Some("cadmpeg query history FILE"),
     };
-    let index = select(&selector, request, &candidates)?;
-    Ok(records[index])
+    select_from(
+        &ir.design.configurations,
+        &selector,
+        request,
+        |record| scope.is_none_or(|scope| &record.scope == scope),
+        |record| {
+            Candidate::labeled(
+                record.id.as_str(),
+                record.name.as_ref().map(|name| name.as_str().to_owned()),
+            )
+        },
+    )
 }
 
 pub(crate) fn select_parameter(
@@ -662,27 +670,23 @@ pub(crate) fn select_parameter(
     request: &str,
     scope: Option<&ProductDefinitionId>,
 ) -> Result<ParameterId, String> {
-    let records: Vec<_> = ir
-        .design
-        .parameters
-        .iter()
-        .filter(|record| scope.is_none_or(|scope| &record.scope == scope))
-        .collect();
     let owners = DesignIndex::new(ir);
-    let candidates: Vec<Candidate> = records
-        .iter()
-        .map(|record| {
-            let mut names = parameter_names(&owners, record).into_iter();
-            Candidate::labeled(record.id.as_str(), names.next()).with_aliases(names)
-        })
-        .collect();
     let selector = Selector {
         kind: "parameter",
         flag,
         listing: Some("cadmpeg query params FILE"),
     };
-    let index = select(&selector, request, &candidates)?;
-    Ok(records[index].id.clone())
+    select_from(
+        &ir.design.parameters,
+        &selector,
+        request,
+        |record| scope.is_none_or(|scope| &record.scope == scope),
+        |record| {
+            let mut names = parameter_names(&owners, record).into_iter();
+            Candidate::labeled(record.id.as_str(), names.next()).with_aliases(names)
+        },
+    )
+    .map(|record| record.id.clone())
 }
 
 pub(crate) fn select_feature(
@@ -692,25 +696,19 @@ pub(crate) fn select_feature(
     request: &str,
     scope: Option<&ProductDefinitionId>,
 ) -> Result<FeatureId, String> {
-    let records: Vec<&Feature> = ir
-        .design
-        .features
-        .iter()
-        .filter(|feature| {
-            scope.is_none_or(|scope| dependencies.scope_of(&feature.id) == Some(scope))
-        })
-        .collect();
-    let candidates: Vec<Candidate> = records
-        .iter()
-        .map(|feature| Candidate::labeled(feature.id.as_str(), feature.name.clone()))
-        .collect();
     let selector = Selector {
         kind: "feature",
         flag,
         listing: Some("cadmpeg query features FILE"),
     };
-    let index = select(&selector, request, &candidates)?;
-    Ok(records[index].id.clone())
+    select_from(
+        &ir.design.features,
+        &selector,
+        request,
+        |feature| scope.is_none_or(|scope| dependencies.scope_of(&feature.id) == Some(scope)),
+        |feature| Candidate::labeled(feature.id.as_str(), feature.name.clone()),
+    )
+    .map(|feature| feature.id.clone())
 }
 
 pub(crate) fn select_evaluation<'a>(
@@ -718,19 +716,18 @@ pub(crate) fn select_evaluation<'a>(
     flag: &str,
     request: &str,
 ) -> Result<&'a Evaluation, String> {
-    let candidates: Vec<Candidate> = ir
-        .design
-        .evaluations
-        .iter()
-        .map(|evaluation| Candidate::id(evaluation.id.as_str()))
-        .collect();
     let selector = Selector {
         kind: "evaluation",
         flag,
         listing: Some("cadmpeg query history FILE"),
     };
-    let index = select(&selector, request, &candidates)?;
-    Ok(&ir.design.evaluations[index])
+    select_from(
+        &ir.design.evaluations,
+        &selector,
+        request,
+        |_| true,
+        |evaluation| Candidate::id(evaluation.id.as_str()),
+    )
 }
 
 #[cfg(test)]
@@ -739,16 +736,32 @@ mod tests {
     use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::CadIr;
 
-    use super::substitute;
+    use super::{substitute, DesignIndex};
 
     #[test]
     fn substitute_keeps_a_quoted_reference() {
         let parameter = ParameterId::try_from("test:query:parameter#w".to_owned()).unwrap();
         let reference = ParameterRef::new(RefTarget::Parameter(parameter));
         let text = r#"if($0 > 0[mm], "$0", "ok")"#;
+        let ir = CadIr::empty();
         assert_eq!(
-            substitute(text, &[reference], &CadIr::empty()),
+            substitute(text, &[reference], &DesignIndex::new(&ir)),
             r#"if(test:query:parameter#w > 0[mm], "$0", "ok")"#
+        );
+    }
+
+    #[test]
+    fn expression_text_returns_err_for_unprintable_neutral() {
+        use cadmpeg_ir::design::expr::{Expression, Function, Neutral, Node};
+
+        let ir = CadIr::empty();
+        let unprintable = Expression::Neutral(Neutral(Node::Call {
+            function: Function::Sin,
+            args: Vec::new(),
+        }));
+        assert!(
+            super::expression_text(&DesignIndex::new(&ir), &unprintable).is_err(),
+            "unprintable neutral expression must return Err rather than empty string"
         );
     }
 }

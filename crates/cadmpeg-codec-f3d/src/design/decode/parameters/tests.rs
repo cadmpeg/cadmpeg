@@ -70,6 +70,54 @@ fn text_envelope(text: &str) -> Vec<u8> {
     envelope
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct CompactParameter<'a> {
+    pub(super) class_tag: &'a [u8; 3],
+    pub(super) record_index: u32,
+    pub(super) owner: Option<u32>,
+    pub(super) source_ordinal: u32,
+    pub(super) expression: &'a str,
+    pub(super) expression_trailer: [u8; 5],
+    pub(super) source_kind: &'a str,
+    pub(super) unit: Option<&'a str>,
+    pub(super) name: &'a str,
+    pub(super) evaluated_value: f64,
+    pub(super) collection: u8,
+}
+
+pub(super) fn push_parameter_body(out: &mut Vec<u8>, param: &CompactParameter<'_>) {
+    match param.owner {
+        Some(owner) => {
+            out.push(1);
+            out.extend_from_slice(&owner.to_le_bytes());
+            out.extend_from_slice(&[0; 6]);
+        }
+        None => out.push(0),
+    }
+    lp_utf16(out, param.expression);
+    out.extend_from_slice(&param.expression_trailer);
+    lp_utf16(out, param.source_kind);
+    if let Some(unit) = param.unit {
+        lp_utf16(out, unit);
+    } else {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    }
+    lp_utf16(out, param.name);
+    out.extend_from_slice(&param.evaluated_value.to_le_bytes());
+    out.extend_from_slice(&[0, 1, param.collection, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+pub(super) fn compact_parameter_record(param: CompactParameter<'_>) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&3u32.to_le_bytes());
+    out.extend_from_slice(param.class_tag);
+    out.extend_from_slice(&param.record_index.to_le_bytes());
+    out.extend_from_slice(&[0; 15]);
+    out.extend_from_slice(&param.source_ordinal.to_le_bytes());
+    push_parameter_body(&mut out, &param);
+    out
+}
+
 fn compact_owned_parameter_record(
     owner_record_index: u32,
     source_ordinal: u32,
@@ -79,27 +127,19 @@ fn compact_owned_parameter_record(
     name: &str,
     evaluated_value: f64,
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"328");
-    out.extend_from_slice(&(owner_record_index + 1).to_le_bytes());
-    out.extend_from_slice(&[0; 15]);
-    out.extend_from_slice(&source_ordinal.to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&owner_record_index.to_le_bytes());
-    out.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut out, expression);
-    out.extend_from_slice(&[0; 5]);
-    lp_utf16(&mut out, source_kind);
-    if let Some(unit) = unit {
-        lp_utf16(&mut out, unit);
-    } else {
-        out.extend_from_slice(&0u32.to_le_bytes());
-    }
-    lp_utf16(&mut out, name);
-    out.extend_from_slice(&evaluated_value.to_le_bytes());
-    out.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out
+    compact_parameter_record(CompactParameter {
+        class_tag: b"328",
+        record_index: owner_record_index + 1,
+        owner: Some(owner_record_index),
+        source_ordinal,
+        expression,
+        expression_trailer: [0; 5],
+        source_kind,
+        unit,
+        name,
+        evaluated_value,
+        collection: 19,
+    })
 }
 
 fn class_287_parameter_record(source_kind: &str, name: &str) -> Vec<u8> {
@@ -111,23 +151,19 @@ fn class_287_parameter_record_with_expression_trailer(
     name: &str,
     expression_trailer: [u8; 5],
 ) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(b"287");
-    out.extend_from_slice(&887u32.to_le_bytes());
-    out.extend_from_slice(&[0; 15]);
-    out.extend_from_slice(&20u32.to_le_bytes());
-    out.push(1);
-    out.extend_from_slice(&886u32.to_le_bytes());
-    out.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut out, "0.4375 in");
-    out.extend_from_slice(&expression_trailer);
-    lp_utf16(&mut out, source_kind);
-    lp_utf16(&mut out, "in");
-    lp_utf16(&mut out, name);
-    out.extend_from_slice(&1.11125f64.to_le_bytes());
-    out.extend_from_slice(&[0, 1, 175, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    out
+    compact_parameter_record(CompactParameter {
+        class_tag: b"287",
+        record_index: 887,
+        owner: Some(886),
+        source_ordinal: 20,
+        expression: "0.4375 in",
+        expression_trailer,
+        source_kind,
+        unit: Some("in"),
+        name,
+        evaluated_value: 1.11125,
+        collection: 175,
+    })
 }
 
 #[test]
@@ -289,6 +325,7 @@ fn duplicate_parameter_index_keeps_the_first_serialized_frame() {
     let second = parameter_record(Some(44), "second", "AlongDistance", Some("mm"), "d71", 2.0);
     bulk.extend_from_slice(&second);
 
+    // This archive has no MetaStream, so no primary index names a live sibling.
     let archive = manifest_archive(&[(stream, &bulk)]);
 
     let parameters = with_scan(&archive, decode_parameters).unwrap();
@@ -299,6 +336,32 @@ fn duplicate_parameter_index_keeps_the_first_serialized_frame() {
     assert_eq!(parameter.byte_offset(), 0);
     assert_eq!(parameter.expression(), "first");
     assert_eq!(parameter.evaluated_value().get(), 1.0);
+}
+
+#[test]
+fn primary_index_names_the_later_parameter_frame() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let first = parameter_record(Some(44), "first", "AlongDistance", Some("mm"), "d71", 1.0);
+    let second = parameter_record(Some(44), "second", "AlongDistance", Some("mm"), "d71", 2.0);
+    let primary_offset = u64::try_from(first.len()).unwrap();
+    let mut bulk = first;
+    bulk.extend_from_slice(&second);
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(super::PARAMETER_TAIL_TYPE_GUID, "", 1, "CommonData", &[19])],
+        &[(71, primary_offset)],
+    );
+    let archive = design_stream_archive(stream, &bulk, &meta);
+    let parameters = with_scan(&archive, decode_parameters).unwrap();
+    let [parameter] = parameters.parameters.as_slice() else {
+        panic!(
+            "expected one canonical parameter, got {}",
+            parameters.parameters.len()
+        );
+    };
+    assert_eq!(parameter.record_index, 71);
+    assert_eq!(parameter.byte_offset(), primary_offset);
+    assert_eq!(parameter.expression(), "second");
+    assert_eq!(parameter.evaluated_value().get(), 2.0);
 }
 
 fn compact_parameter_owner_frame() -> Vec<u8> {
@@ -780,38 +843,14 @@ fn parameter_owner_uses_the_paired_same_index_header_as_its_boundary() {
 
 #[test]
 fn parameter_companion_orders_recipes_by_payload_byte_offset() {
-    let stream = "f3d:Design/BulkStream.dat";
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: format!("{stream}:design-parameter#20"),
-            byte_offset: 1,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
-                "305".to_owned(),
-            )
-            .unwrap(),
-            record_index: 20,
-            source_ordinal: 0,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                "Linear Dimension-1".into(),
-                Some(21),
-                None,
-            )
-            .unwrap(),
-            expression: "distance".into(),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: "mm".into(),
-                offset: 70,
-            }),
-            name: "d1".into(),
-            name_offset: 80,
-            evaluated_value: 2.0,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let stream = "f3d:A";
+    let parameter = crate::design::test_support::millimetre_parameter(
+        0,
+        "Linear Dimension-1",
+        "distance",
+        "d1",
+        2.0,
+    );
     let owner = DesignParameterOwner::try_from(
         cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),
@@ -1082,23 +1121,18 @@ fn discriminated_expression_trailer_carries_flag_bytes() {
 
 #[test]
 fn discriminated_thread_length_parameter_recovers_its_owner() {
-    let mut bytes = Vec::new();
-    crate::test_support::indexed_header(&mut bytes, *b"286", 944);
-    bytes.extend_from_slice(&[0; 11]);
-    bytes.extend_from_slice(&5u64.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&18u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&945u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    lp_utf16(&mut bytes, "10.00 mm");
-    bytes.extend_from_slice(&[0; 9]);
-    lp_utf16(&mut bytes, "ThreadLength");
-    bytes.extend_from_slice(&[0; 4]);
-    lp_utf16(&mut bytes, "mm");
-    lp_utf16(&mut bytes, "d18");
-    bytes.extend_from_slice(&1.0f64.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut bytes = parameter_record(
+        Some(945),
+        "10.00 mm",
+        "ThreadLength",
+        Some("mm"),
+        "d18",
+        1.0,
+    );
+    bytes[4..7].copy_from_slice(b"286");
+    bytes[7..11].copy_from_slice(&944u32.to_le_bytes());
+    bytes[22..30].copy_from_slice(&5u64.to_le_bytes());
+    bytes[31..35].copy_from_slice(&18u32.to_le_bytes());
     let parameter = parse_design_parameter_record(&bytes).expect("thread length parameter");
     assert_eq!(parameter.source_kind(), "ThreadLength");
     assert_eq!(parameter.owner_record_index(), Some(945));
@@ -1117,4 +1151,131 @@ fn an_instance_number_states_a_dimension_in_every_language() {
         let parameter = parse_design_parameter_record(&frame).expect("owned parameter");
         assert_eq!(parameter.kind(), kind, "{source_kind}");
     }
+}
+
+#[test]
+fn an_owner_that_links_back_to_another_parameter_does_not_refuse_the_file() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let make_param = |index: u32, name: &str| {
+        let byte_offset = u64::from(index) * 100;
+        cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
+                id: cadmpeg_f3d_native::ids::native_design_parameter_id(stream, byte_offset),
+                byte_offset,
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                    "305".to_owned(),
+                )
+                .unwrap(),
+                record_index: index,
+                source_ordinal: 0,
+                source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
+                    "Distance".into(),
+                    Some(44),
+                    Some(cadmpeg_f3d_native::records::identity::Located {
+                        value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
+                        offset: byte_offset + 22,
+                    }),
+                )
+                .unwrap(),
+                expression: "6 cm".into(),
+                expression_offset: byte_offset + 40,
+                source_kind_offset: byte_offset + 60,
+                unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
+                    value: "cm".into(),
+                    offset: byte_offset + 80,
+                }),
+                name: name.into(),
+                name_offset: byte_offset + 100,
+                evaluated_value: 6.0,
+                evaluated_value_offset: byte_offset + 120,
+            },
+        )
+        .unwrap()
+    };
+    let first = make_param(45, "first");
+    let second = make_param(46, "second");
+    let second_id = second.id.clone();
+    let header = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+        id: cadmpeg_f3d_native::ids::native_design_record_header_id(stream, 0),
+        record_index: 44,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "292".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: 0,
+    };
+    let mut exact = parameter_owner_frame();
+    exact.extend_from_slice(&3u32.to_le_bytes());
+    exact.extend_from_slice(b"293");
+    exact.extend_from_slice(&44u32.to_le_bytes());
+    let owners = with_scan(&manifest_archive(&[(stream, &exact)]), |scan| {
+        crate::design::decode::parameters::decode_parameter_owners(
+            scan,
+            &[first, second],
+            std::slice::from_ref(&header),
+        )
+    })
+    .unwrap_or_else(|err| panic!("unexpected refusal: {err:?}"));
+    assert_eq!(owners.owners.len(), 1);
+    assert_eq!(owners.owners[0].record_index(), 44);
+    assert_eq!(owners.owners[0].parameter_record_index(), 45);
+    assert_eq!(owners.unparsed, [second_id]);
+}
+
+#[test]
+fn a_parameter_companion_with_a_nonzero_byte_in_its_zero_run_reports_a_loss() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut companion = vec![0u8; 58];
+    companion[0..4].copy_from_slice(&3u32.to_le_bytes());
+    companion[4..7].copy_from_slice(b"256");
+    companion[7..11].copy_from_slice(&46u32.to_le_bytes());
+    companion[31] = 1;
+    companion[32..36].copy_from_slice(&44u32.to_le_bytes());
+    companion[42..50].copy_from_slice(&1u64.to_le_bytes());
+    // Corrupt one byte in the 20-byte zero run.
+    companion[15] = 1;
+    let owner = DesignParameterOwner::try_from(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
+            id: cadmpeg_f3d_native::ids::native_design_parameter_owner_id(stream, 0),
+            byte_offset: 0,
+            frame_length: 104,
+            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+                "292".to_owned(),
+            )
+            .unwrap(),
+            record_index: 44,
+            scope_record_index: 12,
+            local_ordinal: 0,
+            evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(6.0).unwrap(),
+            evaluated_value_offset: 40,
+            parameter_record_index: 45,
+            owned_ordinal: 0,
+            variant: Some(0),
+            companion_record_index: 46,
+        },
+    )
+    .unwrap();
+    let header = cadmpeg_f3d_native::records::decal::DesignRecordHeader {
+        id: cadmpeg_f3d_native::ids::native_design_record_header_id(stream, 0),
+        record_index: 46,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "256".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: 0,
+    };
+    let header_slice = [header];
+    let headers =
+        crate::design::decode::operands::face_sources::indexed_operand_headers(&header_slice);
+    let (companions, unread) = with_scan(&manifest_archive(&[(stream, &companion)]), |scan| {
+        super::decode_parameter_companions(scan, &[owner], &headers)
+    })
+    .unwrap();
+    assert!(companions.is_empty());
+    let note = crate::loss::F3dLossCode::ParameterCompanionUnread.note_records(&unread, "");
+    assert!(
+        note.message.contains(&format!("record 46 of {stream}")),
+        "expected companion record 46 in loss message, got: {}",
+        note.message
+    );
 }

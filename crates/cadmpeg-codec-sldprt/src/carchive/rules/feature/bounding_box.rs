@@ -1,23 +1,22 @@
 //! The bounding-box feature object (`moBBoxCenterData_c`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
     bad, bbox_bodies, body_selector_len, contour_group_at, inplace_pmark_at, isclass, list, objat,
     object_after_zeros, ptrs, short_or_long_ref, zrun_object, zrun_to, Reader, Res,
     BODY_SELECTOR_IDS, SPLIT_ITEMS, V,
 };
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::word::tagword;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 const BODY_LIST_WORDS: usize = 4;
+const BODY_LIST_TRAILER: usize = 4 * BODY_LIST_WORDS;
 
 /// Where a bounding box's body list identifiers starting at `at` end: a u32 count, that many
 /// u32 identifiers and four u32 words, then the next object or the stream's end.
 fn body_list_end(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let count = r
-        .pu32(at)
-        .ok()
-        .filter(|&count| count <= BODY_SELECTOR_IDS)?;
-    let end = at + 4 + 4 * usize::try_from(count).ok()? + 4 * BODY_LIST_WORDS;
+    let ids = r.pu32(at).ok().and_then(super::body_id_list_len)?;
+    let end = at.checked_add(ids)?.checked_add(BODY_LIST_TRAILER)?;
     (end == r.len() || objat(r, end)).then_some(end)
 }
 
@@ -32,9 +31,13 @@ pub(super) fn body_selector_at(r: &Reader<'_>, last: bool) -> bool {
     let Some(len) = body_selector_len(r, r.p) else {
         return false;
     };
-    let next = r.p + len;
+    let Some(next) = r.p.checked_add(len) else {
+        return false;
+    };
     isclass(r, next, &["moCompSolidBody_c"]).unwrap_or(false)
-        || (last && r.zeros(next - 8, 8) && body_list_end(r, next).is_some())
+        || (last
+            && next.checked_sub(8).is_some_and(|tail| r.zeros(tail, 8))
+            && body_list_end(r, next).is_some())
 }
 
 pub(super) fn body_selector(r: &mut Reader<'_>) -> Res<V> {
@@ -59,11 +62,12 @@ const BBOX_SHORT_ZEROS: usize = 6;
 const BBOX_MORE_REFERENCE_FLAGS: [u8; 6] = [0, 0, 1, 0, 1, 0];
 
 fn more_reference_end(r: &Reader<'_>) -> Option<usize> {
-    let at = r.p + BBOX_MORE_WORDS.len();
+    let at = r.p.checked_add(BBOX_MORE_WORDS.len())?;
     let flags = r.tag_end(at);
-    let end = flags + BBOX_MORE_REFERENCE_FLAGS.len();
+    let end = flags.checked_add(BBOX_MORE_REFERENCE_FLAGS.len())?;
+    let ref_len = flags.checked_sub(at)?;
     (r.eq(r.p, &BBOX_MORE_WORDS)
-        && !r.zeros(at, flags - at)
+        && !r.zeros(at, ref_len)
         && r.eq(flags, &BBOX_MORE_REFERENCE_FLAGS)
         && objat(r, end))
     .then_some(end)
@@ -113,8 +117,13 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         let c = r.u16()?;
         r.expect_zeros(14, "sketch box 14 zero")?;
         let x = r.u32()?;
-        if 1 < c && c < 16 && r.zeros(r.p, 2 * usize::from(c - 1)) {
-            r.skip(2 * usize::from(c - 1));
+        r.note_contour_box(&v);
+        if 1 < c && c < 16 {
+            if let Some(pad) = c.checked_sub(1).and_then(|n| usize::from(n).checked_mul(2)) {
+                if r.zeros(r.p, pad) {
+                    r.skip(pad);
+                }
+            }
         }
         return Ok(V::map([
             ("v", V::List(v)),
@@ -125,7 +134,12 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     r.u32()?;
     let n = r.pu16(r.p)?;
-    if n > 0 && contour_group_at(r, r.p + 2).is_some() || bbox_index_list(r, r.p) {
+    if n > 0
+        && r.p
+            .checked_add(2)
+            .is_some_and(|at| contour_group_at(r, at).is_some())
+        || bbox_index_list(r, r.p)
+    {
         r.skip(2);
         for _ in 0..n {
             r.u32()?;
@@ -144,17 +158,22 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
             ("id", V::from(bid)),
             ("more", V::Bool(true)),
         ]));
-    } else if r.eq(r.p, &BBOX_MORE_WORDS) && bbox_short_end(r, r.p + BBOX_MORE_WORDS.len()) {
+    } else if r.eq(r.p, &BBOX_MORE_WORDS)
+        && r.p
+            .checked_add(BBOX_MORE_WORDS.len())
+            .is_some_and(|at| bbox_short_end(r, at))
+    {
         r.skip(BBOX_MORE_WORDS.len());
         let name = if r.eq(r.p, &STRING_MARKER) {
             V::Str(r.cstring()?)
         } else {
             V::None
         };
-        let mut z = 0;
-        while z < BBOX_SHORT_ZEROS && !objat(r, r.p) {
+        for _ in 0..BBOX_SHORT_ZEROS {
+            if objat(r, r.p) {
+                break;
+            }
             r.skip(1);
-            z += 1;
         }
         return Ok(V::map([
             ("v", V::List(v)),
@@ -164,7 +183,11 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         ]));
     } else {
         let fl = r.u32()?;
-        if r.eq(r.p, &[0, 0]) && r.eq(r.p + 2, &STRING_MARKER) {
+        if r.eq(r.p, &[0, 0])
+            && r.p
+                .checked_add(2)
+                .is_some_and(|at| r.eq(at, &STRING_MARKER))
+        {
             r.skip(2);
             r.cstring()?;
             r.expect_zeros(4, "bbox guid u32 0")?;
@@ -186,17 +209,20 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         let items_at = r.tag_end(r.p);
         if r.pu16(items_at)
             .is_ok_and(|n| (1..=SPLIT_ITEMS).contains(&n))
-            && isclass(r, items_at + 2, &["moSplitItem_c"])?
         {
-            // A split body's reference, a u16 count and that many `moSplitItem_c` objects.
-            let bid = short_or_long_ref(r)?;
-            let count = r.u16()?;
-            let items = ptrs(r, usize::from(count))?;
-            return Ok(V::map([
-                ("v", V::List(v)),
-                ("id", V::from(bid)),
-                ("items", V::from(items)),
-            ]));
+            if let Some(at) = items_at.checked_add(2) {
+                if isclass(r, at, &["moSplitItem_c"])? {
+                    // A split body's reference, a u16 count and that many `moSplitItem_c` objects.
+                    let bid = short_or_long_ref(r)?;
+                    let count = r.u16()?;
+                    let items = ptrs(r, usize::from(count))?;
+                    return Ok(V::map([
+                        ("v", V::List(v)),
+                        ("id", V::from(bid)),
+                        ("items", V::from(items)),
+                    ]));
+                }
+            }
         }
     }
     if let Some((bid, len)) = bbox_long_ids(r, r.p) {
@@ -215,10 +241,13 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut tail_last = None;
     for l in [6_usize, 8, 20, 10, BBOX_FLAG_TAIL, BBOX_MARK_TAIL] {
-        let w = r.pu16(r.p + l)?;
+        let w_at =
+            r.p.checked_add(l)
+                .ok_or(crate::carchive::reader::Stop::End(r.p))?;
+        let w = r.pu16(w_at)?;
         if l == 6 {
             if r.pu32(r.p)? <= 1 && tagword(w) {
-                if isclass(r, r.p + 6, &["moCompSolidBody_c"])? {
+                if isclass(r, w_at, &["moCompSolidBody_c"])? {
                     r.u32()?;
                     let bodies = bbox_bodies(r)?;
                     std::sync::Arc::make_mut(&mut r.native_body_lists).push(bodies);
@@ -232,10 +261,14 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
         }
         if l == 10 || l == BBOX_FLAG_TAIL || l == BBOX_MARK_TAIL {
             let flags = if l == BBOX_FLAG_TAIL {
+                const FLAG_PREFIX: usize = BBOX_FLAG_TAIL - 2;
+                let count_at =
+                    r.p.checked_add(FLAG_PREFIX)
+                        .ok_or(crate::carchive::reader::Stop::End(r.p))?;
                 // The last u16 of the longer tail counts the bodies that
                 // follow.
-                r.slice(r.p, l - 2).iter().all(|&x| x <= 1)
-                    && r.pu16(r.p + l - 2).is_ok_and(|n| n <= BBOX_TAIL_BODIES)
+                r.slice(r.p, FLAG_PREFIX).iter().all(|&x| x <= 1)
+                    && r.pu16(count_at).is_ok_and(|n| n <= BBOX_TAIL_BODIES)
             } else {
                 r.slice(r.p, l).iter().all(|&x| x <= 1)
             };
@@ -247,25 +280,31 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
             continue;
         }
         let mut vals = Vec::new();
-        for i in 0..l / 4 {
-            vals.push(r.pu32(r.p + 4 * i)?);
+        for offset in (0_usize..l).step_by(4) {
+            let at =
+                r.p.checked_add(offset)
+                    .ok_or(crate::carchive::reader::Stop::End(r.p))?;
+            vals.push(r.pu32(at)?);
         }
         if l == 8
             && vals.iter().all(|&x| x <= 1)
-            && (zrun_to(r, r.p + 8, "suObList")? >= 40
-                || (r.zeros(r.p + 8, 6) && zrun_object(r, r.p + 18) >= 40))
+            && (zrun_to(r, w_at, "suObList")? >= 40
+                || (r.zeros(w_at, 6)
+                    && r.p
+                        .checked_add(18)
+                        .is_some_and(|at| zrun_object(r, at) >= 40)))
         {
             r.skip(8);
             tail_last = vals.last().copied();
             break;
         }
-        if vals.iter().all(|&x| x <= 1) && inplace_pmark_at(r, r.p + l)? {
+        if vals.iter().all(|&x| x <= 1) && inplace_pmark_at(r, w_at)? {
             r.skip(l);
             tail_last = vals.last().copied();
             break;
         }
         // Before an extrusion's zero block in place of its mark record.
-        if l == 20 && vals.iter().all(|&x| x <= 1) && zrun_to(r, r.p + 20, "moEndSpec_c")? >= 40 {
+        if l == 20 && vals.iter().all(|&x| x <= 1) && zrun_to(r, w_at, "moEndSpec_c")? >= 40 {
             r.skip(20);
             tail_last = vals.last().copied();
             break;
@@ -293,12 +332,26 @@ fn bbox_index_list(r: &Reader<'_>, at: usize) -> bool {
     let Ok(n) = r.pu16(at) else {
         return false;
     };
+    let Some(ids_at) = at.checked_add(2) else {
+        return false;
+    };
     (2..=BODY_SELECTOR_IDS).contains(&u32::from(n))
         && (0..n).all(|i| {
-            r.pu32(at + 2 + 4 * usize::from(i))
-                .is_ok_and(|v| v == u32::from(n - 1 - i))
+            let Some(pos) = usize::from(i)
+                .checked_mul(4)
+                .and_then(|off| ids_at.checked_add(off))
+            else {
+                return false;
+            };
+            let Some(expected) = n.checked_sub(1).and_then(|m| m.checked_sub(i)) else {
+                return false;
+            };
+            r.pu32(pos).is_ok_and(|v| v == u32::from(expected))
         })
-        && r.zeros(at + 2 + 4 * usize::from(n), 4)
+        && usize::from(n)
+            .checked_mul(4)
+            .and_then(|off| ids_at.checked_add(off))
+            .is_some_and(|z_at| r.zeros(z_at, 4))
 }
 
 const BBOX_MARK_TAIL: usize = 14;
@@ -312,33 +365,41 @@ const BBOX_LONG_IDS: usize = 18;
 
 fn bbox_long_ids(r: &Reader<'_>, at: usize) -> Option<(u32, usize)> {
     let end = r.tag_end(at);
-    let (id, len) = if end > at + 2 {
+    let (id, len) = if end > at.checked_add(2)? {
         // A long reference in place of the identifier, u32 `1` and the identifier; u32 `1` can
         // stand in place of the u16 `0` that follows it.
-        let id = r.pu32(at + 2).ok()?;
-        let extra = usize::from(r.eq(end, &[1, 0, 0, 0, 1, 0, 1, 0])) * 2;
-        (id, end - at + extra + BBOX_LONG_WORDS.len())
+        let id = r.pu32(at.checked_add(2)?).ok()?;
+        let extra = usize::from(r.eq(end, &[1, 0, 0, 0, 1, 0, 1, 0])).checked_mul(2)?;
+        let len = end
+            .checked_sub(at)?
+            .checked_add(extra)?
+            .checked_add(BBOX_LONG_WORDS.len())?;
+        (id, len)
     } else {
         let id = r.pu32(at).ok()?;
-        if !(r.pu32(at + 4).ok()? == 1 && r.pu32(at + 8).ok()? == id) {
+        if !(r.pu32(at.checked_add(4)?).ok()? == 1 && r.pu32(at.checked_add(8)?).ok()? == id) {
             return None;
         }
         (id, BBOX_LONG_IDS)
     };
-    let words = at + len - BBOX_LONG_WORDS.len();
+    let words = at.checked_add(len)?.checked_sub(BBOX_LONG_WORDS.len())?;
     if !(id > u32::from(u16::MAX)
         && ((r.eq(words, &BBOX_LONG_WORDS[..4])
-            && r.pu16(words + 4).is_ok_and(|w| (1..=2).contains(&w)))
-            || r.eq(words - 2, &[1, 0, 0, 0, 1, 0, 1, 0])))
+            && r.pu16(words.checked_add(4)?)
+                .is_ok_and(|w| (1..=2).contains(&w)))
+            || words
+                .checked_sub(2)
+                .is_some_and(|prev| r.eq(prev, &[1, 0, 0, 0, 1, 0, 1, 0]))))
     {
         return None;
     }
-    if objat(r, at + len) {
+    let after = at.checked_add(len)?;
+    if objat(r, after) {
         return Some((id, len));
     }
     // A further u32 identifier before the next object.
-    (r.pu32(at + len).ok()? > u32::from(u16::MAX) && objat(r, at + len + 4))
-        .then_some((id, len + 4))
+    (r.pu32(after).ok()? > u32::from(u16::MAX) && objat(r, after.checked_add(4)?))
+        .then_some((id, len.checked_add(4)?))
 }
 
 const BBOX_LONG_WORDS: [u8; 6] = [0, 0, 1, 0, 1, 0];

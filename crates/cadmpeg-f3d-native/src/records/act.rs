@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ACT registry records: tables, channels, entities and the root component and layout.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::bytes::zeros_in;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -35,8 +36,14 @@ cadmpeg_core::named_optional_field!(
     "table_record_index_offset"
 );
 /// ACT component-link registry flag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u32", into = "u32")]
+#[wire(
+    repr = u32,
+    start = 0,
+    method = code,
+    error_fmt = "act registry flag must be 0 or 1, not {value}"
+)]
 pub enum ActRegistryFlag {
     Off,
     On,
@@ -50,28 +57,6 @@ impl ActRegistryFlag {
             1 => Some(Self::On),
             _ => None,
         }
-    }
-
-    #[must_use]
-    pub fn code(self) -> u32 {
-        match self {
-            Self::Off => 0,
-            Self::On => 1,
-        }
-    }
-}
-
-impl TryFrom<u32> for ActRegistryFlag {
-    type Error = String;
-
-    fn try_from(code: u32) -> Result<Self, Self::Error> {
-        Self::from_code(code).ok_or_else(|| format!("act registry flag must be 0 or 1, not {code}"))
-    }
-}
-
-impl From<ActRegistryFlag> for u32 {
-    fn from(flag: ActRegistryFlag) -> Self {
-        flag.code()
     }
 }
 
@@ -91,7 +76,9 @@ impl ActTableRow {
     }
 
     fn entity_id_offset(&self) -> u64 {
-        self.record_index_offset + 14
+        self.record_index_offset
+            .checked_add(14)
+            .unwrap_or(self.record_index_offset)
     }
 }
 
@@ -508,7 +495,7 @@ impl ActGuid {
     }
 
     pub fn guid_offset(&self) -> u64 {
-        self.byte_offset + 4
+        self.byte_offset.checked_add(4).unwrap_or(self.byte_offset)
     }
 }
 
@@ -595,7 +582,7 @@ impl ActTableReference {
     }
 
     fn target_record_offset(&self) -> u64 {
-        self.byte_offset + 1
+        self.byte_offset.checked_add(1).unwrap_or(self.byte_offset)
     }
 }
 
@@ -667,8 +654,9 @@ impl ActRegistryChannel {
     ) -> Result<Self, String> {
         let id = NativeRecordId::try_new(id, "act-registry-channel", byte_offset)?;
         validate_act_channel_name(&name)?;
-        byte_offset
-            .checked_add(8 + u64_from_index(name.len()))
+        u64_from_index(name.len())
+            .checked_add(8)
+            .and_then(|len| byte_offset.checked_add(len))
             .ok_or("ACT registry offset overflow")?;
         Ok(Self {
             id,
@@ -685,10 +673,13 @@ impl ActRegistryChannel {
         &self.name
     }
     fn name_offset(&self) -> u64 {
-        self.byte_offset + 4
+        self.byte_offset.checked_add(4).unwrap_or(self.byte_offset)
     }
     pub fn guid_offset(&self) -> u64 {
-        self.byte_offset + 8 + u64_from_index(self.name.len())
+        u64_from_index(self.name.len())
+            .checked_add(8)
+            .and_then(|len| self.byte_offset.checked_add(len))
+            .unwrap_or(self.byte_offset)
     }
 }
 
@@ -967,28 +958,38 @@ impl ActComponentLayout {
         &self.display_name
     }
     fn record_index_offset(&self) -> u64 {
-        self.byte_offset + 7
+        self.byte_offset.checked_add(7).unwrap_or(self.byte_offset)
     }
     pub fn instance_root_record_offset(&self) -> u64 {
-        self.byte_offset + 22
+        self.byte_offset.checked_add(22).unwrap_or(self.byte_offset)
     }
     pub fn entity_id_offset(&self) -> u64 {
-        self.byte_offset + 36
+        self.byte_offset.checked_add(36).unwrap_or(self.byte_offset)
     }
     pub fn tracked_entity_record_offset(&self) -> u64 {
-        self.entity_id_offset() + u64_from_index(self.entity_id.encode_utf16().count()) * 2 + 1
+        let base = self.entity_id_offset();
+        u64_from_index(self.entity_id.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| len.checked_add(1))
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     pub fn registry_flag_offset(&self) -> u64 {
-        self.tracked_entity_record_offset() + 10
+        let base = self.tracked_entity_record_offset();
+        base.checked_add(10).unwrap_or(base)
     }
     pub fn display_name_offset(&self) -> u64 {
-        self.registry_flag_offset() + 8
+        let base = self.registry_flag_offset();
+        base.checked_add(8).unwrap_or(base)
     }
     pub fn components_root_record_offset(&self) -> u64 {
-        self.display_name_offset()
-            + u64_from_index(self.display_name.encode_utf16().count()) * 2
-            + self.padding
-            + 1
+        let base = self.display_name_offset();
+        u64_from_index(self.display_name.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| len.checked_add(self.padding))
+            .and_then(|delta| delta.checked_add(1))
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
 }
 

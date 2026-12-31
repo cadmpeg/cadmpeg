@@ -90,8 +90,15 @@ impl<'a> Writer<'_, 'a> {
             Err(Some(why)) => return self.charges.not_written(annotation, why),
             Err(None) => return,
         };
+        let is_location = matches!(ends, Ends::Location(..));
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
+        let counts = self.emitted_counts.entry(shape.0).or_default();
+        if is_location {
+            counts.locations += 1;
+        } else {
+            counts.sizes += 1;
+        }
         self.dimensions.insert(
             annotation.id.as_str(),
             super::presentation_check::WrittenDimension {
@@ -703,10 +710,10 @@ impl<'a> Writer<'_, 'a> {
             FitZone::Shaft => fit.form_variance.as_str().to_ascii_lowercase(),
         };
         let option = "step:zone_variance";
-        let stated = match annotation.native_options.get(option) {
-            Some(NativeOption::Text(Dimension::Literal(text))) => Some(text.as_str()),
-            _ => None,
-        };
+        let stated = annotation
+            .native_options
+            .get(option)
+            .and_then(NativeOption::literal_text);
         let stated = stated.filter(|text| named_zone(text).is_none_or(|zone| zone == fit.zone));
         if stated.is_some() {
             self.options.insert((annotation.id.as_str(), option));
@@ -760,7 +767,10 @@ impl<'a> Writer<'_, 'a> {
             }
             let id = annotation.id.as_str();
             let shown = depicting.get(id).map_or(&[][..], Vec::as_slice);
-            let text = setting(annotation, "step:value_format");
+            let text = annotation
+                .source_settings
+                .get("step:value_format")
+                .and_then(NativeOption::literal_text);
             let text = text.filter(|text| shown.iter().flatten().all(|format| shows(text, format)));
             let format = match (text, shown) {
                 (Some(text), _) => Some(ValueFormat::Text(text)),
@@ -824,15 +834,12 @@ fn whole_digits(value: f64, decimals: u8) -> usize {
 fn limits<'d>(annotation: &PmiAnnotation, dimension: &'d PmiDimension) -> Option<&'d Deviations> {
     let tolerance = dimension.tolerance.as_ref()?;
     let written = matches!(tolerance, Tolerance::Fit { .. })
-        || setting(annotation, "step:tolerance_display") == Some("limits");
+        || annotation
+            .source_settings
+            .get("step:tolerance_display")
+            .and_then(NativeOption::literal_text)
+            == Some("limits");
     written.then(|| tolerance.deviations())?
-}
-
-fn setting<'n>(annotation: &'n PmiAnnotation, name: &str) -> Option<&'n str> {
-    match annotation.source_settings.get(name)? {
-        NativeOption::Text(Dimension::Literal(text)) => Some(text.as_str()),
-        _ => None,
-    }
 }
 
 fn native_limit(annotation: &PmiAnnotation, name: &str) -> Option<PmiValue> {

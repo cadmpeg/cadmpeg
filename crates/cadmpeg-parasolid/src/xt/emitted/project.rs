@@ -149,6 +149,9 @@ pub struct ProjectedBrep {
     pub approximations: Vec<ApproximationEvent>,
     /// The curves of [`Self::curves`] that copy an intersection chart.
     pub bounded_charts: std::collections::BTreeMap<CurveId, BoundedChart>,
+    /// The curves of [`Self::pcurves`] whose stored geometry the completion
+    /// replaced with one it computed.
+    pub restated_pcurves: std::collections::BTreeSet<cadmpeg_ir::ids::PcurveId>,
 }
 
 pub(crate) fn mint<T: From<Identity>>(
@@ -528,6 +531,17 @@ pub trait EdgeAdmission {
     ///
     /// Propagates the host's resource refusal.
     fn admit_entity(&mut self) -> Result<(), CodecError>;
+}
+
+/// [`EdgeAdmission`] that charges one entity to a [`DecodeContext`] under a
+/// host-supplied operation label.
+pub struct ContextEdgeAdmission<'a, 'ctx>(pub &'a DecodeContext<'ctx>, pub &'static str);
+
+impl EdgeAdmission for ContextEdgeAdmission<'_, '_> {
+    fn admit_entity(&mut self) -> Result<(), CodecError> {
+        self.0.charge_entities(1, self.1)?;
+        Ok(())
+    }
 }
 
 /// The B-rep arenas that one derived pass reads.
@@ -1849,6 +1863,7 @@ pub(crate) fn derive_nurbs_isoparametric_pcurves_with_lookup(
 pub(crate) mod nurbs;
 mod sampled_minima;
 pub mod seams;
+mod section_order;
 pub mod site;
 
 #[cfg(test)]

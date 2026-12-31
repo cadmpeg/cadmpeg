@@ -5,7 +5,8 @@ use crate::feature::maps::BodyDecision;
 use crate::feature::motion::*;
 use crate::feature::operation::{operands::FaceRead, Operation};
 use crate::feature::tests::{test_feature, test_header};
-use crate::feature::{parse_face_item, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE};
+use crate::feature::{parse_face_item, FACE_COLLECTION_TYPE};
+use crate::pmdc::class_offsets::FACE_ITEM_TYPE;
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransformPayload;
@@ -29,7 +30,7 @@ fn property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> PmDcFeatureProperty 
             PmDcFeatureReferenceFamily::BodySelection => BODY_SELECTION_TYPE,
             PmDcFeatureReferenceFamily::FaceCollection => FACE_COLLECTION_TYPE,
             PmDcFeatureReferenceFamily::FeatureDimensions => {
-                crate::feature::FEATURE_DIMENSIONS_TYPE
+                crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE
             }
             _ => panic!("unused fixture family"),
         },
@@ -394,7 +395,8 @@ fn quaternion_branches_preserve_a_non_coordinate_rotation_axis() {
         let (translation, rotation) = rigid_motion(rows).expect("valid synthetic motion");
         let rotation = rotation.expect("valid synthetic motion");
         let reached = apply_motion(Vector3::new(2.0, -3.0, 5.0), translation, &rotation);
-        let expected = rows.map(|r| r[0] * 2.0 - r[1] * 3.0 + r[2] * 5.0 + r[3] * 10.0);
+        let expected =
+            rows.map(|r| r[0] * 2.0 - r[1] * 3.0 + r[2] * 5.0 + r[3] * crate::units::MM_PER_CM);
         for (actual, expected) in [reached.x, reached.y, reached.z].into_iter().zip(expected) {
             assert!((actual - expected).abs() < 1e-10);
         }
@@ -437,9 +439,11 @@ fn each_body_motion_class_resolves_the_same_wrapper_join() {
     .expect("decode context");
     for class in [MOVE_CLASS_ID, MOVE_BODY_CLASS_ID, ROTATE_CLASS_ID] {
         let label = crate::feature::tests::test_label(0, 1, class, &[]);
-        let result = crate::feature::motion::project(&ctx, &source, &label, &index)
+        let mut losses = Vec::new();
+        let result = crate::feature::motion::project(&ctx, &source, &label, &index, &mut losses)
             .expect("admitted body motion")
             .expect("project body motion");
+        assert!(losses.is_empty());
         let mut operation = decode_fixture(&source, &props, &transforms)
             .expect("body motion")
             .operation;
@@ -465,4 +469,27 @@ fn each_body_motion_class_resolves_the_same_wrapper_join() {
             [props[2].id(), props[3].id()]
         );
     }
+}
+
+#[test]
+fn refused_motion_emits_loss_note() {
+    let source = test_feature(0, 3, &[(0, 1), (1, 2), (2, 8)]);
+    let props = properties();
+    let index =
+        crate::feature::tests::test_projection_index(&props, &[], &[], &[], &[], &[], &[], &[]);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("decode context");
+    let label = crate::feature::tests::test_label(0, 1, MOVE_CLASS_ID, &[]);
+    let mut losses = Vec::new();
+    assert!(crate::feature::motion::project(&ctx, &source, &label, &index, &mut losses).is_none());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::InventorLossCode::FeatureMotionOperandsNative.kind()
+    );
 }

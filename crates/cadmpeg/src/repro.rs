@@ -6,6 +6,7 @@ use crate::application::{
 };
 use crate::reporting::{
     command_report_json, payload_report_json, write_payload_report, Payload, ReportBody,
+    ReportCommand,
 };
 use anyhow::{bail, Context, Result};
 use cadmpeg_core::serde_erase::json;
@@ -148,7 +149,7 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
         }
     }
     let document = crate::loader::load_artifact(inputs, input_path, &decode_options, forced)?;
-    let mut bundle = cut(&document.ir, &finding, &CutOptions::default())?;
+    let mut bundle = cut(document.ir(), &finding, &CutOptions::default())?;
     let summary = if args.shrink {
         Some(shrink_bundle(&mut bundle, &finding, args.shrink_budget)?)
     } else {
@@ -160,7 +161,7 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
     }
     if args.json {
         let text = command_report_json(
-            "repro",
+            ReportCommand::Repro,
             &ReproReport {
                 bundle: args.bundle.output.display().to_string(),
                 incomplete_reason: bundle.incomplete_reason.as_deref(),
@@ -323,6 +324,7 @@ pub(crate) fn check_fragment(
     path: &Path,
     json: bool,
     output: Option<&ReportDestination>,
+    verbose: bool,
 ) -> Result<(), ApplicationError> {
     crate::reporting::admit_report_destination(
         output,
@@ -353,14 +355,14 @@ pub(crate) fn check_fragment(
         Some(refusal) => Payload::Refused(body, refusal),
         None => Payload::Ok(body),
     };
-    write_payload_report(path, output, "check", &payload, None)?;
+    write_payload_report(path, output, ReportCommand::Check, &payload, None)?;
     if json {
-        println!("{}", payload_report_json("check", &payload)?);
+        println!("{}", payload_report_json(ReportCommand::Check, &payload)?);
     } else {
         crate::reporting::print_check_report(
             &mut std::io::stdout(),
             &report,
-            crate::reporting::listing::FullReport::of(output),
+            crate::reporting::listing::FullReport::of(output, verbose),
         )?;
     }
     match refusal {

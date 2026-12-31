@@ -9,9 +9,9 @@
 
 use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
-    AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey,
-    LoopId, OccurrenceId, PcurveId, PointId, ProceduralSurfaceId, ProductDefinitionId, RegionId,
-    ShellId, SurfaceId, VertexId,
+    AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity,
+    IdentityKey, LoopId, OccurrenceId, PcurveId, PointId, ProceduralSurfaceId, ProductDefinitionId,
+    RegionId, ShellId, SurfaceId, VertexId,
 };
 
 fn key(text: &str) -> IdentityKey {
@@ -339,5 +339,39 @@ pub(crate) fn solver_settings(path: &str, schema: &str) -> cadmpeg_ir::ids::Solv
     cadmpeg_ir::ids::SolverSettingsId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "solver-settings"),
         key(&format!("{path}.{schema}")),
+    )
+}
+
+/// The identity of the record of a design prim of type `type_name`. A
+/// `CadmpegDesign` prim and a name table have none.
+pub(crate) fn design(type_name: &str, path: &str) -> Option<Identity> {
+    use crate::design::{FEATURE, HISTORY, PARAMETER, RECORD, SKETCH};
+    let namespace = match type_name {
+        HISTORY => cadmpeg_ir::identity_namespace!("usd", "design", "container"),
+        FEATURE => cadmpeg_ir::identity_namespace!("usd", "design", "feature"),
+        PARAMETER => cadmpeg_ir::identity_namespace!("usd", "design", "parameter"),
+        SKETCH => cadmpeg_ir::identity_namespace!("usd", "design", "sketch"),
+        RECORD => cadmpeg_ir::identity_namespace!("usd", "design", "record"),
+        _ => return None,
+    };
+    Some(Identity::compose(&namespace, key(path)))
+}
+
+/// The identity of the entity or the constraint at `place` of the sketch at
+/// `path`.
+pub(crate) fn sketch_part(kind: &str, path: &str, place: usize) -> Identity {
+    let namespace = if kind == crate::design::CONSTRAINT {
+        cadmpeg_ir::identity_namespace!("usd", "design", "sketch-constraint")
+    } else {
+        cadmpeg_ir::identity_namespace!("usd", "design", "sketch-entity")
+    };
+    Identity::compose(&namespace, key(path).colon(key(&place.to_string())))
+}
+
+/// The identity of a reference to a part of `path` that is no record.
+pub(crate) fn unresolved(path: &str) -> Identity {
+    Identity::compose(
+        &cadmpeg_ir::identity_namespace!("usd", "design", "unresolved"),
+        key(path),
     )
 }

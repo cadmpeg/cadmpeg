@@ -3,6 +3,8 @@
 //! visibility, and name of a curve, surface, or point that no topology uses,
 //! and the layer of every object.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -110,7 +112,9 @@ pub(super) fn state(
         }
         let Some(color) = display.color else {
             if display.visible == Some(false) {
-                hidden_without_color += 1;
+                hidden_without_color = hidden_without_color
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("Rhino hidden carrier count overflow"))?;
             }
             continue;
         };

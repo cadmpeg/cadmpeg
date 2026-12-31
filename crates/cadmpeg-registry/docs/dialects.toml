@@ -2212,13 +2212,51 @@ witness = "code:crates/cadmpeg-codec-jt/src/dialect.rs"
 # AutoCAD DWG (.dwg)
 # --------------------------------------------------------------------------
 # An AutoCAD DWG drawing opens with a 6-byte ASCII version signature at offset
-# 0x00. R13-R15 (AC1012, AC1014, AC1015) use a flat section-locator table
-# protected by CRC-16 and a 16-byte sentinel. R2004, R2010, R2013, and R2018+
-# (AC1018, AC1024, AC1027, AC1032) use the AcFssFcAJMB paged container with
-# R2004 LZ77 system pages. R2007 (AC1021) uses Reed-Solomon(255,239)/(255,251)
-# paged storage and R2007 LZ77 compression.
+# 0x00. Pre-R13 releases use either an early fixed-header layout (AC1.40) or a
+# fixed-stride table directory with optional R11/R12 sentinels and CRC-16
+# checks (AC2.10 through AC1009). R13-R15 (AC1012, AC1014, AC1015) use a flat
+# section-locator table protected by CRC-16 and a 16-byte sentinel. R2004,
+# R2010, R2013, and R2018+ (AC1018, AC1024, AC1027, AC1032) use the
+# AcFssFcAJMB paged container with R2004 LZ77 system pages. R2007 (AC1021) uses
+# Reed-Solomon(255,239)/(255,251) paged storage and R2007 LZ77 compression.
 [format.dwg]
 complete = false
+
+[[dialect]]
+id = "dwg:ac1.40"
+title = "AutoCAD R1.4 DWG (AC1.40)"
+discriminants = { version_tag = "AC1.40", container = "pre-R13 early fixed header without table directory" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac2.10"
+title = "AutoCAD R2.10 DWG (AC2.10)"
+discriminants = { version_tag = "AC2.10", container = "pre-R13 five-table directory with 83 header variables" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1003"
+title = "AutoCAD R2.6 DWG (AC1003)"
+discriminants = { version_tag = "AC1003", container = "pre-R13 five-table directory with 122 header variables and 3D entities" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1004"
+title = "AutoCAD R9 DWG (AC1004)"
+discriminants = { version_tag = "AC1004", container = "pre-R13 five-table directory with 129 header variables and EXTRAS jumps" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1006"
+title = "AutoCAD R10 DWG (AC1006)"
+discriminants = { version_tag = "AC1006", container = "pre-R13 table directory with UCS, VPORT, APPID tables and R10 3D coordinates" }
+witness = "spec:docs/formats/dwg.md"
+
+[[dialect]]
+id = "dwg:ac1009"
+title = "AutoCAD R11/R12 DWG (AC1009)"
+discriminants = { version_tag = "AC1009", container = "pre-R13 ten-table directory with 16-byte sentinels, CRC-16, EED, and auxiliary header" }
+witness = "spec:docs/formats/dwg.md"
 
 [[dialect]]
 id = "dwg:ac1012"
@@ -2271,10 +2309,10 @@ witness = "spec:docs/formats/dwg.md"
 [[dialect]]
 # Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
 # decode or inspect returns `CodecError::WrongFormat` for every input outside
-# `dwg:ac1012` through `dwg:ac1032`.
+# the recognized AutoCAD DWG dialects.
 id = "dwg:unknown"
 unknown_kind = "detect-unreachable"
-title = "Input outside the AutoCAD R13-R2018+ DWG identity"
+title = "Input outside the recognized AutoCAD DWG identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-dwg/src/container.rs"
 
@@ -3483,3 +3521,53 @@ title = "Unrecognized TopSolid input"
 unknown_kind = "detect-unreachable"
 discriminants = { container = "unmatched" }
 witness = "code:crates/cadmpeg-codec-topsolid/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# MuJoCo MJCF `.xml` and `.mjcf`
+# --------------------------------------------------------------------------
+# The XML model format of the MuJoCo simulator. A model states no version, so that one
+# dialect holds every file.
+[format.mjcf]
+complete = false
+aliases = []
+
+[[dialect]]
+id = "mjcf:xml"
+title = "MuJoCo MJCF `.xml` and `.mjcf`"
+discriminants = { root = "<mujoco>" }
+witness = "spec:docs/formats/mjcf.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection finds no input without a `<mujoco>` root,
+# and a forced decode of one is refused with `WrongFormat`.
+id = "mjcf:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input without a <mujoco> root"
+discriminants = { root = "unmatched" }
+witness = "code:crates/cadmpeg-mechanism/src/model_file.rs"
+
+
+# --------------------------------------------------------------------------
+# URDF `.urdf`
+# --------------------------------------------------------------------------
+# The XML model format of ROS. A model states no version, so that one
+# dialect holds every file.
+[format.urdf]
+complete = false
+aliases = []
+
+[[dialect]]
+id = "urdf:xml"
+title = "URDF `.urdf`"
+discriminants = { root = "<robot>" }
+witness = "spec:docs/formats/urdf.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection finds no input without a `<robot>` root,
+# and a forced decode of one is refused with `WrongFormat`.
+id = "urdf:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input without a <robot> root"
+discriminants = { root = "unmatched" }
+witness = "code:crates/cadmpeg-mechanism/src/model_file.rs"

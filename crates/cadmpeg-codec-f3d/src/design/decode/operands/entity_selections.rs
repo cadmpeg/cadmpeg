@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Entity selection operands and work point sketch point frames.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::{design_record_id, unbraced_guid};
@@ -63,9 +64,8 @@ pub(crate) fn decode_entity_selection_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignEntitySelectionOperand>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {
@@ -226,45 +226,65 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
     // Persistent selections use a ten-byte prelude and a u32 presence value.
     // Face-recipe selections add two prelude bytes, encode presence as one
     // byte, and add three zero bytes before the first UTF-16 length.
-    let asset_start = if bytes.get(start + 11..start + coil_persist_sel::NESTED_SELECTION_MARKER)?
-        == [0; 10]
-        && bytes.get(start + coil_persist_sel::NESTED_SELECTION_MARKER) == Some(&1)
-        && View::u32_le_at(bytes, start + coil_persist_sel::NESTED_RECORD_INDEX)?
-            == record_index.checked_add(3)?
-        && bytes.get(start + 26..start + coil_persist_sel::ASSET_PRESENCE)? == [0; 6]
-        && View::u32_le_at(bytes, start + coil_persist_sel::ASSET_PRESENCE)? == 1
+    let asset_start = if bytes.get(
+        start.checked_add(11_usize)?
+            ..start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?,
+    )? == [0; 10]
+        && bytes.get(start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?) == Some(&1)
+        && View::u32_le_at(
+            bytes,
+            start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?,
+        )? == record_index.checked_add(3)?
+        && bytes.get(
+            start.checked_add(26_usize)?..start.checked_add(coil_persist_sel::ASSET_PRESENCE)?,
+        )? == [0; 6]
+        && View::u32_le_at(bytes, start.checked_add(coil_persist_sel::ASSET_PRESENCE)?)? == 1
     {
         start.checked_add(coil_persist_sel::ASSET_UUID_LENGTH)?
     } else if let Some(asset_start) = typed_nested_selection_asset_start(bytes, start, record_index)
     {
         asset_start
-    } else if bytes.get(start + 11..start + coil_modern_sel::NESTED_SELECTION_MARKER)? == [0; 11]
-        && bytes.get(start + coil_modern_sel::NESTED_SELECTION_MARKER) == Some(&1)
-        && View::u32_le_at(bytes, start + coil_modern_sel::NESTED_RECORD_INDEX)?
-            == record_index.checked_add(3)?
+    } else if bytes.get(
+        start.checked_add(11_usize)?
+            ..start.checked_add(coil_modern_sel::NESTED_SELECTION_MARKER)?,
+    )? == [0; 11]
+        && bytes.get(start.checked_add(coil_modern_sel::NESTED_SELECTION_MARKER)?) == Some(&1)
+        && View::u32_le_at(
+            bytes,
+            start.checked_add(coil_modern_sel::NESTED_RECORD_INDEX)?,
+        )? == record_index.checked_add(3)?
         && bytes.get(
-            start + coil_modern_sel::NESTED_RECORD_INDEX + 4
-                ..start + coil_modern_sel::ASSET_PRESENCE,
+            start
+                .checked_add(coil_modern_sel::NESTED_RECORD_INDEX)?
+                .checked_add(4_usize)?
+                ..start.checked_add(coil_modern_sel::ASSET_PRESENCE)?,
         )? == [0; 6]
-        && View::u32_le_at(bytes, start + coil_modern_sel::ASSET_PRESENCE)? == 1
+        && View::u32_le_at(bytes, start.checked_add(coil_modern_sel::ASSET_PRESENCE)?)? == 1
     {
         start.checked_add(coil_modern_sel::ASSET_UUID_LENGTH)?
-    } else if bytes.get(start + 11..start + coil_face_sel::NESTED_SELECTION_MARKER)? == [0; 12]
-        && bytes.get(start + coil_face_sel::NESTED_SELECTION_MARKER) == Some(&1)
-        && View::u32_le_at(bytes, start + coil_face_sel::NESTED_RECORD_INDEX)?
-            == record_index.checked_add(3)?
-        && bytes.get(start + 28..start + coil_face_sel::ASSET_PRESENCE)? == [0; 6]
-        && bytes.get(start + coil_face_sel::ASSET_PRESENCE) == Some(&1)
+    } else if bytes.get(
+        start.checked_add(11_usize)?..start.checked_add(coil_face_sel::NESTED_SELECTION_MARKER)?,
+    )? == [0; 12]
+        && bytes.get(start.checked_add(coil_face_sel::NESTED_SELECTION_MARKER)?) == Some(&1)
+        && View::u32_le_at(
+            bytes,
+            start.checked_add(coil_face_sel::NESTED_RECORD_INDEX)?,
+        )? == record_index.checked_add(3)?
+        && bytes
+            .get(start.checked_add(28_usize)?..start.checked_add(coil_face_sel::ASSET_PRESENCE)?)?
+            == [0; 6]
+        && bytes.get(start.checked_add(coil_face_sel::ASSET_PRESENCE)?) == Some(&1)
     {
         start.checked_add(coil_face_sel::ASSET_UUID_LENGTH)?
-    } else if bytes
-        .get(start + typed_persist_sel::ZERO_RUN_10..start + typed_persist_sel::NESTED_REFERENCE)?
-        == [0; 10]
+    } else if bytes.get(
+        start.checked_add(typed_persist_sel::ZERO_RUN_10)?
+            ..start.checked_add(typed_persist_sel::NESTED_REFERENCE)?,
+    )? == [0; 10]
         && cadmpeg_f3d_native::bytes::typed_local_reference_target(
             bytes,
-            start + typed_persist_sel::NESTED_REFERENCE,
+            start.checked_add(typed_persist_sel::NESTED_REFERENCE)?,
         ) == Some(record_index.checked_add(3)?)
-        && View::u32_le_at(bytes, start + typed_persist_sel::ASSET_PRESENCE)? == 1
+        && View::u32_le_at(bytes, start.checked_add(typed_persist_sel::ASSET_PRESENCE)?)? == 1
     {
         start.checked_add(typed_persist_sel::ASSET_UUID_LENGTH)?
     } else {
@@ -326,8 +346,8 @@ pub(in crate::design::decode) fn selection_plane_frame(
     let vector = |at: usize| {
         Some(Vector3::new(
             View::f64_le_at(frame, at)?,
-            View::f64_le_at(frame, at + 8)?,
-            View::f64_le_at(frame, at + 16)?,
+            View::f64_le_at(frame, at.checked_add(8_usize)?)?,
+            View::f64_le_at(frame, at.checked_add(16_usize)?)?,
         ))
     };
     let origin = vector(plane_frame::ORIGIN)?;
@@ -351,15 +371,21 @@ fn typed_nested_selection_asset_start(
     start: usize,
     record_index: u32,
 ) -> Option<usize> {
-    if bytes.get(start + 11..start + coil_persist_sel::NESTED_SELECTION_MARKER)? != [0; 10]
-        || bytes.get(start + coil_persist_sel::NESTED_SELECTION_MARKER) != Some(&1)
-        || View::u32_le_at(bytes, start + coil_persist_sel::NESTED_RECORD_INDEX)?
-            != record_index.checked_add(3)?
+    if bytes.get(
+        start.checked_add(11_usize)?
+            ..start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?,
+    )? != [0; 10]
+        || bytes.get(start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?) != Some(&1)
+        || View::u32_le_at(
+            bytes,
+            start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?,
+        )? != record_index.checked_add(3)?
     {
         return None;
     }
-    let type_guid_at = start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX + 8)?;
-    if bytes.get(start + coil_persist_sel::NESTED_RECORD_INDEX + 4..type_guid_at)? != [0; 4] {
+    let nested_record_at = start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?;
+    let type_guid_at = nested_record_at.checked_add(8_usize)?;
+    if bytes.get(nested_record_at.checked_add(4_usize)?..type_guid_at)? != [0; 4] {
         return None;
     }
     let (type_guid, after_type_guid) =
@@ -446,40 +472,32 @@ pub(super) fn parse_work_point_sketch_point_frame(
     }
     let (identity_form, sketch_record_index, point_persistent_id) =
         if identity_at.checked_add(sketch_point_identity::LEN)? == next_at {
-            if empty_prologue_end(bytes, identity_at)?
-                != identity_at + sketch_point_identity::SKETCH_RECORD_INDEX
-                || View::u32_le_at(
-                    bytes,
-                    identity_at + sketch_point_identity::SKETCH_RECORD_INDEX + 4,
-                )? != 0
+            let sketch_at = identity_at.checked_add(sketch_point_identity::SKETCH_RECORD_INDEX)?;
+            if empty_prologue_end(bytes, identity_at)? != sketch_at
+                || View::u32_le_at(bytes, sketch_at.checked_add(4_usize)?)? != 0
             {
                 return None;
             }
             (
                 DesignWorkPointSketchPointIdentityForm::Marked,
-                View::u32_le_at(
-                    bytes,
-                    identity_at + sketch_point_identity::SKETCH_RECORD_INDEX,
-                )?,
+                View::u32_le_at(bytes, sketch_at)?,
                 u64::from(View::u32_le_at(
                     bytes,
-                    identity_at + sketch_point_identity::POINT_PERSISTENT_ID,
+                    identity_at.checked_add(sketch_point_identity::POINT_PERSISTENT_ID)?,
                 )?),
             )
         } else if identity_at.checked_add(compact_identity::LEN)? == next_at {
-            if empty_prologue_end(bytes, identity_at)?
-                != identity_at + compact_identity::SKETCH_RECORD_INDEX
-            {
+            let sketch_at = identity_at.checked_add(compact_identity::SKETCH_RECORD_INDEX)?;
+            if empty_prologue_end(bytes, identity_at)? != sketch_at {
                 return None;
             }
             (
                 DesignWorkPointSketchPointIdentityForm::Compact,
-                u32::try_from(View::u64_le_at(
+                u32::try_from(View::u64_le_at(bytes, sketch_at)?).ok()?,
+                View::u64_le_at(
                     bytes,
-                    identity_at + compact_identity::SKETCH_RECORD_INDEX,
-                )?)
-                .ok()?,
-                View::u64_le_at(bytes, identity_at + compact_identity::POINT_PERSISTENT_ID)?,
+                    identity_at.checked_add(compact_identity::POINT_PERSISTENT_ID)?,
+                )?,
             )
         } else {
             return None;
@@ -555,35 +573,35 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         next_record_index,
     } = nested_identity::<3>(bytes, prefix.after_context_id, record_index)?;
     let prologue_end = empty_prologue_end(bytes, identity_at)?;
-    let unmarked = prologue_end == identity_at + compact_identity::SKETCH_RECORD_INDEX;
+    let unmarked =
+        identity_at.checked_add(compact_identity::SKETCH_RECORD_INDEX) == Some(prologue_end);
     let (primary_identity_offset, primary_identity, secondary) = if !unmarked
         && zeros_in(
             bytes,
-            prologue_end..identity_at + marked_curve::OWNER_RECORD_INDEX,
+            prologue_end..identity_at.checked_add(marked_curve::OWNER_RECORD_INDEX)?,
         )
-        && View::u32_le_at(bytes, identity_at + marked_curve::OWNER_HIGH_ZERO)? == 0
-        && View::u32_le_at(bytes, identity_at + marked_curve::CURVE_HIGH_ZERO)? == 0
+        && View::u32_le_at(
+            bytes,
+            identity_at.checked_add(marked_curve::OWNER_HIGH_ZERO)?,
+        )? == 0
+        && View::u32_le_at(
+            bytes,
+            identity_at.checked_add(marked_curve::CURVE_HIGH_ZERO)?,
+        )? == 0
         && identity_at.checked_add(marked_curve::LEN)? == next_at
     {
-        let primary_identity = u64::from(View::u32_le_at(
-            bytes,
-            identity_at + marked_curve::OWNER_RECORD_INDEX,
-        )?);
-        let secondary_identity = u64::from(View::u32_le_at(
-            bytes,
-            identity_at + marked_curve::CURVE_PERSISTENT_ID,
-        )?);
+        let owner_at = identity_at.checked_add(marked_curve::OWNER_RECORD_INDEX)?;
+        let curve_at = identity_at.checked_add(marked_curve::CURVE_PERSISTENT_ID)?;
+        let primary_identity = u64::from(View::u32_le_at(bytes, owner_at)?);
+        let secondary_identity = u64::from(View::u32_le_at(bytes, curve_at)?);
         (
-            identity_at.checked_add(marked_curve::OWNER_RECORD_INDEX)?,
+            owner_at,
             primary_identity,
             Some(
                 cadmpeg_f3d_native::records::identity::DesignSecondaryIdentity {
                     identity: cadmpeg_f3d_native::records::identity::Located {
                         value: secondary_identity,
-                        offset: u64::try_from(
-                            identity_at.checked_add(marked_curve::CURVE_PERSISTENT_ID)?,
-                        )
-                        .ok()?,
+                        offset: u64::try_from(curve_at).ok()?,
                     },
                     curve_identity: None,
                 },
@@ -670,12 +688,19 @@ pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_fra
     let start = usize::try_from(byte_offset).ok()?;
     let identity_record_index = record_index.checked_add(2)?;
     let next_expected = record_index.checked_add(3)?;
-    if bytes.get(start + 11..start + coil_persist_sel::NESTED_SELECTION_MARKER)? != [0; 10]
-        || bytes.get(start + coil_persist_sel::NESTED_SELECTION_MARKER) != Some(&1)
-        || View::u32_le_at(bytes, start + coil_persist_sel::NESTED_RECORD_INDEX)?
-            != identity_record_index
-        || bytes.get(start + 26..start + coil_persist_sel::ASSET_PRESENCE)? != [0; 6]
-        || View::u32_le_at(bytes, start + coil_persist_sel::ASSET_PRESENCE)? != 1
+    if bytes.get(
+        start.checked_add(11_usize)?
+            ..start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?,
+    )? != [0; 10]
+        || bytes.get(start.checked_add(coil_persist_sel::NESTED_SELECTION_MARKER)?) != Some(&1)
+        || View::u32_le_at(
+            bytes,
+            start.checked_add(coil_persist_sel::NESTED_RECORD_INDEX)?,
+        )? != identity_record_index
+        || bytes.get(
+            start.checked_add(26_usize)?..start.checked_add(coil_persist_sel::ASSET_PRESENCE)?,
+        )? != [0; 6]
+        || View::u32_le_at(bytes, start.checked_add(coil_persist_sel::ASSET_PRESENCE)?)? != 1
     {
         return None;
     }
@@ -701,7 +726,8 @@ pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_fra
         next_record_index,
     } = nested_identity::<2>(bytes, after_context_id, record_index)?;
     if next_record_index != next_expected
-        || bytes.get(identity_at + 11..identity_at + 21)? != [0; 10]
+        || bytes.get(identity_at.checked_add(11_usize)?..identity_at.checked_add(21_usize)?)?
+            != [0; 10]
         || identity_at.checked_add(29)? != next_at
     {
         return None;

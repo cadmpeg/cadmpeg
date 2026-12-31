@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text annotations and linear, radial, and diameter dimensions into CADIR PMI.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -34,7 +36,7 @@ use super::{
     vec3_scale, vector3_from, EmitCtx, NotesLookup, MIN_DIR_NORM,
 };
 
-const POINTS_TO_MM: f64 = 25.4 / 72.0;
+const POINTS_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / 72.0;
 const PMI_BASE_BYTES: u64 = 96;
 
 fn resolve_font_style(model: &SkpModel, font_ref: Option<FontIdx>) -> (Option<TextStyle>, bool) {
@@ -346,10 +348,15 @@ pub(super) fn emit_texts(
                     .up
                     .and_then(vector3_from)
                     .or_else(|| {
-                        out.model
-                            .camera
-                            .as_ref()
-                            .and_then(|c| Some(vector3_from(c.eye)? - vector3_from(c.target)?))
+                        out.model.camera.as_ref().and_then(|c| {
+                            let eye = vector3_from(c.eye)?;
+                            let target = vector3_from(c.target)?;
+                            Some(Vector3::new(
+                                eye.x - target.x,
+                                eye.y - target.y,
+                                eye.z - target.z,
+                            ))
+                        })
                     })
                     .unwrap_or_else(|| Vector3::new(0.0, 0.0, 1.0));
                 if let (Some(frame), Some(start), Some(tip)) = (

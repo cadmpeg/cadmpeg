@@ -76,7 +76,7 @@ fn bind_scope(
         bind_sketch_profiles(
             scan,
             std::slice::from_mut(&mut scope),
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
             &entities,
             &mut candidates,
         )

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-history links and generated surface identity helpers.
 
-use super::super::sketch_ids::{model_sketch_id, section_owner_feature_id};
+use super::super::sketch_ids::{
+    definition_id_counts, model_sketch_id_with_counts, section_owner_feature_id,
+};
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_section_transforms,
 };
 use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::section::{SectionGeometry, SectionUse};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -19,6 +21,7 @@ pub(in super::super) fn link_feature_sketch_history(
     feature_ids: &BTreeSet<IrFeatureId>,
     features: &mut [FeatureRecord],
 ) -> Result<(), CodecError> {
+    let counts = definition_id_counts(scan);
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
@@ -32,7 +35,7 @@ pub(in super::super) fn link_feature_sketch_history(
         else {
             continue;
         };
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let Some(sketch_feature) = section_owner_feature_id(scan, transform.definition_id, &sketch)
@@ -77,7 +80,7 @@ pub(in super::super) fn generated_surface_id_for_feature(
     feature_id: u32,
     source_entity_id: u32,
 ) -> Option<u32> {
-    let mut matches = tables
+    let matches = tables
         .iter()
         .filter(|table| table.feature_id == feature_id)
         .flat_map(|table| {
@@ -88,8 +91,7 @@ pub(in super::super) fn generated_surface_id_for_feature(
                 .filter(|entry| table.contains_surface_id(entry.entity_id))
                 .map(|entry| entry.entity_id)
         });
-    let surface_id = matches.next()?;
-    matches.next().is_none().then_some(surface_id)
+    cadmpeg_core::decode::exactly_one(matches)
 }
 
 pub(in super::super) fn generated_profile_entry_is_admissible(
@@ -156,6 +158,12 @@ pub(in super::super) fn retained_table_circle_profile_source(
     }
     circular_profile_table_source(feature_id, table, rows, true, |source| {
         section_ids.contains(&source)
+    })
+    .filter(|id| {
+        !definition
+            .segments
+            .as_ref()
+            .is_some_and(|table| table.rows.excludes_profile(*id))
     })
 }
 
@@ -271,7 +279,7 @@ pub(in super::super) fn section_entity_is_generated_profile(
     if two_cap_circular_profile_source(feature_id, source_entity_id, tables, rows) {
         return true;
     }
-    let mut blind_cylinders = tables
+    let blind_cylinders = tables
         .iter()
         .filter(|table| table.feature_id == feature_id && table.entries.len() == 4)
         .filter_map(|table| {
@@ -279,7 +287,7 @@ pub(in super::super) fn section_entity_is_generated_profile(
                 source == source_entity_id
             })
         });
-    blind_cylinders.next().is_some() && blind_cylinders.next().is_none()
+    cadmpeg_core::decode::exactly_one(blind_cylinders).is_some()
 }
 
 fn two_cap_circular_profile_source(
@@ -392,26 +400,21 @@ pub(in super::super) fn ordered_family_surface_bindings_for_feature(
 }
 
 pub(in super::super) fn profile_segment_ids(
-    definition_id: u32,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
     segments: &[&crate::feature::definitions::FeatureSegment],
     profiles: &[Vec<SectionUse>],
 ) -> BTreeSet<u32> {
     let mut ids = BTreeSet::new();
     for segment in segments {
-        let matches = profiles.iter().flatten().any(|entity_use| {
-            let Some(suffix) = entity_use
-                .entity
-                .as_str()
-                .strip_prefix("creo:featdefs:sketch_entity#")
-            else {
-                return false;
-            };
-            let Some((scope, external)) = suffix.split_once(':') else {
-                return false;
-            };
-            crate::identity::matches_numbered_identity(scope, "", definition_id)
-                && crate::identity::matches_numbered_identity(external, "", segment.external_id)
-        });
+        let expected = super::super::sketch_ids::sketch_member_text(
+            sketch,
+            "sketch_entity",
+            segment.external_id,
+        );
+        let matches = profiles
+            .iter()
+            .flatten()
+            .any(|entity_use| entity_use.entity.as_str() == expected);
         if matches {
             ids.insert(segment.external_id);
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::unique_edge_bounded_face;
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::topology_cache::TopologyQueryCache;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
@@ -86,12 +87,9 @@ fn bound_start(
     touching: bool,
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
-    use cadmpeg_f3d_native::history_records::{
-        AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
-    };
+    use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion};
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-    use std::collections::HashMap;
 
     let state = |state_id, mut topology: AsmHistoricalTopology, versions| {
         topology.faces.sort_unstable();
@@ -146,16 +144,13 @@ fn bound_start(
     ]) {
         preceding
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind: kind,
-                entity_ref: slot,
-                selector: reference.selector,
-                token: reference.token.as_str().into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![reference.design_reference].into(),
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::entity_name_tag(
+                kind,
+                slot,
+                reference.token.as_str(),
+                0,
+                &[reference.design_reference],
+            ));
     }
     let mut after = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     after.faces.push(77);
@@ -179,22 +174,21 @@ fn bound_start(
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let group = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:construction-group#20", "scope_record_index": 10,
-        "scope_reference_ordinal": 2, "record_index": 20, "byte_offset": 0, "class_tag": "338",
-        "members": [21], "member_offsets": [0],
-        "frame": {
-            "member_count_offset": 0, "auxiliary_record_indices": [],
-            "auxiliary_record_offsets": [], "auxiliary_paths": [],
-            "trailing_record_indices": [], "trailing_record_offsets": [],
-            "trailing_transforms": [], "trailing_dual_transforms": [], "trailing_flags": [],
-            "opaque_index": 1, "opaque_index_offset": 18, "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22, "variant": false
-        },
-        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
-        "extrude_role": "faces", "extrude_face_role": "start", "role_offset": 0,
-        "paired_class_tag": "261", "paired_byte_offset": 0
-    }))
+    let group = cadmpeg_core::serde_erase::json::from_value(crate::test_support::history::operand_group_with(
+        "f3d:test:construction-group#20",
+        10,
+        &[21],
+        &cadmpeg_core::json!({
+            "scope_reference_ordinal": 2,
+            "record_index": 20,
+            "class_tag": "338",
+            "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::FACES.raw(),
+            "extrude_role": "faces",
+            "extrude_face_role": "start",
+            "paired_class_tag": "261",
+            "paired_byte_offset": 0,
+        }),
+    ))
     .unwrap();
     let mut operands = vec![recipe];
     let losses = crate::test_support::with_decode_context(|ctx| {
@@ -205,9 +199,47 @@ fn bound_start(
             &[group],
             &[],
             &[history],
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
     (operands.remove(0), losses)
+}
+
+#[test]
+fn incomplete_boundary_rows_refuse_selection_and_fallback() {
+    // Selected face has two loops; loop 1 matches NEAR_EDGE, loop 2 has no loop_coedges row.
+    let mut selected_incomplete =
+        crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
+    selected_incomplete.loops.push(999);
+    selected_incomplete.loops.sort_unstable();
+    let row = selected_incomplete
+        .face_loops
+        .iter_mut()
+        .find(|row| row.owner_ref == NEAR_CAP)
+        .expect("cap face_loops row");
+    row.member_refs.push(999);
+    let mut queries = TopologyQueryCache::default();
+    let op = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
+    assert_eq!(
+        unique_edge_bounded_face(&op, &[FAR_CAP], &selected_incomplete, &mut queries),
+        None
+    );
+
+    // Fallback face has two loops; loop 1 has no NEAR_EDGE, loop 2 has no loop_coedges row.
+    let mut fallback_incomplete =
+        crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
+    fallback_incomplete.loops.push(888);
+    fallback_incomplete.loops.sort_unstable();
+    let row = fallback_incomplete
+        .face_loops
+        .iter_mut()
+        .find(|row| row.owner_ref == FAR_CAP)
+        .expect("far cap face_loops row");
+    row.member_refs.push(888);
+    let mut queries = TopologyQueryCache::default();
+    assert_eq!(
+        unique_edge_bounded_face(&op, &[FAR_CAP], &fallback_incomplete, &mut queries),
+        None
+    );
 }

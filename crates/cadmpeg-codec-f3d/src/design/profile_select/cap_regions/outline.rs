@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The outline of a planar face, and the way that the walls at its edges run.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 
 use super::{
-    edge_piece, oriented_loops, sides_of_middle, HistoricalTopologyIndex, PlaneFrame, PARALLEL_CAP,
-    SIDE_OFFSET,
+    edge_is_straight, edge_piece, oriented_loops, parallel_vectors, sides_of_middle,
+    HistoricalTopologyIndex, PlaneFrame, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::sketches::SketchFrame;
 
@@ -60,9 +62,7 @@ pub(crate) fn within(point: Point2, loops: &[Vec<PlanarSegment>]) -> bool {
     loops
         .iter()
         .filter(|ring| loop_winding(point, ring.iter().copied()) != 0)
-        .count()
-        % 2
-        == 1
+        .fold(false, |inside, _| !inside)
 }
 
 /// The other face at `edge` of `face`.
@@ -78,18 +78,9 @@ pub(crate) fn face_beside(
     }
 }
 
-/// Whether the other face at `edge` of `face` is a wall that runs along
-/// `direction` and lies on the side of the edge to which `direction` points.
-/// `None` where that face is no such wall, or lies on both sides or on none.
-pub(crate) fn wall_runs_along(
-    index: &HistoricalTopologyIndex<'_>,
-    (face, edge): (i64, i64),
-    direction: Vector3,
-    tolerance: f64,
-) -> Option<bool> {
-    let wall = face_beside(index, (face, edge))?;
-    let loops = oriented_loops(index, wall)?;
-    let traced = loops
+/// The start, the middle and the end of each edge of `face`, with its slot.
+fn traced(index: &HistoricalTopologyIndex<'_>, face: i64) -> Option<Vec<(i64, [Point3; 3])>> {
+    oriented_loops(index, face)?
         .iter()
         .flatten()
         .map(|&(at, from, to)| {
@@ -100,13 +91,61 @@ pub(crate) fn wall_runs_along(
             );
             Some((at, [from, middle, to]))
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect()
+}
+
+/// The least and the greatest height along `direction` that the ends and the
+/// middles of the edges of `face` have.
+pub(crate) fn heights_along(
+    index: &HistoricalTopologyIndex<'_>,
+    face: i64,
+    direction: Vector3,
+) -> Option<[f64; 2]> {
+    traced(index, face)?
+        .into_iter()
+        .flat_map(|(_, points)| points)
+        .map(|point| direction.dot(point.vector_from(Point3::new(0.0, 0.0, 0.0))))
+        .map(|height| [height, height])
+        .reduce(|held, next| [held[0].min(next[0]), held[1].max(next[1])])
+}
+
+/// The greatest height along the unit vector `direction` of a planar face that
+/// lies across it or has straight edges alone. `None` for another face.
+pub(crate) fn flat_face_top(
+    index: &HistoricalTopologyIndex<'_>,
+    face: i64,
+    direction: Vector3,
+    tolerance: f64,
+) -> Option<f64> {
+    let (origin, normal) = plane(index, face)?;
+    if parallel_vectors(normal, direction) {
+        return Some(direction.dot(origin.vector_from(Point3::new(0.0, 0.0, 0.0))));
+    }
+    oriented_loops(index, face)?
+        .into_iter()
+        .flatten()
+        .all(|(edge, from, to)| edge_is_straight(index, edge, from, to, tolerance))
+        .then(|| heights_along(index, face, direction))?
+        .map(|[_, high]| high)
+}
+
+/// Whether the other face at `edge` of `face` is a wall that runs along
+/// `direction` and lies on the side of the edge to which `direction` points.
+/// `None` where that face is no such wall, or lies on both sides or on none.
+pub(crate) fn wall_runs_along(
+    index: &HistoricalTopologyIndex<'_>,
+    (face, edge): (i64, i64),
+    direction: Vector3,
+    tolerance: f64,
+) -> Option<bool> {
+    let wall = face_beside(index, (face, edge))?;
+    let traced = traced(index, wall)?;
     let mut uses = traced.iter().filter(|(at, _)| *at == edge);
     let (Some(&(_, [_, middle, _])), None) = (uses.next(), uses.next()) else {
         return None;
     };
     let across = Across::of(index, wall, direction, middle)?;
-    let (mut ahead, mut behind) = (0_usize, 0_usize);
+    let (mut ahead, mut behind) = (false, false);
     for &(at, points) in &traced {
         if at == edge {
             continue;
@@ -117,17 +156,17 @@ pub(crate) fn wall_runs_along(
         });
         for height in across.crossings(points, placed, tolerance) {
             if height > tolerance {
-                ahead += 1;
+                ahead = !ahead;
             } else if height < -tolerance {
-                behind += 1;
+                behind = !behind;
             } else {
                 return None;
             }
         }
     }
-    match (ahead % 2, behind % 2) {
-        (1, 0) => Some(true),
-        (0, 1) => Some(false),
+    match (ahead, behind) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
         _ => None,
     }
 }
@@ -163,7 +202,7 @@ impl Across {
         }
         let cylinder = index.surface_cylinders.sole(surface)?;
         let axis = cylinder.axis.unit()?;
-        if (axis.dot(direction).abs() - 1.0).abs() > PARALLEL_CAP {
+        if !parallel_vectors(axis, direction) {
             return None;
         }
         let frame = PlaneFrame::of_plane(cylinder.origin, direction)?;
@@ -228,7 +267,7 @@ impl Across {
 
 /// `angle` in the half-open turn that starts at minus one half turn.
 fn turn(angle: f64) -> f64 {
-    (angle + PI).rem_euclid(TAU) - PI
+    f64::rem_euclid(angle + PI, TAU) - PI
 }
 
 #[cfg(test)]

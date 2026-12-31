@@ -15,6 +15,7 @@ use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_deltas::circle_topology_partition_stream;
 use crate::test_support::test_deltas::ellipse_topology_partition_stream;
 use crate::test_support::test_deltas::topology_with_escaped_geometry_envelopes;
+use crate::test_support::test_om::model_section_payload;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_control;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_partition;
@@ -22,6 +23,7 @@ use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::topology_part_prt;
 use crate::test_support::test_prt::without_footer;
 use crate::test_support::test_streams::external_reference_stream;
+use crate::test_support::test_streams::external_reference_stream_with_strings;
 use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::quarter_disc_topology_partition_stream;
 use crate::test_support::test_streams::shared_region_shells_partition_stream;
@@ -664,7 +666,7 @@ fn decode_omits_surface_curve_missing_tolerance_sentinel() {
     put_f64(
         &mut stream,
         surface_curve + 25,
-        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
+        cadmpeg_parasolid::records::fields::NULL_REAL,
     );
     let result = decode_prt(prt_with_partition(&stream));
 
@@ -1038,7 +1040,7 @@ fn decode_does_not_report_assembly_placements_for_inline_external_metadata() {
 fn decode_reports_external_assembly_boundary_without_inline_geometry() {
     let file = prt_with_named_payloads(&[(
         "/Root/UG_PART/ExternalReferences",
-        external_reference_stream(),
+        external_reference_stream_with_strings(&["assembly.prt", "child.prt", "dir", "load"]),
     )]);
     let result = decode_prt(file);
 
@@ -1056,6 +1058,42 @@ fn decode_reports_external_assembly_boundary_without_inline_geometry() {
         .losses
         .iter()
         .any(|loss| loss.code == NxLossCode::AssemblyOccurrencesUnresolved.kind()));
+}
+
+#[test]
+fn decode_reports_a_part_without_a_body() {
+    use cadmpeg_ir::report::Severity;
+
+    let own_name = || external_reference_stream_with_strings(&["own.prt", "code", "dir", "load"]);
+    let bodyless = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", model_section_payload()),
+        ("/Root/UG_PART/ExternalReferences", own_name()),
+    ]));
+    let report = bodyless.report();
+    assert!(report.losses.iter().any(|loss| {
+        loss.code == NxLossCode::PartBodyless.kind() && loss.severity == Severity::Info
+    }));
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.severity == Severity::Blocking));
+    assert!(report.geometry_transferred());
+    assert_valid_ir(bodyless.ir());
+
+    // Without a segment index, nothing states that the part has no body.
+    let unstated = decode_prt(prt_with_named_payloads(&[(
+        "/Root/UG_PART/ExternalReferences",
+        own_name(),
+    )]));
+    let codes: Vec<_> = unstated
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    assert!(codes.contains(&NxLossCode::GeometryNotTransferred.kind()));
+    assert!(!codes.contains(&NxLossCode::PartBodyless.kind()));
+    assert!(!codes.contains(&NxLossCode::AssemblyComponentsExternal.kind()));
 }
 
 #[test]

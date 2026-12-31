@@ -77,7 +77,7 @@ fn a_stored_feature_states_both_option_maps_with_distinct_keys() {
 
 /// §5: the design root's keys, in the order the document states them.
 #[test]
-fn the_design_root_writes_every_arena_in_order() {
+fn the_design_root_writes_every_arena_of_the_first_release_in_order() {
     let text = json::to_string(&Design::default()).unwrap();
     assert_eq!(
         text,

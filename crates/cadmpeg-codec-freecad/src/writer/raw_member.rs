@@ -5,9 +5,13 @@
 //! `zip` copies a compressed member only from an archive it reads, so the
 //! stream is framed as the one member of a ZIP image in memory and copied
 //! from there.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::io::{Cursor, Read, Seek, Write};
 
+use cadmpeg_container::{
+    push_central_header, push_end_of_central_directory, push_local_header, RawZipMember,
+};
 use cadmpeg_core::CodecError;
 use zip::{ZipArchive, ZipWriter};
 
@@ -37,44 +41,42 @@ pub(super) fn copy<W: Write + Seek>(
         return Ok(false);
     }
     let flags = if name.is_ascii() { 0 } else { UTF8_NAME };
-    let mut local = Vec::with_capacity(30 + name.len());
-    put32(&mut local, 0x0403_4b50);
-    for field in [NEEDED, flags, DEFLATE, 0, DOS_DATE] {
-        put16(&mut local, field);
-    }
-    for field in [crc32, compressed, expanded] {
-        put32(&mut local, field);
-    }
-    put16(&mut local, name_len);
-    put16(&mut local, 0);
-    local.extend_from_slice(name.as_bytes());
-    let Ok(central_start) = u32::try_from(local.len() + stream.len()) else {
+    let local_cap = 30_usize
+        .checked_add(name.len())
+        .ok_or_else(|| std::io::Error::other("member header capacity overflows"))?;
+    let record = RawZipMember {
+        name,
+        made_by: MADE_BY,
+        version_needed: NEEDED,
+        flags,
+        method: DEFLATE,
+        mod_date: DOS_DATE,
+        crc32,
+        compressed,
+        expanded,
+        extra_len: 0,
+        external_attrs: EXTERNAL_ATTRIBUTES,
+        offset: 0,
+    };
+    let mut local = Vec::with_capacity(local_cap);
+    push_local_header(&mut local, &record, name_len);
+    let Some(central_start) = local
+        .len()
+        .checked_add(stream.len())
+        .and_then(|len| u32::try_from(len).ok())
+    else {
         return Ok(false);
     };
-    let mut central = Vec::with_capacity(46 + name.len() + 22);
-    put32(&mut central, 0x0201_4b50);
-    for field in [MADE_BY, NEEDED, flags, DEFLATE, 0, DOS_DATE] {
-        put16(&mut central, field);
-    }
-    for field in [crc32, compressed, expanded] {
-        put32(&mut central, field);
-    }
-    for field in [name_len, 0, 0, 0, 0] {
-        put16(&mut central, field);
-    }
-    put32(&mut central, EXTERNAL_ATTRIBUTES);
-    put32(&mut central, 0);
-    central.extend_from_slice(name.as_bytes());
+    let central_cap = 46_usize
+        .checked_add(name.len())
+        .and_then(|len| len.checked_add(22))
+        .ok_or_else(|| std::io::Error::other("central directory capacity overflows"))?;
+    let mut central = Vec::with_capacity(central_cap);
+    push_central_header(&mut central, &record, name_len);
     let Ok(central_len) = u32::try_from(central.len()) else {
         return Ok(false);
     };
-    put32(&mut central, 0x0605_4b50);
-    for field in [0, 0, 1, 1] {
-        put16(&mut central, field);
-    }
-    put32(&mut central, central_len);
-    put32(&mut central, central_start);
-    put16(&mut central, 0);
+    push_end_of_central_directory(&mut central, 1, central_len, central_start);
     let image = Image::new([&local, stream, &central]);
     let malformed = |error: zip::result::ZipError| {
         CodecError::malformed(format_args!("cannot copy {name}: {error}"))
@@ -85,14 +87,6 @@ pub(super) fn copy<W: Write + Seek>(
         .raw_copy_file_rename(member, name)
         .map_err(|error| std::io::Error::other(format!("cannot write {name}: {error}")))?;
     Ok(true)
-}
-
-fn put16(out: &mut Vec<u8>, value: u16) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn put32(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_le_bytes());
 }
 
 struct Image<'a> {
@@ -119,12 +113,23 @@ impl Read for Image<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let mut start = 0_u64;
         for part in self.parts {
-            let end = start + cadmpeg_core::decode::u64_from_index(part.len());
+            let end = start
+                .checked_add(cadmpeg_core::decode::u64_from_index(part.len()))
+                .ok_or_else(|| std::io::Error::other("image length overflows u64"))?;
             if self.position < end {
-                let offset = usize::try_from(self.position - start)
-                    .map_err(|_| std::io::Error::other("image offset does not fit memory"))?;
-                let read = Cursor::new(&part[offset..]).read(buffer)?;
-                self.position += cadmpeg_core::decode::u64_from_index(read);
+                let offset = self
+                    .position
+                    .checked_sub(start)
+                    .and_then(|delta| usize::try_from(delta).ok())
+                    .ok_or_else(|| std::io::Error::other("image offset does not fit memory"))?;
+                let slice = part
+                    .get(offset..)
+                    .ok_or_else(|| std::io::Error::other("image offset out of range"))?;
+                let read = Cursor::new(slice).read(buffer)?;
+                self.position = self
+                    .position
+                    .checked_add(cadmpeg_core::decode::u64_from_index(read))
+                    .ok_or_else(|| std::io::Error::other("image position overflows u64"))?;
                 return Ok(read);
             }
             start = end;

@@ -2,6 +2,8 @@
 //! Rules of a stored map between the parameters of two curves. A record states
 //! the map as an affine equation or as paired sites.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
 /// `image = scale · parameter + offset`.
@@ -71,6 +73,7 @@ pub(in crate::families) fn site_image(
 const IDENTITY_TOLERANCE: f64 = 1.0e-9;
 const IDENTITY_ROUNDOFF: f64 = 4.0 * f64::EPSILON;
 const SHIFT_ROUNDING_ULPS: f64 = 64.0;
+const CONSTANT_SPEED_TOLERANCE: f64 = 1.0e-9;
 
 /// Whether every stored sample pair agrees within rounding, so the map is the
 /// identity map across its stored parameter interval.
@@ -112,10 +115,51 @@ pub(in crate::families) fn constant_shift(
         }
         scale = scale.max(from.abs()).max(to.abs());
         max_err = max_err.max((diff - shift).abs());
-        count += 1;
+        count = count.checked_add(1_usize)?;
     }
     let bound = SHIFT_ROUNDING_ULPS * f64::EPSILON * scale;
     (count >= 3 && fit_tolerance <= bound && max_err <= bound).then_some(shift)
+}
+
+/// The affine map between two constant-speed curves whose two stored sample
+/// pairs match the curves' 3D arc length and whose fit tolerance is within
+/// exact geometric rounding.
+pub(in crate::families) fn constant_speed_affine(
+    pairs: [[f64; 2]; 2],
+    fit_tolerance: f64,
+    first_speed: f64,
+    second_speed: f64,
+) -> Option<AffineMap> {
+    if !(0.0..=CONSTANT_SPEED_TOLERANCE).contains(&fit_tolerance)
+        || !first_speed.is_finite()
+        || first_speed <= 0.0
+        || !second_speed.is_finite()
+        || second_speed <= 0.0
+    {
+        return None;
+    }
+    let [[a0, b0], [a1, b1]] = pairs;
+    if ![a0, b0, a1, b1].into_iter().all(f64::is_finite) {
+        return None;
+    }
+    let da = a1 - a0;
+    let db = b1 - b0;
+    if !da.is_finite() || !db.is_finite() || da <= 0.0 || db == 0.0 {
+        return None;
+    }
+    let len1 = da * first_speed;
+    let len2 = db.abs() * second_speed;
+    if !len1.is_finite() || !len2.is_finite() {
+        return None;
+    }
+    let len_scale = len1.max(len2);
+    let bound = CONSTANT_SPEED_TOLERANCE.max(SHIFT_ROUNDING_ULPS * f64::EPSILON) * len_scale;
+    if (len1 - len2).abs() > bound {
+        return None;
+    }
+    let scale = NonZeroReal::new(db / da)?;
+    let offset = FiniteReal::new(b0 - scale.get() * a0)?;
+    Some(AffineMap { scale, offset })
 }
 
 /// The value between the two sites around `parameter`, in proportion to the
@@ -137,7 +181,10 @@ pub(in crate::families) fn interpolated_image(
 
 #[cfg(test)]
 mod tests {
-    use super::{constant_shift, interpolated_image, is_identity_map, site_image, AffineMap};
+    use super::{
+        constant_shift, constant_speed_affine, interpolated_image, is_identity_map, site_image,
+        AffineMap,
+    };
     use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
     #[test]
@@ -163,6 +210,25 @@ mod tests {
         assert_eq!(
             constant_shift([[0.0, -5.0], [2.5, -2.5 + 1.0e-6], [10.0, 5.0]], 0.0),
             None
+        );
+    }
+
+    #[test]
+    fn constant_speed_affine_requires_tight_tolerance_and_matching_arc_lengths() {
+        // speed 2.0 on first, 1.0 on second -> |db/da| = 2.0
+        let pos = constant_speed_affine([[1.0, 10.0], [4.0, 16.0]], 1.0e-13, 2.0, 1.0)
+            .expect("positive affine");
+        assert!((pos.image(2.5) - 13.0).abs() <= 1.0e-12);
+        let neg = constant_speed_affine([[1.0, 16.0], [4.0, 10.0]], 1.0e-13, 2.0, 1.0)
+            .expect("negative affine");
+        assert!((neg.image(2.5) - 13.0).abs() <= 1.0e-12);
+        assert!(constant_speed_affine([[1.0, 10.0], [4.0, 16.0]], 1.0e-3, 2.0, 1.0).is_none());
+        assert!(constant_speed_affine([[1.0, 10.0], [4.0, 16.0]], 1.0e-13, 1.0, 1.0).is_none());
+        assert!(constant_speed_affine([[1.0, 10.0], [4.0, 16.0]], 1.0e-13, 0.0, 1.0).is_none());
+        assert!(constant_speed_affine([[4.0, 10.0], [1.0, 16.0]], 1.0e-13, 2.0, 1.0).is_none());
+        // Tiny arc lengths still require relative agreement, not just absolute 1e-9.
+        assert!(
+            constant_speed_affine([[0.0, 0.0], [1.0e-12, 1.0e-12]], 1.0e-13, 1.0, 2.0).is_none()
         );
     }
 

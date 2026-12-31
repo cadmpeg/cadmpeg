@@ -5,6 +5,7 @@ use std::fs;
 use std::io::Write as _;
 
 use cadmpeg_fuzz::seed_paths::seed_dir;
+use cadmpeg_fuzz::seeds::solidedge;
 use cadmpeg_ir::codec::write::Encoder;
 
 const EPS_SEED_GEOMETRY_COARSE_GEOMETRY: f64 = 1.0e-6;
@@ -369,6 +370,9 @@ fn generate_nx_submodule_seeds() -> Result<(), SeedError> {
 }
 
 fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
+    for (name, bytes) in solidedge::documents() {
+        write_seed("seeds/solidedge_codec", name, &bytes)?;
+    }
     let cfb = synthetic_cfb_seed()?;
     write_seed("seeds/inventor_codec", "minimal", &cfb)?;
     write_seed(
@@ -396,6 +400,8 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/vda_codec", "minimal", SYNTHETIC_VDA_SEED)?;
 
     write_seed("seeds/nwd_codec", "minimal", &synthetic_nwd_seed()?)?;
+    write_seed("seeds/mjcf_codec", "minimal", b"<mujoco model=\"seed\"><worldbody><body><joint/><geom size=\"1\"/></body></worldbody></mujoco>\n")?;
+    write_seed("seeds/urdf_codec", "minimal", b"<robot name=\"seed\"><link name=\"a\"/><link name=\"b\"/><joint name=\"c\" type=\"fixed\"><parent link=\"a\"/><child link=\"b\"/></joint></robot>\n")?;
     write_seed("seeds/ckd_codec", "minimal", &synthetic_ckd_seed())?;
 
     write_seed("seeds/kompas_codec", "minimal", &synthetic_kompas_seed()?)?;

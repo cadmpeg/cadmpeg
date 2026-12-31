@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use cadmpeg_core::decode::u64_from_index;
 
@@ -102,7 +103,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
         offset: 0.0,
     };
     let work = ProfileGeometryWork::new();
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     crate::test_support::with_decode_context(|ctx| {
         let losses = bind_extrude_profile_selections(
             std::slice::from_mut(&mut extrusion),
@@ -111,7 +112,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &groups,
+                    groups: &crate::design::scope_members::ScopeGroups::of(&groups),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &selections,
@@ -251,7 +252,7 @@ fn plate_group_regions(island_copies: bool) -> Option<Vec<SketchProfileRegion>> 
         }])
         .unwrap();
     let work = ProfileGeometryWork::new();
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     let mut resolution = planar_resolution(&[], &placements, &curves, &sketches, &entities).paths;
     resolution.profile_curves = &selections;
     let selected = crate::test_support::with_decode_context(|ctx| {

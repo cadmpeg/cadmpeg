@@ -18,6 +18,7 @@ use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
 use super::normal_pair::NormalPair;
 use super::offset;
+use super::section_rounding;
 use super::swept::{SweepMotion, SweptSurface};
 use super::EvaluationFailure;
 use super::SurfaceFirstOrder;
@@ -41,6 +42,7 @@ const SECTION_PLAIN_ITERATIONS: usize = 8;
 const SECTION_RESIDUAL: f64 = 1.0e-10;
 const SECTION_PLANE_RESIDUAL: f64 = 1.0e-7;
 const SECTION_MIN_DETERMINANT: f64 = 1.0e-12;
+const PARALLEL_PLANE_COSINE: f64 = 0.05;
 const INTERSECTION_MIN_DETERMINANT: f64 = 1.0e-9;
 /// Longest distance from an intersection point to its foot on a surface. A
 /// longer one is past the border of the surface.
@@ -675,6 +677,27 @@ pub fn exact_intersection_point<'surface>(
     admit_point(intersection_point(supports, seed)?.ok_or(no_value)?)
 }
 
+/// As [`exact_intersection_point`], for a chart that its source states within
+/// `reach` of both surfaces. The point can be that far past the border of a
+/// surface, but not off the surface that goes on there.
+///
+/// # Errors
+///
+/// Returns `NoValue` for another surface, and where the point is further past
+/// the border of a surface.
+pub(super) fn exact_intersection_point_within<'surface>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    supports: [impl Into<SectionSupport<'surface>>; 2],
+    chart: &SmoothChart,
+    u: f64,
+    reach: f64,
+) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+    let (seed, _) = chart.sample(u);
+    let supports = supports.map(|geometry| Support::from_section(admission, geometry.into()));
+    let point = intersection_point_within(supports, seed, reach)?;
+    admit_point(point.ok_or(EvaluationFailure::NoValue)?)
+}
+
 /// The point at `u` on the rail of a constant rolling ball where it touches support
 /// `side`, seeded by a chart of the rail.
 ///
@@ -774,11 +797,10 @@ pub fn exact_blend_cap_point<'surface>(
             difference(point, other_foot).dot(other_normal),
             difference(point, seed).dot(tangent),
         ];
-        if residuals
-            .iter()
-            .all(|value| value.abs() <= SECTION_RESIDUAL)
-        {
-            return if reaches(point, other_foot) {
+        let residual_tol =
+            SECTION_RESIDUAL.max(section_rounding(&[point, blend_foot, other_foot], 1.0));
+        if residuals.iter().all(|value| value.abs() <= residual_tol) {
+            return if point.distance(other_foot) <= INTERSECTION_FOOT_DISTANCE {
                 admit_point(point)
             } else {
                 Err(no_value)
@@ -957,6 +979,7 @@ impl<'surface, 'ctx, 'arena> SurfaceIntersection<'surface, 'ctx, 'arena> {
                 operands[side].foot_and_normal(point)
             },
             seed,
+            INTERSECTION_FOOT_DISTANCE,
         )?;
         Ok(match meeting {
             Some(Meeting::Crossing(point, _)) => {
@@ -1308,31 +1331,46 @@ fn intersection_point(
     Ok(intersection_point_with_tangent(supports, seed)?.map(|(point, _)| point))
 }
 
+/// The point where two surfaces meet or touch nearest `seed`, up to `reach` past
+/// their borders.
+fn intersection_point_within(
+    mut supports: [Support<'_, '_, '_>; 2],
+    seed: Point3,
+    reach: f64,
+) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+    let foot = |side: usize, point| supports[side].foot_and_normal(point);
+    Ok(meeting_near(SECTION_ITERATIONS, foot, seed, reach)?
+        .map(|(Meeting::Crossing(point, _) | Meeting::Contact { point, .. })| point))
+}
+
 fn intersection_point_with_tangent(
     mut supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
 ) -> Result<Option<(Point3, Option<Vector3>)>, EvaluationFailure<Point3>> {
     let foot = |side: usize, point| supports[side].foot_and_normal(point);
-    Ok(match meeting_near(SECTION_ITERATIONS, foot, seed)? {
-        Some(Meeting::Crossing(point, tangent)) => Some((point, Some(tangent))),
-        Some(Meeting::Contact {
-            point,
-            feet,
-            normal,
-        }) => {
-            let tangent = contact_tangent(&supports, feet, normal)?;
-            let on_both = tangent.is_some() || feet[0].distance(feet[1]) <= SECTION_RESIDUAL;
-            on_both.then_some((point, tangent))
-        }
-        None => None,
-    })
+    Ok(
+        match meeting_near(SECTION_ITERATIONS, foot, seed, INTERSECTION_FOOT_DISTANCE)? {
+            Some(Meeting::Crossing(point, tangent)) => Some((point, Some(tangent))),
+            Some(Meeting::Contact {
+                point,
+                feet,
+                normal,
+            }) => {
+                let tangent = contact_tangent(&supports, feet, normal)?;
+                let on_both = tangent.is_some() || feet[0].distance(feet[1]) <= SECTION_RESIDUAL;
+                on_both.then_some((point, tangent))
+            }
+            None => None,
+        },
+    )
 }
 
 enum Meeting {
     /// A point on both surfaces and the unit tangent of their intersection.
     Crossing(Point3, Vector3),
     /// The middle between two feet with one normal, not further apart than
-    /// [`CONTACT_GAP`].
+    /// [`CONTACT_GAP`]. Only along the surfaces can they be further apart, where
+    /// the search allows it.
     Contact {
         point: Point3,
         feet: [Point3; 2],
@@ -1341,12 +1379,20 @@ enum Meeting {
 }
 
 /// Where two surfaces meet nearest `seed`, within `iterations` steps. `foot`
-/// gives the closest point and the unit normal of one of the surfaces.
+/// gives the closest point and the unit normal of one of the surfaces. The
+/// place can be up to `reach` past the border of a surface. A contact has that
+/// room only where `reach` is longer than [`INTERSECTION_FOOT_DISTANCE`].
 fn meeting_near(
     iterations: usize,
     mut foot: impl FnMut(usize, Point3) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>>,
     seed: Point3,
+    reach: f64,
 ) -> Result<Option<Meeting>, EvaluationFailure<Point3>> {
+    let contact_reach = if reach > INTERSECTION_FOOT_DISTANCE {
+        reach
+    } else {
+        CONTACT_GAP
+    };
     let mut point = seed;
     let mut last_gap = f64::INFINITY;
     for _ in 0..iterations {
@@ -1362,7 +1408,8 @@ fn meeting_near(
         else {
             let gap = first.distance(second);
             point = offset(first, &[(0.5, difference(second, first))]);
-            if gap <= CONTACT_GAP {
+            let across = difference(second, first).dot(first_normal).abs();
+            if across <= CONTACT_GAP && gap <= contact_reach {
                 return Ok(Some(Meeting::Contact {
                     point,
                     feet: [first, second],
@@ -1370,7 +1417,25 @@ fn meeting_near(
                 }));
             }
             if gap > 0.5 * last_gap {
-                return Ok(None);
+                return Ok(super::normal_pair::alternate_projection(
+                    seed,
+                    iterations,
+                    Some(contact_reach),
+                    |second| SECTION_RESIDUAL.max(section_rounding(&[second], 1.0)),
+                    &mut foot,
+                )?
+                .and_then(|[(first, first_normal), (second, _)]| {
+                    let mid = offset(first, &[(0.5, difference(second, first))]);
+                    let across = difference(second, first).dot(first_normal).abs();
+                    (across <= CONTACT_GAP
+                        && first.distance(second) <= contact_reach
+                        && mid.distance(seed) <= contact_reach)
+                        .then_some(Meeting::Contact {
+                            point: mid,
+                            feet: [first, second],
+                            normal: first_normal,
+                        })
+                }));
             }
             last_gap = gap;
             continue;
@@ -1380,11 +1445,9 @@ fn meeting_near(
             difference(point, second).dot(second_normal),
             difference(point, seed).dot(tangent),
         ];
-        if residuals
-            .iter()
-            .all(|value| value.abs() <= SECTION_RESIDUAL)
-        {
-            let on_both = reaches(point, first) && reaches(point, second);
+        let residual_tol = SECTION_RESIDUAL.max(section_rounding(&[point, first, second], 1.0));
+        if residuals.iter().all(|value| value.abs() <= residual_tol) {
+            let on_both = point.distance(first) <= reach && point.distance(second) <= reach;
             return Ok(on_both.then_some(Meeting::Crossing(point, tangent)));
         }
         let changes = residuals.map(|residual| -residual);
@@ -1394,10 +1457,6 @@ fn meeting_near(
         point = offset(point, &step);
     }
     Ok(None)
-}
-
-fn reaches(point: Point3, foot: Point3) -> bool {
-    point.distance(foot) <= INTERSECTION_FOOT_DISTANCE
 }
 
 /// The direction in which two surfaces that touch at `feet` stay in contact:
@@ -2149,18 +2208,18 @@ fn anchored_rolling_ball_section(
             distances[1] - radius,
             difference(held, target).dot(tangent),
         ];
-        if residuals
-            .iter()
-            .all(|value| value.abs() <= SECTION_RESIDUAL)
-        {
+        let rounding = section_rounding(&[center, first, second], radius.abs());
+        let residual_tol = SECTION_RESIDUAL.max(rounding);
+        let plane_tol = SECTION_PLANE_RESIDUAL.max(rounding);
+        if residuals.iter().all(|value| value.abs() <= residual_tol) {
             return Ok(Some(RollingBallSection {
                 center,
                 contacts: [first, second],
             }));
         }
-        settled = (residuals[0].abs() <= SECTION_RESIDUAL
-            && residuals[1].abs() <= SECTION_RESIDUAL
-            && residuals[2].abs() <= SECTION_PLANE_RESIDUAL)
+        settled = (residuals[0].abs() <= residual_tol
+            && residuals[1].abs() <= residual_tol
+            && residuals[2].abs() <= plane_tol)
             .then_some(RollingBallSection {
                 center,
                 contacts: [first, second],
@@ -2174,10 +2233,42 @@ fn anchored_rolling_ball_section(
         }
         last_plane_residual = residuals[2];
         let changes = [-residuals[0], -residuals[1], -residuals[2] * plane_gain];
-        let Some(step) = normals.step(tangent, changes, SECTION_MIN_DETERMINANT) else {
+        if let Some(step) = normals.step(tangent, changes, SECTION_MIN_DETERMINANT) {
+            center = offset(center, &step);
+            continue;
+        }
+        if normals.cross().norm() >= SECTION_MIN_DETERMINANT {
             return Ok(None);
+        }
+        let [first_normal, second_normal] = normals.normals();
+        let sign = if first_normal.dot(second_normal) >= 0.0 {
+            1.0
+        } else {
+            -1.0
         };
-        center = offset(center, &step);
+        let normal_step = 0.5 * (changes[0] + sign * changes[1]);
+        let projected = Vector3::new(
+            tangent.x - first_normal.x * tangent.dot(first_normal),
+            tangent.y - first_normal.y * tangent.dot(first_normal),
+            tangent.z - first_normal.z * tangent.dot(first_normal),
+        );
+        let max_plane_step = radius.abs().max(1.0);
+        let plane_step = match unit(projected) {
+            Some(direction) if direction.dot(tangent).abs() >= PARALLEL_PLANE_COSINE => {
+                let raw = changes[2] / direction.dot(tangent);
+                if raw.is_finite() {
+                    (raw.clamp(-max_plane_step, max_plane_step), direction)
+                } else {
+                    (0.0, first_normal)
+                }
+            }
+            _ => (0.0, first_normal),
+        };
+        let next = offset(center, &[(normal_step, first_normal), plane_step]);
+        if !next.is_finite() {
+            return Ok(None);
+        }
+        center = next;
     }
     Ok(settled)
 }
@@ -3331,6 +3422,30 @@ mod tests {
     }
 
     #[test]
+    fn a_stated_reach_admits_a_point_past_a_border_but_not_off_a_surface() {
+        // Two flat patches with a slit of 0.01 between them.
+        let patch = |from: f64, to: f64, height: f64| {
+            let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+            let row = |x| vec![Point3::new(x, -1.0, height), Point3::new(x, 1.0, height)];
+            let rows = vec![row(from), row(to)];
+            let grid = NurbsPoleGrid::Polynomial { rows };
+            let surface = NurbsSurface::new(axis(), axis(), grid, false).unwrap();
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
+        };
+        let seed = Point3::new(0.004, 0.25, 0.002);
+        let near = |height, reach| {
+            let slit = [patch(-1.0, 0.0, 0.0), patch(0.01, 1.0, height)];
+            super::intersection_point_within(supports(&slit), seed, reach).unwrap()
+        };
+        let between = near(0.0, 0.02).unwrap();
+        assert!(distance(between, Point3::new(0.005, 0.25, 0.0)) < 1.0e-9);
+        assert_eq!(near(0.0, 0.005), None);
+        assert_eq!(near(0.0, super::INTERSECTION_FOOT_DISTANCE), None);
+        // The second patch lies above the first one.
+        assert_eq!(near(0.001, 0.02), None);
+    }
+
+    #[test]
     fn surfaces_that_touch_along_a_line_have_its_points_and_its_direction() {
         let round = cylinder(
             Vector3::new(0.0, 0.0, 1.0),
@@ -3959,5 +4074,114 @@ mod tests {
             }
             _ => panic!("expected 2-layer stacked offset over LinearSweep to unwrap to Sweep"),
         }
+    }
+
+    #[test]
+    fn section_between_parallel_planes_steps_from_an_off_center_seed() {
+        let radius = 5.0;
+        let bottom = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let top = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 2.0 * radius),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let supports = [&bottom, &top];
+        let seed = Point3::new(3.0, 4.0, radius + 1.0e-8);
+        let section = rolling_ball_section(
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
+            seed,
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .unwrap()
+        .expect("parallel planes at distance 2r have a rolling-ball section");
+        assert!((section.center.z - radius).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn section_between_planes_far_from_the_origin_settles() {
+        let shift = 2.0e6;
+        let origin = Point3::new(shift, -shift, shift);
+        let first_normal = unit(Vector3::new(1.0, 2.0, 2.0)).unwrap();
+        let second_normal = unit(Vector3::new(-2.0, 1.0, 2.0)).unwrap();
+        let first_plane = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                origin,
+                first_normal,
+                unit(Vector3::new(2.0, -1.0, 0.0)).unwrap(),
+            )
+            .unwrap(),
+        );
+        let second_plane = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                origin,
+                second_normal,
+                unit(Vector3::new(1.0, 2.0, 0.0)).unwrap(),
+            )
+            .unwrap(),
+        );
+        let supports = [&first_plane, &second_plane];
+        let tangent = unit(first_normal.cross(second_normal)).unwrap();
+        let radius = 5.0;
+        let seed = super::offset(
+            origin,
+            &[(radius + 0.5, first_normal), (radius - 0.5, second_normal)],
+        );
+        let section = rolling_ball_section(
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
+            seed,
+            tangent,
+            radius,
+        )
+        .unwrap()
+        .expect("planes far from origin still have a rolling-ball section");
+        for contact in section.contacts {
+            assert!((distance(section.center, contact) - radius).abs() < 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn section_between_parallel_planes_bounds_plane_step_for_nearly_normal_seed_tangent() {
+        let radius = 5.0;
+        let bottom = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let top = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 2.0 * radius),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let supports = [&bottom, &top];
+        let seed = Point3::new(3.0, 4.0, radius + 1.0e-8);
+        let nearly_normal = unit(Vector3::new(1.0e-11, 0.0, 1.0)).unwrap();
+        let section = rolling_ball_section(
+            |side, point| Ok(supports[side].nearest_point(point).map(FinitePoint3::get)),
+            seed,
+            nearly_normal,
+            radius,
+        )
+        .unwrap()
+        .expect("nearly normal seed tangent must still settle cleanly");
+        assert!(section.center.is_finite());
+        assert!((section.center.z - radius).abs() < 1.0e-9);
+        assert!((section.center.x - seed.x).abs() <= radius);
     }
 }

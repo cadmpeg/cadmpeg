@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-id topology in the CATIA `b5 03` short-frame family.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 type VertexComponentOutput = (HashMap<u32, usize>, Vec<usize>, bool);
 type LoopReferencesOutput = Option<(Vec<u32>, B5LoopMetadata, Vec<[i16; 3]>)>;
 
@@ -40,7 +42,7 @@ use body_groups::B5BodyGroup;
 use controls::{B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl};
 use surface_copy::{CopiedBase, SurfaceCopy};
 
-use super::vecmath::{add, components, coordinates, scale};
+use super::vecmath::{components, coordinates};
 use crate::analytic::charts::{ConeChart, CylinderPayload, SphereChart, TorusChart};
 use crate::analytic::{
     azimuth_sense, periodic_angular_range_is_valid, sphere_circle_chart_u,
@@ -61,6 +63,7 @@ use crate::layout::{
 use crate::solve::closed_walk::closes;
 use crate::wire;
 use crate::wire::bytes::{f64_le, f64_point, read_f64_array};
+use cadmpeg_ir::math::array::{add, scale};
 
 const EPS_B5_GRAPH_GEOMETRY: f64 = 1.0e-9;
 const EPS_B5_GRAPH_DEGENERATE: f64 = 1.0e-10;
@@ -890,7 +893,11 @@ pub(crate) fn parse(
     let first = graphs.next();
     let others = graphs.count();
     if others > 0 {
-        refusal.push_b5_graph_ambiguous(others + 1);
+        refusal.push_b5_graph_ambiguous(
+            others
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("catia b5 graph count overflow"))?,
+        );
         return Ok(None);
     }
     Ok(first)
@@ -919,7 +926,8 @@ fn topology_runs(
             graphs.push((range, graph));
         }
     }
-    refusal.push_b5_population_bounded(
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::B5Population,
         populations.bounded_runs,
         MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
     );
@@ -933,7 +941,7 @@ pub(in crate::families) fn parse_from_frames(
     scope: B5GraphScope,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
-    let records = records_from_frames(bytes, frames, None);
+    let records = records_from_frames(bytes, frames, None, Some(refusal));
     parse_from_records(ctx, bytes, &records, frames, scope, refusal)
 }
 
@@ -1133,7 +1141,8 @@ fn parse_from_records_with_class21(
             revolution_profiles.insert(*profile_curve, directrix);
         }
     }
-    let passes = WorkBudget::new(MAX_SURFACE_RESOLUTION_PASSES);
+    let wave_limit = records.len().max(MAX_SURFACE_RESOLUTION_PASSES);
+    let passes = WorkBudget::new(wave_limit);
     let mut copies = surface_copy::surface_copies(records, |id| by_id.get(&id).copied());
     let mut placed_copies = HashSet::new();
     let mut placed_profiles = BTreeMap::new();
@@ -1152,141 +1161,256 @@ fn parse_from_records_with_class21(
             record.family == 0xb5 && matches!(record.class, 0x2e | 0x30 | 0x37 | 0x38 | 0x3b)
         });
     if has_surface_fixpoint_candidates {
-        loop {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum SurfaceWork {
+            Alias(usize),
+            Copy(u32),
+            Offset(usize),
+            Supported(usize),
+        }
+
+        let alias_records: Vec<&B5Record> = records
+            .iter()
+            .filter(|record| surface_alias_target(record).is_some())
+            .collect();
+        let offset_records: Vec<&B5Record> = records
+            .iter()
+            .filter(|record| record.family == 0xb5 && record.class == 0x30)
+            .collect();
+        let supported_records: Vec<&B5Record> = records
+            .iter()
+            .filter(|record| record.family == 0xb5 && matches!(record.class, 0x37 | 0x3b))
+            .collect();
+        let mut dependents: HashMap<u32, Vec<SurfaceWork>> = HashMap::new();
+        let mut wave: Vec<SurfaceWork> = Vec::new();
+        let mut alias_resolved = HashMap::new();
+        for (index, &record) in alias_records.iter().enumerate() {
+            let item = SurfaceWork::Alias(index);
+            if let Some(target) = last_id(record.object_id, &mut alias_resolved, |id| {
+                surface_alias_target(by_id.get(&id)?)
+            }) {
+                dependents.entry(target).or_default().push(item);
+            }
+            wave.push(item);
+        }
+        for (&object_id, copy) in &copies {
+            let item = SurfaceWork::Copy(object_id);
+            if let CopiedBase::Surface(base) = &copy.base {
+                dependents.entry(*base).or_default().push(item);
+            }
+            wave.push(item);
+        }
+        for (index, &record) in offset_records.iter().enumerate() {
+            let item = SurfaceWork::Offset(index);
+            for reference in record_references(record) {
+                dependents.entry(reference).or_default().push(item);
+            }
+            wave.push(item);
+        }
+        for (index, &record) in supported_records.iter().enumerate() {
+            let item = SurfaceWork::Supported(index);
+            for reference in record_references(record) {
+                dependents.entry(reference).or_default().push(item);
+            }
+            wave.push(item);
+        }
+        while !wave.is_empty() {
             if !passes.charge() {
                 break;
             }
-            let mut changed =
-                resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces);
-            for (&object_id, copy) in &copies {
-                if surfaces
-                    .get(&object_id)
-                    .is_some_and(|surface| !unresolved_surface_candidate(surface))
-                {
-                    continue;
-                }
-                let surface = match &copy.base {
-                    CopiedBase::Ruled(surface) => copy.nurbs(surface).map(B5Surface::Nurbs),
-                    CopiedBase::Surface(base) => {
-                        let Some(source) = surfaces.get(base) else {
+            let mut changed_ids: Vec<u32> = Vec::new();
+            let mut next_wave: Vec<SurfaceWork> = Vec::new();
+            let mut queued: HashSet<SurfaceWork> = HashSet::new();
+            for item in wave {
+                match item {
+                    SurfaceWork::Alias(index) => {
+                        if resolve_surface_alias(
+                            alias_records[index],
+                            by_id,
+                            &mut alias_resolved,
+                            &mut surfaces,
+                            &mut conflicting_surfaces,
+                        ) {
+                            changed_ids.push(alias_records[index].object_id);
+                        }
+                    }
+                    SurfaceWork::Copy(object_id) => {
+                        let Some(copy) = copies.get(&object_id) else {
                             continue;
                         };
-                        if let B5Surface::Revolution { profile_curve, .. } = source {
-                            let Some(profile) = placed_profiles
-                                .get(profile_curve)
-                                .cloned()
-                                .or_else(|| {
-                                    let record = by_id.get(profile_curve)?;
-                                    swept_profile(record, by_id, &object_stream_pcurves)
-                                })
-                                .and_then(|profile| copy.profile(&profile))
-                            else {
+                        if surfaces
+                            .get(&object_id)
+                            .is_some_and(|surface| !unresolved_surface_candidate(surface))
+                        {
+                            continue;
+                        }
+                        let surface = match &copy.base {
+                            CopiedBase::Ruled(surface) => copy.nurbs(surface).map(B5Surface::Nurbs),
+                            CopiedBase::Surface(base) => {
+                                let Some(source) = surfaces.get(base) else {
+                                    continue;
+                                };
+                                if let B5Surface::Revolution { profile_curve, .. } = source {
+                                    let Some(profile) = placed_profiles
+                                        .get(profile_curve)
+                                        .cloned()
+                                        .or_else(|| {
+                                            let record = by_id.get(profile_curve)?;
+                                            swept_profile(record, by_id, &object_stream_pcurves)
+                                        })
+                                        .and_then(|profile| copy.profile(&profile))
+                                    else {
+                                        dependents.entry(*profile_curve).or_default().push(item);
+                                        continue;
+                                    };
+                                    placed_profiles.insert(object_id, profile);
+                                    changed_ids.push(object_id);
+                                }
+                                copy.surface(source, object_id)
+                            }
+                        };
+                        if let Some(surface) = surface {
+                            if merge_surface_candidate(
+                                &mut surfaces,
+                                &mut conflicting_surfaces,
+                                object_id,
+                                surface,
+                            ) == SurfaceMerge::Stored
+                            {
+                                placed_copies.insert(object_id);
+                                changed_ids.push(object_id);
+                            }
+                        }
+                    }
+                    SurfaceWork::Offset(index) => {
+                        let record = offset_records[index];
+                        let Some(offset) = parse_offset_surface(
+                            record,
+                            &surfaces,
+                            &extrusion_surfaces,
+                            by_id,
+                            &mut offset_supports,
+                        ) else {
+                            if let Some(fields) = parse_offset_surface_fields(record) {
+                                if let Some(cache) = by_id
+                                    .get(&fields.carrier_surface)
+                                    .and_then(|carrier| parse_offset_cache(carrier))
+                                {
+                                    dependents
+                                        .entry(cache.source_surface)
+                                        .or_default()
+                                        .push(item);
+                                }
+                                if let Some((support, _)) = first_offset_support(
+                                    fields.source_surface,
+                                    fields.distance,
+                                    by_id,
+                                    &mut offset_supports,
+                                ) {
+                                    dependents.entry(support).or_default().push(item);
+                                }
+                            }
+                            continue;
+                        };
+                        let carrier = if let Some(carrier) = surfaces.get(&offset.carrier_surface) {
+                            carrier.clone()
+                        } else {
+                            let Some(record) = by_id.get(&offset.carrier_surface) else {
                                 continue;
                             };
-                            placed_profiles.insert(object_id, profile);
+                            B5Surface::Unknown {
+                                family: record.family,
+                                class: record.class,
+                                payload: record.payload.clone(),
+                            }
+                        };
+                        let stored_carrier = merge_surface_candidate(
+                            &mut surfaces,
+                            &mut conflicting_surfaces,
+                            offset.carrier_surface,
+                            carrier.clone(),
+                        );
+                        if stored_carrier == SurfaceMerge::Conflict {
+                            continue;
                         }
-                        copy.surface(source, object_id)
+                        let stored = merge_surface_candidate(
+                            &mut surfaces,
+                            &mut conflicting_surfaces,
+                            record.object_id,
+                            carrier,
+                        );
+                        if stored == SurfaceMerge::Conflict {
+                            continue;
+                        }
+                        let metadata_changed =
+                            offset_surfaces.get(&record.object_id) != Some(&offset);
+                        offset_surfaces.insert(record.object_id, offset.clone());
+                        if stored_carrier == SurfaceMerge::Stored {
+                            changed_ids.push(offset.carrier_surface);
+                        }
+                        if stored == SurfaceMerge::Stored || metadata_changed {
+                            changed_ids.push(record.object_id);
+                        }
                     }
-                };
-                if let Some(surface) = surface {
-                    let stored = merge_surface_candidate(
-                        &mut surfaces,
-                        &mut conflicting_surfaces,
-                        object_id,
-                        surface,
-                    ) == SurfaceMerge::Stored;
-                    if stored {
-                        placed_copies.insert(object_id);
+                    SurfaceWork::Supported(index) => {
+                        let record = supported_records[index];
+                        let Some(construction) = parse_supported_surface(record) else {
+                            continue;
+                        };
+                        let Some(carrier) = surfaces.get(&construction.carrier_surface) else {
+                            continue;
+                        };
+                        if !supported_surface_parameters_match_carrier(
+                            &construction.parameters,
+                            carrier,
+                        ) {
+                            continue;
+                        }
+                        let carrier = carrier.clone();
+                        let stored = merge_surface_candidate(
+                            &mut surfaces,
+                            &mut conflicting_surfaces,
+                            record.object_id,
+                            carrier,
+                        );
+                        if stored == SurfaceMerge::Conflict {
+                            continue;
+                        }
+                        let mut changed = stored == SurfaceMerge::Stored;
+                        if supported_surface_pcurves_match(
+                            &construction,
+                            by_id,
+                            &a8_pcurve_supports,
+                        ) && construction
+                            .support_surfaces
+                            .iter()
+                            .all(|surface| surfaces.contains_key(surface))
+                        {
+                            let metadata_changed =
+                                supported_surfaces.get(&record.object_id) != Some(&construction);
+                            supported_surfaces.insert(record.object_id, construction);
+                            changed |= metadata_changed;
+                        }
+                        if changed {
+                            changed_ids.push(record.object_id);
+                        }
                     }
-                    changed |= stored;
                 }
             }
-            for record in records {
-                let Some(offset) = parse_offset_surface(
-                    record,
-                    &surfaces,
-                    &extrusion_surfaces,
-                    by_id,
-                    &mut offset_supports,
-                ) else {
-                    continue;
-                };
-                let carrier = if let Some(carrier) = surfaces.get(&offset.carrier_surface) {
-                    carrier.clone()
-                } else {
-                    let Some(record) = by_id.get(&offset.carrier_surface) else {
-                        continue;
-                    };
-                    B5Surface::Unknown {
-                        family: record.family,
-                        class: record.class,
-                        payload: record.payload.clone(),
+            for id in changed_ids {
+                if let Some(items) = dependents.get(&id) {
+                    for &item in items {
+                        if queued.insert(item) {
+                            next_wave.push(item);
+                        }
                     }
-                };
-                let stored_carrier = merge_surface_candidate(
-                    &mut surfaces,
-                    &mut conflicting_surfaces,
-                    offset.carrier_surface,
-                    carrier.clone(),
-                );
-                if stored_carrier == SurfaceMerge::Conflict {
-                    continue;
-                }
-                let stored = merge_surface_candidate(
-                    &mut surfaces,
-                    &mut conflicting_surfaces,
-                    record.object_id,
-                    carrier,
-                );
-                if stored == SurfaceMerge::Conflict {
-                    continue;
-                }
-                let metadata_changed = offset_surfaces.get(&record.object_id) != Some(&offset);
-                offset_surfaces.insert(record.object_id, offset);
-                changed |= stored == SurfaceMerge::Stored || metadata_changed;
-            }
-            for record in records {
-                let Some(construction) = parse_supported_surface(record) else {
-                    continue;
-                };
-                let Some(carrier) = surfaces.get(&construction.carrier_surface) else {
-                    continue;
-                };
-                if !supported_surface_parameters_match_carrier(&construction.parameters, carrier) {
-                    continue;
-                }
-                let carrier = carrier.clone();
-                let stored = merge_surface_candidate(
-                    &mut surfaces,
-                    &mut conflicting_surfaces,
-                    record.object_id,
-                    carrier,
-                );
-                if stored == SurfaceMerge::Conflict {
-                    continue;
-                }
-                changed |= stored == SurfaceMerge::Stored;
-                if supported_surface_pcurves_match(&construction, by_id, &a8_pcurve_supports)
-                    && construction
-                        .support_surfaces
-                        .iter()
-                        .all(|surface| surfaces.contains_key(surface))
-                {
-                    let metadata_changed =
-                        supported_surfaces.get(&record.object_id) != Some(&construction);
-                    supported_surfaces.insert(record.object_id, construction);
-                    changed |= metadata_changed;
                 }
             }
-            changed |=
-                resolve_surface_aliases(records, by_id, &mut surfaces, &mut conflicting_surfaces);
-            if !changed {
-                break;
-            }
+            wave = next_wave;
         }
     }
     if passes.exhausted() {
-        refusal.push_surface_resolution_bounded(MAX_SURFACE_RESOLUTION_PASSES);
+        refusal.push_surface_resolution_bounded(wave_limit);
     }
     copies.retain(|object_id, _| {
         placed_copies.contains(object_id)
@@ -1348,7 +1472,14 @@ fn parse_from_records_with_class21(
         }
         merge_pcurve_candidate(&mut pcurves, &mut conflicting_pcurves, candidate);
     }
-    curve_wrapper::complete_incidences(&edges, by_id, &pcurves, &mut parameter_incidences, refusal);
+    curve_wrapper::complete_incidences(
+        &edges,
+        by_id,
+        &surfaces,
+        &pcurves,
+        &mut parameter_incidences,
+        refusal,
+    );
     let stations = pcurve_stations(&parameter_incidences, by_id);
     let stations_of = |pcurve: u32| stations.get(&pcurve).map_or(&[][..], Vec::as_slice);
     for record in records
@@ -1398,8 +1529,11 @@ fn parse_from_records_with_class21(
             edge_parameter_incidences.insert(object_id, edge.parameter_incidences);
         }
     }
-    let implicit_pcurves =
+    let (implicit_pcurves, ambiguous_implicit_pcurves) =
         implicit_pcurve_bindings(records, by_id, &pcurves, &opaque_pcurves, &surfaces);
+    if ambiguous_implicit_pcurves > 0 {
+        refusal.push_b5_implicit_pcurves_ambiguous(ambiguous_implicit_pcurves);
+    }
     for pcurve in pcurves.values_mut() {
         pcurve.lifted_endpoints = if let (Some(surface), Some(first), Some(last)) = (
             surfaces.get(&pcurve.surface),
@@ -1452,14 +1586,8 @@ fn parse_from_records_with_class21(
     let source_face_count = records.iter().filter(|record| record.class == 0x5f).count();
     let mut loops = BTreeMap::new();
     for parsed in &parsed_loops {
-        let Some(loop_) = parse_loop(
-            parsed,
-            by_id,
-            &pcurves,
-            &opaque_pcurves,
-            &implicit_pcurves,
-            &surfaces,
-        ) else {
+        let Some(loop_) = parse_loop(parsed, by_id, &pcurves, &opaque_pcurves, &implicit_pcurves)
+        else {
             continue;
         };
         loops.insert(parsed.object_id, loop_);
@@ -1494,7 +1622,16 @@ fn parse_from_records_with_class21(
             faces.push(face);
         }
     }
-    if scope != B5GraphScope::Carriers && (faces.is_empty() || loops.is_empty()) {
+    let has_whole_face = faces.iter().any(|face| {
+        face.loops.is_empty()
+            && matches!(
+                surfaces.get(&face.surface),
+                Some(B5Surface::Sphere { .. } | B5Surface::Torus { .. })
+            )
+    });
+    if scope != B5GraphScope::Carriers
+        && (faces.is_empty() || (loops.is_empty() && !has_whole_face))
+    {
         return Ok(None);
     }
     let mut vertex_incidence_links = BTreeMap::new();
@@ -1643,39 +1780,32 @@ fn unresolved_surface_candidate(surface: &B5Surface) -> bool {
     )
 }
 
-fn resolve_surface_aliases(
-    records: &[B5Record],
+fn resolve_surface_alias(
+    record: &B5Record,
     by_id: &HashMap<u32, &B5Record>,
+    resolved: &mut HashMap<u32, Option<u32>>,
     surfaces: &mut BTreeMap<u32, B5Surface>,
     conflicts: &mut HashSet<u32>,
 ) -> bool {
-    let mut changed = false;
-    let mut resolved = HashMap::new();
-    for record in records {
-        if surface_alias_target(record).is_none() {
-            continue;
-        }
-        let target = last_id(record.object_id, &mut resolved, |id| {
-            surface_alias_target(by_id.get(&id)?)
-        });
-        let Some(target) = target else {
-            continue;
-        };
-        let Some(surface) = surfaces
-            .get(&target)
-            .filter(|surface| !unresolved_surface_candidate(surface))
-        else {
-            continue;
-        };
-        if surfaces.get(&record.object_id) == Some(surface) || conflicts.contains(&record.object_id)
-        {
-            continue;
-        }
-        let candidate = surface.clone();
-        changed |= merge_surface_candidate(surfaces, conflicts, record.object_id, candidate)
-            == SurfaceMerge::Stored;
+    if surface_alias_target(record).is_none() {
+        return false;
     }
-    changed
+    let Some(target) = last_id(record.object_id, resolved, |id| {
+        surface_alias_target(by_id.get(&id)?)
+    }) else {
+        return false;
+    };
+    let Some(surface) = surfaces
+        .get(&target)
+        .filter(|surface| !unresolved_surface_candidate(surface))
+    else {
+        return false;
+    };
+    if surfaces.get(&record.object_id) == Some(surface) || conflicts.contains(&record.object_id) {
+        return false;
+    }
+    merge_surface_candidate(surfaces, conflicts, record.object_id, surface.clone())
+        == SurfaceMerge::Stored
 }
 
 fn object_stream_pcurve_candidate(
@@ -1692,7 +1822,9 @@ fn object_stream_pcurve_candidate(
         distinct_knots: jet.knots(),
         multiplicities: ctx.alloc_filled(
             jet.sites.len(),
-            crate::families::a5a8::records::A8Pcurve::DEGREE + 1,
+            crate::families::a5a8::records::A8Pcurve::DEGREE
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("catia b5 pcurve degree overflow"))?,
             "catia_B5_object_pcurve_multiplicities",
         )?,
         control_points,
@@ -2045,20 +2177,23 @@ pub(in crate::families) fn parameter_incidence(record: &B5Record) -> Option<B5Pa
     if record.payload.get(position) != Some(&expected) {
         return None;
     }
-    position += 1;
-    let mut lanes = Vec::new();
-    for curve in references {
-        let parameter = f64_le(&record.payload, position)?;
-        let next = position.checked_add(8)?;
-        position = next;
-        let control = wire::bytes::compact_int(&record.payload, &mut position)?;
-        lanes.push(B5IncidenceLane {
+    let lane = record.payload.get(position.checked_add(1)?..)?;
+    let parsed = crate::families::stored_elements::incidence_lanes(
+        count,
+        lane,
+        |at| wire::bytes::compact_int(lane, at),
+        false,
+    )?;
+    let lanes = references
+        .into_iter()
+        .zip(parsed)
+        .map(|(curve, (parameter, control))| B5IncidenceLane {
             curve,
             parameter,
             control,
-        });
-    }
-    (position == record.payload.len()).then_some(B5ParameterIncidence {
+        })
+        .collect();
+    Some(B5ParameterIncidence {
         object_id: record.object_id,
         lanes,
     })
@@ -2070,7 +2205,7 @@ fn implicit_pcurve_bindings(
     pcurves: &BTreeMap<u32, B5Pcurve>,
     opaque_pcurves: &BTreeMap<u32, B5OpaquePcurve>,
     surfaces: &BTreeMap<u32, B5Surface>,
-) -> BTreeMap<u32, u32> {
+) -> (BTreeMap<u32, u32>, usize) {
     let mut bindings = BTreeMap::new();
     let mut ambiguous = HashSet::new();
     for record in records.iter().filter(|record| record.class == 0x62) {
@@ -2121,7 +2256,7 @@ fn implicit_pcurve_bindings(
         }
     }
     bindings.retain(|pcurve, _| !ambiguous.contains(pcurve));
-    bindings
+    (bindings, ambiguous.len())
 }
 
 pub(super) fn evaluate_pcurve(
@@ -2392,8 +2527,11 @@ fn bind_native_vertices(
                     continue;
                 };
 
+                let Some(index) = locus.combined_index(points.len()) else {
+                    continue;
+                };
                 tolerances
-                    .entry(locus.combined_index(points.len()))
+                    .entry(index)
                     .and_modify(|tolerance| {
                         if candidate > *tolerance {
                             *tolerance = candidate;
@@ -2548,8 +2686,17 @@ fn settle_occurrence_senses(
         _ => false,
     };
     if opposed {
+        if loop_
+            .members
+            .iter()
+            .any(|member| member.controls[0].checked_neg().is_none())
+        {
+            return;
+        }
         for member in &mut loop_.members {
-            member.controls[0] = -member.controls[0];
+            if let Some(negated) = member.controls[0].checked_neg() {
+                member.controls[0] = negated;
+            }
         }
     }
 }
@@ -2602,7 +2749,7 @@ fn parse_profile(record: &B5Record) -> Option<B5Profile> {
                 f64_le(&record.payload, b5_line_profile::PARAMETER_RANGE)?.get(),
                 f64_le(
                     &record.payload,
-                    b5_line_profile::PARAMETER_RANGE + std::mem::size_of::<f64>(),
+                    b5_line_profile::PARAMETER_RANGE.checked_add(std::mem::size_of::<f64>())?,
                 )?
                 .get(),
             ])?;
@@ -2628,7 +2775,7 @@ fn parse_profile(record: &B5Record) -> Option<B5Profile> {
                 f64_le(&record.payload, b5_arc_profile::PARAMETER_RANGE)?.get(),
                 f64_le(
                     &record.payload,
-                    b5_arc_profile::PARAMETER_RANGE + std::mem::size_of::<f64>(),
+                    b5_arc_profile::PARAMETER_RANGE.checked_add(std::mem::size_of::<f64>())?,
                 )?
                 .get(),
             ];
@@ -2854,15 +3001,20 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             )?;
             let u_range = IncreasingParameterInterval::new([
                 f64_le(&record.payload, b5_plane_payload::U_RANGE)?.get(),
-                f64_le(&record.payload, b5_plane_payload::U_RANGE + 8)?.get(),
+                f64_le(&record.payload, b5_plane_payload::U_RANGE.checked_add(8)?)?.get(),
             ])?;
             let v_range = IncreasingParameterInterval::new([
                 f64_le(&record.payload, b5_plane_payload::V_RANGE)?.get(),
-                f64_le(&record.payload, b5_plane_payload::V_RANGE + 8)?.get(),
+                f64_le(&record.payload, b5_plane_payload::V_RANGE.checked_add(8)?)?.get(),
             ])?;
             let frame = completed_frame(direction_u, direction_v)?;
             (f64_le(&record.payload, b5_plane_payload::FIXED_VALUES)?.get() == 1.0
-                && f64_le(&record.payload, b5_plane_payload::FIXED_VALUES + 8)?.get() == 1.0)
+                && f64_le(
+                    &record.payload,
+                    b5_plane_payload::FIXED_VALUES.checked_add(8)?,
+                )?
+                .get()
+                    == 1.0)
                 .then_some(B5Surface::Plane {
                     origin: f64_point(&record.payload, b5_plane_payload::ORIGIN)?,
                     frame,
@@ -2970,7 +3122,8 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 f64_le(
                     &record.payload,
                     position.checked_add(
-                        b5_revolution_carrier_tail::ANGULAR_RANGE + std::mem::size_of::<f64>(),
+                        b5_revolution_carrier_tail::ANGULAR_RANGE
+                            .checked_add(std::mem::size_of::<f64>())?,
                     )?,
                 )?
                 .get(),
@@ -2984,18 +3137,21 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 f64_le(
                     &record.payload,
                     position.checked_add(
-                        b5_revolution_carrier_tail::PROFILE_RANGE + std::mem::size_of::<f64>(),
+                        b5_revolution_carrier_tail::PROFILE_RANGE
+                            .checked_add(std::mem::size_of::<f64>())?,
                     )?,
                 )?
                 .get(),
             ];
-            let angular_scale = PositiveReal::new(
-                f64_le(
-                    &record.payload,
-                    position.checked_add(b5_revolution_carrier_tail::ANGULAR_SCALE)?,
-                )?
-                .get(),
-            )?;
+            let controls_start = position.checked_add(b5_revolution_carrier_tail::CONTROLS)?;
+            let angular_scale_at =
+                position.checked_add(b5_revolution_carrier_tail::ANGULAR_SCALE)?;
+            let one0_at = position.checked_add(b5_revolution_carrier_tail::ONE0)?;
+            let one1_at = position.checked_add(b5_revolution_carrier_tail::ONE1)?;
+            let zero_at = position.checked_add(b5_revolution_carrier_tail::ZERO)?;
+            let terminal_at = position.checked_add(b5_revolution_carrier_tail::TERMINAL)?;
+            let angular_scale =
+                PositiveReal::new(f64_le(&record.payload, angular_scale_at)?.get())?;
             let reference_x = read_f64_array::<3>(
                 &record.payload,
                 position.checked_add(b5_revolution_carrier_tail::REFERENCE_X)?,
@@ -3011,11 +3167,8 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 position.checked_add(b5_revolution_carrier_tail::AXIS)?,
             )?
             .map(FiniteReal::get);
-            (record.payload.get(
-                position + b5_revolution_carrier_tail::CONTROLS
-                    ..position + b5_revolution_carrier_tail::ANGULAR_SCALE,
-            ) == Some(&[0x05, 0x05]))
-            .then_some(())?;
+            (record.payload.get(controls_start..angular_scale_at) == Some(&[0x05, 0x05]))
+                .then_some(())?;
             let frame = OrthonormalFrame3::right_handed_euclidean_1e12(
                 UnitVector3::new(Vector3::from(axis_direction))?,
                 ExactUnitVector3::new(reference_x)?.into(),
@@ -3026,16 +3179,10 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             let [lower, upper] = angular_range.endpoints();
             (upper / angular_scale.get() - lower / angular_scale.get()
                 <= std::f64::consts::TAU + REVOLUTION_SPAN_TOLERANCE
-                && f64_le(&record.payload, position + b5_revolution_carrier_tail::ONE0)?.get()
-                    == 1.0
-                && f64_le(&record.payload, position + b5_revolution_carrier_tail::ONE1)?.get()
-                    == 1.0
-                && f64_le(&record.payload, position + b5_revolution_carrier_tail::ZERO)?.get()
-                    == 0.0
-                && record
-                    .payload
-                    .get(position + b5_revolution_carrier_tail::TERMINAL)
-                    == Some(&0x01))
+                && f64_le(&record.payload, one0_at)?.get() == 1.0
+                && f64_le(&record.payload, one1_at)?.get() == 1.0
+                && f64_le(&record.payload, zero_at)?.get() == 0.0
+                && record.payload.get(terminal_at) == Some(&0x01))
             .then_some(B5Surface::Revolution {
                 profile_curve,
                 axis_origin: f64_point(&record.payload, position)?,
@@ -3121,14 +3268,14 @@ fn surface_alias_target(record: &B5Record) -> Option<u32> {
         return extended_fillet_result(record);
     }
     (record.family == 0xb5 && matches!(record.class, 0x2e | 0x38)).then_some(())?;
-    let mut position = 0;
+    let mut position: usize = 0;
     if record.payload.first() == Some(&0x81) {
-        position += 1;
+        position = position.checked_add(1)?;
     }
     let target = wire::tokens::object_ref(&record.payload, &mut position)?;
     if record.class == 0x38 {
         (record.payload.get(position..) == Some(&[0x05, 0x05, 0x09])).then_some(())?;
-        position += 3;
+        position = position.checked_add(3)?;
     }
     (position == record.payload.len()).then_some(target)
 }
@@ -3159,11 +3306,11 @@ fn parse_offset_surface_fields(record: &B5Record) -> Option<B5OffsetSurface> {
     let carrier_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let source_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let distance = f64_le(&record.payload, position)?;
-    position += 8;
+    position = position.checked_add(8)?;
     let carrier_kind = B5OffsetCarrierKind::from_byte(*record.payload.get(position)?)?;
-    position += 1;
+    position = position.checked_add(1)?;
     let [u0, u1, v0, v1] = read_f64_array::<4>(&record.payload, position)?.map(FiniteReal::get);
-    position += 32;
+    position = position.checked_add(32)?;
     (position == record.payload.len()).then_some(())?;
     Some(B5OffsetSurface {
         object_id: record.object_id,
@@ -3469,13 +3616,9 @@ fn analytic_offset_kind(
     let relative_close = |left: f64, right: f64| {
         (left - right).abs() <= RELATIVE_TOLERANCE * left.abs().max(right.abs())
     };
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left.into_iter().zip(right).map(|(a, b)| a * b).sum::<f64>()
-    };
-    let difference = |left: [f64; 3], right: [f64; 3]| {
-        [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
-    };
-    let length = |value: [f64; 3]| value[0].hypot(value[1]).hypot(value[2]);
+    let dot = cadmpeg_ir::math::array::dot;
+    let difference = cadmpeg_ir::math::array::sub;
+    let length = cadmpeg_ir::math::array::norm;
     let parallel = |left: [f64; 3], right: [f64; 3]| relative_close(dot(left, right).abs(), 1.0);
     let projected_distance_close = |measured: f64, expected: f64, delta_length: f64| {
         (measured - expected).abs()
@@ -3639,7 +3782,7 @@ fn parse_offset_cache(record: &B5Record) -> Option<B5OffsetCache> {
     let mut position = 1;
     let source_surface = wire::tokens::object_ref(&record.payload, &mut position)?;
     let [distance, u0, v0, u1, v1] = read_f64_array::<5>(&record.payload, position)?;
-    position += 40;
+    position = position.checked_add(40)?;
     (position == record.payload.len() && u0 < u1 && v0 < v1).then_some(B5OffsetCache {
         source_surface,
         distance,
@@ -3755,7 +3898,7 @@ fn extrusion_carrier(record: &B5Record) -> Option<B5ExtrusionCarrier> {
     let mut position = 1;
     let directrix_id = wire::tokens::object_ref(&record.payload, &mut position)?;
     let values = read_f64_array::<9>(&record.payload, position)?.map(FiniteReal::get);
-    position += 72;
+    position = position.checked_add(72)?;
     (values[5].to_bits() == 1.0f64.to_bits() && values[6].to_bits() == 0.0f64.to_bits())
         .then_some(())?;
     Some(B5ExtrusionCarrier {
@@ -3857,12 +4000,13 @@ fn parse_surface_curve_directrix(
             .then_some(())?;
         let mut position = 1;
         let pcurve = wire::tokens::object_ref(&record.payload, &mut position)?;
-        if record.payload.get(position..position + 2) != Some(&[0x81, 0x01]) {
+        let tag_end = position.checked_add(2)?;
+        if record.payload.get(position..tag_end) != Some(&[0x81, 0x01]) {
             return None;
         }
-        position += 2;
+        position = tag_end;
         let [start, end, zero] = read_f64_array::<3>(&record.payload, position)?;
-        position += 24;
+        position = position.checked_add(24)?;
         let interval = IncreasingParameterInterval::new([start.get(), end.get()])?;
         if record.payload.get(position..) != Some(&[0x01])
             || zero.get().to_bits() != 0.0f64.to_bits()
@@ -3904,15 +4048,15 @@ fn parse_offset_curve_directrix(
         let source_parameter_range = IncreasingParameterInterval::new(
             read_f64_array::<2>(&record.payload, position)?.map(FiniteReal::get),
         )?;
-        position += 16;
+        position = position.checked_add(16)?;
         if record.payload.get(position) != Some(&0x05) {
             return None;
         }
-        position += 1;
+        position = position.checked_add(1)?;
         let [distance, x, y, z, start, end] = read_f64_array::<6>(&record.payload, position)?;
         let [x, y, z, start, end] = [x, y, z, start, end].map(FiniteReal::get);
         let parameter_range = IncreasingParameterInterval::new([start, end])?;
-        position += 48;
+        position = position.checked_add(48)?;
         let source_record = records.get(&source_id)?;
         if !((source_record.family == 0xb5 && source_record.class == 0x24)
             || is_class25_directrix(source_record))
@@ -4289,7 +4433,7 @@ fn lift_pcurve_endpoints(
     })())
 }
 
-fn surface_point(
+pub(super) fn surface_point(
     surface: &B5Surface,
     profiles: &BTreeMap<u32, B5Profile>,
     [u, v]: [f64; 2],
@@ -4683,8 +4827,11 @@ fn great_circle_fields(bytes: &[u8]) -> Option<GreatCircleFields> {
             let u = bytes.get(reflected::U_EXPRESSION..reflected::V_SELECTOR_TAG)?;
             let v = bytes.get(reflected::V_EXPRESSION..)?;
             let selector = |tag: usize, values: [f64; 3]| {
-                bytes.get(tag..tag + 2) == Some(&reflected::U_SELECTOR_TAG_VALUE)
-                    && read_f64_array::<3>(bytes, tag + 2)
+                let Some(value_at) = tag.checked_add(2) else {
+                    return false;
+                };
+                bytes.get(tag..value_at) == Some(&reflected::U_SELECTOR_TAG_VALUE)
+                    && read_f64_array::<3>(bytes, value_at)
                         .is_some_and(|stored| stored.map(FiniteReal::get) == values)
             };
             (u == v
@@ -4694,14 +4841,15 @@ fn great_circle_fields(bytes: &[u8]) -> Option<GreatCircleFields> {
         }
         _ => return None,
     };
-    let circle_tag = principal::CIRCLE_TAG - principal::AFFINE_TAG;
+    let circle_tag = principal::CIRCLE_TAG.checked_sub(principal::AFFINE_TAG)?;
+    let circle_at = circle_tag.checked_add(1)?;
     (expression.get(..2) == Some(&principal::AFFINE_TAG_VALUE)
-        && expression.get(circle_tag..circle_tag + 1) == Some(&principal::CIRCLE_TAG_VALUE))
+        && expression.get(circle_tag..circle_at) == Some(&principal::CIRCLE_TAG_VALUE))
     .then_some(())?;
     Some(GreatCircleFields {
         bounds: read_f64_array::<4>(bytes, 0)?,
         affine: read_f64_array::<3>(expression, 2)?,
-        circle: read_f64_array::<5>(expression, circle_tag + 1)?,
+        circle: read_f64_array::<5>(expression, circle_at)?,
         reflected: bytes.len() == reflected::LEN,
     })
 }
@@ -4716,9 +4864,10 @@ fn parse_opaque_pcurve_surface(record: &B5Record) -> Option<u32> {
         0x1a => {
             (record.payload.len() == position.checked_add(74)?).then_some(())?;
             read_f64_array::<2>(&record.payload, position)?;
-            position += 16;
-            (record.payload.get(position..position + 2) == Some(&[0x05, 0x05])).then_some(())?;
-            read_f64_array::<7>(&record.payload, position + 2)?;
+            position = position.checked_add(16)?;
+            let floats_at = position.checked_add(2)?;
+            (record.payload.get(position..floats_at) == Some(&[0x05, 0x05])).then_some(())?;
+            read_f64_array::<7>(&record.payload, floats_at)?;
         }
         0x1d => {
             great_circle_fields(record.payload.get(position..)?)?;
@@ -4853,11 +5002,13 @@ fn records_from_frames(
     bytes: &[u8],
     frames: &[ObjectFrame],
     budget: Option<&WorkBudget>,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Vec<B5Record> {
     if budget.is_some_and(|budget| !budget.charge_by(frames.len())) {
         return Vec::new();
     }
-    let Some((mut records, candidates)) = topology_records_and_candidates(bytes, frames, None)
+    let Some((mut records, candidates)) =
+        topology_records_and_candidates(bytes, frames, None, refusal)
     else {
         return Vec::new();
     };
@@ -4868,8 +5019,10 @@ fn records_from_indexed_frames(
     bytes: &[u8],
     frames: &[ObjectFrame],
     budget: Option<&WorkBudget>,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Option<Vec<B5Record>> {
-    let (mut records, candidates) = topology_records_and_candidates(bytes, frames, budget)?;
+    let (mut records, candidates) =
+        topology_records_and_candidates(bytes, frames, budget, refusal)?;
     let records = admit_dependency_records(bytes, &mut records, &candidates, budget);
     if budget.is_some_and(WorkBudget::exhausted) {
         None
@@ -4939,9 +5092,11 @@ fn topology_records_and_candidates(
     bytes: &[u8],
     frames: &[ObjectFrame],
     record_budget: Option<&WorkBudget>,
+    refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> Option<(Vec<B5Record>, DependencyCandidates)> {
     let mut records = Vec::<(usize, B5Record)>::new();
     let mut seen = HashMap::<u32, ObjectFrame>::new();
+    let mut conflicting = HashSet::<u32>::new();
     let mut candidates = DependencyCandidates::with_capacity(frames.len());
     for frame in frames {
         if is_reference_dependency_class(frame.family, frame.class) {
@@ -4955,21 +5110,38 @@ fn topology_records_and_candidates(
         if record_budget.is_some_and(|budget| !budget.charge()) {
             return None;
         }
+        if conflicting.contains(&frame.object_id) {
+            continue;
+        }
         if let Some(previous) = seen.get(&frame.object_id) {
-            if previous.class == frame.class {
-                let left = previous.payload(bytes);
-                let right = frame.payload(bytes);
-
-                if left == right {
-                    continue;
-                }
+            if previous.class == frame.class && previous.payload(bytes) == frame.payload(bytes) {
+                continue;
             }
+            conflicting.insert(frame.object_id);
+            continue;
         }
         let Some(record) = record_from_frame(bytes, frame) else {
             continue;
         };
         seen.insert(frame.object_id, *frame);
         records.push((frame.end, record));
+    }
+    if !conflicting.is_empty() {
+        records.retain(|(_, record)| !conflicting.contains(&record.object_id));
+        candidates.retain(|object_id, _| !conflicting.contains(object_id));
+        if let Some(refusal) = refusal {
+            let mut ids: Vec<u32> = conflicting.into_iter().collect();
+            ids.sort_unstable();
+            refusal.push_counted(
+                crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous,
+                cadmpeg_core::decode::u64_from_index(ids.len()),
+                format!(
+                    "{} duplicate B5 topology object id(s) carry conflicting payloads and were dropped: {}.",
+                    ids.len(),
+                    cadmpeg_core::text::NamedCount::of(&ids)
+                ),
+            );
+        }
     }
     records.sort_unstable_by(|(left_end, left), (right_end, right)| {
         left_end
@@ -5137,8 +5309,10 @@ fn retain_result_faces(
         let Some((&surface, bounds)) = face.references.split_first() else {
             continue;
         };
-        if stream
-            .get(frame.start + 1)
+        if frame
+            .start
+            .checked_add(1)
+            .and_then(|offset| stream.get(offset))
             .is_some_and(|flag| flag & DATUM_FACE_FLAG != 0)
             || axis_faces.contains(&(frame.object_id, surface))
         {
@@ -5195,7 +5369,8 @@ pub(in crate::families) fn object_stream_populations<'stream>(
         }
         owned_populations.insert(range.start, population);
     }
-    refusal.push_b5_population_bounded(
+    refusal.push_bounded(
+        crate::nurbs::BoundedScanKind::B5Population,
         stream_populations.bounded_runs,
         MAX_ATTACHED_GEOMETRY_PER_STREAM_BYTE,
     );
@@ -5279,6 +5454,7 @@ pub(in crate::families) fn select_object_stream_population(
     streams: &[impl AsRef<[u8]>],
     shown: &HashSet<u32>,
     budget: Option<&WorkBudget>,
+    mut refusal: Option<&mut crate::nurbs::LaneRefusals>,
 ) -> ObjectStreamSelection {
     let mut stream_ranges = Vec::new();
     for stream in streams {
@@ -5301,14 +5477,26 @@ pub(in crate::families) fn select_object_stream_population(
             return exhausted();
         };
         stream_datum_faces.push(datum_faces);
-        let mut frame_cursor = 0;
+        let mut frame_cursor: usize = 0;
         for range in ranges {
-            while frame_cursor < frames.len() && frames[frame_cursor].start < range.start {
-                frame_cursor += 1;
+            while frames
+                .get(frame_cursor)
+                .is_some_and(|frame| frame.start < range.start)
+            {
+                let Some(next) = frame_cursor.checked_add(1) else {
+                    return exhausted();
+                };
+                frame_cursor = next;
             }
             let frame_start = frame_cursor;
-            while frame_cursor < frames.len() && frames[frame_cursor].end <= range.end {
-                frame_cursor += 1;
+            while frames
+                .get(frame_cursor)
+                .is_some_and(|frame| frame.end <= range.end)
+            {
+                let Some(next) = frame_cursor.checked_add(1) else {
+                    return exhausted();
+                };
+                frame_cursor = next;
             }
             let frame_range = frame_start..frame_cursor;
             let topology = frames[frame_range.clone()]
@@ -5349,7 +5537,12 @@ pub(in crate::families) fn select_object_stream_population(
         let mut census_records = Vec::new();
         for run in &runs {
             let frames = run_frames(run);
-            let records = records_from_frames(streams[run.stream_index].as_ref(), frames, budget);
+            let records = records_from_frames(
+                streams[run.stream_index].as_ref(),
+                frames,
+                budget,
+                refusal.as_deref_mut(),
+            );
             if budget.is_some_and(WorkBudget::exhausted) {
                 return exhausted();
             }
@@ -5364,9 +5557,12 @@ pub(in crate::families) fn select_object_stream_population(
     let selected = &runs[selected_index];
     let selected_stream = streams[selected.stream_index].as_ref();
     let selected_frames = run_frames(selected);
-    let Some(selected_records) =
-        records_from_indexed_frames(selected_stream, selected_frames, budget)
-    else {
+    let Some(selected_records) = records_from_indexed_frames(
+        selected_stream,
+        selected_frames,
+        budget,
+        refusal.as_deref_mut(),
+    ) else {
         return exhausted();
     };
     let mut census_records = Vec::new();
@@ -5385,7 +5581,12 @@ pub(in crate::families) fn select_object_stream_population(
             continue;
         }
         let frames = run_frames(run);
-        let records = records_from_frames(streams[run.stream_index].as_ref(), frames, budget);
+        let records = records_from_frames(
+            streams[run.stream_index].as_ref(),
+            frames,
+            budget,
+            refusal.as_deref_mut(),
+        );
         if budget.is_some_and(WorkBudget::exhausted) {
             return exhausted();
         }
@@ -5402,13 +5603,28 @@ pub(in crate::families) fn select_object_stream_population(
     let mut frames = Vec::new();
     for frame in selected_frames {
         let mut frame = *frame;
-        frame.start -= selected.range.start;
-        frame.end -= selected.range.start;
+        let (Some(start), Some(end)) = (
+            frame.start.checked_sub(selected.range.start),
+            frame.end.checked_sub(selected.range.start),
+        ) else {
+            return ObjectStreamSelection::Unselected {
+                run_count,
+                census_records,
+            };
+        };
+        frame.start = start;
+        frame.end = end;
         frames.push(frame);
     }
     let mut records = selected_records;
     for record in &mut records {
-        record.offset -= selected.range.start;
+        let Some(offset) = record.offset.checked_sub(selected.range.start) else {
+            return ObjectStreamSelection::Unselected {
+                run_count,
+                census_records,
+            };
+        };
+        record.offset = offset;
     }
     if topology {
         let stream_runs = runs
@@ -5419,7 +5635,7 @@ pub(in crate::families) fn select_object_stream_population(
         let attached = attached_geometry(selected_stream, selected_frames, &lone);
         if !attached.is_empty() {
             attach_frames(selected_stream, &attached, &mut source, &mut frames);
-            records = records_from_frames(&source, &frames, None);
+            records = records_from_frames(&source, &frames, None, None);
         }
     }
     ObjectStreamSelection::Selected {
@@ -5468,12 +5684,16 @@ impl<'stream> StreamPopulations<'stream> {
         if isolated.is_empty() {
             return std::borrow::Cow::Borrowed(run);
         }
-        let attached = isolated
+        let Some(remaining) = isolated
             .iter()
-            .map(|frame| frame.end - frame.start)
-            .sum::<usize>();
-        let Some(remaining) = self.attach_allowance.checked_sub(attached) else {
-            self.bounded_runs += 1;
+            .try_fold(0usize, |total, frame| {
+                total.checked_add(frame.end.checked_sub(frame.start)?)
+            })
+            .and_then(|attached| self.attach_allowance.checked_sub(attached))
+        else {
+            if let Some(next) = self.bounded_runs.checked_add(1) {
+                self.bounded_runs = next;
+            }
             return std::borrow::Cow::Borrowed(run);
         };
         self.attach_allowance = remaining;
@@ -5579,7 +5799,13 @@ fn surface_reference(class: u8, payload: &[u8]) -> Option<u32> {
 }
 
 fn record_from_frame_accepts(bytes: &[u8], frame: &ObjectFrame) -> bool {
-    frame.family != 0xa8 || frame.class != 0x25 || bytes.get(frame.start + 1) == Some(&0x03)
+    frame.family != 0xa8
+        || frame.class != 0x25
+        || frame
+            .start
+            .checked_add(1)
+            .and_then(|offset| bytes.get(offset))
+            == Some(&0x03)
 }
 
 fn record_references(record: &B5Record) -> impl Iterator<Item = u32> + '_ {
@@ -5662,7 +5888,24 @@ fn parse_face(
     let references = &record.references;
     let &surface = references.first()?;
     if !surfaces.contains_key(&surface) {
-        return None;
+        // Keep faces with unreadable surfaces so transfer_groups can withhold just this face
+        // instead of failing completeness for the entire body group.
+        let mut loop_ids = Vec::new();
+        for &reference in &references[1..] {
+            if loops
+                .get(&reference)
+                .is_none_or(|loop_| loop_.surface != surface)
+            {
+                return None;
+            }
+            loop_ids.push(reference);
+        }
+        return (!loop_ids.is_empty()).then_some(B5Face {
+            object_id: record.object_id,
+            surface,
+            loops: loop_ids,
+            terminal_control: record.terminal_control,
+        });
     }
     canonical_surface_id_cached(surface_aliases, surface, canonical_aliases)?;
     let mut loop_ids = Vec::new();
@@ -5770,12 +6013,8 @@ fn parse_loop(
     parsed_pcurves: &BTreeMap<u32, B5Pcurve>,
     opaque_pcurves: &BTreeMap<u32, B5OpaquePcurve>,
     implicit_pcurves: &BTreeMap<u32, u32>,
-    surfaces: &BTreeMap<u32, B5Surface>,
 ) -> Option<B5Loop> {
     let surface = record.surface;
-    if !surfaces.contains_key(&surface) {
-        return None;
-    }
     for member in &record.members {
         if (parsed_pcurves
             .get(&member.pcurve)
@@ -5794,13 +6033,12 @@ fn parse_loop(
 
 pub(in crate::families) fn parse_loop_record(record: &B5Record) -> Option<B5Loop> {
     let (references, metadata, edge_controls) = loop_references_and_metadata(record)?;
-    let &surface = references.last()?;
-    let pairs = &references[..references.len() - 1];
-    if pairs.len() / 2 != edge_controls.len() {
+    let (&surface, pairs) = references.split_last()?;
+    let pair_chunks = pairs.chunks_exact(2);
+    if !pair_chunks.remainder().is_empty() || pair_chunks.len() != edge_controls.len() {
         return None;
     }
-    let members = pairs
-        .chunks_exact(2)
+    let members = pair_chunks
         .zip(edge_controls)
         .map(|(pair, controls)| B5LoopMember {
             pcurve: pair[0],
@@ -5822,13 +6060,13 @@ fn loop_references_and_metadata(record: &B5Record) -> LoopReferencesOutput {
     }
     let mut position = 0;
     let count = counted_cardinality(&record.payload, &mut position)?;
-    if count < 3 || count % 2 == 0 {
+    if count < 3 || count.checked_rem(2) == Some(0) {
         return None;
     }
     let references = (0..count)
         .map(|_| wire::tokens::object_ref(&record.payload, &mut position))
         .collect::<Option<Vec<_>>>()?;
-    let edge_count = (count - 1) / 2;
+    let edge_count = count.checked_sub(1)?.checked_div(2)?;
     if counted_cardinality(&record.payload, &mut position) != Some(edge_count) {
         return None;
     }
@@ -5870,7 +6108,11 @@ fn loop_metadata(bytes: &[u8], edge_count: usize) -> Option<(B5LoopMetadata, Vec
                 controls[1..].copy_from_slice(extended.get(
                     b5_loop_numeric_terminal::TRAILING_CONTROLS..b5_loop_numeric_terminal::BOUNDS,
                 )?);
-                if controls.iter().any(|control| control % 4 != 1) || controls[5] != 0x01 {
+                if controls
+                    .iter()
+                    .any(|control| control.checked_rem(4) != Some(1))
+                    || controls[5] != 0x01
+                {
                     return None;
                 }
                 let mut view = View::over_retained(extended);
@@ -5922,8 +6164,8 @@ fn loop_metadata(bytes: &[u8], edge_count: usize) -> Option<(B5LoopMetadata, Vec
 fn counted_cardinality(bytes: &[u8], position: &mut usize) -> Option<usize> {
     let lead = *bytes.get(*position)?;
     if lead >= 0x80 {
-        *position += 1;
-        Some(usize::from(lead - 0x80))
+        *position = position.checked_add(1)?;
+        Some(usize::from(lead.checked_sub(0x80)?))
     } else {
         usize::try_from(wire::tokens::object_ref(bytes, position)?).ok()
     }

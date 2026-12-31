@@ -45,7 +45,7 @@ fn made_history(source: &str, oldest: i64) -> AsmHistory {
     history(id.clone(), 0, None, false, states.into())
 }
 
-fn producers(sources: &[Option<&str>]) -> BTreeSet<u32> {
+fn producers(known: bool, sources: &[Option<&str>]) -> BTreeSet<u32> {
     let scope = |kind, record: u32, state, previous| {
         history_scope(
             &format!("{STREAM}:design-parameter-scope#{record}"),
@@ -56,7 +56,7 @@ fn producers(sources: &[Option<&str>]) -> BTreeSet<u32> {
         )
     };
     let mut stitch = scope(DesignFeatureKind::SurfaceStitch, 300, 9, 2);
-    stitch.identity_history = Some("a.smbh".to_owned());
+    stitch.identity_history = known.then(|| "a.smbh".to_owned());
     let operands = sources
         .iter()
         .zip(31..)
@@ -108,10 +108,13 @@ fn producers(sources: &[Option<&str>]) -> BTreeSet<u32> {
 
 #[test]
 fn a_feature_consumes_the_maker_of_an_operand_body_in_the_history_of_that_operand() {
-    assert_eq!(producers(&[None]), BTreeSet::from([100]));
-    assert_eq!(producers(&[Some("b.smbh")]), BTreeSet::from([200]));
+    assert_eq!(producers(true, &[None]), BTreeSet::from([100]));
+    assert_eq!(producers(true, &[Some("b.smbh")]), BTreeSet::from([200]));
     assert_eq!(
-        producers(&[None, Some("b.smbh")]),
+        producers(true, &[None, Some("b.smbh")]),
         BTreeSet::from([100, 200])
     );
+    assert_eq!(producers(false, &[None]), BTreeSet::new());
+    assert_eq!(producers(false, &[Some("a.smbh")]), BTreeSet::from([100]));
+    assert_eq!(producers(false, &[Some("b.smbh")]), BTreeSet::from([200]));
 }

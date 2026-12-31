@@ -143,7 +143,11 @@ fn polyline_nurbs(ctx: &DecodeContext<'_>, points: &[[f64; 2]]) -> ProfileEntity
 
 fn polygon(ctx: &DecodeContext<'_>, points: &[[f64; 2]]) -> ExtrusionProfile {
     (0..points.len())
-        .map(|index| line(ctx, points[index], points[(index + 1) % points.len()]))
+        .filter_map(|index| {
+            let start = points[index];
+            let end = points[(index + 1) % points.len()];
+            (start != end).then(|| line(ctx, start, end))
+        })
         .collect()
 }
 

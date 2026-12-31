@@ -517,6 +517,35 @@ pub fn vertex_parameters(
     Ok(last.map(|last| [first, last]))
 }
 
+/// The largest finite distance from each vertex in `points` to `curve` at its
+/// corresponding parameter in `params`. Returns `0.0` where neither evaluation
+/// yields a finite point.
+///
+/// # Errors
+///
+/// Returns a resource-limit error where curve evaluation exhausts a ceiling of
+/// the session `ctx`.
+pub fn worst_endpoint_offset(
+    ctx: &DecodeContext<'_>,
+    index: &ModelIndex<'_>,
+    curve: &CurveId,
+    points: [Point3; 2],
+    params: [f64; 2],
+) -> Result<f64, CodecError> {
+    let mut worst = 0.0f64;
+    for (point, parameter) in points.into_iter().zip(params) {
+        if let Some(foot) = finite_or_refusal(super::model_curve_point_by_id(
+            EvaluationAdmission::Decode(ctx),
+            index,
+            curve,
+            parameter,
+        ))? {
+            worst = worst.max(foot.get().distance(point));
+        }
+    }
+    Ok(worst)
+}
+
 /// The point where `curve` starts over `range`, and the distance from it to
 /// the point where the curve ends. The curve closes over `range` where that
 /// distance is within the tolerance of the edge.
@@ -544,6 +573,89 @@ pub fn closure<'ctx, 'arena: 'ctx>(
 pub fn closes_within_rounding(start: Point3, gap: f64) -> bool {
     let scale = start.distance(Point3::new(0.0, 0.0, 0.0)).max(1.0);
     gap <= scale * (f64::EPSILON * 1024.0)
+}
+
+/// Whether `geometry` (bare or under `Transformed`) is one of the five
+/// analytic curve kinds: line, circle, ellipse, parabola, or hyperbola.
+#[must_use]
+pub fn is_analytic_curve(geometry: &SolvedCurveGeometry) -> bool {
+    matches!(
+        geometry.unplaced(),
+        SolvedCurveGeometry::Line(_)
+            | SolvedCurveGeometry::Circle(_)
+            | SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+    )
+}
+
+/// World-space projection of `point` onto the frame of a `Circle` or `Ellipse`
+/// (bare or under `Transformed`): `(world_in_plane_distance, circle_offset)`.
+/// `circle_offset` is `Some((in_plane - radius).hypot(along_axis))` only for an
+/// unplaced `Circle`. Returns `None` for non-conic curves or singular transforms.
+#[must_use]
+pub fn conic_frame_projection(
+    geometry: &SolvedCurveGeometry,
+    point: Point3,
+) -> Option<(f64, Option<f64>)> {
+    let (current, transforms) = geometry.unplaced_with_placements();
+    let mut local = point;
+    for transform in &transforms {
+        let inverse = transform.try_inverse_affine().ok()?;
+        local = inverse.apply_point(local)?.get();
+    }
+    let (center, frame, circle_radius) = match current {
+        SolvedCurveGeometry::Circle(circle) => (
+            circle.center().get(),
+            circle.frame(),
+            Some(circle.radius().get()),
+        ),
+        SolvedCurveGeometry::Ellipse(ellipse) => (ellipse.center().get(), ellipse.frame(), None),
+        _ => return None,
+    };
+    let axis = *frame.axis().as_raw();
+    let reference = *frame.reference().as_raw();
+    let transverse = axis.cross(reference);
+    let delta = local.vector_from(center);
+    let local_in_plane = delta.dot(reference).portable_hypot(delta.dot(transverse));
+    let along_axis = delta.dot(axis);
+    if !local_in_plane.is_finite() || !along_axis.is_finite() {
+        return None;
+    }
+    if transforms.is_empty() {
+        let offset = circle_radius
+            .map(|radius| (local_in_plane - radius).portable_hypot(along_axis))
+            .filter(|offset| offset.is_finite());
+        return Some((local_in_plane, offset));
+    }
+    let mut axis_foot = center.translated(axis, along_axis);
+    for transform in transforms.into_iter().rev() {
+        axis_foot = transform.apply_point(axis_foot)?.get();
+    }
+    let world_in_plane = point.distance(axis_foot);
+    world_in_plane.is_finite().then_some((world_in_plane, None))
+}
+
+/// Whether unconstrained foot inversion is admissible for `point` on
+/// `geometry`: true for all five analytic curve kinds, except a point within
+/// world-space `tolerance` of a circle/ellipse axis (or under a singular
+/// transform).
+#[must_use]
+pub fn analytic_fallback_allowed(
+    geometry: &SolvedCurveGeometry,
+    point: Point3,
+    tolerance: f64,
+) -> bool {
+    match geometry.unplaced() {
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
+            conic_frame_projection(geometry, point)
+                .is_some_and(|(in_plane, _)| in_plane > tolerance)
+        }
+        SolvedCurveGeometry::Line(_)
+        | SolvedCurveGeometry::Parabola(_)
+        | SolvedCurveGeometry::Hyperbola(_) => true,
+        _ => false,
+    }
 }
 
 #[cfg(test)]

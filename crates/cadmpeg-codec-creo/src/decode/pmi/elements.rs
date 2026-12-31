@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Annotation-element identities from the model data array.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -44,7 +46,10 @@ pub(super) fn elements(
             "annot_elems appears more than once in the section",
         ));
     }
-    let Some(position) = section.start().checked_add(offset + LABEL.len()) else {
+    let Some(position) = offset
+        .checked_add(LABEL.len())
+        .and_then(|end| section.start().checked_add(end))
+    else {
         return Ok(unread(
             Cause::Unreadable,
             "annot_elems offset overflows section bounds",
@@ -128,7 +133,11 @@ pub(super) fn elements(
     *first_row = Some(first);
     let last = rows.len();
     for (index, row) in rows.iter_mut().enumerate().skip(1) {
-        let Some(element) = positional(&mut section, attribute_count, index + 1 == last) else {
+        let Some(element) = positional(
+            &mut section,
+            attribute_count,
+            index.checked_add(1) == Some(last),
+        ) else {
             return Ok(unread(
                 Cause::Unreadable,
                 "annot_elems positional row is unreadable",
@@ -149,27 +158,23 @@ fn named_element(prototype: View<'_>) -> Option<Element> {
 }
 
 fn named_integer(mut view: View<'_>, header: &[u8]) -> Option<Integer> {
-    let mut hits = find_iter(view.window(), header);
-    let (Some(offset), None) = (hits.next(), hits.next()) else {
-        return None;
-    };
-    view.seek(view.start().checked_add(offset + header.len())?)?;
-    if view.unread().first() == Some(&0xf1) {
-        view.skip(1)?;
-    }
+    let hits = find_iter(view.window(), header);
+    let offset = cadmpeg_core::decode::exactly_one(hits)?;
+    view.seek(
+        view.start()
+            .checked_add(offset)?
+            .checked_add(header.len())?,
+    )?;
+    crate::psb::consume_if(&mut view, 0xf1)?;
     integer(&mut view)
 }
 
 fn named_attribute_count(mut view: View<'_>) -> Option<usize> {
     const LABEL: &[u8] = b"\xe0\x01AE_Attr\0";
-    let mut hits = find_iter(view.window(), LABEL);
-    let (Some(offset), None) = (hits.next(), hits.next()) else {
-        return None;
-    };
-    view.seek(view.start().checked_add(offset + LABEL.len())?)?;
-    if view.unread().first() == Some(&0xf1) {
-        view.skip(1)?;
-    }
+    let hits = find_iter(view.window(), LABEL);
+    let offset = cadmpeg_core::decode::exactly_one(hits)?;
+    view.seek(view.start().checked_add(offset)?.checked_add(LABEL.len())?)?;
+    crate::psb::consume_if(&mut view, 0xf1)?;
     expect(&mut view, b"\xf8")?;
     let count = integer(&mut view)?.value()?;
     Some(view.counted(u64::from(count), 1)?.get())

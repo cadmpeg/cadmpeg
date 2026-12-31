@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::options::{Boolean, LoopNesting, Targets};
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
@@ -365,23 +366,38 @@ fn lower_each<'a>(
                     CodecError::NotImplemented(reason) => refuse(&reason),
                     other => other,
                 };
-                let boundary;
-                let (profile, region) = match features::profile(extrude).map_err(context)? {
-                    PickTarget::Sketch(id) => (id, None),
-                    PickTarget::SketchRegion { sketch, region } => (sketch, Some(region)),
-                    PickTarget::SketchLoopRegion {
-                        sketch,
-                        outer,
-                        holes,
-                    } => {
-                        let (source, _) = sketches
-                            .get(sketch)
-                            .ok_or_else(|| refuse("missing profile sketch"))?;
-                        boundary = source.loop_region(*outer, holes).map_err(refuse)?;
-                        (sketch, Some(&boundary))
-                    }
-                    _ => return Err(refuse("Extrude requires a sketch or sketch region")),
+                let target = features::profile(extrude).map_err(context)?;
+                let (PickTarget::Sketch(profile)
+                | PickTarget::SketchRegion {
+                    sketch: profile, ..
+                }
+                | PickTarget::SketchLoopRegion {
+                    sketch: profile, ..
+                }) = target
+                else {
+                    return Err(refuse("Extrude requires a sketch or sketch region"));
                 };
+                let names_region = !matches!(target, PickTarget::Sketch(_));
+                if names_region {
+                    let (source, _) = sketches
+                        .get(profile)
+                        .ok_or_else(|| refuse("missing profile sketch"))?;
+                    let arrangement = Arrangement::within(
+                        &ir.design.sketch_entities,
+                        profile,
+                        ir.tolerances.linear.get(),
+                    )
+                    .map_err(refuse)?;
+                    let taken = arrangement
+                        .taken_as_alternate(&extrude.profile, source, None)
+                        .map_err(refuse)?;
+                    if !arrangement
+                        .takes_whole(&taken, LoopNesting::Alternate)
+                        .map_err(refuse)?
+                    {
+                        return Err(refuse("Extrude takes a part of its sketch"));
+                    }
+                }
                 let Some((owner, sketch_feature)) = available.remove(profile) else {
                     return Err(refuse("missing, shared or out-of-order profile sketch"));
                 };
@@ -404,7 +420,7 @@ fn lower_each<'a>(
                     id.as_str(),
                     &[
                         (
-                            region.is_some(),
+                            names_region,
                             "explicit profile boundary replaced by whole sketch",
                         ),
                         (
@@ -429,7 +445,7 @@ fn lower_each<'a>(
                         ),
                     ],
                 );
-                let sketch = sketch::lower(ir, source, members, region, &parameters, owner, losses)
+                let sketch = sketch::lower(ir, source, members, &parameters, owner, losses)
                     .map_err(context)?;
                 steps.push(Step {
                     body: index,
@@ -468,11 +484,7 @@ fn lower_each<'a>(
                 let kind = match operation {
                     FeatureOperation::Native { kind, .. } => kind.to_string(),
                     FeatureOperation::Unresolved { family, .. } => format!("unresolved {family:?}"),
-                    other => format!("{other:?}")
-                        .split(['(', '{', ' '])
-                        .next()
-                        .unwrap_or("operation")
-                        .to_owned(),
+                    other => other.variant_name(),
                 };
                 return Err(refuse(&format!("unsupported {kind}")));
             }

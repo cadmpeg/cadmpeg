@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text annotation entities.
 
-use super::geometry::{curve_geometry_coplanar, entry_transform, ProjectionOutcome};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::geometry::{curve_geometry_coplanar, ProjectionOutcome};
 use super::presentation::{
     general_note_font_valid_for_global_table, new_general_note_charset_valid,
     new_general_note_font_valid,
@@ -136,19 +138,31 @@ fn hexadecimal_byte(bytes: &[u8]) -> Option<u8> {
     let [high, low] = bytes else {
         return None;
     };
-    let high = match high {
-        b'0'..=b'9' => high - b'0',
-        b'A'..=b'F' => high - b'A' + 10,
-        b'a'..=b'f' => high - b'a' + 10,
+    let high: u8 = match *high {
+        b'0'..=b'9' => high.checked_sub(b'0')?,
+        b'A'..=b'F' => high.checked_sub(b'A')?.checked_add(10_u8)?,
+        b'a'..=b'f' => high.checked_sub(b'a')?.checked_add(10_u8)?,
         _ => return None,
     };
-    let low = match low {
-        b'0'..=b'9' => low - b'0',
-        b'A'..=b'F' => low - b'A' + 10,
-        b'a'..=b'f' => low - b'a' + 10,
+    let low: u8 = match *low {
+        b'0'..=b'9' => low.checked_sub(b'0')?,
+        b'A'..=b'F' => low.checked_sub(b'A')?.checked_add(10_u8)?,
+        b'a'..=b'f' => low.checked_sub(b'a')?.checked_add(10_u8)?,
         _ => return None,
     };
-    Some((high << 4) | low)
+    high.checked_mul(16_u8)?.checked_add(low)
+}
+
+pub(crate) fn is_v5_general_note_null_string(
+    record: &ParameterRecord,
+    start: usize,
+    text: &[u8],
+    global_table: GlobalTable,
+) -> bool {
+    matches!(global_table, GlobalTable::V5_0)
+        && record.integer(1) == Some(1)
+        && record.integer(start) == Some(1)
+        && text == b" "
 }
 
 fn general_note_text_valid_for_global_table(
@@ -163,13 +177,14 @@ fn general_note_text_valid_for_global_table(
     if matches!(global_table, GlobalTable::V4_0) {
         return false;
     }
-    if is_v5_null_string && matches!(global_table, GlobalTable::V5_0) {
+    if is_v5_null_string {
         return true;
     }
     text.len().is_multiple_of(4)
         && text.chunks_exact(4).all(|character| {
-            hexadecimal_byte(&character[..2])
-                .zip(hexadecimal_byte(&character[2..]))
+            character
+                .split_at_checked(2)
+                .and_then(|(row, column)| hexadecimal_byte(row).zip(hexadecimal_byte(column)))
                 .is_some_and(|(row, column)| {
                     (0x21..=0x7e).contains(&row) && (0x21..=0x7e).contains(&column)
                 })
@@ -178,7 +193,7 @@ fn general_note_text_valid_for_global_table(
 
 fn general_note_valid_for_global_table(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     global_table: GlobalTable,
     form: i64,
 ) -> bool {
@@ -197,43 +212,57 @@ fn general_note_valid_for_global_table(
         }
         _ => return false,
     };
-    parameter_end <= 2 + count * 12
+    let Some(expected_end) = count
+        .checked_mul(12_usize)
+        .and_then(|span| span.checked_add(2_usize))
+    else {
+        return false;
+    };
+    parameter_end <= expected_end
         && (0..count).all(|index| {
-            let start = 2 + index * 12;
-            let text = record.string_or_empty(start + 11);
-            record
-                .integer(start)
-                .and_then(|value| usize::try_from(value).ok())
-                .zip(text)
-                .is_some_and(|(declared, text)| declared == text.len())
-                && (start + 1..=start + 2).all(|field| {
-                    record
+            (|| -> Option<()> {
+                let start: usize = index.checked_mul(12_usize)?.checked_add(2_usize)?;
+                let text = record.string_or_empty(start.checked_add(11_usize)?)?;
+                let declared = usize::try_from(record.integer(start)?).ok()?;
+                if declared != text.len() {
+                    return None;
+                }
+                for field in [start.checked_add(1_usize)?, start.checked_add(2_usize)?] {
+                    if !record
                         .number_or(field, 0.0)
                         .is_some_and(|value| value.is_finite() && value >= 0.0)
-                })
-                && record
-                    .integer_or(start + 3, 1)
-                    .zip(text)
-                    .is_some_and(|(font, text)| {
-                        general_note_font_valid_for_global_table(font, entries, global_table)
-                            && general_note_text_valid_for_global_table(
-                                text,
-                                font,
-                                global_table,
-                                record.integer(1) == Some(1) && text == b" ",
-                            )
-                    })
-                && record
-                    .number_or(start + 4, std::f64::consts::FRAC_PI_2)
-                    .is_some()
-                && record.number_or(start + 5, 0.0).is_some()
-                && record
-                    .integer_or(start + 6, 0)
+                    {
+                        return None;
+                    }
+                }
+                let font = record.integer_or(start.checked_add(3_usize)?, 1)?;
+                if !general_note_font_valid_for_global_table(font, entries, global_table)
+                    || !general_note_text_valid_for_global_table(
+                        text,
+                        font,
+                        global_table,
+                        is_v5_general_note_null_string(record, start, text, global_table),
+                    )
+                {
+                    return None;
+                }
+                record.number_or(start.checked_add(4_usize)?, std::f64::consts::FRAC_PI_2)?;
+                record.number_or(start.checked_add(5_usize)?, 0.0)?;
+                if !record
+                    .integer_or(start.checked_add(6_usize)?, 0)
                     .is_some_and(mirror_flag_valid)
-                && record
-                    .integer_or(start + 7, 0)
-                    .is_some_and(vertical_text_flag_valid)
-                && (start + 8..=start + 10).all(|field| record.number_or(field, 0.0).is_some())
+                    || !record
+                        .integer_or(start.checked_add(7_usize)?, 0)
+                        .is_some_and(vertical_text_flag_valid)
+                {
+                    return None;
+                }
+                for field in start.checked_add(8_usize)?..=start.checked_add(10_usize)? {
+                    record.number_or(field, 0.0)?;
+                }
+                Some(())
+            })()
+            .is_some()
         })
 }
 
@@ -301,14 +330,20 @@ fn general_note_string_count_valid(form: i64, count: usize) -> bool {
 
 fn new_general_note_valid(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     let parameter_end = record.parameter_end();
     let count = match record.counted(CountedList::after(12, 20), parameter_end) {
         DefaultTailCount::Held(count) if count > 0 => count,
         _ => return false,
     };
-    parameter_end <= 13 + count * 20
+    let Some(expected_end) = count
+        .checked_mul(20_usize)
+        .and_then(|span| span.checked_add(13_usize))
+    else {
+        return false;
+    };
+    parameter_end <= expected_end
         && (1..=2).all(|index| {
             record
                 .number_or(index, 0.0)
@@ -317,65 +352,81 @@ fn new_general_note_valid(
         && record.integer_or(3, 0).is_some_and(justification_valid)
         && (4..=11).all(|index| record.number_or(index, 0.0).is_some())
         && (0..count).all(|index| {
-            let start = 13 + index * 20;
-            let fixed = record.integer_or(start, 0);
-            let character_width = record.number_or(start + 1, 0.0);
-            let character_height = record.number_or(start + 2, 0.0);
-            // PS-01: variable-width CSPACE has an explicit default of one;
-            // fixed-width CSPACE uses the generic real default of zero.
-            let spacing_default = if fixed == Some(1) { 1.0 } else { 0.0 };
-            let spacing = record.number_or(start + 3, spacing_default);
-            let text = record.string_or_empty(start + 19);
-            // PS-01: Type 213 FONT has no explicit default; the generic
-            // integer default is zero.
-            let font_style = record.integer_or(start + 5, 0);
-            // PS-04: CHRSET has an entity-specific default of standard ASCII.
-            let character_set = record.integer_or(start + 11, 1);
-            let metrics_valid = character_width
-                .zip(character_height)
-                .zip(spacing)
-                .is_some_and(|((width, height), spacing)| {
-                    width.is_finite()
-                        && width > 0.0
-                        && height.is_finite()
-                        && height > 0.0
-                        && spacing.is_finite()
-                        && match fixed {
-                            Some(0) => spacing >= -width,
-                            Some(1) => spacing >= 0.0,
-                            _ => false,
-                        }
-                })
-                && fixed.is_some_and(fixed_or_variable_valid);
-            metrics_valid
-                && record.number_or(start + 4, 0.0).is_some()
-                && record.number_or(start + 6, 0.0).is_some_and(|value| {
-                    value.is_finite() && (0.0..=std::f64::consts::TAU).contains(&value)
-                })
-                && record.string_or_empty(start + 7).is_some()
-                && record
-                    .integer(start + 8)
-                    .and_then(|value| usize::try_from(value).ok())
-                    .zip(text)
-                    .is_some_and(|(declared, text)| declared == text.len())
-                && (start + 9..=start + 10).all(|field| {
-                    record
+            (|| -> Option<()> {
+                let start: usize = index.checked_mul(20_usize)?.checked_add(13_usize)?;
+                let fixed = record.integer_or(start, 0);
+                let width = record.number_or(start.checked_add(1_usize)?, 0.0)?;
+                let height = record.number_or(start.checked_add(2_usize)?, 0.0)?;
+                // PS-01: variable-width CSPACE has an explicit default of one;
+                // fixed-width CSPACE uses the generic real default of zero.
+                let spacing_default = if fixed == Some(1) { 1.0 } else { 0.0 };
+                let spacing = record.number_or(start.checked_add(3_usize)?, spacing_default)?;
+                let text = record.string_or_empty(start.checked_add(19_usize)?)?;
+                // PS-01: Type 213 FONT has no explicit default; the generic
+                // integer default is zero.
+                let font_style = record.integer_or(start.checked_add(5_usize)?, 0)?;
+                // PS-04: CHRSET has an entity-specific default of standard ASCII.
+                let character_set = record.integer_or(start.checked_add(11_usize)?, 1)?;
+                let fixed = fixed.filter(|&value| fixed_or_variable_valid(value))?;
+                let spacing_valid = match fixed {
+                    0 => spacing >= -width,
+                    1 => spacing >= 0.0,
+                    _ => false,
+                };
+                if !(width.is_finite()
+                    && width > 0.0
+                    && height.is_finite()
+                    && height > 0.0
+                    && spacing.is_finite()
+                    && spacing_valid)
+                {
+                    return None;
+                }
+                record.number_or(start.checked_add(4_usize)?, 0.0)?;
+                if !record
+                    .number_or(start.checked_add(6_usize)?, 0.0)
+                    .is_some_and(|value| {
+                        value.is_finite() && (0.0..=std::f64::consts::TAU).contains(&value)
+                    })
+                {
+                    return None;
+                }
+                record.string_or_empty(start.checked_add(7_usize)?)?;
+                let declared =
+                    usize::try_from(record.integer(start.checked_add(8_usize)?)?).ok()?;
+                if declared != text.len() {
+                    return None;
+                }
+                for field in [start.checked_add(9_usize)?, start.checked_add(10_usize)?] {
+                    if !record
                         .number_or(field, 0.0)
                         .is_some_and(|value| value.is_finite() && value >= 0.0)
-                })
-                && font_style.is_some_and(new_general_note_font_valid)
-                && character_set.is_some_and(|value| new_general_note_charset_valid(value, entries))
-                && record
-                    .number_or(start + 12, std::f64::consts::FRAC_PI_2)
-                    .is_some()
-                && record.number_or(start + 13, 0.0).is_some()
-                && record
-                    .integer_or(start + 14, 0)
+                    {
+                        return None;
+                    }
+                }
+                if !new_general_note_font_valid(font_style)
+                    || !new_general_note_charset_valid(character_set, entries)
+                {
+                    return None;
+                }
+                record.number_or(start.checked_add(12_usize)?, std::f64::consts::FRAC_PI_2)?;
+                record.number_or(start.checked_add(13_usize)?, 0.0)?;
+                if !record
+                    .integer_or(start.checked_add(14_usize)?, 0)
                     .is_some_and(mirror_flag_valid)
-                && record
-                    .integer_or(start + 15, 0)
-                    .is_some_and(vertical_text_flag_valid)
-                && (start + 16..=start + 18).all(|field| record.number_or(field, 0.0).is_some())
+                    || !record
+                        .integer_or(start.checked_add(15_usize)?, 0)
+                        .is_some_and(vertical_text_flag_valid)
+                {
+                    return None;
+                }
+                for field in start.checked_add(16_usize)?..=start.checked_add(18_usize)? {
+                    record.number_or(field, 0.0)?;
+                }
+                Some(())
+            })()
+            .is_some()
         })
 }
 
@@ -406,9 +457,18 @@ fn leader_valid_for_global_table(
                     },
                 }
         });
-    exact_parameter_count(record, 7 + count * 2)
+    let Some(expected_end) = count
+        .checked_mul(2_usize)
+        .and_then(|span| span.checked_add(7_usize))
+    else {
+        return false;
+    };
+    let Some(last_coord) = expected_end.checked_sub(1_usize) else {
+        return false;
+    };
+    exact_parameter_count(record, expected_end)
         && dimensions_valid
-        && (4..=6 + count * 2).all(|index| finite(record, index))
+        && (4..=last_coord).all(|index| finite(record, index))
 }
 
 pub(crate) fn is_leader(entry: &DirectoryEntry) -> bool {
@@ -451,7 +511,7 @@ impl AnnotationLayout {
 #[derive(Clone, Copy)]
 struct Children<'a> {
     record: &'a ParameterRecord,
-    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    entries: &'a crate::directory::SeqIndex<&'a DirectoryEntry>,
     records: &'a BTreeMap<u32, &'a ParameterRecord>,
     global_table: GlobalTable,
 }
@@ -459,7 +519,7 @@ struct Children<'a> {
 impl<'a> Children<'a> {
     fn entry(&self, index: usize) -> Option<&'a DirectoryEntry> {
         self.entries
-            .get(&existing_pointer(self.record, index, self.entries)?)
+            .get(existing_pointer(self.record, index, self.entries)?)
             .copied()
     }
 
@@ -479,16 +539,17 @@ impl<'a> Children<'a> {
         };
         let record = self.record(index);
         let note = || {
-            crate::profile::general_note_form_admitted(entry.form)
-                && record.is_some_and(|record| {
-                    general_note_valid_for_global_table(record, self.entries, table, entry.form)
-                })
+            record.is_some_and(|record| {
+                general_note_valid_for_global_table(record, self.entries, table, entry.form)
+            })
         };
         let leader =
             || record.is_some_and(|record| leader_valid_for_global_table(entry, record, table));
         let witness = || is_witness_line(entry) && record.is_some_and(witness_valid);
         match child {
-            Child::Note => entry.entity_type == 212 && note(),
+            Child::Note => {
+                crate::profile::general_note_type(entry.entity_type, entry.form) && note()
+            }
             Child::Leader => is_leader(entry) && leader(),
             Child::CenterLeader => {
                 entry.entity_type == 214
@@ -508,7 +569,7 @@ impl<'a> Children<'a> {
 
 fn general_symbol_note_valid(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     form: i64,
     global_table: GlobalTable,
@@ -538,12 +599,12 @@ pub(crate) fn dimension_enclosure_type_allowed(
 fn dimension_children_valid(
     parent: &DirectoryEntry,
     mut children: impl Iterator<Item = u32> + Clone,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
 ) -> bool {
     let Some(first_transform) = children
         .clone()
         .next()
-        .and_then(|sequence| entries.get(&sequence))
+        .and_then(|sequence| entries.get(sequence))
         .map(|entry| entry.transform)
     else {
         return false;
@@ -551,7 +612,7 @@ fn dimension_children_valid(
     (parent.transform == 0 || first_transform == 0)
         && children.all(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .is_some_and(|entry| entry.transform == first_transform)
         })
 }
@@ -559,13 +620,19 @@ fn dimension_children_valid(
 fn witness_valid(record: &ParameterRecord) -> bool {
     let Some(count) = record
         .count_with_stride_at(2, 4, 2, record.parameter_end())
-        .filter(|count| *count >= 3 && *count % 2 == 1)
+        .filter(|count| *count >= 3 && !count.is_multiple_of(2))
+    else {
+        return false;
+    };
+    let Some(expected_end) = count
+        .checked_mul(2_usize)
+        .and_then(|span| span.checked_add(4_usize))
     else {
         return false;
     };
     record.integer(1) == Some(1)
-        && exact_parameter_count(record, 4 + count * 2)
-        && (3..4 + count * 2).all(|index| finite(record, index))
+        && exact_parameter_count(record, expected_end)
+        && (3..expected_end).all(|index| finite(record, index))
 }
 
 pub(crate) fn parameterized_curve_type(entry: &DirectoryEntry) -> bool {
@@ -633,7 +700,7 @@ pub(crate) const fn annotation_layout(entity_type: i64, form: i64) -> Option<Ann
 fn dimension_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> bool {
@@ -692,7 +759,7 @@ fn dimension_valid(
 fn flag_or_label_valid(
     entry: &DirectoryEntry,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> bool {
@@ -711,29 +778,40 @@ fn flag_or_label_valid(
     };
     let count = record.count(count_index);
     let leaders_valid = count.is_some_and(|count| {
-        (0..count).all(|offset| children.valid(leader_start + offset, Child::Leader))
+        leader_start.checked_add(count).is_some_and(|leader_end| {
+            (leader_start..leader_end).all(|index| children.valid(index, Child::Leader))
+        })
     });
     let shape_valid = if entry.entity_type == 208 {
-        count.is_some_and(|count| exact_parameter_count(record, 7 + count))
-            && (1..=4).all(|index| finite(record, index))
+        count.is_some_and(|count| {
+            count
+                .checked_add(7_usize)
+                .is_some_and(|expected| exact_parameter_count(record, expected))
+        }) && (1..=4).all(|index| finite(record, index))
             && children.record(note_index).is_some_and(|note| {
                 note.count(1).is_some_and(|strings| {
                     (0..strings)
                         .try_fold(0_i64, |total, offset| {
-                            total.checked_add(note.integer(2 + offset * 12).unwrap_or_default())
+                            let field = offset.checked_mul(12_usize)?.checked_add(2_usize)?;
+                            total.checked_add(note.integer(field).unwrap_or_default())
                         })
                         .is_some_and(|total| total <= 10)
                 })
             })
     } else {
-        count.is_some_and(|count| count > 0 && exact_parameter_count(record, 3 + count))
+        count.is_some_and(|count| {
+            count > 0
+                && count
+                    .checked_add(3_usize)
+                    .is_some_and(|expected| exact_parameter_count(record, expected))
+        })
     };
     children.valid(note_index, Child::Note) && leaders_valid && shape_valid
 }
 
 fn general_symbol_valid(
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     form: i64,
     global_table: GlobalTable,
@@ -748,18 +826,23 @@ fn general_symbol_valid(
         records,
         global_table,
     };
+    let Some(leader_count_index) = geometry_count.checked_add(3_usize) else {
+        return false;
+    };
     let geometry_valid =
-        (0..geometry_count).all(|offset| children.valid(3 + offset, Child::Geometry));
-    let leader_count_index = 3 + geometry_count;
+        (3..leader_count_index).all(|index| children.valid(index, Child::Geometry));
     let Some(leader_count) = record.count(leader_count_index) else {
         return false;
     };
-    let leaders_valid = (0..leader_count)
-        .all(|offset| children.valid(leader_count_index + 1 + offset, Child::Leader));
-    note_valid
-        && geometry_valid
-        && leaders_valid
-        && exact_parameter_count(record, leader_count_index + 1 + leader_count)
+    let Some(leader_start) = leader_count_index.checked_add(1_usize) else {
+        return false;
+    };
+    let Some(expected_end) = leader_start.checked_add(leader_count) else {
+        return false;
+    };
+    let leaders_valid =
+        (leader_start..expected_end).all(|index| children.valid(index, Child::Leader));
+    note_valid && geometry_valid && leaders_valid && exact_parameter_count(record, expected_end)
 }
 
 pub(crate) fn section_boundary_type(entry: &DirectoryEntry) -> bool {
@@ -808,7 +891,7 @@ struct SectionedAreaContext {
 fn sectioned_area_valid(
     index: &ModelIndex<'_>,
     record: &ParameterRecord,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
+    entries: &crate::directory::SeqIndex<&DirectoryEntry>,
     form: i64,
     context: SectionedAreaContext,
     ctx: &DecodeContext<'_>,
@@ -830,7 +913,7 @@ fn sectioned_area_valid(
     let boundary_valid = boundary_sequence.is_some_and(|sequence| {
         sequence.is_none_or(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .copied()
                 .is_some_and(section_boundary_type)
         })
@@ -841,16 +924,20 @@ fn sectioned_area_valid(
     if form == 1 && island_count == 0 {
         return Ok(false);
     }
-    let islands_valid = (0..island_count).all(|offset| {
-        existing_pointer(record, 9 + offset, entries).is_some_and(|sequence| {
+    let Some(expected_end) = island_count.checked_add(9_usize) else {
+        return Ok(false);
+    };
+    let islands_valid = (9..expected_end).all(|index| {
+        existing_pointer(record, index, entries).is_some_and(|sequence| {
             entries
-                .get(&sequence)
+                .get(sequence)
                 .is_some_and(|entry| section_boundary_type(entry))
         })
     });
-    let definition_sequences = boundary_sequence.into_iter().flatten().chain(
-        (0..island_count).filter_map(|offset| existing_pointer(record, 9 + offset, entries)),
-    );
+    let definition_sequences = boundary_sequence
+        .into_iter()
+        .flatten()
+        .chain((9..expected_end).filter_map(|index| existing_pointer(record, index, entries)));
     let coplanarity_valid = if matches!(global_table, GlobalTable::V4_0) {
         true
     } else if let Some(pattern_plane) =
@@ -880,7 +967,7 @@ fn sectioned_area_valid(
         && pattern_parameters_valid
         && islands_valid
         && coplanarity_valid
-        && exact_parameter_count(record, 9 + island_count))
+        && exact_parameter_count(record, expected_end))
 }
 
 pub(super) fn project(
@@ -892,7 +979,7 @@ pub(super) fn project(
     sink: &mut notes::Sink<'_>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
-    let entries = crate::directory::by_sequence(directory);
+    let entries = crate::directory::seq_index(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let index = std::cell::LazyCell::new(|| ModelIndex::new_model_only(ir));
@@ -908,19 +995,13 @@ pub(super) fn project(
         let valid = records
             .get(&entry.sequence)
             .map(|record| -> Result<bool, CodecError> {
-                let resolved_transform = match entry_transform(
+                let resolved_transform = super::try_entry_transform(
                     entry,
                     &entries,
                     &records,
                     global.matrix_context(),
                     ctx,
-                ) {
-                    Ok(transform) => Some(transform),
-                    Err(error) => {
-                        error.non_resource()?;
-                        None
-                    }
-                };
+                )?;
                 let transform_valid = resolved_transform.is_some();
                 Ok(use_flag_admitted
                     && transform_valid

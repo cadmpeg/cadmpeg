@@ -3,50 +3,47 @@
 //! parameters, the parameters of lines, and the length axes of each
 //! surface's `(u, v)`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
+
+use cadmpeg_ir::geometry::scaling::ParameterUnit;
 
 use super::{Brep, Catalog, CurveKind, Reference, SurfaceKind};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParamUnit {
-    Length,
-    Angle,
-    One,
-}
-
-pub(crate) fn curve_param_unit(brep: &Brep, curve: Reference) -> ParamUnit {
+pub(crate) fn curve_param_unit(brep: &Brep, curve: Reference) -> ParameterUnit {
     match curve {
         (Catalog::Analytic, index) => match brep.analytic_curves.get(index).map(|curve| curve.kind)
         {
-            Some(CurveKind::Line) => ParamUnit::Length,
-            Some(CurveKind::Circle | CurveKind::Ellipse) => ParamUnit::Angle,
-            Some(CurveKind::Parabola | CurveKind::Hyperbola) | None => ParamUnit::One,
+            Some(CurveKind::Line) => ParameterUnit::Length,
+            Some(CurveKind::Circle | CurveKind::Ellipse) => ParameterUnit::Angle,
+            Some(CurveKind::Parabola | CurveKind::Hyperbola) | None => ParameterUnit::Unitless,
         },
-        (Catalog::Nurbs, _) => ParamUnit::One,
+        (Catalog::Nurbs, _) => ParameterUnit::Unitless,
     }
 }
 
-pub(crate) fn chart_units(brep: &Brep, surface: Reference) -> [ParamUnit; 2] {
+pub(crate) fn chart_units(brep: &Brep, surface: Reference) -> [ParameterUnit; 2] {
     let (Catalog::Analytic, index) = surface else {
-        return [ParamUnit::One, ParamUnit::One];
+        return [ParameterUnit::Unitless, ParameterUnit::Unitless];
     };
     let Some(record) = brep.analytic_surfaces.get(index) else {
-        return [ParamUnit::One, ParamUnit::One];
+        return [ParameterUnit::Unitless, ParameterUnit::Unitless];
     };
-    let profile = record
-        .profile
-        .map_or(ParamUnit::One, |profile| curve_param_unit(brep, profile));
+    let profile = record.profile.map_or(ParameterUnit::Unitless, |profile| {
+        curve_param_unit(brep, profile)
+    });
     match record.kind {
-        SurfaceKind::Plane => [ParamUnit::Length, ParamUnit::Length],
-        SurfaceKind::Cylinder | SurfaceKind::Cone => [ParamUnit::Angle, ParamUnit::Length],
-        SurfaceKind::Sphere | SurfaceKind::Torus => [ParamUnit::Angle, ParamUnit::Angle],
-        SurfaceKind::Extrusion => [profile, ParamUnit::Length],
-        SurfaceKind::Revolution => [ParamUnit::Angle, profile],
+        SurfaceKind::Plane => [ParameterUnit::Length, ParameterUnit::Length],
+        SurfaceKind::Cylinder | SurfaceKind::Cone => [ParameterUnit::Angle, ParameterUnit::Length],
+        SurfaceKind::Sphere | SurfaceKind::Torus => [ParameterUnit::Angle, ParameterUnit::Angle],
+        SurfaceKind::Extrusion => [profile, ParameterUnit::Length],
+        SurfaceKind::Revolution => [ParameterUnit::Angle, profile],
     }
 }
 
 fn chart_lengths(brep: &Brep, surface: Reference) -> [bool; 2] {
-    chart_units(brep, surface).map(|unit| unit == ParamUnit::Length)
+    chart_units(brep, surface).map(|unit| unit == ParameterUnit::Length)
 }
 
 fn surface_length_params(kind: SurfaceKind) -> &'static [usize] {
@@ -94,7 +91,7 @@ impl Brep {
         for edge in &mut out.edges {
             if edge
                 .curve
-                .is_some_and(|curve| curve_param_unit(self, curve) == ParamUnit::Length)
+                .is_some_and(|curve| curve_param_unit(self, curve) == ParameterUnit::Length)
             {
                 divide_point(&mut edge.range, divisor);
             }

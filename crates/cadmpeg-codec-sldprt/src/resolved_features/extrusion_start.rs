@@ -11,16 +11,24 @@
 //! both, and of every other type, is unresolved. The decoder and the native validator both
 //! reach the definition through [`condition`], so a start that is not type `0`
 //! cannot be reported as the profile plane.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::is_class_token;
+use crate::brep::stored_face::stored_faces;
+use crate::carchive::reader::WalkedEndTarget;
 use crate::carchive::start_blocks::plain_block_at;
 use crate::carchive::start_blocks::zeros_at;
 use crate::carchive::start_blocks::BLOCK_ANCHOR;
 use crate::carchive::start_blocks::WORD_BLOCK_LEN;
 use crate::design_read::WalkedStartTags;
-use cadmpeg_core::decode::View;
+use crate::records::FeatureInputLane;
+use crate::sole::sole;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
-use std::collections::BTreeMap;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 
 const START_PROFILE_PLANE: u32 = 0;
 const START_OFFSET: u32 = 5;
@@ -62,21 +70,27 @@ pub(crate) fn common_condition(conditions: &[StartCondition]) -> StartCondition 
 }
 
 pub(crate) fn object_pointer_at(payload: &[u8], offset: usize) -> bool {
-    payload
-        .get(offset..offset + 2)
+    offset
+        .checked_add(2)
+        .and_then(|end| payload.get(offset..end))
         .and_then(|bytes| View::u16_le_at(bytes, 0))
         .is_some_and(|word| is_class_token(word) || word == u16::MAX)
 }
 
 fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
-    let body = if payload.get(object..object + DECLARATION.len()) == Some(DECLARATION) {
-        object + DECLARATION.len()
-    } else if payload
-        .get(object..object + 2)
+    let body = if object
+        .checked_add(DECLARATION.len())
+        .and_then(|end| payload.get(object..end))
+        == Some(DECLARATION)
+    {
+        object.checked_add(DECLARATION.len())?
+    } else if object
+        .checked_add(2)
+        .and_then(|end| payload.get(object..end))
         .and_then(|bytes| View::u16_le_at(bytes, 0))
         .is_some_and(is_class_token)
     {
-        object + 2
+        object.checked_add(2)?
     } else {
         return None;
     };
@@ -84,7 +98,11 @@ fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
     if kind > MAX_START_TYPE {
         return None;
     }
-    (kind == START_PROFILE_PLANE || object_pointer_at(payload, body + 4)).then_some((body, kind))
+    (kind == START_PROFILE_PLANE
+        || body
+            .checked_add(4)
+            .is_some_and(|at| object_pointer_at(payload, at)))
+    .then_some((body, kind))
 }
 
 fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
@@ -113,23 +131,26 @@ fn start_after_block(payload: &[u8], anchor: usize) -> Option<(usize, u32)> {
     if !plain_block_at(payload, anchor) {
         return None;
     }
-    let at = |field: usize| anchor + field - block::ANCHOR;
+    let at = |field: usize| anchor.checked_add(field)?.checked_sub(block::ANCHOR);
     [WORD_BLOCK_LEN, SHORT_BLOCK_LEN]
         .into_iter()
         .filter(|&len| {
-            zeros_at(
-                payload,
-                at(block::TRAILING_ZEROS),
-                len - block::TRAILING_ZEROS,
-            )
+            at(block::TRAILING_ZEROS)
+                .zip(len.checked_sub(block::TRAILING_ZEROS))
+                .is_some_and(|(start, count)| zeros_at(payload, start, count))
         })
-        .find_map(|len| start_at(payload, at(len)))
+        .find_map(|len| start_at(payload, at(len)?))
 }
 
 fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize, u32)> {
     let end = span.end.min(payload.len());
     let mut starts = (span.start..end)
-        .filter(|&offset| payload.get(offset..offset + BLOCK_ANCHOR.len()) == Some(&BLOCK_ANCHOR))
+        .filter(|&offset| {
+            offset
+                .checked_add(BLOCK_ANCHOR.len())
+                .and_then(|slice_end| payload.get(offset..slice_end))
+                == Some(&BLOCK_ANCHOR)
+        })
         .filter_map(|anchor| start_after_block(payload, anchor))
         .filter(|&(body, _)| body < end)
         .collect::<Vec<_>>();
@@ -138,7 +159,7 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
             payload.get(span.start..end).unwrap_or_default(),
             DECLARATION,
         )
-        .filter_map(|offset| start_at(payload, span.start + offset)),
+        .filter_map(|offset| start_at(payload, span.start.checked_add(offset)?)),
     );
     starts
 }
@@ -150,7 +171,82 @@ impl WalkedStartTags {
             ends: exact.by_lane(|walk| &walk.end_specs),
             starts: exact.by_lane(|walk| &walk.starts),
             types: exact.by_lane(|walk| &walk.start_types),
+            planes: HashMap::new(),
         }
+    }
+
+    /// The same objects, with the plane of each flat face of another document
+    /// that an end names.
+    pub(crate) fn with_face_planes(
+        mut self,
+        ctx: &DecodeContext<'_>,
+        lanes: &[FeatureInputLane],
+    ) -> Result<Self, CodecError> {
+        for lane in lanes {
+            let planes = self.face_planes(ctx, lane)?;
+            if !planes.is_empty() {
+                self.planes.insert(lane.id.clone(), planes);
+            }
+        }
+        Ok(self)
+    }
+
+    /// The planes of the stored faces in `lane`, by the marker of the
+    /// reference that each one follows.
+    ///
+    /// A stored face belongs to a marker where it is the only one before the
+    /// next object that the walk read. A marker that no such object follows
+    /// has none.
+    fn face_planes(
+        &self,
+        ctx: &DecodeContext<'_>,
+        lane: &FeatureInputLane,
+    ) -> Result<HashMap<usize, PlaneSurface>, CodecError> {
+        let mut bounds = BTreeSet::new();
+        let mut markers = BTreeSet::new();
+        for end in self.ends(&lane.id) {
+            bounds.extend([end.header, end.end]);
+            let references = end.references.iter().flatten().flatten();
+            for target in end.target.iter().chain(references) {
+                match target {
+                    WalkedEndTarget::Face {
+                        marker, foreign, ..
+                    } => {
+                        bounds.insert(*marker);
+                        if foreign.is_some() {
+                            markers.insert(*marker);
+                        }
+                    }
+                    WalkedEndTarget::Vertex { at, .. } => {
+                        bounds.insert(*at);
+                    }
+                    WalkedEndTarget::Plane(_) | WalkedEndTarget::Body(_) => {}
+                }
+            }
+        }
+        let types = self.types.get(&lane.id).into_iter().flatten();
+        bounds.extend(types.map(|(at, _)| *at));
+        let mut planes = HashMap::new();
+        for marker in markers {
+            let after = (Bound::Excluded(marker), Bound::Unbounded);
+            let stored = bounds
+                .range(after)
+                .next()
+                .and_then(|end| lane.native_payload.get(marker..*end))
+                .and_then(|record| sole(stored_faces(record)));
+            if let Some(face) = stored {
+                if let Some(plane) = face.plane(ctx)? {
+                    planes.insert(marker, plane);
+                }
+            }
+        }
+        Ok(planes)
+    }
+
+    /// The plane of the flat face of another document whose reference has its
+    /// marker at `marker`.
+    pub(crate) fn plane(&self, lane: &str, marker: usize) -> Option<PlaneSurface> {
+        self.planes.get(lane)?.get(&marker).copied()
     }
 
     pub(crate) fn lane(&self, lane: &str) -> &[u16] {

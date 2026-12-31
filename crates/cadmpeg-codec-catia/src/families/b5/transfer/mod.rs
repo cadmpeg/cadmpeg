@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -158,26 +159,42 @@ impl OwnershipPlan {
         components
     }
 
-    fn append(&mut self, other: Self) {
+    fn append(&mut self, other: Self) -> Result<(), cadmpeg_core::CodecError> {
         let faces = self.face_components.len();
-        let components = self.bodies.last().map_or(0, |body| body.components.end);
-        self.bodies
-            .extend(other.bodies.into_iter().map(|body| BodyPlan {
-                components: components + body.components.start..components + body.components.end,
-                ..body
-            }));
-        self.face_components.extend(
-            other
-                .face_components
-                .into_iter()
-                .map(|component| components + component),
-        );
-        self.loop_owners.extend(
-            other
-                .loop_owners
-                .into_iter()
-                .map(|(loop_id, face)| (loop_id, faces + face)),
-        );
+        let components = self
+            .bodies
+            .last()
+            .map_or(0usize, |body| body.components.end);
+        let overflow = || cadmpeg_core::CodecError::malformed("catia b5 ownership plan overflow");
+        let bodies = other
+            .bodies
+            .into_iter()
+            .map(|body| {
+                Ok(BodyPlan {
+                    components: components
+                        .checked_add(body.components.start)
+                        .ok_or_else(overflow)?
+                        ..components
+                            .checked_add(body.components.end)
+                            .ok_or_else(overflow)?,
+                    ..body
+                })
+            })
+            .collect::<Result<Vec<_>, cadmpeg_core::CodecError>>()?;
+        let face_components = other
+            .face_components
+            .into_iter()
+            .map(|component| components.checked_add(component).ok_or_else(overflow))
+            .collect::<Result<Vec<_>, cadmpeg_core::CodecError>>()?;
+        let loop_owners = other
+            .loop_owners
+            .into_iter()
+            .map(|(loop_id, face)| Ok((loop_id, faces.checked_add(face).ok_or_else(overflow)?)))
+            .collect::<Result<Vec<_>, cadmpeg_core::CodecError>>()?;
+        self.bodies.extend(bodies);
+        self.face_components.extend(face_components);
+        self.loop_owners.extend(loop_owners);
+        Ok(())
     }
 }
 
@@ -194,8 +211,16 @@ struct OrientedLoopMember {
 
 impl OrientedLoop {
     fn member_order(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
-        let n = self.members.len();
-        (0..n).map(move |i| if self.flipped { n - 1 - i } else { i })
+        let indices = 0..self.members.len();
+        let (forward, backward) = if self.flipped {
+            (None, Some(indices.rev()))
+        } else {
+            (Some(indices), None)
+        };
+        forward
+            .into_iter()
+            .flatten()
+            .chain(backward.into_iter().flatten())
     }
 }
 
@@ -215,8 +240,8 @@ struct TransferPlan {
 }
 
 impl TransferPlan {
-    fn append(&mut self, other: Self) {
-        self.ownership.append(other.ownership);
+    fn append(&mut self, other: Self) -> Result<(), cadmpeg_core::CodecError> {
+        self.ownership.append(other.ownership)?;
         self.face_senses.extend(other.face_senses);
         self.surface_plan.extend(other.surface_plan);
         self.pcurve_plan.extend(other.pcurve_plan);
@@ -228,6 +253,7 @@ impl TransferPlan {
         self.exact_support_edges.extend(other.exact_support_edges);
         self.exact_support_curves.extend(other.exact_support_curves);
         self.used_vertices.extend(other.used_vertices);
+        Ok(())
     }
 }
 
@@ -246,6 +272,107 @@ fn each_edge_has_even_uses(graph: &B5Graph) -> bool {
         }
     }
     odd.is_empty()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WithheldReason {
+    CarrierSenseOrLoop,
+    MissingSurface,
+}
+
+fn push_withheld_faces(
+    refusal: &mut crate::nurbs::LaneRefusals,
+    withheld: &[u32],
+    kept_rest: bool,
+    reason: WithheldReason,
+) {
+    let why = match reason {
+        WithheldReason::CarrierSenseOrLoop => "have no admitted carrier sense or a flipped loop",
+        WithheldReason::MissingSurface => "refer to a missing or unreadable surface",
+    };
+    let message = if kept_rest {
+        format!(
+            "{} b5 03 5f face record(s) {why}, by object id: {}. \
+             Those faces are withheld; the remaining closed faces are emitted.",
+            withheld.len(),
+            cadmpeg_core::text::NamedCount::of(withheld)
+        )
+    } else {
+        format!(
+            "The B5 topology plan is withheld: {} b5 03 5f face record(s) {why}, by object id: {}. \
+             The graph stays native.",
+            withheld.len(),
+            cadmpeg_core::text::NamedCount::of(withheld)
+        )
+    };
+    refusal.push_note(crate::loss::CatiaLossCode::TopologyB5FacesWithheld, message);
+}
+
+fn filter_withheld_graph(graph: &B5Graph, bad: &HashSet<u32>) -> B5Graph {
+    let mut filtered = graph.clone();
+    filtered.faces.retain(|face| !bad.contains(&face.object_id));
+    let kept_loops: HashSet<u32> = filtered
+        .faces
+        .iter()
+        .flat_map(|face| face.loops.iter().copied())
+        .collect();
+    filtered.loops.retain(|id, _| kept_loops.contains(id));
+    filtered.chart_senses.retain(|id, _| !bad.contains(id));
+    filtered.complete = !filtered.faces.is_empty() && filtered.closes();
+    filtered
+}
+
+struct WithheldPlan {
+    planned: Option<(B5Graph, TransferPlan)>,
+    withheld: Vec<(WithheldReason, Vec<u32>)>,
+}
+
+fn plan_with_withholding(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    initial: &B5Graph,
+    payload: &UnknownId,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<WithheldPlan, cadmpeg_core::CodecError> {
+    let mut current = initial.clone();
+    let mut withheld: Vec<(WithheldReason, Vec<u32>)> = Vec::new();
+    for _ in 0..=initial.faces.len() {
+        if current.faces.is_empty() || !current.closes() {
+            return Ok(WithheldPlan {
+                planned: None,
+                withheld,
+            });
+        }
+        match build_plan(ctx, &current, payload, refusal)? {
+            PlanOutcome::Planned(plan) => {
+                return Ok(WithheldPlan {
+                    planned: Some((current, *plan)),
+                    withheld,
+                });
+            }
+            PlanOutcome::Withheld { faces, reason } => {
+                let bad: HashSet<u32> = faces.iter().copied().collect();
+                let before = current.faces.len();
+                current = filter_withheld_graph(&current, &bad);
+                withheld.push((reason, faces));
+                if current.faces.len() >= before {
+                    return Ok(WithheldPlan {
+                        planned: None,
+                        withheld,
+                    });
+                }
+            }
+            PlanOutcome::Refused => {
+                return Ok(WithheldPlan {
+                    planned: None,
+                    withheld,
+                });
+            }
+        }
+    }
+    Ok(WithheldPlan {
+        planned: None,
+        withheld,
+    })
 }
 
 pub(in crate::families) fn transfer_groups(
@@ -268,6 +395,7 @@ pub(in crate::families) fn transfer_groups(
     let mut planned_loops = BTreeMap::new();
     let mut planned_chart_senses = BTreeMap::new();
     let mut outcome = GroupTransfer::default();
+    let mut deferred_withheld: Vec<(WithheldReason, Vec<u32>)> = Vec::new();
     for group in groups {
         graph.faces = group
             .faces
@@ -286,20 +414,36 @@ pub(in crate::families) fn transfer_groups(
             .collect();
         graph.chart_senses.clone_from(&group.chart_senses);
         graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
-        let plan = if graph.complete {
-            build_plan(admission.context(), graph, payload, refusal)?
+        let WithheldPlan {
+            planned: plan_result,
+            withheld: withheld_batches,
+        } = if graph.complete {
+            plan_with_withholding(admission.context(), graph, payload, refusal)?
         } else {
-            None
+            WithheldPlan {
+                planned: None,
+                withheld: Vec::new(),
+            }
         };
-        let Some(plan) = plan else {
+        let Some((kept_graph, plan)) = plan_result else {
+            for (reason, withheld) in &withheld_batches {
+                push_withheld_faces(refusal, withheld, false, *reason);
+            }
             outcome.refused.extend(&group.faces);
             outcome.refused_alone.insert(group.object_id);
             continue;
         };
+        graph.faces = kept_graph.faces;
+        graph.loops = kept_graph.loops;
+        graph.chart_senses = kept_graph.chart_senses;
+        graph.complete = kept_graph.complete;
         if planned
             .as_ref()
             .is_some_and(|planned| !planned.edge_ids.is_disjoint(&plan.edge_ids))
         {
+            for (reason, withheld) in &withheld_batches {
+                push_withheld_faces(refusal, withheld, false, *reason);
+            }
             outcome.refused.extend(&group.faces);
             continue;
         }
@@ -319,16 +463,24 @@ pub(in crate::families) fn transfer_groups(
                 body.kind = BodyKind::Solid;
             }
         }
+        let transferred_ids: Vec<u32> = graph.faces.iter().map(|face| face.object_id).collect();
         match &mut planned {
-            Some(planned) => planned.append(plan),
+            Some(planned) => planned.append(plan)?,
             None => planned = Some(plan),
         }
-        outcome.transferred.extend(&group.faces);
+        for (_, withheld) in &withheld_batches {
+            outcome.refused.extend(withheld.iter().copied());
+        }
+        deferred_withheld.extend(withheld_batches);
+        outcome.transferred.extend(transferred_ids);
         planned_faces.append(&mut graph.faces);
         planned_loops.append(&mut graph.loops);
         planned_chart_senses.append(&mut graph.chart_senses);
     }
     let Some(plan) = planned else {
+        for (reason, withheld) in &deferred_withheld {
+            push_withheld_faces(refusal, withheld, false, *reason);
+        }
         graph.faces = faces.into_values().collect();
         graph.loops = loops;
         graph.chart_senses = base_chart_senses;
@@ -337,8 +489,12 @@ pub(in crate::families) fn transfer_groups(
     graph.faces = planned_faces;
     graph.loops = planned_loops;
     graph.chart_senses = planned_chart_senses;
-    if !emit(ir, annotations, graph, plan, payload, refusal, admission)? {
+    let emitted = emit(ir, annotations, graph, plan, payload, refusal, admission)?;
+    if !emitted {
         outcome.refused.append(&mut outcome.transferred);
+    }
+    for (reason, withheld) in &deferred_withheld {
+        push_withheld_faces(refusal, withheld, emitted, *reason);
     }
     Ok(outcome)
 }
@@ -351,13 +507,29 @@ pub(in crate::families) fn transfer(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    if !graph.complete {
+    if !graph.complete && (graph.faces.is_empty() || !graph.closes()) {
         return Ok(false);
     }
-    let Some(plan) = build_plan(admission.context(), graph, payload, refusal)? else {
-        return Ok(false);
+    let WithheldPlan {
+        planned: plan_result,
+        withheld: withheld_batches,
+    } = plan_with_withholding(admission.context(), graph, payload, refusal)?;
+    let emitted = match plan_result {
+        Some((kept_graph, plan)) => emit(
+            ir,
+            annotations,
+            &kept_graph,
+            plan,
+            payload,
+            refusal,
+            admission,
+        )?,
+        None => false,
     };
-    emit(ir, annotations, graph, plan, payload, refusal, admission)
+    for (reason, withheld) in &withheld_batches {
+        push_withheld_faces(refusal, withheld, emitted, *reason);
+    }
+    Ok(emitted)
 }
 
 fn emit(
@@ -369,49 +541,46 @@ fn emit(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    match crate::families::pass_or_limit(vertices::emit_vertices(
-        ir,
-        annotations,
-        graph,
-        &plan,
-        admission,
-    )) {
+    match crate::families::pass_or_limit(
+        vertices::emit_vertices(ir, annotations, graph, &plan, admission),
+        refusal,
+        "b5 emit_vertices",
+    ) {
         Some(Ok(())) => {}
         Some(Err(error)) => return Err(error),
         None => return Ok(false),
     }
-    let surface_ids = match crate::families::pass_or_limit(surfaces::emit_surfaces(
-        ir,
-        annotations,
-        graph,
-        &mut plan,
+    let surface_ids = match crate::families::pass_or_limit(
+        surfaces::emit_surfaces(ir, annotations, graph, &mut plan, refusal, admission),
         refusal,
-        admission,
-    )) {
+        "b5 emit_surfaces",
+    ) {
         Some(Ok(ids)) => ids,
         Some(Err(error)) => return Err(error),
         None => return Ok(false),
     };
-    let pcurve_uses = match crate::families::pass_or_limit(pcurves::emit_pcurves(
-        ir,
-        annotations,
-        graph,
-        &plan,
-        admission,
-    )) {
+    let pcurve_uses = match crate::families::pass_or_limit(
+        pcurves::emit_pcurves(ir, annotations, graph, &plan, admission),
+        refusal,
+        "b5 emit_pcurves",
+    ) {
         Some(Ok(uses)) => uses,
         Some(Err(error)) => return Err(error),
         None => return Ok(false),
     };
-    let edge_id_map = match crate::families::pass_or_limit(edges::emit_edges(
-        ir,
-        annotations,
-        graph,
-        payload,
-        &mut plan,
-        &surface_ids,
-        admission,
-    )) {
+    let edge_id_map = match crate::families::pass_or_limit(
+        edges::emit_edges(
+            ir,
+            annotations,
+            graph,
+            payload,
+            &mut plan,
+            &surface_ids,
+            admission,
+        ),
+        refusal,
+        "b5 emit_edges",
+    ) {
         Some(Ok(ids)) => ids,
         Some(Err(error)) => return Err(error),
         None => return Ok(false),
@@ -472,13 +641,22 @@ fn referenced_surface_ids(
     referenced
 }
 
+enum PlanOutcome {
+    Planned(Box<TransferPlan>),
+    Withheld {
+        faces: Vec<u32>,
+        reason: WithheldReason,
+    },
+    Refused,
+}
+
 fn build_plan(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     graph: &B5Graph,
     payload: &UnknownId,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Option<TransferPlan>, cadmpeg_core::CodecError> {
-    (|| -> Option<Result<TransferPlan, cadmpeg_core::CodecError>> {
+) -> Result<PlanOutcome, cadmpeg_core::CodecError> {
+    match (|| -> Option<Result<PlanOutcome, cadmpeg_core::CodecError>> {
         macro_rules! admitted {
             ($result:expr) => {
                 match $result {
@@ -505,8 +683,12 @@ fn build_plan(
             &graph.surface_aliases,
         );
         let mut surface_plan = BTreeMap::new();
+        let mut missing_surfaces = HashSet::new();
         for surface_id in referenced_surfaces {
-            let surface = graph.surfaces.get(&surface_id)?;
+            let Some(surface) = graph.surfaces.get(&surface_id) else {
+                missing_surfaces.insert(surface_id);
+                continue;
+            };
             let plan = match surfaces::neutral_surface(
                 ctx, surface, graph, surface_id, payload, refusal,
             ) {
@@ -514,6 +696,31 @@ fn build_plan(
                 Err(error) => return Some(Err(error)),
             };
             surface_plan.insert(surface_id, plan);
+        }
+        if !missing_surfaces.is_empty() {
+            let withheld_faces = graph
+                .faces
+                .iter()
+                .filter(|face| {
+                    referenced_surface_ids(
+                        std::iter::once(face.surface),
+                        &graph.offset_surfaces,
+                        &graph.supported_surfaces,
+                        &graph.extrusion_surfaces,
+                        &graph.surface_aliases,
+                    )
+                    .iter()
+                    .any(|id| missing_surfaces.contains(id))
+                })
+                .map(|face| face.object_id)
+                .collect::<Vec<_>>();
+            if !withheld_faces.is_empty() {
+                return Some(Ok(PlanOutcome::Withheld {
+                    faces: withheld_faces,
+                    reason: WithheldReason::MissingSurface,
+                }));
+            }
+            return None;
         }
 
         let mut pcurve_plan = BTreeMap::new();
@@ -583,7 +790,8 @@ fn build_plan(
                             }) {
                                 supports.push((loop_.surface, pcurve_id, support_range));
                             }
-                            merge_curve_plan(
+                            admitted!(merge_curve_plan(
+                                ctx,
                                 &mut edge_curve_plan,
                                 &mut conflicting_edge_curves,
                                 edge_id,
@@ -592,7 +800,7 @@ fn build_plan(
                                     parameter_range: None,
                                     cache_fit_tolerance: None,
                                 },
-                            );
+                            ));
                         }
                         edge_ids.insert(edge_id);
                         continue;
@@ -744,12 +952,13 @@ fn build_plan(
                         parameter_range: None,
                         cache_fit_tolerance: None,
                     });
-                    merge_curve_plan(
+                    admitted!(merge_curve_plan(
+                        ctx,
                         &mut edge_curve_plan,
                         &mut conflicting_edge_curves,
                         edge_id,
                         plan,
-                    );
+                    ));
                     if conflicting_edge_curves.contains(&edge_id) {
                         edge_helix_plan.remove(&edge_id);
                     }
@@ -780,9 +989,14 @@ fn build_plan(
                         .get(&edge_id)
                         .is_some_and(|existing| existing != &helix)
                     {
-                        return None;
+                        conflicting_edge_curves.insert(edge_id);
+                        edge_curve_plan.remove(&edge_id);
+                        edge_helix_plan.remove(&edge_id);
+                        edge_ids.insert(edge_id);
+                        continue;
                     }
-                    merge_curve_plan(
+                    admitted!(merge_curve_plan(
+                        ctx,
                         &mut edge_curve_plan,
                         &mut conflicting_edge_curves,
                         edge_id,
@@ -793,7 +1007,7 @@ fn build_plan(
                             parameter_range: Some(helix.parameter_range),
                             cache_fit_tolerance: Some(helix.fit_tolerance),
                         },
-                    );
+                    ));
                     if conflicting_edge_curves.contains(&edge_id) {
                         edge_helix_plan.remove(&edge_id);
                     } else {
@@ -804,8 +1018,20 @@ fn build_plan(
             }
         }
         let loop_orientation = match orient_loop_members(ctx, graph, loop_senses) {
-            Ok(Some(orientation)) => orientation,
-            Ok(None) => return None,
+            Ok(faces::LoopOrientation::Oriented(orientation)) => orientation,
+            Ok(faces::LoopOrientation::Withheld(bad_loops)) => {
+                let withheld_faces = graph
+                    .faces
+                    .iter()
+                    .filter(|face| face.loops.iter().any(|id| bad_loops.contains(id)))
+                    .map(|face| face.object_id)
+                    .collect();
+                return Some(Ok(PlanOutcome::Withheld {
+                    faces: withheld_faces,
+                    reason: WithheldReason::CarrierSenseOrLoop,
+                }));
+            }
+            Ok(faces::LoopOrientation::Refused) => return None,
             Err(error) => return Some(Err(error)),
         };
         let mut face_senses =
@@ -822,8 +1048,10 @@ fn build_plan(
             }
         }
         if !withheld_faces.is_empty() {
-            refusal.push_b5_faces_withheld(&withheld_faces);
-            return None;
+            return Some(Ok(PlanOutcome::Withheld {
+                faces: withheld_faces,
+                reason: WithheldReason::CarrierSenseOrLoop,
+            }));
         }
         let lifts = edges::SupportLifts::new(ctx, &surface_plan, &pcurve_plan);
         if !admitted!(stations_reach_vertices(
@@ -840,9 +1068,9 @@ fn build_plan(
             let [start, end] = graph.vertices.edge_points(edge)?;
             let tolerances = vertices.map(|vertex| {
                 endpoint_gate_radius(
-                    gate_residuals
-                        .get(&vertex.combined_index(graph.vertices.raw_points().len()))
-                        .copied(),
+                    vertex
+                        .combined_index(graph.vertices.raw_points().len())
+                        .and_then(|index| gate_residuals.get(&index).copied()),
                 )
             });
             if let Err(error) =
@@ -883,14 +1111,23 @@ fn build_plan(
         let mut used_vertices = HashSet::new();
         for edge in &edge_ids {
             for vertex in graph.vertices.edges()[edge] {
-                used_vertices.insert(vertex.combined_index(graph.vertices.raw_points().len()));
+                used_vertices.insert(vertex.combined_index(graph.vertices.raw_points().len())?);
             }
         }
 
         if !unspanned_pcurves.is_empty() {
-            refusal.push_b5_pcurves_unspanned(&Vec::from_iter(unspanned_pcurves));
+            let ids = Vec::from_iter(unspanned_pcurves);
+            refusal.push_note(
+                crate::loss::CatiaLossCode::GeometryPcurveSourceUseUntransferred,
+                format!(
+                    "{} B5 pcurve(s) store an interval that is not a span of their curve or lie on a \
+                     rolling ball of unknown width, by object id: {}. The edge uses that name them state no pcurve.",
+                    ids.len(),
+                    cadmpeg_core::text::NamedCount::of(&ids)
+                ),
+            );
         }
-        Some(Ok(TransferPlan {
+        Some(Ok(PlanOutcome::Planned(Box::new(TransferPlan {
             ownership,
             face_senses,
             surface_plan,
@@ -903,9 +1140,11 @@ fn build_plan(
             exact_support_edges,
             exact_support_curves,
             used_vertices,
-        }))
-    })()
-    .transpose()
+        }))))
+    })() {
+        Some(result) => result,
+        None => Ok(PlanOutcome::Refused),
+    }
 }
 
 fn resolved_neutral_surface(
@@ -1233,8 +1472,9 @@ fn resolved_directrix_side(
     let Some(surface) = resolved_surface_geometry(ctx, graph, surface_object_id, refusal)? else {
         return Ok(None);
     };
-    let curve = pcurves::parameterized_lift(ctx, &pcurve, source_surface, refusal)?
-        .filter(|curve| curve_covers(curve, active));
+    let curve =
+        pcurves::parameterized_lift(ctx, &pcurve, source_surface, &graph.profiles, refusal)?
+            .filter(|curve| curve_covers(curve, active));
     Ok(curve.map(|curve| {
         (
             ResolvedExtrusionSupport {
@@ -1370,18 +1610,6 @@ fn point3(value: [f64; 3]) -> Point3 {
     Point3::new(value[0], value[1], value[2])
 }
 
-fn subtract(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    (Vector3::from(left) - Vector3::from(right)).into()
-}
-
-fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
-    Vector3::from(left).dot(Vector3::from(right))
-}
-
-fn length(value: [f64; 3]) -> f64 {
-    Vector3::from(value).norm()
-}
-
 fn circle_contains_points(geometry: &CurveGeometry, points: &[[f64; 3]]) -> bool {
     let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) = geometry else {
         return false;
@@ -1392,9 +1620,9 @@ fn circle_contains_points(geometry: &CurveGeometry, points: &[[f64; 3]]) -> bool
     let center = [center.x, center.y, center.z];
     let axis = [axis.x, axis.y, axis.z];
     points.iter().all(|point| {
-        let offset = subtract(*point, center);
-        (length(offset) - radius).abs() <= POINT_TOLERANCE
-            && dot(offset, axis).abs() <= POINT_TOLERANCE
+        let offset = cadmpeg_ir::math::array::sub(*point, center);
+        (cadmpeg_ir::math::array::norm(offset) - radius).abs() <= POINT_TOLERANCE
+            && cadmpeg_ir::math::array::dot(offset, axis).abs() <= POINT_TOLERANCE
     })
 }
 

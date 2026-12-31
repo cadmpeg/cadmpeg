@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The documents that an assembly's configuration stream lists.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -38,10 +39,13 @@ pub(super) fn read(
     let Some(count) = View::u16_le_at(payload, start) else {
         return Ok(None);
     };
+    let Some(at) = start.checked_add(size_of::<u16>()) else {
+        return Ok(None);
+    };
     let mut list = List {
         ctx,
         payload,
-        at: start + size_of::<u16>(),
+        at,
         numbers: None,
         strings: BTreeMap::new(),
     };
@@ -112,11 +116,16 @@ impl List<'_> {
         if self.string()?.is_none() {
             return Ok(None);
         }
-        let configuration = self.at + document_tail::CONFIGURATION;
+        let Some(configuration) = self.at.checked_add(document_tail::CONFIGURATION) else {
+            return Ok(None);
+        };
         let Some((_, end)) = text(self.ctx, self.payload, configuration)? else {
             return Ok(None);
         };
-        self.at = end + document_end::LEN;
+        let Some(next_at) = end.checked_add(document_end::LEN) else {
+            return Ok(None);
+        };
+        self.at = next_at;
         Ok(Some((number, path)))
     }
 
@@ -129,7 +138,7 @@ impl List<'_> {
         let (Tag::Declaration(STRING_CLASS), path) = tag(self.payload, after)? else {
             return None;
         };
-        let name = crate::framed_string::text_range(self.payload, path)?.end;
+        let name = cadmpeg_core::mfc_string::text_range(self.payload, path)?.end;
         let (Tag::Class(string), _) = tag(self.payload, name)? else {
             return None;
         };

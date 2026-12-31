@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The straight edge between two patches of one stored cylinder.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::decode::analytic::equations::CylinderEquation;
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::surface::PositionalCylinderFrame;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::geometry::{analytic::LineCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::f64::consts::TAU;
@@ -28,8 +30,8 @@ impl CylinderPatch {
     fn directions(&self) -> [[f64; 3]; 3] {
         let axis = self.frame.frame().axis();
         let reference = self.frame.frame().ref_direction();
-        let quarter = Vector3::from(axis).cross(Vector3::from(reference));
-        [reference, quarter.into(), axis]
+        let quarter = crate::vecmath::cross(axis, reference);
+        [reference, quarter, axis]
     }
 
     fn point(&self, [angle, height]: [f64; 2]) -> [f64; 3] {
@@ -42,7 +44,7 @@ impl CylinderPatch {
 
     fn holds(&self, [angle, height]: [f64; 2], tolerance: f64) -> bool {
         let [angular, axial] = self.bounds;
-        let turn = (angle - angular[0]).rem_euclid(TAU);
+        let turn = f64::rem_euclid(angle - angular[0], TAU);
         let slack = (tolerance / self.frame.radius().get()).max(EPS_GENERATOR_ANGLE);
         (turn <= angular[1] - angular[0] + slack || turn >= TAU - slack)
             && height >= axial[0].min(axial[1]) - tolerance
@@ -75,6 +77,42 @@ pub(in crate::decode) fn chart_paths(body: &[u8]) -> Option<[[[f64; 2]; 2]; 2]> 
     ])
 }
 
+pub(in crate::decode) fn shared_generator_line(
+    faces: &[CylinderEquation; 2],
+    origin: [f64; 3],
+    direction: [f64; 3],
+    points: [[f64; 3]; 2],
+) -> Option<CurveGeometry> {
+    faces[0].is_same(&faces[1]).then_some(())?;
+    let line = LineCurve::try_new(Point3::from(origin), Vector3::from(direction)).ok()?;
+    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
+    curve_contains_points(&geometry, points).then_some(geometry)
+}
+
+type ResolvedCurveGenerator<'a> = (
+    &'a crate::curve::CurveParameterRecord,
+    [CylinderPatch; 2],
+    [[[f64; 2]; 2]; 2],
+);
+
+pub(in crate::decode) fn resolve_curve_generator<'a>(
+    record: &'a crate::curve::CurveParameterRecord,
+    row: &crate::curve::CurveTopologyRow,
+    mut patch_for_face: impl FnMut(u32) -> Option<CylinderPatch>,
+) -> Option<ResolvedCurveGenerator<'a>> {
+    crate::curve::record_matches_topology_row(record, row).then_some(())?;
+    let [Some(first_face), Some(second_face)] = row.faces else {
+        return None;
+    };
+    let [Some(first), Some(second)] =
+        [first_face, second_face].map(|face| patch_for_face(face.get()))
+    else {
+        return None;
+    };
+    let paths = chart_paths(&record.body)?;
+    Some((record, [first, second], paths))
+}
+
 pub(in crate::decode) fn shared_generator(
     patches: &[CylinderPatch; 2],
     paths: [[[f64; 2]; 2]; 2],
@@ -95,13 +133,10 @@ pub(in crate::decode) fn shared_generator(
             .zip(right)
             .all(|(left, right)| (left - right).abs() <= tolerance && (left - right).is_finite())
     };
-    let [first, second] = patches.each_ref().map(|patch| CylinderEquation {
-        origin: patch.frame.frame().origin(),
-        axis: patch.frame.frame().axis(),
-        ref_direction: patch.frame.frame().ref_direction(),
-        radius: patch.frame.radius().get(),
-    });
-    first.is_same(&second).then_some(())?;
+    let equations = patches
+        .each_ref()
+        .map(|patch| CylinderEquation::from(&patch.frame));
+    equations[0].is_same(&equations[1]).then_some(())?;
     let mut orders = [true; 2];
     let mut inward = [[0.0; 3]; 2];
     for ((patch, path), inward) in patches.iter().zip(paths).zip(&mut inward) {
@@ -130,13 +165,12 @@ pub(in crate::decode) fn shared_generator(
         .iter()
         .position(|path| path[0][0] == path[1][0])
         .unwrap_or(0);
-    let line = LineCurve::try_new(
-        Point3::from(patches[witness].point(paths[witness][0])),
-        Vector3::from(patches[witness].frame.frame().axis()),
+    shared_generator_line(
+        &equations,
+        patches[witness].point(paths[witness][0]),
+        patches[witness].frame.frame().axis(),
+        points,
     )
-    .ok()?;
-    let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(line));
-    curve_contains_points(&geometry, points).then_some(geometry)
 }
 
 #[cfg(test)]

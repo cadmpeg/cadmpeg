@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of edge identity, body recipe, and operand group carriers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::assembly::body_recipe_reference_table_is_admitted;
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
+use crate::design::scope_histories::HistoryDraft;
 use crate::{design, history};
 use cadmpeg_core::decode::{id_from_index, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records;
 use cadmpeg_ir::report::check::{Check, Finding};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(super) fn validate_edge_identity_operands<'a>(
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
     expected_face_operands: &[records::topology::face::DesignFaceOperand],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -96,7 +98,7 @@ pub(super) fn validate_body_recipe_operands<'a>(
     decode: &DecodeContext<'_>,
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -444,10 +446,13 @@ pub(super) fn validate_operand_group_carriers<'a>(
             });
         let has_exact_trailing_carrier = group.frame.trailing_records().is_empty()
             || operand_identity_groups.contains(&(native_stream, group.record_index))
-            || (group.frame.trailing_transforms().len()
-                + group.frame.trailing_dual_transforms().len()
-                + group.frame.trailing_flags().len()
-                == group.frame.trailing_records().len()
+            || (group
+                .frame
+                .trailing_transforms()
+                .len()
+                .checked_add(group.frame.trailing_dual_transforms().len())
+                .and_then(|count| count.checked_add(group.frame.trailing_flags().len()))
+                == Some(group.frame.trailing_records().len())
                 && group
                     .frame
                     .trailing_records()

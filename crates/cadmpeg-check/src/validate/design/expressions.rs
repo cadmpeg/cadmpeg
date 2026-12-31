@@ -16,18 +16,20 @@ use cadmpeg_core::CodecError;
 use super::selections::check_path;
 use super::walk::Expressions;
 use cadmpeg_ir::design::configuration::ParameterOverride;
+use cadmpeg_ir::design::configuration_rules::ConfigurationRule;
 use cadmpeg_ir::design::dimension::{ParamRef, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionToken, Measure, MeasureKind, MeasureTarget, Node,
 };
 use cadmpeg_ir::design::expr_eval::{check_types, kind_type, ExpressionSite, Type};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::program::{ProgramBody, Statement};
-use cadmpeg_ir::design::selection::{Anchor, Picks, StepRef};
+use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::design::walk::{ExpressionPlace, Walk};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::process::groups::ProcessDefinition;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::queries::design::DesignRecords;
@@ -131,13 +133,80 @@ pub(super) fn check_expressions(
             check_expression(index, site, expression, findings);
         }
     }
+    for list in &design.configuration_rules {
+        for (parameter, expression) in list.rules.iter().flat_map(ConfigurationRule::values) {
+            check_value(
+                index,
+                list.id.as_str(),
+                &list.scope,
+                Some(parameter),
+                expression,
+                findings,
+            );
+        }
+    }
+    for study in &design.motion_studies {
+        for key in &study.parameters {
+            let parameter = Some(&key.parameter);
+            check_value(
+                index,
+                study.id.as_str(),
+                &study.scope,
+                parameter,
+                &key.value,
+                findings,
+            );
+        }
+        for expression in study
+            .joints
+            .iter()
+            .flat_map(|track| &track.keys)
+            .filter_map(|key| key.expression.as_ref())
+        {
+            check_value(
+                index,
+                study.id.as_str(),
+                &study.scope,
+                None,
+                expression,
+                findings,
+            );
+        }
+    }
     for feature in &design.features {
-        check_feature_expressions(ctx, index, feature, findings)?;
+        check_feature_expressions(ctx, index, feature, &feature.definition, findings)?;
+    }
+    for (_, feature_id, definition) in design.overridden_feature_definitions() {
+        if let Some(feature) = index.features.get(feature_id.as_str()) {
+            check_feature_expressions(ctx, index, feature, definition, findings)?;
+        }
     }
     check_process_parameters(index, findings);
     check_external_kinds(index, findings);
     check_cycles(index, findings);
     Ok(())
+}
+
+/// Checks an expression that a record of `scope` states, in the kind of
+/// `parameter` where it gives or compares that parameter's value.
+fn check_value(
+    index: &DesignRecords<'_>,
+    entity: &str,
+    scope: &ProductDefinitionId,
+    parameter: Option<&ParameterId>,
+    expression: &Expression,
+    findings: &mut Vec<Finding>,
+) {
+    let record = parameter.and_then(|parameter| index.parameters.get(parameter.as_str()));
+    let site = Site {
+        entity,
+        kind: record.and_then(|record| record.kind.as_ref()),
+        feature_owned: false,
+        variables: ExpressionSite::Parameter,
+        scope: Some(scope.as_str()),
+        parameter_value: false,
+    };
+    check_expression(index, site, expression, findings);
 }
 
 fn check_overrides(
@@ -198,10 +267,7 @@ pub(super) fn check_expression(
             dialect: _,
             tokens,
             unplaced,
-        } => {
-            check_tokens(site.entity, tokens, findings);
-            check_unplaced(site.entity, tokens, unplaced, findings);
-        }
+        } => check_source(site.entity, tokens, unplaced, findings),
     }
 }
 
@@ -219,6 +285,16 @@ fn check_external_place(site: Site<'_>, root: &Node<ParameterRef>, findings: &mu
             cadmpeg_ir::rule!("design.external-reference-not-whole-tree-expression", "an External reference is not the whole tree of an expression that states a design parameter's value"),
         );
     }
+}
+
+fn check_source<R: PartialEq>(
+    entity: &str,
+    tokens: &[ExpressionToken<R>],
+    unplaced: &[R],
+    findings: &mut Vec<Finding>,
+) {
+    check_tokens(entity, tokens, findings);
+    check_unplaced(entity, tokens, unplaced, findings);
 }
 
 fn check_tokens<R>(entity: &str, tokens: &[ExpressionToken<R>], findings: &mut Vec<Finding>) {
@@ -399,9 +475,8 @@ fn check_measure(site: Site<'_>, measure: &Measure, findings: &mut Vec<Finding>)
             ),
         ),
     }
-    let count = match &selection.picks {
-        Picks::Named(picks) => picks.as_slice().len(),
-        Picks::Unread | Picks::Rule { .. } => return,
+    let Some(count) = super::ops::picks::count(selection) else {
+        return;
     };
     if two && count != 2 {
         super::error(
@@ -487,9 +562,10 @@ pub(super) fn check_reference(
         RefTarget::Parameter(target) => match index.parameters.get(target.as_str()) {
             Some(record) => Some(record.scope.as_str()),
             None => {
-                super::error(
+                super::missing_record(
                     findings,
                     entity,
+                    target.as_str(),
                     cadmpeg_ir::rule!(
                         "design.expression-references-no-parameter-design",
                         "expression references {}, which is no parameter of the design",
@@ -502,10 +578,10 @@ pub(super) fn check_reference(
         RefTarget::External { definition, .. } => {
             let definition = definition.as_str();
             match index.definitions.get(definition).map(|record| &record.storage) {
-                None => super::error(
+                None => super::missing_record(
                     findings,
                     entity,
-                    cadmpeg_ir::rule!("design.expression-references-parameter-no-product-definition", "expression references a parameter of {definition}, which is no product definition"),
+                    definition, cadmpeg_ir::rule!("design.expression-references-parameter-no-product-definition", "expression references a parameter of {definition}, which is no product definition"),
                 ),
                 Some(Storage::External(_)) => {}
                 Some(Storage::Embedded | Storage::File { .. }) => super::error(
@@ -522,10 +598,7 @@ pub(super) fn check_reference(
     };
     let moved = index.moved_occurrences();
     check_path(index, site.scope, path, moved, entity, findings);
-    let last = match path.0.last().map(|step| &step.occurrence) {
-        Some(StepRef::Occurrence(occurrence)) => index.prototype(occurrence.as_str()),
-        Some(StepRef::Native(_)) | None => None,
-    };
+    let last = crate::validate::products::definitions::last_prototype(index, path);
     if let (Some(last), Some(target_scope)) = (last, target_scope) {
         if last != target_scope {
             super::error(
@@ -543,10 +616,11 @@ fn check_feature_expressions(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
     feature: &Feature,
+    definition: &FeatureDefinition,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let mut walked = Expressions::default();
-    feature.definition.operation.walk(ctx, &mut walked)?;
+    definition.operation.walk(ctx, &mut walked)?;
     let entity = feature.id.as_str();
     for (place, expression) in walked.0 {
         let expected = place_kind(place);
@@ -685,8 +759,7 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
             Expression::Source {
                 tokens, unplaced, ..
             } => {
-                check_tokens(entity, tokens, findings);
-                check_unplaced(entity, tokens, unplaced, findings);
+                check_source(entity, tokens, unplaced, findings);
                 expression.references()
             }
         };

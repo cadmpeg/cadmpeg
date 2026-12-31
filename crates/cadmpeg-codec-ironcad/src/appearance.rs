@@ -2,6 +2,8 @@
 //! `SmartPaint` material appearances and display facet meshes from
 //! `Public Access Data` (`ironcad.md` §3.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
@@ -12,12 +14,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, TessellationId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
 use crate::container::{self, Spare};
+use crate::loss::IronCadLossCode;
 use crate::placement::M_TO_MM;
 
 pub(crate) const PUBLIC_ACCESS_DATA: &str = "Public Access Data";
@@ -56,7 +60,6 @@ const LEGACY_FACET_EDGE_LEN: usize = 28;
 const LEGACY_FACET_POLY_HEADER_BITS: u16 = 0xc000;
 const LEGACY_FACET_INDEX_MASK: u16 = 0x3fff;
 const LEGACY_FACET_OFFSET_ENTRY_LEN: usize = 6;
-const EAR_EPS: f64 = 1.0e-12;
 
 // Offsets inside a 297-byte SmartPaint record (starting at SMARTPAINT_GUID).
 const DIFFUSE_RGB_OFFSET: usize = 20;
@@ -82,6 +85,8 @@ pub(crate) struct SmartPaint {
 pub(crate) struct FacetMesh {
     pub(crate) vertices: Vec<ShadedVertex>,
     pub(crate) triangles: Vec<[u32; 3]>,
+    /// Polygons with triangles outside their outline.
+    pub(crate) off_outline: usize,
 }
 
 struct PartData {
@@ -100,6 +105,7 @@ pub(crate) fn project(
     ir: &mut CadIr,
     spare: &mut Spare,
 ) -> Result<(), CodecError> {
+    let mut losses = Vec::new();
     container::partial_stream(ctx, snapshot, PUBLIC_ACCESS_DATA, spare, |stream| {
         let binding_count: usize = result_bodies.iter().map(Vec::len).sum();
         if binding_count == 0 {
@@ -133,15 +139,19 @@ pub(crate) fn project(
             }
             facets.push(part.facet);
         }
-        let entities = u64_from_index(unique.len() + binding_count);
+        let entities = u64_from_index(unique.len())
+            .checked_add(u64_from_index(binding_count))
+            .ok_or_else(|| CodecError::Malformed("appearance entity count overflows".into()))?;
         if let Err(limit) = ctx.admit_optional(0, entities, "admit IronCAD SmartPaint appearances")
         {
             return Ok(Err(container::unheld(&limit, "the appearances")));
         }
         bind(unique, &part_appearance_index, result_bodies, ir);
-        admit_facets(ctx, facets, result_bodies, ir);
+        admit_facets(ctx, facets, result_bodies, ir, &mut losses);
         Ok(Ok(()))
-    })
+    })?;
+    spare.losses.append(&mut losses);
+    Ok(())
 }
 
 fn admit_facets(
@@ -149,7 +159,9 @@ fn admit_facets(
     facets: Vec<Option<FacetMesh>>,
     result_bodies: &[Vec<BodyId>],
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) {
+    let mut off_outline = 0_usize;
     for (part_index, (facet, bodies)) in facets.into_iter().zip(result_bodies).enumerate() {
         let (Some(facet), [body_id]) = (facet, bodies.as_slice()) else {
             continue;
@@ -181,6 +193,7 @@ fn admit_facets(
             &cadmpeg_ir::identity_namespace!("ironcad", "model", "tessellation"),
             u64_from_index(part_index),
         );
+        let refused = facet.off_outline;
         let mesh = TessellationMesh::ShadedList {
             vertices: facet.vertices,
             triangles: facet.triangles,
@@ -192,7 +205,13 @@ fn admit_facets(
                     body: body_id.clone(),
                     faces: Vec::new(),
                 }));
+            if let Some(next) = off_outline.checked_add(refused) {
+                off_outline = next;
+            }
         }
+    }
+    if let Some(message) = cadmpeg_tessellate::outside_outline(off_outline) {
+        losses.push(IronCadLossCode::FaceCutApproximated.note(message));
     }
 }
 
@@ -234,7 +253,10 @@ fn bind(paints: Vec<SmartPaint>, of_part: &[usize], result_bodies: &[Vec<BodyId>
                 &cadmpeg_ir::identity_namespace!("ironcad", "model", "appearance-binding"),
                 u64_from_index(binding_ordinal),
             );
-            binding_ordinal += 1;
+            binding_ordinal = match binding_ordinal.checked_add(1) {
+                Some(next) => next,
+                None => return,
+            };
             ir.model.appearance_bindings.push(AppearanceBinding::new(
                 id,
                 AppearanceTarget::Body(body_id.clone()),
@@ -264,7 +286,9 @@ fn parse_part_data(payload: &[u8]) -> Option<Vec<PartData>> {
     if root_len < 8 || root_len.checked_add(SMARTPAINT_RECORD_LEN)? != payload.len() {
         return None;
     }
-    if payload.get(root_len..root_len + SMARTPAINT_GUID.len()) != Some(SMARTPAINT_GUID.as_slice()) {
+    if payload.get(root_len..root_len.checked_add(SMARTPAINT_GUID.len())?)
+        != Some(SMARTPAINT_GUID.as_slice())
+    {
         return None;
     }
     let mut parts = Vec::new();
@@ -286,25 +310,35 @@ fn walk_node(
     let mut after_nonempty_node = false;
     let mut has_record = false;
     while pos < end {
-        if pos + 8 <= end {
-            let w0 = View::u32_le_at(payload, pos)?;
-            let w1 = View::u32_le_at(payload, pos + 4)?;
-            let node_len = usize::try_from(w0).ok()?;
-            if w1 == 0 && node_len >= 8 && pos.checked_add(node_len)? <= end {
-                let child_end = pos + node_len;
-                let child_has =
-                    walk_node(payload, pos + 8, child_end, depth + 1, inside_part, parts)?;
-                if child_has {
-                    has_record = true;
-                    after_nonempty_node = true;
-                } else {
-                    after_nonempty_node = false;
+        if let Some(hdr_end) = pos.checked_add(8) {
+            if hdr_end <= end {
+                let w0 = View::u32_le_at(payload, pos)?;
+                let w1 = View::u32_le_at(payload, pos.checked_add(4)?)?;
+                let node_len = usize::try_from(w0).ok()?;
+                if w1 == 0 && node_len >= 8 {
+                    let child_end = pos.checked_add(node_len)?;
+                    if child_end <= end {
+                        let child_has = walk_node(
+                            payload,
+                            hdr_end,
+                            child_end,
+                            depth.checked_add(1)?,
+                            inside_part,
+                            parts,
+                        )?;
+                        if child_has {
+                            has_record = true;
+                            after_nonempty_node = true;
+                        } else {
+                            after_nonempty_node = false;
+                        }
+                        pos = child_end;
+                        continue;
+                    }
                 }
-                pos = child_end;
-                continue;
             }
         }
-        if payload.get(pos..pos + 4) == Some(DATA_RECORD_MARKER.as_slice()) {
+        if payload.get(pos..pos.checked_add(4)?) == Some(DATA_RECORD_MARKER.as_slice()) {
             let sp = find_from(payload, &SMARTPAINT_GUID, pos)?;
             let rec_end = sp.checked_add(SMARTPAINT_RECORD_LEN)?;
             if rec_end > end {
@@ -318,10 +352,16 @@ fn walk_node(
             has_record = true;
             after_nonempty_node = false;
             pos = rec_end;
-        } else if payload.get(pos..pos + SMARTPAINT_GUID.len()) == Some(SMARTPAINT_GUID.as_slice())
+        } else if depth == 0
+            && payload.get(pos..pos.checked_add(SMARTPAINT_GUID.len())?)
+                == Some(SMARTPAINT_GUID.as_slice())
         {
-            // Scene-level ambient SmartPaint record at the end of the root node.
-            pos = end;
+            // Scene-level ambient SmartPaint record before the root's trailing nodes.
+            let rec_end = pos.checked_add(SMARTPAINT_RECORD_LEN)?;
+            if rec_end > end {
+                return None;
+            }
+            pos = rec_end;
         } else {
             return None;
         }
@@ -332,23 +372,27 @@ fn walk_node(
 fn parse_record_facet_mesh(payload: &[u8], start: usize, end: usize) -> Option<FacetMesh> {
     let record = payload.get(start..end)?;
     if View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET)? != FACET_TABLE_TAG
-        || View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET + 4)? != FACET_MESH_COUNT
+        || View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET.checked_add(4)?)? != FACET_MESH_COUNT
     {
         return None;
     }
-    let face_count =
-        usize::try_from(View::u32_le_at(record, FACET_RECORD_HEADER_OFFSET + 8)?).ok()?;
+    let face_count = usize::try_from(View::u32_le_at(
+        record,
+        FACET_RECORD_HEADER_OFFSET.checked_add(8)?,
+    )?)
+    .ok()?;
     let ids_start = FACET_RECORD_HEADER_OFFSET.checked_add(16)?;
     let ids_bytes = face_count.checked_mul(4)?;
     let header_at = ids_start.checked_add(ids_bytes)?;
     // Verify each stored face identifier fits before the mesh header.
     record.get(ids_start..header_at)?;
     let byte_len = usize::try_from(View::u32_le_at(record, header_at)?).ok()?;
-    if View::u32_le_at(record, header_at + 4)? != 0 || View::u32_le_at(record, header_at + 8)? != 0
+    if View::u32_le_at(record, header_at.checked_add(4)?)? != 0
+        || View::u32_le_at(record, header_at.checked_add(8)?)? != 0
     {
         return None;
     }
-    let last_face = usize::try_from(View::u32_le_at(record, header_at + 12)?).ok()?;
+    let last_face = usize::try_from(View::u32_le_at(record, header_at.checked_add(12)?)?).ok()?;
     if last_face.checked_add(1)? != face_count {
         return None;
     }
@@ -367,6 +411,7 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
     let mut pos = 0_usize;
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
+    let mut off_outline = 0_usize;
 
     for _ in 0..face_count {
         let ver = View::u32_le_at(bytes, pos)?;
@@ -420,18 +465,23 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
 
         let poly_words = poly_block.get(..poly_words_bytes)?;
         let mut cursor = 0_usize;
+        let mut polys_seen = 0_usize;
         while cursor < n_poly_words {
             let header = View::u32_le_at(poly_words, cursor.checked_mul(4)?)?;
             if (header & FACET_POLY_HEADER_BITS) != FACET_POLY_HEADER_BITS {
                 return None;
             }
             let arity = usize::try_from(header & FACET_INDEX_MASK).ok()?;
+            if arity < 3 {
+                return None;
+            }
             let next = cursor.checked_add(1)?.checked_add(arity)?;
             if next > n_poly_words {
                 return None;
             }
             let mut polygon = Vec::with_capacity(arity);
-            for slot in (cursor + 1)..next {
+            let slot_start = cursor.checked_add(1)?;
+            for slot in slot_start..next {
                 let raw = View::u32_le_at(poly_words, slot.checked_mul(4)?)?;
                 let index = usize::try_from(raw & FACET_INDEX_MASK).ok()?;
                 if index >= n_vertices {
@@ -439,13 +489,35 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
                 }
                 polygon.push(index);
             }
-            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon) {
+            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon, &mut off_outline) {
                 let i0 = base_vertex.checked_add(u32::try_from(a).ok()?)?;
                 let i1 = base_vertex.checked_add(u32::try_from(b).ok()?)?;
                 let i2 = base_vertex.checked_add(u32::try_from(c).ok()?)?;
                 triangles.push([i0, i1, i2]);
             }
             cursor = next;
+            polys_seen = polys_seen.checked_add(1)?;
+        }
+        if polys_seen != n_polys {
+            return None;
+        }
+        let flag_bytes = poly_block.get(poly_words_bytes..offsets_offset)?;
+        if flag_bytes.iter().any(|&flag| flag > 1) {
+            return None;
+        }
+        if n_polys > 0 {
+            let offsets = poly_block.get(offsets_offset..edge_count_offset)?;
+            let mut prev = 0_usize;
+            for (index, entry) in offsets.chunks_exact(2).enumerate() {
+                let offset = usize::from(View::u16_le_at(entry, 0)?);
+                if (index == 0 && offset != 0) || offset < prev || offset > n_poly_words {
+                    return None;
+                }
+                prev = offset;
+            }
+            if prev != n_poly_words {
+                return None;
+            }
         }
         vertices.extend(face_verts);
         pos = pos.checked_add(poly_block_len)?;
@@ -454,6 +526,7 @@ pub(crate) fn parse_facet_mesh(bytes: &[u8], face_count: usize) -> Option<FacetM
     (pos == bytes.len()).then_some(FacetMesh {
         vertices,
         triangles,
+        off_outline,
     })
 }
 
@@ -508,7 +581,7 @@ pub(crate) fn parse_legacy_facet_mesh(
     let tail_at = LEGACY_FACET_HEADER_LEN.checked_add(ids_bytes)?;
     record.get(LEGACY_FACET_HEADER_LEN..tail_at)?;
     let skipped = usize::try_from(View::u32_le_at(record, tail_at)?).ok()?;
-    let last_face = usize::try_from(View::u32_le_at(record, tail_at + 4)?).ok()?;
+    let last_face = usize::try_from(View::u32_le_at(record, tail_at.checked_add(4)?)?).ok()?;
     if skipped > face_count || last_face.checked_add(1)? != face_count {
         return None;
     }
@@ -517,7 +590,7 @@ pub(crate) fn parse_legacy_facet_mesh(
     if record.get(guid_at..body_start)? != FACET_MESH_GUID.as_slice() {
         return None;
     }
-    parse_legacy_face_records(record.get(body_start..)?, face_count - skipped)
+    parse_legacy_face_records(record.get(body_start..)?, face_count.checked_sub(skipped)?)
 }
 
 fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetMesh> {
@@ -525,6 +598,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
     let mut pos = 0_usize;
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
+    let mut off_outline = 0_usize;
 
     for _ in 0..active_faces {
         let ver = View::u32_le_at(bytes, pos)?;
@@ -570,7 +644,8 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
                 return None;
             }
             let mut polygon = Vec::with_capacity(arity);
-            for slot in (cursor + 1)..next {
+            let slot_start = cursor.checked_add(1)?;
+            for slot in slot_start..next {
                 let raw = View::u16_le_at(poly_words, slot.checked_mul(2)?)?;
                 let index = usize::from(raw & LEGACY_FACET_INDEX_MASK);
                 if index >= n_vertices {
@@ -578,7 +653,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
                 }
                 polygon.push(index);
             }
-            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon) {
+            for [a, b, c] in ear_clip_polygon(&face_verts, &polygon, &mut off_outline) {
                 let i0 = base_vertex.checked_add(u32::try_from(a).ok()?)?;
                 let i1 = base_vertex.checked_add(u32::try_from(b).ok()?)?;
                 let i2 = base_vertex.checked_add(u32::try_from(c).ok()?)?;
@@ -592,8 +667,11 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
         }
         pos = pos.checked_add(poly_words_bytes)?;
 
-        // Flag bytes follow the polygon words, one byte per word.
-        bytes.get(pos..pos.checked_add(n_poly_words)?)?;
+        // Flag bytes follow the polygon words, one byte per word (`0` or `1`).
+        let flag_bytes = bytes.get(pos..pos.checked_add(n_poly_words)?)?;
+        if flag_bytes.iter().any(|&flag| flag > 1) {
+            return None;
+        }
         pos = pos.checked_add(n_poly_words)?;
 
         // Offset table holds (n_polys + 1) six-byte triples (word_off, flag_off, 0).
@@ -630,6 +708,7 @@ fn parse_legacy_face_records(bytes: &[u8], active_faces: usize) -> Option<FacetM
     (pos == bytes.len()).then_some(FacetMesh {
         vertices,
         triangles,
+        off_outline,
     })
 }
 
@@ -659,90 +738,36 @@ fn validate_strip_cache(bytes: &[u8], n_vertices: usize) -> Option<()> {
     Some(())
 }
 
-/// Triangulates a simple polygon (convex or concave) by ear clipping projected
-/// onto the dominant axis of its average vertex normal, preserving winding.
-fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]> {
+/// Triangulates a polygon (convex or concave) with `cadmpeg_tessellate::polygon`,
+/// counting a ring whose triangles leave its outline.
+fn ear_clip_polygon(
+    verts: &[ShadedVertex],
+    polygon: &[usize],
+    off_outline: &mut usize,
+) -> Vec<[usize; 3]> {
     if polygon.len() < 3 {
         return Vec::new();
     }
     if polygon.len() == 3 {
         return vec![[polygon[0], polygon[1], polygon[2]]];
     }
-    let (mut nx, mut ny, mut nz) = (0.0_f64, 0.0_f64, 0.0_f64);
-    for &idx in polygon {
-        let n = verts[idx].normal;
-        nx += n.x;
-        ny += n.y;
-        nz += n.z;
-    }
-    let (ax, ay, az) = (nx.abs(), ny.abs(), nz.abs());
-    let (axis, sign) = if ax >= ay && ax >= az {
-        (0_u8, if nx >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    } else if ay >= az {
-        (1_u8, if ny >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    } else {
-        (2_u8, if nz >= 0.0 { 1.0_f64 } else { -1.0_f64 })
-    };
-    let project = |idx: usize| -> [f64; 2] {
-        let p = verts[idx].position;
-        match axis {
-            0 => [p.y, p.z],
-            1 => [p.z, p.x],
-            _ => [p.x, p.y],
-        }
-    };
-    let cross = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    };
-    let in_tri = |p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-        cross(a, b, p) * sign >= -EAR_EPS
-            && cross(b, c, p) * sign >= -EAR_EPS
-            && cross(c, a, p) * sign >= -EAR_EPS
-    };
-    let mut rem = polygon.to_vec();
-    let mut tris = Vec::with_capacity(polygon.len() - 2);
-    let Some(max_steps) = polygon.len().checked_mul(polygon.len()) else {
-        for idx in 1..rem.len() - 1 {
-            tris.push([rem[0], rem[idx], rem[idx + 1]]);
-        }
-        return tris;
-    };
-    let mut steps = 0_usize;
-    while rem.len() > 3 && steps < max_steps {
-        steps += 1;
-        let len = rem.len();
-        let mut clipped = false;
-        for k in 0..len {
-            let prev = (k + len - 1) % len;
-            let next = (k + 1) % len;
-            let (ia, ib, ic) = (rem[prev], rem[k], rem[next]);
-            let (a, b, c) = (project(ia), project(ib), project(ic));
-            if cross(a, b, c) * sign <= EAR_EPS {
-                continue;
-            }
-            let contains = (0..len)
-                .filter(|&m| m != prev && m != k && m != next)
-                .any(|m| in_tri(project(rem[m]), a, b, c));
-            if contains {
-                continue;
-            }
-            tris.push([ia, ib, ic]);
-            rem.remove(k);
-            clipped = true;
-            break;
-        }
-        if !clipped {
-            // Fall back to fan on degenerate near-collinear polygons.
-            for idx in 1..rem.len() - 1 {
-                tris.push([rem[0], rem[idx], rem[idx + 1]]);
-            }
-            return tris;
+    let ring: Vec<cadmpeg_ir::math::Point3> = polygon
+        .iter()
+        .map(|&idx| {
+            let p = verts[idx].position;
+            cadmpeg_ir::math::Point3::new(p.x, p.y, p.z)
+        })
+        .collect();
+    let mut local: Vec<[usize; 3]> = Vec::new();
+    if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
+        if let Some(next) = off_outline.checked_add(1) {
+            *off_outline = next;
         }
     }
-    if rem.len() == 3 {
-        tris.push([rem[0], rem[1], rem[2]]);
-    }
-    tris
+    local
+        .into_iter()
+        .map(|[a, b, c]| [polygon[a], polygon[b], polygon[c]])
+        .collect()
 }
 
 /// Parses a legacy 185-byte `SmartPaint` record stored at a part's
@@ -770,6 +795,7 @@ pub(crate) fn project_legacy(
     facets: Vec<Option<FacetMesh>>,
     result_bodies: &[Vec<BodyId>],
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) {
     if paints.len() == result_bodies.len() {
         let mut unique: Vec<SmartPaint> = Vec::new();
@@ -796,22 +822,25 @@ pub(crate) fn project_legacy(
             binding_pairs.push((bodies.clone(), app_idx));
         }
         if !unique.is_empty() && binding_count > 0 {
-            let entities = u64_from_index(unique.len() + binding_count);
-            if ctx
-                .admit_optional(0, entities, "admit IronCAD legacy SmartPaint appearances")
-                .is_ok()
+            if let Some(entities) =
+                u64_from_index(unique.len()).checked_add(u64_from_index(binding_count))
             {
-                let bodies_per_part: Vec<Vec<BodyId>> = binding_pairs
-                    .iter()
-                    .map(|(bodies, _)| bodies.clone())
-                    .collect();
-                let indices: Vec<usize> = binding_pairs.iter().map(|(_, idx)| *idx).collect();
-                bind(unique, &indices, &bodies_per_part, ir);
+                if ctx
+                    .admit_optional(0, entities, "admit IronCAD legacy SmartPaint appearances")
+                    .is_ok()
+                {
+                    let bodies_per_part: Vec<Vec<BodyId>> = binding_pairs
+                        .iter()
+                        .map(|(bodies, _)| bodies.clone())
+                        .collect();
+                    let indices: Vec<usize> = binding_pairs.iter().map(|(_, idx)| *idx).collect();
+                    bind(unique, &indices, &bodies_per_part, ir);
+                }
             }
         }
     }
     if facets.len() == result_bodies.len() {
-        admit_facets(ctx, facets, result_bodies, ir);
+        admit_facets(ctx, facets, result_bodies, ir, losses);
     }
 }
 
@@ -821,17 +850,18 @@ fn parse_smartpaint(payload: &[u8], at: usize) -> Option<SmartPaint> {
 }
 
 fn parse_smartpaint_fields(payload: &[u8], at: usize) -> Option<SmartPaint> {
-    let r = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET)?;
-    let g = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 8)?;
-    let b = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 16)?;
-    let transparency = View::f64_le_at(payload, at + TRANSPARENCY_OFFSET)?;
+    let field = |offset: usize| at.checked_add(offset);
+    let r = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?)?;
+    let g = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(8)?)?;
+    let b = View::f64_le_at(payload, field(DIFFUSE_RGB_OFFSET)?.checked_add(16)?)?;
+    let transparency = View::f64_le_at(payload, field(TRANSPARENCY_OFFSET)?)?;
     let color = Color::new(r, g, b, transparency)?.invert_alpha();
-    let shininess = View::f64_le_at(payload, at + SHININESS_OFFSET).and_then(FiniteReal::new);
+    let shininess = View::f64_le_at(payload, field(SHININESS_OFFSET)?).and_then(FiniteReal::new);
     let diffuse_intensity =
-        View::f64_le_at(payload, at + DIFFUSE_INTENSITY_OFFSET).and_then(FiniteReal::new);
+        View::f64_le_at(payload, field(DIFFUSE_INTENSITY_OFFSET)?).and_then(FiniteReal::new);
     let specular_intensity =
-        View::f64_le_at(payload, at + SPECULAR_INTENSITY_OFFSET).and_then(FiniteReal::new);
-    let ior = View::f64_le_at(payload, at + IOR_OFFSET).and_then(FiniteReal::new);
+        View::f64_le_at(payload, field(SPECULAR_INTENSITY_OFFSET)?).and_then(FiniteReal::new);
+    let ior = View::f64_le_at(payload, field(IOR_OFFSET)?).and_then(FiniteReal::new);
     Some(SmartPaint {
         color,
         shininess,
@@ -942,7 +972,12 @@ mod tests {
             data_record([0.2, 0.3, 0.8]),
         ]
         .concat();
-        let root = node(&[part0, part1, smartpaint([0.2, 0.2, 0.2], 0.0, 10.0, 1.0)]);
+        let root = node(&[
+            part0,
+            part1,
+            smartpaint([0.2, 0.2, 0.2], 0.0, 10.0, 1.0),
+            node(&[]),
+        ]);
         let payload = [root, smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0)].concat();
         let paints = parse_part_paints(&payload).unwrap();
         assert_eq!(paints.len(), 2);
@@ -950,6 +985,21 @@ mod tests {
         assert!((paints[1].color.b.get() - 0.8).abs() < 1e-12);
         assert_eq!(paints[0].shininess.unwrap().get(), 150.0);
         assert_eq!(paints[0].ior.unwrap().get(), 1.5);
+
+        let truncated_ambient = node(&[SMARTPAINT_GUID.to_vec()]);
+        let bad_payload = [
+            truncated_ambient,
+            smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0),
+        ]
+        .concat();
+        assert!(parse_part_paints(&bad_payload).is_none());
+
+        let trailing_junk = node(&[
+            smartpaint([0.2, 0.2, 0.2], 0.0, 10.0, 1.0),
+            vec![0xaa, 0xbb, 0xcc, 0xdd],
+        ]);
+        let bad_tail = [trailing_junk, smartpaint([1.0, 0.0, 0.0], 0.0, 10.0, 1.0)].concat();
+        assert!(parse_part_paints(&bad_tail).is_none());
     }
 
     #[test]
@@ -1012,6 +1062,24 @@ mod tests {
 
         let bad_strip = facet_face(&quad, &[0x99, 3, 0, 1, 2], &[&[0, 1, 2, 3]], 1);
         assert!(parse_facet_mesh(&bad_strip, 1).is_none());
+
+        let degenerate_arity = facet_face(&quad, &[], &[&[0, 1]], 1);
+        assert!(parse_facet_mesh(&degenerate_arity, 1).is_none());
+
+        let mut bad_poly_count = valid.clone();
+        bad_poly_count[16..20].copy_from_slice(&2_u32.to_le_bytes());
+        assert!(parse_facet_mesh(&bad_poly_count, 1).is_none());
+
+        // Offset to flag bytes inside `valid`: 32 (header) + 4*24 (verts) + 4 (strip len) + 4 (poly_block_len) + 5*4 (poly words).
+        let mut bad_flag = valid.clone();
+        bad_flag[32 + 96 + 4 + 4 + 20] = 2;
+        assert!(parse_facet_mesh(&bad_flag, 1).is_none());
+
+        // Offset table immediately follows the 5 flag bytes.
+        let mut bad_offset = valid.clone();
+        bad_offset[32 + 96 + 4 + 4 + 25 + 2..32 + 96 + 4 + 4 + 25 + 4]
+            .copy_from_slice(&4_u16.to_le_bytes());
+        assert!(parse_facet_mesh(&bad_offset, 1).is_none());
 
         let truncated = &valid[..valid.len() - 4];
         assert!(parse_facet_mesh(truncated, 1).is_none());
@@ -1240,6 +1308,12 @@ mod tests {
         bad_flags[4..8].copy_from_slice(&0x0900_u32.to_le_bytes());
         let bad_flags_rec = legacy_facet_record(1, 0, &bad_flags);
         assert!(parse_legacy_facet_mesh(&bad_flags_rec, 0..bad_flags_rec.len()).is_none());
+
+        // Invalid polygon flag byte (> 1).
+        let mut bad_flag = body.clone();
+        bad_flag[32 + 96 + 10] = 2;
+        let bad_flag_rec = legacy_facet_record(1, 0, &bad_flag);
+        assert!(parse_legacy_facet_mesh(&bad_flag_rec, 0..bad_flag_rec.len()).is_none());
 
         // Truncated.
         assert!(parse_legacy_facet_mesh(&valid, 0..valid.len() - 4).is_none());

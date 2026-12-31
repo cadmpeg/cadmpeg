@@ -34,7 +34,7 @@ pub(in crate::decode) fn record_points(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     surfaces: [&SurfaceGeometry; 2],
-    reconciled: impl Fn(usize, [[f64; 3]; 2]) -> Option<[f64; 3]>,
+    mut reconciled: impl FnMut(usize, [[f64; 3]; 2]) -> Option<[f64; 3]>,
 ) -> Result<Option<Vec<[f64; 3]>>, CodecError> {
     let mut points = ctx.alloc_filled(
         record.samples.len(),

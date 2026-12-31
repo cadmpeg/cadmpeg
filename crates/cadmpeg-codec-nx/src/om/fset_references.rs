@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed word-reference groups inside a byte-framed FSET graph.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::operation_record::OperationPayload;
 use cadmpeg_core::decode::View;
@@ -10,6 +11,8 @@ pub(crate) struct FsetReferences<B> {
     selector: String,
     first: [(u16, B); 2],
     second: [(u16, B); 3],
+    first_offsets: [u64; 2],
+    second_offsets: [u64; 3],
 }
 
 impl<B> FsetReferences<B> {
@@ -26,14 +29,43 @@ impl<B> FsetReferences<B> {
         {
             return Err("selector: requires 1 through 247 graphic ASCII bytes excluding >");
         }
-        offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(selector.len()) + 22)
+        let selector_len = cadmpeg_core::decode::u64_from_index(selector.len());
+        let frame_len = selector_len
+            .checked_add(22)
             .ok_or("source_offset: FSET frame overflows")?;
+        offset
+            .checked_add(frame_len)
+            .ok_or("source_offset: FSET frame overflows")?;
+        let first_start = offset
+            .checked_add(3)
+            .and_then(|at| at.checked_add(selector_len))
+            .ok_or("source_offset: FSET frame overflows")?;
+        let first_offsets = [
+            first_start,
+            first_start
+                .checked_add(3)
+                .ok_or("source_offset: FSET frame overflows")?,
+        ];
+        let second_start = offset
+            .checked_add(10)
+            .and_then(|at| at.checked_add(selector_len))
+            .ok_or("source_offset: FSET frame overflows")?;
+        let second_offsets = [
+            second_start,
+            second_start
+                .checked_add(3)
+                .ok_or("source_offset: FSET frame overflows")?,
+            second_start
+                .checked_add(6)
+                .ok_or("source_offset: FSET frame overflows")?,
+        ];
         Ok(Self {
             offset,
             selector,
             first,
             second,
+            first_offsets,
+            second_offsets,
         })
     }
 
@@ -50,12 +82,10 @@ impl<B> FsetReferences<B> {
         &self.second
     }
     pub(crate) fn first_offsets(&self) -> [u64; 2] {
-        let start = self.offset + 3 + cadmpeg_core::decode::u64_from_index(self.selector.len());
-        [start, start + 3]
+        self.first_offsets
     }
     pub(crate) fn second_offsets(&self) -> [u64; 3] {
-        let start = self.offset + 10 + cadmpeg_core::decode::u64_from_index(self.selector.len());
-        [start, start + 3, start + 6]
+        self.second_offsets
     }
 }
 
@@ -74,28 +104,31 @@ impl FsetReferences<()> {
             if bytes.get(*at) != Some(&0x90) {
                 return None;
             }
-            let index = View::u16_be_at(bytes, *at + 1)?;
-            *at += 3;
+            let index = View::u16_be_at(bytes, at.checked_add(1)?)?;
+            *at = at.checked_add(3)?;
             Some((index, ()))
         };
         let decode = |start: usize| {
             if bytes.get(start) != Some(&1) {
                 return None;
             }
-            let len = usize::from(*bytes.get(start + 1)?);
+            let len = usize::from(*bytes.get(start.checked_add(1)?)?);
             if len < 9 {
                 return None;
             }
             let body_start = start.checked_add(2)?;
             let body_end = body_start.checked_add(len)?;
-            if bytes.get(body_start) != Some(&b'<') || bytes.get(body_end - 1) != Some(&b'>') {
+            if bytes.get(body_start) != Some(&b'<')
+                || bytes.get(body_end.checked_sub(1)?) != Some(&b'>')
+            {
                 return None;
             }
-            let selector_end = body_end - 7;
-            let selector = std::str::from_utf8(bytes.get(body_start + 1..selector_end)?).ok()?;
+            let selector_end = body_end.checked_sub(7)?;
+            let selector =
+                std::str::from_utf8(bytes.get(body_start.checked_add(1)?..selector_end)?).ok()?;
             let mut at = selector_end;
             let first = [read_word(&mut at)?, read_word(&mut at)?];
-            at += 1;
+            at = at.checked_add(1)?;
             let second = [
                 read_word(&mut at)?,
                 read_word(&mut at)?,
@@ -105,7 +138,7 @@ impl FsetReferences<()> {
                 return None;
             }
             Self::new(
-                cadmpeg_core::decode::u64_from_index(record.payload_offset() + start),
+                cadmpeg_core::decode::u64_from_index(record.payload_offset().checked_add(start)?),
                 selector.to_string(),
                 first,
                 second,

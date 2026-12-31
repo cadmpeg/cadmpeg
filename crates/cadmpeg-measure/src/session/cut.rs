@@ -2,6 +2,8 @@
 //! Items measured in order until a decision taken over their results, in
 //! that order, no longer needs the items after them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,7 +12,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, ResourceLimit};
 use cadmpeg_ir::topology::{Body, Face};
 
 use super::frontier::{run_frontier, FrontierMode, FrontierOutcome, FrontierRun};
-use crate::body::{closure, shell_closed};
+use crate::body::{body_shells_open, shell_closed};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::face::{FaceResult, Verdict};
@@ -117,7 +119,9 @@ impl MeasureRun<'_, '_> {
             if C::ALWAYS_FULL
                 && matches!(kind, ItemKind::Edge)
                 && items.len() >= MIN_EDGE_BATCH_ITEMS
-                && spare >= EDGE_BATCH * edge_limit
+                && EDGE_BATCH
+                    .checked_mul(edge_limit)
+                    .is_some_and(|needed| spare >= needed)
             {
                 measured.reserve(items.len());
                 let chunks: Vec<&'i [I]> = items.chunks(EDGE_BATCH).collect();
@@ -182,15 +186,25 @@ impl MeasureRun<'_, '_> {
                         tail_remaining
                             .checked_sub(face_limit)
                             .filter(|&tail_spare| {
-                                tail_spare > 0 && items.len() - measured.len() >= MIN_PARALLEL_ITEMS
+                                tail_spare > 0
+                                    && items
+                                        .len()
+                                        .checked_sub(measured.len())
+                                        .is_some_and(|rem| rem >= MIN_PARALLEL_ITEMS)
                             })
                     else {
                         break;
                     };
                     let start = measured.len();
-                    let wave_len = workers.min(items.len() - start);
+                    let Some(rem) = items.len().checked_sub(start) else {
+                        break;
+                    };
+                    let wave_len = workers.min(rem);
+                    let Some(wave_end) = start.checked_add(wave_len) else {
+                        break;
+                    };
                     let mut wave: Vec<(usize, &'i I)> =
-                        items[start..start + wave_len].iter().enumerate().collect();
+                        items[start..wave_end].iter().enumerate().collect();
                     wave.sort_by(|&(left_idx, left_item), &(right_idx, right_item)| {
                         weigh(right_item)
                             .cmp(&weigh(left_item))
@@ -235,7 +249,9 @@ impl MeasureRun<'_, '_> {
                         // discarded-value: the forks left at least a full slice of the pass.
                         let _ = pass.charge_committed(item_used);
                         measured.push((result, slice_exhausted));
-                        committed += 1;
+                        if let Some(next) = committed.checked_add(1_usize) {
+                            committed = next;
+                        }
                     }
                     if committed < wave_len {
                         break;
@@ -287,8 +303,10 @@ impl MeasureRun<'_, '_> {
                 }
             }
         }
-        if measured.len() < items.len() && !cut.ended() {
-            measured.reserve(items.len() - measured.len());
+        if !cut.ended() {
+            if let Some(needed) = items.len().checked_sub(measured.len()).filter(|&n| n > 0) {
+                measured.reserve(needed);
+            }
         }
         while let Some(item) = items.get(measured.len()).filter(|_| !cut.ended()) {
             let (result, slice_exhausted) = in_slice(ctx, pass, item)?;
@@ -343,7 +361,10 @@ impl<C, M: Copy> Ahead<C, M> {
             if state.cut.ended() {
                 self.last.store(state.read, Ordering::Relaxed);
             }
-            state.read += 1;
+            let Some(next) = state.read.checked_add(1_usize) else {
+                return;
+            };
+            state.read = next;
         }
     }
 }
@@ -392,25 +413,19 @@ impl<'ir> FaceCut<'ir> {
         body: &Body,
         faces: &[(&'ir str, &'ir Face)],
     ) -> Self {
-        let shells = owners.complete_body_shells(&body.id);
-        let complete = shells.is_some();
-        let mut open = BTreeSet::new();
-        let no_faces = crate::fast_map();
-        let shells = shells
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|id| owners.shell(id.as_str()));
-        for shell in shells.clone() {
-            if !shell_closed(owners, &no_faces, edges, shell) {
-                open.insert(shell.id.as_str());
-            }
-        }
-        let volume = if reads.volume && complete && open.is_empty() {
+        let (shells, open) = match body_shells_open(owners, edges, body) {
+            Some(found) => (Some(found.0), found.1),
+            None => (None, BTreeSet::new()),
+        };
+        let volume = if reads.volume && shells.as_ref().is_some_and(|_| open.is_empty()) {
             let mut positions = crate::fast_map();
             let mut available = Vec::new();
             if faces.len() >= MIN_PARALLEL_ITEMS {
-                for face in shells.flat_map(|shell| owners.stated_shell_faces(&shell.id)) {
+                for face in shells
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|shell| owners.stated_shell_faces(&shell.id))
+                {
                     positions.entry(face.id.as_str()).or_insert(available.len());
                     available.push(None);
                 }
@@ -501,7 +516,10 @@ impl<'ir> Cut<(&'ir str, &'ir Face), FaceResult<'ir>> for FaceCut<'ir> {
             if let Some(&at) = positions.get(mark.face) {
                 available[at] = Some(!mark.missing_flux);
                 while available.get(*next) == Some(&Some(true)) {
-                    *next += 1;
+                    let Some(after) = next.checked_add(1_usize) else {
+                        break;
+                    };
+                    *next = after;
                 }
                 if available.get(*next) == Some(&Some(false)) {
                     self.volume = VolumeNeed::Closure;
@@ -541,7 +559,7 @@ pub(super) fn measure_witness_neighbourhood<'ir>(
                 })
                 && owners
                     .shell(shell)
-                    .is_some_and(|shell| closure(owners, faces, edges, shell).closed())
+                    .is_some_and(|shell| shell_closed(owners, faces, edges, shell))
             {
                 next.extend(
                     owners

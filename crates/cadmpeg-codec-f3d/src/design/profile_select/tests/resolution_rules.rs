@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
@@ -62,7 +62,7 @@ pub(super) fn history_with_topologies(topologies: &[AsmHistoricalTopology]) -> A
     )
 }
 
-const EPS: f64 = 1.0e-6;
+pub(super) const EPS: f64 = 1.0e-6;
 
 pub(super) fn make_sketch(id: &str, profiles: Vec<Vec<SketchEntityId>>) -> Sketch {
     crate::design::test_support::sketch_of_loops(SketchId::mint(id).unwrap(), profiles)
@@ -173,7 +173,7 @@ fn multiloop_fallback_selects_smallest_profile() {
         );
 
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let scoped_resolution = ExtrudeProfileResolution {
             entities: &[],
             spatial_sketches: &[],
@@ -244,7 +244,7 @@ fn historical_extrude_to_distance_ignores_decoy_below_tenth_mm() {
     };
     let history = history_with_topologies(&[topo0, topo1]);
 
-    let dist = historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0);
+    let dist = historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0, 1.0e-9);
     assert_eq!(dist, Some(5.0));
 }
 
@@ -416,7 +416,7 @@ pub(super) fn walk_selection_with_losses(
 ) {
     crate::test_support::with_decode_context(|decode_ctx| {
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let scoped_resolution = ExtrudeProfileResolution {
             entities,
             spatial_sketches: &[],
@@ -769,7 +769,7 @@ fn a_ring_that_is_one_loop_outranks_the_selection_group() {
                     sketches: &sketches,
                     curve_resolution:
                         &crate::design::profile_select::SketchCurveSelectionResolution {
-                            groups: &[],
+                            groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                             paths: crate::design::profile_select::EntitySelectionPathResolution {
                                 operands: Operands::held(&[]),
                                 profile_curves: &[],
@@ -786,7 +786,7 @@ fn a_ring_that_is_one_loop_outranks_the_selection_group() {
                         spatial_sketches: &[],
                         spatial_entities: &[],
                         histories: &[],
-                        scope_histories: &HashMap::new(),
+                        scope_histories: &ScopeHistories::default(),
                         linear_tolerance: EPS,
                         angular_tolerance: 1.0e-9,
                         profile_work: &work,
@@ -889,7 +889,7 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                     sketches: &sketches,
                     curve_resolution:
                         &crate::design::profile_select::SketchCurveSelectionResolution {
-                            groups: &[],
+                            groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                             paths: crate::design::profile_select::EntitySelectionPathResolution {
                                 operands: Operands::held(&[]),
                                 profile_curves: &[],
@@ -906,7 +906,7 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                         spatial_sketches: &[],
                         spatial_entities: &[],
                         histories: &[],
-                        scope_histories: &HashMap::new(),
+                        scope_histories: &ScopeHistories::default(),
                         linear_tolerance: EPS,
                         angular_tolerance: 1.0e-9,
                         profile_work: &work,
@@ -1141,7 +1141,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 members: &members,
                 sketches: &sketches,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],
@@ -1158,7 +1158,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &histories,
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: EPS,
                     angular_tolerance: 1.0e-9,
                     profile_work: &work,
@@ -1185,7 +1185,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
     });
 }
 
-fn face_member_topology(curved: bool) -> AsmHistoricalTopology {
+pub(super) fn face_member_topology(curved: bool) -> AsmHistoricalTopology {
     let mut topo = AsmHistoricalTopology::default();
     topo.faces.push(10);
     topo.loops.push(11);
@@ -1229,14 +1229,15 @@ fn historical_face_profile_of(curved: bool) -> Option<PlanarProfileRef> {
         },
     );
     let mut note = None;
+    let mut untyped_note = None;
     let profile = super::super::historical_face_profile_selection(
         &[&group],
         &[member],
         Some(0),
         std::slice::from_ref(&history),
         &mut note,
-    )
-    .unwrap();
+        &mut untyped_note,
+    );
     assert_eq!(
         note.map(|note| note.code),
         curved.then(|| crate::loss::F3dLossCode::FeatureExtrudeProfileFaceCurved.kind()),
@@ -1344,7 +1345,7 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
                 members: &members,
                 sketches: &sketches,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    groups: &profile_groups,
+                    groups: &crate::design::scope_members::ScopeGroups::of(&profile_groups),
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &selections,
@@ -1361,7 +1362,7 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &histories,
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: EPS,
                     angular_tolerance: 1.0e-9,
                     profile_work: &work,
@@ -1503,7 +1504,7 @@ fn historical_extrude_to_distance_refuses_chain_longer_than_eight_states() {
     .into();
     let history = history_with_topologies(&topologies);
     assert_eq!(
-        historical_extrude_to_distance(&sketch, 0.0, &[history], 9, 0),
+        historical_extrude_to_distance(&sketch, 0.0, &[history], 9, 0, 1.0e-9),
         None
     );
 }
@@ -1526,7 +1527,7 @@ fn historical_extrude_to_distance_ignores_oblique_plane_origin() {
             ..Default::default()
         };
         let history = history_with_topologies(&[topo0, topo1]);
-        historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0)
+        historical_extrude_to_distance(&sketch, 0.0, &[history], 1, 0, 1.0e-9)
     };
     let at_zero = oblique(Point3::new(0.0, 0.0, 10.0));
     let shifted = oblique(Point3::new(0.0, 100.0, -90.0));
@@ -1803,7 +1804,7 @@ fn resolve_historical_faces_matches_circle_radius() {
     let history = history_with_topologies(&[topo0, topo1]);
     let got = crate::test_support::with_decode_context(|ctx| {
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let scoped = ExtrudeProfileResolution {
             entities: &entities,
             spatial_sketches: &[],
@@ -1944,7 +1945,7 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
     crate::test_support::with_decode_context(|ctx| {
         let profile_work = ProfileGeometryWork::new();
         profile_work.note(ProfileNotes::POLYLINE_SIDE);
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let scoped = ExtrudeProfileResolution {
             entities: &entities,
             spatial_sketches: &[],

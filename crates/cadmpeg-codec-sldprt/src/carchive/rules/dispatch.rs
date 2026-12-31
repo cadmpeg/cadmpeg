@@ -19,10 +19,13 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
     }
     Some(match class {
         "mo3DProfileFeature_c" => |r| {
-            r.st.sk.set_three_d(true);
-            let profile = feature::profile(r, "moProfileFeature_c");
-            r.st.sk.set_three_d(false);
-            profile
+            super::with_flag(
+                r,
+                |st| st.sk.three_d(),
+                |st, v| st.sk.set_three_d(v),
+                true,
+                |r| feature::profile(r, "moProfileFeature_c"),
+            )
         },
         "AngleDim_c" => |r| feature::ppdd(r),
         "Chamfer_c" => |r| chamfer::chamfer(r),
@@ -263,9 +266,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatSurfaceBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatureDimHandle_c" => |r| feature::dimension::featdimhandle(r),
         "moRefDimHandle_c" => |r| feature::dimension::refdimhandle(r),
-        "moRefDim2E_c" | "moRefDim1E_c" => {
-            |r| either(r, feature::dimension::refdim2e, refdim::refdim)
-        }
+        "moRefDim2E_c" | "moRefDim1E_c" => |r| refdim::refdim(r),
         "moFilletSurfIdRep_c" => |r| idrep::rep(r),
         "moFixedRefPlnData_c" => |r| feature::ref_plane::refplndata(r),
         "moFlatPattern_c" => |r| sheetmetal::flatpattern(r),
@@ -384,7 +385,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moLineAxisData_c" => |r| feature::lineaxis(r),
         "moPlaneInterAxisData_c" => |r| feature::ref_plane::planeinteraxis(r),
         "moPlanePtAxisData_c" => |r| feature::ref_plane::planeinteraxis(r),
-        "moLineBackedUpData_c" => |r| ctx::linebackup(r),
+        "moLineBackedUpData_c" => |r| ctx::segmentbackup(r),
         "moLineRef_w" => |r| sketch::sketchextref(r),
         "moProfileRef_w" => |r| sketch::sketchextref(r),
         "moLoopRef_c" => |r| refs::ref_(r),
@@ -400,7 +401,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMaterialFolder_c" => |r| feature::matfolder(r),
         "moMaterial_c" => |r| config::material(r),
         "moMatrixIndexHelper_c" => |r| feature::matrixhelper(r),
-        "moMirPatternSurfIdRep_c" => |r| idrep::rep(r),
+        "moMirPatternSurfIdRep_c" | "moMirPatternSurfIdRep2_c" => |r| idrep::rep(r),
         "moMirrorCompFeatData_c" => |r| feature::mirrorcompdata(r),
         "moMirrorCompFeat_c" => |r| feature::mirrorcomp(r),
         "moMirrorPattern_c" => |r| feature::pattern::featpattern(r),

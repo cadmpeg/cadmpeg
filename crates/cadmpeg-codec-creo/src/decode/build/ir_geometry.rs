@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scanned analytic, sketch, and B-rep transfer plus coverage counters.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -38,6 +39,7 @@ use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
     transfer_paired_envelope_spheres, transfer_positional_line_extrusion_planes,
     transfer_positional_ruled_arc_z_surfaces, transfer_positional_tori,
+    transfer_tabulated_cylinder_dum_array_prototypes,
     transfer_tabulated_cylinder_spline_extrusions,
 };
 use super::super::surfaces::prototypes::{
@@ -73,6 +75,9 @@ fn append_borrowed_curve_ids<'a>(
         target.insert(id.clone());
     }
 }
+
+// resource-cap: MAX_TOPOLOGY_CARRIER_ROUNDS = 4
+const MAX_TOPOLOGY_CARRIER_ROUNDS: usize = 8;
 
 pub(super) fn transfer_and_record_scanned_geometry(
     ctx: &DecodeContext<'_>,
@@ -144,7 +149,16 @@ pub(super) fn transfer_and_record_scanned_geometry(
         annotations,
         transfer_losses,
         source_carriers,
-    )?;
+    )?
+    .checked_add(transfer_tabulated_cylinder_dum_array_prototypes(
+        ctx,
+        scan,
+        ir,
+        annotations,
+        transfer_losses,
+        source_carriers,
+    )?)
+    .ok_or_else(|| CodecError::malformed("tabulated cylinder surface count overflows"))?;
     let _fillet_surface_count =
         transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
     transfer_fc05_cap_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
@@ -277,41 +291,61 @@ pub(super) fn transfer_and_record_scanned_geometry(
         source_carriers,
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
-    let (topology_bound_plane_count, cached_solve) = transfer_topology_bound_planes(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        &carrier_state,
-        source_carriers,
-    )?;
-    let topology_bound_cylinder_count = transfer_topology_bound_cylinders(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        match cached_solve {
-            Some(cached) => {
-                super::super::analytic::carriers::TopologicalVertexSource::Cached(cached)
-            }
-            None => super::super::analytic::carriers::TopologicalVertexSource::Solve {
-                carrier_state: &carrier_state,
-                nurbs_endpoint_witnesses: &nurbs_boundary_curves.endpoint_witnesses,
+    let mut topology_bound_plane_count = 0_usize;
+    let mut topology_bound_cylinder_count = 0_usize;
+    for _ in 0..MAX_TOPOLOGY_CARRIER_ROUNDS {
+        let (round_planes, cached_solve) = transfer_topology_bound_planes(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            &nurbs_boundary_curves.endpoint_witnesses,
+            &carrier_state,
+            source_carriers,
+        )?;
+        let round_cylinders = transfer_topology_bound_cylinders(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            match cached_solve {
+                Some(cached) => {
+                    super::super::analytic::carriers::TopologicalVertexSource::Cached(cached)
+                }
+                None => super::super::analytic::carriers::TopologicalVertexSource::Solve {
+                    carrier_state: &carrier_state,
+                    nurbs_endpoint_witnesses: &nurbs_boundary_curves.endpoint_witnesses,
+                },
             },
-        },
-        source_carriers,
-    )?;
-    let topology_carriers = transfer_carrier_intersection_curves(
-        ctx,
-        scan,
-        ir,
-        annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        &carrier_state,
-        source_carriers,
-    )?;
-    derived_intersection_curves.extend(topology_carriers);
+            source_carriers,
+        )?;
+        let curves_before = ir.geometry.curves.len();
+        let round_intersections = transfer_carrier_intersection_curves(
+            ctx,
+            scan,
+            ir,
+            annotations,
+            &nurbs_boundary_curves.endpoint_witnesses,
+            &carrier_state,
+            source_carriers,
+        )?;
+        let new_curves = ir
+            .geometry
+            .curves
+            .len()
+            .checked_sub(curves_before)
+            .ok_or_else(|| CodecError::malformed("curve count shrank during carrier round"))?;
+        derived_intersection_curves.extend(round_intersections);
+        topology_bound_plane_count = topology_bound_plane_count
+            .checked_add(round_planes)
+            .ok_or_else(|| CodecError::malformed("topology-bound plane count overflows"))?;
+        topology_bound_cylinder_count = topology_bound_cylinder_count
+            .checked_add(round_cylinders)
+            .ok_or_else(|| CodecError::malformed("topology-bound cylinder count overflows"))?;
+        if (round_planes == 0 && round_cylinders == 0) || new_curves == 0 {
+            break;
+        }
+    }
     append_borrowed_curve_ids(&mut derived_intersection_curves, &analytic_pcurve_carriers);
     crate::decode::analytic::pcurves::settle_admitted_sampled_pcurve_losses(
         ctx,
@@ -964,7 +998,7 @@ fn transfer_periodic_twin_surfaces(
     for row in &scan.surfaces.rows {
         first_row_offsets.entry(row.id).or_insert(row.offset);
     }
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for (twin, partner) in periodic_twin_partners(scan) {
         let Some(&partner_offset) = first_row_offsets.get(&partner) else {
             continue;
@@ -995,7 +1029,7 @@ fn transfer_periodic_twin_surfaces(
             ctx,
             ir,
             annotations,
-            id,
+            id.clone(),
             geometry,
             CarrierRecord {
                 section: "VisibGeom",
@@ -1009,9 +1043,11 @@ fn transfer_periodic_twin_surfaces(
         transfer_losses.push(
             crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.note(format!(
                 "Face {twin} takes its carrier, orientation and body owner from periodic seam partner face {partner}"
-            )),
+            )).with_entity(id.as_str()),
         );
-        transferred += 1;
+        transferred = transferred
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("periodic twin surface count overflows"))?;
     }
     Ok(transferred)
 }
@@ -1192,6 +1228,112 @@ mod tests {
         assert_eq!(
             losses[0].code,
             crate::loss::CreoLossCode::PeriodicTwinCarrierAssumed.kind()
+        );
+    }
+
+    #[test]
+    fn intersections_iterate_until_chained_topology_bound_planes_settle() {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.surfaces.rows = vec![
+            crate::surface::SurfaceRow {
+                id: 5,
+                kind: crate::surface::SurfaceKind::Plane,
+                feature_id: 1,
+                reversed: false,
+                boundary_type: crate::surface::BoundaryType::Code01,
+                next_surface: 0,
+                offset: 10,
+            },
+            surface_row(6, crate::surface::SurfaceKind::Cylinder, 1, 11),
+            crate::surface::SurfaceRow {
+                id: 7,
+                kind: crate::surface::SurfaceKind::Plane,
+                feature_id: 1,
+                reversed: false,
+                boundary_type: crate::surface::BoundaryType::Code01,
+                next_surface: 0,
+                offset: 12,
+            },
+        ];
+        // Curve 10 (circle on plane 5) proves plane 5 in round 1.
+        // Curve 12 (on planes 5 & 6) is solved by round-1 intersection (circle on z=4).
+        // Plane 7 only has loop edge 12, so plane 7 can only be proven in round 2!
+        scan.curves.topology_rows = vec![
+            crate::curve::CurveTopologyRow {
+                id: 10,
+                type_byte: 0,
+                feature_id: 1,
+                directions: [0; 2],
+                faces: [std::num::NonZeroU32::new(5), None],
+                next_edges: [10, 0],
+                offset: 20,
+            },
+            crate::curve::CurveTopologyRow {
+                id: 12,
+                type_byte: 0,
+                feature_id: 1,
+                directions: [0; 2],
+                faces: [std::num::NonZeroU32::new(5), std::num::NonZeroU32::new(6)],
+                next_edges: [12, 12],
+                offset: 21,
+            },
+        ];
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(5),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 10,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        scan.topology.loops.push(crate::test_support::closed_loop(
+            std::num::NonZeroU32::new(7),
+            vec![crate::topology::HalfEdgeId {
+                curve_id: 12,
+                side: crate::topology::Side::Zero,
+            }],
+        ));
+        let mut ir = CadIr::empty();
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 4.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    5.0,
+                )
+                .expect("circle"),
+            )),
+        ));
+        ir.geometry.surfaces.push(model_surface(
+            6,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0),
+        ));
+        let arena = DecodeArena::new();
+        let bytes = [0_u8];
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).expect("ctx");
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        transfer_and_record_scanned_geometry(
+            &ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut coverage,
+            &mut Vec::new(),
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+        .expect("transfer");
+        let plane_7 = ir.geometry.surfaces.iter().find(|surface| {
+            surface.id.as_str() == "creo:visibgeom:surface#7"
+                && matches!(
+                    surface.geometry.solved(),
+                    Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(_))
+                )
+        });
+        assert!(
+            plane_7.is_some(),
+            "chained topology-bound plane 7 should be solved after round-1 intersection creates curve 12"
         );
     }
 }

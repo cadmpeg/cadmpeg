@@ -2,6 +2,7 @@
 //! The components that the start, termination and profile groups of an Extrude,
 //! and the operand groups of the other features that sweep a profile, name
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -12,19 +13,22 @@ use cadmpeg_core::CodecError;
 
 use super::construction_groups::take_record_reference;
 use crate::container::ContainerScan;
+use crate::design::decode::body_reference_tails::TYPE_GUID as BODY_SELECTION_TYPE;
 use crate::design::decode::meta::{metadata_for_bulk_stream, unique_typed_frame_where};
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
-use crate::design::decode::text::{fixed_relaxed_guid_text, occurrence_key_text};
+use crate::design::decode::text::{fixed_relaxed_guid_text, unbraced_guid};
 use crate::design::extrusions::Extrusion;
 use crate::design::scope_members::ScopeGroups;
 use crate::layout::{
-    assembly_operand_path_locator as locator, assembly_operand_path_wrapper as path_wrapper,
-    assembly_root_operand_path as root_path,
+    assembly_operand_path_locator as locator, assembly_root_operand_path as root_path,
     assembly_typed_rigid_group_identity_locator as typed_locator,
-    assembly_wide_operand_path_locator as wide_locator, recipe_selection_v2_prefix as selection_v2,
+    assembly_wide_operand_path_locator as wide_locator,
+    body_reference_persistent_pair as persistent_pair,
+    body_reference_tail_prefix as body_selection, recipe_selection_v2_prefix as selection_v2,
     recipe_selection_v3_prefix as selection_v3,
 };
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
@@ -41,10 +45,9 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 pub(crate) mod combine_tools;
 
-const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
+use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
 /// Bytes of one row-major 4 x 4 f64 matrix.
 const MATRIX_LEN: usize = 16 * size_of::<f64>();
-const OCCURRENCE_KEY_LIMIT: u32 = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlace {
@@ -52,14 +55,30 @@ pub(crate) struct LimitPlace {
     pub(crate) place: DesignOccurrencePlace,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ConfirmedEnd {
+    /// The face of the history of the Extrude with the names of the target,
+    /// where an end cap agrees with it too.
+    pub(crate) own_copy: Option<i64>,
+}
+
 /// The two places of a start or termination group that selects a face in another
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LimitPlaces {
     pub(crate) own: LimitPlace,
     pub(crate) target: LimitPlace,
+    /// Set where the end is in the other component although the member also
+    /// names a face in the history of the Extrude.
+    pub(crate) confirmed: Option<ConfirmedEnd>,
 }
 
 impl LimitPlaces {
+    /// Whether no face that a rule selects in the history of the Extrude, at
+    /// its place in the component of the Extrude, is the selected one.
+    pub(crate) fn elsewhere(&self) -> bool {
+        self.confirmed.is_some() || self.same_component()
+    }
+
     pub(crate) fn same_component(&self) -> bool {
         same(&self.own.context, &self.target.context)
     }
@@ -190,14 +209,18 @@ fn same(left: &DesignRelaxedGuidText, right: &DesignRelaxedGuidText) -> bool {
     left.as_str().eq_ignore_ascii_case(right.as_str())
 }
 
-struct Reader<'a> {
+/// The components that the locator pairs of one Design stream name.
+pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
     offsets: IndexedRecordOffsets,
     types: Vec<(String, u32)>,
 }
 
 impl<'a> Reader<'a> {
-    fn open(scan: &'a ContainerScan<'_>, stream: &str) -> Result<Option<Self>, CodecError> {
+    pub(crate) fn open(
+        scan: &'a ContainerScan<'_>,
+        stream: &str,
+    ) -> Result<Option<Self>, CodecError> {
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             return Ok(None);
@@ -225,16 +248,7 @@ impl<'a> Reader<'a> {
         operand: bool,
         places: &mut GroupPlaces,
     ) {
-        let [own, target] = group.frame.auxiliary_records.as_slice() else {
-            return;
-        };
-        let scope = group.scope_record_index;
-        let named = self
-            .place(scope, own.value)
-            .zip(self.place(scope, target.value))
-            .map(|(own, target)| LimitPlaces { own, target })
-            .filter(LimitPlaces::apart);
-        let Some(found) = named else {
+        let Some(found) = self.places(group).filter(LimitPlaces::apart) else {
             return;
         };
         if operand || selects_profile(group) {
@@ -246,7 +260,7 @@ impl<'a> Reader<'a> {
                     .recipe_profiles
                     .insert(group.id.clone(), found.clone());
             }
-            let LimitPlaces { own, target } = found;
+            let LimitPlaces { own, target, .. } = found;
             places.profiles.push((
                 group.id.clone(),
                 DesignProfilePlaces {
@@ -262,13 +276,44 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// The two components that the locators of `group` name.
+    pub(crate) fn places(&self, group: &DesignConstructionOperandGroup) -> Option<LimitPlaces> {
+        let [own, target] = group.frame.auxiliary_records.as_slice() else {
+            return None;
+        };
+        let scope = group.scope_record_index;
+        Some(LimitPlaces {
+            own: self.place(scope, own.value)?,
+            target: self.place(scope, target.value)?,
+            confirmed: None,
+        })
+    }
+
     /// Whether each member of `group` is a recipe selection in the component of
     /// `place`.
     fn selects_in(&self, group: &DesignConstructionOperandGroup, place: &LimitPlace) -> bool {
         group.members().iter().all(|member| {
-            self.member_context(member.value)
+            self.recipe_context(member.value)
                 .is_some_and(|context| same(&context, &place.context))
         })
+    }
+
+    /// Whether the context of each member of `group` names the component of
+    /// `place`. `None` where the context of a member is not read.
+    pub(crate) fn names(
+        &self,
+        group: &DesignConstructionOperandGroup,
+        place: &LimitPlace,
+    ) -> Option<bool> {
+        let contexts = group
+            .members()
+            .iter()
+            .map(|member| {
+                self.recipe_context(member.value)
+                    .or_else(|| self.body_context(member.value))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(contexts.iter().all(|context| same(context, &place.context)))
     }
 
     fn frame(
@@ -290,20 +335,19 @@ impl<'a> Reader<'a> {
     fn place(&self, scope: u32, index: u32) -> Option<LimitPlace> {
         let (start, end, version) =
             self.frame(index, LOCATOR_TYPE, |version| matches!(version, 2 | 3 | 5))?;
-        let mut at = start
-            + match version {
-                2 => typed_locator::CONSTRUCTION_REFERENCE,
-                3 => locator::NONZERO_RECORD_REFERENCE,
-                _ => wide_locator::NONZERO_RECORD_REFERENCE,
-            };
+        let mut at = start.checked_add(match version {
+            2 => typed_locator::CONSTRUCTION_REFERENCE,
+            3 => locator::NONZERO_RECORD_REFERENCE,
+            _ => wide_locator::NONZERO_RECORD_REFERENCE,
+        })?;
         take_record_reference(self.bytes, &mut at)?;
         let identity = *self.bytes.get(at)?;
-        at += 1;
+        at = at.checked_add(1_usize)?;
         let placement = match identity {
             1 => SketchPlacementMatrix::IDENTITY,
             0 => {
                 let matrix = rigid_transform_at(self.bytes, at)?;
-                at += MATRIX_LEN;
+                at = at.checked_add(MATRIX_LEN)?;
                 matrix
             }
             _ => return None,
@@ -312,7 +356,7 @@ impl<'a> Reader<'a> {
             if self.bytes.get(at) != Some(&0) {
                 return None;
             }
-            at += 1;
+            at = at.checked_add(1_usize)?;
         }
         let (backlink, _) = take_record_reference(self.bytes, &mut at)?;
         let (wrapper, _) = take_record_reference(self.bytes, &mut at)?;
@@ -327,58 +371,64 @@ impl<'a> Reader<'a> {
     }
 
     fn wrapped_path(&self, index: u32) -> Option<u32> {
-        let (start, end, _) = self.frame(index, PATH_WRAPPER_TYPE_GUID, |version| version == 1)?;
-        let mut at = start + path_wrapper::PATH_REFERENCE;
-        let (path, _) = take_record_reference(self.bytes, &mut at)?;
-        let one = View::u32_le_at(self.bytes, start + path_wrapper::CONSTANT_ONE_WORD);
-        (one == Some(1) && at == end).then_some(path)
+        let (start, end, _) = self.frame(index, PATH_WRAPPER_TYPE_GUID, |version| {
+            version == crate::design::decode::occurrence_path::PATH_WRAPPER_VERSION
+        })?;
+        crate::design::decode::occurrence_path::parse_wrapper_path(self.bytes.get(start..end)?)
     }
 
     fn path(&self, index: u32) -> Option<(DesignRelaxedGuidText, Vec<DesignOccurrenceKey>)> {
         let (start, end, _) = self.frame(index, TYPED_OCCURRENCE_PATH_TYPE_GUID, |version| {
-            version == 4
+            version == crate::design::decode::occurrence_path::TYPED_OCCURRENCE_PATH_VERSION
         })?;
-        let bytes = self.bytes.get(..end)?;
-        let count = View::u32_le_at(bytes, start + root_path::COUNT)?;
-        if count == 0 {
-            if end.checked_sub(start) != Some(root_path::LEN) {
-                return None;
-            }
-            let (context, _) = guid(bytes, start + root_path::SECOND_IDENTITY)?;
+        let frame = self.bytes.get(start..end)?;
+        if View::u32_le_at(frame, root_path::COUNT)? == 0 {
+            let (_, _, context) = crate::design::decode::occurrence_path::parse_root_path(frame)?;
             return Some((context, Vec::new()));
         }
-        if count > OCCURRENCE_KEY_LIMIT {
-            return None;
-        }
-        let mut at = start + root_path::ROOT_KEY;
-        let mut keys = Vec::new();
-        for _ in 0..count {
-            let (key, next) = occurrence_key_text(bytes, at)?;
-            keys.push(key);
-            at = next;
-        }
-        let (_, context_at) = guid(bytes, at)?;
-        let (context, _) = guid(bytes, context_at)?;
+        let (keys, context) =
+            crate::design::decode::occurrence_path::parse_path_keys(frame, false)?;
         Some((context, keys))
     }
 
-    fn member_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
+    /// The context of the whole-body selection at `index`, without its braces.
+    fn body_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
+        let (start, end, _) = self.frame(index, BODY_SELECTION_TYPE, |version| version == 1)?;
+        let bytes = self.bytes.get(..end)?;
+        let count_at = start.checked_add(body_selection::REFERENCE_COUNT)?;
+        let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+        let pairs = count.checked_mul(persistent_pair::LEN)?;
+        let context_at = context_at(
+            bytes,
+            count_at.checked_add(size_of::<u32>())?.checked_add(pairs)?,
+        )?;
+        let (text, _) = lp_utf16_bounded(bytes, context_at, 36..=38)?;
+        let (text, _) = unbraced_guid(text, context_at)?;
+        (text.len() == 36).then_some(text)?.try_into().ok()
+    }
+
+    /// The context of the recipe selection at `index`.
+    fn recipe_context(&self, index: u32) -> Option<DesignRelaxedGuidText> {
         let (start, end, version) =
             self.frame(index, SELECTION_TYPE, |version| matches!(version, 2 | 3))?;
         let bytes = self.bytes.get(..end)?;
-        let mut at = start
-            + if version == 2 {
-                selection_v2::NESTED_REFERENCE
-            } else {
-                selection_v3::NESTED_REFERENCE
-            };
-        take_record_reference(bytes, &mut at)?;
-        if View::u32_le_at(bytes, at)? != 1 {
-            return None;
-        }
-        let (_, context_at) = guid(bytes, at + 4)?;
-        Some(guid(bytes, context_at)?.0)
+        let nested = if version == 2 {
+            selection_v2::NESTED_REFERENCE
+        } else {
+            selection_v3::NESTED_REFERENCE
+        };
+        Some(guid(bytes, context_at(bytes, start.checked_add(nested)?)?)?.0)
     }
+}
+
+/// The offset of the context of a selection with one context, whose nested
+/// reference is at `at`.
+fn context_at(bytes: &[u8], mut at: usize) -> Option<usize> {
+    take_record_reference(bytes, &mut at)?;
+    if View::u32_le_at(bytes, at)? != 1 {
+        return None;
+    }
+    Some(guid(bytes, at.checked_add(4_usize)?)?.1)
 }
 
 fn guid(bytes: &[u8], at: usize) -> Option<(DesignRelaxedGuidText, usize)> {

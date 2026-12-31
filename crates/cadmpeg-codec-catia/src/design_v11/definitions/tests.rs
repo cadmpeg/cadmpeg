@@ -166,6 +166,34 @@ fn a_sketch_places_a_plane_offset_from_a_face() {
 }
 
 #[test]
+fn an_offset_from_a_sketched_face_runs_against_the_outward_normal() {
+    let face = || NamedEntity::new(XY_PLANE, "FeatureRSUR");
+    for (orientation, kind, z, normal_z) in
+        [(0, "negated", -10.0, -1.0), (1, "parameter", 10.0, 1.0)]
+    {
+        let mut records = offset(orientation, face());
+        records.extend([
+            NamedEntity::new(9, "PRTSketch")
+                .named("Sketch")
+                .one("AbsoluteAxis", 10),
+            NamedEntity::new(10, "SketchSupport")
+                .one("GenerElts", XY_PLANE)
+                .property(
+                    "DataBloc",
+                    Property::Reals(vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+                ),
+        ]);
+        let result = part(&[ELEMENT, 9], records);
+        let (placed, unstated) = plane(&result, ELEMENT);
+        assert!(!unstated);
+        assert_eq!(placed["inputs"][0]["value"]["value"]["kind"], kind);
+        near(vector(&placed["resolved"]["origin"]), [0.0, 0.0, z]);
+        near(vector(&placed["resolved"]["normal"]), [0.0, 0.0, normal_z]);
+        assert!(!assumed(&result) && !unplaced(&result));
+    }
+}
+
+#[test]
 fn a_sketch_with_either_normal_places_a_plane_last() {
     let sketch = |first: u8, field: &'static str, normal: f64| {
         [

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled distances between trimmed body surfaces.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::FaceId;
@@ -252,17 +254,6 @@ fn absorb_face(
     Ok(())
 }
 
-fn segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
-    let ab = b.vector_from(a);
-    let denominator = ab.dot(ab);
-    let t = if denominator > 0.0 {
-        p.vector_from(a).dot(ab) / denominator
-    } else {
-        0.0
-    };
-    p.distance(a.translated(ab, t.clamp(0.0, 1.0)))
-}
-
 fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
     let ab = b.vector_from(a);
     let ac = c.vector_from(a);
@@ -276,9 +267,9 @@ fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
             return p.distance(a.translated(ab, along_ab).translated(ac, along_ac));
         }
     }
-    segment_distance(p, a, b)
-        .min(segment_distance(p, b, c))
-        .min(segment_distance(p, c, a))
+    p.segment_distance(a, b)
+        .min(p.segment_distance(b, c))
+        .min(p.segment_distance(c, a))
 }
 
 fn directed(a: &Mesh, b: &Mesh) -> f64 {
@@ -307,11 +298,9 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
         let mut left = boxes.partition_point(|(bounds, _)| bounds[0].0 < point.x);
         let mut right = left;
         loop {
-            let west = if left > 0 {
-                point.x - prefix[left - 1]
-            } else {
-                f64::INFINITY
-            };
+            let west = left
+                .checked_sub(1_usize)
+                .map_or(f64::INFINITY, |prev| point.x - prefix[prev]);
             let east = boxes
                 .get(right)
                 .map_or(f64::INFINITY, |(bounds, _)| bounds[0].0 - point.x);
@@ -319,11 +308,18 @@ fn directed(a: &Mesh, b: &Mesh) -> f64 {
                 break;
             }
             let index = if west < east {
-                left -= 1;
+                let Some(next_left) = left.checked_sub(1_usize) else {
+                    break;
+                };
+                left = next_left;
                 left
             } else {
-                right += 1;
-                right - 1
+                let index = right;
+                let Some(next_right) = right.checked_add(1_usize) else {
+                    break;
+                };
+                right = next_right;
+                index
             };
             let (bounds, &triangle) = boxes[index];
             let delta = |i: usize, x: f64| (bounds[i].0 - x).max(0.0).max(x - bounds[i].1);
@@ -352,8 +348,8 @@ pub(super) fn compare_surfaces(
     if comparison.pairs().is_empty() {
         return diagnostics;
     }
-    let left_bodies = body_surfaces(&left.ir, a);
-    let right_bodies = body_surfaces(&right.ir, b);
+    let left_bodies = body_surfaces(left.ir(), a);
+    let right_bodies = body_surfaces(right.ir(), b);
     for index in 0..comparison.pairs().len() {
         let pair = &comparison.pairs()[index];
         let (Some(body_a), Some(body_b)) = (left_bodies.get(pair.a()), right_bodies.get(pair.b()))
@@ -378,8 +374,8 @@ pub(super) fn compare_surfaces(
         };
         let pair_a = pair.a().to_owned();
         let pair_b = pair.b().to_owned();
-        let mesh_a = mesh(&left.ir, body_a.body, &body_a.faces, tessellation);
-        let mesh_b = mesh(&right.ir, body_b.body, &body_b.faces, tessellation);
+        let mesh_a = mesh(left.ir(), body_a.body, &body_a.faces, tessellation);
+        let mesh_b = mesh(right.ir(), body_b.body, &body_b.faces, tessellation);
         record_faults(&mut diagnostics, &pair_a, &pair_b, "a", &mesh_a);
         record_faults(&mut diagnostics, &pair_a, &pair_b, "b", &mesh_b);
         let (Ok(mesh_a), Ok(mesh_b)) = (&mesh_a, &mesh_b) else {
@@ -395,8 +391,8 @@ pub(super) fn compare_surfaces(
             + mesh_b.chord
             + mesh_a.deviation
             + mesh_b.deviation
-            + left.ir.tolerances.linear.get()
-            + right.ir.tolerances.linear.get()
+            + left.ir().tolerances.linear.get()
+            + right.ir().tolerances.linear.get()
             + options.relative_floor() * diag;
         comparison.record_surface_distance(index, distance, tolerance);
     }

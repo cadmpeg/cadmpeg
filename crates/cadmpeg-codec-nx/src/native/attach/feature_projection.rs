@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::feature_body_outputs;
 use crate::native::features::holes::{SimpleHoleEndTreatment, SimpleHoleExtent, SimpleHoleForm};
 use crate::native::features::FeatureBooleanKind;
@@ -5,8 +7,8 @@ use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
     Block, BodyOperand, ChamferRecord, ChamferSize, Counterbore, Cylinder, DatumKind, Definition,
     DraftRecord, EdgeBlend, Extrude, FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead,
-    HolePosition, MirrorFeatureRecord, PrimitiveMode, Revolve, ShellRecord, Sphere, Sweep,
-    SymbolicThread, ThickenSide, WaveSource,
+    HolePosition, MirrorFeatureRecord, PatternRecord, PrimitiveMode, Revolve, ShellRecord, Sphere,
+    Sweep, SymbolicThread, ThickenSide, WaveSource,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -606,11 +608,11 @@ pub(super) fn block_placement(
         }
     }
     if bands.len() != 3
-        || (0..3).any(|first| {
-            (first + 1..3).any(|second| {
+        || [(0_usize, 1_usize), (0, 2), (1, 2)]
+            .into_iter()
+            .any(|(first, second)| {
                 bands[first].normal.dot(bands[second].normal).abs() > angular_tolerance
             })
-        })
     {
         return None;
     }
@@ -828,6 +830,7 @@ pub(super) struct LabelSources<'a> {
     pub(super) mirror: MirrorFeatureRecord,
     pub(super) cylinder: Cylinder,
     pub(super) pattern: Option<crate::om::feature_constructions::ResolvedPattern>,
+    pub(super) pattern_record: Option<PatternRecord>,
     pub(super) thicken: Option<crate::om::feature_constructions::ResolvedThicken>,
 }
 
@@ -919,10 +922,12 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "Pattern Feature" => Definition::Pattern {
             geometry: false,
             resolved: sources.pattern,
+            repeats: sources.pattern_record,
         },
         "Pattern Geometry" => Definition::Pattern {
             geometry: true,
             resolved: sources.pattern,
+            repeats: None,
         },
         "Geometry Instance"
         | "Multi Instance Output"
@@ -930,6 +935,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         | "Instance Feature" => Definition::Pattern {
             geometry: false,
             resolved: None,
+            repeats: None,
         },
         "CPROJ_CMB" => Definition::CombinedProjection {
             parameters: sources.native_parameters,
@@ -1200,7 +1206,9 @@ pub(super) fn selected_hole_operations(
 
 #[derive(Default)]
 pub(super) struct HolePackageProjection {
-    pub(super) internal_operations: BTreeSet<String>,
+    /// Maps each absorbed internal `SIMPLE HOLE` operation label to its owning
+    /// `HOLE PACKAGE` operation label.
+    pub(super) internal_operations: BTreeMap<String, String>,
     pub(super) outputs: BTreeMap<String, Vec<BodyId>>,
     pub(super) diameters: BTreeMap<String, Length>,
     pub(super) chamfers: BTreeMap<String, ChamferSize>,
@@ -1287,12 +1295,11 @@ pub(super) fn hole_package_projection(
             .members
             .iter()
             .map(|member| &member.operation_label)
-            .any(|operation| projection.internal_operations.contains(operation))
+            .any(|operation| projection.internal_operations.contains_key(operation))
         {
             continue;
         }
         let mut requests_chamfer = true;
-        let mut requests_no_treatment = true;
         let mut complete_templates = true;
         for member in group.members.iter() {
             let Some(Some(template)) = templates_by_operation
@@ -1312,10 +1319,6 @@ pub(super) fn hole_package_projection(
                 == crate::native::features::holes::SimpleHoleEndTreatment::Chamfer
                 && template.end_treatment
                     == crate::native::features::holes::SimpleHoleEndTreatment::Chamfer;
-            requests_no_treatment &= template.start_treatment
-                == crate::native::features::holes::SimpleHoleEndTreatment::None
-                && template.end_treatment
-                    == crate::native::features::holes::SimpleHoleEndTreatment::None;
         }
         if !complete_templates {
             continue;
@@ -1350,51 +1353,39 @@ pub(super) fn hole_package_projection(
         {
             continue;
         }
-        if !requests_chamfer && !requests_no_treatment {
+        if !requests_chamfer {
             continue;
         }
-        let chamfer = if requests_chamfer {
-            let Some(chamfer) = group
-                .members
-                .first()
-                .map(|member| &member.operation_label)
-                .and_then(|operation| chamfers.get(operation))
-                .copied()
-            else {
-                continue;
-            };
-            if group
-                .members
-                .iter()
-                .map(|member| &member.operation_label)
-                .any(|operation| chamfers.get(operation).copied() != Some(chamfer))
-            {
-                continue;
-            }
-            Some(chamfer)
-        } else {
-            None
+        let Some(chamfer) = group
+            .members
+            .first()
+            .map(|member| &member.operation_label)
+            .and_then(|operation| chamfers.get(operation))
+            .copied()
+        else {
+            continue;
         };
+        if group
+            .members
+            .iter()
+            .map(|member| &member.operation_label)
+            .any(|operation| chamfers.get(operation).copied() != Some(chamfer))
+        {
+            continue;
+        }
         for member in group.members.iter() {
-            if projection
-                .internal_operations
-                .contains(&member.operation_label)
-            {
-                continue;
-            }
             projection
                 .internal_operations
-                .insert(member.operation_label.clone());
+                .entry(member.operation_label.clone())
+                .or_insert_with(|| use_.operation_label.clone());
         }
         insert_hole_output_body(&mut projection.outputs, &use_.operation_label, body);
         projection
             .diameters
             .insert(use_.operation_label.clone(), diameter);
-        if let Some(chamfer) = chamfer {
-            projection
-                .chamfers
-                .insert(use_.operation_label.clone(), chamfer);
-        }
+        projection
+            .chamfers
+            .insert(use_.operation_label.clone(), chamfer);
         let placements = axis_placements
             .entry(body)
             .or_insert_with(|| hole_axis_placements_for_body(geometry, body));
@@ -1844,7 +1835,7 @@ pub(super) fn plane_annulus_witness(
     let tolerances = recognition_tolerances(&ir.tolerances);
     let linear_tolerance = tolerances.linear.get();
     let angular_tolerance = tolerances.angular.get();
-    let mut matches = 0;
+    let mut matches = 0_usize;
 
     for face in body_faces {
         if face.loops.boundary().is_none_or(|loops| loops.len() != 2) {
@@ -1932,7 +1923,10 @@ pub(super) fn plane_annulus_witness(
             && same_loop_edges(carriers, inner_boundary, inner_loop)
             && same_loop_edges(carriers, outer_boundary, outer_loop)
         {
-            matches += 1;
+            let Some(next_matches) = matches.checked_add(1) else {
+                return false;
+            };
+            matches = next_matches;
         }
     }
     matches == 1
@@ -1947,7 +1941,7 @@ pub(super) fn counterbore_cylinders(
     let Some(cylinders) = cylindrical_face_witnesses(ir, carriers, body_faces) else {
         return Ok(None);
     };
-    if cylinders.is_empty() || cylinders.len() % 2 != 0 {
+    if cylinders.is_empty() || !cylinders.len().is_multiple_of(2) {
         return Ok(None);
     }
     let tolerances = recognition_tolerances(&ir.tolerances);
@@ -1959,7 +1953,10 @@ pub(super) fn counterbore_cylinders(
         "nx counterbore cylinder candidates",
     )?;
     for (first_index, first) in cylinders.iter().enumerate() {
-        for (second_index, second) in cylinders.iter().enumerate().skip(first_index + 1) {
+        let next_start = first_index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("counterbore cylinder index overflow"))?;
+        for (second_index, second) in cylinders.iter().enumerate().skip(next_start) {
             let (small, large) = if first.radius < second.radius {
                 (first, second)
             } else {
@@ -1995,8 +1992,12 @@ pub(super) fn counterbore_cylinders(
             else {
                 continue;
             };
-            let small_other = small.stations[1 - small_shared];
-            let large_other = large.stations[1 - large_shared];
+            let small_other = small.stations[1_usize
+                .checked_sub(small_shared)
+                .ok_or_else(|| CodecError::malformed("invalid counterbore station index"))?];
+            let large_other = large.stations[1_usize
+                .checked_sub(large_shared)
+                .ok_or_else(|| CodecError::malformed("invalid counterbore station index"))?];
             let depth = (large_other - shared_station).abs();
             if depth <= linear_tolerance
                 || (small_other - shared_station).abs() <= linear_tolerance
@@ -2125,12 +2126,12 @@ fn blind_bore_cylinder(
             {
                 continue;
             }
-            cap_count += 1;
+            cap_count = cap_count.checked_add(1)?;
             cap_station = Some((station_ordinal, *station));
         }
     }
     let (cap_ordinal, cap_station) = cap_station.filter(|_| cap_count == 1)?;
-    let entry_ordinal = 1 - cap_ordinal;
+    let entry_ordinal = 1_usize.checked_sub(cap_ordinal)?;
     let entry_station = cylinder.stations[entry_ordinal];
     let depth = (cap_station - entry_station).abs();
     if !depth.is_finite() || depth <= linear_tolerance {
@@ -2280,13 +2281,15 @@ pub(super) fn simple_hole_chamfers(
             ) else {
                 return Ok(BTreeMap::new());
             };
-            cone_counts[bore_ordinal] += 1;
+            cone_counts[bore_ordinal] = cone_counts[bore_ordinal]
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("simple-hole chamfer cone count overflow"))?;
 
             let mut radii = [None, None];
             let Some(loops) = face_two_loops(face) else {
                 return Ok(BTreeMap::new());
             };
-            let mut radius_count = 0;
+            let mut radius_count = 0_usize;
             for loop_id in loops {
                 for coedge in carriers.loop_coedges(loop_id) {
                     let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) =
@@ -2301,7 +2304,9 @@ pub(super) fn simple_hole_chamfers(
                         return Ok(BTreeMap::new());
                     }
                     radii[radius_count] = Some(radius);
-                    radius_count += 1;
+                    radius_count = radius_count.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("simple-hole chamfer radius count overflow")
+                    })?;
                 }
             }
             let [Some(mut inner), Some(mut outer)] = radii else {
@@ -2318,7 +2323,7 @@ pub(super) fn simple_hole_chamfers(
             included_angles.push(half_angle * 2.0);
         }
         if cone_counts.iter().any(|count| *count != 2)
-            || outer_radii.len() != bores.len() * 2
+            || bores.len().checked_mul(2) != Some(outer_radii.len())
             || included_angles.len() != outer_radii.len()
         {
             return Ok(BTreeMap::new());

@@ -9,10 +9,9 @@
 //! positions compared with it. Only records the decoder read are measured: a
 //! record whose annotations mark it computed (any exactness but byte-exact,
 //! other than its `tolerance`) is not. A derived unit direction of a solved
-//! carrier's frame or a derived edge parameter range states a kernel
-//! convention the decoder converted on a record it read, and leaves the
-//! record measured. A vertex is left as stored where a
-//! missing position lies more than twice as far from it as the carrier
+//! carrier's frame or a derived edge parameter range leaves its record
+//! measured: the record still states the carrier. A vertex is left as stored
+//! where a missing position lies more than twice as far from it as the carrier
 //! itself does, or where that carrier distance can be neither measured nor
 //! bounded: there a range is off, not the vertex.
 //!
@@ -46,7 +45,6 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ResourceLimit, WorkBudget,
 };
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_core::CodecError;
 
 use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
@@ -65,7 +63,7 @@ use crate::index::ModelIndex;
 use crate::math::Point3;
 use crate::numeric::minimum;
 use crate::provenance::Exactness;
-use crate::queries::states::visit::{visit_resolved_states, StateView};
+use crate::queries::states::visit::{visit_resolved_branches, visit_resolved_states, StateView};
 use crate::report::loss::decode::DecodeLossCode;
 use crate::report::loss::LossNote;
 use crate::scalar::IncreasingParameterInterval;
@@ -214,7 +212,6 @@ fn widen_on(
         )));
     }
     if let Some(stopped) = stopped {
-        let stopped = CodecError::from(stopped);
         let named = if unresolved.is_empty() {
             String::new()
         } else {
@@ -292,10 +289,30 @@ struct PendingState {
     sources: HashMap<String, String, FastBuildHasher>,
     bases: Vec<usize>,
     changed: Option<BTreeSet<String>>,
+    /// True when the delta touched zero comparison-relevant vertices relative
+    /// to a settled base, so `alone` is empty and no measure work is needed.
+    skipped: bool,
 }
 
 impl PendingState {
+    fn skipped(bases: Vec<usize>) -> Self {
+        Self {
+            alone: CadIr::empty(),
+            excluded: HashSet::default(),
+            sources: HashMap::default(),
+            bases,
+            changed: None,
+            skipped: true,
+        }
+    }
+
     fn run(&self, ctx: &DecodeContext<'_>, workers: usize) -> Result<Settled, ResourceLimit> {
+        if self.skipped {
+            return Ok(Settled {
+                settled: true,
+                widened: BTreeMap::new(),
+            });
+        }
         let read = |id: &str| !self.excluded.contains(id);
         let Some(changed) = &self.changed else {
             return settle_whole(ctx, &self.alone, &read, workers);
@@ -328,6 +345,73 @@ impl<'w> StateWidening<'w> {
         }
     }
 
+    fn build_pending(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+        computed_keys: &HashSet<&str, FastBuildHasher>,
+        state: &StateView<'_, '_>,
+        pending: &[String],
+        key_buf: &mut String,
+    ) -> Result<(PendingState, usize), ResourceLimit> {
+        let base = state.bases().next().is_some_and(|base| {
+            self.measured_states.contains(base) || pending.iter().any(|id| id == base)
+        });
+        let changed = match (self.measured, base) {
+            (Measured::Region, true) => state.changed_vertices(ctx)?,
+            _ => None,
+        };
+        if matches!(&changed, Some(ids) if ids.is_empty()) {
+            return Ok((PendingState::skipped(state.pending_bases(pending)), 0));
+        }
+        let (topology, changed) = match changed {
+            Some(ids) => match state.compared(ctx, &ids)? {
+                Some(region) => (region, Some(ids.into_iter().map(str::to_owned).collect())),
+                None => (state.whole(), None),
+            },
+            None => (state.whole(), None),
+        };
+        let alone = self.alone(ir, state, topology);
+        let mut excluded = HashSet::default();
+        let mut sources = HashMap::default();
+        let geometry = &alone.geometry;
+        if !computed_keys.is_empty() {
+            for id in geometry.identities() {
+                let blocked = match state.source(id) {
+                    Some(holder) => {
+                        key_buf.clear();
+                        key_buf.push_str(holder);
+                        key_buf.push(' ');
+                        key_buf.push_str(id);
+                        computed_keys.contains(key_buf.as_str())
+                    }
+                    None => computed_keys.contains(id),
+                };
+                if blocked {
+                    excluded.insert(id.to_owned());
+                }
+            }
+        }
+        for vertex in &geometry.vertices {
+            let id = vertex.id.as_str();
+            if let Some(holder) = state.source(id) {
+                sources.insert(id.to_owned(), holder.to_owned());
+            }
+        }
+        let weight = geometry.edges.len() + geometry.coedges.len() + geometry.vertices.len();
+        Ok((
+            PendingState {
+                alone,
+                excluded,
+                sources,
+                bases: state.pending_bases(pending),
+                changed,
+                skipped: false,
+            },
+            weight,
+        ))
+    }
+
     fn measure_batches(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -335,68 +419,112 @@ impl<'w> StateWidening<'w> {
         computed_keys: &HashSet<&str, FastBuildHasher>,
         workers: usize,
     ) -> Result<(), ()> {
+        #[derive(Default)]
+        struct BranchLocal {
+            pending: Vec<String>,
+            key_buf: String,
+        }
+        let handled_multi = visit_resolved_branches::<Self, BranchLocal, _>(
+            ctx,
+            ir,
+            workers,
+            self,
+            &|widening, local, branch, state| {
+                let (job, _) = widening.build_pending(
+                    local,
+                    ir,
+                    computed_keys,
+                    &state,
+                    &branch.pending,
+                    &mut branch.key_buf,
+                )?;
+                let holder = state.holder.to_owned();
+                branch.pending.push(holder.clone());
+                if job.skipped {
+                    return Ok(Some((holder, job, None)));
+                }
+                let result = if job.bases.is_empty() {
+                    Some(job.run(local, 1)?)
+                } else {
+                    None
+                };
+                Ok(Some((holder, job, result)))
+            },
+            &mut |widening, branches| {
+                for items in branches {
+                    let mut pending = Vec::new();
+                    let mut jobs = Vec::new();
+                    for (holder, job, result) in items {
+                        if job.skipped {
+                            widening.measured_states.insert(holder.clone());
+                            pending.push(holder);
+                            jobs.push(job);
+                            continue;
+                        }
+                        if let Some(settled) = result {
+                            if !settled.settled {
+                                return Err(());
+                            }
+                            widening.record(
+                                &holder,
+                                &job.alone.tolerances,
+                                job.alone.geometry,
+                                &settled,
+                                |id| {
+                                    job.sources.get(id).map_or_else(
+                                        || id.to_owned(),
+                                        |source| format!("{source} {id}"),
+                                    )
+                                },
+                            );
+                            pending.push(holder);
+                            jobs.push(PendingState::skipped(Vec::new()));
+                            continue;
+                        }
+                        pending.push(holder);
+                        jobs.push(job);
+                    }
+                    if jobs.iter().any(|job| !job.skipped)
+                        && !widening
+                            .commit_batch(ctx, workers, &pending, &mut jobs)
+                            .map_err(|_| ())?
+                    {
+                        return Err(());
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        if handled_multi {
+            return Ok(());
+        }
         let mut jobs = Vec::new();
         let mut pending = Vec::new();
-        let mut records = 0;
+        let mut active = 0usize;
+        let mut records = 0usize;
         let mut retry = false;
         let mut key_buf = String::new();
         visit_resolved_states(ctx, ir, &mut |state| {
             if retry {
                 return Ok(());
             }
-            let base = state.bases().next().is_some_and(|base| {
-                self.measured_states.contains(base) || pending.iter().any(|id| id == base)
-            });
-            let changed = match (self.measured, base) {
-                (Measured::Region, true) => state.changed_vertices(ctx)?,
-                _ => None,
-            };
-            let (topology, changed) = match changed {
-                Some(ids) => match state.compared(ctx, &ids)? {
-                    Some(region) => (region, Some(ids.into_iter().map(str::to_owned).collect())),
-                    None => (state.whole(), None),
-                },
-                None => (state.whole(), None),
-            };
-            let alone = self.alone(ir, &state, topology);
-            let mut excluded = HashSet::default();
-            let mut sources = HashMap::default();
-            let geometry = &alone.geometry;
-            if !computed_keys.is_empty() {
-                for id in geometry.identities() {
-                    let blocked = match state.source(id) {
-                        Some(holder) => {
-                            key_buf.clear();
-                            key_buf.push_str(holder);
-                            key_buf.push(' ');
-                            key_buf.push_str(id);
-                            computed_keys.contains(key_buf.as_str())
-                        }
-                        None => computed_keys.contains(id),
-                    };
-                    if blocked {
-                        excluded.insert(id.to_owned());
-                    }
-                }
+            let (job, weight) =
+                self.build_pending(ctx, ir, computed_keys, &state, &pending, &mut key_buf)?;
+            if !job.skipped {
+                active += 1;
             }
-            for vertex in &geometry.vertices {
-                let id = vertex.id.as_str();
-                if let Some(holder) = state.source(id) {
-                    sources.insert(id.to_owned(), holder.to_owned());
-                }
-            }
-            records += geometry.edges.len() + geometry.coedges.len() + geometry.vertices.len();
-            jobs.push(PendingState {
-                alone,
-                excluded,
-                sources,
-                bases: state.pending_bases(&pending),
-                changed,
-            });
+            records += weight;
+            jobs.push(job);
             pending.push(state.holder.to_owned());
-            if jobs.len() >= workers || records >= 32768 {
+            if active >= workers
+                || records >= 32768
+                || workers
+                    .checked_mul(16)
+                    .is_some_and(|cap| pending.len() >= cap)
+            {
                 retry = !self.commit_batch(ctx, workers, &pending, &mut jobs)?;
                 pending.clear();
+                active = 0;
                 records = 0;
             }
             Ok(())
@@ -419,14 +547,26 @@ impl<'w> StateWidening<'w> {
         pending: &[String],
         jobs: &mut Vec<PendingState>,
     ) -> Result<bool, ResourceLimit> {
-        let mut forks = if jobs.len() > 1 {
-            ctx.fork_each(workers, jobs, |local, job| job.run(local, 1).ok())
+        let active_jobs = jobs.iter().filter(|job| !job.skipped).count();
+        let mut forks = if active_jobs > 1 {
+            ctx.fork_each(workers, jobs, |local, job| {
+                if job.skipped {
+                    Some(None)
+                } else {
+                    job.run(local, 1).ok().map(Some)
+                }
+            })
         } else {
             Vec::new()
         }
         .into_iter();
         let mut serial = false;
         for (holder, mut job) in pending.iter().zip(jobs.drain(..)) {
+            if job.skipped {
+                self.measured_states.insert(holder.clone());
+                drop(forks.next());
+                continue;
+            }
             let mut stale = false;
             if !job.bases.is_empty() && !self.by_state.is_empty() {
                 for vertex in &mut job.alone.geometry.vertices {
@@ -451,7 +591,13 @@ impl<'w> StateWidening<'w> {
                 }
             }
             let settled = match forks.next() {
-                Some(fork) if !serial && !stale && ctx.commit_fork(&fork) => fork.value,
+                Some(fork) if !serial && !stale && ctx.commit_fork(&fork) => match fork.value {
+                    Some(settled) => settled,
+                    None => {
+                        serial = true;
+                        job.run(ctx, workers)?
+                    }
+                },
                 _ => {
                     serial |= !stale;
                     job.run(ctx, workers)?
@@ -778,7 +924,7 @@ fn state_vertices(
 
 const TOLERANCE: FieldName = crate::field_name!("tolerance");
 
-const CONVERTED: [&str; 7] = [
+const MEASURED_WHEN_DERIVED: [&str; 7] = [
     "geometry.value.direction",
     "geometry.value.axis",
     "geometry.value.ref_direction",
@@ -795,7 +941,9 @@ fn note_is_computed(note: &ExactnessNote) -> bool {
             .iter()
             .any(|(field, exactness)| match exactness {
                 Exactness::ByteExact => false,
-                Exactness::Derived => *field != TOLERANCE && !CONVERTED.contains(&field.as_str()),
+                Exactness::Derived => {
+                    *field != TOLERANCE && !MEASURED_WHEN_DERIVED.contains(&field.as_str())
+                }
                 Exactness::Inferred | Exactness::Unknown => *field != TOLERANCE,
             })
 }
@@ -1608,5 +1756,158 @@ mod parallel_tests {
         for (k, v) in &serial {
             assert_eq!(parallel.get(k), Some(v));
         }
+    }
+
+    #[test]
+    fn extent_error_reports_real_cause_under_unmeasured_loss_and_visits_other_forest() {
+        use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
+        use crate::geometry::{
+            PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry, MAX_GEOMETRY_NESTING,
+        };
+        use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
+        use crate::transform::Transform;
+        use cadmpeg_core::CodecError;
+
+        let mut ir = document();
+        let mut surface = SolvedSurfaceGeometry::Nurbs(
+            crate::test_support::nurbs::bilinear_surface([0.0, 0.0, 1.0, 1.0], 1.0, 1.0),
+        );
+        for _ in 0..MAX_GEOMETRY_NESTING {
+            surface = SolvedSurfaceGeometry::Transformed(
+                PlacedSurface::try_new(Box::new(surface), Transform::identity())
+                    .expect("admitted nesting"),
+            );
+        }
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(surface);
+        let process_id: crate::design::ids::ProcessStateId = id("process_state", "empty-stock");
+        ir.process.states.push(ProcessState {
+            content: Some(ProcessContent {
+                base: ProcessBase::Design(StateBase::Empty),
+                delta: StateDelta::default(),
+            }),
+            ..ProcessState::new(
+                process_id.clone(),
+                ProcessStateOf::Stock(id("setup", "setup-1")),
+                EvaluationStatus::Current,
+            )
+        });
+
+        let mut policy = DecodePolicy::default();
+        policy.limits.max_recursion_depth =
+            cadmpeg_core::decode::u64_from_index(MAX_GEOMETRY_NESTING * 4);
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes_at(&[], &arena, &policy, DecodeDemand::everything())
+                .unwrap();
+        let mut visited = Vec::new();
+        let err = visit_resolved_states(&ctx, &ir, &mut |state| {
+            visited.push(state.holder.to_owned());
+            Ok(())
+        })
+        .expect_err("extent read past default recursion depth must return Err");
+        assert!(matches!(err, CodecError::Malformed(_)), "{err:?}");
+        assert!(
+            visited.contains(&process_id.as_str().to_owned()),
+            "failing evaluation forest must not skip process forest: {visited:?}"
+        );
+
+        let expected_code = DecodeLossCode::VertexToleranceUnmeasured.note("").code;
+        for workers in [1, 4] {
+            let mut annotations = Annotations::default();
+            let mut model = ir.clone();
+            let losses = widen_on(
+                &mut model,
+                &mut annotations,
+                &policy,
+                Measured::Region,
+                workers,
+            );
+            let unmeasured: Vec<_> = losses
+                .iter()
+                .filter(|loss| loss.code == expected_code)
+                .collect();
+            assert!(!unmeasured.is_empty(), "{losses:?}");
+            assert!(
+                unmeasured
+                    .iter()
+                    .any(|loss| loss.message.contains("stopped (")
+                        && !loss.message.contains("resolved no state of")),
+                "{unmeasured:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fast_skip_and_multi_branch_match_serial() {
+        use crate::design::evaluation::{
+            Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+        };
+        use crate::design::ids::{ContainerId, EvaluationId};
+        use crate::design::refs::{Evaluated, Position};
+        use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
+
+        let mut ir = CadIr::empty();
+        let scope: crate::ids::ProductDefinitionId = id("product_definition", "scope-1");
+        let container: ContainerId = id("container", "c-1");
+        let mut base_delta = StateDelta::default();
+        let pid: crate::ids::PointId = id("point", "p-0");
+        base_delta.records.points.push(crate::topology::Point::new(
+            pid.clone(),
+            crate::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            None,
+        ));
+        let eval_a: EvaluationId = id("evaluation", "a");
+        ir.design.evaluations.push(Evaluation {
+            content: Some(StateContent {
+                base: StateBase::Empty,
+                delta: base_delta,
+            }),
+            ..Evaluation::new(
+                eval_a.clone(),
+                scope.clone(),
+                Evaluated::State(Position::Start(container.clone())),
+                EvaluationStatus::Current,
+            )
+        });
+        // Comparison-empty child delta: removes nothing relevant and adds no geometry.
+        let eval_b: EvaluationId = id("evaluation", "b");
+        ir.design.evaluations.push(Evaluation {
+            content: Some(StateContent {
+                base: StateBase::Evaluation(eval_a),
+                delta: StateDelta::default(),
+            }),
+            ..Evaluation::new(
+                eval_b,
+                scope,
+                Evaluated::State(Position::Start(container)),
+                EvaluationStatus::Current,
+            )
+        });
+        // Separate branch in process forest anchored on Empty.
+        let proc_id: crate::design::ids::ProcessStateId = id("process_state", "p-empty");
+        ir.process.states.push(ProcessState {
+            content: Some(ProcessContent {
+                base: ProcessBase::Design(StateBase::Empty),
+                delta: StateDelta::default(),
+            }),
+            ..ProcessState::new(
+                proc_id,
+                ProcessStateOf::Stock(id("setup", "setup-1")),
+                EvaluationStatus::Current,
+            )
+        });
+        let run = |workers: usize| {
+            let mut model = ir.clone();
+            let mut annotations = Annotations::default();
+            let losses = widen_on(
+                &mut model,
+                &mut annotations,
+                &DecodePolicy::default(),
+                Measured::Region,
+                workers,
+            );
+            (model, annotations, losses)
+        };
+        assert_eq!(run(1), run(4));
     }
 }

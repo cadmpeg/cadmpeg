@@ -100,28 +100,12 @@ pub(crate) fn decoded_with(
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let mut group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": format!("{STREAM}:group#{SCOPE}-{GROUP}"),
-        "scope_record_index": SCOPE,
-        "scope_reference_ordinal": 1,
-        "record_index": GROUP,
-        "byte_offset": 1000,
-        "class_tag": "332",
-        "members": [],
-        "member_offsets": [],
-        "frame": {
-            "member_count_offset": 1021,
-            "opaque_index": 1,
-            "opaque_index_offset": 1072,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 1076,
-            "variant": false
-        },
-        "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B.raw(),
-        "role_offset": 1054,
-        "paired_class_tag": "259",
-        "paired_byte_offset": 1125
-    }))
+    let mut group: DesignConstructionOperandGroup = json::from_value(crate::test_support::history::operand_group_with(
+        &format!("{STREAM}:group#{SCOPE}-{GROUP}"),
+        SCOPE,
+        &[],
+        &cadmpeg_core::json!({"record_index": GROUP, "scope_reference_ordinal": 1, "class_tag": "332", "role": cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole::BODIES_B.raw(), "paired_class_tag": "259"}),
+    ))
     .unwrap();
     group
         .try_set_members(vec![Located {
@@ -151,7 +135,13 @@ pub(crate) fn decoded_with(
                 scan,
                 std::slice::from_ref(&scope),
                 std::slice::from_ref(&group),
-                (std::slice::from_ref(&header), &[]),
+                (
+                    std::slice::from_ref(&header),
+                    &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                        std::slice::from_ref(&header),
+                    ),
+                    &[],
+                ),
                 std::slice::from_ref(&recipe),
                 &mut Vec::new(),
             )

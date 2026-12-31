@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The polygons and the patterns that the relation groups of the sketches state.
 
-use std::collections::{BTreeMap, HashMap};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -9,11 +11,10 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::shared::{RunSides, Spacing};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis,
-    SketchPatternDirection, SketchPatternInstance, SketchPatternLayout, SketchPolygon,
-    SketchRelation,
+    Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis, SketchPatternDirection,
+    SketchPatternInstance, SketchPatternLayout, SketchPolygon, SketchRelation,
 };
-use cadmpeg_ir::design::selection::{Anchor, Selection};
+use cadmpeg_ir::design::selection::{Anchor, PrincipalEntity, Selection};
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -66,7 +67,15 @@ pub(in crate::design_v11) fn state(
     let owners = owners.collect::<HashMap<_, _>>();
     let geometry_hole_profiles = HashMap::new();
     for group in &read.groups {
-        let Some(&feature) = owners.get(&group.sketch) else {
+        // Only another configuration draws a sketch that no feature of the timeline states.
+        let holder = || {
+            let record = read.sketch_features.get(&group.sketch)?;
+            let holder = context.features.get(record)?;
+            features.iter().find(|feature| &feature.id == holder)
+        };
+        let owner = owners.get(&group.sketch).copied();
+        let anchor = owner.map_or(Anchor::Current, |_| Anchor::Input);
+        let Some(feature) = owner.or_else(holder) else {
             continue;
         };
         let Some(record) = context.read.record(feature) else {
@@ -97,7 +106,40 @@ pub(in crate::design_v11) fn state(
             if members.is_empty() {
                 continue;
             }
+            let round = members.iter().any(|member| {
+                let from = curve(context, &member.from);
+                !matches!(from, Some(PlanarCurve::Line { .. }))
+            });
+            let turned = match entry.form {
+                WalkedForm::Circular { instances, at, .. } => Some((instances, at)),
+                WalkedForm::Polygon { sides, at, .. } if round => Some((sides, at)),
+                WalkedForm::Polygon { .. } | WalkedForm::Linear { .. } => None,
+            };
             let relations = match &entry.form {
+                WalkedForm::Circular { .. } | WalkedForm::Polygon { .. } if turned.is_some() => {
+                    let Some((instances, at)) = turned else {
+                        continue;
+                    };
+                    let count = reader.group_count(entry, instances);
+                    let at = at.map(|value| value * NATIVE_TO_IR);
+                    let named = center
+                        .as_ref()
+                        .and_then(|center| reader.center(center, read, &anchor))
+                        .filter(|center| centers(context, center, at));
+                    let placed = || point_at(context, &group.sketch, at);
+                    let (center, placed) = match named {
+                        Some(center) => (Some(center), false),
+                        None => (placed(), true),
+                    };
+                    let patterns =
+                        center.map(|center| circular(context, &members, (center, at), count));
+                    let patterns = patterns.unwrap_or_default();
+                    if placed && !patterns.is_empty() {
+                        reader.out.pattern_centers.push(feature.id.clone());
+                    }
+                    patterns
+                }
+                WalkedForm::Circular { .. } => Vec::new(),
                 WalkedForm::Polygon { circle, .. } => {
                     let circle = circle.and_then(|slot| {
                         read.slots
@@ -106,14 +148,6 @@ pub(in crate::design_v11) fn state(
                     let circle = circle.map(|circle| kept(context, circle));
                     let polygon = polygon(context, &members, center.as_ref(), circle);
                     polygon.into_iter().collect()
-                }
-                WalkedForm::Circular { instances, at, .. } => {
-                    let count = reader.group_count(entry, *instances);
-                    let center = center
-                        .as_ref()
-                        .and_then(|center| reader.center(center, read));
-                    let at = at.map(|value| value * NATIVE_TO_IR);
-                    circular(context, &members, (center, at), count)
                 }
                 WalkedForm::Linear { .. } => {
                     let other = group.group.entries.get(usize::from(entries[1]));
@@ -125,9 +159,9 @@ pub(in crate::design_v11) fn state(
             let Some(first) = relations.next() else {
                 continue;
             };
-            let further = relations.enumerate();
-            let further =
-                further.map(|(index, relation)| (format!("pattern-{}", index + 1), relation));
+            let further = (1_usize..)
+                .zip(relations)
+                .map(|(index, relation)| (format!("pattern-{index}"), relation));
             let statement = Statement::Relations(first, further.collect());
             let mut rows = members.into_iter().map(|member| member.row);
             if let Some(row) = rows.next() {
@@ -166,10 +200,7 @@ fn bound(
 
 pub(super) fn curve<'a>(context: &'a Context<'_>, id: &SketchEntityId) -> Option<&'a PlanarCurve> {
     let entity = context.entities.iter().find(|entity| &entity.id == id)?;
-    match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    }
+    entity.definition.solved_curve()
 }
 
 /// A point that a copy of `curve` has at the same place on it.
@@ -233,14 +264,16 @@ fn polygon(
     }))
 }
 
-/// The patterns of `layout`: one for the seeds whose copies stand at the same steps.
+/// The patterns of `layout`: one for the seeds whose copies stand at the same steps. An instance
+/// whose copies are all `absent` from the sketch is suppressed.
 fn patterns(
     members: &[Bound],
+    absent: &HashSet<SketchEntityId>,
     layout: &SketchPatternLayout<Planar>,
     index: impl Fn([u16; 2]) -> Option<InstanceIndex>,
 ) -> Vec<SketchRelation<Planar>> {
     let mut seeds = Vec::<(&SketchEntityId, Copies)>::new();
-    let mut copied = std::collections::HashSet::new();
+    let mut copied = HashSet::new();
     for member in members {
         // A relation between two copies closes the ring of a circular pattern.
         if copied.contains(&member.from) || !copied.insert(&member.to) {
@@ -248,24 +281,25 @@ fn patterns(
         }
         let known = seeds.iter().position(|(seed, _)| *seed == &member.from);
         let at = known.unwrap_or_else(|| {
+            let idx = seeds.len();
             seeds.push((&member.from, Copies::new()));
-            seeds.len() - 1
+            idx
         });
         seeds[at].1.insert(member.steps, member.to.clone());
     }
-    let mut sets = Vec::<(Vec<[u16; 2]>, Vec<(&SketchEntityId, Copies)>)>::new();
-    for (seed, copies) in seeds {
-        let steps = copies.keys().copied().collect::<Vec<_>>();
-        match sets.iter_mut().find(|(known, _)| *known == steps) {
-            Some((_, seeds)) => seeds.push((seed, copies)),
-            None => sets.push((steps, vec![(seed, copies)])),
-        }
-    }
+    let sets = super::by_group(
+        seeds
+            .into_iter()
+            .map(|(seed, copies)| (copies.keys().copied().collect::<Vec<_>>(), (seed, copies))),
+    );
     let pattern = |(steps, seeds): (Vec<[u16; 2]>, Vec<(&SketchEntityId, Copies)>)| {
         let instances = steps.into_iter().map(|steps| {
             let entities = seeds.iter().filter_map(|(_, copies)| copies.get(&steps));
+            let suppressed = entities.clone().all(|copy| absent.contains(copy));
+            let entities = entities.filter(|_| !suppressed);
             Some(SketchPatternInstance {
                 entities: entities.cloned().collect(),
+                suppressed: suppressed.then_some(true),
                 ..SketchPatternInstance::new(index(steps)?)
             })
         });
@@ -289,20 +323,32 @@ fn stands_at(point: Option<[f64; 2]>, about: [f64; 2]) -> bool {
     point.is_some_and(|at| off(at) <= EPS_CENTER_MM)
 }
 
+/// Whether `center` can be the center of a pattern that turns about `about`.
+fn centers(context: &Context<'_>, center: &Operand<Planar>, about: [f64; 2]) -> bool {
+    match center {
+        Operand::Entity(point) => stands_at(curve(context, point).and_then(place), about),
+        Operand::Frame(_) | Operand::Model(_) => true,
+    }
+}
+
+/// The first point of `sketch` that stands at `about`, or the origin of the sketch there.
+fn point_at(context: &Context<'_>, sketch: &SketchId, about: [f64; 2]) -> Option<Operand<Planar>> {
+    let mut points = context.entities.iter().filter(|entity| {
+        let point = curve(context, &entity.id);
+        let point = point.filter(|curve| matches!(curve, PlanarCurve::Point(_)));
+        &entity.sketch == sketch && stands_at(point.and_then(place), about)
+    });
+    let point = points.next().map(|point| Operand::Entity(point.id.clone()));
+    let origin = stands_at(Some([0.0; 2]), about);
+    point.or_else(|| origin.then_some(Operand::Frame(PrincipalEntity::Origin)))
+}
+
 fn circular(
     context: &Context<'_>,
     members: &[Bound],
-    (center, about): (Option<Operand<Planar>>, [f64; 2]),
+    (center, about): (Operand<Planar>, [f64; 2]),
     count: (u32, Option<Dimension<u32>>),
 ) -> Vec<SketchRelation<Planar>> {
-    let Some(center) = center else {
-        return Vec::new();
-    };
-    if let Operand::Entity(point) = &center {
-        if !stands_at(curve(context, point).and_then(place), about) {
-            return Vec::new();
-        }
-    }
     let (instances, count) = count;
     let turn = members.iter().find_map(|member| {
         if member.steps != [1, 0] {
@@ -333,7 +379,7 @@ fn circular(
         spacing,
         sides: Some(RunSides::One),
     };
-    patterns(members, &layout, |steps| {
+    patterns(members, context.deleted, &layout, |steps| {
         let step = u32::from(steps[0]);
         (step < instances).then(|| InstanceIndex(vec![i32::from(steps[0].cast_signed())]))
     })
@@ -358,17 +404,19 @@ impl Reader<'_> {
     }
 
     /// The point that `place` states, or the pick of the one outside the sketch.
-    fn center(&self, place: &RowPlace, read: &RowRelations) -> Option<Operand<Planar>> {
+    fn center(
+        &self,
+        place: &RowPlace,
+        read: &RowRelations,
+        at: &Anchor,
+    ) -> Option<Operand<Planar>> {
         match place {
             RowPlace::Own(point) => {
                 Some(Operand::Entity(kept(self.context, point.entity()).clone()))
             }
             RowPlace::Outside(projection) => {
                 let picked = self.projected(projection.as_ref()?, read)?;
-                Some(Operand::Model(Box::new(Selection::one(
-                    Anchor::Input,
-                    picked,
-                ))))
+                Some(Operand::Model(Box::new(Selection::one(at.clone(), picked))))
             }
         }
     }
@@ -425,7 +473,7 @@ impl Reader<'_> {
             counts.push((axis, instances));
         }
         let layout = SketchPatternLayout::Linear { directions };
-        patterns(members, &layout, |steps| {
+        patterns(members, self.context.deleted, &layout, |steps| {
             let steps = counts.iter().map(|(axis, count)| {
                 let step = steps[*axis];
                 (step < *count).then(|| i32::from(step.cast_signed()))
@@ -486,11 +534,19 @@ mod tests {
             }))
         };
         assert_eq!(
-            patterns(&members, &layout, index),
+            patterns(&members, &HashSet::new(), &layout, index),
             [
                 pattern(&["a", "b"], &[(1, &["a1", "b1"]), (2, &["a2", "b2"])]),
                 pattern(&["c"], &[(1, &["c1"])]),
             ]
         );
+        let absent = ["a1", "b1", "a2"].map(entity).into();
+        let stated = patterns(&members[..5], &absent, &layout, index);
+        let SketchRelation::Pattern(pattern) = &stated[0] else {
+            panic!("a pattern");
+        };
+        let instances = pattern.instances.iter();
+        let instances = instances.map(|instance| (instance.entities.len(), instance.suppressed));
+        assert_eq!(instances.collect::<Vec<_>>(), [(0, Some(true)), (2, None)]);
     }
 }

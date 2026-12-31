@@ -6,10 +6,10 @@ mod record_ends;
 mod region_tail;
 mod zero_runs;
 
-/// A u16 `0` can stand between two faces of a shell's list. It is no member. Before the first
-/// face, and in the list of another feature, it is a null member.
+/// A u16 `0` can stand between two faces of a list that is kept. It is no member. Before the
+/// first face, and in the list of another feature, it is a null member.
 #[test]
-fn a_shell_list_reads_a_face_after_a_face_and_two_zero_bytes() {
+fn a_kept_list_reads_a_face_after_a_face_and_two_zero_bytes() {
     let face = crate::test_support::carchive::inline_declaration("moCompFace_c");
     // The two members of the list: whether the read of the second one is that of the face, which
     // this stream does not hold whole, and how many members were kept.
@@ -26,7 +26,47 @@ fn a_shell_list_reads_a_face_after_a_face_and_two_zero_bytes() {
     };
     let (earlier, zeros) = (&[5, 0][..], &[0, 0][..]);
     assert_eq!(read("moShell_c", [earlier, zeros]), (true, 1));
-    assert_eq!(read("Fillet_c", [earlier, zeros]), (false, 2));
+    assert_eq!(read("Fillet_c", [earlier, zeros]), (true, 1));
     assert_eq!(read("moShell_c", [zeros, &[]]), (true, 1));
     assert_eq!(read("moChamfer_c", [earlier, zeros]), (false, 0));
+}
+
+fn axis_bytes(prefix_zeros: usize, values: [f64; 7], suffix: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0; prefix_zeros];
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(suffix);
+    bytes
+}
+
+#[test]
+fn axis_tail_follows_rejects_non_positive_and_negative_zero_length() {
+    use std::collections::HashMap;
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let valid = axis_bytes(8, [0.25, 1.0, 2.0, 3.0, 0.6, 0.0, -0.8], &[0]);
+    let reader = super::Reader::new(&ctx, &valid, 0, HashMap::new(), 0, Some(15_000));
+    assert!(super::axis_tail_follows(&reader));
+
+    for length in [0.0, -0.0, -0.5, f64::NAN] {
+        let bytes = axis_bytes(8, [length, 1.0, 2.0, 3.0, 0.6, 0.0, -0.8], &[0]);
+        let reader = super::Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(15_000));
+        assert!(!super::axis_tail_follows(&reader), "length {length:?}");
+    }
+}
+
+#[test]
+fn temp_axis_values_at_uses_one_billionth_unit_direction_tolerance() {
+    use std::collections::HashMap;
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut suffix = vec![0; super::TEMP_AXIS_NAME_ZEROS_BEFORE_15000];
+    suffix.extend_from_slice(&super::STRING_MARKER);
+    let valid = axis_bytes(0, [-0.5, 1.0, 2.0, 3.0, 0.6, 0.0, -0.8], &suffix);
+    let reader = super::Reader::new(&ctx, &valid, 0, HashMap::new(), 0, Some(8_000));
+    assert!(super::temp_axis_values_at(&reader, 0));
+
+    let loose_x = (1.0_f64 + 5.0e-7).sqrt();
+    let loose = axis_bytes(0, [-0.5, 1.0, 2.0, 3.0, loose_x, 0.0, 0.0], &suffix);
+    let reader = super::Reader::new(&ctx, &loose, 0, HashMap::new(), 0, Some(8_000));
+    assert!(!super::temp_axis_values_at(&reader, 0));
 }

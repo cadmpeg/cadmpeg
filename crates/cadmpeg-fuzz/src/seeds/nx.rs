@@ -95,7 +95,7 @@ fn external_reference_stream() -> Result<Vec<u8>, CodecError> {
     p.extend_from_slice(&[1, 0, 0, 0]);
     p.extend_from_slice(&2_u16.to_be_bytes());
     p.push(1);
-    for slot in [0_u32, 1, 2, 3] {
+    for slot in [4_u32, 1, 2, 3] {
         p.extend_from_slice(&slot.to_le_bytes());
     }
     p.push(1);
@@ -107,8 +107,8 @@ fn external_reference_stream() -> Result<Vec<u8>, CodecError> {
     p.extend_from_slice(&[0xe0, 0, 0, 0, 0x05, 0xc0, 0, 0, 0x01]);
     // String table: marker, count, then length-prefixed strings to the end.
     p.push(1);
-    p.extend_from_slice(&4_u32.to_le_bytes());
-    for value in ["child.prt", "dirA", "dirB", "extra"] {
+    p.extend_from_slice(&5_u32.to_le_bytes());
+    for value in ["own.prt", "dirA", "dirB", "extra", "child.prt"] {
         let len = u16::try_from(value.len()).map_err(|_| {
             CodecError::InvalidInput("NX seed external reference string length overflows".into())
         })?;

@@ -199,7 +199,10 @@ fn suggestions<'a>(
 /// character class. Single quotes suppress every expansion, and an embedded
 /// single quote is closed, escaped, and reopened.
 pub(super) fn shell_quote(name: &str) -> String {
-    let mut out = String::with_capacity(name.len() + 2);
+    let mut out = match name.len().checked_add(2_usize) {
+        Some(cap) => String::with_capacity(cap),
+        None => String::new(),
+    };
     out.push('\'');
     for c in name.chars() {
         if c == '\'' {
@@ -262,7 +265,8 @@ pub(super) fn render_json(listing: &Listing) -> Result<String> {
         "directory_recovered": recovered,
         "entries": entries,
     });
-    let mut rendered = crate::reporting::command_report_json("inspect", &payload)?;
+    let mut rendered =
+        crate::reporting::command_report_json(crate::reporting::ReportCommand::Inspect, &payload)?;
     rendered.push('\n');
     Ok(rendered)
 }

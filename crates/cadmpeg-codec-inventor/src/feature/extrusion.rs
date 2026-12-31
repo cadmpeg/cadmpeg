@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion operands and native profile selections.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashSet;
 
 use cadmpeg_ir::scalar::UnitVector3;
 
 use super::operation::{
-    BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneFrame, PlaneSource,
-    PlaneTarget, Side, Termination,
+    BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneSource, PlaneTarget, Side,
+    Termination,
 };
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
@@ -17,6 +18,7 @@ use super::{
     EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
 use crate::label::PmDcFeatureLabel;
+use crate::sketch::read::PlaneFrame;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
@@ -72,6 +74,9 @@ pub(super) fn project_surface(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>> {
     let projected = super::project_surface_extrusion(ctx, source, label, index, losses);
+    if projected.is_none() {
+        losses.push(operand_loss());
+    }
     let operations = index.operations.borrow();
     if let (Some(Ok(_)), Some(operation)) = (&projected, operations.get(&source.id())) {
         if operation.has_native_section() {
@@ -142,7 +147,7 @@ fn profile_axes(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
-) -> Option<crate::sketch::read::SketchAxes> {
+) -> Option<PlaneFrame> {
     let [participant] = label.participants.references() else {
         return None;
     };
@@ -166,19 +171,18 @@ pub(super) fn work_point_plane(
     if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }
-    let crate::sketch::read::SketchAxes {
+    let PlaneFrame {
         origin: profile_origin,
         normal,
         u_axis,
     } = profile_axes(source, label, index)?;
-    let normal = UnitVector3::normalized(normal.get())?;
     let travel = *direction.as_raw();
     let profile_origin = profile_origin.get();
     let ahead = point.origin.vector_from(profile_origin).dot(travel);
     let reversed = (ahead > EPS_POINT_AHEAD)
         .then(|| ExtrudeDirection::reversal_against_normal(*direction, normal))??;
     let oriented_normal = Vector3::from(if reversed { normal.negated() } else { normal });
-    let plane = super::operation::PlaneFrame::new(point.origin, oriented_normal, u_axis.get())?;
+    let plane = PlaneFrame::new(point.origin, oriented_normal, u_axis.into())?;
     Some(Termination::ToPlane(PlaneTarget {
         plane,
         native: cadmpeg_core::text::NonBlankString::new(point.native)?,
@@ -188,7 +192,7 @@ pub(super) fn work_point_plane(
 
 fn plane_is_ahead(
     travel: UnitVector3,
-    axes: &crate::sketch::read::SketchAxes,
+    axes: &PlaneFrame,
     profile: Option<&(FrameValue, Vec<&PlanarCurve>)>,
     plane: &PlaneFrame,
 ) -> Option<bool> {
@@ -271,7 +275,7 @@ pub(super) fn solid_result_wrappers<'a>(
         };
         let new_body = property(0).is_some_and(|operation| {
             operation.identity.type_id.as_str()
-                == crate::pmdc::type_id_string(super::PART_OPERATION_TYPE)
+                == crate::pmdc::type_id_string(crate::pmdc::class_offsets::PART_OPERATION_TYPE)
                 && operation.part_operation() == Some(1)
         });
         let Some(PmDcFeaturePropertyKind::References {
@@ -427,7 +431,7 @@ pub(super) fn indexed_operands(
             return None;
         }
         let axes = profile_axes(source, label, index)?;
-        let normal = UnitVector3::normalized(axes.normal.get())?;
+        let normal = axes.normal;
         ExtrudeDirection::reversal_against_normal(direction, normal)
     })();
     Some(Operands {
@@ -461,6 +465,95 @@ pub(crate) fn incomplete_sketches<'a>(
         .collect()
 }
 
+fn selected_profile_curves<'a>(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    profile: &crate::feature::maps::ProfileRead,
+    index: &'a ProjectionIndex<'_>,
+) -> Option<(FrameValue, Vec<&'a PlanarCurve>)> {
+    let axes = profile_axes(source, label, index)?;
+    let frame =
+        FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())?;
+    let mut ids = Vec::new();
+    match profile {
+        crate::feature::maps::ProfileRead::Entities { entities, .. } => {
+            ids.extend(
+                entities
+                    .iter()
+                    .map(cadmpeg_ir::design::ids::SketchEntityId::as_str),
+            );
+        }
+        crate::feature::maps::ProfileRead::Regions { regions, .. } => {
+            for region in regions {
+                match region {
+                    crate::feature::maps::RegionRead::Loops { outer, holes } => {
+                        ids.extend(
+                            outer
+                                .iter()
+                                .map(cadmpeg_ir::design::ids::SketchEntityId::as_str),
+                        );
+                        ids.extend(
+                            holes
+                                .iter()
+                                .flatten()
+                                .map(cadmpeg_ir::design::ids::SketchEntityId::as_str),
+                        );
+                    }
+                    crate::feature::maps::RegionRead::Trimmed { outer, holes } => {
+                        ids.extend(outer.iter().map(|piece| piece.entity.as_str()));
+                        ids.extend(holes.iter().flatten().map(|piece| piece.entity.as_str()));
+                    }
+                }
+            }
+        }
+        crate::feature::maps::ProfileRead::Native(_)
+        | crate::feature::maps::ProfileRead::Selection { .. } => return None,
+    }
+    if ids.is_empty() {
+        return None;
+    }
+    let curves = ids
+        .into_iter()
+        .map(|id| index.neutral_entities.get(id)?.curve.planar.as_ref())
+        .collect::<Option<Vec<_>>>()?;
+    Some((frame, curves))
+}
+
+/// Resolves the terminating-plane side from the selected profile curves when
+/// the whole-sketch check could not decide it (for example, because unused
+/// curves in the sketch were incomplete or crossed the terminating plane).
+///
+/// Returns `true` when the side remains assumed.
+pub(super) fn refine_plane_side(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    profile: &crate::feature::maps::ProfileRead,
+    extent: &Extent,
+    direction: &mut UnitVector3,
+    profile_normal: &mut Option<bool>,
+    index: &ProjectionIndex<'_>,
+) -> bool {
+    let (Extent::One(first) | Extent::Two { first, .. }) = extent else {
+        return true;
+    };
+    let Termination::ToPlane(target) = &first.termination else {
+        return true;
+    };
+    let ahead = profile_axes(source, label, index).and_then(|axes| {
+        let selected = selected_profile_curves(source, label, profile, index)?;
+        plane_is_ahead(*direction, &axes, Some(&selected), &target.plane)
+    });
+    match ahead {
+        Some(true) => false,
+        Some(false) => {
+            *direction = direction.reversed();
+            *profile_normal = profile_normal.map(|reversed| !reversed);
+            false
+        }
+        None => true,
+    }
+}
+
 fn profile_curves<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -479,7 +572,8 @@ fn profile_curves<'a>(
     }
     let neutral = index.sketch_ids.get(sketch.id().as_str())?;
     let axes = profile_axes(source, label, index)?;
-    let frame = FrameValue::from_normal_and_u_axis(axes.origin, axes.normal, axes.u_axis)?;
+    let frame =
+        FrameValue::from_normal_and_u_axis(axes.origin, axes.normal.into(), axes.u_axis.into())?;
     let curves = index
         .neutral_entities
         .values()
@@ -541,7 +635,15 @@ fn surface_extent<'a>(
             }
             let least = profile()
                 .and_then(|(frame, curves)| {
-                    let gap = distance_to(to, &frame, travel)? - distance_to(from, &frame, travel)?;
+                    let to_form = distance_to(to, &frame, travel)?;
+                    let from_form = distance_to(from, &frame, travel)?;
+                    let gap = LinearForm {
+                        constant: to_form.constant - from_form.constant,
+                        slope: [
+                            to_form.slope[0] - from_form.slope[0],
+                            to_form.slope[1] - from_form.slope[1],
+                        ],
+                    };
                     let [least, _] = gap.range_over(curves)?;
                     Some(least)
                 })
@@ -591,41 +693,23 @@ pub(super) fn native_profile(
         return None;
     }
     let patch = super::slot_property(source, 1, index)?;
-    if patch.identity.type_id.as_str() != crate::pmdc::type_id_string(super::BOUNDARY_PATCH_TYPE) {
+    if !crate::pmdc::type_id_eq(
+        patch.identity.type_id.as_str(),
+        crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE,
+    ) {
         return None;
     }
-    let boundary = references(source, 1, PmDcFeatureReferenceFamily::BoundaryPatch, index)?;
-    let selection_type = crate::pmdc::type_id_string(super::PROFILE_SELECTION_TYPE);
-    let mut distinct = HashSet::new();
-    if boundary.references().is_empty()
-        || !boundary.references().iter().all(|reference| {
-            if !distinct.insert(reference.index()) {
-                return false;
-            }
-            let Some(property) = resolve_property(token, reference.index(), index) else {
-                return false;
-            };
-            if property.identity.type_id.as_str() != selection_type {
-                return false;
-            }
-            let PmDcFeaturePropertyKind::ProfileSelection {
-                entity_link,
-                value: 0,
-            } = property.kind
-            else {
-                return false;
-            };
-            entity_link
-                .record_ordinal()
-                .is_some_and(|ordinal| index.entity_style_links.contains(&(token, ordinal)))
-        })
-    {
-        return None;
-    }
+    super::boundary_selections(
+        source,
+        1,
+        index,
+        true,
+        Some(crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE),
+    )?;
     if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }
-    let text = super::slot_property(source, 1, index)?.id();
+    let text = patch.id();
     Some(super::maps::ProfileRead::Native(text))
 }
 

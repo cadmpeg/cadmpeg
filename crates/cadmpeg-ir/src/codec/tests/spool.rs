@@ -1,33 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use super::decoded;
-use crate::codec::write::{CadirEncoder, EncodeInput, Encoder};
+use crate::codec::write::{CadirEncoder, CheckedDocument, EncodeInput, Encoder, ExportPlan};
 use crate::codec::DecodeResult;
 use crate::examples::unit_cube;
 use crate::hash::digest::Sha256Digest;
+use crate::report::check::{Check, Finding, ValidationCoverage, ValidationReport};
 use crate::report::strictness::Strictness;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, Spool};
+use crate::report::Severity;
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodePolicy, MemorySpool, Spool, SpoolStorage,
+};
 
 #[derive(Debug, Default)]
-struct Recorded {
-    bytes: RefCell<Vec<u8>>,
-    restarts: Cell<usize>,
+struct Counted {
+    opened: Cell<usize>,
 }
 
-impl Spool for Recorded {
-    fn restart(&self) {
-        self.bytes.borrow_mut().clear();
-        self.restarts.set(self.restarts.get() + 1);
-    }
-
-    fn append(&self, bytes: &[u8]) {
-        self.bytes.borrow_mut().extend_from_slice(bytes);
+impl Spool for Counted {
+    fn open(&self) -> Box<dyn SpoolStorage> {
+        self.opened.set(self.opened.get() + 1);
+        MemorySpool.open()
     }
 }
 
-fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
+fn decode_document(ir: crate::CadIr, spool: Option<&dyn Spool>) -> DecodeResult {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
@@ -37,7 +36,7 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
     };
     let result = DecodeResult::from_decoded(
         &ctx,
-        decoded(unit_cube().expect("valid unit cube fixture")),
+        decoded(ir),
         crate::format_id!("test"),
         &Strictness::default(),
         crate::codec::ContentDigest::Record,
@@ -47,6 +46,10 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
     result
 }
 
+fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
+    decode_document(unit_cube().expect("valid unit cube fixture"), spool)
+}
+
 fn held_payload(result: &DecodeResult) -> Vec<u8> {
     let plan = CadirEncoder
         .plan(EncodeInput::new(
@@ -54,66 +57,149 @@ fn held_payload(result: &DecodeResult) -> Vec<u8> {
             Some(result.source_fidelity()),
         ))
         .unwrap();
-    assert_eq!(plan.spooled(), None);
     let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
+    plan.into_spooled()
+        .expect_err("a plan without a spool holds its payload")
+        .write_to(&mut bytes)
+        .unwrap();
     bytes
+}
+
+/// The bytes that `plan` spooled, whose digest is the one the payload states.
+fn spooled(plan: ExportPlan) -> Vec<u8> {
+    let (_, payload) = plan.into_spooled().expect("the plan spools its payload");
+    let stated = payload.sha256().clone();
+    let mut bytes = Vec::new();
+    payload.write_to(&mut bytes).unwrap();
+    assert_eq!(stated, Sha256Digest::digest(&bytes));
+    bytes
+}
+
+/// The file that the decode of `result` spooled, which its first CADIR export
+/// writes without a rendering of its own.
+fn rendering(result: &DecodeResult) -> Vec<u8> {
+    let spool = Counted::default();
+    let plan = CadirEncoder
+        .plan(EncodeInput::of_decode(result).with_spool(&spool))
+        .unwrap();
+    assert_eq!(spool.opened.get(), 0, "the plan renders again");
+    spooled(plan)
 }
 
 #[test]
 fn a_spooled_decode_leaves_the_canonical_json_its_content_digest_hashes() {
-    let spool = Recorded::default();
-    let result = decode(Some(&spool));
-    let rendering = result
-        .rendering()
-        .expect("the decode renders into its spool");
-    let spooled = spool.bytes.borrow().clone();
+    let result = decode(Some(&MemorySpool));
+    let spooled = rendering(&result);
+    let canonical = spooled
+        .strip_suffix(b"\n")
+        .expect("a CADIR file ends a line");
     assert_eq!(
         result.source_fidelity().content_digest,
-        Some(Sha256Digest::digest(&spooled))
+        Some(Sha256Digest::digest(canonical))
     );
-    assert_eq!(rendering.content_digest(), Sha256Digest::digest(&spooled));
-    assert_eq!(decode(None).rendering(), None);
     assert_eq!(decode(None).source_fidelity(), result.source_fidelity());
 }
 
 #[test]
 fn a_cadir_plan_writes_the_rendering_its_decode_spooled() {
-    let spool = Recorded::default();
-    let result = decode(Some(&spool));
-    let held = held_payload(&decode(None));
-    let restarts = spool.restarts.get();
+    let result = decode(Some(&MemorySpool));
+    assert_eq!(rendering(&result), held_payload(&decode(None)));
+}
+
+struct CheckedDecode<'a> {
+    input: EncodeInput<'a>,
+    report: ValidationReport,
+}
+
+impl CheckedDocument for CheckedDecode<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        self.input
+    }
+
+    fn report(&self) -> &ValidationReport {
+        &self.report
+    }
+}
+
+#[test]
+fn a_plan_that_writes_a_rendering_carries_the_errors_of_the_check() {
+    let result = decode(Some(&MemorySpool));
+    let error = Finding::new(
+        Check::ReferentialIntegrity,
+        crate::rule_name!("test.fixture-reference"),
+        Severity::Error,
+        "error".into(),
+    );
+    let checked = CheckedDecode {
+        input: EncodeInput::of_decode(&result),
+        report: ValidationReport {
+            findings: vec![error.clone()],
+            ..ValidationReport::new(ValidationCoverage::default())
+        },
+    };
+    let spool = Counted::default();
 
     let plan = CadirEncoder
-        .plan(
-            EncodeInput::new(result.ir(), Some(result.source_fidelity()))
-                .with_spool(&spool, result.rendering()),
-        )
+        .plan(EncodeInput::checked(&checked).with_spool(&spool))
         .unwrap();
 
-    assert_eq!(spool.restarts.get(), restarts, "the plan renders again");
-    assert_eq!(*spool.bytes.borrow(), held);
-    assert_eq!(plan.spooled(), Some(&Sha256Digest::digest(&held)));
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert!(written.is_empty());
+    assert_eq!(spool.opened.get(), 0, "the plan renders again");
+    assert_eq!(plan.carried_errors(), [error]);
+    assert_eq!(spooled(plan), held_payload(&result));
+}
+
+#[test]
+fn a_second_export_of_one_decode_writes_the_bytes_of_the_first() {
+    let result = decode(Some(&MemorySpool));
+    let first = rendering(&result);
+    let second = CadirEncoder
+        .plan(EncodeInput::of_decode(&result).with_spool(&MemorySpool))
+        .unwrap();
+    assert_eq!(spooled(second), first);
+}
+
+#[test]
+fn a_changed_decode_writes_the_document_it_holds() {
+    let mut result = decode(Some(&MemorySpool));
+    let decoded = held_payload(&result);
+    result.ir_mut().geometry.bodies[0].name = Some("edited".into());
+    let edited = held_payload(&result);
+    assert_ne!(edited, decoded);
+
+    let input = EncodeInput::of_decode(&result);
+    assert!(!input.is_unedited());
+    let plan = CadirEncoder.plan(input.with_spool(&MemorySpool)).unwrap();
+    assert_eq!(spooled(plan), edited);
+}
+
+/// The decode found its document within the bounds of §2.5, which says
+/// nothing of a record that the document gained since.
+#[test]
+fn a_stream_of_a_changed_decode_measures_the_document_again() {
+    let mut result = decode(None);
+    super::add_procedural_curve(result.ir_mut(), "deep", None, Some(super::deep_line()));
+    let limits = cadmpeg_core::decode::ResourceLimits::service();
+    let held = CadirEncoder
+        .plan(EncodeInput::new(result.ir(), Some(result.source_fidelity())).with_limits(limits))
+        .unwrap();
+    let streamed = CadirEncoder
+        .plan_stream(EncodeInput::of_decode(&result).with_limits(limits))
+        .unwrap();
+    assert_eq!(streamed.report(), held.report());
+    assert!(!held.report().losses.is_empty());
+    let (mut held_bytes, mut streamed_bytes) = (Vec::new(), Vec::new());
+    held.write_to(&mut held_bytes).unwrap();
+    streamed.write_to(&mut streamed_bytes).unwrap();
+    assert_eq!(streamed_bytes, held_bytes);
 }
 
 #[test]
 fn a_cadir_plan_without_a_rendering_renders_into_its_spool() {
     let result = decode(None);
-    let held = held_payload(&result);
-    let spool = Recorded::default();
-    spool.append(b"stale bytes");
-
     let plan = CadirEncoder
-        .plan(
-            EncodeInput::new(result.ir(), Some(result.source_fidelity())).with_spool(&spool, None),
-        )
+        .plan(EncodeInput::of_decode(&result).with_spool(&MemorySpool))
         .unwrap();
-
-    assert_eq!(*spool.bytes.borrow(), held);
-    assert_eq!(plan.spooled(), Some(&Sha256Digest::digest(&held)));
+    assert_eq!(spooled(plan), held_payload(&result));
 }
 
 #[test]
@@ -121,7 +207,7 @@ fn a_spooled_decode_that_gives_up_a_record_leaves_the_json_of_the_document_it_re
     let mut ir = unit_cube().unwrap();
     super::add_procedural_curve(&mut ir, "deep", None, Some(super::deep_line()));
     let mut result = super::decode_result(ir);
-    let spool = Recorded::default();
+    let spool = Counted::default();
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
     let ctx = ctx.with_spool(&spool);
@@ -133,17 +219,8 @@ fn a_spooled_decode_that_gives_up_a_record_leaves_the_json_of_the_document_it_re
         )
         .unwrap();
 
-    assert!(spool.restarts.get() > 1, "the decode gives up no record");
-    let spooled = spool.bytes.borrow().clone();
-    assert_eq!(
-        result
-            .rendering()
-            .map(crate::document_digest::Rendering::content_digest),
-        Some(Sha256Digest::digest(&spooled))
-    );
-    let mut held = held_payload(&result);
-    assert_eq!(held.pop(), Some(b'\n'));
-    assert_eq!(spooled, held);
+    assert!(spool.opened.get() > 1, "the decode gives up no record");
+    assert_eq!(rendering(&result), held_payload(&result));
 }
 
 #[test]

@@ -15,6 +15,8 @@
 //!
 //! Example: `u32le:count,pad4,f64le:x,f64le:y,bytes4:tag`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::num::NonZeroUsize;
 
 use super::numeric::{Endian, ScalarType, ScalarValue};
@@ -176,9 +178,9 @@ impl Layout {
     }
 
     fn fields_with_offsets(&self) -> impl Iterator<Item = (usize, &Field)> {
-        self.fields.iter().scan(0, |offset, field| {
+        self.fields.iter().scan(0_usize, |offset, field| {
             let start = *offset;
-            *offset += field.width();
+            *offset = offset.checked_add(field.width())?;
             Some((start, field))
         })
     }
@@ -202,8 +204,9 @@ impl<'a> Record<'a> {
                 let value = match *kind {
                     FieldKind::Scalar(ty, endian) => {
                         let width = ty.width();
+                        let end = offset.checked_add(width)?;
                         let mut raw = [0u8; ScalarType::MAX_WIDTH];
-                        raw[..width].copy_from_slice(&bytes[offset..offset + width]);
+                        raw[..width].copy_from_slice(bytes.get(offset..end)?);
                         DecodedValue::Scalar {
                             value: ty.window_of(&raw).read(endian),
                             endian,
@@ -233,7 +236,10 @@ pub(in crate::inspect) struct RawBytes<'a> {
 
 impl<'a> RawBytes<'a> {
     fn as_slice(self) -> &'a [u8] {
-        &self.record[self.offset..self.offset + self.count.get()]
+        self.offset
+            .checked_add(self.count.get())
+            .and_then(|end| self.record.get(self.offset..end))
+            .unwrap_or(&[])
     }
 
     const fn len(self) -> NonZeroUsize {
@@ -361,7 +367,10 @@ fn parse_count(
 }
 
 fn hex_bytes(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 3);
+    let mut out = match bytes.len().checked_mul(3_usize) {
+        Some(cap) => String::with_capacity(cap),
+        None => String::new(),
+    };
     for (index, byte) in bytes.iter().enumerate() {
         if index > 0 {
             out.push(' ');

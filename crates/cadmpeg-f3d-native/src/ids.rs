@@ -3,6 +3,7 @@
 //!
 //! Segment vocabulary, separators, ordering, escaping, and `#{len}:{key}`
 //! length-prefixes. Callers build IDs through the named functions below.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::{percent_decoded, percent_decodes_to};
 
@@ -17,9 +18,10 @@ fn rsplit_once_ascii(s: &str, needle: u8) -> Option<(&str, &str)> {
     let bytes = s.as_bytes();
     let mut i = bytes.len();
     while i > 0 {
-        i -= 1;
+        i = i.checked_sub(1)?;
         if bytes[i] == needle {
-            return Some((&s[..i], &s[i + 1..]));
+            let after = i.checked_add(1)?;
+            return Some((s.get(..i)?, s.get(after..)?));
         }
     }
     None
@@ -33,7 +35,21 @@ pub fn native_stream(id: &str) -> Option<&str> {
         0
     };
     let (scope, _) = id[prefix_len..].split_once(':')?;
-    id.get(..prefix_len + scope.len())
+    id.get(..prefix_len.checked_add(scope.len())?)
+}
+
+/// Returns the sole item in `items` belonging to `stream` that satisfies `matches`.
+pub fn sole_in_stream<'a, T>(
+    stream: &str,
+    items: &'a [T],
+    item_id: impl Fn(&T) -> &str,
+    mut matches: impl FnMut(&T) -> bool,
+) -> Option<&'a T> {
+    let mut matching = items
+        .iter()
+        .filter(|item| native_stream(item_id(item)) == Some(stream) && matches(item));
+    let item = matching.next()?;
+    matching.next().is_none().then_some(item)
 }
 
 /// Parse a signed ASCII decimal integer with exact `str::parse::<i64>` semantics.
@@ -53,14 +69,18 @@ pub fn parse_ascii_i64(bytes: &[u8]) -> Option<i64> {
             if !b.is_ascii_digit() {
                 return None;
             }
-            acc = acc.checked_mul(10)?.checked_sub(i64::from(b - b'0'))?;
+            acc = acc
+                .checked_mul(10)?
+                .checked_sub(i64::from(b.checked_sub(b'0')?))?;
         }
     } else {
         for &b in digits {
             if !b.is_ascii_digit() {
                 return None;
             }
-            acc = acc.checked_mul(10)?.checked_add(i64::from(b - b'0'))?;
+            acc = acc
+                .checked_mul(10)?
+                .checked_add(i64::from(b.checked_sub(b'0')?))?;
         }
     }
     Some(acc)

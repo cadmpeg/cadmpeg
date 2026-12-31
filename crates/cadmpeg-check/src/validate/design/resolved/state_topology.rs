@@ -12,11 +12,13 @@
 //! the next region. A pass in which the rules stop at their work limit or
 //! fail runs again on the calling thread, which reads the whole state there.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Condvar, Mutex, PoisonError};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace};
+use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
 
 use crate::validate::nested_finding;
@@ -130,39 +132,45 @@ fn run_job(
     document: NativeView<'_>,
     job: &Job<'_>,
 ) -> Done {
-    let arena = DecodeArena::new();
-    let ctx = checkpoint.resume(&arena);
     let serial_schedule = cadmpeg_core::parallelism::Schedule {
         workers: 1,
         ..cadmpeg_core::parallelism::Schedule::default()
     };
-    let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        Compared::of_region(
-            &ctx,
-            document,
-            || job.region.base_topology(),
-            job.region.state_topology(),
-            job.caches,
-            Some(serial_schedule),
-        )
-    }));
-    let outcome = match compared {
-        Ok(Ok(compared)) => {
-            if compared.limited() {
-                DoneOutcome::Limited
-            } else {
-                let mut reported = Vec::new();
-                compared.report(job.holder, &mut reported);
-                DoneOutcome::Ok(reported)
+    let mut limited = false;
+    let (result, reported, trace) = crate::validate::run_detached(checkpoint, |ctx, reported| {
+        let compared = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            Compared::of_region(
+                ctx,
+                document,
+                || job.region.base_topology(),
+                job.region.state_topology(),
+                job.caches,
+                Some(serial_schedule),
+            )
+        }));
+        match compared {
+            Ok(Ok(compared)) => {
+                if compared.limited() {
+                    limited = true;
+                } else {
+                    compared.report(job.holder, reported);
+                }
+                Ok(())
             }
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err(CodecError::malformed("state topology worker panicked")),
         }
-        Ok(Err(_)) | Err(_) => DoneOutcome::Failed,
+    });
+    let outcome = match result {
+        Ok(()) if limited => DoneOutcome::Limited,
+        Ok(()) => DoneOutcome::Ok(reported),
+        Err(_) => DoneOutcome::Failed,
     };
     Done {
         sent: job.sent,
         at: job.at,
         outcome,
-        trace: ctx.take_trace(),
+        trace,
     }
 }
 
@@ -302,7 +310,9 @@ impl<'a> Checks<'_, '_, '_, 'a> {
             caches,
             region,
         };
-        self.sent += 1;
+        if let Some(next) = self.sent.checked_add(1_usize) {
+            self.sent = next;
+        }
         if let Some(job) = worker_queue.shared.try_push(job) {
             worker_queue
                 .inline_done
@@ -379,7 +389,8 @@ impl<'c, 'd> StateRules<'c, 'd> {
                     .append(&mut done);
             }
         };
-        let walked = cadmpeg_core::parallelism::join_pool(workers - 1, &drain, || {
+        let extra_workers = workers.checked_sub(1_usize).map_or(0_usize, |w| w);
+        let walked = cadmpeg_core::parallelism::join_pool(extra_workers, &drain, || {
             let walked = {
                 let _close = CloseOnDrop(&shared);
                 let mut checks = Checks {

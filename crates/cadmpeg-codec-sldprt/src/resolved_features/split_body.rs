@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native split-body head values.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -11,11 +13,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjects;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::split_body_single_input_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputClass, FeatureInputLane};
 use crate::word::CLASS_TAG_BIT;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 #[cfg(test)]
 mod tests;
@@ -62,7 +64,8 @@ enum DocumentTag {
 }
 
 fn adjacent_handle(offset: usize) -> Option<usize> {
-    offset.checked_add(class_head::LEN + DOCUMENT_CLASS.len())
+    const HANDLE_GAP: usize = class_head::LEN + DOCUMENT_CLASS.len();
+    offset.checked_add(HANDLE_GAP)
 }
 
 fn declares_handle_at(classes: &[FeatureInputClass], at: usize) -> bool {
@@ -72,13 +75,15 @@ fn declares_handle_at(classes: &[FeatureInputClass], at: usize) -> bool {
 }
 
 fn tagged_pair(payload: &[u8], at: usize) -> Option<u16> {
+    const TAG_INDEX_CEILING: u16 = 0x7fff - DECLARATION_INDICES - 1;
+    const MARKER_END: usize = 4 + STRING_MARKER.len();
     let tag = View::u16_le_at(payload, at)?;
-    if tag & CLASS_TAG_BIT == 0 || (tag & !CLASS_TAG_BIT) > 0x7fff - DECLARATION_INDICES - 1 {
+    if tag & CLASS_TAG_BIT == 0 || (tag & !CLASS_TAG_BIT) > TAG_INDEX_CEILING {
         return None;
     }
-    let handle = View::u16_le_at(payload, at.checked_add(2)?)?;
-    let marker = payload.get(at.checked_add(4)?..at.checked_add(4 + STRING_MARKER.len())?)?;
-    (handle == tag + DECLARATION_INDICES && marker == STRING_MARKER).then_some(tag)
+    let handle = View::u16_le_at(payload, at.checked_add(2_usize)?)?;
+    let marker = payload.get(at.checked_add(4_usize)?..at.checked_add(MARKER_END)?)?;
+    (handle == tag.checked_add(DECLARATION_INDICES)? && marker == STRING_MARKER).then_some(tag)
 }
 
 fn complete_document(
@@ -88,12 +93,12 @@ fn complete_document(
     tag: u16,
 ) -> Result<bool, CodecError> {
     let index = u32::from(tag & !CLASS_TAG_BIT);
+    let handle_index = index
+        .checked_add(u32::from(DECLARATION_INDICES))
+        .ok_or_else(|| CodecError::malformed("split-body handle index overflow"))?;
     let known = HashMap::from([
         (index, Arc::<str>::from(DOCUMENT_CLASS)),
-        (
-            index + u32::from(DECLARATION_INDICES),
-            Arc::<str>::from(STRING_HANDLE_CLASS),
-        ),
+        (handle_index, Arc::<str>::from(STRING_HANDLE_CLASS)),
     ]);
     let mut reader = Reader::new(ctx, payload, at, known, CONFIRMATION_COUNTER, None);
     match reader.ptr(Some(&[DOCUMENT_CLASS])) {
@@ -116,14 +121,20 @@ fn document_tag(
     // the other stream declared; the pair forms themselves are then scanned
     // from the start of the lane, and each tag is confirmed by a complete
     // read.
-    let after = classes
+    const HANDLE_BODY_OFFSET: usize = class_head::LEN + STRING_HANDLE_CLASS.len();
+    let after = if let Some((_, handle)) = classes
         .iter()
         .filter(|class| class.name == DOCUMENT_CLASS)
         .filter_map(|class| usize::try_from(class.offset).ok())
         .filter_map(|offset| Some((offset, adjacent_handle(offset)?)))
         .find(|&(_, handle)| declares_handle_at(classes, handle))
-        .and_then(|(_, handle)| handle.checked_add(class_head::LEN + STRING_HANDLE_CLASS.len()))
-        .unwrap_or(0);
+    {
+        handle
+            .checked_add(HANDLE_BODY_OFFSET)
+            .ok_or_else(|| CodecError::malformed("SLDPRT split-body handle offset overflow"))?
+    } else {
+        0
+    };
     let mut candidates = BTreeMap::<u16, Vec<usize>>::new();
     for at in after..payload.len() {
         if let Some(tag) = tagged_pair(payload, at) {
@@ -183,7 +194,8 @@ fn document_paths(
         }
         let path = match adjacent_handle(offset) {
             Some(handle) if declares_handle_at(classes, handle) => {
-                match handle.checked_add(class_head::LEN + STRING_HANDLE_CLASS.len()) {
+                const HANDLE_BODY_OFFSET: usize = class_head::LEN + STRING_HANDLE_CLASS.len();
+                match handle.checked_add(HANDLE_BODY_OFFSET) {
                     Some(body) => cstring_at(ctx, payload, body)?,
                     None => None,
                 }
@@ -198,7 +210,10 @@ fn document_paths(
                 continue;
             };
             let path = match tag {
-                DocumentTag::Known(known) if known == pair => cstring_at(ctx, payload, at + 4)?,
+                DocumentTag::Known(known) if known == pair => match at.checked_add(4_usize) {
+                    Some(body) => cstring_at(ctx, payload, body)?,
+                    None => None,
+                },
                 DocumentTag::Known(_) if complete_document(ctx, payload, at, pair)? => None,
                 DocumentTag::Known(_) | DocumentTag::Absent => continue,
                 DocumentTag::Unproven => None,
@@ -207,11 +222,15 @@ fn document_paths(
         }
     }
     let mut paths = Vec::new();
-    let mut unread = 0;
+    let mut unread = 0_usize;
     for path in found.into_values() {
         match path {
             Some(path) => paths.push(path),
-            None => unread += 1,
+            None => {
+                unread = unread
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("split-body unread path overflow"))?;
+            }
         }
     }
     Ok((paths, unread))
@@ -246,11 +265,13 @@ fn read_lanes(
             seen.insert(feature.id.clone());
             let reading = readings.entry(feature.id.clone()).or_default();
             let end = if objects.next_start(start).is_none() {
-                lane.names
-                    .iter()
-                    .filter_map(|other| usize::try_from(other.offset).ok())
-                    .filter(|other| (start + 1..end).contains(other))
-                    .min()
+                start.checked_add(1_usize).and_then(|after_start| {
+                    lane.names
+                        .iter()
+                        .filter_map(|other| usize::try_from(other.offset).ok())
+                        .filter(|other| (after_start..end).contains(other))
+                        .min()
+                })
             } else {
                 Some(end)
             };
@@ -281,29 +302,47 @@ fn read_lanes(
 
 fn feature_notes(id: &str, reading: &Reading, losses: &mut Vec<LossNote>) {
     if reading.unbounded {
-        losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
-            "feature {id}: a lane proves no object start after the feature's name, so the bytes after it are unread."
-        )));
+        losses.push(
+            SldprtLossCode::SplitBodyOperandsUnread
+                .note(format!(
+            "feature {id}: a lane proves no object start after the feature's name, so the bytes \
+             after it are unread."
+        ))
+                .with_entity(id),
+        );
     }
     if reading.unread != 0 {
-        losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
-            "feature {id}: {} referenced document paths are unread.",
-            reading.unread
-        )));
+        losses.push(
+            SldprtLossCode::SplitBodyOperandsUnread
+                .note(format!(
+                    "feature {id}: {} referenced document paths are unread.",
+                    reading.unread
+                ))
+                .with_entity(id),
+        );
     }
     if !reading.paths.is_empty() {
-        losses.push(SldprtLossCode::SplitBodyDocumentsInferred.note(format!(
+        losses.push(
+            SldprtLossCode::SplitBodyDocumentsInferred
+                .note(format!(
             "feature {id}: {} document paths in its feature span are read as its references.",
             reading.paths.len()
-        )));
+        ))
+                .with_entity(id),
+        );
     }
     losses.push(match reading.head {
-        Some(_) => SldprtLossCode::SplitBodyHeadInferred.note(format!(
-            "feature {id}: the first readable single-input head pattern in lane and byte order is read as the split-body head."
-        )),
-        None => SldprtLossCode::SplitBodyHeadUnread.note(format!(
-            "feature {id}: the single-input split-body head is unread."
-        )),
+        Some(_) => SldprtLossCode::SplitBodyHeadInferred
+            .note(format!(
+            "feature {id}: the first readable single-input head pattern in lane and byte order is \
+             read as the split-body head."
+        ))
+            .with_entity(id),
+        None => SldprtLossCode::SplitBodyHeadUnread
+            .note(format!(
+                "feature {id}: the single-input split-body head is unread."
+            ))
+            .with_entity(id),
     });
 }
 
@@ -363,7 +402,8 @@ pub(crate) fn enrich(
                 std::collections::btree_map::Entry::Occupied(entry) if entry.get() != &value => {
                     if kept.insert((feature.id.clone(), entry.key().clone())) {
                         losses.push(SldprtLossCode::SplitBodySourceValueKept.note(format!(
-                            "feature {}: the source property {} is kept; the decoded value {value} differs.",
+                            "feature {}: the source property {} is kept; the decoded value {value} \
+                             differs.",
                             feature.id,
                             entry.key()
                         )));

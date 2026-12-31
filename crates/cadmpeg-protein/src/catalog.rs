@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decoding and aggregation of Protein `DefinitionIteratorProperties.bin`
 //! catalog records (categories and descriptions).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
-use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::Appearance;
@@ -12,17 +12,70 @@ use cadmpeg_ir::appearance::Appearance;
 use crate::framing::RecordFrame;
 use crate::{take_lp_utf8, RECORD_MARKER};
 
-type CatalogMap = HashMap<(String, String), Option<String>>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CatalogValue {
+    Unstated,
+    Stated(String),
+    Conflict,
+}
 
-fn merge_map(target: &mut CatalogMap, source: CatalogMap) {
+impl CatalogValue {
+    fn from_option(value: Option<String>) -> Self {
+        value.map_or(Self::Unstated, Self::Stated)
+    }
+
+    fn as_deref(&self) -> Option<&str> {
+        match self {
+            Self::Stated(text) => Some(text.as_str()),
+            Self::Unstated | Self::Conflict => None,
+        }
+    }
+}
+
+type CatalogMap = HashMap<(String, String), CatalogValue>;
+
+fn insert_tracked(
+    target: &mut CatalogMap,
+    key: (String, String),
+    value: CatalogValue,
+    field: &str,
+    conflicts: &mut Vec<String>,
+) {
+    let Some(held) = target.get_mut(&key) else {
+        target.insert(key, value);
+        return;
+    };
+    match (held, value) {
+        (slot @ CatalogValue::Unstated, next) => *slot = next,
+        (CatalogValue::Stated(_), CatalogValue::Unstated) | (CatalogValue::Conflict, _) => {}
+        (CatalogValue::Stated(prev), CatalogValue::Stated(next)) if *prev == next => {}
+        (slot @ CatalogValue::Stated(_), CatalogValue::Stated(_)) => {
+            *slot = CatalogValue::Conflict;
+            conflicts.push(format!(
+                "Protein definition catalog entries for ({}, {}) have conflicting {field} values",
+                key.0, key.1
+            ));
+        }
+        (slot @ CatalogValue::Stated(_), CatalogValue::Conflict) => {
+            *slot = CatalogValue::Conflict;
+        }
+    }
+}
+
+fn merge_map(
+    target: &mut CatalogMap,
+    source: CatalogMap,
+    field: &str,
+    conflicts: &mut Vec<String>,
+) {
     for (key, value) in source {
-        insert_consistent_option(target, key, value);
+        insert_tracked(target, key, value, field, conflicts);
     }
 }
 
 fn lookup<'a>(map: &'a CatalogMap, asset_id: &str, schema: &str) -> Option<&'a str> {
     map.get(&(asset_id.to_owned(), schema.to_owned()))
-        .and_then(Option::as_deref)
+        .and_then(CatalogValue::as_deref)
 }
 
 fn non_empty_trimmed(text: &str) -> Option<String> {
@@ -36,13 +89,26 @@ fn non_empty_trimmed(text: &str) -> Option<String> {
 pub struct DefinitionCatalog {
     categories: CatalogMap,
     descriptions: CatalogMap,
+    /// Conflicts observed while aggregating category or description entries.
+    pub conflicts: Vec<String>,
 }
 
 impl DefinitionCatalog {
     /// Merges entries from `other`, collapsing any conflicting values to `None`.
     pub fn merge(&mut self, other: Self) {
-        merge_map(&mut self.categories, other.categories);
-        merge_map(&mut self.descriptions, other.descriptions);
+        self.conflicts.extend(other.conflicts);
+        merge_map(
+            &mut self.categories,
+            other.categories,
+            "category",
+            &mut self.conflicts,
+        );
+        merge_map(
+            &mut self.descriptions,
+            other.descriptions,
+            "description",
+            &mut self.conflicts,
+        );
     }
 
     /// Returns the unambiguous category stated for `(asset_id, schema)`.
@@ -102,11 +168,19 @@ pub fn decode_definition_catalog(frames: &[RecordFrame]) -> Result<DefinitionCat
     for frame in frames {
         let (entry, description) = decode_definition_entry(frame.bytes())?;
         let key = (entry.asset_id, entry.schema);
-        insert_consistent_option(&mut catalog.categories, key.clone(), entry.category);
-        insert_consistent_option(
+        insert_tracked(
+            &mut catalog.categories,
+            key.clone(),
+            CatalogValue::from_option(entry.category),
+            "category",
+            &mut catalog.conflicts,
+        );
+        insert_tracked(
             &mut catalog.descriptions,
             key,
-            non_empty_trimmed(&description),
+            CatalogValue::from_option(non_empty_trimmed(&description)),
+            "description",
+            &mut catalog.conflicts,
         );
     }
     Ok(catalog)
@@ -135,11 +209,15 @@ fn decode_definition_entry(record: &[u8]) -> Result<(DefinitionEntry, String), C
     if flag > 1 {
         return Err(malformed_definition_record());
     }
-    position += 1;
+    position = position
+        .checked_add(1)
+        .ok_or_else(malformed_definition_record)?;
     let asset_id = take_lp_utf8(record, &mut position).ok_or_else(malformed_definition_record)?;
     take_lp_utf8(record, &mut position).ok_or_else(malformed_definition_record)?;
     let version = View::u32_le_at(record, position).ok_or_else(malformed_definition_record)?;
-    position += 4;
+    position = position
+        .checked_add(4)
+        .ok_or_else(malformed_definition_record)?;
     if version > 3 {
         return Err(malformed_definition_record());
     }
@@ -175,7 +253,9 @@ fn decode_definition_entry(record: &[u8]) -> Result<(DefinitionEntry, String), C
 
 fn consume_catalog_strings(record: &[u8], position: &mut usize) -> Result<(), CodecError> {
     let count = View::u32_le_at(record, *position).ok_or_else(malformed_definition_record)?;
-    *position += 4;
+    *position = position
+        .checked_add(4)
+        .ok_or_else(malformed_definition_record)?;
     let count = record
         .len()
         .checked_sub(*position)
@@ -266,6 +346,8 @@ mod tests {
             "Metal/Stainless",
         ));
         assert_eq!(catalog.category("Prism-256", "PrismMetalSchema"), None);
+        assert_eq!(catalog.conflicts.len(), 1);
+        assert!(catalog.conflicts[0].contains("category"));
 
         catalog.merge(catalog_of("GenericSchema", "Prism-256", "Metal/Steel"));
         assert_eq!(catalog.categories.len(), 2);
@@ -276,5 +358,20 @@ mod tests {
 
         catalog.merge(catalog_of("GenericSchema", "EmptyCat", "   "));
         assert_eq!(catalog.category("EmptyCat", "GenericSchema"), None);
+
+        // A missing value does not erase a stated value, and a later stated value
+        // fills an unstated slot without un-poisoning a conflict.
+        let mut keep = catalog_of("GenericSchema", "KeepCat", "Wood/Oak");
+        keep.merge(catalog_of("GenericSchema", "KeepCat", "   "));
+        assert_eq!(keep.category("KeepCat", "GenericSchema"), Some("Wood/Oak"));
+        assert!(keep.conflicts.is_empty());
+
+        let mut fill = catalog_of("GenericSchema", "FillCat", "   ");
+        fill.merge(catalog_of("GenericSchema", "FillCat", "Wood/Pine"));
+        assert_eq!(fill.category("FillCat", "GenericSchema"), Some("Wood/Pine"));
+        assert!(fill.conflicts.is_empty());
+
+        catalog.merge(catalog_of("PrismMetalSchema", "Prism-256", "Metal/Brass"));
+        assert_eq!(catalog.category("Prism-256", "PrismMetalSchema"), None);
     }
 }

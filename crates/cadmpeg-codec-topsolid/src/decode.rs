@@ -2,6 +2,8 @@
 //! `TopSolid` 7 (`.TopPrt`, `.TopAsm`) and `TopSolid` 6 (`.top`) container
 //! inspection and L0 CADIR v11 decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, ZipCompression};

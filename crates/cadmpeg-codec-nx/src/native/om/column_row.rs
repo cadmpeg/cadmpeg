@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native column rows retain one checked source frame with resolved targets.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{column_storage_block_at, control_index_data_block};
 use crate::container::Container;
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::{CompactIndexAtom, PositionedIndex};
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 
 mod borrowed_wires;
-pub(super) mod wire;
+pub(in crate::native) mod wire;
 
 /// Self-framed column row in contiguous offset-store column storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,12 +142,14 @@ fn project_column_rows<R, F>(
             let Some(storage_offset) = records.first().map(|record| record.offset) else {
                 return Ok(());
             };
-            let source_base = entry_offset
-                .checked_add(u64_from_index(storage_offset))
+            let source_base = crate::om::checked_relocate(entry_offset, storage_offset)
                 .ok_or_else(|| CodecError::malformed("NX column row source base overflows"))?;
-            let block_count = records.len() + 1;
+            let block_count = records
+                .len()
+                .checked_add(1_usize)
+                .ok_or_else(|| CodecError::malformed("NX column row block count overflows"))?;
             let rows = scan(storage);
-            let mut ordinal = 0usize;
+            let mut ordinal: usize = 0;
             for row in rows {
                 let Some((offset, frame)) = resolve(row, section_ordinal, block_count, source_base)
                 else {
@@ -179,7 +182,9 @@ fn project_column_rows<R, F>(
                     ),
                     opening_block_offset: block_offset,
                 });
-                ordinal += 1;
+                ordinal = ordinal
+                    .checked_add(1_usize)
+                    .ok_or_else(|| CodecError::malformed("NX column row ordinal overflows"))?;
             }
             Ok(())
         },

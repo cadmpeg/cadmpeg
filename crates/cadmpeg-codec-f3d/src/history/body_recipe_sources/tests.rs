@@ -4,7 +4,9 @@ use super::bind;
 use crate::design::scope_members::Operands;
 use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
 use crate::loss::F3dLossCode;
-use crate::test_support::history::{component_context, delta_state, history, history_scope};
+use crate::test_support::history::{
+    component_context, delta_state, drafted_histories, history, history_scope,
+};
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
@@ -24,7 +26,6 @@ use cadmpeg_f3d_native::records::topology::construction::{
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SLOT: i64 = 7;
@@ -119,19 +120,20 @@ fn scope(record: u32, states: Option<(i64, i64)>) -> DesignParameterScope {
 }
 
 /// The body slot and the BREP source of each operand, where the history of
-/// `bound` is that of every scope.
+/// `bound` is that of every scope, or that of no scope is known.
 fn sources_in(
     naming_spaces: &[DesignComponentNamingSpace],
     operands: &[DesignBodyRecipeOperand],
     histories: &[AsmHistory],
-    bound: &str,
+    bound: Option<&str>,
 ) -> Vec<(Option<i64>, Option<String>)> {
     let recipes = [recipe("1018"), recipe("2036")];
     let scopes = [scope(100, Some((9, 2))), scope(200, None)];
-    let scope_histories = scopes
-        .iter()
-        .map(|scope| (scope.id.clone(), history_id(bound)))
-        .collect::<HashMap<_, _>>();
+    let scope_histories = drafted_histories(
+        scopes
+            .iter()
+            .filter_map(|scope| Some((scope.id.clone(), history_id(bound?)))),
+    );
     let mut operands = operands.to_vec();
     bind_body_recipe_operand_history_candidates(
         &mut operands,
@@ -159,7 +161,7 @@ fn sources(
     histories: &[AsmHistory],
     bound: &str,
 ) -> Vec<(Option<i64>, Option<String>)> {
-    sources_in(&[], operands, histories, bound)
+    sources_in(&[], operands, histories, Some(bound))
 }
 
 /// The result of the feature lies in one stream, and so do the faces that both
@@ -188,7 +190,7 @@ fn an_operand_reads_the_history_of_its_component_where_its_faces_lie_in_the_resu
     }
     let second = (Some(SLOT), Some(SECOND.to_owned()));
     assert_eq!(
-        sources_in(&naming_spaces, &operands, &histories, FIRST),
+        sources_in(&naming_spaces, &operands, &histories, Some(FIRST)),
         [(Some(SLOT), None), second.clone(), second]
     );
 }
@@ -214,13 +216,37 @@ fn an_operand_keeps_the_history_that_its_faces_select_beside_that_of_its_scope()
 }
 
 #[test]
-fn an_operand_of_the_only_history_states_no_source() {
+fn an_operand_names_its_stream_where_the_history_of_its_scope_is_not_known() {
+    let histories = [
+        linked_history(FIRST, "1018"),
+        linked_history(SECOND, "2036"),
+    ];
+    let operands = [
+        operand(100, 120, "1018", FIRST),
+        operand(100, 140, "2036", SECOND),
+        operand(200, 160, "2036", SECOND),
+    ];
+    assert_eq!(
+        sources_in(&[], &operands, &histories, None),
+        [FIRST, SECOND, SECOND].map(|source| (Some(SLOT), Some(source.to_owned())))
+    );
+}
+
+#[test]
+fn an_operand_of_the_only_history_of_its_document_states_no_source() {
     let mut stated = operand(100, 120, "1018", FIRST);
     stated.resolved_brep_source = Some(SECOND.to_owned());
-    assert_eq!(
-        sources(&[stated], &[linked_history(FIRST, "1018")], FIRST),
-        [(Some(SLOT), None)]
-    );
+    let own = linked_history(FIRST, "1018");
+    let mut foreign = linked_history(SECOND, "2036");
+    foreign.id = foreign.id.replacen("f3d:", "f3d:member@", 1);
+    for histories in [vec![own.clone()], vec![own, foreign]] {
+        for bound in [Some(FIRST), None] {
+            assert_eq!(
+                sources_in(&[], std::slice::from_ref(&stated), &histories, bound),
+                [(Some(SLOT), None)]
+            );
+        }
+    }
 }
 
 #[test]
@@ -249,6 +275,8 @@ fn an_operand_without_a_state_keeps_the_one_history_of_the_operands_with_its_rec
     assert_eq!(read(&shared, &[FIRST, SECOND]), (Some(SLOT), None));
 }
 
+/// The group keeps a selection without entities, so that a limit is the body
+/// and not one candidate face of its recipe.
 #[test]
 fn a_body_of_another_stream_gives_no_faces_of_the_state_of_its_feature() {
     let group =
@@ -260,7 +288,7 @@ fn a_body_of_another_stream_gives_no_faces_of_the_state_of_its_feature() {
             DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A),
         ))
         .unwrap();
-    let faces = |source: Option<&str>| {
+    let faces = |known: bool, source: Option<&str>, faces: &[i64]| {
         let mut operand = operand(100, 120, "1018", FIRST);
         operand.owner = DesignOperandOwner::Group {
             group_record_index: 110,
@@ -268,22 +296,30 @@ fn a_body_of_another_stream_gives_no_faces_of_the_state_of_its_feature() {
         };
         operand.resolved_body_state_id = Some(2);
         operand.resolved_body_slot = Some(SLOT);
-        operand.resolved_body_face_slots = vec![11, 12];
+        operand.resolved_body_face_slots = faces.to_vec();
         operand.resolved_brep_source = source.map(str::to_owned);
         let scope = scope(100, Some((9, 2)));
-        crate::design::face_resolve::body_recipe_faces(&scope, &group, &Operands::of(&[operand]))
+        crate::design::face_resolve::body_recipe_faces(
+            &scope,
+            known,
+            &group,
+            &Operands::of(&[operand]),
+        )
     };
-    assert_eq!(faces(None), Some((2, vec![11, 12])));
-    assert_eq!(faces(Some(SECOND)), None);
+    let held = Some((2, vec![11, 12]));
+    assert_eq!(faces(true, None, &[11, 12]), held);
+    assert_eq!(faces(false, Some(SECOND), &[11, 12]), held);
+    assert_eq!(faces(true, Some(SECOND), &[11, 12]), Some((2, Vec::new())));
+    assert_eq!(faces(true, Some(SECOND), &[11]), None);
 }
 
 /// An operand of the second component that a scope of the first selects in the
-/// state 9, and its copy in a scope without a state. Another scope stores
-/// `states`, and `known` tells whether its history is known to be the second.
+/// state 9, and its copy in a scope without a state. A third scope stores
+/// `states`. `bound` holds the known histories of the three scopes.
 fn bound_in_components(
     histories: &[AsmHistory],
     states: Option<(i64, i64)>,
-    known: bool,
+    bound: [Option<&str>; 3],
 ) -> ([DesignBodyRecipeOperand; 2], Vec<LossNote>) {
     let context = "22222222-2222-2222-2222-222222222222";
     let naming_spaces = [component_context(STREAM, context, "BREP.second.smbh")];
@@ -294,12 +330,12 @@ fn bound_in_components(
         scope(300, states),
     ];
     scopes[0].identity_history = Some(FIRST.to_owned());
-    let scope_histories = scopes
-        .iter()
-        .zip([FIRST, FIRST, SECOND])
-        .take(if known { 3 } else { 2 })
-        .map(|(scope, source)| (scope.id.clone(), history_id(source)))
-        .collect::<HashMap<_, _>>();
+    let scope_histories = drafted_histories(
+        scopes
+            .iter()
+            .zip(bound)
+            .filter_map(|(scope, source)| Some((scope.id.clone(), history_id(source?)))),
+    );
     let mut operands = [(100, 140), (200, 160)].map(|(scope, record)| {
         let mut operand = operand(scope, record, "2036", SECOND);
         operand.context_id = context.to_owned().try_into().unwrap();
@@ -324,7 +360,8 @@ fn bound_in_components(
 }
 
 fn in_components(histories: &[AsmHistory], states: Option<(i64, i64)>) -> DesignBodyRecipeOperand {
-    let ([held, _], losses) = bound_in_components(histories, states, true);
+    let ([held, _], losses) =
+        bound_in_components(histories, states, [Some(FIRST), Some(FIRST), Some(SECOND)]);
     assert!(losses.is_empty(), "{losses:?}");
     held
 }
@@ -361,12 +398,12 @@ fn an_operand_reads_no_state_that_another_scope_commits() {
 }
 
 /// The scope 300 can commit the state 9 of the second history, and its history
-/// is not known.
+/// or that of the scope 100 is not known.
 #[test]
 fn a_state_that_a_scope_of_an_unknown_history_can_commit_is_assumed() {
-    let read = |second: AsmHistory, states: (i64, i64)| {
+    let read_in = |second: AsmHistory, states: (i64, i64), bound| {
         let histories = [linked_history(FIRST, "1018"), second];
-        let (operands, losses) = bound_in_components(&histories, Some(states), false);
+        let (operands, losses) = bound_in_components(&histories, Some(states), bound);
         for loss in &losses {
             assert_eq!(
                 loss.code,
@@ -379,10 +416,16 @@ fn a_state_that_a_scope_of_an_unknown_history_can_commit_is_assumed() {
         });
         (slots, losses.len())
     };
+    let read = |second, states| read_in(second, states, [Some(FIRST), Some(FIRST), None]);
     let later = history_of(SECOND, [(SLOT + 1, "2036"), (SLOT, "4711")]);
     assert_eq!(read(later, (9, 2)), ([Some(SLOT + 1); 2], 1));
     let several = relinked_history(SECOND, "2036");
     assert_eq!(read(several.clone(), (9, 2)), ([Some(SLOT); 2], 1));
+    let own_unknown = [None, Some(FIRST), Some(SECOND)];
+    assert_eq!(
+        read_in(several.clone(), (9, 2), own_unknown),
+        ([Some(SLOT); 2], 1)
+    );
     assert_eq!(read(several, (9, 5)), ([Some(SLOT); 2], 0));
     let one = linked_history(SECOND, "2036");
     assert_eq!(read(one, (9, 2)), ([Some(SLOT); 2], 0));

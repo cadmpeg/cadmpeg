@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_asm::history::materialize_record_refs;
+use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
-use crate::feature::edge_selection::historical;
+use crate::feature::edge_selection::historical::{self, EdgeKey, SelectedEdge};
 use crate::feature::face_selection::SelectorTargets;
-use crate::feature::history_states::{Closed, History, Read};
+use crate::feature::history_states::{Closed, Cut, History, Read, StateRef, Walked};
 use crate::kernel::ActiveCarrierState;
 use crate::rse::SegmentKind;
 
@@ -22,6 +23,56 @@ pub(super) struct OpenHistory<'h, 'a> {
     pub(super) selectors: &'h HashMap<String, Vec<historical::StoredSelector>>,
     pub(super) schema: u32,
     pub(super) chain: &'h Closed<'a>,
+}
+
+impl OpenHistory<'_, '_> {
+    pub(super) fn walk_selected_states<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        oldest: u32,
+        work_limit: usize,
+        mut select_state: impl FnMut(u32, &WorkBudget) -> Result<Option<T>, Cut>,
+        mut on_state: impl FnMut(
+            StateRef,
+            &std::collections::BTreeMap<i64, i64>,
+            &mut HashMap<EdgeKey, SelectedEdge>,
+            T,
+        ),
+    ) -> Result<Option<Walked>, CodecError> {
+        let Some(stream) = self.chain.stream() else {
+            return Ok(None);
+        };
+        let Some(stored) = self.selectors.values().next() else {
+            return Ok(None);
+        };
+        let work = WorkBudget::new(work_limit);
+        let walked = self.chain.walk_back_to(oldest, |state| {
+            let Some(items) = select_state(state.ordinal, &work)? else {
+                return Ok(());
+            };
+            if !work.charge_by(work_units(state.versions.len())) {
+                return Err(Cut::Bounded);
+            }
+            let Some(table) = materialize_record_refs(
+                state.versions,
+                |slot| state.versions.contains_key(&slot),
+                |revision| stream.archive.get(&revision),
+            ) else {
+                return Ok(());
+            };
+            let selected = historical::selected(ctx, &table, stream.subtypes, stored, self.schema);
+            let Some(mut selected) = readable(selected)? else {
+                return Ok(());
+            };
+            let state_ref = StateRef {
+                ordinal: state.ordinal,
+                state_id: state.view.state_id,
+            };
+            on_state(state_ref, state.versions, &mut selected, items);
+            Ok(())
+        })?;
+        Ok(Some(walked))
+    }
 }
 
 pub(super) fn read<'h, 'a>(
@@ -66,8 +117,10 @@ fn selectors_by_token(
             else {
                 continue;
             };
-            if historical::links(
-                &selector,
+            if crate::feature::face_selection::selector_links(
+                [selector.body, selector.item, selector.context],
+                selector.body_source,
+                crate::pmdc::class_offsets::EDGE_ITEM_TYPE,
                 |ordinal| targets.type_at(ordinal),
                 |ordinal| targets.body_source_at(ordinal),
             ) {

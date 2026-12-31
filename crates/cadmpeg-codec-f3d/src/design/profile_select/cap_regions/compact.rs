@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Certify compact loop selections against analytic extrusion transitions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::ResolvedProfileSelection;
 use super::{
-    changed_planes_with_gaps, covered_regions, distance, face_cap, oriented_loops, outlines_agree,
-    parallel_plane, regions_where, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
-    HistoricalTopologyIndex, MaterialChange, NetOutline, ParallelPlane, PlaneFrame, PlaneSides,
-    Step, PARALLEL_CAP, SIDE_OFFSET,
+    changed_planes_with_gaps, covered_regions, face_cap, oriented_loops, outlines_agree,
+    parallel_plane, parallel_vectors, regions_where, sample_regions, sides_of_middle, Agreement,
+    Cap, CapPlane, HistoricalTopologyIndex, MaterialChange, NetOutline, ParallelPlane, PlaneFrame,
+    PlaneSides, Step, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::atomic_sketch_regions;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
@@ -25,7 +27,6 @@ use std::collections::{HashMap, HashSet};
 mod two_sided;
 
 const PERPENDICULAR_SIDE: f64 = 1.0e-9;
-const STRAIGHT_CARRIER: f64 = 1e-9;
 const TRANSVERSE_CYLINDER: f64 = 1.0e-9;
 const SAME_SIDE_SINE: f64 = 4.472_135_953_881_546e-5;
 
@@ -57,46 +58,22 @@ pub(in crate::design::profile_select) fn selection_agrees(
     };
     let frame = PlaneFrame::of_sketch(sketch);
     let tolerance = resolution.linear_tolerance;
-    for (topology, faces) in [
-        (
-            &*before,
-            transition
-                .topology
-                .faces
-                .deleted
-                .iter()
-                .chain(&transition.topology.faces.updated),
-        ),
-        (
-            &*step.after,
-            transition
-                .topology
-                .faces
-                .inserted
-                .iter()
-                .chain(&transition.topology.faces.updated),
-        ),
-    ] {
-        let index = HistoricalTopologyIndex::new(topology);
-        for face in faces {
-            match parallel_plane(&index, *face, frame.normal) {
-                ParallelPlane::At(_) if face_cap(&frame, &index, *face, tolerance).is_none() => {
-                    return Ok(false)
-                }
-                ParallelPlane::Unreadable => return Ok(false),
-                _ => {}
-            }
-        }
+    let Some((planes, gaps)) = step.changed_planes_with_gaps(&before, sketch, tolerance) else {
+        return Ok(false);
+    };
+    if !gaps.is_empty() {
+        return Ok(false);
     }
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(false);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
@@ -131,9 +108,6 @@ pub(in crate::design::profile_select) fn selection_agrees(
     if selected.is_empty() {
         return Ok(false);
     }
-    let Some(planes) = step.changed_planes(&before, sketch, tolerance) else {
-        return Ok(false);
-    };
     let mut witnessed = FastSet::default();
     let mut outline = Vec::new();
     for plane in &planes {
@@ -270,7 +244,7 @@ fn inserted_sides_agree(
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
-    let mut side_count = 0;
+    let mut has_side = false;
     let rows = StateRows::new(after);
     let index = HistoricalTopologyIndex::new(after);
     for face in faces {
@@ -336,9 +310,9 @@ fn inserted_sides_agree(
         if low > high || !spans_cover(&mut spans, [low, high], tolerance) {
             return false;
         }
-        side_count += 1;
+        has_side = true;
     }
-    side_count > 0
+    has_side
 }
 
 /// `piece` cut at the `points` that lie on it.
@@ -347,15 +321,7 @@ pub(super) fn split_piece(
     points: &[Point2],
     tolerance: f64,
 ) -> Vec<PlanarSegment> {
-    let length = match *piece {
-        PlanarSegment::Line { start, end } => distance(start, end),
-        PlanarSegment::Arc {
-            radius,
-            start_angle,
-            end_angle,
-            ..
-        } => radius.get() * (end_angle - start_angle).abs(),
-    };
+    let length = piece.length();
     if length <= tolerance {
         return vec![*piece];
     }
@@ -459,18 +425,22 @@ pub(in crate::design::profile_select) fn removed_candidate(
         return Ok(None);
     };
     let tolerance = resolution.linear_tolerance;
-    let Some(planes) = step.changed_planes(&before, sketch, tolerance) else {
+    let Some((planes, gaps)) = step.changed_planes_with_gaps(&before, sketch, tolerance) else {
         return Ok(None);
     };
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    if !gaps.is_empty() {
+        return Ok(None);
+    }
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
@@ -500,6 +470,13 @@ pub(in crate::design::profile_select) fn removed_candidate(
         state_ids,
         travel,
     )? {
+        // Record island absence only after the transition certifies the cut candidate.
+        if selected
+            .iter()
+            .any(|index| sampled[*index].region.island_absence_assumed)
+        {
+            resolution.profile_work.note(ProfileNotes::ISLAND_ABSENCE);
+        }
         Ok(Some(candidate))
     } else {
         Ok(None)
@@ -549,7 +526,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     };
     let faces = &step.transition.topology.faces;
     let frame = PlaneFrame::of_sketch(sketch);
-    let Some((height, caps)) = super::far_caps(
+    let Some((_, caps)) = super::far_caps(
         &frame,
         &step.after,
         &faces.inserted,
@@ -558,17 +535,18 @@ pub(in crate::design::profile_select) fn added_candidate(
     ) else {
         return Ok(None);
     };
-    if (height - far).abs() > resolution.linear_tolerance || caps.iter().any(Cap::assumed) {
+    if caps.iter().any(Cap::assumed) {
         return Ok(None);
     }
-    let work = ProfileGeometryWork::new();
+    let work = resolution.profile_work.with_isolated_flags();
     let scoped = super::super::ScopedExtrudeProfileResolution {
         profile_work: &work,
         ..resolution
     };
-    let Some(ResolvedProfileSelection::Regions(regions)) =
-        super::cap_profile_selection(sketch, scoped, state_ids, None, CapPlane::At(far))?
-    else {
+    let candidate =
+        super::cap_profile_selection(sketch, scoped, state_ids, None, CapPlane::At(far))?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(ResolvedProfileSelection::Regions(regions)) = candidate else {
         return Ok(None);
     };
     if work.assumed() != ProfileNotes::NONE {
@@ -623,7 +601,7 @@ fn lateral_carrier_agrees(
     };
     if let Some(cylinder) = cylinder {
         let center = frame.project(cylinder.origin);
-        return (cylinder.axis.dot(frame.normal).abs() - 1.0).abs() <= PARALLEL_CAP
+        return parallel_vectors(cylinder.axis, frame.normal)
             && outline.iter().any(|piece| {
                 matches!(piece, PlanarSegment::Arc { center: other, radius, .. }
                 if same_circle((center, cylinder.radius), (*other, radius.get()), tolerance))
@@ -633,9 +611,11 @@ fn lateral_carrier_agrees(
         return plane.normal.dot(frame.normal).abs() <= PERPENDICULAR_SIDE
             && outline.iter().any(|piece| match piece {
                 PlanarSegment::Line { start, end } => [start, end].iter().all(|point| {
+                    let u = frame.u.scale(point.u);
+                    let v = frame.v.scale(point.v);
                     let position = frame
                         .origin
-                        .translated(frame.u.scale(point.u) + frame.v.scale(point.v), 1.0);
+                        .translated(Vector3::new(u.x + v.x, u.y + v.y, u.z + v.z), 1.0);
                     position.vector_from(plane.origin).dot(plane.normal).abs() <= tolerance
                 }),
                 PlanarSegment::Arc { .. } => false,
@@ -661,15 +641,14 @@ fn bounded_lateral_cylinder_cap(
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
-    let topology = index.topology;
     let Some(lateral) = index.surface_cylinders.sole(surface) else {
         return false;
     };
     let surfaces = edge_surfaces(index, edge);
-    topology
-        .surface_cylinders
+    surfaces
         .iter()
-        .filter(|cylinder| cylinder.surface != surface && surfaces.contains(&cylinder.surface))
+        .filter(|&&other| other != surface)
+        .flat_map(|&other| index.surface_cylinders.each(other))
         .any(|cap| {
             let Some(axis) = unit(cap.axis) else {
                 return false;
@@ -715,7 +694,6 @@ fn bounded_lateral_ellipse(
     travel: (f64, f64),
     tolerance: f64,
 ) -> bool {
-    let topology = index.topology;
     let Ok(Some(plane)) = index.surface_plane(surface) else {
         return false;
     };
@@ -725,10 +703,9 @@ fn bounded_lateral_ellipse(
     }
     let tangent = tangent.scale(1.0 / tangent.norm());
     let surfaces = edge_surfaces(index, edge);
-    for cylinder in topology
-        .surface_cylinders
+    for cylinder in surfaces
         .iter()
-        .filter(|cylinder| surfaces.contains(&cylinder.surface))
+        .flat_map(|&other| index.surface_cylinders.each(other))
     {
         let norm = cylinder.axis.norm();
         if norm == 0.0 || cylinder.radius <= tolerance {
@@ -744,8 +721,19 @@ fn bounded_lateral_ellipse(
             -cylinder.origin.vector_from(plane.origin).dot(plane.normal) / denominator,
         );
         let span = |direction: cadmpeg_ir::math::Vector3| {
-            let radial = direction - plane.normal.scale(direction.dot(axis) / denominator);
-            cylinder.radius * (radial - axis.scale(radial.dot(axis))).norm()
+            let scaled_normal = plane.normal.scale(direction.dot(axis) / denominator);
+            let radial = Vector3::new(
+                direction.x - scaled_normal.x,
+                direction.y - scaled_normal.y,
+                direction.z - scaled_normal.z,
+            );
+            let scaled_axis = axis.scale(radial.dot(axis));
+            let perp = Vector3::new(
+                radial.x - scaled_axis.x,
+                radial.y - scaled_axis.y,
+                radial.z - scaled_axis.z,
+            );
+            cylinder.radius * perp.norm()
         };
         let height = frame.height(center);
         let height_span = span(frame.normal);
@@ -774,25 +762,8 @@ fn edge_height_is_bounded(
     end: Point3,
     tolerance: f64,
 ) -> bool {
-    let Ok(axis) = index.edge_curve(edge).and_then(|row| {
-        row.and_then(|row| row.carrier)
-            .map_or(Ok(None), |curve| index.curve_axis(curve))
-    }) else {
-        return false;
-    };
-    if let Some(axis) = axis {
-        let chord = end.vector_from(start);
-        let off_line = |point: Point3| {
-            point.vector_from(axis.origin).cross(axis.direction).norm() / axis.direction.norm()
-        };
-        if chord.norm() > tolerance
-            && axis.direction.cross(chord).norm()
-                <= STRAIGHT_CARRIER * axis.direction.norm() * chord.norm()
-            && off_line(start) <= tolerance
-            && off_line(end) <= tolerance
-        {
-            return true;
-        }
+    if super::edge_is_straight(index, edge, start, end, tolerance) {
+        return true;
     }
     if (frame.height(start) - frame.height(end)).abs() > tolerance {
         return false;
@@ -826,25 +797,34 @@ fn intersect_agrees(
         && !kept.iter().any(|index| any_plane(*index, &gains))
 }
 
-fn plane_material(
+fn all_plane_materials(
     frame: &PlaneFrame,
     topology: &AsmHistoricalTopology,
-    offset: f64,
+    (low, high): (f64, f64),
     tolerance: f64,
-) -> Option<Vec<Cap>> {
+) -> Option<Vec<(f64, Vec<Cap>)>> {
     let index = HistoricalTopologyIndex::new(topology);
-    let mut caps = Vec::new();
+    let mut planes: Vec<(f64, Vec<Cap>)> = Vec::new();
     for face in &topology.faces {
         let point = match parallel_plane(&index, *face, frame.normal) {
             ParallelPlane::At(point) => point,
             ParallelPlane::Elsewhere => continue,
             ParallelPlane::Unreadable => return None,
         };
-        if (frame.height(point) - offset).abs() <= tolerance {
-            caps.push(face_cap(frame, &index, *face, tolerance)?);
+        let offset = frame.height(point);
+        if offset < low - tolerance || offset > high + tolerance {
+            continue;
+        }
+        let cap = face_cap(frame, &index, *face, tolerance)?;
+        match planes
+            .iter_mut()
+            .find(|(known, _)| (*known - offset).abs() <= tolerance)
+        {
+            Some((_, caps)) => caps.push(cap),
+            None => planes.push((offset, vec![cap])),
         }
     }
-    Some(caps)
+    Some(planes)
 }
 
 fn profile_faces(
@@ -944,62 +924,52 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         return Ok(None);
     };
     let within = |offset: f64| offset >= low - tolerance && offset <= high + tolerance;
-    if gaps.iter().any(|offset| within(*offset)) {
+    if gaps.iter().any(|&(offset, _)| within(offset)) {
         return Ok(None);
     }
     planes.retain(|plane| within(plane.offset));
     let frame = PlaneFrame::of_sketch(sketch);
-    for plane in &mut planes {
-        let (Some(held_before), Some(held_after)) = (
-            plane_material(&frame, before, plane.offset, tolerance),
-            plane_material(&frame, after, plane.offset, tolerance),
-        ) else {
-            return Ok(None);
-        };
-        plane.before = held_before;
-        plane.after = held_after;
-    }
-    let mut offsets: Vec<f64> = Vec::new();
-    for topology in [before, after] {
-        let index = HistoricalTopologyIndex::new(topology);
-        for face in &topology.faces {
-            let ParallelPlane::At(point) = parallel_plane(&index, *face, frame.normal) else {
-                continue;
-            };
-            let offset = frame.height(point);
-            if within(offset)
-                && !planes
-                    .iter()
-                    .map(|plane| plane.offset)
-                    .chain(offsets.iter().copied())
-                    .any(|known| (known - offset).abs() <= tolerance)
+    let (Some(before_material), Some(after_material)) = (
+        all_plane_materials(&frame, before, (low, high), tolerance),
+        all_plane_materials(&frame, after, (low, high), tolerance),
+    ) else {
+        return Ok(None);
+    };
+    let mut planes: Vec<PlaneSides> = Vec::new();
+    for (is_before, buckets) in [(true, before_material), (false, after_material)] {
+        for (offset, caps) in buckets {
+            let slot = match planes
+                .iter()
+                .position(|plane| (plane.offset - offset).abs() <= tolerance)
             {
-                offsets.push(offset);
+                Some(index) => index,
+                None => {
+                    let index = planes.len();
+                    planes.push(PlaneSides {
+                        offset,
+                        before: Vec::new(),
+                        after: Vec::new(),
+                    });
+                    index
+                }
+            };
+            if is_before {
+                planes[slot].before.extend(caps);
+            } else {
+                planes[slot].after.extend(caps);
             }
         }
     }
-    for offset in offsets {
-        let (Some(held_before), Some(held_after)) = (
-            plane_material(&frame, before, offset, tolerance),
-            plane_material(&frame, after, offset, tolerance),
-        ) else {
-            return Ok(None);
-        };
-        planes.push(PlaneSides {
-            offset,
-            before: held_before,
-            after: held_after,
-        });
-    }
-    let work = ProfileGeometryWork::new();
-    let Some(regions) = atomic_sketch_regions(
+    let work = resolution.profile_work.with_isolated_flags();
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     let sampled = sample_regions(&regions, tolerance, resolution.profile_work);

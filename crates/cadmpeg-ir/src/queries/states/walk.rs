@@ -87,7 +87,7 @@ impl<'a> Forest<'a> {
                     ProcessBase::State(_) => chains
                         .base(at)
                         .filter(|&base| states[base].content.is_some())
-                        .map(|base| Parent::Record(offset + base)),
+                        .and_then(|base| offset.checked_add(base).map(Parent::Record)),
                     ProcessBase::Design(StateBase::Empty) => Some(Parent::Bottom(Bottom::Empty)),
                     ProcessBase::Design(StateBase::Current(position)) => {
                         scope(state).map(|scope| {
@@ -176,6 +176,39 @@ impl<'a> Forest<'a> {
         (bottoms, children)
     }
 
+    pub fn walk_dfs<S, M, E>(
+        &self,
+        state: &mut S,
+        roots: &[usize],
+        children: &[Vec<usize>],
+        mut enter: impl FnMut(&mut S, usize, Stored<'a>) -> Result<M, E>,
+        mut leave: impl FnMut(&mut S, M, bool),
+    ) -> Result<(), E> {
+        enum Step<M> {
+            Enter(usize),
+            Leave(M),
+        }
+        let mut entering = roots.len();
+        let mut steps: Vec<Step<M>> = roots.iter().copied().rev().map(Step::Enter).collect();
+        while let Some(step) = steps.pop() {
+            match step {
+                Step::Enter(at) => {
+                    if let Some(next) = entering.checked_sub(1_usize) {
+                        entering = next;
+                    }
+                    let mark = enter(state, at, self.records[at])?;
+                    steps.push(Step::Leave(mark));
+                    if let Some(next) = entering.checked_add(children[at].len()) {
+                        entering = next;
+                    }
+                    steps.extend(children[at].iter().rev().map(|&child| Step::Enter(child)));
+                }
+                Step::Leave(mark) => leave(state, mark, entering == 0),
+            }
+        }
+        Ok(())
+    }
+
     pub fn walk_roots(
         &self,
         mut state: State<'a>,
@@ -184,28 +217,27 @@ impl<'a> Forest<'a> {
         last_batch: bool,
         mut visit: impl FnMut(usize, Stored<'a>, &mut State<'a>) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        enum Step {
-            Enter(usize),
-            Leave(usize),
-        }
         let independent = state.is_empty() && state.poses.is_empty() && state.names.is_empty();
-        let mut entering = roots.len();
-        let mut steps: Vec<Step> = roots.iter().copied().rev().map(Step::Enter).collect();
-        while let Some(step) = steps.pop() {
-            match step {
-                Step::Enter(at) => {
-                    entering -= 1;
-                    steps.push(Step::Leave(state.mark()));
-                    visit(at, self.records[at], &mut state)?;
-                    entering += children[at].len();
-                    steps.extend(children[at].iter().rev().map(|&child| Step::Enter(child)));
+        self.walk_dfs(
+            &mut state,
+            roots,
+            children,
+            |state, at, record| {
+                let mark = state.mark();
+                visit(at, record, state)?;
+                Ok(mark)
+            },
+            |state, mark, done| {
+                if done && (last_batch || independent) {
+                    return;
                 }
-                Step::Leave(_) if entering == 0 && (last_batch || independent) => break,
-                Step::Leave(0) if independent => state = state.emptied(),
-                Step::Leave(mark) => state.undo(mark),
-            }
-        }
-        Ok(())
+                if mark == 0 && independent {
+                    *state = state.emptied();
+                } else {
+                    state.undo(mark);
+                }
+            },
+        )
     }
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Byte-counted nullable payload references in a DELETE frame.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::branch_items::BranchItems;
 use super::operation_record::OperationPayload;
 use super::reference_index::{checked_token_frame_end, token_offsets, PayloadIndexToken};
@@ -8,6 +10,7 @@ use super::reference_index::{checked_token_frame_end, token_offsets, PayloadInde
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeleteReferences<B> {
     offset: u64,
+    slots_offset: u64,
     control: u8,
     slots: BranchItems<Option<(PayloadIndexToken, B)>>,
 }
@@ -27,8 +30,12 @@ impl<B> DeleteReferences<B> {
                 .map(|slot| slot.as_ref().map(|(token, _)| token)),
             "source_offset: DELETE frame overflows",
         )?;
+        let slots_offset = offset
+            .checked_add(7_u64)
+            .ok_or("source_offset: DELETE frame overflows")?;
         Ok(Self {
             offset,
+            slots_offset,
             control,
             slots,
         })
@@ -44,7 +51,7 @@ impl<B> DeleteReferences<B> {
         self.slots.as_slice()
     }
     pub(crate) fn reference_offsets(&self) -> impl Iterator<Item = u64> + Clone + '_ {
-        token_offsets(self.slots.as_slice(), self.offset + 7, |slot| {
+        token_offsets(self.slots.as_slice(), self.slots_offset, |slot| {
             slot.as_ref().map_or(1, |(token, _)| token.raw().len())
         })
     }
@@ -61,14 +68,14 @@ impl DeleteReferences<()> {
             return None;
         }
         let mut slots = Vec::new();
-        let mut at = 7;
+        let mut at = 7_usize;
         for _ in 0..count {
             let slot = if bytes.get(at) == Some(&0xff) {
-                at += 1;
+                at = at.checked_add(1_usize)?;
                 None
             } else {
                 let token = PayloadIndexToken::read(bytes.get(at..)?)?;
-                at += token.raw().len();
+                at = at.checked_add(token.raw().len())?;
                 Some((token, ()))
             };
             slots.push(slot);
@@ -91,7 +98,15 @@ impl DeleteReferences<()> {
         file_base: u64,
         mut target: impl FnMut(PayloadIndexToken) -> B,
     ) -> Option<DeleteReferences<B>> {
-        let offset = self.offset.checked_add(file_base)?;
+        let offset = super::reference_index::relocate_token_field(
+            self.offset,
+            file_base,
+            8,
+            self.slots
+                .as_slice()
+                .iter()
+                .map(|slot| slot.as_ref().map(|(token, ())| token)),
+        )?;
         let slots = self
             .slots
             .map_indexed(|_, slot| slot.map(|(token, ())| (token, target(token))));

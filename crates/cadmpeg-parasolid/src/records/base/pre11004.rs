@@ -72,7 +72,7 @@ pub(super) fn fields_5059(kind: u16) -> Option<&'static [BorrowedField<'static>]
         18 => &VERTEX_5059,
         40 => &CHART_PRE,
         70 => &LIST_9003,
-        80 => &ATTRIB_DEF,
+        80 => &ATTRIB_DEF_3000,
         _ => return super::fields(BaseVersion::V11004, kind),
     })
 }
@@ -107,30 +107,34 @@ pub(super) fn fields_7007(kind: u16) -> Option<&'static [BorrowedField<'static>]
     })
 }
 
-/// Whether `kind` uses a field list that differs from base 11004 under `1012`.
+/// Whether `kind` uses a field list that differs from base 11004 (or is a
+/// legacy surface node rewritten into `B_SURFACE`) under `1012`.
 pub(super) const fn assumes_1012(kind: u16) -> bool {
     matches!(
         kind,
-        12 | 13 | 14 | 16 | 17 | 18 | 31 | 38 | 40 | 50 | 51 | 52 | 53 | 54 | 70 | 80
+        12 | 13 | 14 | 16 | 17 | 18 | 31 | 38 | 40 | 50 | 51 | 52 | 53 | 54 | 61 | 69 | 70 | 80
     )
 }
 
-/// Whether `kind` uses a field list that differs from base 11004 under `3000`.
+/// Whether `kind` uses a field list that differs from base 11004 (or is a
+/// legacy surface node rewritten into `B_SURFACE`) under `3000`.
 pub(super) const fn assumes_3000(kind: u16) -> bool {
-    matches!(kind, 12 | 13 | 14 | 16 | 17 | 18 | 40 | 70 | 80)
+    matches!(kind, 12 | 13 | 14 | 16 | 17 | 18 | 40 | 61 | 69 | 70 | 80)
 }
 
-/// Whether `kind` uses a field list that differs from base 11004 under `4035` or `4039`.
+/// Whether `kind` uses a field list that differs from base 11004 (or is a
+/// legacy surface node rewritten into `B_SURFACE`) under `4035` or `4039`.
 pub(super) const fn assumes_4039(kind: u16) -> bool {
     matches!(
         kind,
-        12 | 13 | 14 | 16 | 17 | 18 | 30 | 31 | 32 | 35 | 38 | 40 | 48 | 70 | 80
+        12 | 13 | 14 | 16 | 17 | 18 | 30 | 31 | 32 | 35 | 38 | 40 | 48 | 61 | 69 | 70 | 80
     )
 }
 
-/// Whether `kind` uses a field list that differs from base 11004 under `5054` or `5059`.
+/// Whether `kind` uses a field list that differs from base 11004 (or is a
+/// legacy surface node rewritten into `B_SURFACE`) under `5054` or `5059`.
 pub(super) const fn assumes_5059(kind: u16) -> bool {
-    matches!(kind, 12 | 13 | 14 | 16 | 17 | 18 | 40 | 70 | 80)
+    matches!(kind, 12 | 13 | 14 | 16 | 17 | 18 | 40 | 61 | 69 | 70 | 80)
 }
 
 /// Whether `kind` uses a field list that differs from base 11004 under `10004`.

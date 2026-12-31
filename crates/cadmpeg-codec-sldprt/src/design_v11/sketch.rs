@@ -56,7 +56,9 @@ use cadmpeg_ir::design::feature::{
     Feature, FeatureDefinition as DesignDefinition, FeatureOperation, OperationFamily,
 };
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchConstraintId,
+};
 use cadmpeg_ir::design::ops::sketch::{
     BlockInstance, DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Operand,
     Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
@@ -74,7 +76,6 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::Sense;
 
 use super::ops::{
@@ -88,7 +89,7 @@ mod curves;
 mod helpers;
 pub(super) mod points;
 pub(super) mod records;
-mod relations;
+pub(super) mod relations;
 pub(super) mod spatial;
 mod text;
 
@@ -146,6 +147,7 @@ pub(super) struct Sketches {
     pub(super) ambiguous: Vec<points::AmbiguousText>,
     pub(super) single_point: Vec<SketchConstraintId>,
     pub(super) not_applied: Vec<SketchConstraintId>,
+    pub(super) spatial_not_applied: Vec<SpatialSketchConstraintId>,
     /// The rows with an operand outside their sketch.
     pub(super) rows: Vec<super::ops::outside::Row>,
     pub(super) dimensions: Vec<super::ops::dimensions::RowDimension>,
@@ -155,10 +157,15 @@ pub(super) struct Sketches {
     pub(super) derived: Vec<(SketchEntityId, Derivation)>,
     /// The entities that their sketch deleted.
     pub(super) deleted: HashSet<SketchEntityId>,
+    /// The ends of the curves that state none, as a spline without end knots.
+    pub(super) evaluated_ends: HashMap<SketchEntityId, [FinitePoint2; 2]>,
     /// The rows that the definition of a derived entity or a pattern states.
     pub(super) stated_rows: Vec<SketchConstraintId>,
     /// The rows with an operand outside their sketch that has no name in the design.
     pub(super) unnamed_references: Vec<SketchConstraintId>,
+    /// The rows that hold a point or a tangent on an ellipse past the ends of its arc.
+    pub(super) past_arcs: Vec<SketchConstraintId>,
+    pub(super) unnamed_spatial: Vec<cadmpeg_ir::design::ids::SpatialSketchConstraintId>,
     pub(super) native_relations: Vec<SketchConstraintId>,
     pub(super) helpers: Helpers,
     pub(super) repeated: Vec<Repeated>,
@@ -331,7 +338,7 @@ pub(super) struct Context<'a> {
     pub(super) scope: &'a ProductDefinitionId,
     pub(super) supports: &'a HashMap<FeatureId, (FeatureId, PrincipalEntity)>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
-    pub(super) surfaces: &'a [cadmpeg_ir::geometry::Surface],
+    pub(super) geometry: &'a cadmpeg_ir::brep::Topology,
     pub(super) linear: f64,
 }
 
@@ -556,7 +563,7 @@ fn placed_block<'a>(
     }
     let mut points = Vec::new();
     for copy in copied {
-        let ([start, end], Some(_)) = (copy.endpoint_refs.as_slice(), ends(&copy.geometry)) else {
+        let [start, end] = copy.endpoint_refs.as_slice() else {
             continue;
         };
         for (native, side) in [(start, "start"), (end, "end")] {
@@ -645,6 +652,36 @@ pub(super) fn owners_outside(records: &Records<'_>, features: &[Feature]) -> Has
         .collect()
 }
 
+fn outside_owner(
+    source: Option<&crate::design_read::nodes::Node>,
+    fallback_name: Option<&str>,
+    timeline: &HashSet<&FeatureId>,
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
+    sketch_id: &str,
+    operation: FeatureOperation,
+) -> Feature {
+    let id = source
+        .map(|node| node.id.clone())
+        .filter(|id| !timeline.contains(id))
+        .unwrap_or_else(|| minted_owner(namespace, sketch_id));
+    Feature {
+        name: source
+            .and_then(|node| node.name.clone())
+            .or_else(|| fallback_name.map(str::to_owned)),
+        suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
+        native_ref: source.and_then(|node| native_record_id(node.native_ref.clone())),
+        ..Feature::new(
+            id,
+            DesignDefinition {
+                operation,
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+        )
+    }
+}
+
 fn outside(
     features: &[Feature],
     context: &Context<'_>,
@@ -661,6 +698,7 @@ fn outside(
         .map(|sketch| sketch.id.clone())
         .collect::<HashSet<_>>();
     let mut owners = Vec::new();
+    let planar_ns = cadmpeg_ir::identity_namespace!("sldprt", "design", "sketch-owner");
     for record in &records.read.sketches {
         if restated.contains(&record.id) {
             continue;
@@ -669,74 +707,43 @@ fn outside(
             .planar(&record.id)
             .and_then(|sketch| sketch.owner)
             .map_or((None, false), |(owner, block)| (Some(owner), block));
-        let id = source
-            .map(|node| node.id.clone())
-            .filter(|id| !timeline.contains(id))
-            .unwrap_or_else(|| {
-                minted_owner(
-                    &cadmpeg_ir::identity_namespace!("sldprt", "design", "sketch-owner"),
-                    record.id.as_str(),
-                )
-            });
+        let owner = outside_owner(
+            source,
+            record.name.as_deref(),
+            &timeline,
+            &planar_ns,
+            record.id.as_str(),
+            FeatureOperation::Sketch(record.id.clone()),
+        );
         let holder = if block {
             Holder::Block
         } else {
             Holder::Unordered
         };
-        restate(&id, record, context, holder, out)?;
-        owners.push(Feature {
-            name: source
-                .and_then(|node| node.name.clone())
-                .or_else(|| record.name.clone()),
-            suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
-            native_ref: source.and_then(|node| native_record_id(node.native_ref.clone())),
-            ..Feature::new(
-                id,
-                DesignDefinition {
-                    operation: FeatureOperation::Sketch(record.id.clone()),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-            )
-        });
+        restate(&owner.id, record, context, holder, out)?;
+        owners.push(owner);
     }
     let restated = out
         .spatial
         .iter()
         .map(|restated| restated.sketch.id.clone())
         .collect::<HashSet<_>>();
+    let spatial_ns = cadmpeg_ir::identity_namespace!("sldprt", "design", "spatial-sketch-owner");
     for record in &records.read.spatial_sketches {
         if restated.contains(&record.id) {
             continue;
         }
         let source = records.spatial(&record.id).and_then(|sketch| sketch.owner);
-        let id = source
-            .map(|node| node.id.clone())
-            .filter(|id| !timeline.contains(id))
-            .unwrap_or_else(|| {
-                minted_owner(
-                    &cadmpeg_ir::identity_namespace!("sldprt", "design", "spatial-sketch-owner"),
-                    record.id.as_str(),
-                )
-            });
-        spatial::restate(&id, record, context, &Anchor::Current, out);
-        owners.push(Feature {
-            name: source
-                .and_then(|node| node.name.clone())
-                .or_else(|| record.name.clone()),
-            suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
-            native_ref: source.and_then(|node| native_record_id(node.native_ref.clone())),
-            ..Feature::new(
-                id,
-                DesignDefinition {
-                    operation: FeatureOperation::SpatialSketch(record.id.clone()),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-            )
-        });
+        let owner = outside_owner(
+            source,
+            record.name.as_deref(),
+            &timeline,
+            &spatial_ns,
+            record.id.as_str(),
+            FeatureOperation::SpatialSketch(record.id.clone()),
+        );
+        spatial::restate(&owner.id, record, context, &Anchor::Current, out);
+        owners.push(owner);
     }
     Ok(owners)
 }
@@ -837,7 +844,8 @@ fn restate(
         .iter()
         .copied()
         .partition::<Vec<_>, _>(|constraint| {
-            constraint.definition.not_applied() || context.records.unapplied(constraint)
+            constraint.definition.not_applied()
+                || context.records.unapplied(constraint.native_ref.as_deref())
         });
     out.not_applied
         .extend(not_applied.iter().map(|constraint| constraint.id.clone()));
@@ -848,8 +856,16 @@ fn restate(
         .map(|entity| entity.geometry.planar_curve())
         .collect::<Vec<_>>();
     let mut readings = Vec::with_capacity(entities.len());
+    let topology = std::cell::OnceCell::new();
     for index in 0..entities.len() {
-        let reading = reading(index, entities, &readings, record, context.surfaces);
+        let reading = reading(
+            index,
+            entities,
+            &readings,
+            record,
+            context.geometry,
+            &topology,
+        )?;
         readings.push(reading);
     }
     let needed = needed_state_zero(
@@ -865,7 +881,7 @@ fn restate(
         .filter(|(_, reading)| reading.is_none())
         .map(|(entity, _)| *entity)
         .collect::<Vec<_>>();
-    let endpoint_points = endpoint_points(&stored);
+    let endpoint_points = endpoint_points(context.ctx, &stored)?;
     let stored = stored
         .into_iter()
         .chain(&endpoint_points)
@@ -1233,6 +1249,7 @@ impl Sketches {
             }
         }
         self.unnamed_references = stated.unnamed;
+        self.past_arcs = stated.past_arcs;
         let rows = stated.derived.iter().map(|(row, ..)| row.clone());
         self.stated_rows = rows.chain(stated.members).collect();
         self.derived = stated
@@ -1360,7 +1377,10 @@ pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static
     ))
 }
 
-fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::SketchEntity> {
+fn endpoint_points(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    entities: &[&sketches::SketchEntity],
+) -> Result<Vec<sketches::SketchEntity>, ResourceLimit> {
     let mut carried = entities
         .iter()
         .filter(|entity| matches!(entity.geometry.definition(), Geometry::Point { .. }))
@@ -1372,12 +1392,20 @@ fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::Sketch
         .collect::<HashSet<_>>();
     let mut points = Vec::<sketches::SketchEntity>::new();
     for curve in entities {
-        let Some([start, end]) = ends(&curve.geometry) else {
-            continue;
-        };
         let [first, second] = curve.endpoint_refs.as_slice() else {
             continue;
         };
+        let evaluated = if let Some([start, end]) = ends(&curve.geometry) {
+            [start, end]
+        } else if let Some(planar) = curve.geometry.planar_curve() {
+            let Some([start, end]) = planar.evaluated_ends(ctx)? else {
+                continue;
+            };
+            [[start.u, start.v], [end.u, end.v]]
+        } else {
+            continue;
+        };
+        let [start, end] = evaluated;
         for (native, [u, v], side) in [(first, start, "start"), (second, end, "end")] {
             if carried.contains(&(curve.projection_instance(), native.as_str())) {
                 continue;
@@ -1402,17 +1430,23 @@ fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::Sketch
             );
         }
     }
-    points
+    Ok(points)
 }
 
-fn reading(
+fn reading<'a>(
     index: usize,
     entities: &[&sketches::SketchEntity],
     earlier: &[Option<Reading>],
     record: &sketches::Sketch,
-    surfaces: &[cadmpeg_ir::geometry::Surface],
-) -> Option<Reading> {
-    let circle = dimension_circle(entities.get(index)?)?;
+    geometry: &'a cadmpeg_ir::brep::Topology,
+    topology: &std::cell::OnceCell<cadmpeg_ir::index::records::TopologyRecords<'a>>,
+) -> Result<Option<Reading>, ResourceLimit> {
+    let Some(circle) = dimension_circle(match entities.get(index) {
+        Some(entity) => entity,
+        None => return Ok(None),
+    }) else {
+        return Ok(None);
+    };
     let (center, radius) = circle;
     let stored = entities
         .iter()
@@ -1425,7 +1459,7 @@ fn reading(
         .copied()
         .collect::<Vec<_>>();
     if let Some(candidate) = one_carrier(&repeated) {
-        return Some(Reading::Repeats(candidate));
+        return Ok(Some(Reading::Repeats(candidate)));
     }
     let repeats_built = entities[..index]
         .iter()
@@ -1435,17 +1469,31 @@ fn reading(
                 && dimension_circle(candidate).is_some_and(|at| same_carrier(at, circle))
         });
     if let Some((circle, _)) = repeats_built {
-        return Some(Reading::RepeatsBuilt(circle.id().clone()));
+        return Ok(Some(Reading::RepeatsBuilt(circle.id().clone())));
     }
     let placement = record.resolved_placement();
     if let Some(frame) = placement {
         let (_, normal, _) = frame;
         let at = model_point(frame, [center.u, center.v]);
-        if surfaces
-            .iter()
-            .any(|surface| on_cylinder(surface, [normal.x, normal.y, normal.z], at, radius))
-        {
-            return None;
+        let normal = [normal.x, normal.y, normal.z];
+        for surface in &geometry.surfaces {
+            if !on_cylinder(surface, normal, at, radius) {
+                continue;
+            }
+            let topology =
+                topology.get_or_init(|| cadmpeg_ir::index::records::TopologyRecords::new(geometry));
+            let mut has_face = false;
+            let mut meets = false;
+            for face in geometry.faces.iter().filter(|f| f.surface == surface.id) {
+                has_face = true;
+                if face_meets_plane(geometry, topology, &face.id, normal, at)? {
+                    meets = true;
+                    break;
+                }
+            }
+            if !has_face || meets {
+                return Ok(None);
+            }
         }
     }
     let of_radius = stored
@@ -1459,15 +1507,15 @@ fn reading(
         .copied()
         .collect::<Vec<_>>();
     if let Some(candidate) = one_carrier(&through) {
-        return Some(Reading::OnCurve(candidate));
+        return Ok(Some(Reading::OnCurve(candidate)));
     }
-    Some(if placement.is_none() {
+    Ok(Some(if placement.is_none() {
         Reading::Unplaced
     } else if of_radius.is_empty() {
         Reading::NoCurveOfRadius
     } else {
         Reading::Unwitnessed
-    })
+    }))
 }
 
 fn one_carrier(candidates: &[(&sketches::SketchEntity, (Point2, f64))]) -> Option<Candidate> {
@@ -1577,14 +1625,9 @@ impl RelationNames {
             }
         }
         let strings = &mut self.strings[at];
-        let read = string_values(relation, &mut |text| {
-            strings.insert(text.to_owned());
+        relations::for_each_entity(relation, |id| {
+            strings.insert(id.as_str().to_owned());
         });
-        if read.is_err() {
-            self.strings[at].clear();
-            self.unknown.insert(at);
-            return;
-        }
         self.unknown.remove(&at);
         for text in &self.strings[at] {
             self.positions.entry(text.clone()).or_default().insert(at);
@@ -1614,23 +1657,72 @@ fn moves(reading: &Reading, relation: &SketchRelation<Planar>, entity: &SketchEn
 }
 
 fn redirect(relation: &mut SketchRelation<Planar>, from: &SketchEntityId, to: &SketchEntityId) {
-    match relation {
-        SketchRelation::Radial { of, .. } => *of = to.clone(),
-        SketchRelation::Native { operands, .. } | SketchRelation::Equal { members: operands } => {
-            let mut renamed = Vec::with_capacity(operands.len());
-            for operand in operands.drain(..) {
-                let operand = match operand {
-                    Operand::Entity(id) if &id == from => Operand::Entity(to.clone()),
-                    other => other,
-                };
-                if !renamed.contains(&operand) {
-                    renamed.push(operand);
+    relations::for_each_entity_mut(relation, |id| {
+        if id == from {
+            *id = to.clone();
+        }
+    });
+    if let SketchRelation::Native { operands, .. } | SketchRelation::Equal { members: operands } =
+        relation
+    {
+        let mut deduped = Vec::with_capacity(operands.len());
+        for operand in operands.drain(..) {
+            if !deduped.contains(&operand) {
+                deduped.push(operand);
+            }
+        }
+        *operands = deduped;
+    }
+}
+
+fn face_meets_plane(
+    geometry: &cadmpeg_ir::brep::Topology,
+    topology: &cadmpeg_ir::index::records::TopologyRecords<'_>,
+    face: &cadmpeg_ir::ids::FaceId,
+    normal: [f64; 3],
+    at: [f64; 3],
+) -> Result<bool, ResourceLimit> {
+    let mut min_z = f64::INFINITY;
+    let mut max_z = f64::NEG_INFINITY;
+    let mut visited = false;
+    let mut incomplete = false;
+    let mut visit_point = |point: cadmpeg_ir::math::Point3| {
+        let z = (point.x - at[0]) * normal[0]
+            + (point.y - at[1]) * normal[1]
+            + (point.z - at[2]) * normal[2];
+        min_z = min_z.min(z);
+        max_z = max_z.max(z);
+        visited = true;
+    };
+    for loop_rec in geometry.loops.iter().filter(|l| &l.face == face) {
+        match &loop_rec.boundary {
+            cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, .. } => {
+                match topology
+                    .vertices(vertex.as_str())
+                    .and_then(|v| topology.points(v.point.as_str()))
+                {
+                    Some(point) => visit_point(point.position().get()),
+                    None => incomplete = true,
                 }
             }
-            *operands = renamed;
+            cadmpeg_ir::topology::LoopBoundary::Ring(ring) => {
+                for coedge in ring.coedges() {
+                    let Some(edge) = topology.coedges(coedge.as_str()).map(|c| &c.edge) else {
+                        incomplete = true;
+                        continue;
+                    };
+                    match super::states::between::edge_samples(topology, edge)? {
+                        Some(points) if !points.is_empty() => {
+                            points.into_iter().for_each(&mut visit_point);
+                        }
+                        _ => incomplete = true,
+                    }
+                }
+            }
         }
-        _ => {}
     }
+    let meets = visited && min_z <= LINEAR_RESOLUTION_MM && max_z >= -LINEAR_RESOLUTION_MM;
+    Ok(!visited || meets || incomplete)
 }
 
 pub(super) fn model_point((origin, normal, u_axis): Frame, at: [f64; 2]) -> [f64; 3] {
@@ -2087,7 +2179,14 @@ mod tests {
         };
         let first = line("first");
         let second = line("second");
-        let points = endpoint_points(&[&first, &second]);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let points = endpoint_points(&ctx, &[&first, &second]).unwrap();
         assert_eq!(points.len(), 4);
         for instance in ["first", "second"] {
             assert_eq!(
@@ -2098,5 +2197,147 @@ mod tests {
                 2
             );
         }
+    }
+
+    #[test]
+    fn non_clamped_spline_gets_endpoint_points() {
+        let sketch = mint::<SketchId>("synthetic:test:sketch#nonclamped");
+        let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.0],
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 2.0),
+                Point2::new(3.0, 2.0),
+                Point2::new(4.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap();
+        let spline = SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:entity#spline".to_owned()).unwrap(),
+            sketch,
+            crate::design_read::sketches::SketchGeometry::nurbs(nurbs),
+        )
+        .with_endpoint_refs(vec!["start".to_owned(), "end".to_owned()]);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .unwrap();
+        let points = endpoint_points(&ctx, &[&spline]).unwrap();
+        assert_eq!(points.len(), 2);
+    }
+
+    #[test]
+    fn dimension_circle_is_not_witnessed_by_cylinder_away_from_sketch_plane() {
+        use cadmpeg_ir::geometry::analytic::CylinderSurface;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+        use cadmpeg_ir::ids::SurfaceId;
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::scalar::Length;
+
+        let sketch_id = mint::<SketchId>("synthetic:test:sketch#cyl");
+        let mut sketch = crate::design_read::sketches::Sketch {
+            id: sketch_id.clone(),
+            name: None,
+            configuration: None,
+            native_ref: None,
+            profiles: crate::design_read::sketches::SketchProfiles::default(),
+            placement: crate::design_read::sketches::SketchPlacement::try_resolved(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        };
+        let _ = &mut sketch;
+        let circle = SketchEntity::new(
+            SketchEntityId::mint("synthetic:test:entity#dimc".to_owned()).unwrap(),
+            sketch_id,
+            crate::design_read::sketches::SketchGeometry::try_from(
+                SketchGeometryDefinition::Circle {
+                    center: Point2::new(0.0, 0.0),
+                    radius: Length::new(5.0).unwrap(),
+                },
+            )
+            .unwrap(),
+        )
+        .with_geometry_ref(Some(format!("{}1", super::RELATION_INSTANCE_ID_PREFIX)));
+        let cylinder = CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 50.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            5.0,
+        )
+        .unwrap();
+        let surface_id = mint::<SurfaceId>("synthetic:test:surface#far");
+        let surface = Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+        );
+        let mut topology = cadmpeg_ir::brep::Topology::default();
+        topology.surfaces.push(surface);
+        let shell_id = mint::<cadmpeg_ir::ids::ShellId>("synthetic:test:shell#1");
+        let face_id = mint::<cadmpeg_ir::ids::FaceId>("synthetic:test:face#far");
+        let loop_id = mint::<cadmpeg_ir::ids::LoopId>("synthetic:test:loop#far");
+        let v_id = mint::<cadmpeg_ir::ids::VertexId>("synthetic:test:vertex#far");
+        let p_id = mint::<cadmpeg_ir::ids::PointId>("synthetic:test:point#far");
+        topology.points.push(cadmpeg_ir::topology::Point::new(
+            p_id.clone(),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(5.0, 0.0, 50.0)).unwrap(),
+            None,
+        ));
+        topology
+            .vertices
+            .push(cadmpeg_ir::topology::Vertex::new(v_id.clone(), p_id));
+        topology.faces.push(cadmpeg_ir::topology::Face::new(
+            face_id.clone(),
+            shell_id,
+            surface_id,
+            cadmpeg_ir::topology::Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::Unspecified {
+                loops: vec![loop_id.clone()],
+            },
+        ));
+        topology.loops.push(cadmpeg_ir::topology::Loop {
+            id: loop_id,
+            face: face_id,
+            boundary: cadmpeg_ir::topology::LoopBoundary::Vertex {
+                vertex: v_id,
+                pcurves: Vec::new(),
+            },
+        });
+        let result = super::reading(
+            0,
+            &[&circle],
+            &[None],
+            &sketch,
+            &topology,
+            &std::cell::OnceCell::new(),
+        )
+        .unwrap();
+        assert!(
+            matches!(result, Some(super::Reading::NoCurveOfRadius)),
+            "expected NoCurveOfRadius, got {result:?}"
+        );
+        // When a cylinder face has no resolved point, the check treats it as unknown (witness kept).
+        topology.points.clear();
+        let unknown = super::reading(
+            0,
+            &[&circle],
+            &[None],
+            &sketch,
+            &topology,
+            &std::cell::OnceCell::new(),
+        )
+        .unwrap();
+        assert!(
+            unknown.is_none(),
+            "expected unknown witness, got {unknown:?}"
+        );
     }
 }

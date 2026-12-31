@@ -583,24 +583,6 @@
             "fields": {},
             "kind": "entity"
           },
-          "nx:s0:crv#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:edge#8": {
-            "fields": {
-              "tolerance": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:face#4": {
-            "fields": {
-              "tolerance": "derived"
-            },
-            "kind": "fields"
-          },
           "nx:s0:intersection#0": {
             "fields": {
               "definition": "derived"
@@ -613,27 +595,9 @@
             },
             "kind": "fields"
           },
-          "nx:s0:pt#0": {
-            "fields": {
-              "position": "derived"
-            },
-            "kind": "fields"
-          },
           "nx:s0:region#12": {
             "fields": {
               "body": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:surf#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:vertex#10": {
-            "fields": {
-              "tolerance": "derived"
             },
             "kind": "fields"
           }

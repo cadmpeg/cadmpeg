@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SolveSpace` `.slvs` document decode into [`cadmpeg_ir::CadIr`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -19,12 +21,15 @@ use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
+use crate::brep;
+use crate::design;
 use crate::dialect;
 use crate::loss::SlvsLossCode;
 use crate::parser::{
     self, EntityRecord, ParsedSlvs, ENTITY_ARC, ENTITY_CIRCLE, ENTITY_LINE_SEGMENT,
     ENTITY_WORKPLANE, GROUP_LINKED, MAX_PARSE_WORK,
 };
+use crate::style;
 
 /// Maximum analytic entity curves transferred into `CadIr.geometry.curves`.
 // resource-cap: MAX_TRANSFERRED_CURVES = 2
@@ -116,9 +121,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut transferred_model = false;
 
     if !ctx.container_only() {
-        populate_type_attributes(&parsed, &mut attributes);
+        populate_type_attributes(&parsed, &mut attributes)?;
 
         let links = parser::collect_linked_files(&parsed.groups);
+        let root_id = ProductDefinitionId::mint("slvs:model:product-definition#root").ok();
+        let mut has_root_def = false;
         if !links.is_empty() {
             attributes.insert(
                 cadmpeg_core::nonblank_const!("slvs.linked_file_count"),
@@ -137,12 +144,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 }
             }
             if !ir.model.assets.is_empty() {
-                if let Ok(root_id) = ProductDefinitionId::mint("slvs:model:product-definition#root")
-                {
-                    ir.model.product_definitions.push(ProductDefinition::root(
-                        root_id,
-                        ExternalDocument::default(),
-                    ));
+                if let Some(rid) = root_id.clone() {
+                    ir.model
+                        .product_definitions
+                        .push(ProductDefinition::root(rid, ExternalDocument::default()));
+                    has_root_def = true;
                     transferred_model = true;
                 }
             }
@@ -152,7 +158,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )));
         }
 
-        let (validated_curves, skipped_curves, curve_capped) = validate_entity_curves(&parsed);
+        let (validated_curves, skipped_curves, curve_capped) = validate_entity_curves(&parsed)?;
         if validated_curves > 0 {
             attributes.insert(
                 cadmpeg_core::nonblank_const!("slvs.validated_analytic_curve_count"),
@@ -170,42 +176,94 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )));
         }
 
-        if !parsed.groups.is_empty() || !parsed.requests.is_empty() || !parsed.params.is_empty() {
-            losses.push(SlvsLossCode::DesignPending.note(format!(
-                "{} group(s), {} request(s), and {} param(s) inspected; parametric design-history lowering is pending",
-                parsed.groups.len(),
-                parsed.requests.len(),
-                parsed.params.len()
-            )));
+        // Lower cached rational Bézier B-rep surfaces and curves.
+        let brep_summary = brep::lower_cached_brep(&parsed, &mut ir, &mut losses)?;
+        if brep_summary.transferred_any {
+            transferred_model = true;
         }
-        if !parsed.constraints.is_empty() {
-            losses.push(SlvsLossCode::ConstraintsPending.note(format!(
-                "{} constraint record(s) inspected; sketch constraint lowering is pending",
-                parsed.constraints.len()
-            )));
+        if brep_summary.lowered_surfaces > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.lowered_surface_count"),
+                brep_summary.lowered_surfaces.to_string(),
+            );
         }
-        if !parsed.surfaces.is_empty() {
-            losses.push(SlvsLossCode::SurfacePending.note(format!(
-                "{} cached Surface patch(es) ({} control point(s), {} trim(s)) inspected; B-rep surface transfer is pending",
-                parsed.surfaces.len(),
-                parsed.total_surface_ctrls,
-                parsed.total_surface_trims
-            )));
+        if brep_summary.lowered_curves > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.lowered_curve_count"),
+                brep_summary.lowered_curves.to_string(),
+            );
         }
-        if !parsed.curves.is_empty() || validated_curves > 0 {
+        if brep_summary.trimmed_faces > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.trimmed_face_count"),
+                brep_summary.trimmed_faces.to_string(),
+            );
+        }
+        if brep_summary.solid_bodies > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.solid_body_count"),
+                brep_summary.solid_bodies.to_string(),
+            );
+        }
+        if brep_summary.sheet_bodies > 0 {
+            attributes.insert(
+                cadmpeg_core::nonblank_const!("slvs.sheet_body_count"),
+                brep_summary.sheet_bodies.to_string(),
+            );
+        }
+
+        // Lower Style records into Appearance and PresentationLayer records.
+        let style_summary = style::lower_styles(&parsed, &mut ir, &mut losses)?;
+        if style_summary.transferred_any {
+            transferred_model = true;
+        }
+
+        // Lower Groups, Params, Sketches, Features, and verified Constraints.
+        let needs_design = !parsed.groups.is_empty()
+            || !parsed.params.is_empty()
+            || !parsed.requests.is_empty()
+            || !parsed.constraints.is_empty();
+        if needs_design {
+            if let Some(rid) = root_id.clone() {
+                let design_summary = design::lower_design(&parsed, &rid, &mut ir, &mut losses)?;
+                if design_summary.transferred_any {
+                    if !has_root_def {
+                        ir.model
+                            .product_definitions
+                            .push(ProductDefinition::root(rid, ExternalDocument::default()));
+                        has_root_def = true;
+                    }
+                    transferred_model = true;
+                }
+                if design_summary.unlowered_curve_entities > 0 {
+                    losses.push(SlvsLossCode::CurvePending.note(format!(
+                        "{} validated analytic entity curve(s) not attached to a lowered sketch",
+                        design_summary.unlowered_curve_entities
+                    )));
+                }
+            }
+        } else if validated_curves > 0 {
             losses.push(SlvsLossCode::CurvePending.note(format!(
-                "{} cached Curve record(s) ({} control point(s), {} sampled point(s)) and {} validated analytic entity curve(s) inspected; owning sketch/edge transfer is pending",
-                parsed.curves.len(),
-                parsed.total_curve_ctrls,
-                parsed.total_curve_points,
-                validated_curves
+                "{validated_curves} validated analytic entity curve(s) inspected; no owning sketch group present"
             )));
         }
-        if !parsed.styles.is_empty() {
-            losses.push(SlvsLossCode::StylePending.note(format!(
-                "{} custom Style record(s) inspected; appearance/layer transfer is pending",
-                parsed.styles.len()
-            )));
+
+        // Register lowered B-rep bodies on the root ProductDefinition.
+        if !ir.geometry.bodies.is_empty() {
+            if !has_root_def {
+                if let Some(rid) = root_id {
+                    ir.model
+                        .product_definitions
+                        .push(ProductDefinition::root(rid, ExternalDocument::default()));
+                }
+            }
+            let body_ids: Vec<_> = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
+            if let Some(root_def) = ir.model.product_definitions.first_mut() {
+                root_def.bodies.extend(body_ids);
+            }
+            if !ir.design.scopes.is_empty() {
+                ir.separate_unproduced_bodies();
+            }
         }
     }
 
@@ -226,19 +284,22 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 fn populate_type_attributes(
     parsed: &ParsedSlvs,
     attributes: &mut BTreeMap<NonBlankString, String>,
-) {
+) -> Result<(), CodecError> {
     let mut group_types = BTreeMap::new();
     let mut suppressed_groups = 0usize;
     let mut linked_groups = 0usize;
     for group in &parsed.groups {
         if let Some(gt) = group.group_type {
-            *group_types.entry(gt).or_insert(0usize) += 1;
+            parser::bump_usize(
+                group_types.entry(gt).or_insert(0usize),
+                "SLVS group type counter",
+            )?;
             if gt == GROUP_LINKED {
-                linked_groups += 1;
+                parser::bump_usize(&mut linked_groups, "SLVS linked group counter")?;
             }
         }
         if group.suppress == Some(true) {
-            suppressed_groups += 1;
+            parser::bump_usize(&mut suppressed_groups, "SLVS suppressed group counter")?;
         }
     }
     if !group_types.is_empty() {
@@ -265,7 +326,10 @@ fn populate_type_attributes(
     let mut request_types = BTreeMap::new();
     for req in &parsed.requests {
         if let Some(rt) = req.request_type {
-            *request_types.entry(rt).or_insert(0usize) += 1;
+            parser::bump_usize(
+                request_types.entry(rt).or_insert(0usize),
+                "SLVS request type counter",
+            )?;
         }
     }
     if !request_types.is_empty() {
@@ -286,16 +350,19 @@ fn populate_type_attributes(
     let mut arcs = 0usize;
     for ent in &parsed.entities {
         if let Some(et) = ent.entity_type {
-            *entity_types.entry(et).or_insert(0usize) += 1;
+            parser::bump_usize(
+                entity_types.entry(et).or_insert(0usize),
+                "SLVS entity type counter",
+            )?;
             match et {
-                2_000..=2_999 => points += 1,
-                3_000..=3_999 => normals += 1,
-                4_000..=4_999 => distances += 1,
-                5_000..=5_999 => faces += 1,
-                ENTITY_WORKPLANE => workplanes += 1,
-                ENTITY_LINE_SEGMENT => lines += 1,
-                ENTITY_CIRCLE => circles += 1,
-                ENTITY_ARC => arcs += 1,
+                2_000..=2_999 => parser::bump_usize(&mut points, "SLVS point counter")?,
+                3_000..=3_999 => parser::bump_usize(&mut normals, "SLVS normal counter")?,
+                4_000..=4_999 => parser::bump_usize(&mut distances, "SLVS distance counter")?,
+                5_000..=5_999 => parser::bump_usize(&mut faces, "SLVS face counter")?,
+                ENTITY_WORKPLANE => parser::bump_usize(&mut workplanes, "SLVS workplane counter")?,
+                ENTITY_LINE_SEGMENT => parser::bump_usize(&mut lines, "SLVS line counter")?,
+                ENTITY_CIRCLE => parser::bump_usize(&mut circles, "SLVS circle counter")?,
+                ENTITY_ARC => parser::bump_usize(&mut arcs, "SLVS arc counter")?,
                 _ => {}
             }
         }
@@ -342,7 +409,10 @@ fn populate_type_attributes(
     let mut constraint_types = BTreeMap::new();
     for con in &parsed.constraints {
         if let Some(ct) = con.constraint_type {
-            *constraint_types.entry(ct).or_insert(0usize) += 1;
+            parser::bump_usize(
+                constraint_types.entry(ct).or_insert(0usize),
+                "SLVS constraint type counter",
+            )?;
         }
     }
     if !constraint_types.is_empty() {
@@ -372,6 +442,7 @@ fn populate_type_attributes(
             parsed.total_curve_points.to_string(),
         );
     }
+    Ok(())
 }
 
 fn format_type_counts(counts: &BTreeMap<u32, usize>) -> String {
@@ -389,7 +460,7 @@ fn uri_basename(uri: &str) -> Option<NonBlankString> {
 
 /// Validates non-construction analytic entity curves (lines, circles, arcs)
 /// using unit-quaternion normal frames and returns `(valid_count, skipped_count, capped)`.
-fn validate_entity_curves(parsed: &ParsedSlvs) -> (usize, usize, bool) {
+fn validate_entity_curves(parsed: &ParsedSlvs) -> Result<(usize, usize, bool), CodecError> {
     let mut valid = 0usize;
     let mut seen_ids = BTreeSet::new();
     let mut skipped = 0usize;
@@ -410,7 +481,7 @@ fn validate_entity_curves(parsed: &ParsedSlvs) -> (usize, usize, bool) {
             break;
         }
         let Some(handle) = ent.handle else {
-            skipped += 1;
+            parser::bump_usize(&mut skipped, "SLVS skipped curve counter")?;
             continue;
         };
         if !seen_ids.insert(handle) {
@@ -423,13 +494,13 @@ fn validate_entity_curves(parsed: &ParsedSlvs) -> (usize, usize, bool) {
             _ => false,
         };
         if ok {
-            valid += 1;
+            parser::bump_usize(&mut valid, "SLVS validated curve counter")?;
         } else {
-            skipped += 1;
+            parser::bump_usize(&mut skipped, "SLVS skipped curve counter")?;
         }
     }
 
-    (valid, skipped, capped)
+    Ok((valid, skipped, capped))
 }
 
 fn lookup_point(parsed: &ParsedSlvs, handle: Option<u32>) -> Option<Point3> {

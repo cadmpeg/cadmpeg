@@ -13,7 +13,7 @@ use crate::validate::design::selections::{check_path, check_unconfigured};
 use crate::validate::{record_finding, record_related_finding};
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::nested_override::RepresentationRef;
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::design::units::{Quantity, UnitSystem};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{
@@ -64,15 +64,6 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
     for occurrence in &ir.model.occurrences {
         let id = occurrence.id.as_str();
-        if let Some(shown) = &occurrence.representation {
-            check_representation(
-                records,
-                Some(occurrence.prototype.as_str()),
-                shown,
-                id,
-                findings,
-            );
-        }
         for nested in &occurrence.overrides {
             check_path(
                 records,
@@ -83,16 +74,14 @@ pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
                 findings,
             );
             check_unconfigured(&nested.path, id, "a nested override's path", findings);
-            if let Some(shown) = &nested.representation {
-                check_representation(
-                    records,
-                    settled_prototype(records, &nested.path),
-                    shown,
-                    id,
-                    findings,
-                );
-            }
         }
+        occurrence.visit_representations(|path, shown| {
+            let definition = match path {
+                Some(path) => settled_prototype(records, path),
+                None => Some(occurrence.prototype.as_str()),
+            };
+            check_representation(records, definition, shown, id, findings);
+        });
     }
     check_generation(ir, findings);
     check_placements(ir, findings);
@@ -128,21 +117,21 @@ fn check_units(id: &str, units: &UnitSystem, findings: &mut Vec<Finding>) {
 }
 
 fn error(findings: &mut Vec<Finding>, check: Check, entity: &str, message: Ruled<'_>) {
-    record_finding(findings, check, Severity::Error, Some(entity), message);
+    crate::validate::record_error(findings, check, entity, message);
 }
 
 pub(in crate::validate) fn last_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
 ) -> Option<&'a str> {
-    records.prototype(path.0.last()?.occurrence.occurrence_id()?.as_str())
+    records.prototype(path.last_occurrence_id()?.as_str())
 }
 
 pub(in crate::validate) fn settled_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
 ) -> Option<&'a str> {
-    let occurrence = path.0.last()?.occurrence.occurrence_id()?.as_str();
+    let occurrence = path.last_occurrence_id()?.as_str();
     (!records.prototype_is_replaced(occurrence))
         .then(|| records.prototype(occurrence))
         .flatten()
@@ -245,10 +234,11 @@ fn check_listed(
         .collect::<BTreeSet<_>>();
     for body in &listed.bodies {
         if !bodies.contains(body) && !stored.contains(&(definition.id.clone(), body.clone())) {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
+                body.as_str(),
                 cadmpeg_ir::rule!(
                     "products.representation-names-no-body-definition",
                     "representation `{name}` names {}, which is no body of the definition",
@@ -264,10 +254,11 @@ fn check_listed(
         .collect::<BTreeSet<_>>();
     for occurrence in &listed.occurrences {
         if !occurrences.contains(occurrence) && !moved.contains(occurrence.as_str()) {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
+                occurrence.as_str(),
                 cadmpeg_ir::rule!(
                     "products.representation-names-no-occurrence-definition",
                     "representation `{name}` names {}, which is no occurrence of the definition",
@@ -292,11 +283,11 @@ fn check_listed(
             None => records.members_unstated(),
         };
         if !exists || !in_scope {
-            error(
+            crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
                 id,
-                cadmpeg_ir::rule!(
+                feature, cadmpeg_ir::rule!(
                     "products.representation-names-no-feature-definition-scope",
                     "representation `{name}` names {feature}, which is no feature of the definition's scope"
                 ),
@@ -399,7 +390,7 @@ fn check_replacement(
     path: &OccurrencePath,
     findings: &mut Vec<Finding>,
 ) {
-    let Some(StepRef::Occurrence(last)) = path.0.last().map(|step| &step.occurrence) else {
+    let Some(last) = path.last_occurrence_id() else {
         return;
     };
     let placed = records.occurrences.get(last.as_str());

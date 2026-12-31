@@ -36,7 +36,8 @@ use crate::design::state_chain::Cycles;
 
 use crate::brep::{Topology, TopologyReadWire};
 use crate::document::{
-    admit_state_chains, check_ir_version, legacy, one_zero, CadIr, Design, Model, Process,
+    admit_state_chains, check_ir_version, legacy, omitted_while_empty, one_zero, CadIr, Design,
+    Model, Process,
 };
 use crate::drawings::Drawing;
 use crate::geometry::pcurve::Pcurve;
@@ -115,8 +116,8 @@ impl CadirRead {
     /// of a decode sidecar that matches the text read, reconciled with the
     /// read (§3.3): without the annotations of each record the read gave up
     /// and of each record it dropped with one, and with the retained text of
-    /// each part the read gave up under the id of its stub, where `sidecar`
-    /// retains no text under that id.
+    /// each part the read gave up under the id of its stub, replacing any
+    /// retained text `sidecar` holds under that id.
     ///
     /// # Errors
     ///
@@ -139,9 +140,8 @@ impl CadirRead {
         sidecar.cadir_parts.append(&mut fidelity.cadir_parts);
         let (_, retained) = fidelity.into_parts();
         for (id, record) in retained {
-            if sidecar.retained_record(id.as_str()).is_none() {
-                sidecar.insert_retained_record(id, record)?;
-            }
+            sidecar.remove_retained_record(id.as_str());
+            sidecar.insert_retained_record(id, record)?;
         }
         Ok((document, report, sidecar))
     }
@@ -1084,7 +1084,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(self.bytes));
         for part in std::mem::take(&mut self.parts) {
             fidelity.cadir_parts.insert(part.loss().message);
-            if let Err(error) = part.commit(self.ctx, &mut document, &mut fidelity) {
+            let result = part
+                .with_unique_id(&document, &fidelity)
+                .and_then(|part| part.commit(self.ctx, &mut document, &mut fidelity));
+            if let Err(error) = result {
                 match error {
                     CodecError::ResourceLimit(limit) => {
                         return Err(ReadFailure::ResourceLimit(
@@ -1248,38 +1251,62 @@ impl<'r, 'a> Reader<'r, 'a> {
                 continue;
             };
             if copies.len() > 1 {
-                let holds_one = copies.iter().all(|(_, span)| self.same_value(first, *span));
                 let positions: Vec<usize> = copies.iter().map(|(at, _)| *at).collect();
-                if !holds_one {
-                    for (_, span) in &copies {
-                        // discarded-value: `record.repeated` charges the key.
-                        let _ = self.give_up_part(
-                            *span,
-                            &format!("{path}.{key}"),
-                            &[],
-                            Cause::Unreadable,
-                            "a restated key",
-                        );
-                    }
-                    self.note(
-                        ReadLossCode::RecordRepeated,
-                        format!(
-                            "{path}: key `{key}` is stated at offsets {positions:?} with different values; no copy is kept"
-                        ),
-                    );
+                let spans: Vec<Span> = copies.iter().map(|(_, span)| *span).collect();
+                if !self.settle_copies(path, &key, &positions, &spans, None) {
                     repeated.push(key);
                     continue;
                 }
-                self.note(
-                    ReadLossCode::SpellingNormalized,
-                    format!(
-                        "{path}: key `{key}` is stated at offsets {positions:?} with one value"
-                    ),
-                );
             }
             distinct.push((key, first));
         }
         (distinct, repeated)
+    }
+
+    fn settle_copies(
+        &mut self,
+        path: &str,
+        name: &str,
+        positions: &[usize],
+        spans: &[Span],
+        class: Option<ArenaClass>,
+    ) -> bool {
+        let (subject, part_path, classes, reason) = match &class {
+            None => (
+                format!("key `{name}`"),
+                format!("{path}.{name}"),
+                [].as_slice(),
+                "a restated key",
+            ),
+            Some(class) => (
+                format!("id {name}"),
+                format!("{path} {name}"),
+                std::slice::from_ref(class),
+                "a restated id",
+            ),
+        };
+        let first = spans[0];
+        if spans.iter().all(|span| self.same_value(first, *span)) {
+            self.note(
+                ReadLossCode::SpellingNormalized,
+                format!("{path}: {subject} is stated at offsets {positions:?} with one value"),
+            );
+            return true;
+        }
+        for span in spans {
+            // discarded-value: `record.repeated` charges the key or id.
+            let _ = self.give_up_part(*span, &part_path, classes, Cause::Unreadable, reason);
+        }
+        self.note(
+            ReadLossCode::RecordRepeated,
+            format!(
+                "{path}: {subject} is stated at offsets {positions:?} with different values; no copy is kept"
+            ),
+        );
+        if class.is_some() {
+            self.lost(path, spans, self.report.len() - 1);
+        }
+        false
     }
 
     fn same_value(&self, left: Span, right: Span) -> bool {
@@ -1441,39 +1468,12 @@ impl<'r, 'a> Reader<'r, 'a> {
                 kept.push(true);
                 continue;
             }
-            let first = copies[0].1;
             let record_id = copies[0].0.as_ref();
             let positions: Vec<usize> = copies.iter().map(|(_, span)| span.start).collect();
-            if copies.iter().all(|(_, span)| self.same_value(first, *span)) {
-                self.note(
-                    ReadLossCode::SpellingNormalized,
-                    format!(
-                        "{path}: id {record_id} is stated at offsets {positions:?} with one value"
-                    ),
-                );
-                kept.push(true);
-                kept.extend(copies[1..].iter().map(|_| false));
-                continue;
-            }
-            for (_, span) in copies {
-                // discarded-value: `record.repeated` charges the id.
-                let _ = self.give_up_part(
-                    *span,
-                    &format!("{path} {record_id}"),
-                    &[class],
-                    Cause::Unreadable,
-                    "a restated id",
-                );
-            }
-            self.note(
-                ReadLossCode::RecordRepeated,
-                format!(
-                    "{path}: id {record_id} is stated at offsets {positions:?} with different values; no copy is kept"
-                ),
-            );
             let spans: Vec<Span> = copies.iter().map(|(_, span)| *span).collect();
-            self.lost(path, &spans, self.report.len() - 1);
-            kept.extend(copies.iter().map(|_| false));
+            let keep_first = self.settle_copies(path, record_id, &positions, &spans, Some(class));
+            kept.push(keep_first);
+            kept.extend(copies[1..].iter().map(|_| false));
         }
         kept
     }
@@ -1539,7 +1539,7 @@ struct Home<'h, 'r, 'a> {
 
 impl Home<'_, '_, '_> {
     fn names(&mut self) -> NameTable {
-        self.arena_spans("names", |entry: &(EntityRef, NameEntry)| &entry.0)
+        self.arena_spans("names", false, |entry: &(EntityRef, NameEntry)| &entry.0)
             .into_iter()
             .map(|(entry, _)| entry)
             .collect::<BTreeMap<_, _>>()
@@ -1549,10 +1549,11 @@ impl Home<'_, '_, '_> {
     fn arena<T: DeserializeOwned>(
         &mut self,
         name: &str,
+        omitted_while_empty: bool,
         id: fn(&T) -> &str,
         keep_spans: bool,
     ) -> Vec<T> {
-        self.arena_spans(name, id)
+        self.arena_spans(name, omitted_while_empty, id)
             .into_iter()
             .map(|(record, span)| {
                 if keep_spans {
@@ -1566,10 +1567,13 @@ impl Home<'_, '_, '_> {
     fn arena_spans<T: DeserializeOwned, K: Ord + AsRef<str> + ?Sized>(
         &mut self,
         name: &str,
+        omitted_while_empty: bool,
         id: fn(&T) -> &K,
     ) -> Vec<(T, Span)> {
         let Some(span) = self.members.take(name) else {
-            self.reader.omitted(&self.members, self.path, name);
+            if !omitted_while_empty {
+                self.reader.omitted(&self.members, self.path, name);
+            }
             return Vec::new();
         };
         let path = format!("{}.{name}", self.path);
@@ -1622,7 +1626,7 @@ macro_rules! declare_home_reads {
             fn topology(&mut self) -> Topology {
                 let mut wire = TopologyReadWire::default();
                 $(in_home!(geometry $home {
-                    wire.$field = self.arena(stringify!($field), model_read_id!($field, $ty), true);
+                    wire.$field = self.arena(stringify!($field), omitted_while_empty!($($attribute),*), model_read_id!($field, $ty), true);
                 });)*
                 let read = Topology::from_read_wire(wire, &mut |arena, id, error| {
                     self.give_up_record(arena, id, &error);
@@ -1637,7 +1641,7 @@ macro_rules! declare_home_reads {
             fn model(&mut self) -> Model {
                 let mut model = Model::default();
                 $(in_home!(model $home {
-                    model.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    model.$field = self.arena(stringify!($field), omitted_while_empty!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 model
             }
@@ -1645,7 +1649,7 @@ macro_rules! declare_home_reads {
             fn design(&mut self) -> Design {
                 let mut design = Design::default();
                 $(in_home!(design $home {
-                    design.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    design.$field = self.arena(stringify!($field), omitted_while_empty!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 design.names = self.names();
                 design
@@ -1654,7 +1658,7 @@ macro_rules! declare_home_reads {
             fn process(&mut self) -> Process {
                 let mut process = Process::default();
                 $(in_home!(process $home {
-                    process.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                    process.$field = self.arena(stringify!($field), omitted_while_empty!($($attribute),*), <$ty as ArenaRecord>::record_identity, false);
                 });)*
                 process
             }

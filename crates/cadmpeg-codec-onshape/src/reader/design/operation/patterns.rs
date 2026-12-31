@@ -19,15 +19,21 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         .ok_or_else(|| absent("patternType"))?
     {
         "PART" => {
-            match source.tag("operationType").ok_or_else(|| absent("operationType"))? {
-                "NEW" => {},
-                "ADD" if empty_merge_scope(source) => {
+            use cadmpeg_ir::design::options::BooleanOp;
+            source
+                .tag("operationType")
+                .ok_or_else(|| absent("operationType"))?;
+            match features::operation(source.record)? {
+                None => {}
+                Some(BooleanOp::Join) if empty_merge_scope(source) => {
                     source.usage.account(&["defaultScope", "booleanScope"]);
                 }
-                "ADD" => return Err("PART ADD requires a merge scope that PatternSeeds::Bodies cannot state".into()),
-                "REMOVE" => return Err("PART REMOVE requires a cut that PatternSeeds::Bodies cannot state".into()),
-                "INTERSECT" => return Err("PART INTERSECT requires an intersection that PatternSeeds::Bodies cannot state".into()),
-                _ => return Err("unknown part pattern operationType".into()),
+                Some(op) => return Err(match op {
+                    BooleanOp::Join => "PART ADD requires a merge scope that PatternSeeds::Bodies cannot state",
+                    BooleanOp::Cut => "PART REMOVE requires a cut that PatternSeeds::Bodies cannot state",
+                    BooleanOp::Intersect => "PART INTERSECT requires an intersection that PatternSeeds::Bodies cannot state",
+                    _ => "unknown part pattern operationType",
+                }.into()),
             }
             PatternSeeds::Bodies {
                 bodies: picks::selected(source, "entities")?,
@@ -84,12 +90,13 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         let equal = source.required_flag("equalSpace")?;
         let count = count(source, "instanceCount")?;
         if source.flag("isCentered")? {
-            return Err(super::Refusal::form(
+            return Err(super::Refusal::new(
+                super::Cause::CenteredPattern,
                 "centered pattern count and extent are unresolved",
             ));
         }
-        let count = Some(bound(context.owned(source, "Count"), count));
-        let angle = Some(bound(context.owned(source, "Angle"), angle));
+        let count = Some(bound(source.owned_parameter("Count"), count));
+        let angle = Some(bound(source.owned_parameter("Angle"), angle));
         let spacing = if equal {
             Spacing::Span { count, span: angle }
         } else {
@@ -170,7 +177,8 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         direction = direction.flipped(Dimension::Literal(true));
     }
     if source.flag(centered)? {
-        return Err(super::Refusal::form(
+        return Err(super::Refusal::new(
+            super::Cause::CenteredPattern,
             "centered pattern count and extent are unresolved",
         ));
     }
@@ -181,11 +189,11 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         run: PatternRun::new(
             Spacing::Pitch {
                 count: Some(bound(
-                    context.owned(source, if second { "SecondCount" } else { "Count" }),
+                    source.owned_parameter(if second { "SecondCount" } else { "Count" }),
                     count,
                 )),
                 pitch: Some(bound(
-                    context.owned(source, if second { "SecondDistance" } else { "Distance" }),
+                    source.owned_parameter(if second { "SecondDistance" } else { "Distance" }),
                     pitch,
                 )),
             },

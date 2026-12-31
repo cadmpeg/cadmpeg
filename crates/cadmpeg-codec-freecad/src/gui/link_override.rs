@@ -14,7 +14,7 @@ use super::material::{charge_images, MaterialElement};
 use super::plan::{binding_id, provider_identity_key};
 use super::{property_record_provenance, push_gui_appearance_loss, Graph};
 use crate::loss::FreecadLossCode;
-use crate::native::{parse_bool, GuiPropertyRecord, ObjectRecord};
+use crate::native::{property_bool_word, GuiPropertyRecord, ObjectRecord};
 
 pub(crate) fn project(
     ir: &mut CadIr,
@@ -44,7 +44,7 @@ pub(crate) fn project(
         let Some(switch) = typed(stored, "OverrideMaterial", "App::PropertyBool") else {
             continue;
         };
-        if value(switch, "Bool").and_then(parse_bool) != Some(true) {
+        if value(switch, "Bool").and_then(property_bool_word) != Some(true) {
             continue;
         }
         let mut withhold = |reason: &str| {
@@ -71,7 +71,13 @@ pub(crate) fn project(
                     .filter(|value| value.tag == "PropertyMaterial")?;
                 Some((
                     property,
-                    MaterialElement::of_record(element, requires_alpha_conversion),
+                    MaterialElement::from_attributes(
+                        element
+                            .attributes
+                            .iter()
+                            .map(|(name, value)| (name.as_str(), value.as_str())),
+                        requires_alpha_conversion,
+                    ),
                 ))
             })
         else {

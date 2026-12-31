@@ -2,6 +2,7 @@
 //! Wave scheduling, tight-ledger backpressure, and `HistoryWalkMemo` concurrency
 //! torture tests (`T25`).
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -85,7 +86,8 @@ fn t25_1t_and_16t_both_populate_and_hit_memo_with_exact_work_accounting() {
         &[pcb_rec],
     );
     let scope_id = records.design_parameter_scopes[0].id.clone();
-    let scope_histories = HashMap::from([(scope_id, h_names[3].clone())]);
+    let scope_histories =
+        crate::test_support::history::settled_histories([(scope_id, h_names[3].clone())]);
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -242,7 +244,7 @@ fn t25_tight_ledger_reservation_denied_later_fork_eviction_and_digest_cache() {
         .map(|h| h.states.keys().copied().collect())
         .collect();
 
-    let empty_scopes = HashMap::new();
+    let empty_scopes = ScopeHistories::default();
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -424,7 +426,7 @@ fn t25_early_history_invalidates_later_wave_and_evicts_later_forks() {
         .map(|h| h.states.keys().copied().collect())
         .collect();
 
-    let empty_scopes = HashMap::new();
+    let empty_scopes = ScopeHistories::default();
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -591,6 +593,7 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
                 target: StoredTargetMeta::default(),
             }],
             stops_at: None,
+            stops_chain: false,
         });
         let da = DecodeArena::new();
         let pol = DecodePolicy::default();
@@ -691,7 +694,8 @@ fn t25_pass2_pressure_spill_preserves_committed_walks_and_memo_overwrite_clean()
         &[pcb_rec],
     );
     let scope_id = records.design_parameter_scopes[0].id.clone();
-    let scope_histories = HashMap::from([(scope_id, h_names[3].clone())]);
+    let scope_histories =
+        crate::test_support::history::settled_histories([(scope_id, h_names[3].clone())]);
     let history_owners = HashMap::new();
     let fidelity = no_fidelity();
     let walk = Inputs {
@@ -943,6 +947,7 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
         digests: DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
+        head_working: &mut BTreeSet::new(),
         inferred: &mut BTreeSet::new(),
     };
     let walks_par = reader
@@ -993,6 +998,7 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
         digests: DigestCache::default(),
         losses: &mut losses_1t,
         head_consumed: &mut head_consumed_1t,
+        head_working: &mut BTreeSet::new(),
         inferred: &mut BTreeSet::new(),
     };
     let walks_1t = reader_1t
@@ -1183,6 +1189,7 @@ fn multi_heavy_histories_over_64mib_run_concurrent_waves_hit_memo_and_match_1t()
             digests: DigestCache::default(),
             losses: &mut losses,
             head_consumed: &mut head_consumed,
+            head_working: &mut BTreeSet::new(),
             inferred: &mut BTreeSet::new(),
         };
         let empty_protected = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();

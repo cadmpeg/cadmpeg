@@ -38,12 +38,14 @@ pub(crate) fn entity_slot(id: &str) -> Option<i64> {
 }
 
 pub(crate) fn is_history_of_blob(id: &str, blob: &str) -> bool {
-    historical_brep_source(id)
-        .zip(brep_identity_namespace(blob))
-        .is_some_and(|(source, name)| percent_decodes_to(source, name))
+    historical_brep_source(id).is_some_and(|source| is_blob_of_source(blob, source))
 }
 
-pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
+pub(crate) fn is_blob_of_source(blob: &str, source: &str) -> bool {
+    brep_identity_namespace(blob).is_some_and(|name| percent_decodes_to(source, name))
+}
+
+pub(crate) fn entity_in_brep_source(id: &str, source: &str) -> bool {
     entity_brep_source(id).is_some_and(|name| name == source || percent_decodes_to(source, name))
 }
 

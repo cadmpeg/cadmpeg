@@ -8,49 +8,61 @@ use super::pole_box::{first_poles, PoleBox};
 use crate::geometry::nurbs::NurbsSurface;
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
-use cadmpeg_core::decode::WorkBudget;
 
 pub(super) const COARSE_GRID: usize = 8;
 pub(super) const COARSE_AXIS: usize = COARSE_GRID + 1;
 pub(super) const COARSE_NODES: usize = COARSE_AXIS * COARSE_AXIS;
 
-pub(super) fn spans_near(
+pub(super) fn visit_spans_near<E>(
     surface: &NurbsSurface,
     point: Point3,
-    reach: f64,
-    budget: &WorkBudget,
-) -> Option<Vec<[usize; 2]>> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_spans = first_poles(surface.u_knots(), u_degree, surface.u_count())?;
-    let v_spans = first_poles(surface.v_knots(), v_degree, surface.v_count())?;
-    let far = |boxes: &[PoleBox]| {
-        let joined = boxes.iter().copied().reduce(PoleBox::merged);
-        joined.is_some_and(|joined| joined.excludes(point, reach))
+    mut reach: f64,
+    mut charge: impl FnMut(usize) -> Result<(), E>,
+    mut visit: impl FnMut([usize; 2], &mut f64) -> Result<(), E>,
+) -> Result<Option<()>, E> {
+    let (Some(u_degree), Some(v_degree)) = (
+        usize::try_from(surface.u_degree()).ok(),
+        usize::try_from(surface.v_degree()).ok(),
+    ) else {
+        return Ok(None);
     };
-    let mut spans = Vec::new();
+    let (Some(u_spans), Some(v_spans)) = (
+        first_poles(surface.u_knots(), u_degree, surface.u_count()),
+        first_poles(surface.v_knots(), v_degree, surface.v_count()),
+    ) else {
+        return Ok(None);
+    };
+    let far = |boxes: &[PoleBox], reach: f64| {
+        boxes
+            .iter()
+            .copied()
+            .reduce(PoleBox::merged)
+            .is_some_and(|joined| joined.excludes(point, reach))
+    };
     let mut columns = Vec::with_capacity(surface.v_count());
     for u in u_spans {
-        if !budget.charge() {
-            return None;
-        }
+        charge(1)?;
         columns.clear();
         for v in 0..surface.v_count() {
-            columns.push(PoleBox::of_block(surface, u..=u + u_degree, v..=v)?);
+            let Some(pole_box) = PoleBox::of_block(surface, u..=u + u_degree, v..=v) else {
+                return Ok(None);
+            };
+            columns.push(pole_box);
         }
-        if far(&columns) {
+        if far(&columns, reach) {
             continue;
         }
-        if !budget.charge_by(v_spans.len()) {
-            return None;
-        }
+        charge(v_spans.len())?;
         for &v in &v_spans {
-            if !far(columns.get(v..=v + v_degree)?) {
-                spans.push([u, v]);
+            let Some(patch) = columns.get(v..=v + v_degree) else {
+                return Ok(None);
+            };
+            if !far(patch, reach) {
+                visit([u, v], &mut reach)?;
             }
         }
     }
-    Some(spans)
+    Ok(Some(()))
 }
 
 pub(super) enum CoarseHullState {
@@ -137,8 +149,8 @@ impl CoarseHull {
             for &v_span in &unique_v[..nv] {
                 boxes.push(PoleBox::of_block(
                     surface,
-                    u_span - u_degree..=u_span,
-                    v_span - v_degree..=v_span,
+                    basis::active_pole_range(u_span, u_degree),
+                    basis::active_pole_range(v_span, v_degree),
                 ));
             }
         }
@@ -206,6 +218,7 @@ fn deduplicate_spans(
 mod tests {
     use super::*;
     use crate::eval::pole_box::tests::{multi_span_surface, positive_weights};
+    use cadmpeg_core::decode::WorkBudget;
 
     #[test]
     fn a_coarse_bound_never_exceeds_the_distance_to_its_node() {

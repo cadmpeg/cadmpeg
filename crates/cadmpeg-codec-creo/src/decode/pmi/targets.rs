@@ -38,6 +38,10 @@ pub(super) enum ToleranceTarget {
     Surface(PmiTarget),
     /// The targets of the dimension that a type-1 placement selects.
     Dimension(DimensionTarget),
+    Stacked {
+        faces: Vec<PmiTarget>,
+        slot: u32,
+    },
 }
 
 impl ToleranceTarget {
@@ -45,6 +49,7 @@ impl ToleranceTarget {
         match self {
             Self::Surface(face) => vec![face.clone()],
             Self::Dimension(target) => target.faces.clone(),
+            Self::Stacked { faces, .. } => faces.clone(),
         }
     }
 }
@@ -78,6 +83,7 @@ pub(super) fn tolerance_targets(
         let Some(prefixes) = prefixes_for_annotation_slots(ctx, section, &slots)? else {
             continue;
         };
+        let mut stacked = BTreeMap::new();
         for ((owner, _), prefix) in matching().zip(prefixes) {
             let Some(prefix) = prefix else { continue };
             let Some(tolerance) = tolerances.get(&owner) else {
@@ -96,7 +102,14 @@ pub(super) fn tolerance_targets(
                 continue;
             };
             let target = match (placement.placement_type, placement.attachment) {
-                (DIMENSION_PLACEMENT, _) => dimension_targets
+                (DIMENSION_PLACEMENT, _)
+                | (
+                    5,
+                    Some(AttachmentPrefix::Inline {
+                        reference_type: 5,
+                        id: _,
+                    }),
+                ) => dimension_targets
                     .get(&(name, placement.id))
                     .cloned()
                     .map(ToleranceTarget::Dimension),
@@ -114,14 +127,60 @@ pub(super) fn tolerance_targets(
                     losses.extend(note);
                     face.map(ToleranceTarget::Surface)
                 }
+                (4, _) => {
+                    stacked.insert(owner, placement.id);
+                    None
+                }
                 _ => None,
             };
             if let Some(target) = target {
                 targets.insert(owner, target);
             }
         }
+        let mut owner_by_slot = BTreeMap::new();
+        for (owner, slot) in matching() {
+            owner_by_slot
+                .entry(slot)
+                .and_modify(|held| *held = None)
+                .or_insert(Some(owner));
+        }
+        resolve_stacked(&owner_by_slot, &stacked, &mut targets);
     }
     Ok(targets)
+}
+
+fn resolve_stacked(
+    owners: &BTreeMap<u32, Option<Owner>>,
+    stacked: &BTreeMap<Owner, u32>,
+    targets: &mut BTreeMap<Owner, ToleranceTarget>,
+) {
+    for _ in 0..stacked.len() {
+        let mut added = false;
+        for (owner, slot) in stacked {
+            if targets.contains_key(owner) {
+                continue;
+            }
+            if let Some(target) = owners
+                .get(slot)
+                .copied()
+                .flatten()
+                .and_then(|above| targets.get(&above))
+                .cloned()
+            {
+                targets.insert(
+                    *owner,
+                    ToleranceTarget::Stacked {
+                        faces: target.faces(),
+                        slot: *slot,
+                    },
+                );
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
 }
 
 pub(super) fn attached_face(
@@ -309,10 +368,7 @@ fn resolve_edge_dimension(
                 if first_set.intersection(&second_set).next().is_some() {
                     let mut faces = Vec::new();
                     for (own, other) in [(&first_set, &second_set), (&second_set, &first_set)] {
-                        let mut unshared = own.difference(other);
-                        let (Some(face), None) = (unshared.next(), unshared.next()) else {
-                            return None;
-                        };
+                        let face = cadmpeg_core::decode::exactly_one(own.difference(other))?;
                         faces.push(PmiTarget::Face { face: face.clone() });
                     }
                     return Some(DimensionTarget {

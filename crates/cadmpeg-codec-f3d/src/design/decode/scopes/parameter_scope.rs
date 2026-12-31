@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode parameter scopes and parse one scope payload.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(crate) mod family;
 
 pub(crate) fn scan_kind(
@@ -111,7 +113,7 @@ use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::scope_layout::{
-    common_scope_tail_length, fixed_tail_previous_history_offset, sole,
+    common_scope_tail_length, fixed_tail_previous_history_offset,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
     RigidGroupLayout, TYPED_CLOSING_REFERENCE_EXTRA,
 };
@@ -180,11 +182,29 @@ pub(crate) fn decode_parameter_scopes_with_mode(
         &entries,
         |ctx, entry| read_streams(ctx, scan, sources, mode, std::slice::from_ref(entry)),
     )?;
-    for part in parts {
-        given_up.extend(part.given_up);
-        out.extend(part.scopes);
-        losses.extend(part.losses);
-        work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
+    let mut waiting = Vec::new();
+    for (entry, part) in entries.iter().zip(parts) {
+        let StreamScopes {
+            decoded,
+            open_paths,
+        } = part;
+        given_up.extend(decoded.given_up);
+        let first = out.len();
+        out.extend(decoded.scopes);
+        losses.extend(decoded.losses);
+        work_plane_inferred_axes.extend(decoded.work_plane_inferred_axes);
+        waiting.push((entry, first..out.len(), open_paths));
+    }
+    for (entry, range, open_paths) in waiting {
+        join_position_paths(
+            ctx,
+            scan,
+            sources,
+            entry,
+            &mut out[range],
+            open_paths,
+            &mut losses,
+        );
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out.dedup_by(|a, b| a.id == b.id);
@@ -280,6 +300,14 @@ struct HeaderChunkOutput {
     work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
     direct_joint_origin_offsets: HashSet<u64>,
     identity_joint_origins: HashMap<u64, scope::DesignJointOriginTransform>,
+    open_paths: HashMap<String, super::position::OpenPaths>,
+}
+
+/// The scopes of one stream, and the Position paths, by scope, that wait until
+/// the scopes of every stream are read.
+struct StreamScopes {
+    decoded: DecodedParameterScopes,
+    open_paths: HashMap<String, super::position::OpenPaths>,
 }
 
 fn read_streams(
@@ -288,7 +316,7 @@ fn read_streams(
     sources: &ParameterScopeSources<'_>,
     mode: PrereqMode,
     entries: &[&cadmpeg_core::ContainerEntry],
-) -> Result<DecodedParameterScopes, CodecError> {
+) -> Result<StreamScopes, CodecError> {
     let ParameterScopeSources {
         types,
         parameter_owners,
@@ -298,6 +326,7 @@ fn read_streams(
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut work_plane_inferred_axes = HashMap::new();
+    let mut open_paths = HashMap::new();
     let full_history_payloads = mode == PrereqMode::FullDesign;
     for &entry in entries {
         let stream_scope_start = out.len();
@@ -470,6 +499,7 @@ fn read_streams(
             work_plane_inferred_axes.extend(part.work_plane_inferred_axes);
             direct_joint_origin_offsets.extend(part.direct_joint_origin_offsets);
             identity_joint_origins.extend(part.identity_joint_origins);
+            open_paths.extend(part.open_paths);
         }
         super::edge_flange::bind(
             ctx,
@@ -518,7 +548,12 @@ fn read_streams(
             &direct_joint_origin_offsets,
             &mut losses,
         );
-        bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..]);
+        bind_axial_assembly_operand_targets(
+            bytes,
+            &records,
+            &mut out[stream_scope_start..],
+            &mut losses,
+        );
         fill_identity_joint_origins(
             bytes,
             &mut out[stream_scope_start..],
@@ -532,7 +567,11 @@ fn read_streams(
             scan,
             &mut out[stream_scope_start..],
         )?;
-        bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
+        bind_reciprocal_hole_thread_suppression(
+            bytes,
+            &mut out[stream_scope_start..],
+            &mut losses,
+        )?;
         if mode == PrereqMode::FullDesign {
             let moves_to_components = body_owners.values().flatten().any(|owner| !owner.pastes());
             let removals = moves_to_components
@@ -558,12 +597,48 @@ fn read_streams(
             );
         }
     }
-    Ok(DecodedParameterScopes {
-        given_up,
-        scopes: out,
-        losses,
-        work_plane_inferred_axes,
+    Ok(StreamScopes {
+        decoded: DecodedParameterScopes {
+            given_up,
+            scopes: out,
+            losses,
+            work_plane_inferred_axes,
+        },
+        open_paths,
     })
+}
+
+fn join_position_paths(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    sources: &ParameterScopeSources<'_>,
+    entry: &cadmpeg_core::ContainerEntry,
+    scopes: &mut [DesignParameterScope],
+    mut open_paths: HashMap<String, super::position::OpenPaths>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    if open_paths.is_empty() {
+        return;
+    }
+    let Some(view) = scan.entry_view(&entry.name) else {
+        return;
+    };
+    let bytes = view.window();
+    let types = crate::design::decode::meta::stream_types_by_entity(sources.types, &entry.name);
+    for scope in scopes {
+        let Some(open) = open_paths.remove(&scope.id) else {
+            continue;
+        };
+        let Some(mut positions) = scope.captured_positions.take() else {
+            continue;
+        };
+        let set_aside =
+            super::position::join_paths(ctx, bytes, scope, &types, &mut positions, open);
+        losses.extend(super::position::assumptions(
+            bytes, scope, &types, &positions, set_aside,
+        ));
+        scope.captured_positions = Some(positions);
+    }
 }
 
 /// The records of each feature type that have no admitted scope. The type table
@@ -674,6 +749,7 @@ fn decode_header_chunk(
     let losses = &mut out.losses;
     let work_plane_inferred_axes = &mut out.work_plane_inferred_axes;
     let direct_joint_origin_offsets = &mut out.direct_joint_origin_offsets;
+    let open_paths = &mut out.open_paths;
     for header in headers {
         let type_guid = header
             .class_tag
@@ -846,22 +922,28 @@ fn decode_header_chunk(
         }
         if type_info.is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(super::position::TYPE_GUID))
         {
-            scope.captured_positions = super::position::decode(
+            let captured = super::position::decode(
                 ctx,
                 bytes,
                 records,
                 &scope,
                 stream_types,
                 stream_ctx.operation_base,
-            )?
-            .map(Box::new);
-            losses.extend(match &scope.captured_positions {
-                Some(positions) => {
-                    super::position::assumptions(bytes, &scope, stream_types, positions)
+            )?;
+            losses.extend(match &captured {
+                Some((_, open)) if !open.is_empty() => None,
+                Some((positions, _)) => {
+                    super::position::assumptions(bytes, &scope, stream_types, positions, false)
                 },
                 None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
                     "Position scope {} has no admitted captured-position envelope, or its rows, joints and paths exceed the retained budget; the decoder retains its native scope.", scope.id
                 ))),
+            });
+            scope.captured_positions = captured.map(|(positions, open)| {
+                if !open.is_empty() {
+                    open_paths.insert(scope.id.clone(), open);
+                }
+                Box::new(positions)
             });
         }
         let normal = super::super::patch::surface_patch_normal(bytes, &scope, type_info);
@@ -1561,29 +1643,45 @@ fn decode_header_chunk(
         }
         {
             let construction = component_insert_construction(bytes, records, &scope, losses)?;
-            let unresolved_placement = construction
+            let mut unresolved_placement = construction
                 .is_none()
                 .then(|| {
                     super::component_constructions::unresolved_component_insert_placement(
                         bytes, &scope,
                     )
                 })
-                .flatten()
-                .map(|mut placement| {
-                    placement.carrier_record_index =
-                        super::component_constructions::unresolved_component_insert_carrier(
-                            bytes, records, &scope,
-                        );
-                    placement
-                });
+                .flatten();
+            if let Some(placement) = &mut unresolved_placement {
+                if let Some((carrier, key)) =
+                    super::component_constructions::unresolved_component_insert_carrier(
+                        bytes, records, &scope,
+                    )?
+                {
+                    placement.carrier_record_index = Some(carrier);
+                    placement.occurrence_key = key;
+                }
+            }
             if let scope::DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
                 slot.construction = construction;
                 slot.unresolved_placement = unresolved_placement;
             }
+            losses.extend(super::component_constructions::assumed_occurrence_key(
+                bytes, records, &scope,
+            )?);
         }
         {
-            let construction =
+            let mut construction =
                 derived_instance::construction(ctx, bytes, records, &scope, component_occurrences)?;
+            if let Some(construction) = &mut construction {
+                construction.component_mirror = super::component_mirror::step(
+                    ctx,
+                    bytes,
+                    records,
+                    &scope,
+                    stream_types,
+                    construction,
+                )?;
+            }
             if let scope::DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
                 *slot = construction;
             }
@@ -1710,7 +1808,7 @@ fn sketch_scope_entity<'a>(
         })
         .collect::<Vec<_>>();
     if let [(entity, at)] = candidates.as_slice() {
-        return Some((entity, at + 1));
+        return Some((entity, at.checked_add(1)?));
     }
     let (entity, _) = candidates.first()?;
     if let Some(placement) = crate::design::decode::sketch::parse_scope_sketch_placement(
@@ -1729,7 +1827,7 @@ fn sketch_scope_entity<'a>(
                 .is_some_and(|suffix| placement_references.contains_key(&suffix))
         });
         if let (Some((entity, at)), None) = (shared.next(), shared.next()) {
-            return Some((entity, at + 1));
+            return Some((entity, at.checked_add(1)?));
         }
     }
     let mut plain = candidates.into_iter().filter_map(|(entity, _)| {
@@ -1740,7 +1838,7 @@ fn sketch_scope_entity<'a>(
         Some((entity, at))
     });
     match (plain.next(), plain.next()) {
-        (Some((entity, at)), None) => Some((entity, at + 1)),
+        (Some((entity, at)), None) => Some((entity, at.checked_add(1)?)),
         _ => None,
     }
 }
@@ -1948,9 +2046,24 @@ pub(crate) fn admit_history_bound_scope_variants(
                 continue;
             }
             _ => {
-                return Err(CodecError::Malformed(
-                    "Design scope record identity has unresolved duplicate envelopes".into(),
-                ));
+                let resolving = bound.iter().map(|(index, _)| *index);
+                let resolved = resolving.clone().collect::<HashSet<_>>();
+                let keep = resolving
+                    .max_by_key(|index| scopes[*index].byte_offset())
+                    .unwrap_or(later);
+                let envelope = |index: usize| ScopeEnvelopeFacts {
+                    byte_offset: scopes[index].byte_offset(),
+                    resolves: resolved.contains(&index),
+                    tail: stored_tail(&scopes[index]),
+                };
+                let others = indices.iter().copied().filter(|index| *index != keep);
+                superseded.assumed.push(AssumedScopeEnvelope {
+                    scope: scopes[keep].id.clone(),
+                    record_index: scopes[keep].record_index,
+                    kept: envelope(keep),
+                    others: others.map(envelope).collect(),
+                });
+                keep
             }
         };
         for index in indices {
@@ -1971,6 +2084,24 @@ pub(crate) fn admit_history_bound_scope_variants(
     }
     *scopes = retained;
     Ok(superseded)
+}
+
+fn spell_tail_flags(flags: scope::DesignScopeTailFlags) -> String {
+    let [first, second, third] = flags.stored_state();
+    format!(
+        "state={first}{second}{third}, no-result={}, rolled-back={}",
+        flags.no_result, flags.rolled_back
+    )
+}
+
+fn stored_tail(scope: &DesignParameterScope) -> String {
+    match (scope.tail_flags, scope.companion_suppressed) {
+        (Some(flags), _) => spell_tail_flags(flags),
+        (None, Some(suppressed)) => {
+            format!("companion suppression flag={}", u8::from(suppressed.value))
+        }
+        (None, None) => "none".to_owned(),
+    }
 }
 
 fn flags_only_group(
@@ -2001,20 +2132,8 @@ fn flags_only_group(
             companion,
         )
     };
-    let spell = |flags: scope::DesignScopeTailFlags| {
-        let [first, second, third] = flags.stored_state();
-        format!(
-            "state={first}{second}{third}, no-result={}, rolled-back={}",
-            flags.no_result, flags.rolled_back
-        )
-    };
     let companion =
         |scope: &DesignParameterScope| scope.companion_suppressed.map(|flag| flag.value);
-    let spell_scope = |scope: &DesignParameterScope| match (scope.tail_flags, companion(scope)) {
-        (Some(flags), _) => spell(flags),
-        (None, Some(suppressed)) => format!("companion suppression flag={}", u8::from(suppressed)),
-        (None, None) => "none".to_owned(),
-    };
     let kept_flags = values(
         kept.tail_flags.or(carried.map(|(_, flags)| flags)),
         companion(kept),
@@ -2022,15 +2141,15 @@ fn flags_only_group(
     let kept_clause = match (kept.tail_flags, carried) {
         (Some(_), _) => format!(
             "the decoder kept {} from its later envelope at byte {kept_at}",
-            spell_scope(kept)
+            stored_tail(kept)
         ),
         (None, Some((at, flags))) => format!(
             "its later envelope at byte {kept_at} stores no tail state, so the decoder kept {} from the earlier envelope at byte {at}",
-            spell(flags)
+            spell_tail_flags(flags)
         ),
         (None, None) if kept.companion_suppressed.is_some() => format!(
             "the decoder kept {} from its later envelope at byte {kept_at}",
-            spell_scope(kept)
+            stored_tail(kept)
         ),
         (None, None) => format!(
             "its later envelope at byte {kept_at} stores no tail state, and no earlier envelope stores it before that byte"
@@ -2041,7 +2160,7 @@ fn flags_only_group(
         .filter(|index| **index != keep)
         .map(|index| &scopes[*index])
         .filter(|scope| values(scope.tail_flags, companion(scope)) != kept_flags)
-        .map(|scope| format!("at byte {}, {}", scope.byte_offset(), spell_scope(scope)))
+        .map(|scope| format!("at byte {}, {}", scope.byte_offset(), stored_tail(scope)))
         .collect::<Vec<_>>();
     let others = if differing.is_empty() {
         String::new()
@@ -2059,10 +2178,29 @@ fn flags_only_group(
     (carried.map(|(_, flags)| flags), note)
 }
 
+/// A record with several envelopes of which the file selects none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssumedScopeEnvelope {
+    pub(crate) scope: String,
+    pub(crate) record_index: u32,
+    pub(crate) kept: ScopeEnvelopeFacts,
+    pub(crate) others: Vec<ScopeEnvelopeFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ScopeEnvelopeFacts {
+    pub(crate) byte_offset: u64,
+    /// Whether the envelope resolves to one ASM transition.
+    pub(crate) resolves: bool,
+    /// The tail flags that the envelope stores, as text.
+    pub(crate) tail: String,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SupersededScopeEnvelopes {
     pub(crate) primary_indexed: usize,
     pub(crate) tail_flags: Vec<String>,
+    pub(crate) assumed: Vec<AssumedScopeEnvelope>,
 }
 
 impl SupersededScopeEnvelopes {
@@ -2072,11 +2210,30 @@ impl SupersededScopeEnvelopes {
             "{} duplicate feature scope envelope(s) differ from the primary-indexed envelope of their record and were not decoded.",
             self.primary_indexed
         )));
-        primary_indexed.into_iter().chain(
-            self.tail_flags
-                .iter()
-                .map(move |note| code.note(note.clone())),
-        )
+        let assumed = self.assumed.iter().map(move |group| {
+            let spell = |envelope: &ScopeEnvelopeFacts| {
+                let transition = if envelope.resolves {
+                    "resolves to one ASM transition"
+                } else {
+                    "does not resolve to one ASM transition"
+                };
+                format!(
+                    "at byte {} ({transition}; tail flags: {})",
+                    envelope.byte_offset, envelope.tail
+                )
+            };
+            let others = group.others.iter().map(spell).collect::<Vec<_>>();
+            code.note(format!(
+                "{} (record {}) has several envelopes, and neither one ASM transition nor one primary record frame selects one. The envelope {} is assumed, with the tail flags that it stores; not decoded: {} (DR-1005).",
+                group.scope,
+                group.record_index,
+                spell(&group.kept),
+                others.join("; ")
+            ))
+        });
+        let tail_flags = self.tail_flags.iter();
+        let tail_flags = tail_flags.map(move |note| code.note(note.clone()));
+        primary_indexed.into_iter().chain(tail_flags).chain(assumed)
     }
 }
 
@@ -2106,14 +2263,16 @@ fn envelopes_differing_from(
             )
         })
     };
-    let mut differing = 0;
+    let mut differing = 0_usize;
     for &index in indices {
         if index != keep
             && (states(index) != states(keep)
                 || compare_scope_variant_payloads(ctx, &scopes[keep], &scopes[index])?
                     != EnvelopeComparison::Equivalent)
         {
-            differing += 1;
+            differing = differing.checked_add(1).ok_or_else(|| {
+                CodecError::Malformed("Design scope envelope count overflows".into())
+            })?;
         }
     }
     Ok(differing)
@@ -2322,15 +2481,18 @@ fn unparsed_rigid_group_frame(
     let start = usize::try_from(byte_offset).ok()?;
     let paired =
         records.first_at_or_after(start.checked_add(ordinary::ZERO_RUN_8)?, record_index)?;
-    let stride = ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE;
-    let typed_tail = crate::layout::assembly_typed_rigid_group_scope::LEN
-        - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL;
+    let stride = const { ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE };
+    let typed_tail = const {
+        crate::layout::assembly_typed_rigid_group_scope::LEN
+            - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL
+    };
     let known_tail = OrdinaryRigidGroupTail::lengths()
         .chain([typed_tail])
         .find_map(|tail_length| {
             let kind_end = paired.checked_sub(tail_length)?;
-            let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
-            let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
+            let kind_at = kind_end.checked_sub(const { ordinary::SCOPE_TAIL - ordinary::KIND })?;
+            let table =
+                kind_at.checked_sub(const { ordinary::KIND - ordinary::REFERENCE_COUNT })?;
             if table < start.checked_add(ordinary::ZERO_RUN_8)?
                 || View::u32_le_at(bytes, table)? != 0
             {
@@ -2340,10 +2502,15 @@ fn unparsed_rigid_group_frame(
             if kind != "As-built" || end != kind_end {
                 return None;
             }
-            let guid_at =
-                kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
+            let guid_at = kind_at.checked_sub(
+                const {
+                    ordinary::KIND
+                        - ordinary::JOINT_REFERENCE
+                        - (ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE)
+                },
+            )?;
             let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
-            let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
+            let padding = const { ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150 };
             (guid_end.checked_add(padding)? == table && zeros_in(bytes, guid_end..table))
                 .then_some(tail_length)
         });
@@ -2357,7 +2524,7 @@ fn unparsed_rigid_group_frame(
     )
     .is_some()
     {
-        0
+        0_usize
     } else if cadmpeg_f3d_native::bytes::local_reference_target(
         bytes,
         start.checked_add(alternate::PATHLESS_LOCATOR_REFERENCE)?,
@@ -2365,7 +2532,7 @@ fn unparsed_rigid_group_frame(
     )
     .is_some()
     {
-        alternate::PATHLESS_LOCATOR_REFERENCE - ordinary::PATHLESS_LOCATOR_REFERENCE
+        const { alternate::PATHLESS_LOCATOR_REFERENCE - ordinary::PATHLESS_LOCATOR_REFERENCE }
     } else {
         return None;
     };
@@ -2413,10 +2580,14 @@ fn unparsed_rigid_group_frame(
             ..start
                 .checked_add(ordinary::LOCATOR_COUNT)?
                 .checked_add(prologue_shift)?,
-    ) || (0..members).any(|member| !target(first + member * stride))
-        || !target(joint)
+    ) || (0_usize..members).any(|member| {
+        member
+            .checked_mul(stride)
+            .and_then(|delta| first.checked_add(delta))
+            .is_none_or(|at| !target(at))
+    }) || !target(joint)
         || crate::design::decode::text::fixed_guid_end(bytes, joint.checked_add(stride)?)?
-            .checked_add(ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150)?
+            .checked_add(const { ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150 })?
             != table
         || !zeros_in(
             bytes,
@@ -2452,12 +2623,15 @@ pub(in crate::design::decode) enum ItemForm {
 impl ItemForm {
     pub(in crate::design::decode) fn of(meta: &crate::metastream::MetaStream) -> Option<Self> {
         let version = |guid: &str| {
-            let mut rows = meta.types.iter().filter(|row| {
-                row.module == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && row.is_type(guid)
-            });
-            let version = rows.next()?.version;
-            rows.next().is_none().then_some(version)
+            crate::metastream::sole_type_version(
+                meta.types
+                    .iter()
+                    .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+                (
+                    guid,
+                    Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION),
+                ),
+            )
         };
         match (
             version(super::position::OPERATION_BASE_TYPE_GUID)?,
@@ -2482,15 +2656,18 @@ pub(in crate::design::decode) fn item_tail_flags(
     let tail = bytes.get(kind_end..paired_at)?;
     let label = tail_label(tail, 0).map_or(0, |(label, _)| label.encode_utf16().count());
     let plain = |length: usize| {
-        (tail.len() == length + 2 * label)
-            .then(|| plain_scope_tail(bytes, kind_end, paired_at, None))
-            .flatten()
-            .map(|tail| tail.state)
+        (label
+            .checked_mul(2)
+            .and_then(|label_bytes| length.checked_add(label_bytes))
+            == Some(tail.len()))
+        .then(|| plain_scope_tail(bytes, kind_end, paired_at, None))
+        .flatten()
+        .map(|tail| tail.state)
     };
     let at = match form {
         ItemForm::Unslotted => typed_scope_tail(bytes, kind_end, paired_at, false, label)
             .or_else(|| unslotted_scope_tail(tail, label)),
-        ItemForm::Slotted => plain(crate::layout::unslotted_item_tail::LEN + 1),
+        ItemForm::Slotted => plain(const { crate::layout::unslotted_item_tail::LEN + 1 }),
         ItemForm::Marked => plain(named_tail::LEN),
     }?;
     scope::DesignScopeTailFlags::read(
@@ -2512,13 +2689,15 @@ pub(super) fn is_item_tail(bytes: &[u8], kind_end: usize, paired_at: usize) -> b
 /// of `label` code units.
 fn unslotted_scope_tail(tail: &[u8], label: usize) -> Option<TailStateAt> {
     use crate::layout::unslotted_item_tail as unslotted;
-    if tail.len() != unslotted::LEN + 2 * label {
+    let label_bytes = label.checked_mul(2)?;
+    if tail.len() != unslotted::LEN.checked_add(label_bytes)? {
         return None;
     }
-    let (before, after) = tail.split_at(unslotted::PREVIOUS_HISTORY_STATE_ID + 2 * label);
+    let (before, after) =
+        tail.split_at(unslotted::PREVIOUS_HISTORY_STATE_ID.checked_add(label_bytes)?);
     let slotted = [before, &[0], after].concat();
     let mut at = plain_scope_tail(&slotted, 0, slotted.len(), None)?.state;
-    at.flags -= 1;
+    at.flags = at.flags.checked_sub(1)?;
     Some(at)
 }
 
@@ -2536,22 +2715,26 @@ fn typed_scope_tail(
     let tail = bytes.get(kind_end..paired_at)?;
     let label = label_units.checked_mul(2)?;
     let first = typed_tail::FIRST_REFERENCE.checked_add(label)?;
-    let shift =
-        label + usize::from(extended) * cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
+    let shift = label.checked_add(
+        usize::from(extended).checked_mul(cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN)?,
+    )?;
+    let state_bytes = typed_tail::STATE_BYTES.checked_add(label)?;
     let counts = if label_units == 0 {
         tail.get(typed_tail::ZERO_WORD..typed_tail::STATE_BYTES)? == [0; 12]
     } else {
-        tail_label(tail, 0)?.1 == typed_tail::ZERO_COUNT + label
-            && tail.get(typed_tail::ZERO_COUNT + label..typed_tail::STATE_BYTES + label)? == [0; 4]
+        let zero_count = typed_tail::ZERO_COUNT.checked_add(label)?;
+        tail_label(tail, 0)?.1 == zero_count && tail.get(zero_count..state_bytes)? == [0; 4]
     };
-    let state = tail.get(typed_tail::STATE_BYTES + label..first)?;
-    let no_result = *tail.get(typed_tail::NO_RESULT_FLAG + shift)?;
-    let rolled_back = *tail.get(typed_tail::ROLLED_BACK_FLAG + shift)?;
-    let closing = typed_tail::THIRD_ZERO_RUN_2 + shift;
-    let closed = if tail.len() == typed_tail::LEN + shift {
+    let state = tail.get(state_bytes..first)?;
+    let no_result_at = typed_tail::NO_RESULT_FLAG.checked_add(shift)?;
+    let no_result = *tail.get(no_result_at)?;
+    let rolled_back = *tail.get(typed_tail::ROLLED_BACK_FLAG.checked_add(shift)?)?;
+    let closing = typed_tail::THIRD_ZERO_RUN_2.checked_add(shift)?;
+    let base_len = typed_tail::LEN.checked_add(shift)?;
+    let closed = if tail.len() == base_len {
         tail.get(closing..)? == [0; 2]
     } else {
-        tail.len() == typed_tail::LEN + shift + TYPED_CLOSING_REFERENCE_EXTRA
+        tail.len() == base_len.checked_add(TYPED_CLOSING_REFERENCE_EXTRA)?
             && target(tail, closing).is_some()
             && tail.last() == Some(&0)
     };
@@ -2561,12 +2744,17 @@ fn typed_scope_tail(
         && rolled_back <= 1
         && (no_result == 1 || state == [0; 3])
         && target(tail, first).is_some()
-        && (!extended || target(tail, typed_tail::PREVIOUS_HISTORY_STATE_ID + label).is_some())
-        && target(tail, typed_tail::SECOND_REFERENCE + shift).is_some()
-        && target(tail, typed_tail::THIRD_REFERENCE + shift).is_some())
+        && (!extended
+            || target(
+                tail,
+                typed_tail::PREVIOUS_HISTORY_STATE_ID.checked_add(label)?,
+            )
+            .is_some())
+        && target(tail, typed_tail::SECOND_REFERENCE.checked_add(shift)?).is_some()
+        && target(tail, typed_tail::THIRD_REFERENCE.checked_add(shift)?).is_some())
     .then_some(TailStateAt {
-        state: typed_tail::STATE_BYTES + label,
-        flags: typed_tail::NO_RESULT_FLAG + shift,
+        state: state_bytes,
+        flags: no_result_at,
     })
 }
 
@@ -2644,7 +2832,8 @@ fn parse_registered_parameter_scope(
 ) -> Result<Option<ParsedScope>, CodecError> {
     (|| {
         let start = usize::try_from(byte_offset).ok()?;
-        let paired_at = records.first_at_or_after(start.checked_add(11)?, record_index)?;
+        let table_start = start.checked_add(11)?;
+        let paired_at = records.first_at_or_after(table_start, record_index)?;
         let paste_prefix = type_guid
             .and_then(|guid| family::paste_scope_prefix(guid, bytes.get(..paired_at)?, start));
         let paste_table_at = paste_prefix.as_ref().map(|(table_at, _)| *table_at);
@@ -2662,7 +2851,7 @@ fn parse_registered_parameter_scope(
         let mut named_candidate = None;
         let mut named_ambiguous = false;
         let kind_scan_end = paired_at.checked_sub(72)?;
-        let kind_offsets = (start.checked_add(11)?..paired_at)
+        let kind_offsets = (table_start..paired_at)
             .rev()
             .take(SCOPE_NAME_SCAN_LEN)
             .rev()
@@ -2709,8 +2898,8 @@ fn parse_registered_parameter_scope(
                 .as_ref()
                 .map_or(kind.as_str(), scope::DesignFeatureKind::as_str);
             if move_face_frame
-                && !at.checked_sub(4).is_some_and(|end| {
-                    (start + 11..end).any(|count_at| {
+                && at.checked_sub(4).is_none_or(|end| {
+                    !(table_start..end).any(|count_at| {
                         View::u32_le_at(bytes, count_at)
                             .and_then(|count| usize::try_from(count).ok())
                             .is_some_and(|count| {
@@ -2746,14 +2935,19 @@ fn parse_registered_parameter_scope(
             // form and moves every later offset by two bytes per code unit.
             let label_units = tail_label(bytes.get(..paired_at)?, kind_end)
                 .map_or(0, |(label, _)| label.encode_utf16().count());
-            let Some(unlabeled_length) = tail_length.checked_sub(label_units * 2) else {
+            let Some(unlabeled_length) = label_units
+                .checked_mul(2)
+                .and_then(|label_bytes| tail_length.checked_sub(label_bytes))
+            else {
                 continue;
             };
             if kind != "Canvas"
                 && typed_scope_previous_history_offset(kind, unlabeled_length).is_some()
             {
                 let extended = unlabeled_length
-                    == typed_tail::LEN + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
+                    == const {
+                        typed_tail::LEN + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
+                    };
                 let form = if extended {
                     ScopeTailForm::TypedExtended
                 } else {
@@ -2812,7 +3006,8 @@ fn parse_registered_parameter_scope(
             return None;
         }
         let type_family = type_family.filter(|_| {
-            paste_table_at.is_none_or(|table_at| table_at.checked_add(4 + 11 + 4) == Some(kind_at))
+            paste_table_at
+                .is_none_or(|table_at| table_at.checked_add(const { 4 + 11 + 4 }) == Some(kind_at))
         });
         let kind = scope_feature_kind(&kind_text, type_family.as_ref())?;
         let source_kind =
@@ -2822,7 +3017,10 @@ fn parse_registered_parameter_scope(
             let (value, _) = tail_label(bytes.get(..paired_at)?, kind_end)?;
             Some(cadmpeg_f3d_native::records::identity::Located {
                 value,
-                offset: u64::try_from(kind_end.checked_add(named_tail::LABEL_LENGTH + 4)?).ok()?,
+                offset: u64::try_from(
+                    kind_end.checked_add(const { named_tail::LABEL_LENGTH + 4 })?,
+                )
+                .ok()?,
             })
         } else {
             None
@@ -2845,7 +3043,7 @@ fn parse_registered_parameter_scope(
         ) || typed_canvas;
         let stride = local_reference_len(typed_references);
         let mut reference_table = None;
-        for count_at in start + 11..reference_table_end {
+        for count_at in table_start..reference_table_end {
             let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
             let empty_position_table = kind.as_str() == super::position::KIND
                 && history_state_id.is_none()
@@ -2884,7 +3082,7 @@ fn parse_registered_parameter_scope(
         }
         if reference_table.is_none() && kind == scope::DesignFeatureKind::AsBuilt {
             use crate::layout::assembly_rigid_as_built_scope as ordinary;
-            let guid_padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
+            let guid_padding = const { ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150 };
             let frame_length = u64::try_from(paired_at.checked_sub(start)?).ok()?;
             let layout = RigidGroupLayout::new(frame_length, u64::try_from(tail_length).ok()?)?;
             let typed = layout.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
@@ -3365,56 +3563,67 @@ fn reciprocal_hole_members(
     const HISTORY_RUN: usize = 20;
     let reference = |at| super::shared_frames::marked_record_reference(tail, at);
     let flag = |at| tail.get(at).is_some_and(|byte| *byte <= 1);
-    let self_at = count_at.checked_add(hole_tail::SELF_REFERENCE - hole_tail::MEMBER_COUNT)?;
+    let self_at =
+        count_at.checked_add(const { hole_tail::SELF_REFERENCE - hole_tail::MEMBER_COUNT })?;
     let thread = match View::u32_le_at(tail, count_at)? {
         1 => None,
-        2 => Some(reference(self_at + REFERENCE).filter(|thread| *thread > 3 && *thread != hole)?),
+        2 => Some(
+            reference(self_at.checked_add(REFERENCE)?)
+                .filter(|thread| *thread > 3 && *thread != hole)?,
+        ),
         _ => return None,
     };
-    let members_end = self_at + REFERENCE * (1 + usize::from(thread.is_some()));
+    let member_slots = 1_usize.checked_add(usize::from(thread.is_some()))?;
+    let members_end = self_at.checked_add(REFERENCE.checked_mul(member_slots)?)?;
     if reference(self_at)? != hole
         || tail.get(members_end) != Some(&0)
-        || !flag(members_end + 1)
-        || tail.get(members_end + 2) != Some(&0)
+        || !flag(members_end.checked_add(1)?)
+        || tail.get(members_end.checked_add(2)?) != Some(&0)
     {
         return None;
     }
-    let first_at = members_end + FLAG_RUN;
+    let first_at = members_end.checked_add(FLAG_RUN)?;
     let first = reference(first_at)?;
     if thread.is_some_and(|thread| thread.checked_sub(1) != Some(first)) {
         return None;
     }
-    let after_first = first_at + REFERENCE;
+    let after_first = first_at.checked_add(REFERENCE)?;
     let history_at = match tail.get(after_first)? {
-        0 => after_first + 1,
+        0 => after_first.checked_add(1)?,
         _ => {
             reference(after_first)?;
-            after_first + REFERENCE
+            after_first.checked_add(REFERENCE)?
         }
     };
-    let duration = View::f64_le_at(tail, history_at + 8)?;
-    let second_at = history_at + HISTORY_RUN;
-    let marker_at = second_at + REFERENCE;
+    let duration = View::f64_le_at(tail, history_at.checked_add(8)?)?;
+    let second_at = history_at.checked_add(HISTORY_RUN)?;
+    let marker_at = second_at.checked_add(REFERENCE)?;
+    let marker_len_ok = marker_at
+        .checked_add(marked_tail_end::LEN)
+        .is_some_and(|expected| tail.len() == expected);
+    let marker_byte_ok = marker_at
+        .checked_add(marked_tail_end::MARKER)
+        .and_then(|at| tail.get(at))
+        == Some(&marked_tail_end::MARKER_VALUE);
     let marker = usize::from(
-        suppression_padding == 1
-            && thread.is_some()
-            && tail.len() == marker_at + marked_tail_end::LEN
-            && tail.get(marker_at + marked_tail_end::MARKER)
-                == Some(&marked_tail_end::MARKER_VALUE),
+        suppression_padding == 1 && thread.is_some() && marker_len_ok && marker_byte_ok,
     );
-    let flag_at = marker_at + marker * marked_tail_end::SECOND_SUPPRESSION_FLAG;
-    let third_at = flag_at + 1 + suppression_padding;
-    let closing_at = third_at + REFERENCE;
+    let flag_at =
+        marker_at.checked_add(marker.checked_mul(marked_tail_end::SECOND_SUPPRESSION_FLAG)?)?;
+    let flag_end = flag_at.checked_add(1)?;
+    let third_at = flag_end.checked_add(suppression_padding)?;
+    let closing_at = third_at.checked_add(REFERENCE)?;
+    let closing_end = closing_at.checked_add(REFERENCE)?;
     (duration.is_finite()
         && duration >= 0.0
         && reference(second_at)? == first.checked_sub(1)?
         && flag(flag_at)
-        && zeros_in(tail, flag_at + 1..third_at)
+        && zeros_in(tail, flag_end..third_at)
         && reference(third_at)? == first.checked_sub(2)?
         && reference(closing_at)? == hole
-        && tail.get(closing_at + REFERENCE) == Some(&0)
-        && tail.len() == closing_at + REFERENCE + 1)
-        .then_some(history_at)
+        && tail.get(closing_end) == Some(&0)
+        && tail.len() == closing_end.checked_add(1)?)
+    .then_some(history_at)
 }
 
 fn reciprocal_hole_flags(bytes: &[u8], scope: &DesignParameterScope) -> Option<[(u64, u8); 2]> {
@@ -3446,7 +3655,7 @@ fn bind_reciprocal_hole_thread_suppression(
     bytes: &[u8],
     scopes: &mut [DesignParameterScope],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Result<(), CodecError> {
     let members = scopes
         .iter()
         .filter(|scope| scope.companion_suppressed.is_some())
@@ -3476,10 +3685,20 @@ fn bind_reciprocal_hole_thread_suppression(
             bound = true;
             if let Some(Some((named, true, false))) = forms.get(&thread) {
                 if ambiguous_thread_flag_hole(bytes, scope) == Some(*named) {
-                    let first_at = scope.feature_ordinal_offset()
-                        + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
-                    let marked_at = scope.feature_ordinal_offset()
-                        + u64_from_index(super::thread::MARKED_ACTIVE_FLAG);
+                    let first_at = scope
+                        .feature_ordinal_offset()
+                        .checked_add(u64_from_index(
+                            crate::layout::thread_hole_companion_tail::FLAGS,
+                        ))
+                        .ok_or_else(|| {
+                            CodecError::malformed("Thread companion flag offset overflow")
+                        })?;
+                    let marked_at = scope
+                        .feature_ordinal_offset()
+                        .checked_add(u64_from_index(super::thread::MARKED_ACTIVE_FLAG))
+                        .ok_or_else(|| {
+                            CodecError::malformed("Thread marked active flag offset overflow")
+                        })?;
                     scope.companion_suppressed =
                         Some(cadmpeg_f3d_native::records::identity::Located {
                             value: false,
@@ -3520,8 +3739,12 @@ fn bind_reciprocal_hole_thread_suppression(
         let Some(named) = ambiguous_thread_flag_hole(bytes, scope) else {
             continue;
         };
-        let flag_at = scope.feature_ordinal_offset()
-            + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
+        let flag_at = scope
+            .feature_ordinal_offset()
+            .checked_add(u64_from_index(
+                crate::layout::thread_hole_companion_tail::FLAGS,
+            ))
+            .ok_or_else(|| CodecError::malformed("Thread companion flag offset overflow"))?;
         let tails = match forms.get(&scope.record_index) {
             None => "no reciprocal Hole tail names the Thread".to_owned(),
             Some(None) => "the reciprocal Hole tails that name the Thread differ".to_owned(),
@@ -3536,6 +3759,7 @@ fn bind_reciprocal_hole_thread_suppression(
             scope.id,
         )));
     }
+    Ok(())
 }
 
 /// The Hole that a Thread scope's companion tail names when the tail stores
@@ -3560,7 +3784,7 @@ fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
         && typed_canvas_reference(
             tail,
             typed_canvas_tail::FIRST_COMPANION,
-            "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
+            crate::design::registrations::TRACKED_RESULTS_TABLE.guid,
         )
         .is_some_and(|index| index != 0)
         && View::u32_le_at(tail, typed_canvas_tail::HISTORY_STATE) == Some(u32::MAX)
@@ -3601,7 +3825,7 @@ fn typed_canvas_references(bytes: &[u8], count_at: usize) -> Option<Vec<Located<
         .iter()
         .enumerate()
         .map(|(ordinal, guid)| {
-            let marker = first.checked_add(ordinal * local_reference_len(true))?;
+            let marker = first.checked_add(ordinal.checked_mul(local_reference_len(true))?)?;
             Some(Located {
                 value: typed_canvas_reference(bytes, marker, guid)?,
                 offset: u64_from_index(marker.checked_add(1)?),
@@ -3644,7 +3868,8 @@ fn plain_reference(
 ) -> Option<cadmpeg_f3d_native::records::identity::Located<u32>> {
     let start = *cursor;
     let reference = item_tail::reference(bytes, cursor)?;
-    (reference.inline_type.is_none() && *cursor - start == 11).then_some(reference.record)
+    (reference.inline_type.is_none() && cursor.checked_sub(start) == Some(11))
+        .then_some(reference.record)
 }
 
 pub(in crate::design::decode) fn tail_label(
@@ -3690,7 +3915,7 @@ fn plain_scope_tail(
         return None;
     }
     let state_at = cursor;
-    cursor = cursor.checked_add(named_tail::FIRST_REFERENCE - named_tail::STATE_BYTES)?;
+    cursor = cursor.checked_add(const { named_tail::FIRST_REFERENCE - named_tail::STATE_BYTES })?;
     let state = bytes.get(state_at..cursor)?;
     plain_reference(bytes, &mut cursor)?;
     // The form with byte `1` before the flags stores a slot. The form without
@@ -3698,13 +3923,19 @@ fn plain_scope_tail(
     // closing form of an `Assemble` scope. A labeled tail and that form can
     // store a reference in the slot or omit the slot. An unlabeled tail with
     // either is a fixed tail.
-    sole(ItemClosingForm::all().filter_map(|form| {
+    let state_offset = state_at.checked_sub(kind_end)?;
+    let mut found = None;
+    for form in ItemClosingForm::all() {
         let slotless = form.slot == OptionalTailReference::Absent;
         if (form.marked && slotless) || (!form.second_epoch && !labeled) {
-            return None;
+            continue;
         }
-        let tail = form.read(bytes, cursor)?;
-        let own = tail.own(bytes).ok()?;
+        let Some(tail) = form.read(bytes, cursor) else {
+            continue;
+        };
+        let Ok(own) = tail.own(bytes) else {
+            continue;
+        };
         let references = [
             tail.middle,
             Some(tail.companion),
@@ -3716,7 +3947,7 @@ fn plain_scope_tail(
             .flatten()
             .any(|reference| reference.inline_type.is_some())
         {
-            return None;
+            continue;
         }
         let closing = own.map(|own| own.record);
         let assemble_closing = || {
@@ -3730,11 +3961,12 @@ fn plain_scope_tail(
             && closing.is_none()
             && (labeled || form.slot == OptionalTailReference::Null);
         if !(form.marked || bare || assemble_closing())
-            || (*bytes.get(tail.flags)? == 0 && *state != [0; 3])
+            || (bytes.get(tail.flags) == Some(&0) && *state != [0; 3])
+            || bytes.get(tail.flags).is_none()
         {
-            return None;
+            continue;
         }
-        Some(PlainScopeTail {
+        let next = PlainScopeTail {
             references: scope::DesignNamedScopeReferences {
                 associated: associated.clone(),
                 middle: tail.middle.map(|middle| middle.record),
@@ -3742,11 +3974,15 @@ fn plain_scope_tail(
             },
             previous_history_state_id: tail.preceding.checked_sub(kind_end)?,
             state: TailStateAt {
-                state: state_at.checked_sub(kind_end)?,
+                state: state_offset,
                 flags: tail.flags.checked_sub(kind_end)?,
             },
-        })
-    }))
+        };
+        if found.replace(next).is_some() {
+            return None;
+        }
+    }
+    found
 }
 
 pub(super) fn end_anchored_scope_tail(
@@ -3761,11 +3997,11 @@ pub(super) fn end_anchored_scope_tail(
     let tail = bytes.get(kind_end..)?;
     if let Some(references) = tail
         .len()
-        .checked_sub(2 * MARKED_REFERENCE_LEN)
+        .checked_sub(const { 2 * MARKED_REFERENCE_LEN })
         .and_then(|at| tail.get(at..))
     {
         if mirror_operands
-            && references.len() == 2 * MARKED_REFERENCE_LEN
+            && references.len() == const { 2 * MARKED_REFERENCE_LEN }
             && references
                 .chunks_exact(MARKED_REFERENCE_LEN)
                 .all(|reference| {
@@ -3790,13 +4026,14 @@ pub(super) fn end_anchored_scope_tail(
     let flag = |at: usize| bytes.get(at).is_some_and(|flag| *flag <= 1);
     let mut cursor = no_result_at.checked_add(suffix::TIMESTAMP_REFERENCE)?;
     plain_reference(bytes, &mut cursor)?;
+    let flags = no_result_at.checked_sub(kind_end)?;
     (flag(no_result_at)
-        && flag(no_result_at + suffix::ROLLED_BACK)
+        && flag(no_result_at.checked_add(suffix::ROLLED_BACK)?)
         && bytes.get(cursor..)? == [0; 2]
         && (bytes.get(no_result_at) == Some(&1) || state == [0; 3]))
-        .then(|| TailStateAt {
+        .then_some(TailStateAt {
             state: named_tail::STATE_BYTES,
-            flags: no_result_at - kind_end,
+            flags,
         })
 }
 

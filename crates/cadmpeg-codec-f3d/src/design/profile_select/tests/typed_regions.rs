@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 
 mod absent_curves;
 mod compact_binding;
 mod compact_exterior;
+mod construction_rings;
 mod kind_zero_rings;
 mod lengthened_lines;
 mod lost_member_binding;
+mod moved_divider;
 mod new_body_sections;
 mod own_rings;
 mod placed_profile;
 mod ring_before_cap;
+mod separate_operands;
 mod transition_rings;
-mod union_groups;
+pub(super) mod union_groups;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };
@@ -287,7 +291,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
     let mut arrangement_resolution = path_resolution;
     arrangement_resolution.profile_curves = &arrangement_selections;
     let work = ProfileGeometryWork::new();
-    let scope_histories = HashMap::new();
+    let scope_histories = ScopeHistories::default();
     crate::test_support::with_decode_context(|ctx| {
         let scoped = ExtrudeProfileResolution {
             entities: &entities,
@@ -414,6 +418,14 @@ fn a_selection_with_a_curve_without_an_entity_names_its_other_curves() {
 fn typed_region_scope(
     regions: &[serde_json::Value],
 ) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
+    typed_part_scope(regions, &[])
+}
+
+/// As [`typed_region_scope`], where the regions are divided into `parts`.
+fn typed_part_scope(
+    regions: &[serde_json::Value],
+    parts: &[serde_json::Value],
+) -> cadmpeg_f3d_native::records::feature::scope::DesignParameterScope {
     use cadmpeg_f3d_native::records::feature::scope::{
         DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
     };
@@ -425,7 +437,7 @@ fn typed_region_scope(
             "entity_reference_offset": 100, "paired_class_tag": "265", "paired_byte_offset": 200,
             "region_selection": {
                 "record_index": 13, "byte_offset": 300, "class_tag": "302", "region_count_offset": 336,
-                "regions": regions,
+                "regions": regions, "atomic_regions": parts,
                 "companion_class_tag": "260", "companion_byte_offset": 700,
             }
         }),
@@ -493,6 +505,33 @@ fn bind_changed_region(
     bool,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    let shapes = (shapes, &[][..]);
+    bind_changed_sketch(
+        work,
+        shapes,
+        profile,
+        states,
+        scope,
+        linear_tolerance,
+        change,
+    )
+}
+
+/// As [`bind_changed_region`], where the curves `construction` are construction
+/// geometry.
+fn bind_changed_sketch(
+    work: &ProfileGeometryWork,
+    (shapes, construction): (&[(u64, SketchGeometry)], &[u64]),
+    profile: &[u64],
+    states: Vec<crate::test_support::history::State>,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    linear_tolerance: f64,
+    change: impl FnOnce(&mut crate::design::extrusions::Extrusion<'_>),
+) -> (
+    crate::design::profiles::ProfileRef,
+    bool,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     use crate::design::profile_select::{
         bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
         SketchCurveSelectionResolution,
@@ -508,11 +547,13 @@ fn bind_changed_region(
     let entities = shapes
         .iter()
         .map(|(id, geometry)| {
-            SketchEntity::new(
+            let mut entity = SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, *id, 0),
                 sketch_id.clone(),
                 geometry.clone(),
-            )
+            );
+            entity.construction = construction.contains(id);
+            entity
         })
         .collect::<Vec<_>>();
     let sketches = [Sketch {
@@ -550,7 +591,7 @@ fn bind_changed_region(
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &[],
+                    groups: &crate::design::scope_members::ScopeGroups::of(&[]),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &[],
@@ -567,7 +608,7 @@ fn bind_changed_region(
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &histories,
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance,
                     angular_tolerance: 1.0e-9,
                     profile_work: work,

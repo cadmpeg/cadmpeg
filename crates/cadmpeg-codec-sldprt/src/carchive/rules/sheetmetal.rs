@@ -1,7 +1,9 @@
 //! The sheet-metal rules: flat patterns and their per-body data, fold transform data, bends and
 //! their bend line records, and the edges of a multiple-edge flange.
 
-use super::super::reader::{bad, Ptr, Reader, Res, WalkedEntity, V};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::super::reader::{bad, FixedFace, Ptr, Reader, Res, V};
 use super::feature::{
     f64s, feature, framed_tail_from, isblob, isclass, list, next_object_within, objat, ptrs, u32s,
     BLOB_MARK, FRAME_REACH, PMARK,
@@ -22,13 +24,20 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     if r.p >= r.len() {
         return Ok(n);
     }
-    if isclass(r, r.p + FLAT_PATTERN_MARK_AT, PMARK)? {
+    if r.p
+        .checked_add(FLAT_PATTERN_MARK_AT)
+        .is_some_and(|at| isclass(r, at, PMARK).unwrap_or(false))
+    {
         r.skip(FLAT_PATTERN_MARK_AT);
         r.ptr(Some(PMARK))?;
-        let Some(at) = (r.p..r.p + FLAT_PATTERN_HEAD).find(|&q| {
-            r.zeros(r.p, q - r.p)
+        let reach =
+            r.p.checked_add(FLAT_PATTERN_HEAD)
+                .ok_or_else(|| bad("flat pattern head reach"))?;
+        let Some(at) = (r.p..reach).find(|&q| {
+            q.checked_sub(r.p).is_some_and(|len| r.zeros(r.p, len))
                 && r.eq(q, &[0, 0])
-                && isclass(r, q + 2, &["moCompFeature_c"]).unwrap_or(false)
+                && q.checked_add(2)
+                    .is_some_and(|next| isclass(r, next, &["moCompFeature_c"]).unwrap_or(false))
         }) else {
             return Err(bad(
                 "flat pattern: no feature component after the mark record",
@@ -40,11 +49,17 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     }
     r.expect_bytes(&[0, 0], "flat pattern null")?;
     let cf = r.ptr(Some(&["moCompFeature_c"]))?;
-    if isclass(r, r.p + 17, &["moCompSheetmetalFeat_c"])? {
+    if r.p
+        .checked_add(17)
+        .is_some_and(|at| isclass(r, at, &["moCompSheetmetalFeat_c"]).unwrap_or(false))
+    {
         r.skip(17);
         r.ptr(Some(&["moCompSheetmetalFeat_c"]))?;
         let mut k = None;
-        for q in r.p..r.p + 200 {
+        let reach =
+            r.p.checked_add(200)
+                .ok_or_else(|| bad("flat pattern fixed face reach"))?;
+        for q in r.p..reach {
             if isclass(r, q, &["moCompFace_c"])? {
                 k = Some(q);
                 break;
@@ -55,7 +70,10 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         };
         r.jump(k)?;
         fixed_faces(r, &n)?;
-        if isclass(r, r.p + FLAT_PATTERN_STATE_AT, &["featureStateData_c"])? {
+        if r.p
+            .checked_add(FLAT_PATTERN_STATE_AT)
+            .is_some_and(|at| isclass(r, at, &["featureStateData_c"]).unwrap_or(false))
+        {
             // Fourteen bytes and the feature's state data in place of the 66
             // bytes.
             r.skip(FLAT_PATTERN_STATE_AT);
@@ -64,28 +82,39 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             r.skip(66);
         }
         r.ptr(Some(&["moCompFeature_c"]))?;
-        let lead = if r.zeros(r.p, FLAT_PATTERN_COMPONENTS_LEAD) {
-            FLAT_PATTERN_COMPONENTS_LEAD
+        let (lead, lead_4, lead_6) = if r.zeros(r.p, FLAT_PATTERN_COMPONENTS_LEAD) {
+            (
+                FLAT_PATTERN_COMPONENTS_LEAD,
+                const { FLAT_PATTERN_COMPONENTS_LEAD + 4 },
+                const { FLAT_PATTERN_COMPONENTS_LEAD + 6 },
+            )
         } else {
-            0
+            (0, 4, 6)
         };
-        if r.eq(r.p + lead, &[1, 0, 0, 0])
-            && r.pu16(r.p + lead + 4)
-                .is_ok_and(|n| (1..=FLAT_PATTERN_COMPONENTS).contains(&n))
-            && objat(r, r.p + lead + 6)
+        if r.p
+            .checked_add(lead)
+            .is_some_and(|at| r.eq(at, &[1, 0, 0, 0]))
+            && r.p.checked_add(lead_4).is_some_and(|at| {
+                r.pu16(at)
+                    .is_ok_and(|n| (1..=FLAT_PATTERN_COMPONENTS).contains(&n))
+            })
+            && r.p.checked_add(lead_6).is_some_and(|at| objat(r, at))
         {
             // Zero bytes, u32 `1`, a little-endian u16 count and that many
             // components.
-            r.skip(lead + 4);
+            r.skip(lead_4);
             let n = r.u16()?;
             ptrs(r, usize::from(n))?;
         }
         let mut body = V::None;
-        if let Some(at) = (r.p..r.p + FLAT_PATTERN_BODY_REACH)
-            .find(|&q| isblob(r, q).unwrap_or(false) && r.eq(q + 10, &BLOB_MARK))
-        {
-            r.jump(at)?;
-            body = super::sketch::blob(r)?;
+        if let Some(reach) = r.p.checked_add(FLAT_PATTERN_BODY_REACH) {
+            if let Some(at) = (r.p..reach).find(|&q| {
+                isblob(r, q).unwrap_or(false)
+                    && q.checked_add(10).is_some_and(|m| r.eq(m, &BLOB_MARK))
+            }) {
+                r.jump(at)?;
+                body = super::sketch::blob(r)?;
+            }
         }
         let rest = r
             .len()
@@ -94,10 +123,12 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         if objat(r, r.p) {
             return Ok(V::map([("n", n), ("body", body)]));
         }
-        if let Some(at) = (r.p..r.p + FLAT_PATTERN_DATA_REACH).find(|&q| per_body_data_at(r, q)) {
-            r.jump(at)?;
-            let data = r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
-            return Ok(V::map([("n", n), ("body", body), ("data", V::from(data))]));
+        if let Some(reach) = r.p.checked_add(FLAT_PATTERN_DATA_REACH) {
+            if let Some(at) = (r.p..reach).find(|&q| per_body_data_at(r, q)) {
+                r.jump(at)?;
+                let data = r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
+                return Ok(V::map([("n", n), ("body", body), ("data", V::from(data))]));
+            }
         }
         if rest > 400 && super::feature::flat_tail_block(r)? {
             return Ok(V::map([("n", n)]));
@@ -126,36 +157,72 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     }
     want.extend_from_slice(&[0xff; 4]);
     want.extend_from_slice(&[0, 0, 0, 0, 1, 0, 0, 0]);
-    let short = want.len() - FLAT_PATTERN_DATA_FLAG;
-    if !r.eq(r.p + 237, &want) && r.eq(r.p + 237, &want[..short]) && objat(r, r.p + 237 + short) {
-        r.skip(237 + short);
+    let short = want
+        .len()
+        .checked_sub(FLAT_PATTERN_DATA_FLAG)
+        .ok_or_else(|| bad("flat pattern short length"))?;
+    let at_237 = r.p.checked_add(237);
+    if at_237.is_none_or(|at| !r.eq(at, &want))
+        && at_237.is_some_and(|at| r.eq(at, &want[..short]))
+        && at_237
+            .and_then(|at| at.checked_add(short))
+            .is_some_and(|at| objat(r, at))
+    {
+        r.skip(
+            237_usize
+                .checked_add(short)
+                .ok_or_else(|| bad("flat pattern skip"))?,
+        );
         return Ok(V::map([("n", n), ("cf", V::from(cf))]));
     }
-    if r.eq(r.p + 237, &want) {
+    if at_237.is_some_and(|at| r.eq(at, &want)) {
         r.skip(FLAT_PATTERN_BLOCK);
     } else {
-        let head = want.len() - 4;
+        let head = want
+            .len()
+            .checked_sub(4)
+            .ok_or_else(|| bad("flat pattern head length"))?;
         let words = (FLAT_PATTERN_WORDS_AT..FLAT_PATTERN_WORDS_REACH).find(|&off| {
-            r.zeros(r.p + FLAT_PATTERN_WORDS_AT, off - FLAT_PATTERN_WORDS_AT)
-                && r.eq(r.p + off, &want[..head])
-                && objat(r, r.p + off + want.len() + 4)
+            r.p.checked_add(FLAT_PATTERN_WORDS_AT).is_some_and(|start| {
+                off.checked_sub(FLAT_PATTERN_WORDS_AT)
+                    .is_some_and(|len| r.zeros(start, len))
+            }) && r
+                .p
+                .checked_add(off)
+                .is_some_and(|at| r.eq(at, &want[..head]))
+                && r.p
+                    .checked_add(off)
+                    .and_then(|at| at.checked_add(want.len()))
+                    .and_then(|at| at.checked_add(4))
+                    .is_some_and(|at| objat(r, at))
         });
         if let Some(off) = words {
-            r.skip(off + want.len() + 4);
+            let skip = off
+                .checked_add(want.len())
+                .and_then(|n| n.checked_add(4))
+                .ok_or_else(|| bad("flat pattern words skip"))?;
+            r.skip(skip);
             r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
             return Ok(V::map([("n", n), ("cf", V::from(cf))]));
         }
-        let face = (r.p..r.p + FLAT_PATTERN_FACE_REACH)
-            .find(|&q| objat(r, q))
-            .filter(|&q| isclass(r, q, &["moCompFace_c"]).unwrap_or(false));
+        let face =
+            r.p.checked_add(FLAT_PATTERN_FACE_REACH)
+                .and_then(|reach| (r.p..reach).find(|&q| objat(r, q)))
+                .filter(|&q| isclass(r, q, &["moCompFace_c"]).unwrap_or(false));
         if let Some(face) = face {
             // Values, the fixed face and its second face, values and the words block before the
             // per-body sheet-metal data.
             r.jump(face)?;
             let faces = fixed_faces(r, &n)?;
-            let Some(at) = (r.p..r.p + FLAT_PATTERN_FACE_WORDS_REACH)
-                .find(|&q| r.eq(q, &want[..head]) && objat(r, q + want.len() + 4))
-            else {
+            let reach =
+                r.p.checked_add(FLAT_PATTERN_FACE_WORDS_REACH)
+                    .ok_or_else(|| bad("flat pattern face words reach"))?;
+            let Some(at) = (r.p..reach).find(|&q| {
+                r.eq(q, &want[..head])
+                    && q.checked_add(want.len())
+                        .and_then(|p| p.checked_add(4))
+                        .is_some_and(|p| objat(r, p))
+            }) else {
                 return Err(bad(format!("flat pattern: no words block at +{}", r.p)));
             };
             if (r.p..at).any(|q| objat(r, q)) {
@@ -164,8 +231,14 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
                     r.p
                 )));
             }
-            let values = r.slice(r.p, at - r.p).to_vec();
-            r.p = at + want.len() + 4;
+            let values_len = at
+                .checked_sub(r.p)
+                .ok_or_else(|| bad("flat pattern values length"))?;
+            let values = r.slice(r.p, values_len).to_vec();
+            r.p = at
+                .checked_add(want.len())
+                .and_then(|p| p.checked_add(4))
+                .ok_or_else(|| bad("flat pattern data offset"))?;
             let data = r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
             return Ok(V::map([
                 ("n", n),
@@ -183,7 +256,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// Reads the two fixed faces of the flat pattern `pattern`, u16 `0` between them, and keeps the
-/// list of the one face that both name.
+/// face that they name.
 fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     let first_at = r.p;
     let first = r.ptr(Some(&["moCompFace_c"]))?;
@@ -192,10 +265,9 @@ fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     let second_at = r.p;
     let second = r.ptr(Some(&["moCompFace_c"]))?;
     let again = r.entity_in(second_at..r.p);
-    if let (V::Str(name), Some(WalkedEntity::Face(list))) = (pattern.get("name"), &named) {
-        if again.is_none() || again == named {
-            r.flat_faces.push((name.clone(), list.clone()));
-        }
+    if let V::Str(name) = pattern.get("name") {
+        let face = FixedFace::of(named, again.as_ref());
+        r.flat_faces.push((name.clone(), face));
     }
     Ok([first, second])
 }
@@ -216,10 +288,22 @@ fn per_body_data_at(r: &Reader<'_>, at: usize) -> bool {
     let Ok(k) = r.pu16(body) else {
         return false;
     };
-    let ids_end = body + 2 + 4 * usize::from(k) + 8;
+    let Some(ids_end) = body
+        .checked_add(2)
+        .and_then(|p| {
+            4_usize
+                .checked_mul(usize::from(k))
+                .and_then(|n| p.checked_add(n))
+        })
+        .and_then(|p| p.checked_add(8))
+    else {
+        return false;
+    };
     match k {
-        0 => objat(r, body + 10),
-        _ if k <= PER_BODY_DATA_BODIES => objat(r, body + 2) || objat(r, ids_end),
+        0 => body.checked_add(10).is_some_and(|p| objat(r, p)),
+        _ if k <= PER_BODY_DATA_BODIES => {
+            body.checked_add(2).is_some_and(|p| objat(r, p)) || objat(r, ids_end)
+        }
         _ => false,
     }
 }
@@ -255,7 +339,11 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
                     .is_some_and(|rest| rest <= FOLD_XFORM_REACH)
             {
                 let at = r.p;
-                tail = V::Bytes(r.slice(at, r.len() - at).to_vec());
+                let rest = r
+                    .len()
+                    .checked_sub(at)
+                    .ok_or_else(|| bad("fold sketch xform tail length"))?;
+                tail = V::Bytes(r.slice(at, rest).to_vec());
                 r.layout_assumptions.push(format!(
                     "fold sketch transform at {at}: assume its last object's values reach the \
                      stream's end"
@@ -272,7 +360,10 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
             r.jump(next)?;
             break;
         }
-        let values = r.slice(r.p, next - r.p).to_vec();
+        let len = next
+            .checked_sub(r.p)
+            .ok_or_else(|| bad("fold sketch xform values length"))?;
+        let values = r.slice(r.p, len).to_vec();
         r.jump(next)?;
         objects.push(V::map([
             ("values", V::Bytes(values)),
@@ -294,7 +385,9 @@ pub(crate) fn foldxformproperty(r: &mut Reader<'_>) -> Res<V> {
         .collect::<Res<Vec<_>>>()?;
     let name = r.cstring()?;
     let second = r.cstring()?;
-    let Some(z) = (0..=FOLD_PROPERTY_TAIL).find(|&z| objat(r, r.p + z)) else {
+    let Some(z) =
+        (0..=FOLD_PROPERTY_TAIL).find(|&z| r.p.checked_add(z).is_some_and(|at| objat(r, at)))
+    else {
         return Err(bad(format!(
             "fold transform property: no next object at +{}",
             r.p
@@ -329,7 +422,11 @@ pub(crate) fn fold(r: &mut Reader<'_>) -> Res<V> {
         r.ptr(Some(&["moVisualProperties_c"]))?;
         return fold_after_mark(r, unfold);
     }
-    if !isclass(r, r.p + fold_head::LEN, PMARK)? {
+    if !r
+        .p
+        .checked_add(fold_head::LEN)
+        .is_some_and(|at| isclass(r, at, PMARK).unwrap_or(false))
+    {
         return Err(bad("fold: no mark record after the head"));
     }
     r.skip(fold_head::LEN);
@@ -344,11 +441,18 @@ const FOLD_VISUAL_WORDS: usize = 8;
 /// Where the `moVisualProperties_c` stands that a fold can write after its head in place of its
 /// mark record: zero bytes, u32 `1` and a u32 before it.
 fn fold_visual_at(r: &Reader<'_>) -> Res<Option<usize>> {
-    let record = r.p + fold_head::LEN;
+    let Some(record) = r.p.checked_add(fold_head::LEN) else {
+        return Ok(None);
+    };
     for z in (0..=FOLD_VISUAL_LEAD).step_by(2) {
-        let visual = record + z + FOLD_VISUAL_WORDS;
+        let Some(flag) = record.checked_add(z) else {
+            break;
+        };
+        let Some(visual) = flag.checked_add(FOLD_VISUAL_WORDS) else {
+            break;
+        };
         if r.zeros(record, z)
-            && r.eq(record + z, &[1, 0, 0, 0])
+            && r.eq(flag, &[1, 0, 0, 0])
             && isclass(r, visual, &["moVisualProperties_c"])?
         {
             return Ok(Some(visual));
@@ -364,14 +468,25 @@ const FOLD_IDENTITIES: u16 = 64;
 /// record: no mark record stands there, and the identity count, its identities and the fixed face
 /// (`moCompFace_c`) follow the 64 bytes.
 fn unmarked_fold_at(r: &Reader<'_>) -> Res<bool> {
-    let record = r.p + fold_head::LEN;
-    let ids_at = record + FOLD_UNMARKED_RECORD;
+    let Some(record) = r.p.checked_add(fold_head::LEN) else {
+        return Ok(false);
+    };
+    let Some(ids_at) = record.checked_add(FOLD_UNMARKED_RECORD) else {
+        return Ok(false);
+    };
     let Ok(count) = r.pu16(ids_at) else {
+        return Ok(false);
+    };
+    let Some(face_at) = ids_at.checked_add(2).and_then(|p| {
+        2_usize
+            .checked_mul(usize::from(count))
+            .and_then(|n| p.checked_add(n))
+    }) else {
         return Ok(false);
     };
     Ok(!isclass(r, record, PMARK)?
         && (1..=FOLD_IDENTITIES).contains(&count)
-        && isclass(r, ids_at + 2 + 2 * usize::from(count), &["moCompFace_c"])?)
+        && isclass(r, face_at, &["moCompFace_c"])?)
 }
 
 pub(crate) fn fold_own(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
@@ -421,9 +536,12 @@ const UNFOLD_VALUE_LEAD: usize = 96;
 
 fn unfold_value_lead(r: &Reader<'_>) -> Option<usize> {
     (1..=UNFOLD_VALUE_LEAD).find(|&z| {
+        let Some(val_at) = r.p.checked_add(z) else {
+            return false;
+        };
         r.zeros(r.p, z)
-            && r.pf64(r.p + z).is_ok_and(|v| v.is_finite() && v != 0.0)
-            && objat(r, r.p + z + 8)
+            && r.pf64(val_at).is_ok_and(|v| v.is_finite() && v != 0.0)
+            && val_at.checked_add(8).is_some_and(|at| objat(r, at))
     })
 }
 
@@ -458,16 +576,20 @@ const FLANGE_EDGE_GEOM_GAP: usize = 66;
 /// bytes and the edge's `moLinearEdgeGeom_c`.
 pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
+    let edge_at = r.p;
     let edge = r.ptr(None)?;
+    let named = edge_at..r.p;
     let z = r.zero_run(r.p, FLANGE_EDGE_ZERO_REACH);
-    if z > FLANGE_EDGE_GEOM_GAP + 2 && !objat(r, r.p + z) {
+    if z > FLANGE_EDGE_GEOM_GAP + 2 && !r.p.checked_add(z).is_some_and(|at| objat(r, at)) {
         // A null geometry pointer after the gap; the zero bytes that follow belong to the owner.
         r.skip(FLANGE_EDGE_GEOM_GAP);
         let geom = r.ptr(None)?;
+        r.note_flange_edge(named);
         return Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]));
     }
     r.skip(z);
     let geom = r.ptr(Some(&["moLinearEdgeGeom_c"]))?;
+    r.note_flange_edge(named);
     Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]))
 }
 

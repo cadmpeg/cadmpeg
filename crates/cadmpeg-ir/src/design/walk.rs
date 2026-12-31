@@ -169,14 +169,19 @@ macro_rules! walk_fields {
 }
 mod assembly;
 mod body;
+mod configuration_rules;
 mod datum;
 mod dressup;
+mod fabrication;
+mod motion;
 mod root;
+mod route;
 mod shared;
 mod sheet_metal;
 mod sketch;
 mod surface;
 mod swept;
+mod weld;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -192,8 +197,8 @@ use crate::design::construction::{
 use crate::design::dimension::{Bound, Dimension, ParameterRef};
 use crate::design::expr::{Expression, ExpressionToken, MeasureTarget, Neutral, Node};
 use crate::design::ids::{
-    ArrangementId, ConfigurationId, ContainerId, FeatureId, ParameterId, ParameterProgramId,
-    SheetMetalRuleId, SketchId, SpatialSketchId, SpreadsheetId,
+    ArrangementId, ConfigurationId, ContainerId, FeatureId, MotionStudyId, ParameterId,
+    ParameterProgramId, SheetMetalRuleId, SketchId, SpatialSketchId, SpreadsheetId,
 };
 use crate::design::names::CodecName;
 use crate::design::options::NativeOptions;
@@ -353,6 +358,8 @@ pub enum Named {
     Feature,
     /// A physical material.
     Material,
+    /// A motion study.
+    MotionStudy,
     /// An occurrence.
     Occurrence,
     /// A design parameter.
@@ -845,6 +852,7 @@ references! {
     ConfigurationId => Configuration,
     ContainerId => Container,
     FeatureId => Feature,
+    MotionStudyId => MotionStudy,
     OccurrenceId => Occurrence,
     ParameterId => Parameter,
     ParameterProgramId => Program,

@@ -151,3 +151,21 @@ fn a_number_a_constant_and_a_function_are_no_names() {
         ["abs", "sqr"]
     );
 }
+
+#[test]
+fn a_name_with_other_letter_case_reaches_its_parameter() {
+    let mut names = super::ParameterNames::default();
+    let id = cadmpeg_ir::design::ids::ParameterId::mint("sldprt:model:parameter#1")
+        .expect("parameter id");
+    names.insert(
+        &id,
+        &super::Naming {
+            name: "Width",
+            equation_id: None,
+            feature: None,
+            feature_name: None,
+            global: true,
+        },
+    );
+    assert_eq!(names.resolve("width", None), Some(&id));
+}

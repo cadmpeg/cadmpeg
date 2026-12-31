@@ -2,6 +2,8 @@
 //! Bind retained expressions in their original Design streams before the
 //! generator places the records together in one stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
@@ -56,8 +58,9 @@ impl<'a> Renames<'a> {
         text: &str,
     ) -> Result<Option<String>, CodecError> {
         let scope = owner.and_then(|record| native_stream(&record.id));
-        let mut output = String::new();
-        let mut start = 0;
+        let mut cursor = 0_usize;
+        let mut out_len = 0_usize;
+        let mut splices = Vec::new();
         let mut replacements = Vec::new();
         for (at, word, kind) in lex(text) {
             if kind != Kind::Name || !(self.old.contains(&(scope, word)) || self.new.contains(word))
@@ -74,15 +77,31 @@ impl<'a> Renames<'a> {
                 .and_then(|stream| *self.original.get(&(stream, word))?)
                 .and_then(|id| self.written.get(id))
                 .ok_or_else(unsafe_name)?;
-            output.push_str(&text[start..at]);
-            replacements.push((output.len(), *name));
-            output.push_str(name);
-            start = at + word.len();
+            let gap = at.checked_sub(cursor).ok_or_else(|| {
+                CodecError::InvalidInput("parameter rename offset overflows usize".into())
+            })?;
+            out_len = out_len.checked_add(gap).ok_or_else(|| {
+                CodecError::InvalidInput("parameter rename offset overflows usize".into())
+            })?;
+            replacements.push((out_len, *name));
+            out_len = out_len.checked_add(name.len()).ok_or_else(|| {
+                CodecError::InvalidInput("parameter rename offset overflows usize".into())
+            })?;
+            let end = at.checked_add(word.len()).ok_or_else(|| {
+                CodecError::InvalidInput("parameter rename offset overflows usize".into())
+            })?;
+            splices.push(cadmpeg_core::bytes::Splice {
+                range: at..end,
+                with: std::borrow::Cow::Borrowed(name.as_bytes()),
+            });
+            cursor = end;
         }
-        if start == 0 {
+        if splices.is_empty() {
             return Ok(None);
         }
-        output.push_str(&text[start..]);
+        let output = cadmpeg_core::bytes::splice_str(text, &mut splices).map_err(|_| {
+            CodecError::InvalidInput("parameter rename overlaps or leaves its expression".into())
+        })?;
         {
             let mut tokens = lex(&output);
             for (at, name) in replacements {

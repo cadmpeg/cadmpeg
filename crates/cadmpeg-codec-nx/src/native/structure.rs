@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed records from the bounded fast-load assembly structure stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_core::decode::View;
@@ -124,32 +126,12 @@ impl From<RosterIdentity> for String {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0, error = "occurrence_lane_form: expected 0 or 1")]
 enum OccurrenceLaneForm {
     Base,
     Extended,
-}
-
-impl TryFrom<u8> for OccurrenceLaneForm {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Base),
-            1 => Ok(Self::Extended),
-            _ => Err("occurrence_lane_form: expected 0 or 1"),
-        }
-    }
-}
-
-impl From<OccurrenceLaneForm> for u8 {
-    fn from(value: OccurrenceLaneForm) -> Self {
-        match value {
-            OccurrenceLaneForm::Base => 0,
-            OccurrenceLaneForm::Extended => 1,
-        }
-    }
 }
 
 /// Lane-state bytes after the occurrence lane form: one or more `00` or `01`
@@ -200,63 +182,52 @@ impl From<OccurrenceLaneFlags> for NativeBytes {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error = "marker: expected 49, 57, or 58")]
 enum OccurrenceMarker {
+    #[wire(code = 49)]
     One,
+    #[wire(code = 57)]
     Nine,
+    #[wire(code = 58)]
     Colon,
-}
-
-impl TryFrom<u8> for OccurrenceMarker {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            49 => Ok(Self::One),
-            57 => Ok(Self::Nine),
-            58 => Ok(Self::Colon),
-            _ => Err("marker: expected 49, 57, or 58"),
-        }
-    }
-}
-
-impl From<OccurrenceMarker> for u8 {
-    fn from(value: OccurrenceMarker) -> Self {
-        match value {
-            OccurrenceMarker::One => 49,
-            OccurrenceMarker::Nine => 57,
-            OccurrenceMarker::Colon => 58,
-        }
-    }
 }
 
 /// One-based slot in a count-minus-one roster table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
-struct RosterIndex(u8);
+struct RosterIndex {
+    wire: u8,
+    ordinal: usize,
+}
 
 impl TryFrom<u8> for RosterIndex {
     type Error = &'static str;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        if (1..=254).contains(&value) {
-            Ok(Self(value))
-        } else {
-            Err("prototype_index/uuid_index: expected 1 through 254")
+        if !(1..=254).contains(&value) {
+            return Err("prototype_index/uuid_index: expected 1 through 254");
         }
+        let ordinal = usize::from(value)
+            .checked_sub(1)
+            .ok_or("prototype_index/uuid_index: expected 1 through 254")?;
+        Ok(Self {
+            wire: value,
+            ordinal,
+        })
     }
 }
 
 impl From<RosterIndex> for u8 {
     fn from(value: RosterIndex) -> Self {
-        value.0
+        value.wire
     }
 }
 
 impl RosterIndex {
     fn ordinal(self) -> usize {
-        usize::from(self.0 - 1)
+        self.ordinal
     }
 }
 
@@ -424,9 +395,8 @@ pub(super) fn fast_load_component_object_groups(
 }
 
 fn roster_offset(entry_offset: u64, local_offset: usize) -> Result<u64, CodecError> {
-    entry_offset
-        .checked_add(cadmpeg_core::decode::u64_from_index(envelope::LEN))
-        .and_then(|offset| offset.checked_add(cadmpeg_core::decode::u64_from_index(local_offset)))
+    crate::om::checked_relocate(entry_offset, envelope::LEN)
+        .and_then(|offset| crate::om::checked_relocate(offset, local_offset))
         .ok_or_else(|| CodecError::malformed("NX fast-load roster source offset overflows"))
 }
 
@@ -737,22 +707,33 @@ fn parse_candidate(bytes: &[u8], start: usize) -> Option<Candidate> {
 
 fn lane_anchors(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     (0..bytes.len()).filter(move |&at| {
-        let Some(&[1, encoded]) = at.checked_add(2).and_then(|end| bytes.get(at..end)) else {
+        let Some(state_start) = at.checked_add(2) else {
+            return false;
+        };
+        let Some(&[1, encoded]) = bytes.get(at..state_start) else {
             return false;
         };
         let Some(state_count) = decoded_count(encoded).filter(|count| *count >= 2) else {
             return false;
         };
-        let state_end = at + 2 + state_count;
+        let Some(state_end) = state_start.checked_add(state_count) else {
+            return false;
+        };
+        let Some(count_at) = state_end.checked_add(1) else {
+            return false;
+        };
+        let Some(marker_at) = state_end.checked_add(2) else {
+            return false;
+        };
         bytes
-            .get(at + 2..state_end)
+            .get(state_start..state_end)
             .is_some_and(|state| state.iter().all(|byte| *byte <= 1))
             && bytes.get(state_end) == Some(&1)
             && bytes
-                .get(state_end + 1)
+                .get(count_at)
                 .is_some_and(|count| decoded_count(*count).is_some())
             && bytes
-                .get(state_end + 2)
+                .get(marker_at)
                 .is_some_and(|marker| OccurrenceMarker::try_from(*marker).is_ok())
     })
 }
@@ -771,20 +752,29 @@ fn metadata_start(bytes: &[u8], lane: usize) -> Option<usize> {
             return None;
         }
         let string_end = end;
-        let text_end = string_end - 1;
+        let text_end = string_end.checked_sub(1)?;
         end = (0..string_end.checked_sub(2)?)
             .rev()
             .take(usize::from(u8::MAX))
             .find(|&tag| {
+                let Some(len_at) = tag.checked_add(1) else {
+                    return false;
+                };
+                let Some(text_start) = tag.checked_add(2) else {
+                    return false;
+                };
+                let Some(expected_len) = text_end.checked_sub(tag) else {
+                    return false;
+                };
                 bytes.get(tag) == Some(&4)
                     && bytes
-                        .get(tag + 1)
-                        .is_some_and(|length| usize::from(*length) == string_end - tag - 1)
+                        .get(len_at)
+                        .is_some_and(|length| usize::from(*length) == expected_len)
                     && bytes
-                        .get(tag + 2..text_end)
+                        .get(text_start..text_end)
                         .is_some_and(|text| text.iter().all(|byte| *byte >= 0x20))
             })?;
-        count += 1;
+        count = count.checked_add(1)?;
     }
 }
 
@@ -818,12 +808,7 @@ fn parse_tagged_string<'a>(bytes: &'a [u8], at: &mut usize, tag: u8) -> Option<(
     Some((offset, std::str::from_utf8(value).ok()?))
 }
 
-fn take<'a>(bytes: &'a [u8], at: &mut usize, len: usize) -> Option<&'a [u8]> {
-    let end = at.checked_add(len)?;
-    let value = bytes.get(*at..end)?;
-    *at = end;
-    Some(value)
-}
+use cadmpeg_core::bytes::take_at as take;
 
 #[cfg(test)]
 mod tests {

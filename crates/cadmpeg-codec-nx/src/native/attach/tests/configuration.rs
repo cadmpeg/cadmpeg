@@ -197,7 +197,10 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
         );
         assert_eq!(
             projection.internal_operations,
-            operations.iter().cloned().collect()
+            operations
+                .iter()
+                .map(|op| (op.clone(), "package".to_owned()))
+                .collect()
         );
         assert_eq!(projection.outputs["package"], std::slice::from_ref(&body));
         assert_eq!(projection.diameters["package"], Length::new(5.1).unwrap());
@@ -223,13 +226,8 @@ fn exact_hole_package_owns_common_internal_simple_holes() {
                 chamfers: &BTreeMap::new(),
             },
         );
-        assert_eq!(
-            projection.internal_operations,
-            operations.iter().cloned().collect()
-        );
-        assert_eq!(projection.outputs["package"], [body]);
-        assert_eq!(projection.diameters["package"], Length::new(5.1).unwrap());
-        assert!(!projection.chamfers.contains_key("package"));
+        assert!(projection.internal_operations.is_empty());
+        assert!(projection.outputs.is_empty());
 
         let mut mixed_templates = untreated_templates.clone();
         mixed_templates[0].start_treatment = SimpleHoleEndTreatment::Chamfer;
@@ -336,7 +334,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             (None, None),
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
-                point_groups: &[group],
+                point_groups: std::slice::from_ref(&group),
                 points: &[],
                 payload_scalars: &[],
                 fixed_points: &[],
@@ -350,6 +348,57 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         assert_eq!(rejected_losses.len(), 1);
         assert_eq!(
             rejected_losses[0].code,
+            crate::loss::NxLossCode::SketchDesignUnprojected.kind()
+        );
+
+        let fixed_a = crate::native::features::FeatureSketchFixedPoint {
+            id: "nx:feature-history:fixed-point#a".to_string(),
+            operation_label: label.id.clone(),
+            named_record: "rec-a".to_string(),
+            name: "Point1".to_string(),
+            fixed_pair: "fp-a".to_string(),
+            values: [
+                cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
+            ],
+            source_offset: 60,
+        };
+        let fixed_b = crate::native::features::FeatureSketchFixedPoint {
+            id: "nx:feature-history:fixed-point#b".to_string(),
+            operation_label: label.id.clone(),
+            named_record: "rec-b".to_string(),
+            name: "Point2".to_string(),
+            fixed_pair: "fp-b".to_string(),
+            values: [
+                cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap(),
+            ],
+            source_offset: 70,
+        };
+        let mut fp_annotations = AnnotationBuilder::new();
+        let fp_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+        let mut fp_losses = Vec::new();
+        let sketch = attach_sketch_graph(
+            &sketch_id(&label).unwrap(),
+            &label,
+            (None, None),
+            &SketchSources {
+                point_uses: &[&point_use],
+                point_groups: std::slice::from_ref(&group),
+                points: &[],
+                payload_scalars: &[],
+                fixed_points: &[&fixed_a, &fixed_a, &fixed_b],
+                coordinate_pairs: &[],
+            },
+            &mut fp_annotations,
+            &fp_stream,
+            &mut fp_losses,
+        )
+        .expect("duplicate fixed point must not discard valid sibling entities");
+        assert!(sketch.entities.len() >= 2, "{:?}", sketch.entities);
+        assert_eq!(fp_losses.len(), 1);
+        assert_eq!(
+            fp_losses[0].code,
             crate::loss::NxLossCode::SketchDesignUnprojected.kind()
         );
     });
@@ -600,6 +649,207 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
             &[BodyKind::Solid],
         ));
     });
+}
+
+#[test]
+fn absorbed_hole_members_and_writers_credit_the_owning_hole_package() {
+    use crate::native::attach::lineage::WriterFamily;
+    use crate::native::features::FeatureBodyWriteGroupPartitionUse;
+    use crate::native::operation::{CombinedResults, Definition, Operation};
+    use crate::native::parasolid::group_member::{GroupMemberTarget, GroupNodeFamily};
+    use crate::native::parasolid::ParasolidGroupMember;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::names::{NameKind, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::document::Design;
+    use cadmpeg_ir::ids::FaceId;
+
+    let pkg_id = FeatureId::mint("nx:feature-history:feature#0-6").unwrap();
+    let other_id = FeatureId::mint("nx:feature-history:feature#0-9").unwrap();
+    let mut internal_operations = BTreeMap::new();
+    internal_operations.insert(
+        "nx:feature-history:operation-label#0-2".to_owned(),
+        "nx:feature-history:operation-label#0-6".to_owned(),
+    );
+    internal_operations.insert(
+        "nx:feature-history:operation-label#0-3".to_owned(),
+        "nx:feature-history:operation-label#0-6".to_owned(),
+    );
+    let mut feature_ids = BTreeMap::new();
+    feature_ids.insert("nx:feature-history:operation-label#0-6", pkg_id.clone());
+    feature_ids.insert("nx:feature-history:operation-label#0-9", other_id.clone());
+    let operations = vec![
+        Operation {
+            id: pkg_id.clone(),
+            label: "HOLE PACKAGE".to_owned(),
+            native_ref: "nx:feature-history:operation-label#0-6".to_owned(),
+            definition: Definition::StoredBrep,
+            state: None,
+            outputs: Vec::new(),
+            parents: Vec::new(),
+            uses: Vec::new(),
+            combined: CombinedResults::default(),
+        },
+        Operation {
+            id: other_id.clone(),
+            label: "EXTRUDE".to_owned(),
+            native_ref: "nx:feature-history:operation-label#0-9".to_owned(),
+            definition: Definition::StoredBrep,
+            state: None,
+            outputs: Vec::new(),
+            parents: Vec::new(),
+            uses: Vec::new(),
+            combined: CombinedResults::default(),
+        },
+    ];
+    let writers =
+        super::super::build_writers_by_operation(&operations, &internal_operations, &feature_ids);
+    for op in [
+        "nx:feature-history:operation-label#0-2",
+        "nx:feature-history:operation-label#0-3",
+    ] {
+        let writer = &writers[op];
+        assert_eq!(writer.feature, pkg_id);
+        assert_eq!(writer.family, WriterFamily::Hole);
+    }
+    assert_eq!(
+        writers["nx:feature-history:operation-label#0-6"].family,
+        WriterFamily::HolePackage
+    );
+    assert_eq!(
+        writers["nx:feature-history:operation-label#0-9"].feature,
+        other_id
+    );
+
+    let member = |id: &str, node: u32, xmt: u32| ParasolidGroupMember {
+        id: id.to_owned(),
+        primary_stream_ordinal: 0,
+        group_xmt: 1,
+        group_node_id: node,
+        ordinal: 0,
+        list_record_xmt: node + 100,
+        member_xmt: xmt,
+        target: GroupMemberTarget {
+            family: GroupNodeFamily::Face,
+            node_id: node,
+            current_xmt: Some(xmt),
+        },
+    };
+    let m1 = member("m1", 10, 100);
+    let m2 = member("m2", 11, 101);
+    let m3 = member("m3", 12, 102);
+    let mut group_members = std::collections::HashMap::new();
+    group_members.insert("m1", Some(&m1));
+    group_members.insert("m2", Some(&m2));
+    group_members.insert("m3", Some(&m3));
+    let group_use = |write: &str, node: u32, mem: &str| FeatureBodyWriteGroupPartitionUse {
+        id: format!("use-{write}"),
+        body_write: write.to_owned(),
+        body_identity: 1,
+        group_node: node,
+        partition_stream_ordinal: 0,
+        parasolid_group_records: vec![format!("group-{node}")],
+        parasolid_group_members: vec![mem.to_owned()],
+    };
+    let group_uses = vec![
+        group_use("write-2", 10, "m1"),
+        group_use("write-3", 11, "m2"),
+        group_use("write-9", 12, "m3"),
+    ];
+    let mut losses = Vec::new();
+    let (pkg_result, other_result) = crate::test_support::with_decode_context(|ctx| {
+        let pkg = super::super::collect_feature_result_state(
+            ctx,
+            (&pkg_id, "nx:feature-history:operation-label#0-6"),
+            ["write-2", "write-3"],
+            (&[], &group_uses, &group_members),
+            &mut losses,
+        )
+        .unwrap()
+        .expect("package result");
+        let other = super::super::collect_feature_result_state(
+            ctx,
+            (&other_id, "nx:feature-history:operation-label#0-9"),
+            ["write-9"],
+            (&[], &group_uses, &group_members),
+            &mut losses,
+        )
+        .unwrap()
+        .expect("other result");
+        (pkg, other)
+    });
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let mut ir = cadmpeg_test_support::polyhedron::polyhedron(
+        &[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        &[&[0, 2, 1], &[0, 1, 3], &[0, 3, 2], &[1, 2, 3]],
+    )
+    .unwrap();
+    for (index, xmt) in [(0, 100), (1, 101), (2, 102)] {
+        ir.geometry.faces[index].id = FaceId::mint(format!("nx:s0:face#{xmt}")).unwrap();
+    }
+    let mut design = Design::default();
+    let mut history = crate::native::operation::History::default();
+    history.results.push(pkg_result);
+    history.results.push(other_result);
+    crate::decode::design_v11::results::state(&ir, &history, &mut design, &mut losses);
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    for xmt in [100, 101] {
+        let key = EntityRef::Face(FaceId::mint(format!("nx:s0:face#{xmt}")).unwrap());
+        assert_eq!(
+            design.names.entries()[&key].name,
+            Some(TopoName::Generated {
+                kind: NameKind::Face,
+                feature: pkg_id.clone(),
+                role: None,
+                generator: None,
+                index: None,
+            }),
+            "absorbed hole face #{xmt} must be named under owning HOLE PACKAGE"
+        );
+    }
+    let other_key = EntityRef::Face(FaceId::mint("nx:s0:face#102").unwrap());
+    assert_eq!(
+        design.names.entries()[&other_key].name,
+        Some(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: other_id,
+            role: None,
+            generator: None,
+            index: None,
+        })
+    );
+
+    let duplicate_uses = vec![FeatureBodyWriteGroupPartitionUse {
+        id: "use-dup".to_owned(),
+        body_write: "write-dup".to_owned(),
+        body_identity: 1,
+        group_node: 20,
+        partition_stream_ordinal: 0,
+        parasolid_group_records: vec!["group-20".to_owned()],
+        parasolid_group_members: vec!["m1".to_owned(), "m1".to_owned()],
+    }];
+    let mut dup_losses = Vec::new();
+    let dup_result = crate::test_support::with_decode_context(|ctx| {
+        super::super::collect_feature_result_state(
+            ctx,
+            (&pkg_id, "nx:feature-history:operation-label#0-6"),
+            ["write-dup"],
+            (&[], &duplicate_uses, &group_members),
+            &mut dup_losses,
+        )
+        .unwrap()
+    });
+    assert!(dup_result.is_none());
+    assert_eq!(dup_losses.len(), 1);
+    assert_eq!(
+        dup_losses[0].code,
+        crate::loss::NxLossCode::FeatureOutputLineageIncomplete.kind()
+    );
 }
 
 mod colors;

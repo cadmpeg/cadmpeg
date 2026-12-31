@@ -115,16 +115,13 @@ fn trimmed_curve_resolves_a_surface_curve_basis_carrier() {
 
 #[test]
 fn pcurve_trimmed_opposed_sense_has_an_ordered_parameter_range() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "#53=VECTOR('',#52,1.);",
-            "#53=VECTOR('',#52,10.);",
-        )
-        .replace(
+    let decoded = crate::test_support::exchange::decode_sheet(&[
+        ("#53=VECTOR('',#52,1.);", "#53=VECTOR('',#52,10.);"),
+        (
             "#54=LINE('',#51,#53);",
             "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(0.)),.F.,.PARAMETER.);\n#71=LINE('',#51,#53);",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
     let pcurve = decoded
         .ir()
         .geometry
@@ -572,9 +569,10 @@ fn decode_maps_a_two_dimensional_polyline_to_a_pcurve_nurbs() {
 
 #[test]
 fn planar_pcurve_coordinates_follow_the_document_length_unit() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT(.CENTI.,.METRE.)");
-    let decoded = decode_source(source);
+    let decoded = crate::test_support::exchange::decode_sheet(&[(
+        "SI_UNIT(.MILLI.,.METRE.)",
+        "SI_UNIT(.CENTI.,.METRE.)",
+    )]);
 
     let pcurve = decoded
         .ir()
@@ -626,6 +624,31 @@ fn cylindrical_pcurve_uses_surface_parameter_without_degree_repair() {
         StepLossCode::PcurveEndpointsDiscontinuous.kind(),
         &["curve #33", "pcurve is omitted"]
     ));
+}
+
+#[test]
+fn bounded_surface_curve_resolves_its_3d_curve_and_pcurve() {
+    let decoded = crate::test_support::exchange::decode_sheet(&[(
+        "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+        "#57=BOUNDED_SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+    )]);
+    let edge = decoded
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == "step:data:edge#19")
+        .expect("edge #19");
+    assert_eq!(
+        edge.curve().map(cadmpeg_ir::ids::CurveId::as_str),
+        Some("step:data:curve#16")
+    );
+    assert!(decoded.ir().geometry.coedges.iter().any(|coedge| {
+        coedge
+            .pcurves
+            .iter()
+            .any(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
+    }));
 }
 
 #[test]
@@ -1239,5 +1262,49 @@ fn cartesian_trims_of_a_planar_circle_use_radians_in_a_degree_context() {
         [std::f64::consts::PI, std::f64::consts::TAU],
         true,
     );
+    assert_valid(decoded.ir());
+}
+
+#[test]
+fn presentation_view_composite_and_offset_curves_emit_no_false_unresolved_warning() {
+    let decoded = decode_inline(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#2=(GEOMETRIC_REPRESENTATION_CONTEXT(2) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('2D','2D'));
+#10=CARTESIAN_POINT('',(0.,0.));
+#11=CARTESIAN_POINT('',(10.,0.));
+#12=DIRECTION('',(1.,0.));
+#13=VECTOR('',#12,1.);
+#14=LINE('',#10,#13);
+#15=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#14);
+#16=COMPOSITE_CURVE('',(#15),.F.);
+#17=OFFSET_CURVE_3D('',#14,1.,.F.,#12);
+#18=ANNOTATION_CURVE_OCCURRENCE('c',(),#16);
+#19=ANNOTATION_CURVE_OCCURRENCE('o',(),#17);
+#20=PRESENTATION_VIEW('Front',(#18,#19),#2);",
+    );
+    let warnings: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.message.contains("COMPOSITE_CURVE #16 has invalid")
+                || loss.message.contains("OFFSET_CURVE_3D #17 has invalid")
+        })
+        .collect();
+    assert!(
+        warnings.is_empty(),
+        "unexpected false unresolved warnings for plane curves: {warnings:#?}"
+    );
+}
+
+#[test]
+fn offset_curve_2d_accepts_unknown_self_intersect() {
+    use std::f64::consts::{PI, TAU};
+    let decoded = half_circle_sheet_in_degrees(
+        "#54=TRIMMED_CURVE('',#75,(PARAMETER_VALUE(180.)),(PARAMETER_VALUE(360.)),.T.,.PARAMETER.);
+#75=OFFSET_CURVE_2D('',#76,1.,.U.);
+#76=CIRCLE('',#72,6.);",
+    );
+    assert_kept_trim(&decoded, [PI, TAU], true);
     assert_valid(decoded.ir());
 }

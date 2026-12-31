@@ -12,19 +12,16 @@ use cadmpeg_ir::geometry::analytic::{
 use cadmpeg_ir::geometry::pcurve::{
     CirclePcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata,
 };
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    BodyId, CoedgeId, EdgeId, FaceId, LoopId, PcurveId, RegionId, ShellId, SurfaceId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Region,
+    Sense, Shell,
 };
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
@@ -65,15 +62,7 @@ impl IrBuilder {
     }
 
     fn vertex(&mut self, key: &str, p: Point3) {
-        self.ir.geometry.points.push(Point::new(
-            id(PointId::mint, key),
-            FinitePoint3::new(p).unwrap(),
-            None,
-        ));
-        self.ir
-            .geometry
-            .vertices
-            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
+        cadmpeg_test_support::model::push_vertex(&mut self.ir, key, p);
     }
 
     fn surface(&mut self, key: &str, geometry: SolvedSurfaceGeometry) {
@@ -91,20 +80,7 @@ impl IrBuilder {
         start: &str,
         end: &str,
     ) {
-        self.ir.geometry.curves.push(Curve::new(
-            id(CurveId::mint, key),
-            CurveGeometry::Solved(curve),
-        ));
-        self.ir.geometry.edges.push(Edge {
-            ends: Some(EdgeEnds::new(
-                id(VertexId::mint, start),
-                id(VertexId::mint, end),
-            )),
-            ..Edge::new(
-                id(EdgeId::mint, key),
-                EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
-            )
-        });
+        cadmpeg_test_support::model::push_edge(&mut self.ir, key, curve, range, [start, end]);
     }
 
     fn line_pcurve(&mut self, key: &str, from: [f64; 2], to: [f64; 2]) -> [f64; 2] {
@@ -149,7 +125,7 @@ impl IrBuilder {
                 ..Coedge::new(
                     id(CoedgeId::mint, ckey),
                     id(LoopId::mint, &loop_key),
-                    id(EdgeId::mint, edge),
+                    EdgeId::mint(format!("test:model:edge#{edge}")).unwrap(),
                     id(CoedgeId::mint, next),
                     csense,
                 )
@@ -176,6 +152,8 @@ impl IrBuilder {
     }
 }
 
+/// The NURBS form of `ir` as read back, after a check that the exact form is
+/// valid and has the same measures.
 fn round_trip_and_check(ir: &CadIr) -> CadIr {
     let plan = UsdCodec
         .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
@@ -200,9 +178,19 @@ fn round_trip_and_check(ir: &CadIr) -> CadIr {
         .unwrap()
         .ir()
         .clone();
-    let check = cadmpeg_check::validate::validate_neutral(&read).expect("validate read-back");
-    assert!(check.is_ok(), "findings: {:#?}", check.findings);
-    read
+    let nurbs = crate::test_support::nurbs_round_trip(ir);
+    for form in [&read, &nurbs] {
+        let check = cadmpeg_check::validate::validate_neutral(form).expect("validate read-back");
+        assert!(check.is_ok(), "findings: {:#?}", check.findings);
+    }
+    let (exact, volume) = measure_area_volume(&read);
+    let (area, nurbs_volume) = measure_area_volume(&nurbs);
+    assert_close(exact, area, "area of the exact form");
+    assert_eq!(volume.is_some(), nurbs_volume.is_some());
+    if let Some((volume, nurbs_volume)) = volume.zip(nurbs_volume) {
+        assert_close(volume, nurbs_volume, "volume of the exact form");
+    }
+    nurbs
 }
 
 fn measure_area_volume(ir: &CadIr) -> (f64, Option<f64>) {
@@ -513,7 +501,7 @@ fn a_body_whose_pcurve_turns_too_often_keeps_its_faces() {
     ] {
         assert_eq!(named(code), count, "{code}: {:?}", report.losses);
     }
-    assert!(text.contains("def BrepArray"), "{text}");
+    assert!(text.contains("def PrelimBrep"), "{text}");
 }
 
 #[test]

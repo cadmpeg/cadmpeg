@@ -331,14 +331,16 @@ fn assert_unread(inputs: &[ConstructionInput]) {
     );
 }
 
-fn note(typed: &super::super::typed::Typed<'_>, code: SldprtLossCode) -> String {
-    typed
-        .operations
-        .iter()
-        .find(|note| note.code == code.kind())
-        .unwrap_or_else(|| panic!("a {} note", code.kind()))
-        .message
-        .clone()
+/// Whether a loss of `code` names the feature that is called `name`.
+fn names(
+    typed: &super::super::typed::Typed<'_>,
+    timeline: &super::super::tree::Timeline,
+    code: SldprtLossCode,
+    name: &str,
+) -> bool {
+    let feature = super::timeline_feature(timeline, name).id.as_str();
+    let mut notes = typed.operations.iter();
+    notes.any(|note| note.code == code.kind() && note.entity.as_deref() == Some(feature))
 }
 
 #[test]
@@ -502,9 +504,16 @@ fn a_datum_whose_record_is_unread_states_an_unread_input_and_is_named() {
     };
     assert_unread(&plane.inputs);
     assert_eq!(plane.resolved, None);
-    let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
-    assert!(message.contains("\"Plane2\""), "{message}");
-    assert!(!message.contains("\"Plane1\""), "{message}");
+    let unresolved = |name| {
+        names(
+            &typed,
+            &timeline,
+            SldprtLossCode::DesignDatumUnresolved,
+            name,
+        )
+    };
+    assert!(unresolved("Plane2"));
+    assert!(!unresolved("Plane1"));
 }
 
 #[test]
@@ -513,11 +522,16 @@ fn a_plane_whose_frame_readings_disagreed_reports_disagreement() {
     let plane_id = part.record("Plane2");
     part.datums.planes.entry(plane_id).or_default().frame_form =
         crate::resolved_features::datums::PlaneDataForm::Disagreed;
-    let (_, _, typed) = part.typed();
-    let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
-    assert!(message.contains("\"Plane2\""), "{message}");
+    let (timeline, _, typed) = part.typed();
+    let plane = super::timeline_feature(&timeline, "Plane2").id.as_str();
+    let mut notes = typed.operations.iter();
+    let note = notes.find(|note| {
+        note.code == SldprtLossCode::DesignDatumUnresolved.kind()
+            && note.entity.as_deref() == Some(plane)
+    });
+    let message = &note.expect("a loss names the plane").message;
     assert!(message.contains("disagreed"), "{message}");
-    assert!(!message.contains("state neither"), "{message}");
+    assert!(!message.contains("states neither"), "{message}");
 }
 
 #[test]
@@ -581,9 +595,9 @@ fn a_plane_with_a_constructed_axis_is_typed_and_named() {
         element(&timeline, "Plane4"),
         DatumElement::Plane(_)
     ));
-    let message = note(&typed, SldprtLossCode::DesignDatumPlaneAxisConstructed);
-    assert!(message.contains("\"Plane4\""), "{message}");
-    assert!(!message.contains("\"Plane1\""), "{message}");
+    let code = SldprtLossCode::DesignDatumPlaneAxisConstructed;
+    assert!(names(&typed, &timeline, code, "Plane4"));
+    assert!(!names(&typed, &timeline, code, "Plane1"));
 }
 
 #[test]
@@ -594,9 +608,9 @@ fn a_plane_with_an_angular_d1_is_typed_and_named() {
         element(&timeline, "Plane5"),
         DatumElement::Plane(_)
     ));
-    let message = note(&typed, SldprtLossCode::DesignDatumPlaneAxisAngled);
-    assert!(message.contains("\"Plane5\""), "{message}");
-    assert!(!message.contains("\"Plane1\""), "{message}");
+    let code = SldprtLossCode::DesignDatumPlaneAxisAngled;
+    assert!(names(&typed, &timeline, code, "Plane5"));
+    assert!(!names(&typed, &timeline, code, "Plane1"));
 }
 
 /// The constraints of a plane give its references with their relations. The
@@ -611,6 +625,7 @@ fn a_plane_that_constraints_place_states_its_references() {
         let reference = |relation, source| WalkedPlaneReference {
             relation: Some(relation),
             entity: Some(WalkedEntity::Datum(source)),
+            line: None,
         };
         let plane = WalkedPlane {
             name: "Plane5".to_owned(),
@@ -799,6 +814,7 @@ fn a_plane_through_a_sketch_point_names_the_point() {
                     slot: None,
                     held,
                 }),
+                line: None,
             }],
         };
         let mut exact = ExactProfiles::default();
@@ -819,6 +835,41 @@ fn a_plane_through_a_sketch_point_names_the_point() {
     let at = placed(8, Some([0.005, 0.007, 0.0]));
     assert_eq!(pick(&at[0]).target, PickTarget::SketchEntity(point));
     assert_unread(&placed(8, Some([0.005, 0.009, 0.0])));
+}
+
+/// An older plane at an angle stores the angle only in its dimension.
+#[test]
+fn a_plane_at_an_angle_takes_the_angle_of_its_dimension() {
+    use crate::carchive::reader::{PlaneRelation, WalkedEntity, WalkedPlane, WalkedPlaneReference};
+
+    let mut part = part();
+    let reference = |relation, source| WalkedPlaneReference {
+        relation: Some(relation),
+        entity: Some(WalkedEntity::Datum(source)),
+        line: None,
+    };
+    let plane = WalkedPlane {
+        name: "Plane5".to_owned(),
+        number: None,
+        references: vec![
+            reference(PlaneRelation::DimensionAngle, 30),
+            reference(PlaneRelation::Coincident, 31),
+        ],
+    };
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, &part.native.feature_input_lanes[0].id).plane_references = vec![plane];
+    part.walked = Some(exact);
+    let (timeline, _, _) = part.typed();
+    let DatumElement::Plane(plane) = element(&timeline, "Plane5") else {
+        panic!("a plane")
+    };
+    let [angle, _] = &plane.inputs[..] else {
+        panic!("two references")
+    };
+    assert!(matches!(
+        angle.value,
+        Some(ScalarDimension::Angle(Dimension::Parameter(_)))
+    ));
 }
 
 #[test]
@@ -977,9 +1028,9 @@ fn a_plane_or_frame_off_square_beyond_the_angular_tolerance_states_no_value() {
     };
     assert_unread(&frame.inputs);
     assert_eq!(frame.resolved, None);
-    let message = note(&typed, SldprtLossCode::DesignDatumUnresolved);
     for name in ["Plane1", "Csys1"] {
-        assert!(message.contains(&format!("\"{name}\"")), "{message}");
+        let code = SldprtLossCode::DesignDatumUnresolved;
+        assert!(names(&typed, &timeline, code, name), "{name}");
     }
 }
 

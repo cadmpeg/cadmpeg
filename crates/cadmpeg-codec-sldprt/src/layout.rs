@@ -4173,6 +4173,18 @@ pub(crate) mod sweep_options {
     pub(crate) const THIN: usize = 35;
     /// Offset of `wall_type` (`u32`, little-endian). Spec §2.
     pub(crate) const WALL_TYPE: usize = 52;
+    /// Offset of `twist_lead` (`u8`). Spec §2.
+    pub(crate) const TWIST_LEAD: usize = 4;
+    /// Offset of `twist_mark` (`u8`). Spec §2.
+    pub(crate) const TWIST_MARK: usize = 34;
+    /// Offset of `twist_first_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const TWIST_FIRST_WORD: usize = 56;
+    /// Offset of `twist_second_word` (`u32`, little-endian). Spec §2.
+    pub(crate) const TWIST_SECOND_WORD: usize = 60;
+    /// Offset of `twist` (`f64`, little-endian). Spec §2.
+    pub(crate) const TWIST: usize = 64;
+    /// Offset of `turns` (`f64`, little-endian). Spec §2.
+    pub(crate) const TURNS: usize = 72;
 }
 
 /// Byte offsets for the `sweep_reference_blob_trailer` record.
@@ -6369,4 +6381,98 @@ pub(crate) mod face_move_frame_tail {
     pub(crate) const END_VALUE: [u8; 14] = [
         0x03, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
+}
+
+/// Byte offsets for the `stored_face_head` record.
+///
+/// Spec §2.3. Record length 50 B.
+pub(crate) mod stored_face_head {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 50;
+    /// Offset of `minus_one` (`bytes[4]`). Spec §2.3.
+    pub(crate) const MINUS_ONE: usize = 0;
+    /// Stated value of `minus_one` (`bytes[4]`). Spec §2.3.
+    pub(crate) const MINUS_ONE_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `first_sign` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const FIRST_SIGN: usize = 4;
+    /// Stated value of `first_sign` (`f64`). Spec §2.3.
+    pub(crate) const FIRST_SIGN_VALUE: f64 = -1.0;
+    /// Offset of `first_unit` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const FIRST_UNIT: usize = 12;
+    /// Stated value of `first_unit` (`f64`). Spec §2.3.
+    pub(crate) const FIRST_UNIT_VALUE: f64 = 1.0;
+    /// Offset of `second_unit` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const SECOND_UNIT: usize = 20;
+    /// Stated value of `second_unit` (`f64`). Spec §2.3.
+    pub(crate) const SECOND_UNIT_VALUE: f64 = 1.0;
+    /// Offset of `second_sign` (`f64`, little-endian). Spec §2.3.
+    pub(crate) const SECOND_SIGN: usize = 28;
+    /// Stated value of `second_sign` (`f64`). Spec §2.3.
+    pub(crate) const SECOND_SIGN_VALUE: f64 = -1.0;
+    /// Offset of `one` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const ONE: usize = 36;
+    /// Stated value of `one` (`u32`). Spec §2.3.
+    pub(crate) const ONE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `first_zero` (`u8`). Spec §2.3.
+    pub(crate) const FIRST_ZERO: usize = 40;
+    /// Stated value of `first_zero` (`u8`). Spec §2.3.
+    pub(crate) const FIRST_ZERO_VALUE: u8 = 0;
+    /// Offset of `outer_length` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const OUTER_LENGTH: usize = 41;
+    /// Offset of `second_zero` (`u8`). Spec §2.3.
+    pub(crate) const SECOND_ZERO: usize = 45;
+    /// Stated value of `second_zero` (`u8`). Spec §2.3.
+    pub(crate) const SECOND_ZERO_VALUE: u8 = 0;
+    /// Offset of `inner_length` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const INNER_LENGTH: usize = 46;
+}
+
+/// Byte offsets for the `held_point` record.
+///
+/// Spec §Structural members. Record length 60 B.
+pub(crate) mod held_point {
+    /// Stated value of `run` (`bytes[12]`). Spec §Structural members.
+    pub(crate) const RUN_VALUE: [u8; 12] = [
+        0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
+    ];
+    /// Offset of `zero` (`u32`, little-endian). Spec §Structural members.
+    pub(crate) const ZERO: usize = 12;
+    /// Offset of `version` (`u32`, little-endian). Spec §Structural members.
+    pub(crate) const VERSION: usize = 16;
+    /// Offset of `zeros` (`bytes[12]`). Spec §Structural members.
+    pub(crate) const ZEROS: usize = 20;
+    /// Offset of `minus_one` (`bytes[4]`). Spec §Structural members.
+    pub(crate) const MINUS_ONE: usize = 32;
+    /// Stated value of `minus_one` (`bytes[4]`). Spec §Structural members.
+    pub(crate) const MINUS_ONE_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §Structural members.
+    pub(crate) const POINT: usize = 36;
+}
+
+/// Byte offsets for the `held_point_old` record.
+///
+/// Spec §Structural members. Record length 48 B.
+pub(crate) mod held_point_old {
+    /// Stated value of `run` (`bytes[8]`). Spec §Structural members.
+    pub(crate) const RUN_VALUE: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+    /// Offset of `zero` (`u32`, little-endian). Spec §Structural members.
+    pub(crate) const ZERO: usize = 8;
+    /// Offset of `version` (`u32`, little-endian). Spec §Structural members.
+    pub(crate) const VERSION: usize = 12;
+    /// Offset of `zeros` (`bytes[8]`). Spec §Structural members.
+    pub(crate) const ZEROS: usize = 16;
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §Structural members.
+    pub(crate) const POINT: usize = 24;
+}
+
+/// Byte offsets for the `loft_group_member_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 142 B.
+pub(crate) mod loft_group_member_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 142;
+    /// Offset of `words` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS: usize = 66;
+    /// Stated value of `words` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS_VALUE: [u8; 5] = [0x02, 0x00, 0x00, 0x00, 0x02];
 }

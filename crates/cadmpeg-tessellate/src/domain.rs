@@ -8,8 +8,10 @@
 //! it and a pole or a domain end. A strip is cut open along a seam that no
 //! hole crosses.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::compare::floats_agree;
-use cadmpeg_ir::geometry::periods::{ring_band, RingBand};
+use cadmpeg_ir::geometry::periods::{ring_band, RingBand, RING_BAND_RATIO};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::numeric::planar::encloses;
@@ -18,7 +20,6 @@ use crate::plane::{cross, length, signed_area, sub, Uv};
 use crate::refusal::Refusal;
 
 const CLOSURE_RATIO: f64 = 1e-6;
-const ONE_HEIGHT_RATIO: f64 = 1e-9;
 const CELL_RATIO: f64 = 1e-6;
 const DOMAIN_CONTACT_RATIO: f64 = 1e-3;
 
@@ -82,9 +83,10 @@ fn kind(ring: &Ring, frame: &Frame) -> Result<Kind, Refusal> {
             continue;
         };
         let turns = (ring.closure[axis] / period).round();
+        let other = usize::from(axis == 0);
         if turns != 0.0
             && zero(ring.closure[axis] - turns * period, period)
-            && zero(ring.closure[1 - axis], extent)
+            && zero(ring.closure[other], extent)
         {
             return Ok(Kind::Wrap { axis });
         }
@@ -118,7 +120,16 @@ fn narrow(ring: &Ring, frame: &Frame) -> bool {
     let mut twice_area = [0.0_f64; 3];
     let mut perimeter = 0.0_f64;
     for (at, &point) in points.iter().enumerate() {
-        let next = points[(at + 1) % points.len()];
+        let next_idx = if let Some(n) = at.checked_add(1) {
+            if n < points.len() {
+                n
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let next = points[next_idx];
         let normal = cross(sub(point, first), sub(next, first));
         twice_area[0] += normal.x;
         twice_area[1] += normal.y;
@@ -160,12 +171,17 @@ fn from_strip(axis: usize, q: Uv) -> Uv {
 pub(crate) fn reversed(nodes: &[Node]) -> Vec<Node> {
     let count = nodes.len();
     (0..count)
-        .map(|at| {
-            let source = count - 1 - at;
-            Node {
-                open: nodes[(source + count - 1) % count].open,
+        .filter_map(|at| {
+            let source = count.checked_sub(1)?.checked_sub(at)?;
+            let prev = if let Some(p) = source.checked_sub(1) {
+                p
+            } else {
+                count.checked_sub(1)?
+            };
+            Some(Node {
+                open: nodes[prev].open,
                 ..nodes[source]
-            }
+            })
         })
         .collect()
 }
@@ -298,27 +314,19 @@ impl Outline {
         }
     }
 
-    fn shift_inside(&self, probe: Uv, periods: [Option<f64>; 2]) -> Option<Uv> {
-        let shifts = |axis: usize| {
-            let period = periods[axis].unwrap_or(0.0);
-            let base = if period > 0.0 {
-                ((self.extent[axis][0] - probe[axis]) / period).ceil() * period
-            } else {
-                0.0
-            };
-            [0.0, base, base + period]
-        };
-        let along = shifts(1);
-        shifts(0)
-            .into_iter()
-            .flat_map(|du| along.map(|dv| [du, dv]))
-            .find(|shift| {
-                let moved: Uv = std::array::from_fn(|axis| probe[axis] + shift[axis]);
-                (0..2).all(|axis| {
-                    let [low, high] = self.extent[axis];
-                    low <= moved[axis] && moved[axis] <= high
-                }) && encloses(self.corners.iter().copied(), moved)
-            })
+    fn shift_inside(&self, probe: Uv, periods: [Option<f64>; 2]) -> Result<Option<Uv>, Refusal> {
+        let span = [
+            cadmpeg_ir::math::Point2::new(self.extent[0][0], self.extent[1][0]),
+            cadmpeg_ir::math::Point2::new(self.extent[0][1], self.extent[1][1]),
+        ];
+        cadmpeg_ir::numeric::planar::find_periodic_lift(
+            span,
+            cadmpeg_ir::math::Point2::from(probe),
+            periods,
+            |moved| encloses(self.corners.iter().copied(), moved),
+        )
+        .map(|found| found.map(|moved| [moved.u - probe[0], moved.v - probe[1]]))
+        .map_err(|err| Refusal::resource(format!("periodic lift limit: {err:?}")))
     }
 }
 
@@ -347,9 +355,14 @@ fn assign(
         let Some(probe) = hole.first().map(|node| node.uv) else {
             continue;
         };
-        let Some((region, [du, dv])) = outlines.iter().find_map(|outline| {
-            Some((outline.region, outline.shift_inside(probe, frame.periods)?))
-        }) else {
+        let mut found = None;
+        for outline in &outlines {
+            if let Some(shift) = outline.shift_inside(probe, frame.periods)? {
+                found = Some((outline.region, shift));
+                break;
+            }
+        }
+        let Some((region, [du, dv])) = found else {
             return Err(Refusal::misoriented(
                 "an inner loop lies outside every outer loop",
             ));
@@ -387,12 +400,13 @@ fn strips(
         let mean = nodes.iter().map(|node| node.uv[1]).sum::<f64>() / count;
         entries.push((mean, rising, nodes));
     }
-    if let (Some(cross), [first, second]) = (frame.periods[1 - axis], entries.as_mut_slice()) {
+    let other = usize::from(axis == 0);
+    if let (Some(cross), [first, second]) = (frame.periods[other], entries.as_mut_slice()) {
         if let RingBand::Above { lower, turns } = ring_band(
             [first.0, second.0],
             [Some(first.1), Some(second.1)],
             cross,
-            ONE_HEIGHT_RATIO * cross,
+            RING_BAND_RATIO * cross,
         ) {
             let upper = if lower == 0 { second } else { first };
             upper.0 += turns * cross;
@@ -402,8 +416,8 @@ fn strips(
         }
     }
     entries.sort_by(|a, b| a.0.total_cmp(&b.0));
-    if let Some(cross) = frame.periods[1 - axis].filter(|_| entries.iter().any(|entry| entry.1)) {
-        let mut moved = 0;
+    if let Some(cross) = frame.periods[other].filter(|_| entries.iter().any(|entry| entry.1)) {
+        let mut moved = 0_usize;
         while moved < entries.len() && entries.first().is_some_and(|entry| !entry.1) {
             let entry = &mut entries[0];
             entry.0 += cross;
@@ -411,9 +425,16 @@ fn strips(
                 node.uv[1] += cross;
             }
             let mean = entry.0;
-            let end = 1 + entries[1..].partition_point(|other| !other.0.total_cmp(&mean).is_gt());
+            let Some(end) = entries[1..]
+                .partition_point(|other| !other.0.total_cmp(&mean).is_gt())
+                .checked_add(1)
+            else {
+                return Err(Refusal::new("strip rotation overflow"));
+            };
             entries[..end].rotate_left(1);
-            moved += 1;
+            moved = moved
+                .checked_add(1)
+                .ok_or_else(|| Refusal::new("strip rotation overflow"))?;
         }
     }
     let hole_ranges: Vec<[f64; 2]> = holes
@@ -425,7 +446,6 @@ fn strips(
             [low, high]
         })
         .collect();
-    let other = 1 - axis;
     let mut bounds: Vec<(f64, Option<Point3>)> = frame
         .poles
         .iter()
@@ -439,21 +459,26 @@ fn strips(
         }
     }
     let mut out = Vec::new();
-    let mut at = 0;
+    let mut at = 0_usize;
     while at < entries.len() {
         let (mean, rising, ref lower) = entries[at];
         if rising {
-            let upper = entries
-                .get(at + 1)
+            let upper = at
+                .checked_add(1)
+                .and_then(|next| entries.get(next))
                 .filter(|entry| !entry.1)
                 .map(|entry| entry.2.clone());
             let upper = match upper {
                 Some(upper) => {
-                    at += 2;
+                    at = at
+                        .checked_add(2)
+                        .ok_or_else(|| Refusal::new("strip index overflow"))?;
                     Upper::Ring(upper)
                 }
                 None => {
-                    at += 1;
+                    at = at
+                        .checked_add(1)
+                        .ok_or_else(|| Refusal::new("strip index overflow"))?;
                     let bound = bounds
                         .iter()
                         .filter(|(value, _)| *value > mean)
@@ -467,7 +492,9 @@ fn strips(
             };
             out.push(strip(lower.clone(), upper, period, &hole_ranges)?);
         } else {
-            at += 1;
+            at = at
+                .checked_add(1)
+                .ok_or_else(|| Refusal::new("strip index overflow"))?;
             let bound = bounds
                 .iter()
                 .filter(|(value, _)| *value < mean)

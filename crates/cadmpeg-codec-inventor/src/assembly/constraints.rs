@@ -16,6 +16,9 @@
 //! document ([`Epoch`]). A document whose save major version is unknown
 //! keeps its constraint records unread.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::pmdc::class_offsets::{PARAMETER_UNIT_TYPE, WORK_AXIS_TYPE};
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -44,9 +47,7 @@ pub(crate) const CONSTRAINT_INSERT_NODE_TYPE: [u8; 16] = [
 pub(crate) const CONSTRAINT_GROUP_TYPE: [u8; 16] = [
     0x7c, 0xbc, 0x2d, 0x57, 0xd1, 0x11, 0xbe, 0x6c, 0x00, 0x08, 0x5c, 0xbb, 0x0f, 0xed, 0xdc, 0x09,
 ];
-pub(crate) const CONSTRAINT_FOLDER_TYPE: [u8; 16] = [
-    0x63, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const CONSTRAINT_FOLDER_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d63);
 pub(crate) const CONSTRAINT_SIDE_TYPE: [u8; 16] = [
     0x52, 0xce, 0x1f, 0xb9, 0x51, 0x4f, 0x50, 0x91, 0xde, 0x31, 0xed, 0xb4, 0x20, 0xf0, 0x4d, 0x7f,
 ];
@@ -59,27 +60,13 @@ pub(crate) const CONSTRAINT_SIDE_IMATE_TYPE: [u8; 16] = [
 pub(crate) const PARAMETER_HOLDER_TYPE: [u8; 16] = [
     0xe1, 0xc6, 0x8e, 0x25, 0x3d, 0x4f, 0x53, 0x30, 0xcc, 0x06, 0x27, 0xaf, 0x50, 0x9e, 0xe4, 0x44,
 ];
-pub(crate) const ASSEMBLY_PARAMETER_TYPE: [u8; 16] = [
-    0x26, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
-pub(crate) const PARAMETER_UNIT_TYPE: [u8; 16] = [
-    0xfd, 0x79, 0xa7, 0xf8, 0xd2, 0x11, 0x8f, 0x09, 0xc0, 0x00, 0x5a, 0x9a, 0x23, 0x78, 0xd0, 0x4f,
-];
+pub(crate) const ASSEMBLY_PARAMETER_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d26);
 pub(crate) const CONTEXT_TYPE: [u8; 16] = [
     0xe5, 0xae, 0x5e, 0x37, 0xd1, 0x11, 0xe6, 0xf4, 0x60, 0x00, 0xe5, 0xb1, 0xf1, 0xbc, 0x87, 0xb0,
 ];
-pub(crate) const COPY_PLANE_TYPE: [u8; 16] = [
-    0x42, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
-pub(crate) const COPY_LINE_TYPE: [u8; 16] = [
-    0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
-];
-pub(crate) const COPY_DIRECTION_TYPE: [u8; 16] = [
-    0x40, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
-pub(crate) const COPY_POINT_TYPE: [u8; 16] = [
-    0x3e, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
-];
+pub(crate) const COPY_PLANE_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df42);
+pub(crate) const COPY_DIRECTION_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df40);
+pub(crate) const COPY_POINT_TYPE: [u8; 16] = crate::sketch::sketch_entity_id(0xce52_df3e);
 pub(crate) const COPY_CIRCLE_TYPE: [u8; 16] = [
     0x6a, 0x71, 0x43, 0x9e, 0xd2, 0x11, 0xa5, 0x0f, 0x60, 0x00, 0x84, 0xb7, 0xb0, 0x35, 0xc3, 0xb0,
 ];
@@ -143,8 +130,12 @@ impl Epoch {
         })
     }
 
-    fn copy_data_offset(&self) -> usize {
-        self.copy_context_offset + 4 + 4 * self.copy_trailing_words
+    fn copy_data_offset(&self) -> Result<usize, CodecError> {
+        self.copy_trailing_words
+            .checked_mul(4)
+            .and_then(|trailing| trailing.checked_add(4))
+            .and_then(|header| self.copy_context_offset.checked_add(header))
+            .ok_or_else(|| CodecError::malformed("Inventor geometry copy header offset overflows"))
     }
 }
 
@@ -377,7 +368,11 @@ fn cursor_at<'a>(
     offset: usize,
     field: &'static str,
 ) -> Result<Cursor<'a>, CodecError> {
-    let view = crate::reader::at(payload, payload.start() + offset, field)?;
+    let start = payload
+        .start()
+        .checked_add(offset)
+        .ok_or_else(|| CodecError::malformed(format_args!("Inventor {field} offset overflows")))?;
+    let view = crate::reader::at(payload, start, field)?;
     Ok(Cursor::scoped("Inventor", view))
 }
 
@@ -625,7 +620,11 @@ fn parse_side<'a>(
         ))
     })?;
     let copy_payload = copy_record.payload;
-    if copy_payload.window().len() < epoch.copy_context_offset + 4 {
+    let min_header_len = epoch
+        .copy_context_offset
+        .checked_add(4)
+        .ok_or_else(|| CodecError::malformed("Inventor geometry copy header length overflows"))?;
+    if copy_payload.window().len() < min_header_len {
         return Err(CodecError::malformed(format_args!(
             "Inventor geometry copy record is {} bytes, too short for its header",
             copy_payload.window().len()
@@ -683,20 +682,14 @@ fn read_context(
 ) -> Result<(Vec<u32>, Option<Vec<CompactMatrix>>), CodecError> {
     let bytes = payload.window();
     let needle = b"D\x00C\x00x\x00";
-    let end = bytes
-        .len()
-        .checked_sub(needle.len())
+    let label_offset = bytes
+        .get(4..)
+        .and_then(|rest| {
+            rest.windows(needle.len())
+                .position(|window| window == needle)
+        })
         .ok_or_else(|| CodecError::malformed("Inventor context record stores no \"DCx\" label"))?;
-    let mut at = None;
-    for start in 4..=end {
-        if &bytes[start..start + needle.len()] == needle {
-            at = Some(start);
-            break;
-        }
-    }
-    let at =
-        at.ok_or_else(|| CodecError::malformed("Inventor context record stores no \"DCx\" label"))?;
-    let mut cursor = cursor_at(payload, at - 4, "context label count")?;
+    let mut cursor = cursor_at(payload, label_offset, "context label count")?;
     let label_count = cursor.u32("context label count")?;
     if label_count != 3 {
         return Err(CodecError::malformed(format_args!(
@@ -829,85 +822,100 @@ fn parse_copy(
     epoch: Epoch,
 ) -> Result<GeometryCopy, CodecError> {
     let len = payload.window().len();
-    let data_offset = epoch.copy_data_offset();
+    let data_offset = epoch.copy_data_offset()?;
+    let offset_from_end = |from_end: usize, field: &'static str| -> Result<usize, CodecError> {
+        len.checked_sub(from_end).ok_or_else(|| {
+            CodecError::malformed(format_args!("Inventor {field} offset underflows"))
+        })
+    };
+    let require_tail = |tail: usize, label: &'static str| -> Result<(), CodecError> {
+        let min_len = data_offset.checked_add(tail).ok_or_else(|| {
+            CodecError::malformed(format_args!("Inventor {label} copy length overflows"))
+        })?;
+        if len < min_len {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor {label} copy is {len} bytes, too short for its header and {tail}-byte tail"
+            )));
+        }
+        Ok(())
+    };
     let triple = |offset: usize, field: &'static str| -> Result<[f64; 3], CodecError> {
         Ok(cursor_at(payload, offset, field)?
             .f64_array(field)?
             .map(FiniteReal::get))
     };
     if type_id == COPY_PLANE_TYPE {
-        if len < data_offset + 72 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor plane copy is {len} bytes, too short for its header and 72-byte tail"
-            )));
-        }
+        require_tail(72, "plane")?;
         Ok(GeometryCopy::Plane {
-            origin: triple(len - 72, "plane origin")?,
-            u: triple(len - 48, "plane u axis")?,
-            v: triple(len - 24, "plane v axis")?,
+            origin: triple(offset_from_end(72, "plane origin")?, "plane origin")?,
+            u: triple(offset_from_end(48, "plane u axis")?, "plane u axis")?,
+            v: triple(offset_from_end(24, "plane v axis")?, "plane v axis")?,
         })
-    } else if type_id == COPY_LINE_TYPE {
+    } else if type_id == WORK_AXIS_TYPE {
         let mut cursor = Cursor::scoped("Inventor", payload);
-        cursor.skip(epoch.copy_data_offset(), "line copy header")?;
+        cursor.skip(data_offset, "line copy header")?;
         cursor.words("line copy list")?;
         let point = cursor.f64_array("line point")?.map(FiniteReal::get);
         let direction = cursor.f64_array("line direction")?.map(FiniteReal::get);
         cursor.skip(1, "line copy trailer")?;
         if cursor.position() != len {
+            let trailing = len.checked_sub(cursor.position()).ok_or_else(|| {
+                CodecError::malformed("Inventor line copy position exceeds length")
+            })?;
             return Err(CodecError::malformed(format_args!(
-                "Inventor line copy stores {} trailing bytes",
-                len - cursor.position()
+                "Inventor line copy stores {trailing} trailing bytes"
             )));
         }
         Ok(GeometryCopy::Line { point, direction })
     } else if type_id == COPY_DIRECTION_TYPE {
-        if len < data_offset + 24 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor direction copy is {len} bytes, too short for its header and 24-byte tail"
-            )));
-        }
+        require_tail(24, "direction")?;
         Ok(GeometryCopy::Direction {
-            direction: triple(len - 24, "direction")?,
+            direction: triple(offset_from_end(24, "direction")?, "direction")?,
         })
     } else if type_id == COPY_POINT_TYPE {
         let mut cursor = Cursor::scoped("Inventor", payload);
-        cursor.skip(epoch.copy_data_offset(), "point copy header")?;
+        cursor.skip(data_offset, "point copy header")?;
         let point = cursor.f64_array("point")?.map(FiniteReal::get);
         cursor.words("point copy first list")?;
         cursor.words("point copy second list")?;
         if cursor.position() != len {
+            let trailing = len.checked_sub(cursor.position()).ok_or_else(|| {
+                CodecError::malformed("Inventor point copy position exceeds length")
+            })?;
             return Err(CodecError::malformed(format_args!(
-                "Inventor point copy stores {} trailing bytes",
-                len - cursor.position()
+                "Inventor point copy stores {trailing} trailing bytes"
             )));
         }
         Ok(GeometryCopy::Point { point })
     } else if type_id == COPY_CIRCLE_TYPE {
-        if len < data_offset + 100 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor circle copy is {len} bytes, too short for its header and 100-byte tail"
-            )));
-        }
+        require_tail(100, "circle")?;
         Ok(GeometryCopy::Circle {
-            centre: triple(len - 100, "circle centre")?,
-            normal: triple(len - 76, "circle normal")?,
-            major: triple(len - 52, "circle major direction")?,
-            radius: cursor_at(payload, len - 28, "circle radius")?
-                .f64("circle radius")?
-                .get(),
+            centre: triple(offset_from_end(100, "circle centre")?, "circle centre")?,
+            normal: triple(offset_from_end(76, "circle normal")?, "circle normal")?,
+            major: triple(
+                offset_from_end(52, "circle major direction")?,
+                "circle major direction",
+            )?,
+            radius: cursor_at(
+                payload,
+                offset_from_end(28, "circle radius")?,
+                "circle radius",
+            )?
+            .f64("circle radius")?
+            .get(),
         })
     } else if type_id == COPY_CYLINDER_TYPE {
-        if len < data_offset + 128 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor cylinder copy is {len} bytes, too short for its header and 128-byte tail"
-            )));
-        }
+        require_tail(128, "cylinder")?;
         Ok(GeometryCopy::Cylinder {
-            radius: cursor_at(payload, len - 128, "cylinder radius")?
-                .f64("cylinder radius")?
-                .get(),
-            point: triple(len - 120, "cylinder point")?,
-            axis: triple(len - 96, "cylinder axis")?,
+            radius: cursor_at(
+                payload,
+                offset_from_end(128, "cylinder radius")?,
+                "cylinder radius",
+            )?
+            .f64("cylinder radius")?
+            .get(),
+            point: triple(offset_from_end(120, "cylinder point")?, "cylinder point")?,
+            axis: triple(offset_from_end(96, "cylinder axis")?, "cylinder axis")?,
         })
     } else if type_id == COPY_FRAME_TYPE {
         let mut cursor = cursor_at(payload, data_offset, "frame copy")?;

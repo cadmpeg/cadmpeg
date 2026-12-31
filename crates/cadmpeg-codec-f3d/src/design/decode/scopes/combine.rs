@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact combine operations and external body identities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
@@ -73,13 +74,14 @@ impl MiddleLists {
         if !derived {
             return Self::Unstated;
         }
-        let mut versions = class_types
-            .values()
-            .filter(|row| row.is_type(COMBINE_BASE_TYPE_GUID))
-            .map(|row| row.version);
-        match (versions.next(), versions.next()) {
-            (Some(1), None) => Self::Two,
-            (Some(2), None) => Self::Three,
+        match crate::metastream::sole_type_version(
+            class_types
+                .values()
+                .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+            (COMBINE_BASE_TYPE_GUID, None),
+        ) {
+            Some(1) => Self::Two,
+            Some(2) => Self::Three,
             _ => Self::Unstated,
         }
     }
@@ -276,26 +278,32 @@ fn combine_prologues(
 }
 
 fn compact_prologue(bytes: &[u8], start: usize) -> Option<CombinePrologue> {
-    if bytes.get(start + combine_compact::ZERO_RUN_10..start + combine_compact::OPERATION)?
-        != [0; 10]
-        || bytes
-            .get(start + combine_compact::ZERO_RUN_3..start + combine_compact::REFERENCE_FORM)?
-            != [0; 3]
-        || bytes
-            .get(start + combine_compact::REFERENCE_FORM..start + combine_compact::CONSTANT_ONE)?
-            != [1, 0]
-        || View::u32_le_at(bytes, start + combine_compact::CONSTANT_ONE) != Some(1)
-        || bytes.get(start + combine_compact::REFERENCE_MARKER) != Some(&1)
-        || View::u64_le_at(bytes, start + combine_compact::REFERENCE_VALUE) == Some(0)
-        || bytes.get(start + combine_compact::REFERENCE_TAIL..start + combine_compact::LEN)?
-            != [0; 2]
+    if bytes.get(
+        start.checked_add(combine_compact::ZERO_RUN_10)?
+            ..start.checked_add(combine_compact::OPERATION)?,
+    )? != [0; 10]
+        || bytes.get(
+            start.checked_add(combine_compact::ZERO_RUN_3)?
+                ..start.checked_add(combine_compact::REFERENCE_FORM)?,
+        )? != [0; 3]
+        || bytes.get(
+            start.checked_add(combine_compact::REFERENCE_FORM)?
+                ..start.checked_add(combine_compact::CONSTANT_ONE)?,
+        )? != [1, 0]
+        || View::u32_le_at(bytes, start.checked_add(combine_compact::CONSTANT_ONE)?) != Some(1)
+        || bytes.get(start.checked_add(combine_compact::REFERENCE_MARKER)?) != Some(&1)
+        || View::u64_le_at(bytes, start.checked_add(combine_compact::REFERENCE_VALUE)?) == Some(0)
+        || bytes.get(
+            start.checked_add(combine_compact::REFERENCE_TAIL)?
+                ..start.checked_add(combine_compact::LEN)?,
+        )? != [0; 2]
     {
         return None;
     }
     Some(CombinePrologue {
         form: DesignCombineForm::Compact,
-        operation_offset: start + combine_compact::OPERATION,
-        keep_tools_offset: start + combine_compact::KEEP_TOOLS,
+        operation_offset: start.checked_add(combine_compact::OPERATION)?,
+        keep_tools_offset: start.checked_add(combine_compact::KEEP_TOOLS)?,
         lists: None,
     })
 }
@@ -303,9 +311,11 @@ fn compact_prologue(bytes: &[u8], start: usize) -> Option<CombinePrologue> {
 fn extended_reference_prologue(bytes: &[u8], start: usize) -> Option<CombinePrologue> {
     let mut reference_at = start.checked_add(combine_extended::REFERENCE_MARKER)?;
     let reference = take_reference(bytes, &mut reference_at)?;
-    if bytes.get(start + combine_extended::ZERO_RUN_18..start + combine_extended::FORM_MARKER)?
-        != [0; 18]
-        || bytes.get(start + combine_extended::FORM_MARKER) != Some(&1)
+    if bytes.get(
+        start.checked_add(combine_extended::ZERO_RUN_18)?
+            ..start.checked_add(combine_extended::FORM_MARKER)?,
+    )? != [0; 18]
+        || bytes.get(start.checked_add(combine_extended::FORM_MARKER)?) != Some(&1)
         || reference.local().is_none_or(|(target, _)| target == 0)
         || reference_at != start.checked_add(combine_extended::LEN)?
     {
@@ -313,8 +323,8 @@ fn extended_reference_prologue(bytes: &[u8], start: usize) -> Option<CombineProl
     }
     Some(CombinePrologue {
         form: DesignCombineForm::ExtendedReference,
-        operation_offset: start + combine_extended::OPERATION,
-        keep_tools_offset: start + combine_extended::KEEP_TOOLS,
+        operation_offset: start.checked_add(combine_extended::OPERATION)?,
+        keep_tools_offset: start.checked_add(combine_extended::KEEP_TOOLS)?,
         lists: None,
     })
 }
@@ -323,7 +333,10 @@ fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologu
     let operation_offset = empty_prologue_end(prologue, start)?;
     let mut cursor =
         operation_offset.checked_add(combine_lists::COMPANION_COUNT - combine_lists::OPERATION)?;
-    let companion_limit = prologue.len().checked_sub(cursor)? / MARKED_REFERENCE_LEN;
+    let companion_limit = prologue
+        .len()
+        .checked_sub(cursor)?
+        .checked_div(MARKED_REFERENCE_LEN)?;
     let companions = take_marked_records(prologue, &mut cursor, companion_limit)?;
     let shift = cursor.checked_sub(start.checked_add(combine_lists::KEEP_TOOLS)?)?;
     let field = |offset: usize| start.checked_add(offset)?.checked_add(shift);
@@ -334,7 +347,12 @@ fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologu
     .ok()?;
     let mut cursor = field(combine_lists::REFERENCE_MARKER)?;
     if entries == 0
-        || (entries > 1 && entries > prologue.len().checked_sub(cursor)? / OPERATION_ENTRY_MIN_LEN)
+        || (entries > 1
+            && entries
+                > prologue
+                    .len()
+                    .checked_sub(cursor)?
+                    .checked_div(OPERATION_ENTRY_MIN_LEN)?)
     {
         return None;
     }
@@ -362,17 +380,22 @@ fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologu
 }
 
 fn standard_prologue(bytes: &[u8], start: usize) -> Option<CombinePrologue> {
-    if bytes.get(start + combine_standard::ZERO_RUN_9..start + combine_standard::OPERATION)?
-        != [0; 9]
-        || bytes.get(start + combine_standard::ZERO_FLAG) != Some(&0)
-        || bytes.get(start + combine_standard::ZERO_RUN_7..start + combine_standard::LEN)? != [0; 7]
+    if bytes.get(
+        start.checked_add(combine_standard::ZERO_RUN_9)?
+            ..start.checked_add(combine_standard::OPERATION)?,
+    )? != [0; 9]
+        || bytes.get(start.checked_add(combine_standard::ZERO_FLAG)?) != Some(&0)
+        || bytes.get(
+            start.checked_add(combine_standard::ZERO_RUN_7)?
+                ..start.checked_add(combine_standard::LEN)?,
+        )? != [0; 7]
     {
         return None;
     }
     Some(CombinePrologue {
         form: DesignCombineForm::Standard,
-        operation_offset: start + combine_standard::OPERATION,
-        keep_tools_offset: start + combine_standard::KEEP_TOOLS,
+        operation_offset: start.checked_add(combine_standard::OPERATION)?,
+        keep_tools_offset: start.checked_add(combine_standard::KEEP_TOOLS)?,
         lists: None,
     })
 }
@@ -591,7 +614,10 @@ fn stored_operand_lists<'a>(
         let tools = take_marked_records(prologue, &mut cursor, reference_count)?;
         let mut middle = Vec::new();
         for _ in 0..middle_count {
-            let limit = prologue.len().checked_sub(cursor)? / MARKED_REFERENCE_LEN;
+            let limit = prologue
+                .len()
+                .checked_sub(cursor)?
+                .checked_div(MARKED_REFERENCE_LEN)?;
             middle.push(take_marked_records(prologue, &mut cursor, limit)?);
         }
         let targets = take_marked_records(prologue, &mut cursor, reference_count)?;
@@ -732,17 +758,27 @@ fn tables_after_guid(record: &[u8], guid: &[u8], guid_tail: GuidTail) -> Vec<Vec
     let Some(tail) = guid.len().checked_add(zeros.len()) else {
         return Vec::new();
     };
-    record
-        .windows(tail)
-        .enumerate()
-        .filter(|(_, window)| window.starts_with(guid) && window.ends_with(zeros))
-        .filter_map(|(at, _)| {
-            let mut cursor = at.checked_add(tail)?;
-            let remaining = record.len().checked_sub(cursor)?;
-            take_marked_records(record, &mut cursor, remaining / MARKED_REFERENCE_LEN)
-                .filter(|table| !table.is_empty())
-        })
-        .collect()
+    let mut tables = Vec::new();
+    for (at, window) in record.windows(tail).enumerate() {
+        if !window.starts_with(guid) || !window.ends_with(zeros) {
+            continue;
+        }
+        let Some(mut cursor) = at.checked_add(tail) else {
+            return Vec::new();
+        };
+        let Some(remaining) = record.len().checked_sub(cursor) else {
+            return Vec::new();
+        };
+        let Some(limit) = remaining.checked_div(MARKED_REFERENCE_LEN) else {
+            return Vec::new();
+        };
+        if let Some(table) =
+            take_marked_records(record, &mut cursor, limit).filter(|table| !table.is_empty())
+        {
+            tables.push(table);
+        }
+    }
+    tables
 }
 
 #[derive(Default)]
@@ -759,8 +795,7 @@ impl UnconfirmedConsumption {
             records
                 .iter()
                 .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
+                .collect::<crate::loss::named_records::NamedRecords>()
         };
         match (&self.tools[..], &self.companion_selections[..]) {
             ([], []) => None,
@@ -867,15 +902,17 @@ fn selection_body_nodes(
     start: usize,
     end: usize,
 ) -> Option<Vec<DesignCombineBodyNode>> {
-    let list_limit = end.checked_sub(start)? / MARKED_REFERENCE_LEN;
-    if bytes.get(start + combine_selection::ZERO_RUN_10..start + combine_selection::CLAUSE_COUNT)?
-        != [0; 10]
+    let list_limit = end.checked_sub(start)?.checked_div(MARKED_REFERENCE_LEN)?;
+    if bytes.get(
+        start.checked_add(combine_selection::ZERO_RUN_10)?
+            ..start.checked_add(combine_selection::CLAUSE_COUNT)?,
+    )? != [0; 10]
     {
         return None;
     }
     let clause_count = usize::try_from(View::u32_le_at(
         bytes,
-        start + combine_selection::CLAUSE_COUNT,
+        start.checked_add(combine_selection::CLAUSE_COUNT)?,
     )?)
     .ok()?;
     let mut cursor = start
@@ -1073,7 +1110,8 @@ pub(super) fn exact_combine_external_body_identity(
     record_index: u32,
 ) -> Option<CombineExternalSelector> {
     if bytes.get(
-        start + combine_external::ZERO_RUN_14..start + combine_external::NESTED_REFERENCE_MARKER,
+        start.checked_add(combine_external::ZERO_RUN_14)?
+            ..start.checked_add(combine_external::NESTED_REFERENCE_MARKER)?,
     )? != [0; 14]
     {
         return None;
@@ -1115,23 +1153,14 @@ pub(super) fn exact_combine_external_body_identity(
         return None;
     }
     let second_tail_value = View::u64_le_at(bytes, second_tail_value_at)?;
-    cursor = tail_at.checked_add(combine_tail::NESTED_TWO_REFERENCE)?;
-    let take_local = |cursor: &mut usize, expected| {
-        let reference = take_reference(bytes, cursor)?;
-        (reference.local()?.0 == u64::from(expected)).then_some(())
-    };
-    take_local(&mut cursor, record_index.checked_add(2)?)?;
-    if bytes.get(cursor..cursor.checked_add(2)?)? != [0; 2] {
-        return None;
-    }
-    cursor = cursor.checked_add(2)?;
-    take_local(&mut cursor, record_index.checked_add(1)?)?;
-    if bytes.get(cursor) != Some(&0) {
-        return None;
-    }
-    cursor = cursor.checked_add(1)?;
-    take_local(&mut cursor, scope_record_index)?;
-    if cursor != paired_at {
+    let close = crate::design::decode::operands::tail_marker::exact_selection_close(
+        bytes,
+        tail_at.checked_add(combine_tail::NESTED_TWO_REFERENCE)?,
+        record_index,
+        scope_record_index,
+        Some(paired_at),
+    )?;
+    if close.separator != [0, 0] {
         return None;
     }
     DesignCombineExternalBodyIdentity::try_from(DesignCombineExternalBodyIdentityWire {
@@ -1201,25 +1230,14 @@ fn legacy_external_body_reference(
     if !scalar.is_finite() || scalar < 0.0 {
         return None;
     }
-    let take_local = |cursor: &mut usize, expected: u32| {
-        let reference = take_reference(bytes, cursor)?;
-        (reference.local()?.0 == u64::from(expected)).then_some(())
-    };
-    let mut cursor = tail_field(tail::NESTED_TWO_REFERENCE)?;
-    take_local(&mut cursor, record_index.checked_add(2)?)?;
-    let separator = match bytes.get(cursor..)? {
-        [0, 0, 1, ..] => 2,
-        [1, 0, 0, 1, ..] => 3,
-        _ => return None,
-    };
-    cursor = cursor.checked_add(separator)?;
-    take_local(&mut cursor, record_index.checked_add(1)?)?;
-    if bytes.get(cursor) != Some(&0) {
-        return None;
-    }
-    cursor = cursor.checked_add(1)?;
-    take_local(&mut cursor, scope_record_index)?;
-    if cursor != paired_at {
+    let close = crate::design::decode::operands::tail_marker::exact_selection_close(
+        bytes,
+        tail_field(tail::NESTED_TWO_REFERENCE)?,
+        record_index,
+        scope_record_index,
+        Some(paired_at),
+    )?;
+    if !matches!(close.separator, [0, 0] | [1, 0, 0]) {
         return None;
     }
     let offset = |at: usize| u64::try_from(at).ok();

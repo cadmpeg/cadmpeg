@@ -51,11 +51,11 @@ use crate::decode::operation::{Extrude, FillBoundary, Operation, Profile, Revolv
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::section::{Section, SectionCurve, SectionGeometry};
 use crate::decode::sketch_ids::{
-    feature_definition_has_sketch_design, model_sketch_id, section_owner_feature_id,
-    sketch_feature_id,
+    definition_id_counts, feature_definition_has_sketch_design, model_sketch_id_with_counts,
+    section_owner_feature_id, sketch_feature_id,
 };
 use crate::loss::CreoLossCode;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -66,11 +66,14 @@ const SKETCH_END: IdentityNamespace =
 
 const END_AGREEMENT: f64 = 1e-6;
 
+const DATUM_CURVE_CLASS: u32 = 949;
+
 /// Which feature owns each section the decoder reads (§6.1): the sketch
 /// feature whose row holds it, else the feature whose operation names it as
-/// its profile, else the feature its definition record names. A section no
-/// feature of the timeline holds is outside the timeline, in a sketch feature
-/// of its own (§5.2).
+/// its profile, else the feature its definition record names. A datum-curve
+/// row that is the only user of its one section is a sketch feature of that
+/// section. A section no feature of the timeline holds is outside the
+/// timeline, in a sketch feature of its own (§5.2).
 pub(super) struct Owners<'a> {
     sketches: BTreeMap<&'a SketchId, FeatureId>,
     profiles: BTreeMap<&'a FeatureId, &'a SketchId>,
@@ -125,8 +128,10 @@ impl<'a> Owners<'a> {
             let consumers = owners
                 .profiles
                 .iter()
-                .filter(|(_, sketch)| **sketch == &section.id);
-            let consumer = exactly_one(consumers).map(|(consumer, _)| (*consumer).clone());
+                .filter(|(_, sketch)| **sketch == &section.id)
+                .map(|(consumer, _)| *consumer)
+                .collect::<Vec<_>>();
+            let consumer = exactly_one(consumers.iter().copied()).cloned();
             let holder = join
                 .and_then(|join| join.definition.as_ref())
                 .filter(|holder| {
@@ -144,7 +149,22 @@ impl<'a> Owners<'a> {
             let owner = match (consumer, holder) {
                 (Some(consumer), _) => consumer,
                 (None, Some(holder)) => {
-                    owners.held.insert(holder.clone(), &section.id);
+                    let sole_user = consumers.is_empty()
+                        && !timeline.iter().any(|record| {
+                            join.is_some_and(|join| join.row == record.id)
+                                || matches!(
+                                    &record.operation,
+                                    Operation::Sketch(Some(sketch)) if *sketch == section.id
+                                )
+                        });
+                    let datum_curve = timeline
+                        .iter()
+                        .any(|record| record.id == *holder && is_datum_curve(record));
+                    if sole_user && datum_curve {
+                        owners.listed.insert(holder.clone(), &section.id);
+                    } else {
+                        owners.held.insert(holder.clone(), &section.id);
+                    }
                     holder.clone()
                 }
                 (None, None) => {
@@ -185,6 +205,13 @@ impl<'a> Owners<'a> {
     }
 }
 
+fn is_datum_curve(record: &FeatureRecord) -> bool {
+    matches!(record.operation, Operation::Native { .. })
+        && record
+            .class
+            .is_some_and(|class| class.code() == DATUM_CURVE_CLASS)
+}
+
 fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Section> {
     let (sketch, native) = match operation {
         Operation::Extrude(Extrude { profile, .. })
@@ -210,11 +237,12 @@ struct Join {
 
 fn joins(scan: &ContainerScan) -> Result<BTreeMap<SketchId, Join>, CodecError> {
     let mut joins = BTreeMap::new();
+    let counts = definition_id_counts(scan);
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
         }
-        let Some(sketch) = model_sketch_id(scan, definition) else {
+        let Some(sketch) = model_sketch_id_with_counts(&counts, definition) else {
             continue;
         };
         let Some(row) = section_owner_feature_id(scan, definition.identity.id(), &sketch) else {
@@ -235,6 +263,7 @@ struct Dropped {
     single_point: Vec<String>,
     unplaced: Vec<String>,
     unread: Vec<String>,
+    unjoined: Vec<String>,
 }
 
 impl Dropped {
@@ -254,6 +283,11 @@ impl Dropped {
                 CreoLossCode::SectionRelationValueUnread,
                 self.unread,
                 "Section relations name a parameter that states no quantity; they state the value that the relation stores, or no value",
+            ),
+            (
+                CreoLossCode::SectionEndpointUnjoined,
+                self.unjoined,
+                "Curve endpoints disagree with their stored endpoint records and were left unjoined",
             ),
         ] {
             losses.extend(code.notes_naming(text, &ids));
@@ -299,13 +333,13 @@ pub(super) fn project(
             sketch.source_settings = options::source_settings(record)?;
         }
         ir.design.sketches.push(sketch);
-        let mut points = Points::new(section, at)?;
+        let mut points = Points::new(section, at, &mut dropped.unjoined)?;
         let first = ir.design.sketch_entities.len();
         for curve in &section.curves {
             ctx.charge_entities(1, "project Creo v11 sketch entity")?;
             ir.design
                 .sketch_entities
-                .push(project_entity(section, curve)?);
+                .push(project_entity(section, curve, losses)?);
         }
         for stated in &section.relations {
             ctx.charge_entities(1, "project Creo v11 sketch constraint")?;
@@ -337,6 +371,7 @@ pub(super) fn project(
             }
             ir.design.sketch_constraints.append(&mut constraints);
         }
+        points.classify(section, losses);
         ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(points.minted.len()),
             "project Creo v11 sketch point",
@@ -425,14 +460,24 @@ fn native_form(kind: &str) -> Result<EntityDefinition<Planar>, CodecError> {
 fn project_entity(
     section: &Section,
     curve: &SectionCurve,
+    losses: &mut Vec<LossNote>,
 ) -> Result<SketchEntity<Planar>, CodecError> {
+    if curve.stored.construction.is_none() {
+        crate::decode::section::note_construction_inferred(&section.id, losses);
+    }
     let definition = match (curve.millimetres.planar(), &curve.millimetres) {
         (Some(curve), _) => EntityDefinition::Free(curve),
         (None, SectionGeometry::Native { native_kind }) => native_form(native_kind.as_str())?,
         (None, _) => native_form("curve")?,
     };
     Ok(SketchEntity {
-        construction: Some(curve.stored.construction),
+        construction: Some(curve.stored.construction.unwrap_or_else(|| {
+            !section
+                .profiles
+                .iter()
+                .flatten()
+                .any(|used| used.entity == curve.stored.id)
+        })),
         native_ref: record(section, curve.stored.native_ref.as_ref()).and_then(native_record_id),
         ..SketchEntity::new(curve.stored.id.clone(), section.id.clone(), definition)
     })
@@ -455,13 +500,14 @@ struct Points {
     curves: BTreeMap<SketchEntityId, Option<PlanarCurve>>,
     unread: BTreeMap<SketchEntityId, String>,
     point_entities: BTreeSet<SketchEntityId>,
+    record_classes: BTreeMap<SketchEntityId, bool>,
     standing: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     minted: BTreeMap<SketchEntityId, SketchEntity<Planar>>,
     roles: BTreeMap<SketchEntityId, Vec<EntityRole<Planar>>>,
 }
 
 impl Points {
-    fn new(section: &Section, at: Anchor) -> Result<Self, CodecError> {
+    fn new(section: &Section, at: Anchor, unjoined: &mut Vec<String>) -> Result<Self, CodecError> {
         let mut points = Self {
             at,
             sketch: section.id.clone(),
@@ -471,6 +517,7 @@ impl Points {
             curves: BTreeMap::new(),
             unread: BTreeMap::new(),
             point_entities: BTreeSet::new(),
+            record_classes: BTreeMap::new(),
             standing: BTreeMap::new(),
             minted: BTreeMap::new(),
             roles: BTreeMap::new(),
@@ -516,6 +563,7 @@ impl Points {
                     Some((point, stored)) => {
                         if let (Some(stored), Some(position)) = (stored, position) {
                             if !agree(*stored, position) {
+                                unjoined.push(format!("{}:{} ({record})", entity.id, end.name()));
                                 continue;
                             }
                         }
@@ -533,7 +581,31 @@ impl Points {
                 points.stand(point, &entity.id, end);
             }
         }
+        let mut classes = BTreeMap::<&str, bool>::new();
+        for curve in &section.curves {
+            for record in &curve.stored.endpoint_refs {
+                *classes.entry(record).or_insert(true) &= curve.stored.construction == Some(true);
+            }
+        }
+        for (record, (point, _)) in records {
+            points.record_classes.insert(
+                point,
+                classes.get(record.as_str()).copied().unwrap_or(false),
+            );
+        }
         Ok(points)
+    }
+
+    fn classify(&mut self, section: &Section, losses: &mut Vec<LossNote>) {
+        let mut inferred = false;
+        for (point, entity) in &mut self.minted {
+            let construction = self.record_classes.get(point) == Some(&true);
+            entity.construction = construction.then_some(true);
+            inferred |= entity.construction == Some(true);
+        }
+        if inferred {
+            crate::decode::section::note_construction_inferred(&section.id, losses);
+        }
     }
 
     fn mint(&mut self, id: SketchEntityId, position: Option<FinitePoint2>) {
@@ -663,6 +735,17 @@ impl SketchPlaces<Planar> for Points {
             "line" => Some(EntityClass::Line),
             "circle" | "arc" => Some(EntityClass::Circle),
             "spline" => Some(EntityClass::Curve),
+            _ => None,
+        }
+    }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        if let Some(curve) = self.curves.get(entity).and_then(Option::as_ref) {
+            return Some(curve.is_bounded());
+        }
+        match self.unread.get(entity)?.as_str() {
+            "arc" => Some(true),
+            "circle" => Some(false),
             _ => None,
         }
     }

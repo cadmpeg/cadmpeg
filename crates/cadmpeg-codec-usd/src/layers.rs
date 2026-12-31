@@ -3,6 +3,8 @@
 //! references and payloads, opened through the decode's companion source
 //! (spec §8.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
@@ -244,7 +246,11 @@ fn open<'a>(
     asset: &str,
 ) -> Result<Result<Named<'a>, String>, CodecError> {
     if let Some((index, package, name)) = member(packages, from, asset) {
-        let view = package.snapshot.open(ctx, &name)?;
+        let view = match package.snapshot.open(ctx, &name) {
+            Ok(view) => view,
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) => return Ok(Err(error.to_string())),
+        };
         return Ok(Ok(Named {
             id: member_id(from, &name),
             file: from.file.clone(),
@@ -349,8 +355,9 @@ pub(crate) fn load<'a>(
                 Some(package) => {
                     let name = package.root_name.clone();
                     by_id.insert(format_member_id(named.file.as_deref(), &name), index);
+                    let package_index = packages.len();
                     packages.push(package);
-                    Some((packages.len() - 1, name))
+                    Some((package_index, name))
                 }
                 None => named.member,
             };
@@ -370,7 +377,9 @@ pub(crate) fn load<'a>(
         if let Some(loaded) = layers.all.get_mut(next) {
             loaded.assets = resolved;
         }
-        next += 1;
+        next = next
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("layer index overflows"))?;
     }
     layers.packages = packages;
     Ok(layers)

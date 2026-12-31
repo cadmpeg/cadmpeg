@@ -6,12 +6,14 @@
 //! Feature design", "Body-reference records", "Scene records of a
 //! body-reference record", "Browser-node member").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use super::super::frames::{Bind, DesignRecords};
 use super::super::{Culprit, RecordFailure};
 use super::component::{Assets, MATERIAL, MATERIAL_LIBRARY};
-use super::fixed::DATA_MODEL_OBJECT;
 use super::{
     count, BodyIndices, Context, RosterBody, AGGREGATE, ALTERNATE_OWNERS, ASSET_MANAGER,
     ASSET_SETTINGS, BODIES_ROOT, BODY_MAP, CONTEXT, DESIGN_COMPANION, DESIGN_OWNER,
@@ -30,8 +32,8 @@ const UNIT_BOX: [f64; 6] = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
 
 pub(super) fn stream_basenames(ctx: &Context<'_>) -> [String; 2] {
     [
-        format!("BREP.{}.smbh", ctx.values.lower_guid("history-stream")),
-        format!("BREP.{}.smb", ctx.values.lower_guid("snapshot-stream")),
+        ctx.values.guid_basename("BREP", "history-stream", "smbh"),
+        ctx.values.guid_basename("BREP", "snapshot-stream", "smb"),
     ]
 }
 
@@ -75,12 +77,17 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
         .filter_map(|item| item.place.rolled())
         .collect::<Vec<_>>();
     if streams || !rolled.is_empty() {
+        let body_record_count = design
+            .len()
+            .checked_add(parameter.len())
+            .and_then(|sum| sum.checked_add(rolled.len()))
+            .ok_or_else(|| CodecError::NotImplemented("BodiesRoot record count overflow".into()))?;
         out.record(&ctx.class_of(BODIES_ROOT)?, BODIES_ROOT)
             .zeros(4)
             .lp_ascii("BodiesRoot")?
             .zeros(2)
             .lp_ascii("BodiesRoot")?
-            .u32(count(design.len() + parameter.len() + rolled.len())?);
+            .u32(count(body_record_count)?);
         for record in design
             .iter()
             .chain(&parameter)
@@ -94,13 +101,23 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
     let entities = ctx
         .bodies
         .iter()
-        .try_fold(0u64, |sum, body| {
-            u64::try_from(body.entities)
+        .try_fold(0_u64, |sum, body| {
+            u64::try_from(body.faces)
                 .ok()
+                .and_then(|faces| {
+                    u64::try_from(body.edges)
+                        .ok()
+                        .and_then(|edges| faces.checked_add(edges))
+                })
                 .and_then(|entities| sum.checked_add(entities))
         })
         .ok_or_else(|| CodecError::NotImplemented("Base Feature entity count".into()))?;
-    let first_design = entities + 1;
+    let first_design = entities
+        .checked_add(1)
+        .ok_or_else(|| CodecError::NotImplemented("Base Feature entity count".into()))?;
+    let next_design = first_design
+        .checked_add(entities)
+        .ok_or_else(|| CodecError::NotImplemented("Base Feature entity count".into()))?;
     if streams {
         companion(
             ctx,
@@ -118,7 +135,7 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
             DESIGN_OWNER,
             first_design,
             entities,
-            first_design + entities,
+            next_design,
         )?;
     }
 
@@ -146,7 +163,10 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
             }) {
                 return Err(error);
             }
-            let ordinal = count(position + 1)?;
+            let ordinal = position
+                .checked_add(1)
+                .ok_or_else(|| CodecError::NotImplemented("Design body ordinal overflow".into()))
+                .and_then(count)?;
             let scene = ctx
                 .values
                 .boxes
@@ -204,7 +224,12 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
                 mass_guid: geometry_guid(ctx, body.reference),
                 accuracy: 0.0,
                 sheet: false,
-                ordinal: count(position + 1)?,
+                ordinal: position
+                    .checked_add(1)
+                    .ok_or_else(|| {
+                        CodecError::NotImplemented("Design body ordinal overflow".into())
+                    })
+                    .and_then(count)?,
                 design: true,
             };
             reference(ctx, out, &rolled, &assets)?;
@@ -239,7 +264,7 @@ fn node(
     body: u32,
     scope: u32,
 ) -> Result<(), CodecError> {
-    let object = ctx.class(DATA_MODEL_OBJECT)?;
+    let object = ctx.class(DATA_MODEL_BASE_TYPE_GUID)?;
     out.record(&ctx.class_of(record)?, record)
         .zeros(10)
         .lp_utf16(guid)?
@@ -306,7 +331,10 @@ fn companion(
         .reference(owner)
         .byte(0)
         .u32(listed);
-    for value in first..first + values {
+    let end = first
+        .checked_add(values)
+        .ok_or_else(|| CodecError::NotImplemented("Base Feature entity count".into()))?;
+    for value in first..end {
         out.u64(value);
     }
     Ok(())

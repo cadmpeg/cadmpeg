@@ -106,10 +106,12 @@ fn sheet_tool(
         .all(|index| {
             context.sources.features.get(index).is_some_and(|creator| {
                 context.seeds.contains(&creator.id)
-                    && context
-                        .topology
-                        .input_state(creator.ordinal + 1, source.record)
-                        .is_some_and(|after| absent.iter().all(|id| !lists(&after.bodies, id)))
+                    && creator.ordinal.checked_add(1).is_some_and(|after_ordinal| {
+                        context
+                            .topology
+                            .input_state(after_ordinal, source.record)
+                            .is_some_and(|after| absent.iter().all(|id| !lists(&after.bodies, id)))
+                    })
             })
         })
         .then_some(SheetTool::Omitted)
@@ -366,14 +368,13 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                             .ok_or("tool: the selected datum plane is unresolved")?,
                     ))
                 } else {
-                    SplitTool::Geometry {
-                        tools: picks::selected_in(source, tool, context.state(source).as_deref())?,
-                        extend: Some(if source.flag("extendToCompletion")? {
-                            ToolExtension::Extended { method: None }
-                        } else {
-                            ToolExtension::Off
-                        }),
-                    }
+                    let tools = picks::selected_in(source, tool, context.state(source).as_deref())?;
+                    let extend = if source.flag("extendToCompletion")? {
+                        ToolExtension::Extended { method: None }
+                    } else {
+                        ToolExtension::Off
+                    };
+                    SplitTool::of(tools, Some(extend))
                 },
                 method: Some(method),
                 kept: Some(kept),

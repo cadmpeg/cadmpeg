@@ -970,3 +970,52 @@ fn two_boxes_sharing_one_edge_form_a_solid() {
     assert_eq!(body.len(), 1);
     assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
 }
+
+#[test]
+fn a_non_finite_edge_interval_leaves_the_edge_unbounded() {
+    let mut stream = Stream::new(true);
+    stream.plane([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    stream
+        .loop_record(-2)
+        .coedge(0, 1, 0, crate::test_support::exact::NONE)
+        .terminator();
+    let circle = stream
+        .payload()
+        .u8(1)
+        .u8(0x08)
+        .scalars(&[
+            0.0,
+            0.0,
+            0.0,
+            0.01,
+            0.0,
+            0.0,
+            0.0,
+            0.01,
+            0.0,
+            0.0,
+            f64::INFINITY,
+        ])
+        .u8(0)
+        .bytes();
+    stream.record(crate::layout::token::EXACT_EDGE_CURVE, &circle);
+    stream.line_pcurve([0.0, 0.0], [0.01, 0.0]);
+    let (ir, _, _) = emit_stream(stream);
+    assert_eq!(ir.geometry.edges.len(), 1);
+    assert!(matches!(
+        ir.geometry.edges[0].carrier,
+        cadmpeg_ir::topology::EdgeCarrier::Curve(_)
+    ));
+}
+
+#[test]
+fn sample_step_handles_empty_boundary_and_usize_max() {
+    assert_eq!(super::sample_step(0, 16), 1);
+    assert_eq!(super::sample_step(1, 16), 1);
+    assert_eq!(super::sample_step(16, 16), 1);
+    assert_eq!(super::sample_step(17, 16), 2);
+    assert_eq!(
+        super::sample_step(usize::MAX, 16),
+        (usize::MAX - 1) / 16 + 1
+    );
+}

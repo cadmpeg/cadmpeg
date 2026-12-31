@@ -27,7 +27,11 @@ impl UnicodeValue {
 
 impl<'de> Deserialize<'de> for UnicodeValue {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_validated::<_, String, _>(
+            deserializer,
+            |value| Self::new(value).ok(),
+            "value must contain at least one Unicode scalar",
+        )
     }
 }
 

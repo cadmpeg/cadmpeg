@@ -801,7 +801,8 @@ whose label is `label` when exactly one object has that label. A path `name.prop
 object named `name`, or else the object whose label is `name` when exactly one object has that label.
 Where that object has no property `property` and the owning object has a property `name`, the path is
 one of that property: `Length.Value` in a formula of a box is the box's own length although an object
-`Length` exists.
+`Length` exists. A member or alias name after `.` may spell an alphabetic unit symbol or constant
+word (such as `H`, `m`, `e`, or `pi`).
 
 CADIR decision: a native CAM property bag states `geometry: None` when its full property list
 has no shape, geometry, object-link, unknown-type, or unreadable property. A shape-list property
@@ -1574,18 +1575,30 @@ A `PathArray` without `ArrayType` is a `PatternLayout::Path` `ComponentPattern` 
 is absent or false, `Count` is at
 least 2, and `StartOffset` and `EndOffset` are nonnegative lengths leaving a positive span
 `length − StartOffset − EndOffset`. The sketch's `Placement` (identity when absent with no
-`AttachmentSupport`) rotates the segment vector into the array frame. Each copy must agree with
+attachment support link, `AttachmentSupport` or legacy `Support`) rotates the segment vector into the array frame. Each copy must agree with
 copy 0 translated by `i · (span / (Count − 1))` along that direction within the same position and
 axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` and the net span,
 and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
 `feature.array-layout-unstated` with the reason.
+
+When another object takes a `PathArray`'s stored `Shape` as an operand (such as a `Part::Cut`
+tool), it is not stated as a `ComponentPattern`. Instead, where `Shape` holds a
+readable compound of copies agreeing with the line-path rule above (with `Count` at least 1,
+`ExpandArray` absent or false, `Fuse` readable, and a single local `Base` link to a design
+object), it projects as a design `Pattern` feature with `WholeShape` seed (`join` from `Fuse`),
+`PatternLayout::Path`, `Spacing::Span` (`Count` bound when driven by an expression; span `0`
+when `Count` is `1`, and `length − StartOffset − EndOffset` when `Count` is at least `2`), and
+`InstanceOrientation::Fixed`, without emitting `feature.array-copies-unstated`. When any of
+those checks fails, the array continues to emit `feature.array-copies-unstated`.
 
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
 true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
 `Count` is absent or different from the number of placements; the array stores neither carrier, or a
 `PlacementList` and a `Shape` that place different copies; a value does not read; the stored compound
-does not have the form above; another object takes the stored shape as an operand; the chain of
+does not have the form above; another object takes the stored shape as an operand (entries in
+`Group`, `ElementList`, `LinkedObject`, and the `App::PropertyLinkList` `Objects` selection of an
+`App::FeaturePython` with `Proxy` `ArchSectionPlane._SectionPlane` are excluded); the chain of
 bases returns to the array; or the base is such an array and stores no shape.
 
 A `Part::Mirroring` whose `Source` is an `App::Part`, an assembly, or an array of its own container
@@ -1626,11 +1639,14 @@ or multiple targets are malformed. `Angle`, `AngleMin`, and `AngleMax` are
 `App::PropertyFloat` properties with one `Float` value. Their values are in millimetres, except
 that an `Angle` joint's `Distance` of type `App::PropertyFloat` is the joint angle in degrees: that
 is the form that precedes the `Angle` property, which `FreeCAD` migrates by the property type.
+Where both limits of a pair are enabled and the minimum is greater than the maximum, `FreeCAD`
+swaps the two values. The decoder states the smaller value as the minimum, over the parameter
+that holds it.
 `EnableAngleMin`,
 `EnableAngleMax`, `EnableLengthMin`, `EnableLengthMax`, `Detach1`, `Detach2`, `Suppressed`, and
 `Activated` are `App::PropertyBool` properties with one `Bool` value. `Activated` is the form that
 precedes `Suppressed`, and `FreeCAD`'s migration sets `Suppressed` to its negation. Wrong runtime
-types, root value tags, missing values, and duplicate values are malformed. A malformed property of a
+types, root value tags, missing values, duplicate values, and invalid value text are malformed. A malformed property of a
 joint is given up as `record.unreadable`, and the joint keeps its other properties; a joint whose
 `JointType` is malformed is given up alone. `Activated` is an exception: an `Activated` property of another form stays in its native property, the joint's
 suppression comes from `Suppressed`, and the joint emits `feature.joint-flag-unread`.
@@ -1639,7 +1655,10 @@ most one `PropertyPlacement` value and the same representation discriminator, nu
 and finite position and rotation-component rules as product placements.
 
 A paired joint is stated once, as a design `Joint`. A grounded object is the occurrence's
-`grounded` flag. The decode does not fill an assembly-joint list.
+`grounded` flag. The solver moves a component with all that it holds. The component is the first
+object on the path of a reference that is no group, no `App::LinkGroup`, and no
+`Assembly::AssemblyLink` whose `Rigid` is false. Where a reference names an object inside that
+component, the `flexible` flag of the component's occurrence is false. The decode does not fill an assembly-joint list.
 
 Each paired joint is a design `Joint` feature whose identity is minted from the joint object. The
 `Assembly` that lists the joint, directly or in its `JointGroup`, is the feature's component, and
@@ -1647,6 +1666,8 @@ connector paths start at its definition. A connector is a frame construction on 
 `Reference1` or `Reference2`: the reference object and each leading sub-name segment that names an
 object placed in the prototype reached give the occurrence path, and the rest of the sub-name is the
 element's native name. A reference with no element names the whole occurrence.
+A reference names one element of a link array by its `App::LinkElement`, or by the array and a
+sub-name segment that is the name or the index of the element.
 `Offset1` or `Offset2` is the construction's fixed step where it is not the identity, and
 `Placement1` or `Placement2` is its resolved frame. A connector whose `Detach1` or `Detach2` is true
 is detached: `FreeCAD` holds its placement fixed in the referenced part and applies no offset. It
@@ -1672,8 +1693,14 @@ cylindrical, and slider joints, and the solver's iteration from the stored place
 others, keep the nearer sense: these joints have the alignment `nearest`. Rack-pinion, screw, gears, and belt
 joints are couplings whose pitch radius,
 pitch, or radii are `Distance` and `Distance2`. The solver drops a screw or rack-pinion joint where
-no slider joint shares a moving part with it along a colinear z axis; the joint states its stored
-coupling. Another family is a native kind with its source
+no slider joint shares a moving part with it along a parallel z axis; the joint states its stored
+coupling. A coupling turns or moves each part about or along the z axis of its own connector,
+whatever the sense of the joint that holds the part, and it has no effect where one of its parts
+holds the other. For a turn of the first part, gears turn the second part by
+`-Distance / Distance2` of it and a belt by `Distance / Distance2`, a rack moves by `Distance` per
+radian of the pinion, and a nut moves by `-Distance` per turn of the screw. A negative value
+reverses the motion. `corpus/freecad_fcstd/fixtures/couplings.FCStd` stores the four couplings.
+Another family is a native kind with its source
 label. The joint's suppression is the feature's suppression. Each other stored joint value is a
 source setting under its property name, `fcstd:<name>` (Rule N case (b)): a value the kind does not use, a limit
 whose enable flag is false and that flag, an angle outside zero to a half turn whose reflection is
@@ -2125,10 +2152,16 @@ Part `Revolution` uses `Symmetric` and `Solid`; PartDesign `Revolution` and `Gro
 `Midplane`, `Reversed`, and `AllowMultiFace`. These are `App::PropertyBool` values with direct
 `Bool` values `false` and `true` and absent defaults `false`. `Symmetric` and `Midplane` select a
 symmetric angular extent, `Solid` selects solid construction, `Reversed` reverses the resolved
-axis, and `AllowMultiFace` permits multiple profile faces. A PartDesign `Revolution` with `Reversed`
-`false` turns `Angle` right-handed about the resolved axis and turns `Angle2` the opposite way. A present carrier with another runtime
-type, without exactly one direct `Bool`, or with any other value does not select a neutral
-revolution or groove; the operation remains native.
+axis, and `AllowMultiFace` permits multiple profile faces. A positive `Angle` of a Part
+`Revolution`, PartDesign `Revolution`, or PartDesign `Groove` turns right-handed about the
+resolved axis. PartDesign `Reversed=true` turns right-handed about the reversed axis. In
+`Type=4`, `Angle2` turns the opposite way about that same axis.
+`corpus/freecad_fcstd/fixtures/PartRev.FCStd`,
+`corpus/freecad_fcstd/fixtures/GrooveFwdtwo.FCStd`,
+`corpus/freecad_fcstd/fixtures/GrooveRevtwo.FCStd`, and
+`corpus/freecad_fcstd/fixtures/RevolutionRevtwo.FCStd` store these angular travels.
+A present carrier with another runtime type, without exactly one direct `Bool`, or with any
+other value does not select a neutral revolution or groove; the operation remains native.
 Part and PartDesign thickness and Part offset `Mode` carriers use indices `0`, `1`, and `2` for
 Skin, Pipe, and BothSides. `Part::Thickness` and `Part::Offset` `Join` carriers use indices `0`,
 `1`, and `2` for Arc, Tangent, and Intersection. `PartDesign::Thickness` uses the same `Mode`
@@ -2992,9 +3025,15 @@ FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can us
 place of `AttachmentSupport`, with the same carrier grammar or as an `App::PropertyLinkSub`
 with one `LinkSub` value, which is a list of one link. A sketch of an early version has such a
 link and no `MapMode`: the link names the flat face of the sketch, and the mode is `FlatFace`. An
-object that has both names keeps
-`AttachmentSupport`; both names on a primitive retain it natively in the feature arena and
-emit `feature.primitive-placement-unresolved`; the design operation is typed.
+object that has both names restores them in file order (`src/App/PropertyContainer.cpp`,
+`Restore`; `src/Mod/Part/App/AttachExtension.cpp`, `extensionHandleChangedPropertyName`): a
+non-dynamic legacy `Support` of type `PropertyLinkSub` or `PropertyLinkSubList` overwrites
+`AttachmentSupport` only when it is non-empty (and a `PropertyLinkSub` form also sets `MapMode`
+to `FlatFace`, which a later `MapMode` overwrites). A dynamic `Support` is a user property and
+is ignored. When both non-dynamic properties are present and name different links, the decoder
+takes the later non-empty one in file order and emits `metadata.persistence-property-repeated`
+naming which property was taken and which was dropped. Primitive placement resolution applies
+the same rule.
 `MapMode` is an
 `App::PropertyEnumeration` with one `Integer` value; its zero-based index selects, in order,
 `Deactivated`, `Translate`, `ObjectXY`, `ObjectXZ`, `ObjectYZ`, `FlatFace`, `TangentPlane`,
@@ -3905,10 +3944,28 @@ Topology synthesis applies when the input has no design history, or a history th
 parametric path does not admit. Each supported body
 becomes a `Part::Feature`. Its `Shape` property requests a text B-rep member. Body
 placement is stored in the root shape location and the `Placement` property. Product
-definitions become `App::Part` containers; occurrences become `App::Link` objects with
-`LinkedObject` and `LinkPlacement`. `GuiDocument.xml` stores body RGB color,
-transparency, and visibility. RGB channels have eight-bit precision; transparency is a
-percentage.
+definitions become `App::Part` containers. The `App::Part` of a definition stands in the `Group`
+of the assembly that holds the first written occurrence of the definition, with the placement of
+that occurrence in `Placement`. Each further occurrence becomes an `App::Link` with
+`LinkedObject`, and with the transform of the occurrence in both `Placement` and `LinkPlacement`.
+FreeCAD draws the link at `Placement` (`Gui/ViewProviderDragger.cpp`, `updateData`) and computes
+its shape at `LinkPlacement` (`App/Link.cpp`). It copies one to the other when a user changes one,
+but not when it opens a file, so a link that stores only `LinkPlacement` is drawn at the origin of
+its assembly. `LinkTransform` is false by default, so that the link does not follow the `Placement`
+of the part. The STEP import of FreeCAD also keeps the first use as the object and makes each
+further use an `App::Link`, but only with the setting `UseLinkGroup`, which is off by default, and
+with `App::LinkGroup` in place of `App::Part` (`Mod/Import/App/ImportOCAF2.cpp`, 26.3). Its default
+form is `App::Part` groups that hold a separate feature for each use (`ImportOCAF.cpp`). An
+`App::Part` that a link names is an object of the document in its own right, so a part that is
+stored apart from the occurrences is one more component at the origin. The part keeps the name of
+the definition, and takes the name of the occurrence only where the definition has none. A
+definition that no written occurrence places stands at the top of the document, and
+`export:definition.placed` names it, unless its document was not read, because its part is then
+empty.
+`GuiDocument.xml` stores body RGB color, transparency, and visibility, and the visibility of
+each `App::Part` and `App::Link`: FreeCAD 1.0 and 1.1 hide an object that has no view provider in
+that member (`Gui/ViewProviderDocumentObject.cpp`, `startRestoring`). RGB channels have eight-bit
+precision; transparency is a percentage.
 
 Topology synthesis supports analytic surfaces, circular cones, and NURBS surfaces. A periodic
 NURBS surface is written open over one period that starts at the low corner of its face. The

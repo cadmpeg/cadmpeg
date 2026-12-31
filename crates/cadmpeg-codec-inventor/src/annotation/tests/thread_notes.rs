@@ -161,7 +161,7 @@ fn a_bore_of_the_minor_diameter_verifies_the_thread_note() {
         for (name, length) in [
             (
                 cadmpeg_ir::codec_name!("inventor:hole_diameter"),
-                bore * 10.0,
+                bore * crate::units::MM_PER_CM,
             ),
             (cadmpeg_ir::codec_name!("inventor:hole_depth"), 20.0),
             (cadmpeg_ir::codec_name!("inventor:thread_depth"), 20.0),

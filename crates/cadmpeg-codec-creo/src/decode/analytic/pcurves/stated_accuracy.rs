@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Vertices whose stored chart ends agree only within the stated accuracy.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -109,15 +111,17 @@ fn agreed_point(images: &[Point3], accuracy: f64) -> Option<(Point3, f64)> {
             (*point, gap)
         })
         .min_by(|(_, first), (_, second)| first.total_cmp(second))?;
-    images
-        .iter()
-        .enumerate()
-        .all(|(index, first)| {
-            images[index + 1..]
-                .iter()
-                .all(|second| first.distance(*second) <= accuracy)
-        })
-        .then_some(agreed)
+    let mut rest = images;
+    while let Some((first, tail)) = rest.split_first() {
+        if !tail
+            .iter()
+            .all(|second| first.distance(*second) <= accuracy)
+        {
+            return None;
+        }
+        rest = tail;
+    }
+    Some(agreed)
 }
 
 fn unsolved_vertex_points(

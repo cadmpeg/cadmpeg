@@ -21,8 +21,8 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::export::{LoweringOutcome, LoweringReport};
 use cadmpeg_ir::scalar::UnitVector3;
 
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::SldprtCodec;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches,
 };
@@ -127,9 +127,9 @@ fn walk_to_the_end(config: &[u8], resolved: &[u8], version: Option<u32>) -> crat
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
-        .expect("walk")
-        .expect("the class map reconciles");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, version, &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     walk
 }
@@ -663,9 +663,9 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
-        .expect("walk")
-        .expect("the class map reconciles");
+    let opening = crate::carchive::Opening::stated(resolved).expect("opening");
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, opening, Some(14000), &[])
+        .expect("walk");
     assert_eq!(walk.status, crate::carchive::Status::End);
     let classes = walk
         .trace
@@ -803,7 +803,8 @@ fn an_extrusion_against_its_plane_normal_writes_the_reversed_direction_flag() {
 /// +8 and whose string marker is at +16.
 fn named_header(stream: &[u8], body: usize) -> Option<(String, u32)> {
     let string = crate::declaration::declaration_at(stream, body)
-        .map_or(body + 2, |declaration| declaration.body());
+        .and_then(|declaration| declaration.body())
+        .unwrap_or(body + 2);
     let (name, end) = crate::framed_string::text_at(stream, string)?;
     if stream.get(end + 16..end + 19)? != STRING_MARKER {
         return None;

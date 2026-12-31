@@ -474,6 +474,7 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
         segments: Some(FeatureSegmentTable {
             offset: 20,
             ..crate::test_support::segment_table(vec![FeatureSegment {
+                construction: false,
                 kind: FeatureSegmentKind::Line([8, 9]),
                 directions: [None; 3],
                 center_id: None,
@@ -578,6 +579,7 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
 #[test]
 fn resolves_section_frame_from_two_generated_arc_cylinders() {
     let segment = |external_id, center_id| FeatureSegment {
+        construction: false,
         kind: FeatureSegmentKind::Arc([0; 2]),
         directions: [None; 3],
         center_id: Some(center_id),
@@ -738,6 +740,7 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
 #[test]
 fn resolves_section_frame_from_complete_generated_planar_prism() {
     let line = |external_id, point_ids| FeatureSegment {
+        construction: false,
         kind: FeatureSegmentKind::Line(point_ids),
         directions: [None; 3],
         center_id: None,
@@ -1040,4 +1043,99 @@ fn left_handed_saved_section_frame_falls_back_to_reconstruction() {
     assert_eq!(fallback.u_axis(), [1.0, 0.0, 0.0]);
     assert_eq!(fallback.v_axis(), [0.0, 0.0, 1.0]);
     assert_eq!(fallback.normal(), [0.0, -1.0, 0.0]);
+}
+
+#[test]
+fn zero_offset_standard_section_plane_equation_rejects_mixed_nonzero_offset_row() {
+    let header = b"place_instruction_ptrs\0\xf8\x02\xf7\x42\xfb\xe2";
+    // Row 1: kind 20127, exact zero offset (0x18), null dim/ref, g1 = 5, null g2, m1=0, m2=0.
+    let zero_row: &[u8] = &[
+        0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x18, 0xf6, 0xf6, 0x05, 0xf6, 0x00, 0x00,
+    ];
+    // Row 2: same except non-zero offset 5.0 (0x2f 0x14 0x00).
+    let nonzero_row: &[u8] = &[
+        0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0x2f, 0x14, 0x00, 0xf6, 0xf6, 0x05, 0xf6,
+        0x00, 0x00,
+    ];
+    // Row 3: undecodable scalar offset (0xff).
+    let unread_row: &[u8] = &[0xf1, 0xf7, 0x42, 0xe3, 0xea, 0x9f, 0x4e, 0x00, 0xff];
+    let entry = |entity_id, class_id| FeatureEntityTableEntry {
+        payload: crate::feature::entity::entry_payload(class_id, None, None, None),
+        entity_id,
+        prefixed: false,
+        offset: usize::try_from(entity_id).expect("small fixture ID"),
+        end_offset: usize::try_from(entity_id).expect("small fixture ID") + 1,
+    };
+    let entity_tables = [FeatureEntityTable::new(
+        42,
+        79,
+        vec![
+            entry(13, 204),
+            entry(18, 203),
+            entry(23, 200),
+            entry(24, 200),
+        ],
+        &std::collections::BTreeSet::new(),
+        200,
+    )];
+    let geometry_tables = [crate::feature::rows::FeatureGeometryTable {
+        feature_id: 42,
+        kind: crate::feature::rows::FeatureGeometryTableKind::DatumIds(Some(vec![7])),
+        count: 1,
+        entity_class: 0,
+        offset: 0,
+    }];
+    let cap_plane = PlaneLocalSystem {
+        surface_id: 18,
+        body: Vec::new(),
+        slots: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 10.0].map(Some),
+        layout: Some(crate::scalar::PlaneSupportFrameLayout::DirectNormalTriples),
+        classification: crate::surface::LocalSystemClassification::Unclassified,
+        row_offset: 10,
+        offset: 11,
+    };
+    let datums = [datum(19, crate::axis::Axis::Z, 0.0)];
+    let sources = PlacementSources {
+        geometry_tables: &geometry_tables,
+        model_planes: &[cap_plane],
+        datums: &datums,
+        ..NO_SOURCES
+    };
+    let section = FeatureSection3d {
+        sketch_plane_entity_id: Some(7),
+        ..crate::test_support::blank_section()
+    };
+    let reference = super::SignedPlaneEquation {
+        normal: [0.0, 1.0, 0.0],
+        offset: 0.0,
+    };
+    let mut only_zero = header.to_vec();
+    only_zero.extend_from_slice(zero_row);
+    let mut def = blank_definition(42, Some(42));
+    def.body = only_zero;
+    assert!(super::zero_offset_standard_section_plane_equation(
+        &def,
+        &section,
+        5,
+        reference,
+        &sources,
+        &entity_tables,
+    )
+    .is_some());
+
+    for extra in [nonzero_row, unread_row] {
+        let mut mixed = header.to_vec();
+        mixed.extend_from_slice(zero_row);
+        mixed.extend_from_slice(extra);
+        def.body = mixed;
+        assert!(super::zero_offset_standard_section_plane_equation(
+            &def,
+            &section,
+            5,
+            reference,
+            &sources,
+            &entity_tables,
+        )
+        .is_none());
+    }
 }

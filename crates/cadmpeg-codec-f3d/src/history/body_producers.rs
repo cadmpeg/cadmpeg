@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scopes that produce the bodies a feature names in its input state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -256,7 +258,11 @@ impl<'a> BodyProducerIndex<'a> {
         let hid = history.id.as_str();
         let states = self.oldest_first.get(hid)?;
         let end = effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
-            .and_then(|previous| self.state_pos.get(&(hid, previous)).map(|&pos| pos + 1))
+            .and_then(|previous| {
+                self.state_pos
+                    .get(&(hid, previous))
+                    .and_then(|&pos| pos.checked_add(1))
+            })
             .or_else(|| self.state_pos.get(&(hid, result)).copied())?;
         let writers = self.writers_in_history.get(&(hid, slot))?;
         let idx = writers.partition_point(|&pos| pos < end);
@@ -311,12 +317,21 @@ impl<'a> BodyProducerIndex<'a> {
             .into_iter()
             .flatten()
         {
-            let Some(history) =
+            let Some(held) =
                 history_of_source(&native.asm_histories, document_prefix(&scope.id), source)
             else {
                 continue;
             };
-            produced.extend(written(history, slot).or_else(|| inserted(history, slot)));
+            let (writer, maker) = (written(held, slot), inserted(held, slot));
+            if history.is_some() {
+                produced.extend(writer.or(maker));
+                continue;
+            }
+            let maker = maker.or_else(|| {
+                let (inserter, _) = self.inserters_all.get(&slot).copied().flatten()?;
+                self.anywhere(stream, slot).filter(|_| inserter == held.id)
+            });
+            produced.extend(writer.into_iter().chain(maker));
         }
         for slot in self.slots(native, graph, scope, history) {
             let written = history.and_then(|history| written(history, slot));
@@ -374,14 +389,19 @@ impl<'a> BodyProducerIndex<'a> {
                     .get(&(stream, node.creating_scope_record_index))
                     .copied()?;
                 (graph.history_id(creator) == Some(history.id.as_str())).then_some(())?;
-                created_body(
+                match inserted_bodies(
                     history,
                     creator.history_state_id()?,
                     effective_scope_previous_history_state_id(
                         creator,
                         std::slice::from_ref(history),
                     ),
-                )
+                )?
+                .as_slice()
+                {
+                    [slot] => Some(*slot),
+                    _ => None,
+                }
             }));
         }
         if combine.is_none() && scope.kind() != DesignFeatureKind::Move {
@@ -429,7 +449,11 @@ pub(crate) fn read<'a>(
     BodyProducerIndex::new(native, graph).read(native, graph, scope)
 }
 
-fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Option<i64> {
+pub(super) fn inserted_bodies(
+    history: &AsmHistory,
+    state: i64,
+    previous: Option<i64>,
+) -> Option<Vec<i64>> {
     let chain = previous.and_then(|previous| {
         super::output_chain::OutputChain::resolve(
             std::slice::from_ref(history),
@@ -444,10 +468,7 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
         if matches.next().is_some() {
             return None;
         }
-        return match row.transition.as_ref()?.topology.bodies.inserted.as_slice() {
-            [slot] => Some(*slot),
-            _ => None,
-        };
+        return Some(row.transition.as_ref()?.topology.bodies.inserted.clone());
     };
     let outputs = history
         .states()
@@ -461,10 +482,7 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
             )
         })
         .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
-    match chain.outputs(&outputs)?.as_slice() {
-        [slot] => Some(*slot),
-        _ => None,
-    }
+    chain.outputs(&outputs)
 }
 
 pub(super) fn combine_recipe_family_tool_slots(

@@ -6,6 +6,7 @@
 //! in this crate's source, so every key this module builds satisfies that
 //! grammar and the minters below are total. No stem can be built from
 //! file-derived text, so no decoded label can reach a minting failure.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::fmt;
 
@@ -20,21 +21,22 @@ pub(crate) fn directory_lookup_key<'a>(
     sequence: u32,
     storage: &'a mut [u8],
 ) -> Option<&'a str> {
+    const DIGITS: &[u8; 10] = b"0123456789";
     let mut digits = [0_u8; 10];
     let mut value = sequence;
     let mut start = digits.len();
     loop {
-        start -= 1;
-        digits[start] = b'0' + u8::try_from(value % 10).ok()?;
-        value /= 10;
+        start = start.checked_sub(1)?;
+        digits[start] = *DIGITS.get(usize::try_from(value % 10).ok()?)?;
+        value = value.checked_div(10)?;
         if value == 0 {
             break;
         }
     }
-    let length = prefix.len().checked_add(digits.len() - start)?;
-    let result = storage.get_mut(..length)?;
-    result[..prefix.len()].copy_from_slice(prefix.as_bytes());
-    result[prefix.len()..].copy_from_slice(&digits[start..]);
+    let length = prefix.len().checked_add(digits.len().checked_sub(start)?)?;
+    let result = cadmpeg_core::bytes::slot_mut(storage, 0, length).ok()?;
+    cadmpeg_core::bytes::overwrite(result, 0, prefix.as_bytes()).ok()?;
+    cadmpeg_core::bytes::overwrite(result, prefix.len(), &digits[start..]).ok()?;
     std::str::from_utf8(result).ok()
 }
 
@@ -155,8 +157,14 @@ impl StemPieces {
     fn push(&mut self, piece: Piece) {
         match self {
             Self::Inline { items, len } if *len < INLINE_PIECES => {
-                items[*len] = piece;
-                *len += 1;
+                if let Some(next) = len.checked_add(1) {
+                    items[*len] = piece;
+                    *len = next;
+                } else {
+                    let mut overflow = Vec::from(&items[..*len]);
+                    overflow.push(piece);
+                    *self = Self::Overflow(overflow);
+                }
             }
             Self::Inline { items, len } => {
                 let mut overflow = Vec::from(&items[..*len]);

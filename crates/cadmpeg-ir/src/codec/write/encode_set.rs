@@ -334,7 +334,6 @@ fn record_ids(ir: &CadIr) -> BTreeSet<String> {
 fn identities(ir: &CadIr) -> BTreeSet<&str> {
     ir.geometry
         .identities()
-        .into_iter()
         .chain(
             ir.model
                 .product_definitions
@@ -359,7 +358,7 @@ enum Reach {
 
 type ScopedRecords<'a> = Vec<(&'a str, Option<&'a ProductDefinitionId>)>;
 
-fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
+fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 23] {
     let Design {
         scopes,
         containers,
@@ -378,6 +377,12 @@ fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
         arrangements,
         publications,
         evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
         names: _,
     } = design;
     let timelines = Timelines::new(design);
@@ -466,6 +471,12 @@ fn design_records(design: &Design) -> [(&'static str, ScopedRecords<'_>); 17] {
         rows!(arrangements, arrangement => Some(&arrangement.scope)),
         rows!(publications, publication => Some(&publication.scope)),
         rows!(evaluations, evaluation => Some(&evaluation.scope)),
+        rows!(welds, record => Some(&record.scope)),
+        rows!(cable_routes, record => Some(&record.scope)),
+        rows!(motion_studies, record => Some(&record.scope)),
+        rows!(motion_traces, record => Some(&record.scope)),
+        rows!(contact_sets, record => Some(&record.scope)),
+        rows!(configuration_rules, record => Some(&record.scope)),
     ]
 }
 
@@ -504,8 +515,7 @@ fn unheld_records(
         .map(|cloud| (cloud.id.as_str(), of(Some(&cloud.definition))));
     let files: BTreeMap<&str, &ProductDefinitionId> = definitions
         .iter()
-        .filter(|(_, definition)| matches!(definition.storage, Storage::File { .. }))
-        .filter_map(|(id, _)| Some((id.as_str().split_once('#')?.1, *id)))
+        .filter_map(|(id, definition)| Some((definition.component_key()?, *id)))
         .collect();
     let scoped = |id: &str| crate::ids::component::key(id).map(|key| of(files.get(key).copied()));
     let mut others = Vec::new();

@@ -559,19 +559,20 @@ fn inspected_face(
     let brep = ctx
         .scratch(bytes.len(), |scratch| {
             let format = crate::asm_format!("inventor");
-            match table {
-                Some(table) => crate::brep::inspect_with_source_table(
-                    scratch,
-                    records,
-                    bytes,
-                    (None, table),
-                    "stream",
+            crate::brep::inspect(
+                scratch,
+                records,
+                crate::brep::DecodeOptions {
+                    header: None,
+                    source_bytes: Some(bytes),
+                    subtypes: match table {
+                        Some(table) => crate::brep::SubtypeSource::Table(table),
+                        None => crate::brep::SubtypeSource::Auto,
+                    },
+                    stream: "stream",
                     format,
-                ),
-                None => crate::brep::inspect_with_source(
-                    scratch, records, bytes, None, "stream", format,
-                ),
-            }
+                },
+            )
         })
         .expect("the inspection runs")
         .expect("the inspection fits its allowance");
@@ -1613,10 +1614,10 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
     let [approximated] = out.approximated_procedural_curve_edges.as_slice() else {
         panic!("expected one fitted edge");
     };
-    let interval = turn / 32.0;
-    // The slope of a parabola through three points of the circle is off by
-    // R h² / 3 at an end and by R h² / 6 at an inner point.
-    let distance = 100.0 * interval.powi(3) / 16.0;
+    let segment = turn / f64::from(SEGMENTS);
+    // Sampling every knot of the degree-1 polyline places the smooth fitted
+    // curve on each vertex, so the midpoint residual is the chord sagitta.
+    let distance = 100.0 * segment.powi(2) / 8.0;
     assert!(
         (approximated.max_residual - distance).abs() < 1e-5,
         "{} is not {distance}",
