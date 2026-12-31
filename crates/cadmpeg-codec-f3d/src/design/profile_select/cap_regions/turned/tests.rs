@@ -970,6 +970,14 @@ fn a_join_that_changes_an_older_face_otherwise_leaves_the_profile_open() {
     assert_eq!(joined_between(&PLATE, &PEGGED, &[], peg()), None);
 }
 
+/// The circle of the peg replaces the edge of a hole in the older plane.
+#[test]
+fn a_join_that_replaces_a_loop_of_the_older_plane_leaves_the_profile_open() {
+    let mut pierced = PLATE;
+    pierced[2].0 = Face::Touched(2.0);
+    assert_eq!(joined_between(&pierced, &PEGGED, &[PLATE_END], peg()), None);
+}
+
 #[test]
 fn a_new_body_is_no_join() {
     let history = states([bodies(&[]), bodies(&[&PEGGED])]);
