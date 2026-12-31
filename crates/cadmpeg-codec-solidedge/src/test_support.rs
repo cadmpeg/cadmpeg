@@ -1825,6 +1825,7 @@ pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
 }
 
 pub(crate) mod documents;
+pub(crate) mod open_limits;
 pub(crate) mod scale;
 pub(crate) mod second_extents;
 

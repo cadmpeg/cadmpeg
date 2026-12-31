@@ -98,14 +98,14 @@ pub(crate) fn encode(
     _resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
     let exchange = input
-        .ir
+        .ir()
         .native
         .own(token)
         .map(reconstruct_exchange_from_native)
         .transpose()?
-        .unwrap_or_else(|| synthesize_from_neutral(input.ir));
+        .unwrap_or_else(|| synthesize_from_neutral(input.ir()));
 
-    let xml = write_qif_xml(&exchange, input.ir);
+    let xml = write_qif_xml(&exchange, input.ir());
     let mut native_dispositions = NativeDispositions::dropped("which the QIF writer does not emit");
     for &arena_name in ALL_ARENAS {
         native_dispositions.arena("qif", arena_name, NativeDisposition::Written);
@@ -113,7 +113,7 @@ pub(crate) fn encode(
 
     let mut body = ExportBody::synthesized(
         xml.into_bytes(),
-        input.ir,
+        input.ir(),
         ArenaCoverage::Declared(COVERAGE),
         native_dispositions,
     );

@@ -19,6 +19,7 @@ const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 const ROOT_LOCAL_NAME: &str = "EDMDDataSet";
 const PROSTEP_NS_MARKER: &[u8] = b"prostep.org/edmd";
 const MIN_TRANSFORM_DET: f64 = 1.0e-12;
+const TRANSFORM_ORTHO_TOL: f64 = 1.0e-6;
 
 // resource-cap: MAX_PROLOGUE_SKIP = 1
 const MAX_PROLOGUE_SKIP: usize = 32;
@@ -31,6 +32,12 @@ const MAX_CURVE_POINTS: usize = 65_536;
 
 // resource-cap: MAX_USER_PROPERTIES = 4
 const MAX_USER_PROPERTIES: usize = 256;
+
+// resource-cap: MAX_PI_RECORDS = 4
+const MAX_PI_RECORDS: usize = 16_384;
+
+// resource-cap: MAX_PI_DEPTH = 1
+const MAX_PI_DEPTH: usize = 16;
 
 /// Resolved global length unit from `<Header>/<GlobalUnitLength>`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,15 +139,74 @@ pub(crate) struct IdxHeader {
     pub(crate) default_namespace: Option<String>,
 }
 
+/// A single change/accept/reject entry captured from `<ProcessInstruction>`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct ProcessChangeRef {
+    pub(crate) xml_id: Option<String>,
+    pub(crate) target_ref: Option<String>,
+    pub(crate) identifier: Option<EdmdIdentifier>,
+}
+
 /// Parsed `<ProcessInstruction>` summary.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ProcessInstructionInfo {
     pub(crate) kind: Option<TransactionKind>,
+    pub(crate) transaction_id: Option<String>,
     pub(crate) actor: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) change_count: u64,
     pub(crate) accept_count: u64,
     pub(crate) reject_count: u64,
+    pub(crate) new_items: Vec<ProcessChangeRef>,
+    pub(crate) modified_items: Vec<ProcessChangeRef>,
+    pub(crate) deleted_items: Vec<ProcessChangeRef>,
+    pub(crate) accepts: Vec<ProcessChangeRef>,
+    pub(crate) rejects: Vec<ProcessChangeRef>,
+}
+
+impl ProcessInstructionInfo {
+    pub(crate) fn state_label(&self) -> Option<&'static str> {
+        let has_accept = self.accept_count > 0;
+        let has_reject = self.reject_count > 0;
+        if has_accept && has_reject {
+            Some("partial")
+        } else if has_accept {
+            Some("accepted")
+        } else if has_reject {
+            Some("rejected")
+        } else if self.change_count > 0
+            || !self.new_items.is_empty()
+            || !self.modified_items.is_empty()
+            || !self.deleted_items.is_empty()
+        {
+            Some("proposed")
+        } else {
+            None
+        }
+    }
+}
+
+/// Parsed `EDMDUserSimpleProperty` / `EDMDLengthProperty`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct EdmdUserProperty {
+    pub(crate) key: String,
+    pub(crate) value: String,
+    pub(crate) length_mm: Option<f64>,
+    pub(crate) is_length: bool,
+}
+
+impl EdmdUserProperty {
+    pub(crate) fn as_f64(&self) -> Option<f64> {
+        self.value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+    }
+
+    pub(crate) fn as_length_mm(&self) -> Option<f64> {
+        self.length_mm.or_else(|| self.as_f64())
+    }
 }
 
 /// Parsed `EDMDIdentifier`.
@@ -209,6 +275,22 @@ pub(crate) enum EdmdCurve {
         id: Option<String>,
         points: Vec<PointRef>,
     },
+    Ellipse {
+        id: Option<String>,
+        center: Option<PointRef>,
+        major_axis: Option<Point2Mm>,
+        major_radius_mm: Option<f64>,
+        minor_radius_mm: Option<f64>,
+        rotation_deg: Option<f64>,
+    },
+    BSplineCurve {
+        id: Option<String>,
+        degree: Option<u32>,
+        control_points: Vec<PointRef>,
+        knots: Vec<f64>,
+        weights: Vec<f64>,
+        periodic: bool,
+    },
     Unsupported {
         id: Option<String>,
         kind: String,
@@ -245,13 +327,14 @@ pub(crate) struct EdmdShapeElement {
     pub(crate) inverted: bool,
     pub(crate) defining_shape_id: Option<String>,
     pub(crate) inline_model: Option<EdmdGeometricModel>,
-    pub(crate) properties: Vec<(String, String)>,
+    pub(crate) properties: Vec<EdmdUserProperty>,
 }
 
 /// Parsed `EDMDTransformation` (already scaled into canonical millimeters).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EdmdTransform {
     pub(crate) is_3d: bool,
+    pub(crate) apply_z_offset: bool,
     pub(crate) rows: [[f64; 4]; 3],
 }
 
@@ -264,7 +347,7 @@ pub(crate) struct EdmdItemInstance {
     pub(crate) transform: Option<EdmdTransform>,
     pub(crate) invalid_transform: bool,
     pub(crate) z_offset_mm: Option<f64>,
-    pub(crate) properties: Vec<(String, String)>,
+    pub(crate) properties: Vec<EdmdUserProperty>,
 }
 
 /// Declared `EDMDItem` kind (`single` vs `assembly`).
@@ -291,7 +374,7 @@ pub(crate) struct EdmdItem {
     pub(crate) inline_shapes: Vec<EdmdShapeElement>,
     pub(crate) instance_refs: Vec<String>,
     pub(crate) inline_instances: Vec<EdmdItemInstance>,
-    pub(crate) properties: Vec<(String, String)>,
+    pub(crate) properties: Vec<EdmdUserProperty>,
 }
 
 /// Complete parsed IDX `<EDMDDataSet>` document.
@@ -454,47 +537,40 @@ fn parse_process_instruction(node: Node<'_, '_>, pi: &mut ProcessInstructionInfo
     if let Some(kind_name) = xsi_type_local(node) {
         pi.kind = Some(classify_transaction(kind_name));
     }
+    if pi.transaction_id.is_none() {
+        pi.transaction_id = element_id(node);
+    }
+    let mut visited: usize = 0;
+    scan_process_instruction_children(node, pi, 0, &mut visited);
+}
+
+fn scan_process_instruction_children(
+    node: Node<'_, '_>,
+    pi: &mut ProcessInstructionInfo,
+    depth: usize,
+    visited: &mut usize,
+) {
+    if depth >= MAX_PI_DEPTH {
+        return;
+    }
     for child in node.children().filter(Node::is_element) {
+        if *visited >= MAX_PI_RECORDS {
+            return;
+        }
+        *visited = visited.checked_add(1).unwrap_or(MAX_PI_RECORDS);
         let name = child.tag_name().name();
         match name {
             "SendInformation" | "SendChanges" | "RequestForInformation" => {
                 if pi.kind.is_none() {
                     pi.kind = Some(classify_transaction(name));
                 }
-                scan_process_instruction_children(child, pi);
-            }
-            "Actor" => {
-                if pi.actor.is_none() {
-                    pi.actor = child_text(child, "Name")
-                        .or_else(|| child_text(child, "UserName"))
-                        .or_else(|| trimmed_text(child));
+                if pi.transaction_id.is_none() {
+                    pi.transaction_id = element_id(child);
+                }
+                if let Some(next_depth) = depth.checked_add(1) {
+                    scan_process_instruction_children(child, pi, next_depth, visited);
                 }
             }
-            "Description" => {
-                if pi.description.is_none() {
-                    pi.description = trimmed_text(child);
-                }
-            }
-            "Changes" | "Change" | "NewItem" | "DeletedItem" | "ModifiedItem" | "Transaction" => {
-                pi.change_count = pi.change_count.checked_add(1).unwrap_or(pi.change_count);
-                scan_process_instruction_children(child, pi);
-            }
-            "Accept" => {
-                pi.accept_count = pi.accept_count.checked_add(1).unwrap_or(pi.accept_count);
-            }
-            "Reject" => {
-                pi.reject_count = pi.reject_count.checked_add(1).unwrap_or(pi.reject_count);
-            }
-            _ => {
-                scan_process_instruction_children(child, pi);
-            }
-        }
-    }
-}
-
-fn scan_process_instruction_children(node: Node<'_, '_>, pi: &mut ProcessInstructionInfo) {
-    for child in node.children().filter(Node::is_element) {
-        match child.tag_name().name() {
             "Actor" if pi.actor.is_none() => {
                 pi.actor = child_text(child, "Name")
                     .or_else(|| child_text(child, "UserName"))
@@ -503,17 +579,97 @@ fn scan_process_instruction_children(node: Node<'_, '_>, pi: &mut ProcessInstruc
             "Description" if pi.description.is_none() => {
                 pi.description = trimmed_text(child);
             }
-            "Change" | "NewItem" | "DeletedItem" | "ModifiedItem" => {
+            "Transaction" => {
+                if pi.transaction_id.is_none() {
+                    pi.transaction_id = element_id(child)
+                        .or_else(|| child_text(child, "TransactionId"))
+                        .or_else(|| child_text(child, "Name"))
+                        .or_else(|| child_text(child, "Identifier"));
+                }
                 pi.change_count = pi.change_count.checked_add(1).unwrap_or(pi.change_count);
+                if let Some(next_depth) = depth.checked_add(1) {
+                    scan_process_instruction_children(child, pi, next_depth, visited);
+                }
+            }
+            "Changes" => {
+                pi.change_count = pi.change_count.checked_add(1).unwrap_or(pi.change_count);
+                if let Some(next_depth) = depth.checked_add(1) {
+                    scan_process_instruction_children(child, pi, next_depth, visited);
+                }
+            }
+            "Change" => {
+                pi.change_count = pi.change_count.checked_add(1).unwrap_or(pi.change_count);
+                if let Some(next_depth) = depth.checked_add(1) {
+                    scan_process_instruction_children(child, pi, next_depth, visited);
+                }
+            }
+            "NewItem" => {
+                pi.change_count = pi.change_count.checked_add(1).unwrap_or(pi.change_count);
+                pi.new_items.push(parse_change_ref(child));
+            }
+            "ModifiedItem" => {
+                pi.change_count = pi.change_count.checked_add(1).unwrap_or(pi.change_count);
+                pi.modified_items.push(parse_change_ref(child));
+            }
+            "DeletedItem" => {
+                pi.change_count = pi.change_count.checked_add(1).unwrap_or(pi.change_count);
+                pi.deleted_items.push(parse_change_ref(child));
             }
             "Accept" => {
                 pi.accept_count = pi.accept_count.checked_add(1).unwrap_or(pi.accept_count);
+                pi.accepts.push(parse_change_ref(child));
             }
             "Reject" => {
                 pi.reject_count = pi.reject_count.checked_add(1).unwrap_or(pi.reject_count);
+                pi.rejects.push(parse_change_ref(child));
+            }
+            _ => {
+                if let Some(next_depth) = depth.checked_add(1) {
+                    scan_process_instruction_children(child, pi, next_depth, visited);
+                }
+            }
+        }
+    }
+}
+
+fn parse_change_ref(node: Node<'_, '_>) -> ProcessChangeRef {
+    let xml_id = element_id(node);
+    let mut identifier = None;
+    let mut target_ref = node
+        .attribute("href")
+        .or_else(|| node.attribute("ref"))
+        .map(str::trim)
+        .map(|s| s.strip_prefix('#').unwrap_or(s).trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    for child in node.children().filter(Node::is_element) {
+        match child.tag_name().name() {
+            "Identifier" | "EDMDIdentifier" => {
+                identifier = Some(parse_identifier(child));
+            }
+            "Item" | "ShapeElement" | "ItemInstance" | "Change" | "ChangeRef" | "Object"
+                if target_ref.is_none() =>
+            {
+                target_ref = child
+                    .attribute("href")
+                    .map(str::trim)
+                    .or_else(|| child.text().map(str::trim))
+                    .map(|s| s.strip_prefix('#').unwrap_or(s).trim())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
             }
             _ => {}
         }
+    }
+    if target_ref.is_none() {
+        target_ref = trimmed_text(node)
+            .map(|s| s.strip_prefix('#').unwrap_or(&s).trim().to_owned())
+            .filter(|s| !s.is_empty());
+    }
+    ProcessChangeRef {
+        xml_id,
+        target_ref,
+        identifier,
     }
 }
 
@@ -772,6 +928,141 @@ fn parse_curve(
             }
             EdmdCurve::Line { id, points }
         }
+        "EDMDEllipse" | "Ellipse" => {
+            if !node.children().any(|n| n.is_element()) {
+                return EdmdCurve::Unsupported {
+                    id,
+                    kind: kind.to_owned(),
+                };
+            }
+            let mut center = None;
+            let mut major_axis = None;
+            let mut major_radius_mm = None;
+            let mut minor_radius_mm = None;
+            let mut rotation_deg = None;
+            for child in node.children().filter(Node::is_element) {
+                match child.tag_name().name() {
+                    "CenterPoint" | "Center" => center = parse_point_ref(child, unit_mm),
+                    "MajorAxis" | "MajorDirection" | "Direction" => {
+                        major_axis = parse_cartesian_point(child, 1.0);
+                    }
+                    "SemiMajorAxis" | "MajorRadius" | "Radius1" | "MajorSemiAxis" => {
+                        major_radius_mm = parse_length_node(child, unit_mm);
+                    }
+                    "SemiMinorAxis" | "MinorRadius" | "Radius2" | "MinorSemiAxis" => {
+                        minor_radius_mm = parse_length_node(child, unit_mm);
+                    }
+                    "RotationAngle" | "Angle" => {
+                        rotation_deg = parse_scalar_node(child);
+                    }
+                    _ => {}
+                }
+            }
+            EdmdCurve::Ellipse {
+                id,
+                center,
+                major_axis,
+                major_radius_mm,
+                minor_radius_mm,
+                rotation_deg,
+            }
+        }
+        "EDMDBSplineCurve" | "BSplineCurve" => {
+            if !node.children().any(|n| n.is_element()) {
+                return EdmdCurve::Unsupported {
+                    id,
+                    kind: kind.to_owned(),
+                };
+            }
+            let mut degree = node
+                .attribute("Degree")
+                .or_else(|| node.attribute("degree"))
+                .and_then(|s| s.trim().parse::<u32>().ok());
+            let mut periodic = node
+                .attribute("Closed")
+                .or_else(|| node.attribute("Periodic"))
+                .and_then(parse_bool)
+                .unwrap_or(false);
+            let mut control_points = Vec::new();
+            let mut knots = Vec::new();
+            let mut weights = Vec::new();
+            for child in node.children().filter(Node::is_element) {
+                match child.tag_name().name() {
+                    "Degree" => {
+                        degree = parse_u32_node(child).filter(|v| (1..=32).contains(v));
+                    }
+                    "ControlPoint" | "Point" | "Pole" => {
+                        if control_points.len() >= MAX_CURVE_POINTS {
+                            losses.push(IdxLossCode::WorkCapped.note(format!(
+                                "B-spline control point count exceeded cap ({MAX_CURVE_POINTS})"
+                            )));
+                            break;
+                        }
+                        if let Some(pt) = parse_point_ref(child, unit_mm) {
+                            control_points.push(pt);
+                        }
+                    }
+                    "Knot" | "KnotValue" => {
+                        if let Some(k) = parse_scalar_node(child) {
+                            knots.push(k);
+                        }
+                    }
+                    "Knots" | "KnotVector" => {
+                        if let Some(text) = trimmed_text(child) {
+                            for tok in text.split_whitespace() {
+                                if let Ok(k) = tok.parse::<f64>() {
+                                    if k.is_finite() {
+                                        knots.push(k);
+                                    }
+                                }
+                            }
+                        } else {
+                            for sub in child.children().filter(Node::is_element) {
+                                if let Some(k) = parse_scalar_node(sub) {
+                                    knots.push(k);
+                                }
+                            }
+                        }
+                    }
+                    "Weight" => {
+                        if let Some(w) = parse_scalar_node(child) {
+                            weights.push(w);
+                        }
+                    }
+                    "Weights" => {
+                        if let Some(text) = trimmed_text(child) {
+                            for tok in text.split_whitespace() {
+                                if let Ok(w) = tok.parse::<f64>() {
+                                    if w.is_finite() {
+                                        weights.push(w);
+                                    }
+                                }
+                            }
+                        } else {
+                            for sub in child.children().filter(Node::is_element) {
+                                if let Some(w) = parse_scalar_node(sub) {
+                                    weights.push(w);
+                                }
+                            }
+                        }
+                    }
+                    "Closed" | "Periodic" => {
+                        if let Some(flag) = trimmed_text(child).and_then(|v| parse_bool(&v)) {
+                            periodic = flag;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            EdmdCurve::BSplineCurve {
+                id,
+                degree,
+                control_points,
+                knots,
+                weights,
+                periodic,
+            }
+        }
         other => EdmdCurve::Unsupported {
             id,
             kind: other.to_owned(),
@@ -894,7 +1185,7 @@ fn parse_shape_element(
                 }
             }
             "UserProperty" if shape.properties.len() < MAX_USER_PROPERTIES => {
-                if let Some(prop) = parse_user_property(child) {
+                if let Some(prop) = parse_user_property(child, unit_mm) {
                     shape.properties.push(prop);
                 }
             }
@@ -1000,7 +1291,7 @@ fn parse_item(
                 }
             }
             "UserProperty" if item.properties.len() < MAX_USER_PROPERTIES => {
-                if let Some(prop) = parse_user_property(child) {
+                if let Some(prop) = parse_user_property(child, unit_mm) {
                     item.properties.push(prop);
                 }
             }
@@ -1046,7 +1337,7 @@ fn parse_item_instance(node: Node<'_, '_>, unit_mm: f64) -> EdmdItemInstance {
                 inst.z_offset_mm = parse_length_node(child, unit_mm);
             }
             "UserProperty" if inst.properties.len() < MAX_USER_PROPERTIES => {
-                if let Some(prop) = parse_user_property(child) {
+                if let Some(prop) = parse_user_property(child, unit_mm) {
                     inst.properties.push(prop);
                 }
             }
@@ -1054,7 +1345,7 @@ fn parse_item_instance(node: Node<'_, '_>, unit_mm: f64) -> EdmdItemInstance {
         }
     }
     if let (Some(tf), Some(z_off)) = (&mut inst.transform, inst.z_offset_mm) {
-        if !tf.is_3d && z_off.is_finite() {
+        if tf.apply_z_offset && z_off.is_finite() {
             tf.rows[2][3] += z_off;
         }
     }
@@ -1114,6 +1405,7 @@ fn parse_transformation(node: Node<'_, '_>, unit_mm: f64) -> Option<EdmdTransfor
         }
     }
 
+    let mut apply_z_offset = !is_3d;
     let rows = if is_3d {
         [
             [
@@ -1136,10 +1428,39 @@ fn parse_transformation(node: Node<'_, '_>, unit_mm: f64) -> Option<EdmdTransfor
             ],
         ]
     } else {
+        let r00 = xx.unwrap_or(1.0);
+        let r01 = xy.unwrap_or(0.0);
+        let r10 = yx.unwrap_or(0.0);
+        let r11 = yy.unwrap_or(1.0);
+        if ![r00, r01, r10, r11].iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        // Validate orthogonality (R^T R == I) on 2D transforms so sheared,
+        // scaled, or singular d2 matrices are rejected while proper rotations
+        // (det = +1) and bottom-side PCB reflections (det = -1) are accepted.
+        let c0_sq = r00 * r00 + r10 * r10;
+        let c1_sq = r01 * r01 + r11 * r11;
+        let dot = r00 * r01 + r10 * r11;
+        if (c0_sq - 1.0).abs() > TRANSFORM_ORTHO_TOL
+            || (c1_sq - 1.0).abs() > TRANSFORM_ORTHO_TOL
+            || dot.abs() > TRANSFORM_ORTHO_TOL
+        {
+            return None;
+        }
+        let det2 = r00 * r11 - r01 * r10;
+        let z_sign = if det2 < 0.0 {
+            // Promote orthogonal d2 reflection (det2 = -1) into a proper
+            // right-handed 3D bottom-side mounting transform (det3 = +1).
+            is_3d = true;
+            apply_z_offset = true;
+            -1.0
+        } else {
+            1.0
+        };
         [
-            [xx.unwrap_or(1.0), xy.unwrap_or(0.0), 0.0, tx.unwrap_or(0.0)],
-            [yx.unwrap_or(0.0), yy.unwrap_or(1.0), 0.0, ty.unwrap_or(0.0)],
-            [0.0, 0.0, 1.0, tz.unwrap_or(0.0)],
+            [r00, r01, 0.0, tx.unwrap_or(0.0)],
+            [r10, r11, 0.0, ty.unwrap_or(0.0)],
+            [0.0, 0.0, z_sign, tz.unwrap_or(0.0)],
         ]
     };
 
@@ -1159,7 +1480,11 @@ fn parse_transformation(node: Node<'_, '_>, unit_mm: f64) -> Option<EdmdTransfor
         return None;
     }
 
-    Some(EdmdTransform { is_3d, rows })
+    Some(EdmdTransform {
+        is_3d,
+        apply_z_offset,
+        rows,
+    })
 }
 
 fn parse_identifier(node: Node<'_, '_>) -> EdmdIdentifier {
@@ -1177,7 +1502,9 @@ fn parse_identifier(node: Node<'_, '_>) -> EdmdIdentifier {
     ident
 }
 
-fn parse_user_property(node: Node<'_, '_>) -> Option<(String, String)> {
+fn parse_user_property(node: Node<'_, '_>, global_unit_mm: f64) -> Option<EdmdUserProperty> {
+    let xtype = xsi_type_local(node);
+    let mut is_length = xtype.is_some_and(|t| t.eq_ignore_ascii_case("EDMDLengthProperty"));
     let mut key = node
         .attribute("name")
         .or_else(|| node.attribute("Name"))
@@ -1185,19 +1512,69 @@ fn parse_user_property(node: Node<'_, '_>) -> Option<(String, String)> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let mut value = None;
+    let mut length_mm = None;
+    let local_unit = node
+        .attribute("unit")
+        .or_else(|| node.attribute("Unit"))
+        .and_then(LengthUnitSpec::from_token)
+        .map_or(global_unit_mm, |spec| spec.to_mm);
+
     for child in node.children().filter(Node::is_element) {
         match child.tag_name().name() {
             "Key" => {
                 key = child_text(child, "ObjectName").or_else(|| trimmed_text(child));
             }
             "Value" | "PropertyValue" => {
-                value = child_text(child, "PropertyValue").or_else(|| trimmed_text(child));
+                if xsi_type_local(child)
+                    .is_some_and(|t| t.eq_ignore_ascii_case("EDMDLengthProperty"))
+                {
+                    is_length = true;
+                }
+                let child_unit = child
+                    .attribute("unit")
+                    .or_else(|| child.attribute("Unit"))
+                    .and_then(LengthUnitSpec::from_token)
+                    .or_else(|| {
+                        child_text(child, "Unit")
+                            .as_deref()
+                            .and_then(LengthUnitSpec::from_token)
+                    })
+                    .map_or(local_unit, |spec| spec.to_mm);
+                let raw_val = child_text(child, "PropertyValue")
+                    .or_else(|| child_text(child, "Value"))
+                    .or_else(|| trimmed_text(child));
+                if let Some(ref s) = raw_val {
+                    if let Ok(parsed) = s.trim().parse::<f64>() {
+                        let scaled = parsed * child_unit;
+                        if scaled.is_finite() {
+                            length_mm = Some(scaled);
+                        }
+                    }
+                }
+                value = raw_val;
+            }
+            "Unit" => {
+                is_length = true;
             }
             _ => {}
         }
     }
     let key = key?;
-    Some((key, value.unwrap_or_default()))
+    let value = value.unwrap_or_default();
+    if is_length && length_mm.is_none() {
+        if let Ok(parsed) = value.trim().parse::<f64>() {
+            let scaled = parsed * local_unit;
+            if scaled.is_finite() {
+                length_mm = Some(scaled);
+            }
+        }
+    }
+    Some(EdmdUserProperty {
+        key,
+        value,
+        length_mm: if is_length { length_mm } else { None },
+        is_length,
+    })
 }
 
 fn parse_length_node(node: Node<'_, '_>, global_unit_mm: f64) -> Option<f64> {
@@ -1222,6 +1599,13 @@ fn parse_scalar_node(node: Node<'_, '_>) -> Option<f64> {
         .or_else(|| trimmed_text(node))?;
     let val = text.parse::<f64>().ok()?;
     val.is_finite().then_some(val)
+}
+
+fn parse_u32_node(node: Node<'_, '_>) -> Option<u32> {
+    let text = child_text(node, "PropertyValue")
+        .or_else(|| child_text(node, "Value"))
+        .or_else(|| trimmed_text(node))?;
+    text.trim().parse::<u32>().ok()
 }
 
 fn element_id(node: Node<'_, '_>) -> Option<String> {
@@ -1274,6 +1658,8 @@ fn curve_id(curve: &EdmdCurve) -> Option<&str> {
         | EdmdCurve::Arc { id, .. }
         | EdmdCurve::CompositeCurve { id, .. }
         | EdmdCurve::Line { id, .. }
+        | EdmdCurve::Ellipse { id, .. }
+        | EdmdCurve::BSplineCurve { id, .. }
         | EdmdCurve::Unsupported { id, .. } => id.as_deref(),
     }
 }

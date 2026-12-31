@@ -163,24 +163,28 @@ fn surface_descriptor(node: &Node<'_>) -> Option<SurfaceDescriptor> {
     let u_knot_type = node.byte("u_knot_type")?;
     let v_knot_type = node.byte("v_knot_type")?;
     (super::valid_knot_type(u_knot_type) && super::valid_knot_type(v_knot_type)).then_some(())?;
+    let raw = crate::geometry::nurbs::read_surface_fields(*node)?;
+    if raw.u_count == 0 || raw.v_count == 0 || raw.u_distinct == 0 || raw.v_distinct == 0 {
+        return None;
+    }
     Some(SurfaceDescriptor {
-        u_degree: node.short("u_degree")?,
-        v_degree: node.short("v_degree")?,
-        u_count: count(node, "n_u_vertices")?,
-        v_count: count(node, "n_v_vertices")?,
-        u_periodic: node.logical("u_periodic")?,
-        v_periodic: node.logical("v_periodic")?,
+        u_degree: raw.u_degree,
+        v_degree: raw.v_degree,
+        u_count: raw.u_count,
+        v_count: raw.v_count,
+        u_periodic: raw.u_periodic,
+        v_periodic: raw.v_periodic,
         u_knot_type,
         v_knot_type,
-        u_distinct: count(node, "n_u_knots")?,
-        v_distinct: count(node, "n_v_knots")?,
-        u_mult: node.pointer("u_knot_mult")?,
-        v_mult: node.pointer("v_knot_mult")?,
-        u_knots: node.pointer("u_knots")?,
-        v_knots: node.pointer("v_knots")?,
-        vertices: Some(node.pointer("bspline_vertices")?),
+        u_distinct: raw.u_distinct,
+        v_distinct: raw.v_distinct,
+        u_mult: raw.u_mult,
+        v_mult: raw.v_mult,
+        u_knots: raw.u_knots,
+        v_knots: raw.v_knots,
+        vertices: Some(raw.vertices),
         payload: None,
-        vertex_layout: Some((node.short("vertex_dim")?, node.logical("rational")?)),
+        vertex_layout: Some((raw.vertex_dim, raw.rational)),
     })
 }
 

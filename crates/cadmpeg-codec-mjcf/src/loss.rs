@@ -12,6 +12,18 @@ pub(crate) enum MjcfLossCode {
     ModelDecodePending,
     /// A written model has more bodies in one another than `MuJoCo` reads.
     ModelTooDeep,
+    /// An external `<include file="..."/>` reference was not followed.
+    IncludeNotFollowed,
+    /// An external `<mesh file="..."/>` asset was not read.
+    ExternalMeshNotRead,
+    /// A `<geom>` uses a shape or configuration that is not lowered.
+    UnsupportedGeom,
+    /// An `<equality>` element is not a supported linear joint coupling.
+    UnsupportedEquality,
+    /// A model element such as `<tendon>`, `<sensor>`, or non-exclude `<contact>` is not lowered.
+    UnsupportedElement,
+    /// A numeric, orientation, or reference attribute could not be parsed cleanly.
+    InvalidAttribute,
 }
 }
 
@@ -22,6 +34,18 @@ impl MjcfLossCode {
                 ("model.decode-pending", LossTaxonomy::GeometryNotTransferred)
             }
             Self::ModelTooDeep => ("model.too-deep", LossTaxonomy::DecodeDiagnostic),
+            Self::IncludeNotFollowed => (
+                "include.not-followed",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::ExternalMeshNotRead => (
+                "mesh.external-not-read",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::UnsupportedGeom => ("geom.unsupported", LossTaxonomy::GeometryNotTransferred),
+            Self::UnsupportedEquality => ("equality.unsupported", LossTaxonomy::DecodeDiagnostic),
+            Self::UnsupportedElement => ("element.unsupported", LossTaxonomy::DecodeDiagnostic),
+            Self::InvalidAttribute => ("attribute.invalid", LossTaxonomy::DecodeDiagnostic),
         }
     }
 
@@ -40,6 +64,12 @@ mod tests {
         let expected = [
             (MjcfLossCode::ModelDecodePending, "model.decode-pending"),
             (MjcfLossCode::ModelTooDeep, "model.too-deep"),
+            (MjcfLossCode::IncludeNotFollowed, "include.not-followed"),
+            (MjcfLossCode::ExternalMeshNotRead, "mesh.external-not-read"),
+            (MjcfLossCode::UnsupportedGeom, "geom.unsupported"),
+            (MjcfLossCode::UnsupportedEquality, "equality.unsupported"),
+            (MjcfLossCode::UnsupportedElement, "element.unsupported"),
+            (MjcfLossCode::InvalidAttribute, "attribute.invalid"),
         ];
         assert_eq!(MjcfLossCode::ALL.len(), expected.len());
         for (variant, text) in expected {

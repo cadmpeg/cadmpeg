@@ -14,7 +14,6 @@ use crate::nurbs::LaneRefusals;
 
 const RULED_CLASS: u8 = 0xf3;
 const DEGREE: u32 = 5;
-const END_MULTIPLICITY: u32 = DEGREE + 1;
 /// A knot, a multiplicity, and the value, first-derivative, and
 /// second-derivative rows of six channels.
 const STATION_BYTES: usize = 156;
@@ -65,11 +64,12 @@ fn ruled(payload: &[u8], refusal: &mut LaneRefusals) -> Option<SurfaceGeometry> 
     for _ in 0..stations {
         knots.push(view.f64_le()?);
     }
-    for index in 0..stations {
-        let end = index == 0 || index.checked_add(1_usize) == Some(stations);
-        if view.u32_le()? != if end { END_MULTIPLICITY } else { 3 } {
-            return None;
-        }
+    let mut multiplicities = Vec::new();
+    for _ in 0..stations {
+        multiplicities.push(view.u32_le()?);
+    }
+    if !crate::nurbs::is_quintic_jet(knots.iter().copied(), &multiplicities, false, &[3]) {
+        return None;
     }
     let mut lane = || -> Option<Vec<[f64; 6]>> {
         let mut rows = Vec::new();

@@ -19,6 +19,7 @@
 mod act_roles;
 mod cam;
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
@@ -1656,13 +1657,7 @@ fn store_bodyless_design(
     sketches: &crate::design::sketches::Sketches,
     ir: &mut CadIr,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<
-    (
-        std::collections::HashMap<String, String>,
-        Vec<crate::design::parameters::Parameter>,
-    ),
-    CodecError,
-> {
+) -> Result<(ScopeHistories, Vec<crate::design::parameters::Parameter>), CodecError> {
     let tails = std::mem::take(&mut design.body_history_tails);
     let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
@@ -1801,7 +1796,7 @@ struct F3dDecodeSession<'a> {
     unknowns: Vec<UnknownRecord>,
     untyped: std::collections::BTreeSet<cadmpeg_core::decode::ArenaClass>,
     admitted_entities: u64,
-    scope_histories: std::collections::HashMap<String, String>,
+    scope_histories: ScopeHistories,
     parameters: Vec<crate::design::parameters::Parameter>,
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     superseded_poses: std::collections::BTreeSet<String>,
@@ -1942,7 +1937,7 @@ impl<'a> F3dDecodeSession<'a> {
                 unknowns,
                 untyped,
                 admitted_entities,
-                scope_histories: std::collections::HashMap::new(),
+                scope_histories: ScopeHistories::default(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
@@ -2021,7 +2016,7 @@ impl<'a> F3dDecodeSession<'a> {
                 unknowns,
                 untyped,
                 admitted_entities,
-                scope_histories: std::collections::HashMap::new(),
+                scope_histories: ScopeHistories::default(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
@@ -3644,7 +3639,7 @@ fn decode_scanned_document<'a>(
                 unknowns,
                 untyped,
                 source_attributes,
-                scope_histories: std::collections::HashMap::new(),
+                scope_histories: ScopeHistories::default(),
                 parameters: Vec::new(),
                 history_owners: std::collections::HashMap::new(),
                 superseded_poses: std::collections::BTreeSet::new(),
@@ -4691,7 +4686,7 @@ pub(crate) struct AuthoredDecoded {
     pub(crate) source: cadmpeg_ir::SourceMeta,
     pub(crate) body: DecodeBody,
     pub(crate) source_fidelity: cadmpeg_ir::SourceFidelity,
-    pub(crate) scope_histories: std::collections::HashMap<String, String>,
+    pub(crate) scope_histories: ScopeHistories,
     pub(crate) parameters: Vec<crate::design::parameters::Parameter>,
     pub(crate) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
@@ -4706,7 +4701,7 @@ type SourceImage<'a> = (&'a [u8], Option<&'a std::sync::Arc<[u8]>>);
 
 impl AuthoredDecoded {
     fn clear_projection_inputs(&mut self) {
-        self.scope_histories = std::collections::HashMap::new();
+        self.scope_histories = ScopeHistories::default();
         self.parameters = Vec::new();
         self.history_owners = std::collections::HashMap::new();
         self.sketches = crate::design::sketches::Sketches::default();
@@ -4798,7 +4793,7 @@ struct RetainedArtifacts {
     unknowns: Vec<UnknownRecord>,
     untyped: std::collections::BTreeSet<cadmpeg_core::decode::ArenaClass>,
     source_attributes: std::collections::BTreeMap<String, String>,
-    scope_histories: std::collections::HashMap<String, String>,
+    scope_histories: ScopeHistories,
     parameters: Vec<crate::design::parameters::Parameter>,
     history_owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     superseded_poses: std::collections::BTreeSet<String>,

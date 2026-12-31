@@ -11,7 +11,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::csg::{self, CsgPrimitiveKind, ParsedCsgPrimitive};
 use crate::loss::BrlcadLossCode;
+use crate::pnts::{self, ParsedPnts};
 
 /// Leading magic byte of every BRL-CAD v5 external object (`'v'`).
 pub(crate) const DB5_MAGIC1: u8 = 0x76;
@@ -404,6 +406,8 @@ pub(crate) struct ParsedComb {
 pub(crate) enum V5ObjectPayload {
     Bot(ParsedBot),
     Combination(ParsedComb),
+    CsgPrimitive(ParsedCsgPrimitive),
+    Pnts(ParsedPnts),
     Unparsed,
 }
 
@@ -825,6 +829,23 @@ pub(crate) fn parse_v5(
                 }),
                 None => V5ObjectPayload::Unparsed,
             },
+            Some(V5BrlcadMinor::Pnts) => match body_view {
+                Some(bv) => match pnts::parse_pnts_body(bv, &name, budget, losses) {
+                    Some(pc) => V5ObjectPayload::Pnts(pc),
+                    None => V5ObjectPayload::Unparsed,
+                },
+                None => V5ObjectPayload::Unparsed,
+            },
+            Some(minor) => match csg_kind_for_minor(minor) {
+                Some(kind) => match body_view {
+                    Some(bv) => match csg::parse_csg_primitive(kind, bv, &name, budget, losses) {
+                        Some(prim) => V5ObjectPayload::CsgPrimitive(prim),
+                        None => V5ObjectPayload::Unparsed,
+                    },
+                    None => V5ObjectPayload::Unparsed,
+                },
+                None => V5ObjectPayload::Unparsed,
+            },
             _ => V5ObjectPayload::Unparsed,
         };
 
@@ -846,6 +867,19 @@ pub(crate) fn parse_v5(
         free_object_count,
         total_record_count,
     })
+}
+
+fn csg_kind_for_minor(minor: V5BrlcadMinor) -> Option<CsgPrimitiveKind> {
+    match minor {
+        V5BrlcadMinor::Tor => Some(CsgPrimitiveKind::Tor),
+        V5BrlcadMinor::Tgc => Some(CsgPrimitiveKind::Tgc),
+        V5BrlcadMinor::Rec => Some(CsgPrimitiveKind::Rec),
+        V5BrlcadMinor::Ell => Some(CsgPrimitiveKind::Ell),
+        V5BrlcadMinor::Sph => Some(CsgPrimitiveKind::Sph),
+        V5BrlcadMinor::Arb8 => Some(CsgPrimitiveKind::Arb8),
+        V5BrlcadMinor::Arbn => Some(CsgPrimitiveKind::Arbn),
+        _ => None,
+    }
 }
 
 fn decode_nul_trimmed(bytes: &[u8]) -> String {

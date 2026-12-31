@@ -79,13 +79,13 @@ fn placement_value_components(
     if property.type_name != "App::PropertyPlacement" {
         return Err(PlacementIssue::RuntimeType);
     }
-    if property.values().len() != 1 {
-        return Err(PlacementIssue::ValueCount);
-    }
-    let value = &property.values()[0];
-    if value.tag != "PropertyPlacement" {
-        return Err(PlacementIssue::ValueTag);
-    }
+    let Some(value) = property.sole_value("PropertyPlacement") else {
+        return Err(if property.values().len() == 1 {
+            PlacementIssue::ValueTag
+        } else {
+            PlacementIssue::ValueCount
+        });
+    };
     let number = |name: &str| {
         value
             .attributes
@@ -152,9 +152,7 @@ fn placement_components_admitted(values: FiniteVector<7>) -> Option<FiniteFrame>
 const EPS_PITCH_POLE: f64 = 16.0 * f64::EPSILON;
 
 pub(crate) fn placement_axis_angle(property: &PropertyRecord) -> Option<([f64; 3], f64)> {
-    let [value] = property.values() else {
-        return None;
-    };
+    let value = property.sole_value("PropertyPlacement")?;
     let number = |name: &str| parse_finite(value.attributes.get(name)?);
     Some(([number("Ox")?, number("Oy")?, number("Oz")?], number("A")?))
 }

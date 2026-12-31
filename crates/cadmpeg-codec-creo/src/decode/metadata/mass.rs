@@ -67,7 +67,7 @@ fn bodies(scan: &ContainerScan<'_>, ir: &CadIr) -> BTreeMap<u32, cadmpeg_ir::ids
         };
         let surface =
             crate::identity::numbered_identity(face.surface.as_str(), "creo:visibgeom:surface#");
-        let owner = crate::uniqueness::exactly_one(
+        let owner = cadmpeg_core::decode::exactly_one(
             scan.surfaces
                 .row_owners
                 .iter()
@@ -154,7 +154,7 @@ fn read_legacy_basic_text<'a>(
     persistence: &'a crate::legacy::Persistence,
     notes: &mut Notes,
 ) -> Option<LegacyBasicText<'a>> {
-    let root = crate::uniqueness::exactly_one(
+    let root = cadmpeg_core::decode::exactly_one(
         persistence
             .objects
             .iter()
@@ -162,11 +162,11 @@ fn read_legacy_basic_text<'a>(
     )?;
     let tree = crate::legacy::ObjectTree::new(&persistence.objects);
     let mut material_name = None;
-    let mut mat_rows = persistence
+    let mat_rows = persistence
         .string_values
         .iter()
         .filter(|row| row.parent == Some(root.offset) && row.name == "mat_name_ptr");
-    if let (Some(row), None) = (mat_rows.next(), mat_rows.next()) {
+    if let Some(row) = cadmpeg_core::decode::exactly_one(mat_rows) {
         if let Some(value) = row.payload.scalar() {
             match value {
                 crate::legacy::StringValue::Null => {}
@@ -203,16 +203,13 @@ fn read_legacy_basic_text<'a>(
             "gen_mass_prop_data" | "p_leg_dens_data"
         ) {
             let flag = |name: &str| {
-                let mut rows = persistence
+                let rows = persistence
                     .type_5_values
                     .rows
                     .iter()
                     .filter(|row| row.parent == Some(child.offset) && row.name == name);
-                let row = rows.next()?;
-                rows.next()
-                    .is_none()
-                    .then(|| row.payload.scalar().copied().map(i64::from))
-                    .flatten()
+                cadmpeg_core::decode::exactly_one(rows)
+                    .and_then(|row| row.payload.scalar().copied().map(i64::from))
             };
             density = persistence.unique_real_scalar(child.offset, "density");
             relative_density = persistence.unique_real_scalar(child.offset, "rel_density");

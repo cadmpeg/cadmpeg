@@ -713,6 +713,7 @@ pub(crate) enum HoistedFoot {
         cos_alpha: f64,
         sin_alpha: f64,
         orthonormal: bool,
+        nappe: std::cell::Cell<Option<cadmpeg_ir::geometry::analytic::Nappe>>,
     },
     Sphere {
         base: cadmpeg_ir::math::Point3,
@@ -826,6 +827,7 @@ impl HoistedFoot {
                     cos_alpha,
                     sin_alpha,
                     orthonormal,
+                    nappe: std::cell::Cell::new(None),
                 })
             }
             S::Sphere(sphere) => {
@@ -1021,49 +1023,72 @@ impl HoistedFoot {
                 cos_alpha,
                 sin_alpha,
                 orthonormal: true,
-                ..
+                ref nappe,
             } if ratio == 1.0 && cos_alpha > 0.0 => {
-                let rel = point.vector_from(base);
-                let axial = rel.dot(axis);
-                let radial = Vector3::new(
-                    rel.x - axial * axis.x,
-                    rel.y - axial * axis.y,
-                    rel.z - axial * axis.z,
-                );
-                let r_sq = radial.dot(radial);
-                if r_sq.is_normal() {
-                    let radius_len = r_sq.sqrt();
-                    let e_r = Vector3::new(
-                        radial.x / radius_len,
-                        radial.y / radius_len,
-                        radial.z / radius_len,
+                let pinned = match nappe.get() {
+                    Some(known) => Some(known),
+                    None => {
+                        let detected = solved.nappe_at(point);
+                        nappe.set(detected);
+                        detected
+                    }
+                };
+                if pinned.is_none_or(|n| n == cadmpeg_ir::geometry::analytic::Nappe::Positive) {
+                    let rel = point.vector_from(base);
+                    let axial = rel.dot(axis);
+                    let radial = Vector3::new(
+                        rel.x - axial * axis.x,
+                        rel.y - axial * axis.y,
+                        rel.z - axial * axis.z,
                     );
-                    let dr = radius_len - radius;
-                    let along = dr * sin_alpha + axial * cos_alpha;
-                    let local = radius + along * sin_alpha;
-                    if local > 0.0 && local.is_finite() {
-                        let signed_dist = dr * cos_alpha - axial * sin_alpha;
-                        let normal = Vector3::new(
-                            e_r.x * cos_alpha - axis.x * sin_alpha,
-                            e_r.y * cos_alpha - axis.y * sin_alpha,
-                            e_r.z * cos_alpha - axis.z * sin_alpha,
+                    let r_sq = radial.dot(radial);
+                    if r_sq.is_normal() {
+                        let radius_len = r_sq.sqrt();
+                        let e_r = Vector3::new(
+                            radial.x / radius_len,
+                            radial.y / radius_len,
+                            radial.z / radius_len,
                         );
-                        let foot = Point3::new(
-                            point.x - signed_dist * normal.x,
-                            point.y - signed_dist * normal.y,
-                            point.z - signed_dist * normal.z,
-                        );
-                        if let Some(valid) = validate_foot(foot, normal) {
-                            return Some(valid);
+                        let dr = radius_len - radius;
+                        let along = dr * sin_alpha + axial * cos_alpha;
+                        let local = radius + along * sin_alpha;
+                        if local > 0.0 && local.is_finite() {
+                            let signed_dist = dr * cos_alpha - axial * sin_alpha;
+                            let normal = Vector3::new(
+                                e_r.x * cos_alpha - axis.x * sin_alpha,
+                                e_r.y * cos_alpha - axis.y * sin_alpha,
+                                e_r.z * cos_alpha - axis.z * sin_alpha,
+                            );
+                            let foot = Point3::new(
+                                point.x - signed_dist * normal.x,
+                                point.y - signed_dist * normal.y,
+                                point.z - signed_dist * normal.z,
+                            );
+                            if let Some(valid) = validate_foot(foot, normal) {
+                                return Some(valid);
+                            }
                         }
                     }
                 }
-                let foot = solved.nearest_point(point)?.get();
+                let foot = solved
+                    .foot(
+                        point,
+                        pinned.or(Some(cadmpeg_ir::geometry::analytic::Nappe::Positive)),
+                    )?
+                    .get();
                 let normal = *solved.normal_at(foot)?.as_raw();
                 return validate_foot(foot, normal);
             }
-            Self::Cone { .. } => {
-                let foot = solved.nearest_point(point)?.get();
+            Self::Cone { ref nappe, .. } => {
+                let pinned = match nappe.get() {
+                    Some(known) => Some(known),
+                    None => {
+                        let detected = solved.nappe_at(point);
+                        nappe.set(detected);
+                        detected
+                    }
+                };
+                let foot = solved.foot(point, pinned)?.get();
                 let normal = *solved.normal_at(foot)?.as_raw();
                 return validate_foot(foot, normal);
             }
