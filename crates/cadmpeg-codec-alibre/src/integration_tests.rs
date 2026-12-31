@@ -895,7 +895,7 @@ fn a_stream_with_a_damaged_acis_header_gives_up_the_body_and_keeps_the_design() 
 #[test]
 fn a_stream_with_a_damaged_record_gives_up_the_body_and_keeps_the_design() {
     let patched = with_sab(BOX, |stream| {
-        let at = first_token_of(stream, "face", 2);
+        let at = crate::dialect::kernel_stream(stream).unwrap().records_at;
         stream[at] = 0xff;
     });
     let decoded = AlibreCodec
