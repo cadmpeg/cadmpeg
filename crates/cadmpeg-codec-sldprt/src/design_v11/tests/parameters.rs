@@ -333,6 +333,8 @@ fn parameters_with_scalars_and_records(
         shown: std::collections::HashSet::new(),
         loose: std::collections::HashSet::new(),
         by_name: std::collections::HashMap::new(),
+        lanes: &[],
+        votes: crate::resolved_features::stream_votes::StreamVotes::default(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {
@@ -674,13 +676,15 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
         </Keywords>"#;
     let driving = |stated| NamedScalar {
         stated: Some(Statement::Parameter(stated)),
-        driving: true,
+        role: crate::records::FeatureInputScalarRole::Driving,
+        stream: None,
         value: None,
         class: None,
     };
     let shown = |stated| NamedScalar {
         stated: Some(Statement::Parameter(stated)),
-        driving: false,
+        role: crate::records::FeatureInputScalarRole::Native,
+        stream: None,
         value: None,
         class: None,
     };
@@ -694,7 +698,8 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
             "D4",
             NamedScalar {
                 stated: None,
-                driving: true,
+                role: crate::records::FeatureInputScalarRole::Driving,
+                stream: None,
                 value: None,
                 class: None,
             },
@@ -710,7 +715,8 @@ fn a_bare_display_takes_the_class_and_value_its_scalar_record_states() {
             "D9",
             NamedScalar {
                 stated: Some(Statement::Contested),
-                driving: true,
+                role: crate::records::FeatureInputScalarRole::Driving,
+                stream: None,
                 value: None,
                 class: None,
             },
@@ -913,7 +919,8 @@ fn a_bare_length_display_shows_its_scalar_at_the_part_length_precision() {
         </Keywords>"#;
     let shown = |stated| NamedScalar {
         stated: Some(Statement::Parameter(stated)),
-        driving: false,
+        role: crate::records::FeatureInputScalarRole::Native,
+        stream: None,
         value: None,
         class: None,
     };
@@ -1265,7 +1272,8 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
         </Keywords>"#;
     let shown = |metres| NamedScalar {
         stated: Some(Statement::Parameter(StatedParameter::Length(metres))),
-        driving: false,
+        role: crate::records::FeatureInputScalarRole::Native,
+        stream: None,
         value: None,
         class: None,
     };

@@ -15,6 +15,8 @@ fn nothing_decoded() -> Decoded<'static> {
         shown: std::collections::HashSet::new(),
         loose: std::collections::HashSet::new(),
         by_name: std::collections::HashMap::new(),
+        lanes: &[],
+        votes: crate::resolved_features::stream_votes::StreamVotes::default(),
     }
 }
 
@@ -111,6 +113,8 @@ fn a_dimension_takes_the_reading_of_the_one_that_it_shows_again() {
         shown: std::collections::HashSet::new(),
         loose: std::collections::HashSet::new(),
         by_name: std::collections::HashMap::new(),
+        lanes: &[],
+        votes: crate::resolved_features::stream_votes::StreamVotes::default(),
     };
     let unit = Some(UnitSymbol::Mm);
     let mut readings = Readings::new(decoded, unit, None, std::collections::HashMap::default());
@@ -193,7 +197,8 @@ fn plain_reals_of_one_value_type_an_unbound_dimension() {
     let feature = enriched[0].features[0].id.clone();
     let scalar = |class, value| NamedScalar {
         stated: None,
-        driving: false,
+        role: crate::records::FeatureInputScalarRole::Native,
+        stream: None,
         value: Some(value),
         class: Some(class),
     };

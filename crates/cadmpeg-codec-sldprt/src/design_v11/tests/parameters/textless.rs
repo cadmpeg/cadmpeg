@@ -26,7 +26,8 @@ fn read_with(
     let mut decoded = Decoded::new(&[], &native.feature_input_lanes, &maps);
     let scalars = scalars.iter().map(|stated| NamedScalar {
         stated: *stated,
-        driving: false,
+        role: crate::records::FeatureInputScalarRole::Native,
+        stream: None,
         value: None,
         class: None,
     });

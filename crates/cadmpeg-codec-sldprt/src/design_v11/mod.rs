@@ -434,6 +434,7 @@ pub(crate) fn project(
     losses.extend(entries.outside(&read.parameters));
     losses.extend(entries.apart());
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
+    decoded.votes = StreamVotes::new(active);
     decoded.hold_companion_dimensions(histories, lanes);
     decoded.hold_dimensions_after_nested(histories, lanes, witnessed.exact_profiles);
     entries.own = decoded.own_dimensions(histories, length, length_places);
@@ -819,6 +820,7 @@ pub(crate) fn project(
     for read in configured.iter().map(|(_, read)| read).chain([&operands]) {
         votes.absorb(&read.votes);
     }
+    votes.absorb(&readings.decoded.votes);
     losses.splice(votes_at..votes_at, votes.loss());
     suppression.project(&mut configurations, &timeline.features);
     if let Some((_, members)) = &group {

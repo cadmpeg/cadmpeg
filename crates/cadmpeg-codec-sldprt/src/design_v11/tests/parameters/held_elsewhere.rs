@@ -293,7 +293,8 @@ fn repeat(case: &Repeat) -> (bool, bool, bool) {
     for (record, metres) in [(sketch, case.sketch), (tool, case.tool)] {
         let scalar = metres.map(|metres| NamedScalar {
             stated: Some(Statement::Parameter(StatedParameter::Length(metres))),
-            driving: false,
+            role: crate::records::FeatureInputScalarRole::Native,
+            stream: None,
             value: Some(metres),
             class: None,
         });
@@ -448,7 +449,8 @@ fn a_scalar_that_does_not_show_the_number_is_not_that_of_the_dimension() {
         let tool = native.feature_histories[0].features[0].id.as_str();
         let scalar = NamedScalar {
             stated: stated.then_some(Statement::Parameter(StatedParameter::Length(metres))),
-            driving: false,
+            role: crate::records::FeatureInputScalarRole::Native,
+            stream: None,
             value: Some(metres),
             class: None,
         };

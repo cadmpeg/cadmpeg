@@ -103,7 +103,8 @@ fn angle(
 fn unclassed(value: f64, class: Option<ArchiveParameterClass>) -> NamedScalar {
     NamedScalar {
         stated: None,
-        driving: false,
+        role: crate::records::FeatureInputScalarRole::Native,
+        stream: None,
         value: Some(value),
         class,
     }
@@ -112,7 +113,8 @@ fn unclassed(value: f64, class: Option<ArchiveParameterClass>) -> NamedScalar {
 fn stated_length(metres: f64) -> NamedScalar {
     NamedScalar {
         stated: Some(Statement::Parameter(StatedParameter::Length(metres))),
-        driving: false,
+        role: crate::records::FeatureInputScalarRole::Native,
+        stream: None,
         value: Some(metres),
         class: None,
     }

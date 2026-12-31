@@ -107,6 +107,8 @@ use crate::records::{
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::parameter_classes::{stated_parameters, StatedParameter, Statement};
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
+use crate::resolved_features::scalars::stating;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
 
@@ -128,12 +130,18 @@ pub(super) struct Decoded<'a> {
     pub(super) loose: HashSet<(&'a str, &'a str)>,
     /// Scalars of the name of a dimension that its feature does not hold.
     pub(super) by_name: HashMap<(&'a str, &'a str), Vec<NamedScalar>>,
+    /// The streams that the scalars come from.
+    pub(super) lanes: &'a [FeatureInputLane],
+    /// Settles a stored value that the streams state differently.
+    pub(super) votes: StreamVotes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct NamedScalar {
     pub(super) stated: Option<Statement>,
-    pub(super) driving: bool,
+    pub(super) role: FeatureInputScalarRole,
+    /// The place of its stream among the lanes, where a stream holds it.
+    pub(super) stream: Option<usize>,
     pub(super) value: Option<f64>,
     pub(super) class: Option<ArchiveParameterClass>,
 }
@@ -160,7 +168,7 @@ impl<'a> Decoded<'a> {
         }
         let mut stated = HashMap::new();
         let mut named = HashMap::<_, Vec<_>>::new();
-        for lane in lanes {
+        for (stream, lane) in lanes.iter().enumerate() {
             let lane_stated = stated_parameters(lane, configuration_maps.get(&lane.id));
             let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
@@ -172,7 +180,8 @@ impl<'a> Decoded<'a> {
                 };
                 named.entry((feature, name)).or_default().push(NamedScalar {
                     stated: lane_stated.get(scalar.id.as_str()).copied(),
-                    driving: scalar.role == FeatureInputScalarRole::Driving,
+                    role: scalar.role,
+                    stream: Some(stream),
                     value: scalar.value.map(FiniteReal::get),
                     class: scalar.archive_class,
                 });
@@ -191,6 +200,8 @@ impl<'a> Decoded<'a> {
             shown: HashSet::new(),
             loose: HashSet::new(),
             by_name: HashMap::new(),
+            lanes,
+            votes: StreamVotes::default(),
         }
     }
 
@@ -329,9 +340,31 @@ impl<'a> Decoded<'a> {
             return None;
         }
         let scalars = self.named.get(&(feature, name))?;
-        let stated = scalars.iter().map(|scalar| scalar.stated?.parameter());
-        let stated = stated.collect::<Option<Vec<_>>>()?;
-        let stated = crate::sole::unanimous_by(stated, |own, other| same_parameter(*own, *other))?;
+        let agreed = |scalars: &[&NamedScalar]| {
+            let stated = scalars.iter().map(|scalar| scalar.stated?.parameter());
+            let stated = stated.collect::<Option<Vec<_>>>()?;
+            crate::sole::unanimous_by(stated, |own, other| same_parameter(*own, *other))
+        };
+        let active = |scalar: &&NamedScalar| {
+            let lane = scalar.stream.and_then(|stream| self.lanes.get(stream));
+            lane.is_some_and(|lane| self.votes.is_active(lane))
+        };
+        let mut scalars = scalars.iter().collect::<Vec<_>>();
+        if scalars.iter().any(active) {
+            scalars.retain(active);
+        }
+        let stated = agreed(&scalars).or_else(|| {
+            if scalars.iter().any(active) {
+                return None;
+            }
+            // The streams differ and none is the active one: the first one's value.
+            let first = scalars.first()?.stream?;
+            let differs = scalars.iter().any(|scalar| scalar.stream != Some(first));
+            scalars.retain(|scalar| scalar.stream == Some(first));
+            let stated = differs.then(|| agreed(&scalars)).flatten()?;
+            self.votes.assume(format!("{feature} {name}"));
+            Some(stated)
+        })?;
         let (kind, value) = typed(stated)?;
         let from_lane = |scalar: &NamedScalar| matches!(scalar.stated, Some(Statement::Assumed(_)));
         Some(Typed {
@@ -1472,13 +1505,15 @@ fn one_reading(
         };
         match agrees(stated, display, unit, places) {
             Some(true) => counted.push(*scalar),
-            None if scalar.driving => counted.push(*scalar),
+            None if scalar.role == FeatureInputScalarRole::Driving => counted.push(*scalar),
             None => reason = reason.max(Unvalued::LengthUnit),
             Some(false) => reason = reason.max(Unvalued::Disagrees),
         }
     }
-    if counted.iter().any(|scalar| scalar.driving) {
-        counted.retain(|scalar| scalar.driving);
+    // A display scalar states a value only where no other one does.
+    let preferred = stating(counted.clone(), |scalar| scalar.role);
+    if !preferred.is_empty() {
+        counted = preferred;
     }
     let Some(first) = counted.first() else {
         return Err(reason);

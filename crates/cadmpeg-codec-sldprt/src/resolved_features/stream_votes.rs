@@ -83,8 +83,13 @@ impl StreamVotes {
         let (first, _) = readings.first()?;
         let open = |(lane, value): &Reading<'_, T>| value.is_some() && !self.is_active(lane);
         let value = of_stream(readings, first).filter(|_| readings.iter().all(open))?;
-        self.assumed.borrow_mut().insert(name.into());
+        self.assume(name);
         Some(value.clone())
+    }
+
+    /// Notes that a value of `name` is assumed.
+    pub(crate) fn assume(&self, name: impl Into<String>) {
+        self.assumed.borrow_mut().insert(name.into());
     }
 
     /// Takes over the names that `other` assumed a value for.

@@ -292,7 +292,8 @@ mod tests {
         let scalar = |value| {
             vec![NamedScalar {
                 stated: None,
-                driving: true,
+                role: crate::records::FeatureInputScalarRole::Driving,
+                stream: None,
                 value: Some(value),
                 class: None,
             }]
@@ -310,6 +311,8 @@ mod tests {
             shown: std::collections::HashSet::new(),
             loose: std::collections::HashSet::new(),
             by_name: HashMap::new(),
+            lanes: &[],
+            votes: crate::resolved_features::stream_votes::StreamVotes::default(),
         };
         decoded.repeat_dimensions(&histories);
         ["D1", "D2"]

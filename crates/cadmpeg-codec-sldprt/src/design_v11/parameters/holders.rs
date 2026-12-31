@@ -58,9 +58,10 @@ impl<'a> Decoded<'a> {
     ) {
         let holders = Holders::new(histories);
         let mut held = HashMap::<_, Vec<_>>::new();
-        for lane in lanes
+        for (stream, lane) in lanes
             .iter()
-            .filter(|lane| is_supplemental_config_lane(lane))
+            .enumerate()
+            .filter(|(_, lane)| is_supplemental_config_lane(lane))
         {
             let names = crate::resolved_features::scalars::name_values(lane);
             let borne = cadmpeg_core::decode::unique_keys(
@@ -83,7 +84,8 @@ impl<'a> Decoded<'a> {
                 };
                 held.entry((sketch, name)).or_default().push(NamedScalar {
                     stated: self.stated.get(scalar.id.as_str()).copied(),
-                    driving: scalar.role == FeatureInputScalarRole::Driving,
+                    role: scalar.role,
+                    stream: Some(stream),
                     value: scalar.value.map(FiniteReal::get),
                     class: scalar.archive_class,
                 });
@@ -132,7 +134,8 @@ impl<'a> Decoded<'a> {
             }
             let scalars = lengths.iter().map(|&length| NamedScalar {
                 stated: Some(Statement::Parameter(StatedParameter::Length(length))),
-                driving: false,
+                role: FeatureInputScalarRole::Native,
+                stream: None,
                 value: Some(length),
                 class: Some(ArchiveParameterClass::Length),
             });
@@ -168,7 +171,7 @@ impl<'a> Decoded<'a> {
             }
         }
         let mut held = HashMap::<_, Vec<_>>::new();
-        for lane in lanes {
+        for (stream, lane) in lanes.iter().enumerate() {
             let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
                 let name = names.get(scalar.name.as_str());
@@ -177,7 +180,8 @@ impl<'a> Decoded<'a> {
                 };
                 held.entry(name).or_default().push(NamedScalar {
                     stated: self.stated.get(scalar.id.as_str()).copied(),
-                    driving: false,
+                    role: FeatureInputScalarRole::Native,
+                    stream: Some(stream),
                     value: scalar.value.map(FiniteReal::get),
                     class: scalar.archive_class,
                 });
@@ -193,10 +197,11 @@ impl<'a> Decoded<'a> {
     pub(in crate::design_v11) fn hold_displayed_dimensions(
         &mut self,
         histories: &'a [FeatureHistory],
-        lanes: &[FeatureInputLane],
+        lanes: &'a [FeatureInputLane],
         exact: &ExactProfiles,
     ) {
-        for lane in lanes {
+        let mut shown = HashMap::<_, Vec<_>>::new();
+        for (stream, lane) in lanes.iter().enumerate() {
             let objects = FeatureObjects::new(histories, lane);
             for record in histories.iter().flat_map(|history| &history.features) {
                 let mut missing = record
@@ -215,18 +220,35 @@ impl<'a> Decoded<'a> {
                 if lengths.is_empty() {
                     continue;
                 }
-                let scalars = lengths.iter().map(|&length| NamedScalar {
-                    stated: Some(Statement::Parameter(StatedParameter::Length(length))),
-                    driving: false,
-                    value: Some(length),
-                    class: Some(ArchiveParameterClass::Length),
-                });
-                let scalars = scalars.collect::<Vec<_>>();
-                for dimension in missing.collect::<Vec<_>>() {
-                    self.named.insert(dimension, scalars.clone());
-                    self.shown.insert(dimension);
+                let bits = lengths.iter().map(|length| length.to_bits());
+                let bits = bits.collect::<Vec<_>>();
+                for dimension in missing {
+                    let held = shown.entry(dimension).or_default();
+                    held.push((stream, lane, bits.clone()));
                 }
             }
+        }
+        for (dimension, held) in shown {
+            let readings = held.iter().map(|(_, lane, bits)| (*lane, Some(bits)));
+            let readings = readings.collect::<Vec<_>>();
+            let name = format!("{} {}", dimension.0, dimension.1);
+            let Some(bits) = self.votes.settle(name, &readings) else {
+                continue;
+            };
+            let stream = held.iter().find(|(.., own)| own == bits);
+            let stream = stream.map(|(stream, ..)| *stream);
+            let scalars = bits.iter().map(|&bits| {
+                let length = f64::from_bits(bits);
+                NamedScalar {
+                    stated: Some(Statement::Parameter(StatedParameter::Length(length))),
+                    role: FeatureInputScalarRole::Native,
+                    stream,
+                    value: Some(length),
+                    class: Some(ArchiveParameterClass::Length),
+                }
+            });
+            self.named.insert(dimension, scalars.collect());
+            self.shown.insert(dimension);
         }
     }
 
@@ -239,7 +261,7 @@ impl<'a> Decoded<'a> {
         exact: &ExactProfiles,
     ) {
         let mut held = HashMap::<_, Vec<_>>::new();
-        for lane in lanes {
+        for (stream, lane) in lanes.iter().enumerate() {
             let objects = FeatureObjects::new(histories, lane);
             let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
@@ -275,7 +297,8 @@ impl<'a> Decoded<'a> {
                     .or_default()
                     .push(NamedScalar {
                         stated,
-                        driving: scalar.role == FeatureInputScalarRole::Driving,
+                        role: scalar.role,
+                        stream: Some(stream),
                         value: scalar.value.map(FiniteReal::get),
                         class: scalar.archive_class,
                     });
