@@ -104,7 +104,6 @@ pub(crate) fn decode(
 
     let mut ir = CadIr::empty();
     let mut source_fidelity = SourceFidelity::for_root(root);
-    let mut transferred = false;
     ir.up_axis = Some(UpAxis::Z);
     let mut parsed_doc_header = None;
 
@@ -453,9 +452,6 @@ pub(crate) fn decode(
                     );
                 }
                 solid_hints.extend(shapes_outcome.owner_hints);
-                transferred = solids_outcome.has_geometry
-                    || ir.has_transferred_geometry()
-                    || !ir.geometry.bodies.is_empty();
 
                 let structure_outcome = structure::decode_structure(
                     &StructureInputs {
@@ -549,7 +545,10 @@ pub(crate) fn decode(
         dialect::layers(declared),
         attributes,
     ));
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
     Ok(Decoded {
         ir,

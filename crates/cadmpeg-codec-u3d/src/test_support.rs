@@ -409,7 +409,8 @@ pub(crate) fn build_3d_pdf_annotation(u3d: &[u8], flate: bool) -> Vec<u8> {
         .as_bytes(),
     );
     pdf.extend_from_slice(&payload);
-    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    finish_pdf(&mut pdf);
     pdf
 }
 
@@ -425,7 +426,8 @@ pub(crate) fn build_3d_pdf_embedded_file(u3d: &[u8]) -> Vec<u8> {
         .as_bytes(),
     );
     pdf.extend_from_slice(&compressed);
-    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    finish_pdf(&mut pdf);
     pdf
 }
 
@@ -462,7 +464,8 @@ pub(crate) fn build_minimal_prc_payload() -> Vec<u8> {
     prc
 }
 
-/// Joins PDF indirect object strings with a standard header and EOF marker.
+/// Joins PDF indirect object strings with a standard header, a cross-reference
+/// table, and the EOF marker.
 pub(crate) fn assemble_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut pdf = Vec::new();
     pdf.extend_from_slice(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
@@ -472,8 +475,29 @@ pub(crate) fn assemble_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
             pdf.push(b'\n');
         }
     }
-    pdf.extend_from_slice(b"%%EOF\n");
+    finish_pdf(&mut pdf);
     pdf
+}
+
+/// Appends a cross-reference table of every line that opens an indirect object.
+fn finish_pdf(pdf: &mut Vec<u8>) {
+    use std::fmt::Write as _;
+
+    let mut table = String::from("xref\n0 1\n0000000000 65535 f \n");
+    let mut offset = 0;
+    for line in pdf.split_inclusive(|&byte| byte == b'\n') {
+        let words: Vec<&str> = std::str::from_utf8(line)
+            .map(|text| text.split_whitespace().collect())
+            .unwrap_or_default();
+        if let [number, generation, "obj"] = words.as_slice() {
+            let generation: u16 = generation.parse().unwrap();
+            write!(table, "{number} 1\n{offset:010} {generation:05} n \n").unwrap();
+        }
+        offset += line.len();
+    }
+    let start = pdf.len();
+    pdf.extend_from_slice(table.as_bytes());
+    pdf.extend_from_slice(format!("trailer\n<< >>\nstartxref\n{start}\n%%EOF\n").as_bytes());
 }
 
 /// Builds a PDF indirect object wrapping a dictionary string.
@@ -545,12 +569,12 @@ pub(crate) fn build_two_occurrence_review_objects(u3d_bytes: &[u8]) -> Vec<Vec<u
         pdf_dict_obj(
             40,
             0,
-            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 20 0 100] /CO 100 /P << /Subtype /P /FOV 0.7853981633974483 >> /NA [20 0 R 21 0 R] /SA [30 0 R] >>",
+            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 20 0 100] /CO 100 /P << /Subtype /P /FOV 45 >> /NA [20 0 R 21 0 R] /SA [30 0 R] >>",
         ),
         pdf_dict_obj(
             41,
             0,
-            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 80 0 100] /CO 100 /P << /Subtype /P /FOV 0.7853981633974483 >> /NA [22 0 R 23 0 R] /SA [31 0 R] >>",
+            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 80 0 100] /CO 100 /P << /Subtype /P /FOV 45 >> /NA [22 0 R 23 0 R] /SA [31 0 R] >>",
         ),
         pdf_dict_obj(
             50,

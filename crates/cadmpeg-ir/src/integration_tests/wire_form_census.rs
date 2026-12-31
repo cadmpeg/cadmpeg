@@ -6,7 +6,8 @@
 //! that derives `Serialize` or `Deserialize` and computes the one tag form the
 //! spec gives it from its variants. It finds each field, named or in a newtype,
 //! and checks that an `Option` is omitted for `None` and refuses `null`, and
-//! that each other field is written.
+//! that each other field is written. An arena added inside version 11 is the one
+//! list that is omitted while it is empty.
 //! Test files and `#[cfg(test)]` items are not wire types.
 
 use crate::test_support::sweep::rust_files;
@@ -29,6 +30,10 @@ const OPTION_READER: &str = "named_present";
 const TAG_ONLY_READER: &str = "::tag_only::read";
 
 const VALUE_REFUSER: &str = "::tag_only::refuse_value";
+
+/// The macro that may omit an empty list: an arena added inside version 11
+/// (§3.6). `the_arenas_added_to_version_11_are_omitted_while_empty` names them.
+const ARENA_REGISTRY: &str = "crates/cadmpeg-ir/src/document.rs macro classified_arena_registry";
 
 #[derive(Clone)]
 struct Decl {
@@ -1107,7 +1112,10 @@ fn check_macro_attrs(index: &Index, problems: &mut Vec<String>) {
             }
             let literal = literal.to_string();
             let refused = match key.to_string().as_str() {
-                "skip_serializing_if" => literal != "\"Option::is_none\"",
+                "skip_serializing_if" => {
+                    literal != "\"Option::is_none\""
+                        && !(at == ARENA_REGISTRY && literal == "\"Vec::is_empty\"")
+                }
                 "tag" => literal != "\"kind\"",
                 "content" => literal != "\"value\"",
                 "deserialize_with" | "with" => literal.contains("nullable"),

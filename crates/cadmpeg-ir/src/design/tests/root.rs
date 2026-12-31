@@ -77,11 +77,11 @@ fn a_stored_feature_states_both_option_maps_with_distinct_keys() {
 
 /// §5: the design root's keys, in the order the document states them.
 #[test]
-fn the_design_root_writes_every_arena_in_order() {
+fn the_design_root_writes_every_arena_of_the_first_release_in_order() {
     let text = json::to_string(&Design::default()).unwrap();
     assert_eq!(
         text,
-        r#"{"scopes":[],"containers":[],"features":[],"sketches":[],"sketch_entities":[],"sketch_constraints":[],"spatial_sketches":[],"spatial_sketch_entities":[],"spatial_sketch_constraints":[],"parameters":[],"spreadsheets":[],"sheet_metal_rules":[],"programs":[],"configurations":[],"arrangements":[],"publications":[],"evaluations":[],"welds":[],"cable_routes":[],"motion_studies":[],"motion_traces":[],"contact_sets":[],"configuration_rules":[],"names":[]}"#
+        r#"{"scopes":[],"containers":[],"features":[],"sketches":[],"sketch_entities":[],"sketch_constraints":[],"spatial_sketches":[],"spatial_sketch_entities":[],"spatial_sketch_constraints":[],"parameters":[],"spreadsheets":[],"sheet_metal_rules":[],"programs":[],"configurations":[],"arrangements":[],"publications":[],"evaluations":[],"names":[]}"#
     );
     refuses::<Design>(r#"{"scopes": []}"#);
     let mut extra = to_value(&Design::default());

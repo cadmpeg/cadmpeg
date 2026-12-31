@@ -49,7 +49,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         ..DecodeState::default()
     };
     let mut ir = CadIr::empty();
-    let mut transferred = false;
 
     let dialect = match &opened.source {
         OpenedSource::LegacyStream { header, view } => {
@@ -113,7 +112,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             &lowered.body_ids,
                         )?;
                     }
-                    transferred = true;
                 }
                 if decoded_w2d.has_unsupported {
                     let detail = decoded_w2d
@@ -134,7 +132,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             snapshot,
             archive_view,
         } => {
-            transferred = decode_archive(
+            decode_archive(
                 ctx,
                 *dialect,
                 *prefix_header,
@@ -153,7 +151,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     ));
     ir.finalize();
 
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = state.losses;
 
     Ok(Decoded {
@@ -265,7 +266,7 @@ fn decode_archive(
     archive_view: View<'_>,
     state: &mut DecodeState,
     ir: &mut CadIr,
-) -> Result<bool, CodecError> {
+) -> Result<(), CodecError> {
     let inventory = ArchiveInventory::from_snapshot(snapshot);
     insert_attribute(
         &mut state.attributes,
@@ -285,7 +286,7 @@ fn decode_archive(
     }
 
     if ctx.container_only() {
-        return Ok(false);
+        return Ok(());
     }
 
     if dialect == DwfDialect::Dwfx {
@@ -418,13 +419,7 @@ fn decode_archive(
     finalize_archive_attributes(&inventory, &stream_probes, state);
     emit_archive_pending_losses(&inventory, &stream_probes, &outcome, state);
 
-    let transferred = !ir.geometry.bodies.is_empty()
-        || !ir.model.tessellations.is_empty()
-        || !ir.model.assets.is_empty()
-        || !ir.model.attributes.is_empty()
-        || !ir.model.product_definitions.is_empty();
-
-    Ok(transferred)
+    Ok(())
 }
 
 fn decode_w2d_members(

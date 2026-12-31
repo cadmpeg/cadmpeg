@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_ir::design::construction::{kinds, Construction, InputReference};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -12,9 +13,12 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin};
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, LimitOffset, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
+    Boolean, BooleanOp, LimitOffset, NativeOption, NativeOptions, ProfileRef, SolidOutput,
+    SymmetricMeasure,
 };
-use cadmpeg_ir::design::selection::{Picked, SetSelection, Witness};
+use cadmpeg_ir::design::selection::{
+    OrderedSelection, PickTarget, Picked, Picks, SetSelection, Witness,
+};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -44,12 +48,21 @@ use crate::resolved_features::terminations::{
 use crate::sole::sole;
 use crate::stored::{millimetres, NATIVE_TO_IR};
 
+/// What shows the sense of an offset from a face.
+#[derive(Clone, Copy)]
+enum ShownBy {
+    Points,
+    Solid,
+    EarlierPoints,
+}
+
 #[derive(Default)]
 pub(super) struct Losses {
     pub(super) profiles: Profiles,
     assumed: Vec<(FeatureId, ParameterId)>,
     draft_sense: Vec<FeatureId>,
     offset_sense: Vec<FeatureId>,
+    offset_sense_assumed: Vec<FeatureId>,
     second_depth: Vec<FeatureId>,
     travel_flag_differs: Vec<FeatureId>,
     termination_unread: Vec<FeatureId>,
@@ -79,6 +92,10 @@ impl Losses {
             &self.offset_sense,
             "the extrude retains its face offset as a native option because its sense is not \
              established",
+        ));
+        notes.extend(SldprtLossCode::DesignExtrudeOffsetSenseAssumed.notes_about(
+            &self.offset_sense_assumed,
+            "the extrude takes the side of its face offset from the points of an earlier value of it",
         ));
         notes.extend(SldprtLossCode::DesignExtrudeSecondDepthAssumed.notes_about(
             &self.second_depth,
@@ -491,16 +508,20 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     let drafted = record.parameters.contains_key("D3") && !depth_is_sole;
     let second_drafted = matches!(&span, Span::Between { start, .. } if **start != Limit::AtOrigin)
         && reader.draft_angle("D4").is_some();
-    let adds_volume = match op {
-        _ if sheet => None,
-        Some(BooleanOp::Cut) => Some(cuts_outside),
-        Some(BooleanOp::Join) => Some(true),
-        None if new_body => Some(true),
-        _ => None,
+    let walls = match op {
+        _ if sheet => DraftWalls::Unsided,
+        Some(BooleanOp::Cut) if cuts_outside => DraftWalls::Outside,
+        Some(BooleanOp::Cut) => DraftWalls::Removed,
+        Some(BooleanOp::Join) => DraftWalls::Added,
+        None if new_body => DraftWalls::Added,
+        _ => DraftWalls::Unsided,
     };
-    let draft = adds_volume
-        .filter(|_| drafted || second_drafted)
-        .and_then(|adds| reader.draft(&span, sketch.as_ref(), direction.as_ref(), adds));
+    let draft = (drafted || second_drafted)
+        .then(|| {
+            let sketch = sketch.as_ref();
+            reader.draft(&span, sketch, direction.as_ref(), profile.as_ref(), walls)
+        })
+        .flatten();
     let mut senseless = false;
     if draft.as_ref().is_none_or(|draft| draft.end.is_none()) {
         if drafted {
@@ -681,21 +702,37 @@ impl Reader<'_> {
             let name = self.offset_name(side);
             let read = self.context.read;
             let points = name.map_or_else(Vec::new, |name| read.measured(self.record, name));
-            let shown = travel.zip(name).and_then(|(travel, name)| {
-                let travel = if side == 0 { travel } else { travel.negated() };
-                if !points.is_empty() {
-                    return offset_witness::measured(&points, travel);
+            let side_travel = travel.map(|travel| match side {
+                0 => travel,
+                _ => travel.negated(),
+            });
+            let shown = side_travel.zip(name).and_then(|(travel, name)| {
+                if let Some(shown) = offset_witness::measured(&points, travel) {
+                    return Some((shown, ShownBy::Points));
                 }
                 let Limit::ToGeometry { target, .. } = &**limit else {
                     return None;
                 };
-                let distance = read.stored_length(self.record, name)?;
-                offset_witness::solid(self, target, travel, distance * NATIVE_TO_IR)
+                let distance = read
+                    .stored_length(self.record, name)
+                    .map(|stored| stored * NATIVE_TO_IR)
+                    .or_else(|| self.stated_length(name))?;
+                let solid = offset_witness::solid(self, target, travel, distance, side);
+                solid.map(|shown| (shown, ShownBy::Solid)).or_else(|| {
+                    let shown = offset_witness::earlier(&points, travel)?;
+                    Some((shown, ShownBy::EarlierPoints))
+                })
             });
-            if shown.is_some() && points.is_empty() {
-                self.inferred("definition.operation.value.span");
+            match shown {
+                Some((_, ShownBy::Solid)) => self.inferred("definition.operation.value.span"),
+                Some((_, ShownBy::EarlierPoints)) => {
+                    let assumed = &mut self.out.extrudes.offset_sense_assumed;
+                    assumed.push(self.feature.id.clone());
+                    self.inferred("definition.operation.value.span");
+                }
+                Some((_, ShownBy::Points)) | None => {}
             }
-            let signed = shown.map(|shown| {
+            let signed = shown.map(|(shown, _)| {
                 let signed = if shown.beyond {
                     distance.clone()
                 } else {
@@ -707,17 +744,61 @@ impl Reader<'_> {
                     LimitOffset::Distance(signed)
                 }
             });
-            match (&mut **limit, signed) {
+            let read = match (&mut **limit, signed) {
                 (Limit::ToGeometry { offset, .. }, Some(signed)) => {
                     *offset = Some(signed);
-                    native_options.remove(&face_offset(side));
+                    true
                 }
-                _ => {
-                    self.out.extrudes.offset_sense.push(self.feature.id.clone());
-                    self.unread("the sense of an extrude's offset from its face");
-                }
+                (Limit::ToPlane(plane), Some(LimitOffset::Translated(signed))) => side_travel
+                    .and_then(|travel| self.offset_from_plane(plane, travel, signed))
+                    .is_some(),
+                _ => false,
+            };
+            if read {
+                native_options.remove(&face_offset(side));
+            } else {
+                self.out.extrudes.offset_sense.push(self.feature.id.clone());
+                self.unread("the sense of an extrude's offset from its face");
             }
         }
+    }
+
+    /// States `plane` as the one that lies `along` the travel from its datum.
+    fn offset_from_plane(
+        &self,
+        plane: &mut Construction<kinds::Plane>,
+        travel: UnitVector3,
+        along: Dimension<Length>,
+    ) -> Option<()> {
+        let [input] = plane.inputs.as_mut_slice() else {
+            return None;
+        };
+        let Some(InputReference::Picks(OrderedSelection {
+            picks: Picks::Named(picks),
+            ..
+        })) = &input.reference
+        else {
+            return None;
+        };
+        let PickTarget::Datum { feature, .. } = &sole(picks.as_slice())?.target else {
+            return None;
+        };
+        let read = self.context.read;
+        let (record, _) = self
+            .context
+            .features
+            .iter()
+            .find(|(_, id)| *id == feature)?;
+        let (_, normal, _) =
+            (read.datums.placed.get(record)).or_else(|| read.document.placed.get(record))?;
+        let normal = UnitVector3::normalized(*normal)?;
+        offset_witness::from_plane(input, normal, travel, along)
+    }
+
+    fn stated_length(&self, name: &str) -> Option<f64> {
+        let Value(read) = self.value(name, &LENGTH, Length::new)?;
+        let stated = || parse_dimension_display_length(self.record.parameters.get(name)?);
+        Some(read.or_else(stated)?.get())
     }
 
     fn offset_name(&self, side: usize) -> Option<&str> {
@@ -736,25 +817,44 @@ impl Reader<'_> {
         span: &Span<Length>,
         sketch: Option<&SketchId>,
         direction: Option<&ExtrudeDirection>,
-        adds: bool,
+        profile: Option<&ProfileRef>,
+        walls: DraftWalls,
     ) -> Option<ExtrudeDraft> {
-        let travel = self.first_travel(sketch?, direction?)?;
+        let sketch = sketch?;
+        let travel = self.first_travel(sketch, direction?)?;
+        let adds = match walls {
+            DraftWalls::Added | DraftWalls::Outside => Some(true),
+            DraftWalls::Removed => Some(false),
+            DraftWalls::Unsided => None,
+        };
+        let shown = |reader: &Self, side: usize| {
+            let profile = profile.filter(|_| walls != DraftWalls::Outside)?;
+            let travel = if side == 0 { travel } else { travel.negated() };
+            super::draft_points::narrows(reader, sketch, profile, DRAFTS[side], travel)
+        };
         let one_way = matches!(span, Span::Between { start, .. } if **start == Limit::AtOrigin);
         let (end, start) = if one_way {
             let radians = self.draft_angle("D3")?;
-            let narrows = super::draft_witness::narrows(self, travel, radians, adds)?;
+            let narrows = adds
+                .and_then(|adds| super::draft_witness::narrows(self, travel, radians, adds))
+                .or_else(|| shown(self, 0))?;
             (self.draft_side("D3", narrows), None)
         } else {
             let symmetric = matches!(span, Span::Symmetric { .. });
-            let [first, second] = self.side_drafts(sketch?, travel, symmetric, adds)?;
-            if symmetric && first != second {
-                return None;
-            }
+            let solid = self.each_side_draft(sketch, travel, symmetric, adds);
+            let sided = |side: usize| {
+                self.draft_angle(DRAFTS[side])?;
+                solid[side].or_else(|| shown(self, side))
+            };
+            let first = sided(0);
+            let second = sided(1).filter(|_| !symmetric);
             let first = first.and_then(|narrows| self.draft_side("D3", narrows));
-            let second = second.filter(|_| !symmetric);
             let second = second.and_then(|narrows| self.draft_side("D4", narrows));
             (first, second)
         };
+        if end.is_none() && start.is_none() {
+            return None;
+        }
         let draft = ExtrudeDraft::for_span(Some(span), end, start, false, None, None)?;
         self.inferred("definition.operation.value.draft");
         Some(draft)
@@ -775,13 +875,30 @@ impl Reader<'_> {
         })
     }
 
-    fn side_drafts(
+    fn each_side_draft(
         &self,
         sketch: &SketchId,
         travel: UnitVector3,
         symmetric: bool,
-        adds: bool,
-    ) -> Option<[Option<bool>; 2]> {
+        adds: Option<bool>,
+    ) -> [Option<bool>; 2] {
+        let shown = adds.and_then(|adds| {
+            let (leans, angles) = self.side_leans(sketch, travel, symmetric)?;
+            Some(super::draft_witness::each_side(&leans.sides, angles, adds))
+        });
+        match shown.unwrap_or_default() {
+            sides if !symmetric => sides,
+            [Some(first), Some(second)] if first != second => [None; 2],
+            [first, second] => [first.or(second), None],
+        }
+    }
+
+    fn side_leans(
+        &self,
+        sketch: &SketchId,
+        travel: UnitVector3,
+        symmetric: bool,
+    ) -> Option<(super::draft_witness::Leans, [Option<f64>; 2])> {
         let (origin, _, _) = self.context.stored.get(sketch)?.frame?;
         let first = self.draft_angle("D3");
         let second = if symmetric {
@@ -790,7 +907,18 @@ impl Reader<'_> {
             self.draft_angle("D4")
         };
         let leans = super::draft_witness::leans_by_side(self, origin.get(), travel)?;
-        super::draft_witness::narrow_sides(&leans, [first, second], adds)
+        Some((leans, [first, second]))
+    }
+
+    fn side_drafts(
+        &self,
+        sketch: &SketchId,
+        travel: UnitVector3,
+        adds: bool,
+    ) -> Option<[Option<bool>; 2]> {
+        let (leans, angles) = self.side_leans(sketch, travel, false)?;
+        leans.all.then_some(())?;
+        super::draft_witness::narrow_sides(&leans.sides, angles, adds)
     }
 
     fn drafted_side(&self, sketch: &SketchId, span: &Span<Length>, adds: bool) -> Option<bool> {
@@ -800,7 +928,7 @@ impl Reader<'_> {
         let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
         let normal = UnitVector3::normalized(normal.get())?;
         let fits = |travel| {
-            let drafts = self.side_drafts(sketch, travel, false, adds);
+            let drafts = self.side_drafts(sketch, travel, adds);
             drafts.is_some_and(|sides| sides.iter().any(Option::is_some))
         };
         match (fits(normal), fits(normal.negated())) {
@@ -1410,6 +1538,22 @@ impl Reader<'_> {
         })
     }
 }
+
+/// What the side faces of a drafted extrude bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DraftWalls {
+    /// The profile, which the extrude adds.
+    Added,
+    /// The profile, which the extrude removes.
+    Removed,
+    /// The profile, outside of which the extrude removes.
+    Outside,
+    /// A sheet, or a volume whose operation is not read.
+    Unsided,
+}
+
+/// The dimensions of the drafts of the first and of the second direction.
+const DRAFTS: [&str; 2] = ["D3", "D4"];
 
 fn worded_termination(condition: &str, second: Option<&str>) -> Option<Termination> {
     use crate::history::parameters::EndConditionToken as Token;

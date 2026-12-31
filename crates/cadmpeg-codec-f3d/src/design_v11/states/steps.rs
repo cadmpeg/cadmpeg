@@ -15,7 +15,7 @@ use std::hash::BuildHasher;
 use std::sync::Arc;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::brep::{ProceduralOwners, Topology};
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
 use cadmpeg_ir::ids::{BodyId, ProceduralCurveId, ProceduralSurfaceId};
@@ -2064,23 +2064,21 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     if procedurals.is_empty() {
         return Ok(Vec::new());
     }
-    let mut stated = FastMap::<&str, Option<()>>::default();
-    cadmpeg_core::decode::extend_unique(
-        &mut stated,
+    let stated = ProceduralOwners::from_claims(
         held.iter()
             .filter_map(|edit| Some((construction(edit.resolve(global_held))?, ()))),
     );
     if procedurals.iter().all(|procedural| {
-        stated.get(procedural.resolve(global_procedurals).record_identity()) == Some(&Some(()))
+        let id = procedural.resolve(global_procedurals).record_identity();
+        stated.get(id).is_some()
     }) {
         return Ok(Vec::new());
     }
-    let mut owners = FastMap::<&str, Option<(RowOrderKey, &'t Arc<R>)>>::default();
-    for (key, record) in after.iter() {
-        if let Some(c) = construction(record.as_ref()) {
-            cadmpeg_core::decode::insert_unique(&mut owners, c, (key, record));
-        }
-    }
+    let owners = ProceduralOwners::from_claims(
+        after
+            .iter()
+            .filter_map(|(key, record)| Some((construction(record.as_ref())?, (key, record)))),
+    );
     let ids = held
         .iter()
         .map(|edit| edit.resolve(global_held).record_identity())
@@ -2088,10 +2086,10 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     let mut out = Vec::new();
     for procedural in procedurals {
         let id = procedural.resolve(global_procedurals).record_identity();
-        if stated.get(id) == Some(&Some(())) {
+        if stated.get(id).is_some() {
             continue;
         }
-        let Some((key, owner)) = owners.get(id).copied().flatten() else {
+        let Some((key, owner)) = owners.get(id) else {
             return Err((id.to_owned(), None));
         };
         if ids.contains(owner.record_identity()) {

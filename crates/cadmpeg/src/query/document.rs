@@ -5,12 +5,13 @@
 //! each neutral home and `native.<codec>`. Identity lookup is exact string
 //! match against each record's top-level `id`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use cadmpeg_ir::ArenaHome;
+use cadmpeg_ir::{ArenaHome, ArenaName};
+use serde::de::value::SeqDeserializer;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserializer;
 use serde_json::Value;
@@ -242,7 +243,7 @@ impl CadirDocument {
             .ok_or_else(|| self.unknown_arena(&target.dotted()))
     }
 
-    pub(super) fn all_ids(&self) -> std::collections::BTreeSet<&str> {
+    pub(super) fn all_ids(&self) -> BTreeSet<&str> {
         self.records()
             .filter_map(|(_, record)| record_id(record))
             .collect()
@@ -343,6 +344,16 @@ impl<'de> ArenaSink<'de> for Vec<Arena> {
     }
 }
 
+/// The arenas that a document omits from `home` while they are empty.
+pub(super) fn omitted_while_empty(home: ArenaHome) -> impl Iterator<Item = &'static str> {
+    ArenaName::ALL
+        .iter()
+        .filter(move |name| name.home() == home && name.omitted_while_empty())
+        .map(|name| name.key())
+}
+
+/// Visits every array arena of a document. An arena that a home omits while it
+/// is empty is visited as an empty array after the arenas the home holds.
 pub(super) fn visit_arenas<'de, D, S>(deserializer: D, sink: &mut S) -> Result<(), D::Error>
 where
     D: Deserializer<'de>,
@@ -383,6 +394,7 @@ impl<'de, S: ArenaSink<'de>> Visitor<'de> for ArenaMap<'_, S> {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let mut held = BTreeSet::new();
         while let Some(key) = map.next_key::<String>()? {
             let arena = match &self.level {
                 Level::Document => {
@@ -407,10 +419,13 @@ impl<'de, S: ArenaSink<'de>> Visitor<'de> for ArenaMap<'_, S> {
                     })?;
                     continue;
                 }
-                Level::Home(home) => ArenaTarget::Neutral {
-                    home: *home,
-                    arena: key,
-                },
+                Level::Home(home) => {
+                    held.insert(key.clone());
+                    ArenaTarget::Neutral {
+                        home: *home,
+                        arena: key,
+                    }
+                }
                 Level::Codec(codec) => ArenaTarget::Native {
                     codec: codec.clone(),
                     arena: key,
@@ -420,6 +435,17 @@ impl<'de, S: ArenaSink<'de>> Visitor<'de> for ArenaMap<'_, S> {
                 arena,
                 sink: self.sink,
             })?;
+        }
+        if let (Level::Home(home), false) = (&self.level, held.is_empty()) {
+            for arena in omitted_while_empty(*home).filter(|arena| !held.contains(*arena)) {
+                self.sink.visit_arena(
+                    ArenaTarget::Neutral {
+                        home: *home,
+                        arena: arena.to_owned(),
+                    },
+                    SeqDeserializer::<_, A::Error>::new(std::iter::empty::<u8>()),
+                )?;
+            }
         }
         Ok(())
     }
