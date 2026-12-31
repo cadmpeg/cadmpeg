@@ -1236,6 +1236,9 @@ fn parse_typed_legacy_design_parameter(
         }
         let source_kind_at = trailer_end;
         let (source_kind, source_kind_end) = parameter_text!(payload, source_kind_at, 1..=256);
+        if cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind) {
+            return None;
+        }
         let unit_at = source_kind_end;
         let (unit, unit_end) = parameter_text!(payload, unit_at, 0..=64);
         let name_at = unit_end;
@@ -1350,7 +1353,10 @@ fn parse_typed_compact_design_parameter(
             }
         };
         let evaluated_value = View::f64_le_at(payload, name_end)?;
-        if source_kind.is_empty() {
+        if source_kind.is_empty()
+            || (owner_record_index.is_some()
+                && cadmpeg_f3d_native::records::parameters::is_document_source_kind(&source_kind))
+        {
             return None;
         }
         Some(Ok(ParsedDesignParameter {
