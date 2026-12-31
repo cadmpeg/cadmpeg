@@ -1538,7 +1538,7 @@ fn unplaced_occurrence_charges_loss_naming_its_id() {
     root.occurrences = vec![occ_id.clone()];
     let top = ProductDefinition::root(
         ProductDefinitionId::mint("cadir:model:product#document").expect("id"),
-        cadmpeg_ir::provenance::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     ir.model.product_definitions = vec![part, root, top];
     ir.model.occurrences = vec![Occurrence::new(occ_id.clone(), part_id, None)];
