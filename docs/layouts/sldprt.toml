@@ -12178,7 +12178,7 @@ note = "The specification states no field."
 
 [[record]]
 name = "mate_operand_head"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mates.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/stored.rs"
 kind = "byte"
 section = "11.3"
 anchor = "The 13-byte operand-list head follows the name tail"

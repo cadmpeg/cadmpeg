@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Numbers as the records store them: f64 values, lengths in metres.
 
+use crate::layout::mate_operand_head as layout;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -31,4 +32,20 @@ pub(crate) fn point(bytes: &[u8], at: usize) -> Option<Point3> {
 /// The point that `metres` states, in millimetres.
 pub(crate) fn millimetres(metres: [f64; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::from(metres.map(|value| value * NATIVE_TO_IR)))
+}
+
+/// The alignment and the operand count of the mate operand-list head at the
+/// start of `bytes` (`sldprt.md` §11.3): a u16 alignment, a flag byte of `0`
+/// or `1`, two zero bytes, a u32 count of at least one and the first operand
+/// index `0`.
+pub(crate) fn mate_operand_head(bytes: &[u8]) -> Option<(u16, u32)> {
+    let head = bytes.get(..layout::LEN)?;
+    if *head.get(layout::FLAG)? > 1
+        || head.get(layout::ZERO_PAIR..layout::COUNT)? != layout::ZERO_PAIR_VALUE
+        || View::u32_le_at(head, layout::ZERO)? != layout::ZERO_VALUE
+    {
+        return None;
+    }
+    let count = View::u32_le_at(head, layout::COUNT).filter(|count| *count != 0)?;
+    Some((View::u16_le_at(head, layout::ALIGNMENT)?, count))
 }

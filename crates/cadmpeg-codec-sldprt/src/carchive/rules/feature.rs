@@ -1481,9 +1481,11 @@ use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
+use crate::layout::mate_operand_head as mate_operand_head_layout;
 use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
+use crate::stored::mate_operand_head;
 use crate::word::{tagword, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
 use axis::axistail;
 use dimension::{
@@ -3472,6 +3474,9 @@ pub(crate) fn mateanalysis(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::None)
 }
 
+/// The four u32 words before the operand head of a mate.
+const MATE_HEAD_WORDS: usize = 16;
+
 /// Whether a mate's head starts at `q`: four u32 (each `0` or `1`), five
 /// flag bytes, an entity count, entity index `0` and an object.
 fn mate_head_at(r: &Reader<'_>, q: usize) -> bool {
@@ -3479,11 +3484,15 @@ fn mate_head_at(r: &Reader<'_>, q: usize) -> bool {
         k.checked_mul(4)
             .and_then(|off| q.checked_add(off))
             .is_some_and(|at| r.pu32(at).is_ok_and(|word| word <= 1))
-    }) && q.checked_add(21).is_some_and(|at| {
-        r.pu32(at)
-            .is_ok_and(|count| (1..=MATE_SELECTIONS).contains(&count))
-    }) && at_pu32_ok(r, q, 25, |index| index == 0)
-        && at_obj(r, q, 29)
+    }) && q
+        .checked_add(MATE_HEAD_WORDS)
+        .and_then(|at| mate_operand_head(r.b.get(at..)?))
+        .is_some_and(|(_, count)| count <= MATE_SELECTIONS)
+        && at_obj(
+            r,
+            q,
+            const { MATE_HEAD_WORDS + mate_operand_head_layout::LEN },
+        )
 }
 
 /// The zero bytes after a short mate head's flags, when the head opens at
