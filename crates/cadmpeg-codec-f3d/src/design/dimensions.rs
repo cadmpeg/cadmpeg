@@ -5,7 +5,8 @@
 
 use crate::design::constraints::scalar_close;
 use crate::design::curve_offset::{
-    curve_offset, line_or_arc_offset, offset_of_pairs, parallel_line_offset, CurveOffset, Round,
+    curve_offset, line_or_arc_offset, offset_of_pairs, one_offset_distance, parallel_line_offset,
+    CurveOffset, Round,
 };
 use crate::design::decode::dimension_frames::typed::is_outside_each_payload;
 use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};

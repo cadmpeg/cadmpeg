@@ -8660,13 +8660,13 @@ pub(crate) fn bind_scope_sketch_profiles(
         ScopeProfile::Sweep => scope.kind() == DesignFeatureKind::Sweep,
     };
     let mut items = Vec::new();
-    let groups = ScopeGroups::of(groups);
+    let scope_groups = ScopeGroups::of(groups);
     for scope in scopes.iter().filter(|scope| include_scope(scope)) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
         let mut seen = FastSet::default();
-        let group_profiles = groups
+        let group_profiles = scope_groups
             .of_scope(scope)
             .iter()
             .filter(|group| group.role() == DesignOperandRole::PROFILE)

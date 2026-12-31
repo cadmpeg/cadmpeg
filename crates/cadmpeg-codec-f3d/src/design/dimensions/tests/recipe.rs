@@ -1087,7 +1087,8 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
     assert!(crate::design::dimensions::recipe_extension_point_dimension(
         &candidates,
         &ambiguous,
-        &sketch
+        &sketch,
+        0.0
     )
     .is_none());
 }

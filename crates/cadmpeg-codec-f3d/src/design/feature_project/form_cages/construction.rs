@@ -230,11 +230,17 @@ pub(crate) struct FormNativeMember {
     pub(crate) reference: NativeId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[doc = "A nonempty native reference path."]
 pub(crate) struct FormInputPath {
     #[doc = "Native identities in path order."]
     pub(crate) references: NonEmptyMembers<NativeId>,
+}
+
+impl std::hash::Hash for FormInputPath {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.references.as_slice().hash(state);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
