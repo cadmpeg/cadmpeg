@@ -88,10 +88,10 @@ pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
 fn standard(walked: &WalkedThread) -> Option<StandardSize> {
     let file = walked.profile.rsplit(['\\', '/']).next()?;
     let name = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    Some(StandardSize {
-        size: NonBlankString::new(walked.size.clone()).map(Dimension::Literal),
-        ..StandardSize::new(NonBlankString::new(name.to_owned())?)
-    })
+    Some(StandardSize::sized(
+        NonBlankString::new(name.to_owned())?,
+        NonBlankString::new(walked.size.clone()),
+    ))
 }
 
 fn thread_length(reader: &mut Reader<'_>, walked: &WalkedThread) -> Option<ThreadLength> {

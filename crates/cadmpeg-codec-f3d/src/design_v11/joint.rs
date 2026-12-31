@@ -1982,7 +1982,7 @@ fn axis_limits(
     }
 }
 
-fn axis_bounds<Q: PartialOrd>(
+fn axis_bounds<Q: Copy + PartialOrd>(
     (min, max): (f64, f64),
     value: impl Fn(f64) -> Option<Q>,
 ) -> Option<Bounds<Q>> {
