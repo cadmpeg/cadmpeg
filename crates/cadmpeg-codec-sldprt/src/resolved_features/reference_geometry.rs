@@ -27,7 +27,7 @@ use crate::records::{
     FeatureInputName,
 };
 use crate::resolved_features::scalars::NamedLane;
-use crate::word::CLASS_TAG_BIT;
+use crate::word::{tag_at, CLASS_TAG_BIT, LONG_TAG_LEN};
 use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
@@ -547,15 +547,11 @@ fn behind_class_token(payload: &[u8], at: usize) -> bool {
         && View::u16_le_at(payload, token_at).is_some_and(is_class_token)
 }
 
-/// Whether the bytes before `at` are the tag of a class whose index does not fit a class token: u16
-/// `0x7fff` and the index as a u32 with its highest bit set.
+/// Whether the bytes before `at` are the tag of a class whose index does not fit a class token.
 fn behind_large_class_tag(payload: &[u8], at: usize) -> bool {
-    const LARGE_TAG: u16 = 0x7fff;
-    let Some((tag_at, index_at)) = at.checked_sub(6).zip(at.checked_sub(4)) else {
-        return false;
-    };
-    View::u16_le_at(payload, tag_at) == Some(LARGE_TAG)
-        && View::u32_le_at(payload, index_at).is_some_and(|index| index >> 31 == 1)
+    at.checked_sub(LONG_TAG_LEN)
+        .and_then(|start| tag_at(payload, start))
+        .is_some_and(|tag| tag.class && tag.end == at)
 }
 
 fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {

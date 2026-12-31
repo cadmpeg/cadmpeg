@@ -30,7 +30,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::stored::NATIVE_TO_IR;
-use crate::word::{CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{tag_at, CLASS_TAG_BIT, LONG_TAG_WORD};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
@@ -344,16 +344,10 @@ pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand
                 (HandleTag::Declared(declared.name.to_owned()), body)
             }
             LONG_TAG_WORD => {
-                let Some(index_at) = offset.checked_add(2) else {
+                let Some(tag) = tag_at(payload, offset) else {
                     break;
                 };
-                let Some(index) = View::u32_le_at(payload, index_at) else {
-                    break;
-                };
-                let Some(next) = offset.checked_add(6) else {
-                    break;
-                };
-                (HandleTag::Wide(index), next)
+                (HandleTag::Wide(tag.raw), tag.end)
             }
             tag if tag & CLASS_TAG_BIT != 0 => {
                 let Some(next) = offset.checked_add(2) else {
