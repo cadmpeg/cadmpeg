@@ -31,9 +31,10 @@ use crate::design::profile_select::cap_regions::outline::{
 };
 use crate::design::profile_select::cap_regions::HistoricalTopologyIndex;
 use crate::design::sketches::SketchFrame;
+use crate::history::edge_operand_history::inserted_faces_and_deleted_edges;
 use crate::history::face_selections::extrude_selection_state;
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use cadmpeg_f3d_native::records::feature::extrude::cap_profile::{
     DesignExtrudeCapCurve, DesignExtrudeCapProfile, DesignExtrudeCapRegion,
 };
@@ -104,6 +105,8 @@ struct Step {
     before: Arc<AsmHistoricalTopology>,
     after: Arc<AsmHistoricalTopology>,
     changed: Vec<i64>,
+    /// The faces of `after` that `before` does not have.
+    made: BTreeSet<i64>,
 }
 
 /// One end of an extrusion. The signs are along the profile normal.
@@ -296,12 +299,17 @@ impl Inputs<'_> {
         let history = &self.histories[state.history];
         let current = &history.states()[state.state];
         let previous = &history.states()[state.previous];
+        let before = history.topology(previous)?;
+        let after = history.topology(current)?;
+        let (made, _) =
+            inserted_faces_and_deleted_edges(current, previous.state_id, &before, &after);
         Some(Step {
             history: state.history,
             state: state.state,
-            before: history.topology(previous)?,
-            after: history.topology(current)?,
+            before,
+            after,
             changed: changed_faces(history, current, previous)?,
+            made: made.into_iter().collect(),
         })
     }
 
@@ -371,12 +379,14 @@ impl Inputs<'_> {
         groups: &[DesignProfileRegionGroup],
     ) -> Vec<Shown> {
         let faces = self.parallel_faces(&step.after, after, &step.changed, normal, end.outward);
+        let changed = step.changed.iter().collect::<BTreeSet<_>>();
+        let kept = FamilySlots::new(&step.after.faces);
         let left = step
             .before
             .faces
             .iter()
             .copied()
-            .filter(|face| step.changed.contains(face) || !step.after.faces.contains(face))
+            .filter(|face| changed.contains(face) || !kept.contains(*face))
             .collect::<Vec<_>>();
         let left = self.parallel_faces(&step.before, before, &left, normal, end.outward);
         let mut heights = Vec::<f64>::new();

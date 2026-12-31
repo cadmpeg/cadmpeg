@@ -578,7 +578,6 @@ impl<'a> OpenSet<'a> {
             GroupEdges::Unread => &[],
             _ => return None,
         };
-        let stream = native_stream(&group.id);
         let mut records = BTreeSet::new();
         let mut members = Vec::new();
         for member in group.members() {

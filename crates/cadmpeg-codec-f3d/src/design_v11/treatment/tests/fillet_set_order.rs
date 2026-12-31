@@ -128,3 +128,12 @@ fn middle_radii_out_of_position_order_are_stated_in_order_with_a_loss() {
         assert_eq!(stations.points.len(), expected.len());
     }
 }
+
+#[test]
+fn a_middle_radius_at_an_end_of_the_chain_leaves_the_size_of_the_set_unstated() {
+    for positions in [[0.0, 0.5], [0.5, 1.0]] {
+        let stated = variable_set(positions);
+        assert!(stated.lost("the size of a set"), "{positions:?}");
+        assert_eq!(section(&fillet(&stated).sets[0]).1.size, None);
+    }
+}

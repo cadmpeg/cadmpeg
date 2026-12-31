@@ -8632,6 +8632,8 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters_cached(
             (row, row_end)
         });
     let mut systems = Vec::new();
+    let unique_parameters =
+        crate::uniqueness::UniqueById::new(parameters, |record| record.surface_id);
     for (row, row_end) in headers {
         let Some(envelope_start) = positional_body_start(payload, row) else {
             continue;
@@ -8640,7 +8642,8 @@ pub(crate) fn plane_local_systems_for_rows_with_parameters_cached(
             systems.push(complete_row_local_system(row, envelope_start, &plane)?);
             continue;
         }
-        let parameter = unique_surface_parameter(parameters, row.id)
+        let parameter = unique_parameters
+            .get(row.id)
             .filter(|parameter| parameter.offset == row.offset);
         let parameter_close = parameter
             .filter(|parameter| parameter.boundary == SurfaceBodyBoundary::CompoundClose)

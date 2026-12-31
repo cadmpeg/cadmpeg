@@ -1476,10 +1476,10 @@ pub(super) fn prepare_mirror_selection_planes(
             if matching_face_operand.is_some() {
                 continue;
             }
-            let mut matching_identities = identities
-                .iter()
-                .enumerate()
-                .filter(|(_, identity)| crate::design::scope_members::in_group(*identity, group));
+            let mut matching_identities = identities.iter().enumerate().filter(|(_, identity)| {
+                cadmpeg_f3d_native::ids::native_stream(&identity.id) == stream.as_deref()
+                    && identity.group_record_index == group.record_index
+            });
             let identity = matching_identities.next();
             if matching_identities.next().is_some() {
                 continue;

@@ -601,6 +601,7 @@ pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
     let parameters = UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
     let mut section_arrays =
         std::collections::BTreeMap::<usize, Option<std::rc::Rc<[std::ops::Range<usize>]>>>::new();
+    let surface_rows = UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let mut candidates = Vec::new();
     for record in &scan.surfaces.prototype_records {
         let Some(directrix_data) = record.tabulated_cylinder_dum_array_directrix() else {
@@ -639,7 +640,8 @@ pub(in super::super) fn transfer_tabulated_cylinder_dum_array_prototypes(
         ) else {
             continue;
         };
-        if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id)
+        if surface_rows
+            .get(row.id)
             .is_none_or(|unique| unique.offset != row.offset)
         {
             continue;

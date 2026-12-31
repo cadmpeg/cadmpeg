@@ -458,7 +458,10 @@ fn stations(
 ) -> Option<FilletSize> {
     let mut middle = middle
         .iter()
-        .map(|[radius, position]| Some((position.value(source)?, *radius, *position)))
+        .map(|[radius, position]| {
+            let at = position.value(source).filter(|at| *at > 0.0 && *at < 1.0)?;
+            Some((at, *radius, *position))
+        })
         .collect::<Option<Vec<_>>>()?;
     let sorted = middle.is_sorted_by(|left, right| left.0.total_cmp(&right.0).is_le());
     middle.sort_by(|left, right| left.0.total_cmp(&right.0));

@@ -821,10 +821,13 @@ fn fc05_cylinder_branch_witnesses(
 
     let topology_rows =
         crate::uniqueness::UniqueById::new(&scan.curves.topology_rows, |row| row.id);
+    let surface_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     for circle in &scan.curves.fc05_circles {
-        let Some(cap) =
-            super::super::surfaces::fc05::fc05_circle_model_cylinder(scan, circle, &topology_rows)
-        else {
+        let Some(cap) = super::super::surfaces::fc05::fc05_circle_model_cylinder(
+            scan,
+            circle,
+            (&topology_rows, &surface_rows),
+        ) else {
             continue;
         };
         if cylinder_frames.contains_key(&cap.cylinder_id) {
@@ -842,12 +845,14 @@ fn fc05_cylinder_branch_witnesses(
                 .bounded_face_ids()
                 .find(|candidate| *candidate != first)?;
             if cylinder_frames.contains_key(&first)
-                && crate::surface::unique_surface_row(&scan.surfaces.rows, second)
+                && surface_rows
+                    .get(second)
                     .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
             {
                 Some((first, second))
             } else if cylinder_frames.contains_key(&second)
-                && crate::surface::unique_surface_row(&scan.surfaces.rows, first)
+                && surface_rows
+                    .get(first)
                     .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
             {
                 Some((second, first))
@@ -1660,16 +1665,14 @@ fn plane_candidates_and_contradictions(
         };
         options.push(candidate);
     }
+    let visible_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let hidden_rows =
+        crate::uniqueness::UniqueById::new(&scan.surfaces.nonvisible_rows, |row| row.id);
     let mut complete_hidden_planes = BTreeSet::new();
     for stored in &scan.planes.nonvisible_frames {
         let row = &stored.row;
-        if scan
-            .surfaces
-            .rows
-            .iter()
-            .any(|visible| visible.id == row.id)
-            || crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id)
-                != Some(row)
+        if visible_rows.contains(row.id)
+            || hidden_rows.get(row.id) != Some(row)
             || scan
                 .planes
                 .nonvisible_frames

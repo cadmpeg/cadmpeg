@@ -206,8 +206,7 @@ impl Inputs<'_> {
         (origin, normal): (Point3, Vector3),
     ) -> Option<Point3> {
         let TravelStart::Faces { group, offset } = &extrusion.travel.start else {
-            let height = extrusion.travel.start_height()?;
-            return Some(origin.translated(normal, height));
+            return extrusion.travel.start_point(origin, normal);
         };
         if self.places.contains_key(group) {
             return None;

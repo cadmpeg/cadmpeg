@@ -8487,6 +8487,7 @@ pub(crate) fn fc05_cylinder_cap_pairs(
     }
     let unique_circles =
         cadmpeg_core::decode::unique_keys(circles.iter().map(|circle| circle.curve_id));
+    let surfaces = crate::uniqueness::UniqueById::new(surfaces, |row| row.id);
     let mut groups = BTreeMap::<u32, Vec<(&Fc05Circle, u32, f64)>>::new();
     for circle in circles {
         if !unique_circles.contains(&circle.curve_id) {
@@ -8500,7 +8501,8 @@ pub(crate) fn fc05_cylinder_cap_pairs(
             .flatten()
             .map(|face| face.get())
             .filter(|face| {
-                crate::surface::unique_surface_row(surfaces, *face)
+                surfaces
+                    .get(*face)
                     .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
             });
         let mut planes = adjacent
@@ -8508,7 +8510,8 @@ pub(crate) fn fc05_cylinder_cap_pairs(
             .flatten()
             .map(|face| face.get())
             .filter(|face| {
-                crate::surface::unique_surface_row(surfaces, *face)
+                surfaces
+                    .get(*face)
                     .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Plane)
             });
         let (Some(cylinder), None, Some(plane), None, Some(ordinate)) = (

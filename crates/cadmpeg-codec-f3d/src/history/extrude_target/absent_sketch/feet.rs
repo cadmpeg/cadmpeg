@@ -36,13 +36,7 @@ impl Inputs<'_> {
         };
         let normal = selection.normal.unit()?;
         let index = HistoricalTopologyIndex::new(&step.after);
-        let mut walls = step
-            .after
-            .faces
-            .iter()
-            .copied()
-            .filter(|face| !step.before.faces.contains(face))
-            .collect::<BTreeSet<_>>();
+        let mut walls = step.made.clone();
         let across = self.parallel_faces(&step.after, &index, &step.changed, normal, outward);
         let (ends, held) = across
             .into_iter()

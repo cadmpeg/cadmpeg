@@ -458,7 +458,6 @@ fn treatment_group_with_corners(
         ..
     } = input;
 
-    let stream = native_stream(&group.id);
     let has_group_corner = vertex_operands
         .iter()
         .any(|operand| crate::design::scope_members::in_group(operand, group));

@@ -46,20 +46,14 @@ impl Inputs<'_> {
         let ahead = length.or_else(|| travel.sign())?.signum();
         let direction = normal.scale(ahead);
         let index = HistoricalTopologyIndex::new(&step.after);
-        let made = step
-            .after
-            .faces
-            .iter()
-            .copied()
-            .filter(|face| !step.before.faces.contains(face))
-            .collect::<BTreeSet<_>>();
+        let made = &step.made;
         let entered = self.parallel_faces(&step.after, &index, &step.changed, normal, -ahead);
         let mut plane = None;
         let mut holes = Vec::new();
         let mut rings = Vec::new();
         for (face, height) in entered {
             let across = frame(normal, height)?;
-            for (around, ring) in self.inner_loops(across, &index, face, &made)? {
+            for (around, ring) in self.inner_loops(across, &index, face, made)? {
                 for edge in &ring {
                     let wall = (face, edge.edge);
                     if !wall_runs_along(&index, wall, direction, self.linear_tolerance)? {
@@ -82,7 +76,7 @@ impl Inputs<'_> {
             }
         }
         let walls = holes.into_iter().flatten().collect::<BTreeSet<_>>();
-        if walls != made || !has_the_stored_pieces(&rings, &selection.groups) {
+        if walls != *made || !has_the_stored_pieces(&rings, &selection.groups) {
             return None;
         }
         let regions = rings.into_iter().map(|ring| vec![ring]).collect::<Vec<_>>();

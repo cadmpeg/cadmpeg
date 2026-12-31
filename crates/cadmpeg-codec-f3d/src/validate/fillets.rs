@@ -388,19 +388,18 @@ pub(super) fn validate_fillet_operand_groups<'a>(
         let has_radius_assignment =
             fillet_radius_group_records.contains(&(native_stream, group.record_index));
         let has_parameter_owner = owners.contains(&key);
-        let sole_compact_group_shape = scope.is_some_and(|scope| {
-            group_count == Some(1)
-                && group
-                    .members()
-                    .iter()
-                    .map(|member| &member.value)
-                    .all(|member| {
-                        native.design_edge_identity_operands.iter().any(|operand| {
-                            design::scope_members::in_group(operand, group)
-                                && operand.record_index() == *member
-                        })
+        let sole_compact_group_shape = scope.is_some()
+            && group_count == Some(1)
+            && group
+                .members()
+                .iter()
+                .map(|member| &member.value)
+                .all(|member| {
+                    native.design_edge_identity_operands.iter().any(|operand| {
+                        design::scope_members::in_group(operand, group)
+                            && operand.record_index() == *member
                     })
-        });
+                });
         let full_round_group_shape = is_fillet
             && group.role() == DesignOperandRole::BODIES_A
             && !has_radius_assignment

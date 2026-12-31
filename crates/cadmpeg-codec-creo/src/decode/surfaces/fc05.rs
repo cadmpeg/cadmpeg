@@ -54,17 +54,22 @@ impl Fc05CircleCap {
 pub(in crate::decode) fn fc05_circle_model_cylinder(
     scan: &ContainerScan,
     circle: &crate::curve::Fc05Circle,
-    topology_rows: &UniqueById<'_, crate::curve::CurveTopologyRow>,
+    (topology_rows, surface_rows): (
+        &UniqueById<'_, crate::curve::CurveTopologyRow>,
+        &UniqueById<'_, crate::surface::SurfaceRow>,
+    ),
 ) -> Option<Fc05CircleCap> {
     let topology = topology_rows.get(circle.curve_id)?;
     let cap = cadmpeg_core::decode::exactly_one(topology.bounded_face_ids().filter_map(|face| {
-        crate::surface::unique_surface_row(&scan.surfaces.rows, face)
+        surface_rows
+            .get(face)
             .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)?;
         crate::surface::unique_outline_plane(&scan.planes.outlines, face)
     }))?;
     let cylinder_id =
         cadmpeg_core::decode::exactly_one(topology.bounded_face_ids().filter(|face| {
-            crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
+            surface_rows
+                .get(*face)
                 .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
         }))?;
     circle.cap_ordinate_row_frame?;
@@ -210,6 +215,7 @@ pub(in crate::decode) fn transfer_fc05_cap_cylinders(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let topology_rows = UniqueById::new(&scan.curves.topology_rows, |row| row.id);
+    let surface_rows = UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let mut sink = Fc05Sink {
         ctx,
         ir,
@@ -218,7 +224,8 @@ pub(in crate::decode) fn transfer_fc05_cap_cylinders(
         source_carriers,
     };
     for circle in &scan.curves.fc05_circles {
-        let Some(cap) = fc05_circle_model_cylinder(scan, circle, &topology_rows) else {
+        let Some(cap) = fc05_circle_model_cylinder(scan, circle, (&topology_rows, &surface_rows))
+        else {
             continue;
         };
         let pair_frame = scan

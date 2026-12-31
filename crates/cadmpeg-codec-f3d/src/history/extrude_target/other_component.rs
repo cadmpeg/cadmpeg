@@ -313,7 +313,9 @@ impl Inputs<'_> {
             let frame = profile_frame(&extrusion.profile, self.sketches)?;
             let normal = frame.normal.get();
             let sweep = normal.unit()?;
-            let start = extrusion.travel.start_point(&frame);
+            let start = extrusion
+                .travel
+                .start_point(frame.origin.get(), frame.normal.get());
             let state = extrude_selection_state(
                 extrusion.scope,
                 self.scope_histories.of(&extrusion.scope.id),
@@ -705,7 +707,9 @@ impl Inputs<'_> {
         };
         let (Some(sweep), Some(start)) = (
             frame.normal.get().unit(),
-            extrusion.travel.start_point(&frame),
+            extrusion
+                .travel
+                .start_point(frame.origin.get(), frame.normal.get()),
         ) else {
             return Vec::new();
         };

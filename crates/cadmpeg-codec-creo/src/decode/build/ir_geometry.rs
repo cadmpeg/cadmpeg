@@ -227,13 +227,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
     let positional_cone_count =
         transfer_positional_cones(ctx, scan, ir, annotations, source_carriers)?;
     let parameters = &scan.surfaces.parameters;
+    let unique_parameters =
+        crate::uniqueness::UniqueById::new(parameters, |record| record.surface_id);
     transfer_losses.extend(
         parameters
             .iter()
             .filter(|record| {
                 complete_rows::extent_assumed(record)
-                    && crate::surface::unique_surface_parameter(parameters, record.surface_id)
-                        .is_some()
+                    && unique_parameters.get(record.surface_id).is_some()
             })
             .map(|record| complete_rows::extent_assumed_note(record.surface_id, record.offset)),
     );

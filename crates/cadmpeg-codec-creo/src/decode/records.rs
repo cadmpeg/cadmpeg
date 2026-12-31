@@ -2400,10 +2400,11 @@ pub(super) fn surface_parameter_records<'a>(
             .map(|record| record.surface_id),
     );
     let prefix = format!("creo:{namespace}:surface_parameter#");
+    let unique_rows = crate::uniqueness::UniqueById::new(rows, |row| row.id);
     let mut records = Vec::new();
     for record in parameters {
-        let Some(row) = crate::surface::unique_surface_row(rows.clone(), record.surface_id) else {
-            let (code, reason) = if rows.clone().any(|row| row.id == record.surface_id) {
+        let Some(row) = unique_rows.get(record.surface_id) else {
+            let (code, reason) = if unique_rows.contains(record.surface_id) {
                 (
                     crate::loss::CreoLossCode::SurfaceRowRepeated,
                     "matches more than one surface row",

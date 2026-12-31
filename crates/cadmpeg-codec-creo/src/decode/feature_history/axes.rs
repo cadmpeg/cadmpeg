@@ -116,9 +116,10 @@ pub(in super::super) fn full_turn_revolution_carrier_axis(
     let mut plane_normals = Vec::new();
     let mut sphere_centers = Vec::new();
     let mut saw_row = false;
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     for row in rows {
         saw_row = true;
-        if crate::surface::unique_surface_row(&scan.surfaces.rows, row.id) != Some(row) {
+        if unique_rows.get(row.id) != Some(row) {
             return None;
         }
         let SurfaceGeometry::Solved(surface) = source_carriers
