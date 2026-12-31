@@ -12,8 +12,8 @@ use cadmpeg_core::decode::View;
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
-use crate::sole::unanimous;
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
 
@@ -57,7 +57,25 @@ struct Reading {
     flag_unread: bool,
 }
 
-pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<BaseFlange> {
+/// What the streams state of one field of the flange `feature`.
+fn settled<T: Clone + PartialEq>(
+    votes: &StreamVotes,
+    feature: &Feature,
+    name: &str,
+    readings: &[(&FeatureInputLane, Reading)],
+    field: fn(&Reading) -> Option<T>,
+) -> Option<T> {
+    let fields = readings.iter();
+    let fields = fields.map(|(lane, reading)| (*lane, field(reading)));
+    let fields = fields.collect::<Vec<_>>();
+    votes.settle(format!("{} {name}", feature.name), &fields)
+}
+
+pub(crate) fn read(
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
+) -> Vec<BaseFlange> {
     let mut flanges = Vec::new();
     for history in histories {
         let by_source = history.features_by_source();
@@ -69,21 +87,27 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
             let readings = feature.source_value().map_or_else(Vec::new, |source| {
                 let lanes = lanes.iter();
                 lanes
-                    .filter_map(|lane| lane_reading(lane, source, &by_source))
+                    .filter_map(|lane| Some((lane, lane_reading(lane, source, &by_source)?)))
                     .collect()
             });
-            let object = |field: fn(&Reading) -> &Option<String>| {
-                unanimous(readings.iter().map(field)).and_then(Clone::clone)
-            };
-            let side = unanimous(readings.iter().map(|reading| reading.side)).flatten();
+            let profile = settled(votes, feature, "profile", &readings, |reading| {
+                reading.profile.clone()
+            });
+            let template = settled(votes, feature, "template", &readings, |reading| {
+                reading.template.clone()
+            });
+            let attached = settled(votes, feature, "attachment", &readings, |reading| {
+                Some(reading.attached)
+            });
+            let side = settled(votes, feature, "side", &readings, |reading| reading.side);
+            let flag_unread = readings.iter().any(|(_, reading)| reading.flag_unread);
             flanges.push(BaseFlange {
                 feature: feature.id.clone(),
-                profile: object(|reading| &reading.profile),
-                template: object(|reading| &reading.template),
-                attached: unanimous(readings.iter().map(|reading| reading.attached))
-                    .unwrap_or_default(),
+                profile,
+                template,
+                attached: attached.unwrap_or_default(),
                 side,
-                flag_unread: side.is_some() && readings.iter().any(|reading| reading.flag_unread),
+                flag_unread: side.is_some() && flag_unread,
             });
         }
     }
@@ -197,6 +221,7 @@ fn side_of(words: (u32, u32)) -> Option<Side> {
 
 #[cfg(test)]
 mod tests {
+    use crate::resolved_features::stream_votes::StreamVotes;
     use crate::test_support::history::bare_lane;
     use crate::test_support::history::classed_feature;
     use crate::test_support::history::history;
@@ -262,7 +287,7 @@ mod tests {
             ((0, 1), Side::Forward),
             ((0, 0), Side::Reversed),
         ] {
-            let flanges = read(&[sheet()], &[stream(words)]);
+            let flanges = read(&[sheet()], &[stream(words)], &StreamVotes::default());
             assert_eq!(
                 flanges,
                 vec![BaseFlange {
@@ -283,7 +308,7 @@ mod tests {
         let mut payload = flagged.native_payload.to_vec();
         payload[70 + 13] = 1;
         flagged.native_payload = payload.into();
-        let flanges = read(&[sheet()], &[flagged]);
+        let flanges = read(&[sheet()], &[flagged], &StreamVotes::default());
         assert_eq!(flanges[0].side, Some(Side::Reversed));
         assert!(flanges[0].flag_unread);
     }
@@ -292,21 +317,24 @@ mod tests {
     fn a_flange_with_no_template_before_it_adds_to_the_sheet() {
         let mut history = sheet();
         history.features[1].input_class = Some("moEdgeFlange_c".into());
-        let flanges = read(&[history], &[stream((0, 1))]);
+        let flanges = read(&[history], &[stream((0, 1))], &StreamVotes::default());
         assert_eq!(flanges[0].template, None);
         assert!(flanges[0].attached);
         assert_eq!(flanges[0].side, Some(Side::Forward));
-        assert!(!read(&[sheet()], &[])[0].attached);
+        assert!(!read(&[sheet()], &[], &StreamVotes::default())[0].attached);
     }
 
     #[test]
     fn a_flag_pair_outside_the_stated_forms_states_no_side() {
-        let flanges = read(&[sheet()], &[stream((1, 0))]);
+        let flanges = read(&[sheet()], &[stream((1, 0))], &StreamVotes::default());
         assert_eq!(flanges.len(), 1);
         assert_eq!(flanges[0].side, None);
         assert_eq!(flanges[0].profile.as_deref(), Some("profile"));
         for words in [(2, 1), (1, 2)] {
-            assert_eq!(read(&[sheet()], &[stream(words)])[0].side, None);
+            assert_eq!(
+                read(&[sheet()], &[stream(words)], &StreamVotes::default())[0].side,
+                None
+            );
         }
     }
 
@@ -314,7 +342,7 @@ mod tests {
     fn an_unknown_object_before_the_flange_ends_the_profile_search() {
         let mut history = sheet();
         history.features.remove(2);
-        let flanges = read(&[history], &[stream((0, 1))]);
+        let flanges = read(&[history], &[stream((0, 1))], &StreamVotes::default());
         assert_eq!(flanges[0].template, None);
         assert_eq!(flanges[0].profile, None);
         assert_eq!(flanges[0].side, Some(Side::Forward));
@@ -322,7 +350,11 @@ mod tests {
 
     #[test]
     fn lanes_that_disagree_on_the_side_keep_the_objects_that_they_share() {
-        let flanges = read(&[sheet()], &[stream((0, 1)), stream((0, 0))]);
+        let flanges = read(
+            &[sheet()],
+            &[stream((0, 1)), stream((0, 0))],
+            &StreamVotes::default(),
+        );
         assert_eq!(
             flanges,
             vec![BaseFlange {
@@ -334,5 +366,20 @@ mod tests {
                 flag_unread: false,
             }]
         );
+    }
+
+    #[test]
+    fn the_stream_of_the_active_configuration_states_the_side_of_a_flange() {
+        let mut lanes = [stream((0, 1)), stream((0, 0))];
+        lanes[1].configuration = Some("1".into());
+        lanes[1].id = "second".into();
+        let alone = read(
+            &[sheet()],
+            std::slice::from_ref(&lanes[1]),
+            &StreamVotes::default(),
+        );
+        let flanges = read(&[sheet()], &lanes, &StreamVotes::new(Some(1)));
+        assert_eq!(flanges[0].side, alone[0].side);
+        assert!(flanges[0].side.is_some());
     }
 }
