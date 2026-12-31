@@ -39,7 +39,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 
-use crate::use_intervals::interval_reaching;
+use crate::use_intervals::{ascending, interval_reaching};
 use replaced::TolerantEdges;
 
 pub mod replaced;
@@ -736,13 +736,28 @@ fn pcurve_range(
     index: &ModelIndex<'_>,
     work: &RecoveryEvaluation<'_>,
 ) -> Option<[f64; 2]> {
-    if let Some(range) = pcurve.range_of(use_) {
-        return Some(range);
+    let stated = pcurve.range_of(use_);
+    if use_.parameter_range.is_some() {
+        return stated;
     }
-    let surface = index.surfaces(surface.as_str(), StandardIndex)?;
+    let Some(surface) = index.surfaces(surface.as_str(), StandardIndex) else {
+        return stated;
+    };
     let admission = EvaluationAdmission::Write(work.context);
-    match interval_reaching(admission, surface, pcurve, ends, tolerance, None, None) {
-        Ok(interval) => interval,
+    let ascending_stated = stated.and_then(ascending);
+    match interval_reaching(
+        admission,
+        surface,
+        pcurve,
+        ends,
+        tolerance,
+        ascending_stated,
+        None,
+    ) {
+        // A stored range that misses the vertices is stale.
+        Ok(found) => found
+            .filter(|&found| Some(found) != ascending_stated)
+            .or(stated),
         Err(limit) => {
             work.refusal.set(Some(limit));
             None

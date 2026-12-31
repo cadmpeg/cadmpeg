@@ -659,7 +659,7 @@ pub(super) fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     Some(domain.endpoints())
 }
 
-fn ascending([first, second]: [f64; 2]) -> Option<[f64; 2]> {
+pub(crate) fn ascending([first, second]: [f64; 2]) -> Option<[f64; 2]> {
     (first.is_finite() && second.is_finite() && first != second)
         .then(|| [first.min(second), first.max(second)])
 }
