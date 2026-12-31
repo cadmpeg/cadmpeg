@@ -1168,6 +1168,7 @@ pub(in super::super) fn report_extent_conflicts(
         let Some(feature_id) = feature_id_for_section_transform(definition, transform) else {
             continue;
         };
+        let before = losses.len();
         let mut report = |message: String| {
             losses.push(
                 CreoLossCode::FeatureSweepIncomplete
@@ -1211,6 +1212,11 @@ pub(in super::super) fn report_extent_conflicts(
                 None => continue,
             },
         };
+        // The cap planes are among the planes of the feature, so a conflict
+        // that is already reported would be reported again.
+        if losses.len() != before {
+            continue;
+        }
         let normal = transform.normal();
         let span =
             feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
