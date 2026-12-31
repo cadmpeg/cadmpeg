@@ -21,7 +21,7 @@ pub(super) fn reference_normal(line: UnitVector3, sin_angular: f64) -> Option<Un
     } else {
         UnitVector3::Z_AXIS
     };
-    UnitVector3::normalized(line.perpendicular_part(*reference.as_raw()))
+    line.perpendicular_direction(*reference.as_raw())
 }
 
 /// Whether `normal` is `reference` turned by the signed `angle` about `axis`,

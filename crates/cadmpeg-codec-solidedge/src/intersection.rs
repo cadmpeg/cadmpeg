@@ -302,9 +302,8 @@ fn section(
                     center
                 }
             };
-            let reference = UnitVector3::normalized(
-                normal.perpendicular_part(*cylinder.frame().reference().as_raw()),
-            )?;
+            let reference =
+                normal.perpendicular_direction(*cylinder.frame().reference().as_raw())?;
             section.conic(turned(center), *reference.as_raw(), radius)
         }
         SolvedSurfaceGeometry::Cone(cone) => {

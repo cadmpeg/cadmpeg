@@ -18,10 +18,11 @@ use crate::surface::{
     SurfaceKind, SurfaceParameterRecord, SurfaceRow,
 };
 use crate::uniqueness::all_equal;
-use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
+use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_direction, unit_length};
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::unique_btree_index;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::geometry::section::plane_plane;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1110,28 +1111,27 @@ fn two_plane_frame(
     let SectionFrameCandidate {
         sketch, reference, ..
     } = candidate;
-    let cosine = dot(sketch.normal, reference.normal);
-    let denominator = 1.0 - cosine * cosine;
-    if denominator <= EPS_PLACEMENT_EXACT_GEOMETRY {
-        return None;
-    }
-    let u_axis = scale(
-        add(reference.normal, scale(sketch.normal, -cosine)),
-        denominator.sqrt().recip(),
-    );
+    let plane = |equation: &SignedPlaneEquation| {
+        let normal = unit_direction(equation.normal)?;
+        let point = Point3::new(0.0, 0.0, 0.0).translated(*normal.as_raw(), equation.offset);
+        Some((point, normal))
+    };
+    let sketch_plane = plane(sketch)?;
+    let line = plane_plane(
+        sketch_plane,
+        plane(reference)?,
+        EPS_PLACEMENT_EXACT_GEOMETRY.sqrt(),
+    )?;
+    let u_axis: [f64; 3] = (*sketch_plane
+        .1
+        .perpendicular_direction(Vector3::from(reference.normal))?
+        .as_raw())
+    .into();
     let v_axis = crate::vecmath::cross(sketch.normal, u_axis);
-    if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
-        return None;
-    }
-    let sketch_factor = (sketch.offset - cosine * reference.offset) / denominator;
-    let reference_factor = (reference.offset - cosine * sketch.offset) / denominator;
     FeatureSectionTransform::new(
         definition.identity.id(),
         definition.identity.owner_feature_id(),
-        add(
-            scale(sketch.normal, sketch_factor),
-            scale(reference.normal, reference_factor),
-        ),
+        line.origin().get().into(),
         u_axis,
         v_axis,
         section.offset,

@@ -118,7 +118,8 @@ fn frame(
     if radial.norm() <= EPS_OFF_AXIS {
         return Err("the profile centre lies on the axis".to_owned());
     }
-    let x_axis = UnitVector3::normalized(radial)
+    let x_axis = z_axis
+        .perpendicular_direction(offset)
         .ok_or_else(|| "the profile centre has no direction from the axis".to_owned())?;
     FrameValue::from_axes(axis.origin, z_axis, x_axis)
         .ok_or_else(|| "the helix frame has no y axis".to_owned())

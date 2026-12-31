@@ -855,8 +855,7 @@ fn fitted_frame(fit: &crate::resolved_features::helix::Fit) -> Option<FrameValue
     } else {
         axis
     };
-    let radial =
-        UnitVector3::normalized(z_axis.perpendicular_part(fit.first.vector_from(fit.origin)))?;
+    let radial = z_axis.perpendicular_direction(fit.first.vector_from(fit.origin))?;
     let (radial, side) = (*radial.as_raw(), z_axis.as_raw().cross(*radial.as_raw()));
     let (sin, cos) = fit.start_angle.get().portable_sin_cos();
     let x_axis = UnitVector3::normalized(Vector3::new(

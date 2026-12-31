@@ -18,11 +18,13 @@ use std::f64::consts::TAU;
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::UnitVector2;
+use cadmpeg_ir::scalar::UnitVector3;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};
@@ -204,23 +206,15 @@ pub(super) fn construction_axis(
         "two_planes" => {
             let a = plane(plane_operand(def.get("a")?)?, scope, planes, 0)?;
             let b = plane(plane_operand(def.get("b")?)?, scope, planes, 0)?;
-            let n1 = unit3(a.normal())?;
-            let n2 = unit3(b.normal())?;
-            let direction = unit3(cross(n1, n2))?;
-            let d1 = dot(n1, a.origin);
-            let d2 = dot(n2, b.origin);
-            let c = dot(n1, n2);
-            let denom = 1.0 - c * c;
-            if !denom.is_finite() || denom.abs() <= AXIS_EPSILON {
-                return None;
-            }
-            let c1 = (d1 - d2 * c) / denom;
-            let c2 = (d2 - d1 * c) / denom;
-            let origin = plus(scaled(n1, c1), scaled(n2, c2));
-            if !origin.iter().all(|v| v.is_finite()) {
-                return None;
-            }
-            Some(AxisLine { origin, direction })
+            let support = |frame: &Frame| {
+                let normal = UnitVector3::normalized(Vector3::from(frame.normal()))?;
+                Some((Point3::from(frame.origin), normal))
+            };
+            let line = plane_plane(support(&a)?, support(&b)?, AXIS_EPSILON.sqrt())?;
+            Some(AxisLine {
+                origin: line.origin().get().into(),
+                direction: (*line.direction().as_raw()).into(),
+            })
         }
         _ => None,
     }

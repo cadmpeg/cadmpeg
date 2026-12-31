@@ -1561,8 +1561,9 @@ fn point_surface_distance(
 mod tests {
     use super::{
         build_cubic_hermite_nurbs, farthest_support_distance, fit_from_pcurve, intersection_near,
-        march_surface_intersection, plane_plane_intersection, plane_sphere_intersection,
-        recover_cacheless_intcurve, CurveSpan, EdgeUseContext, Sense, WayRound,
+        march_surface_intersection, plane_cylinder_intersection, plane_plane_intersection,
+        plane_sphere_intersection, recover_cacheless_intcurve, CurveSpan, EdgeUseContext, Sense,
+        WayRound,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::{
@@ -1594,6 +1595,35 @@ mod tests {
             assert!(pole.get().distance(at(y)) < 1.0e-6);
         }
         assert!(plane_plane_intersection(&plane(0.0), &plane(0.0), span).is_none());
+    }
+
+    #[test]
+    fn a_rounded_radius_keeps_the_line_on_which_a_plane_touches_a_cylinder() {
+        let plane = PlaneSurface::try_new(
+            Point3::new(10.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+        .expect("plane");
+        let span = CurveSpan {
+            domain: [0.0, 10.0],
+            p_lo: Point3::new(10.0, 0.0, 0.0),
+            p_hi: Point3::new(10.0, 0.0, 10.0),
+            tol: 1.0e-3,
+        };
+        for radius in [10.0 - 1.0e-6, 10.0 + 1.0e-6] {
+            let cylinder = CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .expect("cylinder");
+            assert!(
+                plane_cylinder_intersection(&plane, &cylinder, span, None).is_some(),
+                "radius {radius}"
+            );
+        }
     }
 
     fn cylinder(axis: Vector3, radius: f64) -> SurfaceGeometry {
