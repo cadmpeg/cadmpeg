@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::wire::{record_reads, Reads, StateRead};
+use super::visits::{record_reads, Reads, StateRead};
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::{ContainerId, FeatureId, ParameterId};
@@ -560,7 +560,6 @@ struct Readers {
 
 impl Graph {
     pub(crate) fn new(design: &Design, history: &History) -> Result<Self, EditError> {
-        let is_container = |id: &str| history.members(id).is_some();
         let mut entries = Vec::new();
         let mut index = BTreeMap::new();
         let mut owners: BTreeMap<String, usize> = BTreeMap::new();
@@ -611,7 +610,7 @@ impl Graph {
                 }
             };
         for entity in &design.sketch_entities {
-            let found = record_reads(entity, &is_container)?;
+            let found = record_reads(entity);
             owned(
                 &mut owners,
                 entity.sketch.as_str(),
@@ -620,7 +619,7 @@ impl Graph {
             );
         }
         for constraint in &design.sketch_constraints {
-            let found = record_reads(constraint, &is_container)?;
+            let found = record_reads(constraint);
             owned(
                 &mut owners,
                 constraint.sketch.as_str(),
@@ -629,7 +628,7 @@ impl Graph {
             );
         }
         for entity in &design.spatial_sketch_entities {
-            let found = record_reads(entity, &is_container)?;
+            let found = record_reads(entity);
             owned(
                 &mut owners,
                 entity.sketch.as_str(),
@@ -638,7 +637,7 @@ impl Graph {
             );
         }
         for constraint in &design.spatial_sketch_constraints {
-            let found = record_reads(constraint, &is_container)?;
+            let found = record_reads(constraint);
             owned(
                 &mut owners,
                 constraint.sketch.as_str(),
@@ -647,24 +646,20 @@ impl Graph {
             );
         }
         for sketch in &design.sketches {
-            let found = record_reads(sketch, &is_container)?;
+            let found = record_reads(sketch);
             owned(&mut owners, sketch.id.as_str(), sketch.id.as_str(), found);
         }
         for sketch in &design.spatial_sketches {
-            let found = record_reads(sketch, &is_container)?;
+            let found = record_reads(sketch);
             owned(&mut owners, sketch.id.as_str(), sketch.id.as_str(), found);
         }
         for sheet in &design.spreadsheets {
-            let found = record_reads(sheet, &is_container)?;
+            let found = record_reads(sheet);
             owned(&mut owners, sheet.id.as_str(), sheet.id.as_str(), found);
         }
         for feature in &design.features {
             if let Some(at) = feature_at(&feature.id) {
-                reads.push((
-                    at,
-                    DependencyEdgeKind::FeatureRef,
-                    record_reads(feature, &is_container)?,
-                ));
+                reads.push((at, DependencyEdgeKind::FeatureRef, record_reads(feature)));
             }
         }
         let overrides = design
@@ -680,20 +675,12 @@ impl Graph {
         for overrides in overrides {
             for (parameter, value) in &overrides.parameters {
                 if let Some(at) = parameter_at(parameter) {
-                    reads.push((
-                        at,
-                        DependencyEdgeKind::OverrideRef,
-                        record_reads(value, &is_container)?,
-                    ));
+                    reads.push((at, DependencyEdgeKind::OverrideRef, record_reads(value)));
                 }
             }
             for (feature, state) in &overrides.features {
                 if let Some(at) = feature_at(feature) {
-                    reads.push((
-                        at,
-                        DependencyEdgeKind::OverrideRef,
-                        record_reads(state, &is_container)?,
-                    ));
+                    reads.push((at, DependencyEdgeKind::OverrideRef, record_reads(state)));
                 }
             }
         }
@@ -701,11 +688,7 @@ impl Graph {
             for occurrence in scope.occurrences.values() {
                 for (parameter, value) in &occurrence.parameters {
                     if let Some(at) = parameter_at(parameter) {
-                        reads.push((
-                            at,
-                            DependencyEdgeKind::OverrideRef,
-                            record_reads(value, &is_container)?,
-                        ));
+                        reads.push((at, DependencyEdgeKind::OverrideRef, record_reads(value)));
                     }
                 }
             }
@@ -717,14 +700,14 @@ impl Graph {
             reads.push((
                 at,
                 DependencyEdgeKind::ExpressionRef,
-                record_reads(&parameter.definition, &is_container)?,
+                record_reads(&parameter.definition),
             ));
             if let ParameterDefinition::Assigned(program) = &parameter.definition {
                 if let Some(record) = design.programs.iter().find(|record| &record.id == program) {
                     reads.push((
                         at,
                         DependencyEdgeKind::ProgramRef,
-                        record_reads(&record.body, &is_container)?,
+                        record_reads(&record.body),
                     ));
                 }
             }

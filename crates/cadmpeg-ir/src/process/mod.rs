@@ -61,7 +61,6 @@ pub type ProcessDimension<T> = Dimension<T, ParamRef>;
         deserialize = "T: ::serde::de::DeserializeOwned"
     )
 )]
-#[derive(cadmpeg_derive::Nodes)]
 pub struct Choice<T> {
     /// The variant the parameters map to.
     #[serde(
@@ -126,6 +125,15 @@ pub struct ProcessConstruction<K: ConstructionKind> {
     pub workpiece: Option<u32>,
     /// The construction.
     pub construction: Construction<K>,
+}
+
+impl<T: crate::nodes::Nodes> crate::nodes::Nodes for Choice<T> {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+        let Self { value, parameters } = self;
+        visit.choice(value, parameters);
+        value.nodes(visit);
+        parameters.nodes(visit);
+    }
 }
 
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");

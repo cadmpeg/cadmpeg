@@ -16,6 +16,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 
 use super::Literal;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+
 use crate::design::configuration::ParameterLookup;
 use crate::design::configuration::{DesignConfiguration, ParameterOverride, Stated};
 use crate::design::dimension::{ParameterRef, RefTarget};
@@ -33,11 +36,12 @@ use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
 use crate::design::units::ValueKind;
 use crate::ids::OccurrenceId;
+use crate::nodes::Nodes;
 use crate::queries::history::{
     currents, Context, Currents, DependencyNode, Dependents, Graph, History,
 };
 use crate::queries::resolve::{ParameterOverrides, ParameterRecords};
-use crate::queries::wire::{clear_measures, clear_transformations, reads, rewrite};
+use crate::queries::visits::{clear_measures, clear_transformations};
 use crate::queries::EditError;
 use crate::queries::ParameterDrivers;
 use crate::CadIr;
@@ -446,9 +450,7 @@ impl CadIr {
             .collect();
         for parameter in &mut self.design.parameters {
             let context = Context::parameter(parameter);
-            rewrite(&mut parameter.definition, |json| {
-                Ok(check.clear(json, &context))
-            })?;
+            check.clear(&mut parameter.definition, &context)?;
         }
         let overrides = self
             .design
@@ -464,18 +466,18 @@ impl CadIr {
         for overrides in overrides {
             for (parameter, value) in &mut overrides.parameters {
                 let context = contexts.get(parameter).cloned().unwrap_or_default();
-                rewrite(value, |json| Ok(check.clear(json, &context)))?;
+                check.clear(value, &context)?;
             }
             for (feature, state) in &mut overrides.features {
                 let context = Context::feature(history, feature);
-                rewrite(state, |json| Ok(check.clear(json, &context)))?;
+                check.clear(state, &context)?;
             }
         }
         for scope in &mut self.design.scopes {
             for occurrence in scope.occurrences.values_mut() {
                 for (parameter, value) in &mut occurrence.parameters {
                     let context = contexts.get(parameter).cloned().unwrap_or_default();
-                    rewrite(value, |json| Ok(check.clear(json, &context)))?;
+                    check.clear(value, &context)?;
                 }
             }
         }
@@ -484,13 +486,11 @@ impl CadIr {
                 feature: program.owner.clone().map(Member::Feature),
                 scope: Some(program.scope.clone()),
             };
-            rewrite(&mut program.body, |json| Ok(check.clear(json, &context)))?;
+            check.clear(&mut program.body, &context)?;
         }
         for feature in &mut self.design.features {
             let context = Context::feature(history, &feature.id);
-            rewrite(&mut feature.definition, |json| {
-                Ok(check.clear(json, &context))
-            })?;
+            check.clear(&mut feature.definition, &context)?;
         }
         Ok(())
     }
@@ -510,9 +510,7 @@ impl CadIr {
             .map(|parameter| parameter.as_str().to_owned())
             .collect();
         for feature in &mut self.design.features {
-            rewrite(&mut feature.definition, |json| {
-                Ok(clear_transformations(json, &bound))
-            })?;
+            clear_transformations(&mut feature.definition, &bound)?;
         }
         let overrides = self
             .design
@@ -527,7 +525,7 @@ impl CadIr {
             );
         for overrides in overrides {
             for state in overrides.features.values_mut() {
-                rewrite(state, |json| Ok(clear_transformations(json, &bound)))?;
+                clear_transformations(state, &bound)?;
             }
         }
         Ok(())
@@ -718,11 +716,13 @@ struct MeasureCheck<'a> {
 }
 
 impl MeasureCheck<'_> {
-    fn clear(&self, json: &mut serde_json::Value, context: &Context) -> bool {
-        let is_container = |id: &str| self.history.members(id).is_some();
-        clear_measures(json, &mut |measure| {
-            let states = reads(measure, &is_container).states;
-            context.reads_depend(&states, self.history, self.currents, self.features)
+    fn clear<T: Nodes + Serialize + DeserializeOwned>(
+        &self,
+        record: &mut T,
+        context: &Context,
+    ) -> Result<bool, EditError> {
+        clear_measures(record, &mut |reads| {
+            context.reads_depend(&reads.states, self.history, self.currents, self.features)
         })
     }
 }

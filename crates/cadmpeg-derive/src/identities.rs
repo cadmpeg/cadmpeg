@@ -67,6 +67,12 @@ pub(super) fn derive(input: TokenStream) -> Result<String, String> {
         let names: Vec<_> = fields.into_iter().map(|(name, _)| name).collect();
         names.join(", ")
     };
+    if marked(&tokens[..keyword], "hand") {
+        return Ok(format!(
+            "rewrite_record_identity!({name}{arguments}, [{bounds}]; {{ {} }});",
+            list(walked)
+        ));
+    }
     let literal = if kept.is_empty() {
         String::new()
     } else {

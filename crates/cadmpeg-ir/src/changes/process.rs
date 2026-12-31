@@ -24,6 +24,7 @@ use crate::design::expr::{Expression, Neutral};
 use crate::design::expr_eval::{cache_value, evaluate, kind_value};
 use crate::design::ids::{OperationId, PresetId, ProcessGroupId, ProcessParameterId, SetupId};
 use crate::design::parameter::{FitDeviations, Tolerance};
+use crate::nodes::Nodes;
 use crate::pmi::PmiDefinition;
 use crate::process::groups::{ProcessDefinition, ProcessGroup, ProcessOwner};
 use crate::process::operation::{Operation, OperationKind, Tooling};
@@ -32,7 +33,7 @@ use crate::process::state::ProcessStateOf;
 use crate::process::tool::Preset;
 use crate::queries::history::{Context, Currents, Dependents, History};
 use crate::queries::resolve::ParameterRecords;
-use crate::queries::wire::{record_reads, rewrite, Reads};
+use crate::queries::visits::{self, record_reads, Reads};
 use crate::queries::EditError;
 use crate::CadIr;
 
@@ -119,39 +120,6 @@ impl Order {
     }
 }
 
-fn selects(object: &serde_json::Map<String, serde_json::Value>, dirty: &BTreeSet<String>) -> bool {
-    let only_choice_keys = object
-        .keys()
-        .all(|key| key == "value" || key == "parameters");
-    only_choice_keys
-        && object
-            .get("parameters")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|item| item.as_str().is_some_and(|id| dirty.contains(id)))
-            })
-}
-
-fn clear_choice_values(value: &mut serde_json::Value, dirty: &BTreeSet<String>) -> bool {
-    let mut changed = false;
-    let mut stack = vec![value];
-    while let Some(node) = stack.pop() {
-        match node {
-            serde_json::Value::Array(items) => stack.extend(items.iter_mut()),
-            serde_json::Value::Object(object) => {
-                if selects(object, dirty) && object.remove("value").is_some() {
-                    changed = true;
-                }
-                stack.extend(object.values_mut());
-            }
-            _ => {}
-        }
-    }
-    changed
-}
-
 impl CadIr {
     pub(super) fn refresh_process(
         &mut self,
@@ -206,10 +174,9 @@ impl CadIr {
         history: &History,
         design: &BTreeSet<String>,
     ) -> Result<BTreeSet<ProcessParameterId>, EditError> {
-        let is_container = |id: &str| history.members(id).is_some();
         let mut mentions = Vec::with_capacity(self.process.parameters.len());
         for parameter in &self.process.parameters {
-            mentions.push(record_reads(&parameter.definition, &is_container)?);
+            mentions.push(record_reads(&parameter.definition));
         }
         let mut readers: HashMap<&str, Vec<&str>> = HashMap::new();
         for (parameter, read) in self.process.parameters.iter().zip(&mentions) {
@@ -297,12 +264,12 @@ impl CadIr {
     /// Clears the `value` of every `Choice` one of whose `parameters` is in
     /// `named` (§7).
     fn clear_choices(&mut self, named: &BTreeSet<String>) -> Result<(), EditError> {
-        fn all<T: serde::Serialize + serde::de::DeserializeOwned>(
+        fn all<T: Nodes + serde::Serialize + serde::de::DeserializeOwned>(
             records: &mut [T],
             named: &BTreeSet<String>,
         ) -> Result<(), EditError> {
             for record in records {
-                rewrite(record, |json| Ok(clear_choice_values(json, named)))?;
+                visits::clear_choices(record, named)?;
             }
             Ok(())
         }
@@ -321,7 +288,6 @@ impl CadIr {
     }
 
     fn process_reads(&self, history: &History) -> Result<BTreeMap<String, Vec<Reads>>, EditError> {
-        let is_container = |id: &str| history.members(id).is_some();
         let mut found: BTreeMap<String, Vec<Reads>> = BTreeMap::new();
         macro_rules! read {
             ($($arena:ident),*) => {
@@ -329,7 +295,7 @@ impl CadIr {
                     found
                         .entry(record.id.as_str().to_owned())
                         .or_default()
-                        .push(record_reads(record, &is_container)?);
+                        .push(record_reads(record));
                 })*
             };
         }
@@ -348,7 +314,7 @@ impl CadIr {
             found
                 .entry(owner.to_owned())
                 .or_default()
-                .push(record_reads(parameter, &is_container)?);
+                .push(record_reads(parameter));
         }
         Ok(found)
     }

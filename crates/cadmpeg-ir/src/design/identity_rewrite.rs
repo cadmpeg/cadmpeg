@@ -431,6 +431,11 @@ fn construction_nodes<'a, K, Visitor: crate::nodes::Visit>(
         resolved,
         resolved_in,
     } = construction;
+    visit.construction(
+        !inputs.is_empty() || !after.is_empty(),
+        resolved,
+        resolved_in,
+    );
     for input in inputs {
         let ConstructionInput {
             role,

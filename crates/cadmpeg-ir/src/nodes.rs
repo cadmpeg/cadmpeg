@@ -26,6 +26,25 @@ pub(crate) trait Visit: Sized {
     fn node<T: Nodes>(&mut self, _: &mut T) -> bool {
         true
     }
+
+    /// An instance target, by its parts. `false` as for [`Visit::node`].
+    fn target<E: Nodes, S: Nodes>(&mut self, _: &mut E, _: &mut Option<S>) -> bool {
+        true
+    }
+
+    /// A process choice, by its cached value and the parameters that the
+    /// value is read from.
+    fn choice<T: Nodes, P: Nodes + Ord>(&mut self, _: &mut Option<T>, _: &mut BTreeSet<P>) {}
+
+    /// A construction, by its cached values. `cached` where inputs or steps
+    /// give the value.
+    fn construction<K: Nodes + Ord + Clone, T: Nodes>(
+        &mut self,
+        _cached: bool,
+        _: &mut Option<T>,
+        _: &mut BTreeMap<K, T>,
+    ) {
+    }
 }
 
 /// A value of a document.

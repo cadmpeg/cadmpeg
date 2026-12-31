@@ -43,7 +43,7 @@ pub mod state_view;
 pub mod states;
 pub mod symmetric;
 pub mod timeline;
-pub(crate) mod wire;
+pub(crate) mod visits;
 
 use crate::design::dimension::ParameterRef;
 use crate::design::ids::{

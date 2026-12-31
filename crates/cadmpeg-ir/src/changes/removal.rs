@@ -15,9 +15,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use serde::Serialize;
-use serde_json::Value as Json;
-
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::{StateBase, StateContent, StateDelta};
 use crate::design::feature::FeatureOperation;
@@ -27,29 +24,111 @@ use crate::design::names::TopoName;
 use crate::design::ops::assembly::{creating_features, Namer};
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::nodes::Nodes;
+use crate::presentation::PresentationLayer;
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::products::RepresentationContent;
 use crate::queries::entities::{compose, ids};
 use crate::queries::history::{currents, ContainerOrder, DependencyNode, Graph, History, Step};
 use crate::queries::history::{visit_owned_by_features, MemberOwner};
 use crate::queries::listed::ListedBodies;
-use crate::queries::wire::{clear_resolved, names_deleted, re_anchor, retarget, rewrite, Target};
+use crate::queries::visits::{clear_resolved, names_deleted, re_anchor, retarget, targets, Target};
 use crate::queries::{malformed, EditError};
+use crate::schema::ArenaRecord;
 use crate::CadIr;
 
-/// Lists the model-class arenas of the `model` home.
-macro_rules! model_class_arenas {
-    ($($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        &[$((stringify!($field), stringify!($class), stringify!($home))),*]
-    };
+/// What a removal does with each arena of a document.
+trait Arenas {
+    fn arena<T: Nodes + ArenaRecord + Clone>(
+        &mut self,
+        home: &'static str,
+        class: &'static str,
+        records: &mut Vec<T>,
+    );
 }
 
-fn model_class(arena: &str) -> bool {
-    const ARENAS: &[(&str, &str, &str)] =
-        crate::document::classified_arena_registry!(model_class_arenas);
-    ARENAS
-        .iter()
-        .any(|(field, class, home)| *field == arena && *class == "model" && *home == "model")
+macro_rules! visit_arenas {
+    ($($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+        fn each_arena(ir: &mut CadIr, visit: &mut impl Arenas) {
+            $(visit.arena(stringify!($home), stringify!($class), &mut ir.$home.$field);)*
+        }
+    };
+}
+crate::document::classified_arena_registry!(visit_arenas);
+
+/// Removes the model-class records whose every target is deleted, and the
+/// deleted items of a presentation layer.
+struct DeleteTargets<'a> {
+    lost: &'a BTreeSet<String>,
+    states: &'a HashSet<StateRef>,
+    stored: &'a BTreeSet<String>,
+    gone: BTreeSet<String>,
+}
+
+impl DeleteTargets<'_> {
+    fn deleted(&self, target: &Target) -> bool {
+        target.deleted(self.lost, self.states)
+    }
+}
+
+impl Arenas for DeleteTargets<'_> {
+    fn arena<T: Nodes + ArenaRecord + Clone>(
+        &mut self,
+        home: &'static str,
+        class: &'static str,
+        records: &mut Vec<T>,
+    ) {
+        if home != "model" || class != "model" {
+            return;
+        }
+        records.retain_mut(|record| {
+            if let Some(layer) =
+                (record as &mut dyn std::any::Any).downcast_mut::<PresentationLayer>()
+            {
+                layer
+                    .items
+                    .retain(|item| !targets(item).iter().any(|target| self.deleted(target)));
+                return true;
+            }
+            let found = targets(record);
+            let id = record.record_identity();
+            let deleted = self.stored.contains(id)
+                || (!found.is_empty() && found.iter().all(|target| self.deleted(target)));
+            if deleted {
+                self.gone.insert(id.to_owned());
+            }
+            !deleted
+        });
+    }
+}
+
+/// The records that name a deleted record: every record of the design and the
+/// process, and the model-class records.
+struct Referring<'a> {
+    gone: &'a BTreeSet<String>,
+    lost: &'a BTreeSet<String>,
+    found: BTreeSet<String>,
+}
+
+impl Arenas for Referring<'_> {
+    fn arena<T: Nodes + ArenaRecord + Clone>(
+        &mut self,
+        home: &'static str,
+        class: &'static str,
+        records: &mut Vec<T>,
+    ) {
+        let none = BTreeSet::new();
+        let lost = match home {
+            "design" | "process" => &none,
+            "model" if class == "model" => self.lost,
+            _ => return,
+        };
+        for record in records {
+            if names_deleted(record, self.gone, lost) {
+                self.found.insert(record.record_identity().to_owned());
+            }
+        }
+    }
 }
 
 struct Removal {
@@ -62,33 +141,6 @@ impl Removal {
     fn names(&self, at: &Position) -> bool {
         self.positions.contains(at)
     }
-}
-
-fn mentions(name: &TopoName, records: &BTreeSet<String>) -> Result<bool, EditError> {
-    let json = crate::hash::finite_json::to_json_value(name).map_err(malformed)?;
-    Ok(names_deleted(&json, records, &BTreeSet::new()))
-}
-
-fn arena_records<T: Serialize>(home: &T) -> Result<Vec<(String, Json)>, EditError> {
-    let json = crate::hash::finite_json::to_json_value(home).map_err(malformed)?;
-    let mut found = Vec::new();
-    if let Json::Object(arenas) = json {
-        for (arena, records) in arenas {
-            if let Json::Array(records) = records {
-                found.extend(records.into_iter().map(|record| (arena.clone(), record)));
-            }
-        }
-    }
-    Ok(found)
-}
-
-fn label(arena: &str, record: &Json) -> String {
-    let named = record
-        .get("id")
-        .or_else(|| record.get("definition"))
-        .or_else(|| record.get(0).and_then(|entity| entity.get("value")))
-        .and_then(Json::as_str);
-    named.map_or_else(|| arena.to_owned(), str::to_owned)
 }
 
 impl CadIr {
@@ -258,20 +310,19 @@ impl CadIr {
         for (id, state) in keyed {
             self.delete_evaluation(&id)?;
             gone.insert(id.as_str().to_owned());
-            states.insert(crate::hash::finite_json::to_json_value(&state).map_err(malformed)?);
+            states.insert(state);
         }
         let lost = self.delete_current_states(&doomed)?;
         let from = &removal.positions;
         match &before {
             Some(before) => {
-                let to = crate::hash::finite_json::to_json_value(before).map_err(malformed)?;
-                rewrite(&mut self.design, |json| Ok(retarget(json, from, &to)))?;
-                rewrite(&mut self.process, |json| Ok(retarget(json, from, &to)))?;
-                rewrite(&mut self.model, |json| Ok(retarget(json, from, &to)))?;
+                retarget(&mut self.design, from, before)?;
+                retarget(&mut self.process, from, before)?;
+                retarget(&mut self.model, from, before)?;
             }
             None => {
-                rewrite(&mut self.design, |json| Ok(re_anchor(json, from)))?;
-                rewrite(&mut self.process, |json| Ok(re_anchor(json, from)))?;
+                re_anchor(&mut self.design, from)?;
+                re_anchor(&mut self.process, from)?;
             }
         }
         let stored: BTreeSet<String> = if step.order == ContainerOrder::Ordered {
@@ -289,15 +340,15 @@ impl CadIr {
                 .map(|tessellation| tessellation.as_str().to_owned())
                 .collect()
         };
-        gone.extend(self.delete_model_targets(&lost, &states, &stored)?);
+        gone.extend(self.delete_model_targets(&lost, &states, &stored));
         let cleared: BTreeSet<String> = lost.union(&removal.records).cloned().collect();
-        rewrite(&mut self.design, |json| Ok(clear_resolved(json, &cleared)))?;
-        rewrite(&mut self.process, |json| Ok(clear_resolved(json, &cleared)))?;
-        self.clean_names(&removal.records)?;
+        clear_resolved(&mut self.design, &cleared)?;
+        clear_resolved(&mut self.process, &cleared)?;
+        self.clean_names(&removal.records);
         self.delete_records(&removal);
         self.unlist_bodies(&held);
         self.leave_container(member, &step)?;
-        let referring = self.referring(&gone, &lost)?;
+        let referring = self.referring(&gone, &lost);
         if !referring.is_empty() {
             return Err(EditError::Referenced(referring));
         }
@@ -408,94 +459,31 @@ impl CadIr {
     fn delete_model_targets(
         &mut self,
         lost: &BTreeSet<String>,
-        states: &HashSet<Json>,
+        states: &HashSet<StateRef>,
         stored: &BTreeSet<String>,
-    ) -> Result<BTreeSet<String>, EditError> {
-        let mut gone = BTreeSet::new();
-        if lost.is_empty() && states.is_empty() && stored.is_empty() {
-            return Ok(gone);
+    ) -> BTreeSet<String> {
+        let mut visit = DeleteTargets {
+            lost,
+            states,
+            stored,
+            gone: BTreeSet::new(),
+        };
+        if !(lost.is_empty() && states.is_empty() && stored.is_empty()) {
+            each_arena(self, &mut visit);
         }
-        rewrite(&mut self.model, |json| {
-            let mut changed = false;
-            let Some(arenas) = json.as_object_mut() else {
-                return Ok(false);
-            };
-            for (arena, records) in arenas.iter_mut() {
-                if !model_class(arena) {
-                    continue;
-                }
-                let Some(records) = records.as_array_mut() else {
-                    continue;
-                };
-                if arena == "presentation_layers" {
-                    for layer in records.iter_mut() {
-                        let Some(items) = layer.get_mut("items").and_then(Json::as_array_mut)
-                        else {
-                            continue;
-                        };
-                        let count = items.len();
-                        items.retain(|item| {
-                            !item
-                                .as_object()
-                                .and_then(crate::queries::wire::target)
-                                .is_some_and(|target| target.deleted(lost, states))
-                        });
-                        changed |= items.len() != count;
-                    }
-                    continue;
-                }
-                records.retain(|record| {
-                    let id = record.get("id").and_then(Json::as_str).unwrap_or_default();
-                    let found = if arena == "tessellations" {
-                        let of = record.get("of");
-                        let mut ids: Vec<String> = of
-                            .and_then(|of| of.get("body"))
-                            .and_then(Json::as_str)
-                            .map(str::to_owned)
-                            .into_iter()
-                            .collect();
-                        ids.extend(
-                            of.and_then(|of| of.get("faces"))
-                                .and_then(Json::as_array)
-                                .into_iter()
-                                .flatten()
-                                .filter_map(Json::as_str)
-                                .map(str::to_owned),
-                        );
-                        vec![Target {
-                            ids,
-                            state: record
-                                .get("state")
-                                .filter(|state| !state.is_null())
-                                .cloned(),
-                        }]
-                    } else {
-                        crate::queries::wire::targets(record)
-                    };
-                    let deleted = stored.contains(id)
-                        || (!found.is_empty()
-                            && found.iter().all(|target| target.deleted(lost, states)));
-                    if deleted {
-                        gone.insert(id.to_owned());
-                        changed = true;
-                    }
-                    !deleted
-                });
-            }
-            Ok(changed)
-        })?;
-        Ok(gone)
+        visit.gone
     }
 
     /// In the current geometry's table and in every kept state's table, a
     /// name entry whose name mentions a deleted record loses the name and
     /// keeps its `native`; an entry left with neither is removed (§5.7).
-    fn clean_names(&mut self, records: &BTreeSet<String>) -> Result<(), EditError> {
+    fn clean_names(&mut self, records: &BTreeSet<String>) {
+        let none = BTreeSet::new();
         let mut table = BTreeMap::new();
         for (entity, entry) in self.design.names.entries() {
             let mut entry = entry.clone();
             if let Some(name) = &entry.name {
-                if mentions(name, records)? {
+                if names_deleted(name, records, &none) {
                     entry.name = None;
                 }
             }
@@ -520,9 +508,8 @@ impl CadIr {
                     }),
                 );
         for delta in deltas {
-            clean_delta_names(delta, records)?;
+            clean_delta_names(delta, records);
         }
-        Ok(())
     }
 
     fn unlist_bodies(&mut self, held: &ListedBodies) {
@@ -636,37 +623,32 @@ impl CadIr {
         Ok(())
     }
 
-    fn referring(
-        &self,
-        gone: &BTreeSet<String>,
-        lost: &BTreeSet<String>,
-    ) -> Result<Vec<String>, EditError> {
-        let mut found = BTreeSet::new();
+    fn referring(&mut self, gone: &BTreeSet<String>, lost: &BTreeSet<String>) -> Vec<String> {
+        let mut visit = Referring {
+            gone,
+            lost,
+            found: BTreeSet::new(),
+        };
+        each_arena(self, &mut visit);
         let none = BTreeSet::new();
-        for (arena, record) in arena_records(&self.design)?
-            .into_iter()
-            .chain(arena_records(&self.process)?)
-        {
-            if names_deleted(&record, gone, &none) {
-                found.insert(label(&arena, &record));
+        for (entity, entry) in self.design.names.entries() {
+            let named = (entity.clone(), entry.clone());
+            if names_deleted(&named, gone, &none) {
+                visit.found.insert(entity.as_str().to_owned());
             }
         }
-        for (arena, record) in arena_records(&self.model)? {
-            if model_class(&arena) && names_deleted(&record, gone, lost) {
-                found.insert(label(&arena, &record));
-            }
-        }
-        Ok(found.into_iter().collect())
+        visit.found.into_iter().collect()
     }
 }
 
-fn clean_delta_names(delta: &mut StateDelta, records: &BTreeSet<String>) -> Result<(), EditError> {
+fn clean_delta_names(delta: &mut StateDelta, records: &BTreeSet<String>) {
+    let none = BTreeSet::new();
     for entry in delta.names.values_mut() {
         let Some(set) = entry else {
             continue;
         };
         if let Some(name) = &set.name {
-            if mentions(name, records)? {
+            if names_deleted(name, records, &none) {
                 set.name = None;
             }
         }
@@ -674,5 +656,4 @@ fn clean_delta_names(delta: &mut StateDelta, records: &BTreeSet<String>) -> Resu
             *entry = None;
         }
     }
-    Ok(())
 }

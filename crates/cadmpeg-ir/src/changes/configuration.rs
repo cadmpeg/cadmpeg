@@ -21,13 +21,14 @@ use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Process;
 use crate::ids::{BodyId, ProductDefinitionId};
+use crate::nodes::Nodes;
 use crate::normalize::states::{
     each_target, each_target_state_mut, place_in_states, Reach, States,
 };
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::queries::entities::{State, ADMITTED_CHAINS};
 use crate::queries::state_view::ResolvedState;
-use crate::queries::wire::{exchange_constructions, rewrite};
+use crate::queries::visits::exchange_constructions;
 use crate::queries::{malformed, EditError};
 use crate::CadIr;
 
@@ -529,15 +530,13 @@ impl CadIr {
         outgoing: &ConfigurationId,
         incoming: &ConfigurationId,
     ) -> Result<(), EditError> {
-        fn all<'a, T: Serialize + DeserializeOwned + 'a>(
+        fn all<'a, T: Nodes + Serialize + DeserializeOwned + 'a>(
             records: impl IntoIterator<Item = &'a mut T>,
-            outgoing: &str,
-            incoming: &str,
+            outgoing: &ConfigurationId,
+            incoming: &ConfigurationId,
         ) -> Result<(), EditError> {
             for record in records {
-                rewrite(record, |json| {
-                    Ok(exchange_constructions(json, outgoing, incoming))
-                })?;
+                exchange_constructions(record, outgoing, incoming)?;
             }
             Ok(())
         }
@@ -571,7 +570,6 @@ impl CadIr {
                     .map(|sketch| sketch.id.as_str().to_owned()),
             )
             .collect();
-        let (outgoing, incoming) = (outgoing.as_str(), incoming.as_str());
         let design = &mut self.design;
         all(
             design
