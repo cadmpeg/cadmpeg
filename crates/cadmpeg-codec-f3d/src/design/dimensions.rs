@@ -7314,17 +7314,7 @@ fn reflect_point(point: Point2, axis_start: Point2, axis_end: Point2) -> Option<
         return None;
     }
     let unit = cadmpeg_ir::scalar::FiniteVector3::new(direction)?.unit_nonzero()?;
-    let normal = Point2::new(-unit.y, unit.x);
-    let distance = normal
-        .u
-        .mul_add(point.u - axis_start.u, normal.v * (point.v - axis_start.v));
-    if !distance.is_finite() {
-        return None;
-    }
-    let reflected = Point2::new(
-        (-2.0 * normal.u).mul_add(distance, point.u),
-        (-2.0 * normal.v).mul_add(distance, point.v),
-    );
+    let reflected = point.reflected(axis_start, Point2::new(unit.x, unit.y));
     reflected.is_finite().then_some(reflected)
 }
 

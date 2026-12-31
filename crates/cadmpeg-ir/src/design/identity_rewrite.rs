@@ -19,13 +19,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 impl<T: Ord + RewriteIdentities> RewriteIdentities for std::collections::BTreeSet<T> {
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -59,13 +52,6 @@ impl<T: Ord + RewriteIdentities> RewriteIdentities for std::collections::BTreeSe
 }
 
 impl<T, P: RewriteIdentities> RewriteIdentities for Dimension<T, P> {
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -96,13 +82,6 @@ impl<T, P: RewriteIdentities> RewriteIdentities for Dimension<T, P> {
 }
 
 impl<T: Keyed + RewriteIdentities, O: MemberOrder> RewriteIdentities for Members<T, O> {
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -129,13 +108,6 @@ impl<T: Keyed + RewriteIdentities, O: MemberOrder> RewriteIdentities for Members
 rewrite_scalar!(CodecId);
 
 impl RewriteIdentities for ConfigurationRef {
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -178,13 +150,6 @@ rewrite_enum_identity!(NativeOption, []; {Bool(value), Integer(value), Real(valu
 /// since a tree is deeper than the ceiling that admits it, and the `Reference`
 /// tokens of its source text.
 impl RewriteIdentities for Expression {
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,

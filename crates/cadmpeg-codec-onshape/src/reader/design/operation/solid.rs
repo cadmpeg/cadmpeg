@@ -44,10 +44,9 @@ pub(super) fn delete(source: &Source<'_>) -> Reading<FeatureOperation> {
         ));
     }
     source.usage.ignore_empty_queries(&["nonCompositeEntities"]);
-    Ok(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        retain: Some(Retention::DeleteSelected),
-        ..DeleteBodies::new(picks::selected(source, "entities")?)
-    })))
+    Ok(FeatureOperation::DeleteBodies(Box::new(
+        DeleteBodies::delete_selected(picks::selected(source, "entities")?),
+    )))
 }
 
 pub(super) fn transform(

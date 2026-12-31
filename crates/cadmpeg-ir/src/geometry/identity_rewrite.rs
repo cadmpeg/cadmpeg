@@ -10,13 +10,6 @@ impl<
     > crate::schema::rewrite::typed::RewriteIdentities
     for super::lofts::CompoundLoftScales<CAPACITY, R, V>
 {
-    fn visit_identity_references(
-        &self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,

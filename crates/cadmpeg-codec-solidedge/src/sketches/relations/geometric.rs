@@ -493,12 +493,9 @@ fn project_curve_fix(
 }
 
 fn reflect_across_line(point: (f64, f64), origin: (f64, f64), unit: (f64, f64)) -> (f64, f64) {
-    let vx = point.0 - origin.0;
-    let vy = point.1 - origin.1;
-    let proj = vx * unit.0 + vy * unit.1;
-    let fx = origin.0 + proj * unit.0;
-    let fy = origin.1 + proj * unit.1;
-    (2.0 * fx - point.0, 2.0 * fy - point.1)
+    let at = |(u, v)| Point2::new(u, v);
+    let image = at(point).reflected(at(origin), at(unit));
+    (image.u, image.v)
 }
 
 fn symmetric_curves(
@@ -601,8 +598,7 @@ fn symmetric_curves(
             }
             let [mx, my] = am.get();
             let [bx, by] = bm.get();
-            let proj = mx * unit.0 + my * unit.1;
-            let (rx, ry) = (2.0 * proj * unit.0 - mx, 2.0 * proj * unit.1 - my);
+            let (rx, ry) = reflect_across_line((mx, my), (0.0, 0.0), unit);
             if (rx * by - ry * bx).abs() > EPS_PARALLEL {
                 return Ok(false);
             }

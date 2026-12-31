@@ -117,11 +117,6 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn reflect(normal: [f64; 3], vector: [f64; 3]) -> [f64; 3] {
-    let along = 2.0 * dot(normal, vector);
-    [0, 1, 2].map(|i| vector[i] - along * normal[i])
-}
-
 fn read_making(bytes: &[u8]) -> Option<Making> {
     let flags = View::u32_le_at(bytes, external::FLAGS)?;
     let kind = View::u32_le_at(bytes, external::PART_PLANE_KIND)?;
@@ -182,25 +177,10 @@ impl Making {
     }
 
     fn gives(&self, plane: &PlaneValue, seed: Transform, stored: Transform) -> bool {
-        let normal: [f64; 3] = Vector3::from(plane.normal).into();
-        let origin: [f64; 3] = plane.origin.get().into();
-        let seed = seed.affine_rows();
-        let turned = |vector| seed.map(|row| dot([row[0], row[1], row[2]], vector));
-        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let columns = axes.map(|axis| reflect(normal, turned(reflect(self.normal, axis))));
-        let offset = 2.0 * dot(self.normal, self.point);
-        let image = turned(self.normal.map(|value| offset * value));
-        let from_plane = [0, 1, 2].map(|i| image[i] + seed[i][3] - origin[i]);
-        let reflected = reflect(normal, from_plane);
-        let rows = [0, 1, 2].map(|i| {
-            [
-                columns[0][i],
-                columns[1][i],
-                columns[2][i],
-                reflected[i] + origin[i],
-            ]
-        });
-        Transform::affine(rows)
+        let over = Transform::reflection(plane.origin.get(), Vector3::from(plane.normal));
+        let own = Transform::reflection(self.point.into(), self.normal.into());
+        over.zip(own)
+            .and_then(|(over, own)| over.compose(seed).ok()?.compose(own).ok())
             .is_some_and(|expected| stored.agrees_with(expected, EPS_MIRROR_MM, EPS_MIRROR_ROT))
     }
 }

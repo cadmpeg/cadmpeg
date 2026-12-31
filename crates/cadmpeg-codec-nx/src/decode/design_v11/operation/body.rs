@@ -65,18 +65,6 @@ pub(super) fn combine(
     )
 }
 
-pub(super) fn split(targets: SetSelection, tools: SetSelection) -> FeatureOperation {
-    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
-        targets: Some(targets),
-        tools: SplitTool::Geometry {
-            tools,
-            extend: None,
-        },
-        method: None,
-        kept: None::<cadmpeg_ir::design::ops::body::Kept<Dimension<bool>>>,
-    })))
-}
-
 pub(super) fn of(operand: &BodyOperand, operation: FeatureOperation) -> Stated {
     if operand.known().is_none() {
         Stated::input_unread(operation)
@@ -86,10 +74,7 @@ pub(super) fn of(operand: &BodyOperand, operation: FeatureOperation) -> Stated {
 }
 
 pub(super) fn delete(bodies: &BodyOperand) -> FeatureOperation {
-    FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        retain: Some(Retention::DeleteSelected),
-        ..DeleteBodies::new(selection(bodies))
-    }))
+    FeatureOperation::DeleteBodies(Box::new(DeleteBodies::delete_selected(selection(bodies))))
 }
 
 pub(super) fn extract(source: SetSelection) -> FeatureOperation {

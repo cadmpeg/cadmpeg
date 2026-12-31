@@ -3314,15 +3314,7 @@ impl MirrorAxis {
     fn mirrors(&self, left: &[Point2], right: &[Point2]) -> bool {
         let reflected = left
             .iter()
-            .map(|point| {
-                let u = point.u - self.origin.u;
-                let v = point.v - self.origin.v;
-                let along = u * self.direction.u + v * self.direction.v;
-                Point2::new(
-                    self.origin.u + 2.0 * along * self.direction.u - u,
-                    self.origin.v + 2.0 * along * self.direction.v - v,
-                )
-            })
+            .map(|point| point.reflected(self.origin, self.direction))
             .collect::<Vec<_>>();
         let matches = |a: &[Point2], b: &[Point2]| {
             a.iter().all(|point| {

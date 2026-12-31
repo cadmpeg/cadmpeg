@@ -427,10 +427,10 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
 }
 
 pub(super) fn remove_bodies(source: &mut Source<'_>) -> FeatureOperation {
-    FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        retain: Some(Retention::DeleteSelected),
-        ..DeleteBodies::new(bodies(source, "the removed bodies"))
-    }))
+    FeatureOperation::DeleteBodies(Box::new(DeleteBodies::delete_selected(bodies(
+        source,
+        "the removed bodies",
+    ))))
 }
 
 fn offset(sets: Vec<OffsetSet>, result: OffsetResult) -> FeatureOperation {

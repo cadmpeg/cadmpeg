@@ -709,15 +709,7 @@ fn scale_factors(factors: [f64; 3]) -> Option<ScaleFactors> {
         return None;
     }
     let [x, y, z] = factors.map(NonZeroReal::new);
-    let (x, y, z) = (x?, y?, z?);
-    Some(if factors[0] == factors[1] && factors[1] == factors[2] {
-        ScaleFactors::Uniform(Dimension::Literal(x))
-    } else {
-        ScaleFactors::PerAxis {
-            factors: [x, y, z].map(|factor| Some(Dimension::Literal(factor))),
-            frame: None,
-        }
-    })
+    Some(ScaleFactors::along_axes([x?, y?, z?]))
 }
 
 /// The frame `frame` a source stores as a placement: one fixed step

@@ -9,15 +9,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 
-macro_rules! scalar {
-    ($($owner:ty),*) => {$(
-        impl RewriteIdentities for $owner {
-            fn visit_identity_references(&self, _ctx: &DecodeContext<'_>, _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> { Ok(()) }
-            fn rewrite_identities(self, _ctx: &DecodeContext<'_>, _map: &mut IdentityMap<'_>) -> Result<Self, CodecError> { Ok(self) }
-        }
-    )*};
-}
-scalar!(
+cadmpeg_ir::rewrite_scalar!(
     EndpointSlot,
     EvaluatedToleranceSlot,
     FaceContainment,
@@ -26,16 +18,19 @@ scalar!(
 );
 
 impl RewriteIdentities for WireMembers {
-    fn visit_identity_references(
+    fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+        visitor: &mut dyn FnMut(
+            &str,
+            cadmpeg_ir::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         let _depth = ctx.enter_nested("walk ASM wire members")?;
 
         match self {
-            Self::Edges(edges) => edges.visit_identity_references(ctx, visitor),
-            Self::Vertex(vertex) => vertex.visit_identity_references(ctx, visitor),
+            Self::Edges(edges) => edges.visit_typed_references(ctx, visitor),
+            Self::Vertex(vertex) => vertex.visit_typed_references(ctx, visitor),
         }
     }
     fn rewrite_identities(
@@ -53,16 +48,19 @@ impl RewriteIdentities for WireMembers {
 }
 
 impl RewriteIdentities for FaceSidedness {
-    fn visit_identity_references(
+    fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+        visitor: &mut dyn FnMut(
+            &str,
+            cadmpeg_ir::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         let _depth = ctx.enter_nested("walk ASM face sidedness")?;
 
         self.source_namespace
             .visit("face-sidedness", self.record_index, visitor)?;
-        self.face.visit_identity_references(ctx, visitor)
+        self.face.visit_typed_references(ctx, visitor)
     }
     fn rewrite_identities(
         mut self,

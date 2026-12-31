@@ -705,14 +705,7 @@ fn move_body(
     };
     Ok(FeatureOperation::TransformBodies(Box::new(
         body_ops::TransformBodies {
-            mode: Some(if copies == 0 {
-                body_ops::TransformMode::Move
-            } else {
-                body_ops::TransformMode::Copy {
-                    count: Some(Dimension::Literal(copies)),
-                    divisions: None,
-                }
-            }),
+            mode: Some(body_ops::TransformMode::of_copies(copies)),
             ..body_ops::TransformBodies::new(
                 selections::set(selections::state_body(Some(bodies))?)?,
                 body_ops::Transformation {

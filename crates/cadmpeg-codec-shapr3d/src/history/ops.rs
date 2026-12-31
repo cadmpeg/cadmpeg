@@ -470,10 +470,9 @@ pub(crate) fn read_delete(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
 
     if !body_ids.is_empty() && face_ids.is_empty() && other_count == 0 {
         let (bodies, unresolved) = ctx.select(&body_ids, TargetKind::Body);
-        return StepOutcome::new(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-            retain: Some(Retention::DeleteSelected),
-            ..DeleteBodies::new(bodies)
-        })))
+        return StepOutcome::new(FeatureOperation::DeleteBodies(Box::new(
+            DeleteBodies::delete_selected(bodies),
+        )))
         .with_unresolved(step, unresolved, "body target reference");
     }
     if !face_ids.is_empty() && body_ids.is_empty() && other_count == 0 {

@@ -746,20 +746,9 @@ fn turns(construction: &DesignDerivedInstanceConstruction, plane: &PlaneValue) -
         .enumerate()
         .all(|(column, sign)| {
             let turned = axis(&result, column).scale(sign);
-            let r = reflected(axis(&seed, column), plane);
+            let r = axis(&seed, column).reflected(*plane.normal.as_raw());
             Vector3::new(r.x - turned.x, r.y - turned.y, r.z - turned.z).norm() <= EPS_MIRRORED_AXIS
         })
-}
-
-/// The reflection of the direction `vector` across `plane`.
-fn reflected(vector: Vector3, plane: &PlaneValue) -> Vector3 {
-    let normal = *plane.normal.as_raw();
-    let scaled = normal.scale(2.0 * vector.dot(normal));
-    Vector3::new(
-        vector.x - scaled.x,
-        vector.y - scaled.y,
-        vector.z - scaled.z,
-    )
 }
 
 fn seed_count(scope: &DesignParameterScope) -> usize {

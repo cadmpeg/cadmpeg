@@ -693,13 +693,17 @@ impl<'r, 'a> Names<'r, 'a> {
                 names,
                 maker,
                 assumed,
-            } => (names.len() == 2).then(|| Side {
-                selected: Selected::Entity {
-                    name: between(names),
-                    maker,
-                },
-                assumed,
-            }),
+            } => {
+                let mut names = names.into_iter();
+                let (Some(first), Some(second), None) = (names.next(), names.next(), names.next())
+                else {
+                    return Ok(None);
+                };
+                TopoName::between([first, second], BTreeSet::new()).map(|name| Side {
+                    selected: Selected::Entity { name, maker },
+                    assumed,
+                })
+            }
             Sides::Planes(feature, planes) => {
                 use PrincipalEntity::{XAxis, XyPlane, XzPlane, YAxis, YzPlane, ZAxis};
                 let entity = match planes.into_iter().collect::<Vec<_>>().as_slice() {
@@ -742,14 +746,8 @@ impl<'r, 'a> Names<'r, 'a> {
                 names,
                 maker,
                 assumed,
-            } => (names.len() > 1).then_some(Side {
-                selected: Selected::Entity {
-                    name: TopoName::Meeting {
-                        faces: names,
-                        index: None,
-                    },
-                    maker,
-                },
+            } => TopoName::meeting(names, 2).map(|name| Side {
+                selected: Selected::Entity { name, maker },
                 assumed: assumed || borders,
             }),
             Sides::Planes(feature, planes) => (planes.len() == 3 && !borders).then_some(Side {

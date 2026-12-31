@@ -24,18 +24,9 @@ fn reflected(
     plane: &HistoricalMirrorPlane,
     mirror: &HistoricalMirrorPlane,
 ) -> HistoricalMirrorPlane {
-    let distance = plane.origin.vector_from(mirror.origin).dot(mirror.normal);
-    let along = plane.normal.dot(mirror.normal);
     HistoricalMirrorPlane {
-        origin: plane.origin.translated(mirror.normal, -2.0 * distance),
-        normal: {
-            let flip = mirror.normal.scale(2.0 * along);
-            Vector3::new(
-                plane.normal.x - flip.x,
-                plane.normal.y - flip.y,
-                plane.normal.z - flip.z,
-            )
-        },
+        origin: plane.origin.reflected(mirror.origin, mirror.normal),
+        normal: plane.normal.reflected(mirror.normal),
     }
 }
 

@@ -761,11 +761,7 @@ impl PickResolver<'_> {
                 if ambiguity.is_ambiguous_pair(&a, &b, &f0, &f1) {
                     add_count(&mut counts.ambiguous, 1, "ambiguous pick")?;
                 }
-                return Ok(Some(TopoName::Bounded {
-                    faces: BTreeSet::from([a, b]),
-                    ends: BTreeSet::new(),
-                    index: None,
-                }));
+                return Ok(TopoName::between([a, b], BTreeSet::new()));
             }
             (SideState::Named(..), SideState::Named(..)) => {
                 add_count(&mut counts.ambiguous, 1, "ambiguous pick")?;

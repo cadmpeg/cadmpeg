@@ -245,11 +245,9 @@ fn face_attributes<'a>(
         )
 }
 
-fn meeting(faces: [&Named; 3]) -> Picked {
-    Picked::new(PickTarget::Entity(TopoName::Meeting {
-        faces: faces.map(|face| face.name.clone()).into(),
-        index: None,
-    }))
+fn meeting(faces: [&Named; 3]) -> Option<Picked> {
+    let name = TopoName::meeting(faces.map(|face| face.name.clone()), 3)?;
+    Some(Picked::new(PickTarget::Entity(name)))
 }
 
 impl Selections {
@@ -571,11 +569,7 @@ impl Selections {
         let [record] = records.as_slice() else {
             return None;
         };
-        Some(meeting([
-            self.whole(a)?,
-            self.whole(b)?,
-            self.whole(*record)?,
-        ]))
+        meeting([self.whole(a)?, self.whole(b)?, self.whole(*record)?])
     }
 
     pub(crate) fn edge(&self, signature: &str, at: usize) -> Option<Picked> {
@@ -593,16 +587,16 @@ impl Selections {
             }
         };
         let ((first_face, first_name), (second_face, second_name)) = (side(first)?, side(second)?);
-        if first_name == second_name || (first_face.is_some() && first_face == second_face) {
+        if first_face.is_some() && first_face == second_face {
             return None;
         }
+        let faces = [first_name.clone(), second_name.clone()];
         Some(Picked {
             native: native(signature),
-            ..Picked::new(PickTarget::Entity(TopoName::Bounded {
-                faces: BTreeSet::from([first_name.clone(), second_name.clone()]),
-                ends: BTreeSet::new(),
-                index: None,
-            }))
+            ..Picked::new(PickTarget::Entity(TopoName::between(
+                faces,
+                BTreeSet::new(),
+            )?))
         })
     }
 }

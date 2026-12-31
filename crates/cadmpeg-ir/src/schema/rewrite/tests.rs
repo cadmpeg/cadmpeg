@@ -160,12 +160,15 @@ impl Serialize for SwallowsElementErrors {
 }
 
 impl RewriteIdentities for SwallowsElementErrors {
-    fn visit_identity_references(
+    fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+        visitor: &mut dyn FnMut(
+            &str,
+            crate::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        self.0.visit_identity_references(ctx, visitor)
+        self.0.visit_typed_references(ctx, visitor)
     }
     fn rewrite_identities(
         self,

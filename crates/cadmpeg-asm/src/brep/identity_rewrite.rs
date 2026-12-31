@@ -13,6 +13,7 @@ use crate::ids::IdFormat;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use cadmpeg_ir::{rewrite_fields, rewrite_scalar};
 
 /// Gives each id of the graph of one body stream the id it takes in the scope
 /// `brep/<namespace>/` of its format, so that the graphs of two streams stay
@@ -81,55 +82,11 @@ impl Qualifier {
     }
 }
 
-macro_rules! graph {
-    ($owner:ty; $($field:ident),*) => {
-        impl RewriteIdentities for $owner {
-            fn visit_identity_references(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                let _depth = ctx.enter_nested("walk ASM graph references")?;
-                $(self.$field.visit_identity_references(ctx, visitor)?;)*
-                Ok(())
-            }
-            fn rewrite_identities(mut self, ctx: &DecodeContext<'_>, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
-                let _depth = ctx.enter_nested("rewrite ASM graph fields")?;
-                $(self.$field = self.$field.rewrite_identities(ctx, map)?;)*
-                Ok(self)
-            }
-        }
-    };
-    (flat $owner:ty; $($field:ident),*) => {
-        impl RewriteIdentities for $owner {
-            fn visit_identity_references(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                $(self.$field.visit_identity_references(ctx, visitor)?;)*
-                Ok(())
-            }
-            fn rewrite_identities(mut self, ctx: &DecodeContext<'_>, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
-                $(self.$field = self.$field.rewrite_identities(ctx, map)?;)*
-                Ok(self)
-            }
-        }
-    };
-}
-graph!(AsmBrep; bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves, pcurves, procedural_surfaces, procedural_curves, edge_continuities, edge_ownerships, vertex_ownerships, face_sidedness, face_native_keys, tolerant_coedge_parameters, tolerant_edge_tails, tolerant_vertex_tails, mesh_surface_sentinels, transform_hints, body_native_keys, wire_topologies, attributes, unknowns, retained_kinds, stats, annotation_records, unbounded_faces, withheld, undecoded_procedural_curve_edges, approximated_procedural_curve_edges);
-impl RewriteIdentities for super::loss::RetainedKind {
-    fn visit_identity_references(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        _ctx: &DecodeContext<'_>,
-        _map: &mut IdentityMap<'_>,
-    ) -> Result<Self, CodecError> {
-        Ok(self)
-    }
-}
-graph!(Stats; missing_face_surface_kinds, unknown_surface_kinds, mesh_surface_faces, nurbs_surfaces, nurbs_curves, procedural_curve_kinds, undecoded_pcurve_kinds, partial_procedural_supports, helix_axes_assumed, other_record_kinds, unread_record_kinds, duplicate_record_indices, pcurve_tail_flags_dropped, pcurve_interval_fallbacks);
-graph!(flat UnboundedFace; face);
-graph!(flat AnnotationRecord; id);
-graph!(flat WithheldRecord; dropped, marked);
-graph!(flat UndecodedProceduralCurveEdge; edge);
-graph!(flat ApproximatedProceduralCurveEdge; edge);
+rewrite_fields!(AsmBrep; bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces, curves, pcurves, procedural_surfaces, procedural_curves, edge_continuities, edge_ownerships, vertex_ownerships, face_sidedness, face_native_keys, tolerant_coedge_parameters, tolerant_edge_tails, tolerant_vertex_tails, mesh_surface_sentinels, transform_hints, body_native_keys, wire_topologies, attributes, unknowns, retained_kinds, stats, annotation_records, unbounded_faces, withheld, undecoded_procedural_curve_edges, approximated_procedural_curve_edges);
+rewrite_scalar!(super::loss::RetainedKind);
+rewrite_fields!(Stats; missing_face_surface_kinds, unknown_surface_kinds, mesh_surface_faces, nurbs_surfaces, nurbs_curves, procedural_curve_kinds, undecoded_pcurve_kinds, partial_procedural_supports, helix_axes_assumed, other_record_kinds, unread_record_kinds, duplicate_record_indices, pcurve_tail_flags_dropped, pcurve_interval_fallbacks);
+rewrite_fields!(flat UnboundedFace; face);
+rewrite_fields!(flat AnnotationRecord; id);
+rewrite_fields!(flat WithheldRecord; dropped, marked);
+rewrite_fields!(flat UndecodedProceduralCurveEdge; edge);
+rewrite_fields!(flat ApproximatedProceduralCurveEdge; edge);

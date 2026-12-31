@@ -496,8 +496,8 @@ pub(super) fn trim(source: &mut Source<'_>) -> FeatureOperation {
     }
     FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
         targets: Some(targets),
+        method: tools.crossing_method(),
         tools,
-        method: None,
         kept,
     })))
 }

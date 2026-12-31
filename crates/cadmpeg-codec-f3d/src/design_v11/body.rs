@@ -1817,6 +1817,7 @@ fn split_body(extend: Option<bool>, source: &mut Source<'_>) -> Option<FeatureOp
     }
     let targets = source.members(Some(targets), "the target bodies");
     let tools = split_tool(tool, extend, method.is_some(), &mut source_settings, source);
+    let method = method.or_else(|| tools.crossing_method());
     Some(split(
         targets,
         tools,

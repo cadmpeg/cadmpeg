@@ -53,39 +53,25 @@ pub trait RewriteIdentities: Sized {
     /// False only when identity and text replacement cannot change this value.
     const HAS_IDENTITY_FIELDS: bool = true;
 
-    /// Visit borrowed typed references without projecting a value tree.
-    /// Scalar owners expose no references. Each record and enum level of
-    /// the walk charges one level of nesting depth; containers (options,
-    /// sequences, arrays, maps, boxes, tuples) charge none, since a type
-    /// can contain itself only through a record or an enum.
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError>;
-
-    /// Visit borrowed typed references together with the expected [`ReferenceKind`].
-    ///
-    /// External impls outside `cadmpeg-ir` inherit the default fallback, which
-    /// reports [`ReferenceKind::Any`]. Every `cadmpeg-ir` arena type and id
-    /// wrapper overrides this method so validators receive the exact kind.
+    /// Visit borrowed typed references together with the expected
+    /// [`ReferenceKind`], without projecting a value tree. Scalar owners expose
+    /// no references. Each record and enum level of the walk charges one level
+    /// of nesting depth; containers (options, sequences, arrays, maps, boxes,
+    /// tuples) charge none, since a type can contain itself only through a
+    /// record or an enum.
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str, ReferenceKind) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_identity_references(ctx, &mut |id| visitor(id, ReferenceKind::Any))
-    }
+    ) -> Result<(), CodecError>;
 
-    /// Visit borrowed state-local member identities: the historical bodies,
-    /// faces, edges, and vertices that `visit_identity_references` leaves out.
-    /// Owners without such members expose none.
-    fn visit_local_members(
+    /// [`Self::visit_typed_references`] without the expected kind.
+    fn visit_identity_references(
         &self,
-        _ctx: &DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        Ok(())
+        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
     }
 
     /// Return the rewritten value or the original resource refusal.
@@ -392,13 +378,6 @@ impl<'ctx> IdentityMap<'ctx> {
 }
 
 impl RewriteIdentities for crate::ids::Identity {
-    fn visit_identity_references(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        visitor(self.as_str())
-    }
     fn visit_typed_references(
         &self,
         _ctx: &DecodeContext<'_>,
@@ -416,13 +395,6 @@ impl RewriteIdentities for crate::ids::Identity {
 }
 
 impl RewriteIdentities for crate::ids::NativeId {
-    fn visit_identity_references(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
     fn visit_typed_references(
         &self,
         _ctx: &DecodeContext<'_>,
@@ -440,23 +412,7 @@ impl RewriteIdentities for crate::ids::NativeId {
     }
 }
 
-macro_rules! rewrite_scalars {
-    ($($type:ty),* $(,)?) => {$(
-        impl RewriteIdentities for $type {
-            const HAS_IDENTITY_FIELDS: bool = false;
-            fn visit_identity_references(&self, _ctx: &DecodeContext<'_>, _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                Ok(())
-            }
-            fn visit_typed_references(&self, _ctx: &DecodeContext<'_>, _visitor: &mut dyn FnMut(&str, ReferenceKind) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                Ok(())
-            }
-            fn rewrite_identities(self, _ctx: &DecodeContext<'_>, _map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {
-                Ok(self)
-            }
-        }
-    )*};
-}
-rewrite_scalars!(
+rewrite_scalar!(
     bool,
     char,
     u8,
@@ -478,13 +434,6 @@ rewrite_scalar!([const N: usize] crate::scalar::FiniteVector<N>);
 rewrite_scalar!([const N: usize] crate::scalar::NonzeroVector<N>);
 
 impl RewriteIdentities for String {
-    fn visit_identity_references(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
     fn visit_typed_references(
         &self,
         _ctx: &DecodeContext<'_>,
@@ -503,13 +452,6 @@ impl RewriteIdentities for String {
 
 impl<T: RewriteIdentities> RewriteIdentities for Option<T> {
     const HAS_IDENTITY_FIELDS: bool = T::HAS_IDENTITY_FIELDS;
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -517,16 +459,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Option<T> {
     ) -> Result<(), CodecError> {
         if let Some(value) = self {
             value.visit_typed_references(ctx, visitor)?;
-        }
-        Ok(())
-    }
-    fn visit_local_members(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        if let Some(value) = self {
-            value.visit_local_members(ctx, visitor)?;
         }
         Ok(())
     }
@@ -544,13 +476,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Option<T> {
 
 impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
     const HAS_IDENTITY_FIELDS: bool = T::HAS_IDENTITY_FIELDS;
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -558,16 +483,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
     ) -> Result<(), CodecError> {
         for value in self {
             value.visit_typed_references(ctx, visitor)?;
-        }
-        Ok(())
-    }
-    fn visit_local_members(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        for value in self {
-            value.visit_local_members(ctx, visitor)?;
         }
         Ok(())
     }
@@ -589,13 +504,6 @@ impl<T: RewriteIdentities> RewriteIdentities for Vec<T> {
 
 impl<T: RewriteIdentities, const N: usize> RewriteIdentities for [T; N] {
     const HAS_IDENTITY_FIELDS: bool = T::HAS_IDENTITY_FIELDS;
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -603,16 +511,6 @@ impl<T: RewriteIdentities, const N: usize> RewriteIdentities for [T; N] {
     ) -> Result<(), CodecError> {
         for value in self {
             value.visit_typed_references(ctx, visitor)?;
-        }
-        Ok(())
-    }
-    fn visit_local_members(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        for value in self {
-            value.visit_local_members(ctx, visitor)?;
         }
         Ok(())
     }
@@ -648,13 +546,6 @@ pub(crate) fn rewrite_options<K: Ord, V: RewriteIdentities>(
 
 impl<K: RewriteIdentities + Ord, V: RewriteIdentities> RewriteIdentities for BTreeMap<K, V> {
     const HAS_IDENTITY_FIELDS: bool = K::HAS_IDENTITY_FIELDS || V::HAS_IDENTITY_FIELDS;
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
@@ -663,17 +554,6 @@ impl<K: RewriteIdentities + Ord, V: RewriteIdentities> RewriteIdentities for BTr
         for (key, value) in self {
             key.visit_typed_references(ctx, visitor)?;
             value.visit_typed_references(ctx, visitor)?;
-        }
-        Ok(())
-    }
-    fn visit_local_members(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        for (key, value) in self {
-            key.visit_local_members(ctx, visitor)?;
-            value.visit_local_members(ctx, visitor)?;
         }
         Ok(())
     }
@@ -697,13 +577,6 @@ impl<K: RewriteIdentities + Ord, V: RewriteIdentities> RewriteIdentities for BTr
 mod tests;
 
 impl RewriteIdentities for cadmpeg_core::text::NonBlankString {
-    fn visit_identity_references(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
     fn visit_typed_references(
         &self,
         _ctx: &DecodeContext<'_>,
@@ -721,31 +594,16 @@ impl RewriteIdentities for cadmpeg_core::text::NonBlankString {
         Self::new(text).ok_or_else(|| CodecError::malformed("rewritten text must be nonblank"))
     }
 }
-rewrite_scalars!(std::num::NonZeroI64, std::num::NonZeroU32);
+rewrite_scalar!(std::num::NonZeroI64, std::num::NonZeroU32);
 
 impl<T: RewriteIdentities> RewriteIdentities for Box<T> {
     const HAS_IDENTITY_FIELDS: bool = T::HAS_IDENTITY_FIELDS;
-    fn visit_identity_references(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-    }
     fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
         visitor: &mut dyn FnMut(&str, ReferenceKind) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         self.as_ref().visit_typed_references(ctx, visitor)?;
-        Ok(())
-    }
-    fn visit_local_members(
-        &self,
-        ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        self.as_ref().visit_local_members(ctx, visitor)?;
         Ok(())
     }
     fn rewrite_identities(
@@ -763,17 +621,9 @@ macro_rules! rewrite_tuple {
     ($($type:ident: $field:ident),*) => {
         impl<$($type: RewriteIdentities),*> RewriteIdentities for ($($type,)*) {
             const HAS_IDENTITY_FIELDS: bool = false $(|| $type::HAS_IDENTITY_FIELDS)*;
-            fn visit_identity_references(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-            }
             fn visit_typed_references(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str, ReferenceKind) -> Result<(), CodecError>) -> Result<(), CodecError> {
                 let ($($field,)*) = self;
                 $($field.visit_typed_references(ctx, visitor)?;)*
-                Ok(())
-            }
-            fn visit_local_members(&self, ctx: &DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>) -> Result<(), CodecError> {
-                let ($($field,)*) = self;
-                $($field.visit_local_members(ctx, visitor)?;)*
                 Ok(())
             }
             fn rewrite_identities(self, ctx: &DecodeContext<'_>, map: &mut IdentityMap<'_>) -> Result<Self, CodecError> {

@@ -11,6 +11,7 @@ use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::transform::Transform;
 
 use crate::ast::{BinaryOp, CallArg, Expr, FormalParam, ListCompElem, UnaryOp};
 
@@ -1083,12 +1084,8 @@ impl Mat4 {
         let nx = normal[0] / norm;
         let ny = normal[1] / norm;
         let nz = normal[2] / norm;
-        Self::from_rows([
-            [1.0 - 2.0 * nx * nx, -2.0 * nx * ny, -2.0 * nx * nz, 0.0],
-            [-2.0 * ny * nx, 1.0 - 2.0 * ny * ny, -2.0 * ny * nz, 0.0],
-            [-2.0 * nz * nx, -2.0 * nz * ny, 1.0 - 2.0 * nz * nz, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ])
+        let through_zero = Point3::new(0.0, 0.0, 0.0);
+        Self::from_rows(Transform::reflection(through_zero, Vector3::new(nx, ny, nz))?.rows())
     }
 
     /// `OpenSCAD` `rotate([rx, ry, rz])` in degrees: `Rz(rz) * Ry(ry) * Rx(rx)`.

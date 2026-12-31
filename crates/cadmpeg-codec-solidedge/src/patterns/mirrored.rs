@@ -151,13 +151,8 @@ fn mirrored_layout(
             .as_ref()
             .ok_or_else(|| "the pattern direction is unresolved".to_owned())?
             .as_raw();
-        let across = 2.0 * direction.dot(normal);
-        let resolved = UnitVector3::normalized(Vector3::new(
-            across.mul_add(-normal.x, direction.x),
-            across.mul_add(-normal.y, direction.y),
-            across.mul_add(-normal.z, direction.z),
-        ))
-        .ok_or_else(|| "the mirrored direction is invalid".to_owned())?;
+        let resolved = UnitVector3::normalized(direction.reflected(normal))
+            .ok_or_else(|| "the mirrored direction is invalid".to_owned())?;
         Ok(LinearRun {
             direction: Construction {
                 resolved: Some(resolved),

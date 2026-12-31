@@ -193,10 +193,9 @@ impl Inputs<'_> {
             "chamfer" => self.chamfer(record),
             "shell" => self.shell(record),
             "move" => self.motion(record),
-            "remove" => Some(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                retain: Some(Retention::DeleteSelected),
-                ..DeleteBodies::new(self.bodies(record.get("bodies")?)?)
-            }))),
+            "remove" => Some(FeatureOperation::DeleteBodies(Box::new(
+                DeleteBodies::delete_selected(self.bodies(record.get("bodies")?)?),
+            ))),
             "combine" => Some(FeatureOperation::Combine(Box::new(Combine {
                 target: Some(self.bodies(record.get("target")?)?),
                 op: Some(make::boolean_op(record)?),

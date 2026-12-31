@@ -229,6 +229,23 @@ impl Transform {
         FiniteReal::admit(rows).map(Self::from_finite_rows)
     }
 
+    /// The reflection in the plane through `origin` with the unit normal
+    /// `normal`.
+    #[must_use]
+    pub fn reflection(origin: Point3, normal: Vector3) -> Option<Self> {
+        let offset = 2.0 * (origin.x * normal.x + origin.y * normal.y + origin.z * normal.z);
+        let n: [f64; 3] = normal.into();
+        let mut rows = [[0.0; 4]; 3];
+        for (row, values) in rows.iter_mut().enumerate() {
+            for (column, value) in values.iter_mut().take(3).enumerate() {
+                let identity = if row == column { 1.0 } else { 0.0 };
+                *value = identity - 2.0 * n[row] * n[column];
+            }
+            values[3] = offset * n[row] + 0.0;
+        }
+        Self::affine(rows)
+    }
+
     /// The linear map that sends the x, y and z axes to `columns`.
     #[must_use]
     pub fn from_columns([x, y, z]: [Vector3; 3]) -> Option<Self> {

@@ -380,9 +380,6 @@ macro_rules! declare_topology {
         declare_home_rewrite!(Topology, $($field: $ty;)*);
 
         impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                self.visit_typed_references(ctx, &mut |id, _| visitor(id))
-            }
             fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, crate::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("nested topology references")?;
                 let mut local = std::collections::HashSet::new();

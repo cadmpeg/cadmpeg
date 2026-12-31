@@ -21,6 +21,7 @@ use super::ids::ContainerId;
 use super::refs::EntityRef;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
+use crate::ids::BodyId;
 
 /// A text `codec:name` (§2.7): a codec id, `:`, and a name that holds a
 /// character that is not white space. Build a compile-time name with
@@ -224,6 +225,37 @@ impl NameTable {
     #[must_use]
     pub fn into_entries(self) -> BTreeMap<EntityRef, NameEntry> {
         self.0
+    }
+
+    /// Names each body that the claims of exactly one feature produced by
+    /// that feature. A body that two features claim gets no name, and a name
+    /// that is there stays. Returns the bodies that it named.
+    pub fn name_produced_bodies(
+        &mut self,
+        claims: impl IntoIterator<Item = (BodyId, FeatureId)>,
+    ) -> Vec<BodyId> {
+        let mut producers = BTreeMap::<BodyId, Option<FeatureId>>::new();
+        for (body, feature) in claims {
+            producers
+                .entry(body)
+                .and_modify(|producer| {
+                    producer.take_if(|producer| *producer != feature);
+                })
+                .or_insert(Some(feature));
+        }
+        let mut named = Vec::new();
+        for (body, feature) in producers {
+            let Some(feature) = feature else { continue };
+            let entry = self
+                .0
+                .entry(EntityRef::Body(body.clone()))
+                .or_insert_with(NameEntry::new);
+            if entry.name.is_none() {
+                entry.name = Some(TopoName::made_body(feature, None));
+                named.push(body);
+            }
+        }
+        named
     }
 
     pub(crate) fn entries_mut(&mut self) -> &mut BTreeMap<EntityRef, NameEntry> {
@@ -437,6 +469,27 @@ impl TopoName {
             generator: None,
             index,
         }
+    }
+
+    /// The edge between `faces`, with the faces at its `ends`, without an
+    /// index. `None` where the two faces have one name, which every edge
+    /// beside that face would match.
+    #[must_use]
+    pub fn between(faces: [Self; 2], ends: BTreeSet<Self>) -> Option<Self> {
+        let [first, second] = faces;
+        (first != second).then(|| Self::Bounded {
+            faces: BTreeSet::from([first, second]),
+            ends,
+            index: None,
+        })
+    }
+
+    /// The vertex where `faces` meet, without an index. `None` where fewer
+    /// than `least` of the names differ.
+    #[must_use]
+    pub fn meeting(faces: impl IntoIterator<Item = Self>, least: usize) -> Option<Self> {
+        let faces = faces.into_iter().collect::<BTreeSet<_>>();
+        (faces.len() >= least).then_some(Self::Meeting { faces, index: None })
     }
 
     /// This name and every name nested in it, this name first.

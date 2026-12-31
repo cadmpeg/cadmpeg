@@ -378,7 +378,7 @@ fn surface_cut(reader: &mut Reader<'_>) -> SplitMode {
     SplitMode::ByTools {
         targets: Some(target.unwrap_or_else(|| reader.unread_picks("the trimmed or cut bodies"))),
         tools,
-        method: None,
+        method: Some(SplitMethod::Intersect),
         kept: kept.map(|reversed| Kept::Side {
             side: Dimension::Literal(reversed),
         }),
@@ -578,8 +578,8 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
             };
             SplitMode::ByTools {
                 targets: Some(targets),
+                method: tools.crossing_method(),
                 tools,
-                method: None,
                 kept,
             }
         }
@@ -614,8 +614,8 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
                 };
                 SplitMode::ByTools {
                     targets: Some(targets),
+                    method: tools.crossing_method(),
                     tools,
-                    method: None,
                     kept,
                 }
             }
@@ -813,20 +813,14 @@ fn resolved(value: Option<UnitVector3>, reader: &mut Reader<'_>) -> Construction
 fn scale_factors(record: &records::Feature) -> Option<ScaleFactors> {
     let text = record.properties.get("ScaleFactors")?;
     let mut parts = text.split(',').map(|part| part.parse::<f64>().ok());
-    let factor = |value: Option<f64>| NonZeroReal::new(value?).map(Dimension::Literal);
+    let factor = |value: Option<f64>| NonZeroReal::new(value?);
     let x = factor(parts.next()?)?;
     let y = factor(parts.next()?)?;
     let z = factor(parts.next()?)?;
-    if parts.next().is_some() {
-        return None;
-    }
-    if x == y && y == z {
-        return Some(ScaleFactors::Uniform(x));
-    }
-    Some(ScaleFactors::PerAxis {
-        factors: [Some(x), Some(y), Some(z)],
-        frame: None,
-    })
+    parts
+        .next()
+        .is_none()
+        .then(|| ScaleFactors::along_axes([x, y, z]))
 }
 
 /// The Origin feature before the feature of `reader`, which states the origin of the part.
@@ -904,14 +898,7 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
         }));
     }
     let mode = match body_copies(reader.record) {
-        Some(0) => Some(TransformMode::Move),
-        Some(count) => {
-            reader.unread("how the motion of a body move is divided over its copies");
-            Some(TransformMode::Copy {
-                count: Some(Dimension::Literal(count)),
-                divisions: None,
-            })
-        }
+        Some(count) => Some(super::body_move::copy_mode(&mut reader, count)),
         None if reader.record.properties.contains_key("Copies") => {
             reader.unread("the copies of a body move");
             None

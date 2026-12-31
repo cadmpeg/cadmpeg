@@ -237,10 +237,14 @@ pub(super) fn state(
             target,
             tools,
         } => body::combine(*kind, target, tools, &operation.combined),
-        Definition::TrimBody { target, tools } => {
-            Stated::partly_read(body::split(body::selection(target), body::selection(tools)))
+        Definition::TrimBody { target, tools } => Stated::partly_read(Split::by_geometry_tools(
+            body::selection(target),
+            body::selection(tools),
+            Some(SplitMethod::Intersect),
+        )),
+        Definition::TrimSheet => {
+            Stated::partly_read(Split::by_geometry_tools(unread(), unread(), None))
         }
-        Definition::TrimSheet => Stated::partly_read(body::split(unread(), unread())),
         Definition::DeleteBody { bodies } => body::of(bodies, body::delete(bodies)),
         Definition::ExtractBody { source } => {
             body::of(source, body::extract(body::selection(source)))

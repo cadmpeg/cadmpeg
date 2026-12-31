@@ -156,12 +156,8 @@ pub(super) type Parse = fn(&str, FaceCatalog<'_>) -> Option<TopoName>;
 /// The edge between the two faces that `name` lists.
 pub(super) fn parse_edge(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
     let (first, second) = name.split_once('|')?;
-    let faces = BTreeSet::from([parse_face(first, catalog)?, parse_face(second, catalog)?]);
-    (faces.len() == 2).then_some(TopoName::Bounded {
-        faces,
-        ends: BTreeSet::new(),
-        index: None,
-    })
+    let faces = [parse_face(first, catalog)?, parse_face(second, catalog)?];
+    TopoName::between(faces, BTreeSet::new())
 }
 
 pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {

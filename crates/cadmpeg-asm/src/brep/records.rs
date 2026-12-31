@@ -117,11 +117,11 @@ macro_rules! native_record {
         }
 
         impl cadmpeg_ir::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
+            fn visit_typed_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str, cadmpeg_ir::schema::rewrite::typed::ReferenceKind) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
                 let _depth = ctx.enter_nested("walk ASM native references")?;
                 self.source_namespace.visit($kind, self.record_index, visitor)?;
-                cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$entity, ctx, visitor)?;
-                $(cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.$field, ctx, visitor)?;)*
+                cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_typed_references(&self.$entity, ctx, visitor)?;
+                $(cadmpeg_ir::schema::rewrite::typed::RewriteIdentities::visit_typed_references(&self.$field, ctx, visitor)?;)*
                 Ok(())
             }
             fn rewrite_identities(mut self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut cadmpeg_ir::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {

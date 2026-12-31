@@ -398,7 +398,9 @@ pub fn mirrored_placement(
     seed: Transform,
     stored: Transform,
 ) -> Option<Transform> {
-    let reflected = reflection(plane)?.compose(seed).ok()?;
+    let reflected = Transform::reflection(plane.origin.get(), Vector3::from(plane.normal))?
+        .compose(seed)
+        .ok()?;
     let (reversed, about) = match orientation {
         None => return Some(reflected),
         Some(MirrorOrientation::SeedAxes { reversed, about }) => (*reversed, *about),
@@ -421,23 +423,9 @@ pub fn mirrored_placement(
     Some(copy.with_translation(FiniteVector3::new(origin + axis.scale(along))?))
 }
 
-fn reflection(plane: &PlaneValue) -> Option<Transform> {
-    let n = Vector3::from(plane.normal);
-    let origin = plane.origin.get();
-    let offset = 2.0 * (origin.x * n.x + origin.y * n.y + origin.z * n.z);
-    let component = |i: usize| [n.x, n.y, n.z][i];
-    let mut rows = [[0.0; 4]; 3];
-    for (row, values) in rows.iter_mut().enumerate() {
-        for (column, value) in values.iter_mut().take(3).enumerate() {
-            let identity = if row == column { 1.0 } else { 0.0 };
-            *value = identity - 2.0 * component(row) * component(column);
-        }
-        values[3] = offset * component(row);
-    }
-    Transform::affine(rows)
-}
-
-fn reversal(reversed: MirrorReversal) -> Option<Transform> {
+/// The reversal of the axes that `reversed` names, about the origin.
+#[must_use]
+pub fn reversal(reversed: MirrorReversal) -> Option<Transform> {
     let [x, y, z] = match reversed {
         MirrorReversal::X => [-1.0, 1.0, 1.0],
         MirrorReversal::Y => [1.0, -1.0, 1.0],

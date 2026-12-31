@@ -377,12 +377,13 @@ pub(crate) fn read_split(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     let Some(unresolved) = u_t.checked_add(u_tools) else {
         return emit_native_step(ctx, step, "unresolved reference count overflow");
     };
+    let tools = SplitTool::of(tools, None);
     StepOutcome::new(FeatureOperation::Split(Box::new(Split {
         native_options,
         ..Split::new(SplitMode::ByTools {
             targets: (!target_ids.is_empty()).then_some(targets),
-            tools: SplitTool::of(tools, None),
-            method: None,
+            method: tools.crossing_method(),
+            tools,
             kept: None,
         })
     })))

@@ -13,7 +13,7 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::transform::Transform;
@@ -59,14 +59,10 @@ impl Mirror {
                 if distance != 0.0 && scale.get() != 1.0 {
                     return None;
                 }
-                Transform::affine(std::array::from_fn(|row| {
-                    std::array::from_fn(|column| match normal.get(column) {
-                        Some(value) => {
-                            f64::from(u8::from(row == column)) - 2.0 * normal[row] * value
-                        }
-                        None => 2.0 * distance * normal[row] + 0.0,
-                    })
-                }))
+                Transform::reflection(
+                    Point3::from(normal.map(|value| distance * value)),
+                    normal.into(),
+                )
             }
         }
     }

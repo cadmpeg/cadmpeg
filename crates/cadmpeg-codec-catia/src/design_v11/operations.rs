@@ -135,8 +135,10 @@ fn feature_operation(
         Operation::Pattern => FeatureOperation::unresolved(OperationFamily::Pattern),
         Operation::Template => FeatureOperation::unresolved(OperationFamily::TemplateInstance),
         Operation::Boolean { kind, tool } => combine(*kind, tool.as_ref(), place)?,
-        Operation::Split => split(selections::own_body(place)?, place),
-        Operation::SurfaceSplit => split(unread(place), place),
+        Operation::Split => {
+            Split::by_geometry_tools(selections::own_body(place)?, unread(place), None)
+        }
+        Operation::SurfaceSplit => Split::by_geometry_tools(unread(place), unread(place), None),
         Operation::Trim => FeatureOperation::Split(Box::new(Split::new(SplitMode::Mutual {
             elements: unread(place),
             kept: None,
@@ -291,21 +293,6 @@ fn hole(place: Place<'_>) -> FeatureOperation {
             HoleShape::Bore(Bore::new()),
         )
     }))
-}
-
-fn split(
-    targets: cadmpeg_ir::design::selection::SetSelection,
-    place: Place<'_>,
-) -> FeatureOperation {
-    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
-        targets: Some(targets),
-        tools: SplitTool::Geometry {
-            tools: unread(place),
-            extend: None,
-        },
-        method: None,
-        kept: None,
-    })))
 }
 
 fn knit(solid: Option<Solidify>, boolean: Option<Boolean>, place: Place<'_>) -> FeatureOperation {

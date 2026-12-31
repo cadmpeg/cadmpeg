@@ -2245,13 +2245,6 @@ where
 }
 
 impl<P: CurvePole> crate::schema::rewrite::typed::RewriteIdentities for SplineCurve<P> {
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
     fn visit_typed_references(
         &self,
         _ctx: &cadmpeg_core::decode::DecodeContext<'_>,

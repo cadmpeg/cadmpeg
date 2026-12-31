@@ -185,28 +185,17 @@ impl StepOutputs {
             }
         }
 
-        let mut names = std::mem::take(&mut ir.design.names).into_entries();
-        for step in steps {
-            if import_step_ids.contains(&step.id) {
-                continue;
-            }
-            let Some(bodies) = step_outputs.get(&step.id) else {
-                continue;
-            };
-            let feature = step_feature_id(step.id);
-            for body_id in bodies {
-                if !current_set.contains(body_id) {
-                    continue;
-                }
-                let entry = names
-                    .entry(EntityRef::Body(body_id.clone()))
-                    .or_insert(NameEntry::new());
-                if entry.name.is_none() {
-                    entry.name = Some(TopoName::made_body(feature.clone(), None));
-                }
-            }
-        }
-        ir.design.names = NameTable::from(names);
+        let claims = steps
+            .iter()
+            .filter(|step| !import_step_ids.contains(&step.id))
+            .flat_map(|step| {
+                let feature = step_feature_id(step.id);
+                let bodies = step_outputs.get(&step.id).into_iter().flatten();
+                bodies
+                    .filter(|body| current_set.contains(*body))
+                    .map(move |body| (body.clone(), feature.clone()))
+            });
+        ir.design.names.name_produced_bodies(claims);
 
         {
             let scope = ir.scope_entry(scope_id);

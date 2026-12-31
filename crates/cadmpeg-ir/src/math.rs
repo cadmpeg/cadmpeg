@@ -108,6 +108,14 @@ impl Point3 {
         Vector3::new(self.x - origin.x, self.y - origin.y, self.z - origin.z)
     }
 
+    /// The mirror image of this point in the plane through `origin` with the
+    /// unit normal `normal`.
+    #[inline]
+    #[must_use]
+    pub fn reflected(self, origin: Point3, normal: Vector3) -> Point3 {
+        origin.translated(self.vector_from(origin).reflected(normal), 1.0)
+    }
+
     /// Point translated by `scale * vector`.
     #[inline]
     #[must_use]
@@ -191,6 +199,19 @@ impl Vector3 {
         self.x.portable_hypot(self.y).portable_hypot(self.z)
     }
 
+    /// The mirror image of this direction in a plane with the unit normal
+    /// `normal`.
+    #[inline]
+    #[must_use]
+    pub fn reflected(self, normal: Vector3) -> Vector3 {
+        let along = 2.0 * (self.x * normal.x + self.y * normal.y + self.z * normal.z);
+        Vector3::new(
+            self.x - along * normal.x,
+            self.y - along * normal.y,
+            self.z - along * normal.z,
+        )
+    }
+
     /// Vector scaled by a factor.
     #[inline]
     #[must_use]
@@ -251,6 +272,17 @@ impl From<Point2> for [f64; 2] {
 }
 
 impl Point2 {
+    /// The mirror image of this point in the line through `on` with the unit
+    /// direction `along`.
+    #[must_use]
+    pub fn reflected(self, on: Point2, along: Point2) -> Point2 {
+        let across = along.u * (self.v - on.v) - along.v * (self.u - on.u);
+        Point2::new(
+            (2.0 * along.v).mul_add(across, self.u),
+            (-2.0 * along.u).mul_add(across, self.v),
+        )
+    }
+
     /// Construct a 2D parameter point.
     pub fn new(u: f64, v: f64) -> Self {
         Point2 { u, v }

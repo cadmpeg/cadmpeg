@@ -1040,8 +1040,7 @@ fn write_dependency_identities(settings: &mut NativeOptions, identities: &Depend
 /// Name each body that one typed feature of the first `current` timeline
 /// members makes by that feature (§5.7).
 fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
-    let mut producers = BTreeMap::new();
-    for (source, feature) in sources
+    let produced = sources
         .features
         .iter()
         .zip(&ir.design.features)
@@ -1053,28 +1052,12 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
                     | FeatureOperation::Revolve(_)
                     | FeatureOperation::Sweep(_)
             )
-        })
-    {
-        for body in &source.outputs {
-            cadmpeg_core::decode::insert_unique_with(&mut producers, body.clone(), || {
-                Some(feature.id.clone())
-            });
-        }
-    }
-    let mut entries = ir.design.names.entries().clone();
-    for (body, producer) in producers {
-        let Some(feature) = producer else { continue };
-        entries.insert(
-            cadmpeg_ir::design::refs::EntityRef::Body(body),
-            cadmpeg_ir::design::names::NameEntry {
-                name: Some(cadmpeg_ir::design::names::TopoName::made_body(
-                    feature, None,
-                )),
-                ..cadmpeg_ir::design::names::NameEntry::new()
-            },
-        );
-    }
-    ir.design.names = entries.into();
+        });
+    let claims = produced.flat_map(|(source, feature)| {
+        let outputs = source.outputs.iter();
+        outputs.map(|body| (body.clone(), feature.id.clone()))
+    });
+    ir.design.names.name_produced_bodies(claims);
 }
 
 fn install_scope(

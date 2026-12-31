@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::design::ops::assembly::{reversal, MirrorReversal};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::transform::Transform;
@@ -631,30 +632,10 @@ fn mirror(object: &str, owned: &[&PropertyRecord]) -> Option<(ComponentMirror, L
     }
     let origin = vector(property("Base")?)?;
     let normal = UnitVector3::normalized(vector(property("Normal")?)?)?;
-    let n = normal.as_raw();
-    let distance = 2.0 * (origin.x * n.x + origin.y * n.y + origin.z * n.z);
-    let half_turn = FiniteFrame::try_from([
-        [
-            2.0 * n.x * n.x - 1.0,
-            2.0 * n.x * n.y,
-            2.0 * n.x * n.z,
-            distance * n.x,
-        ],
-        [
-            2.0 * n.y * n.x,
-            2.0 * n.y * n.y - 1.0,
-            2.0 * n.y * n.z,
-            distance * n.y,
-        ],
-        [
-            2.0 * n.z * n.x,
-            2.0 * n.z * n.y,
-            2.0 * n.z * n.z - 1.0,
-            distance * n.z,
-        ],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-    .ok()?;
+    let origin = Point3::new(origin.x, origin.y, origin.z);
+    let over = Transform::reflection(origin, *normal.as_raw())?;
+    let half_turn = over.compose(reversal(MirrorReversal::All)?).ok()?;
+    let half_turn = FiniteFrame::try_from(half_turn.rows()).ok()?;
     let link = LinkOccurrence {
         container: crate::native::ContainerNode {
             members: Vec::new(),

@@ -86,20 +86,7 @@ pub(super) fn motion(
         reader.out.body_move_angles.push(reader.feature.id.clone());
         resolved.map(TransformStep::Fixed).into_iter().collect()
     };
-    let mode = match motion.copies {
-        None => TransformMode::Move,
-        Some(count) => {
-            // One copy takes the whole motion.
-            let divisions = (count == 1).then_some(Dimension::Literal(1));
-            if divisions.is_none() {
-                reader.unread("how the motion of a body move is divided over its copies");
-            }
-            TransformMode::Copy {
-                count: Some(Dimension::Literal(count)),
-                divisions,
-            }
-        }
-    };
+    let mode = copy_mode(reader, motion.copies.unwrap_or(0));
     (
         Transformation {
             steps,
@@ -403,4 +390,17 @@ fn turns(motion: &BodyMotion) -> Option<Turns> {
         rows.map(|row| times(row, &turn))
     });
     agree(&composed, &motion.rotation).then_some(Turns { center, axes })
+}
+
+/// The mode of a body move or scale of `count` copies. One copy takes the
+/// whole motion.
+pub(super) fn copy_mode(reader: &mut Reader<'_>, count: u32) -> TransformMode {
+    let mut mode = TransformMode::of_copies(count);
+    if let TransformMode::Copy { divisions, .. } = &mut mode {
+        *divisions = (count == 1).then_some(Dimension::Literal(1));
+        if divisions.is_none() {
+            reader.unread("how the motion of a body move is divided over its copies");
+        }
+    }
+    mode
 }

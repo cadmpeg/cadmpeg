@@ -573,22 +573,25 @@ pub(crate) fn qualify_tags(
 }
 
 impl RewriteIdentities for Brep {
-    fn visit_identity_references(
+    fn visit_typed_references(
         &self,
         ctx: &DecodeContext<'_>,
-        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+        visitor: &mut dyn FnMut(
+            &str,
+            cadmpeg_ir::schema::rewrite::typed::ReferenceKind,
+        ) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
         let _depth = ctx.enter_nested("walk F3D BREP typed references")?;
 
-        self.asm.visit_identity_references(ctx, visitor)?;
+        self.asm.visit_typed_references(ctx, visitor)?;
         self.sketch_curve_links
-            .visit_identity_references(ctx, visitor)?;
+            .visit_typed_references(ctx, visitor)?;
         self.persistent_design_links
-            .visit_identity_references(ctx, visitor)?;
+            .visit_typed_references(ctx, visitor)?;
         self.persistent_subentity_tags
-            .visit_identity_references(ctx, visitor)?;
+            .visit_typed_references(ctx, visitor)?;
         self.creation_timestamps
-            .visit_identity_references(ctx, visitor)
+            .visit_typed_references(ctx, visitor)
     }
     fn rewrite_identities(
         mut self,

@@ -42,7 +42,7 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult], bodies: &HashMa
         .iter()
         .map(|body| body.id.clone())
         .collect::<std::collections::HashSet<_>>();
-    let mut claims = BTreeMap::new();
+    let mut claims = Vec::new();
     for result in results {
         let [wrapper] = result.bodies.as_slice() else {
             continue;
@@ -74,26 +74,12 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult], bodies: &HashMa
             .iter()
             .position(|member| member == &Member::Feature(feature.id.clone()));
         if placed.is_some_and(|index| index <= end) {
-            cadmpeg_core::decode::insert_unique(&mut claims, body.clone(), &feature.id);
+            claims.push((body.clone(), feature.id.clone()));
         }
     }
-    let mut named = BTreeMap::new();
-    for (body, feature) in claims {
-        let Some(feature) = feature else {
-            continue;
-        };
-        let entity = EntityRef::Body(body.clone());
-        if !held.contains(&body) || ir.design.names.entries().contains_key(&entity) {
-            continue;
-        }
-        named.insert(
-            entity,
-            NameEntry {
-                name: Some(TopoName::made_body(feature.clone(), None)),
-                ..NameEntry::new()
-            },
-        );
-    }
+    claims.retain(|(body, _)| held.contains(body));
+    let mut names = ir.design.names.clone();
+    let named = names.name_produced_bodies(claims);
     if named.is_empty() {
         return;
     }
@@ -101,22 +87,21 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult], bodies: &HashMa
         let Some(content) = evaluation.content.as_mut() else {
             continue;
         };
-        for entity in named.keys() {
-            let EntityRef::Body(body) = entity else {
-                continue;
-            };
+        for body in &named {
             if content
                 .delta
                 .removed
                 .contains(&RecordRef::Body(body.clone()))
             {
-                content.delta.names.entry(entity.clone()).or_insert(None);
+                content
+                    .delta
+                    .names
+                    .entry(EntityRef::Body(body.clone()))
+                    .or_insert(None);
             }
         }
     }
-    let mut entries = ir.design.names.entries().clone();
-    entries.extend(named);
-    ir.design.names = entries.into();
+    ir.design.names = names;
 }
 
 #[cfg(test)]

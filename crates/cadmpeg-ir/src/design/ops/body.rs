@@ -21,7 +21,7 @@ use crate::design::construction::{kinds, Construction, ConstructionInput};
 use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
 use crate::design::ids::{FeatureId, ParameterId};
-use crate::design::names::InstanceIndex;
+use crate::design::names::{InstanceIndex, NameKind};
 use crate::design::ops::shared::{
     Alignment, JointConnector, JointKind, Locus, PatternLayout, ToolDisposition,
 };
@@ -420,6 +420,27 @@ pub enum SplitMode {
     },
 }
 
+impl Split {
+    /// A cut of `targets` by the geometry of `tools`, which does not state the
+    /// kept pieces or whether the cut continues past a tool.
+    #[must_use]
+    pub fn by_geometry_tools(
+        targets: SetSelection,
+        tools: SetSelection,
+        method: Option<SplitMethod>,
+    ) -> FeatureOperation {
+        FeatureOperation::Split(Box::new(Self::new(SplitMode::ByTools {
+            targets: Some(targets),
+            tools: SplitTool::Geometry {
+                tools,
+                extend: None,
+            },
+            method,
+            kept: None,
+        })))
+    }
+}
+
 /// The tools of a split.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -448,6 +469,30 @@ pub enum SplitTool {
 }
 
 impl SplitTool {
+    /// `Intersect`, the one way in which a plane or a surface can cut: the
+    /// tools are a plane, or faces, bodies, datum and origin planes. `None`
+    /// where a tool is a curve or a sketch, which can also project, or where
+    /// the tools were not read.
+    #[must_use]
+    pub fn crossing_method(&self) -> Option<SplitMethod> {
+        let crosses = match self {
+            Self::Plane(_) => true,
+            Self::Geometry { tools, .. } => match &tools.picks {
+                Picks::Named(picks) => picks.as_slice().iter().all(|pick| match &pick.target {
+                    PickTarget::Datum { .. } | PickTarget::Principal { .. } => true,
+                    PickTarget::Entity(name) => matches!(
+                        name.kind(),
+                        Some(NameKind::Body | NameKind::Face | NameKind::Surface)
+                    ),
+                    _ => false,
+                }),
+                _ => false,
+            },
+            Self::Silhouette(_) => false,
+        };
+        crosses.then_some(SplitMethod::Intersect)
+    }
+
     /// The pick of `tools` where they are one datum or origin plane alone,
     /// which is a plane tool and no tool geometry.
     #[must_use]
@@ -668,6 +713,17 @@ pub struct DeleteBodies {
     pub source_settings: NativeOptions,
 }
 
+impl DeleteBodies {
+    /// The deletion of the selected `bodies`.
+    #[must_use]
+    pub fn delete_selected(bodies: SetSelection) -> Self {
+        Self {
+            retain: Some(Retention::DeleteSelected),
+            ..Self::new(bodies)
+        }
+    }
+}
+
 /// Which bodies a removal removes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -779,6 +835,21 @@ pub enum TransformMode {
         )]
         divisions: Option<Dimension<u32>>,
     },
+}
+
+impl TransformMode {
+    /// The mode that a stored copy count states: no copy moves the bodies.
+    /// The division of the motion among the copies is not stated.
+    #[must_use]
+    pub const fn of_copies(count: u32) -> Self {
+        match count {
+            0 => Self::Move,
+            count => Self::Copy {
+                count: Some(Dimension::Literal(count)),
+                divisions: None,
+            },
+        }
+    }
 }
 
 /// A transformation: steps applied in order.
@@ -933,6 +1004,22 @@ pub enum ScaleFactors {
         )]
         frame: Option<Box<Construction<kinds::Frame>>>,
     },
+}
+
+impl ScaleFactors {
+    /// The factors along the x, y, and z axes of no stated frame: three equal
+    /// factors are one uniform factor.
+    #[must_use]
+    pub fn along_axes([x, y, z]: [NonZeroReal; 3]) -> Self {
+        if x == y && y == z {
+            Self::Uniform(Dimension::Literal(x))
+        } else {
+            Self::PerAxis {
+                factors: [x, y, z].map(|factor| Some(Dimension::Literal(factor))),
+                frame: None,
+            }
+        }
+    }
 }
 
 /// Faces moved rigidly by a transformation.

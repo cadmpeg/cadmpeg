@@ -206,11 +206,8 @@ impl<'a> Reader<'a> {
             }
             WalkedEntity::Vertex(lists) => {
                 let names = lists.iter().map(|list| self.name(list));
-                let faces = names.collect::<Option<BTreeSet<_>>>()?;
-                if faces.len() < VERTEX_FACES {
-                    return None;
-                }
-                (TopoName::Meeting { faces, index: None }, lists)
+                let faces = names.collect::<Option<Vec<_>>>()?;
+                (TopoName::meeting(faces, VERTEX_FACES)?, lists)
             }
         };
         let mut picked = Picked::new(PickTarget::Entity(name));
@@ -243,23 +240,26 @@ impl<'a> Reader<'a> {
             let named = |lists: &mut dyn Iterator<Item = &Vec<u32>>| {
                 lists.map(|list| self.name(list)).collect::<Option<_>>()
             };
-            (ends.len() == 2).then_some(TopoName::Bounded {
-                faces: named(&mut sides.iter())?,
-                ends: named(&mut ends.iter().filter(held))?,
-                index: None,
-            })
+            let [first, second] = sides else {
+                return None;
+            };
+            let faces = [self.name(first)?, self.name(second)?];
+            (ends.len() == 2).then_some(())?;
+            TopoName::between(faces, named(&mut ends.iter().filter(held))?)
         })
     }
 
     fn between_faces(&self, hops: &[WalkedFaceHop]) -> Option<TopoName> {
         let (sides, ends) = hops.split_at_checked(2)?;
-        let sides = sides.iter().map(|hop| self.identity_name(hop));
+        let [first, second] = sides else {
+            return None;
+        };
+        let faces = [self.identity_name(first)?, self.identity_name(second)?];
         let ends = ends.iter().filter(|hop| !hop.names_edge());
-        Some(TopoName::Bounded {
-            faces: sides.collect::<Option<_>>()?,
-            ends: ends.filter_map(|hop| self.identity_name(hop)).collect(),
-            index: None,
-        })
+        TopoName::between(
+            faces,
+            ends.filter_map(|hop| self.identity_name(hop)).collect(),
+        )
     }
 
     fn made_by(&self, kind: NameKind, list: &[u32]) -> Option<Picked> {
@@ -559,10 +559,9 @@ impl<'a> Reader<'a> {
     pub(super) fn meeting<O: MemberOrder>(&mut self, faces: &[Vec<u32>]) -> Option<Selection<O>> {
         let names = faces.iter().map(|list| self.name(list));
         let target = names
-            .collect::<Option<BTreeSet<_>>>()
-            .map_or(PickTarget::Native { within: None }, |faces| {
-                PickTarget::Entity(TopoName::Meeting { faces, index: None })
-            });
+            .collect::<Option<Vec<_>>>()
+            .and_then(|faces| TopoName::meeting(faces, VERTEX_FACES))
+            .map_or(PickTarget::Native { within: None }, PickTarget::Entity);
         let mut picked = Picked::new(target);
         picked.native = Some(native(&faces.concat()));
         let picks = named(std::iter::once(Some(picked)))?;
@@ -903,19 +902,12 @@ fn bounded_edge(
     if !matches!(ends.len(), 0 | 2) {
         return None;
     }
-    let faces = [first, second]
-        .into_iter()
-        .map(|list| name(list))
-        .collect::<Option<BTreeSet<_>>>()?;
+    let faces = [name(first)?, name(second)?];
     let ends = ends
         .iter()
         .map(|list| name(list))
         .collect::<Option<BTreeSet<_>>>()?;
-    Some(TopoName::Bounded {
-        faces,
-        ends,
-        index: None,
-    })
+    TopoName::between(faces, ends)
 }
 
 struct PlacedSketch<'a> {
