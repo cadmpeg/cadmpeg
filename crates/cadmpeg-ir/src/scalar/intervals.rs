@@ -65,6 +65,12 @@ impl ParameterInterval {
         [FiniteReal(start), FiniteReal(end)]
     }
 
+    /// The parameter of the interval nearest `value`.
+    #[must_use]
+    pub fn nearest(self, value: FiniteReal) -> FiniteReal {
+        self.project(ExtendedReal::from_finite(value))
+    }
+
     #[inline]
     #[must_use]
     pub(crate) fn project(self, value: ExtendedReal) -> FiniteReal {

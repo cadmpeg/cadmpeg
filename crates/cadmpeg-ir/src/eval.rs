@@ -2358,7 +2358,7 @@ pub fn inversion_step(
         return None;
     }
     let next = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)?;
-    Some(window.project(ExtendedReal::from_finite(next)))
+    Some(window.nearest(next))
 }
 
 /// The span between the two boundaries that holds `parameter`.

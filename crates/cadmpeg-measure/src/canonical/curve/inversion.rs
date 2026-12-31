@@ -20,7 +20,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::{ExtendedReal, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 
 use crate::canonical::column::{cubic_degree, curve_knot_span, knots_domain, CurveSpanPower};
@@ -221,7 +221,7 @@ impl<'curve> CurveInverter<'curve> {
         if degree == 0 || !point.is_finite() {
             return Ok(Search::Witness(None));
         }
-        let seed = domain.project(ExtendedReal::from_finite(seed));
+        let seed = domain.nearest(seed);
         if matches!(curve.pole_rows(), NurbsPoles3::Polynomial { .. }) {
             let seed_hit = match self.fast_position_distance(seed, point, tolerance, 0.0) {
                 Some(_) => false,
@@ -385,7 +385,7 @@ impl<'curve> CurveInverter<'curve> {
         boundaries: &[FiniteReal],
     ) -> Result<Search, ResourceLimit> {
         let window = parameter_interval_containing(boundaries, seed).unwrap_or(domain);
-        let mut parameter = window.project(ExtendedReal::from_finite(seed));
+        let mut parameter = window.nearest(seed);
         let upper = domain.endpoints()[1];
         for _ in 0..MAX_CURVE_PARAMETER_NEWTON_ITERATIONS {
             let fast = self
