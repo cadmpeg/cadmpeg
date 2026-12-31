@@ -12,6 +12,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::design::regions::linear_form::Side;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::{
     analytic::{unsigned::UnsignedChart, ConeSurface},
     nurbs::{arc::RationalArc, NurbsCurve, NurbsPoleGrid, NurbsSurface},
@@ -251,10 +252,7 @@ pub(crate) fn curve_is_supported(curve: &CurveGeometry, supports_operator_3d: bo
 }
 
 pub(crate) fn knot_domain(degree: u32, knots: &[f64], count: usize) -> Option<[f64; 2]> {
-    let degree = usize::try_from(degree).ok()?;
-    let start = *knots.get(degree)?;
-    let end = *knots.get(count)?;
-    (start < end).then_some([start, end])
+    nurbs_pcurve_parameter_domain(degree, knots, count).map(|domain| domain.endpoints())
 }
 
 fn leaf_curve_is_supported(curve: &SolvedCurveGeometry, supports_operator_3d: bool) -> bool {

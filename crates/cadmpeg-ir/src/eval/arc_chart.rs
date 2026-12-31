@@ -11,6 +11,7 @@
 use super::{admission::EvaluationAdmission, decode::pcurve_uv, finite_or_refusal};
 use crate::eval::approximation::follow_spans;
 use crate::geometry::nurbs::arc::RationalArc;
+use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use crate::geometry::placement::placed_pcurve;
@@ -810,10 +811,8 @@ fn coordinates(point: Point2) -> [f64; 2] {
 }
 
 fn knot_domain(curve: &PcurveNurbs) -> Option<[f64; 2]> {
-    let knots = curve.knots().as_slice();
-    let degree = usize::try_from(curve.degree()).ok()?;
-    let [start, end] = [*knots.get(degree)?, *knots.get(curve.pole_rows().count())?];
-    (start < end).then_some([start, end])
+    nurbs_pcurve_parameter_domain(curve.degree(), curve.knots(), curve.pole_rows().count())
+        .map(|domain| domain.endpoints())
 }
 
 #[cfg(test)]
