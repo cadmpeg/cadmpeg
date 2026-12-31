@@ -137,13 +137,7 @@ fn read_operands<'a>(
     has_removal: bool,
     types: &StreamTypes<'_>,
 ) -> Option<Operands<'a>> {
-    let has_type = |index: NonZeroU32, guid: &str| {
-        types
-            .get(u64::from(index.get()))
-            .is_some_and(|(registered, version)| {
-                version == 0 && registered.eq_ignore_ascii_case(guid)
-            })
-    };
+    let has_type = |index: NonZeroU32, guid: &str| types.is_typed(u64::from(index.get()), guid, 0);
     let removal = if has_removal {
         let first = ReferenceList::read(&mut view, types, |_| true)?;
         let second = ReferenceList::read(&mut view, types, |_| true)?;

@@ -28,6 +28,7 @@ use crate::layout::{
     recipe_selection_v3_prefix as selection_v3,
 };
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
@@ -37,7 +38,6 @@ use cadmpeg_f3d_native::records::feature::geometric_relationship::{LOCATOR_TYPE,
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -80,7 +80,7 @@ impl LimitPlaces {
     }
 
     pub(crate) fn same_component(&self) -> bool {
-        same(&self.own.context, &self.target.context)
+        self.own.context.same_guid(&self.target.context)
     }
 
     fn apart(&self) -> bool {
@@ -145,7 +145,7 @@ pub(crate) fn bind_extrude_profiles(
     let groups = ScopeGroups::of(groups);
     for extrusion in extrusions {
         let own = groups.of_scope(extrusion.scope).iter();
-        let Some(group) = sole(own.filter(|group| selects_profile(group))) else {
+        let Some(group) = exactly_one(own.filter(|group| selects_profile(group))) else {
             continue;
         };
         extrusion.profile_places = profiles
@@ -203,10 +203,6 @@ fn selects_limit(group: &DesignConstructionOperandGroup) -> bool {
 
 pub(crate) fn selects_profile(group: &DesignConstructionOperandGroup) -> bool {
     group.role() == DesignOperandRole::PROFILE && !group.members().is_empty()
-}
-
-fn same(left: &DesignRelaxedGuidText, right: &DesignRelaxedGuidText) -> bool {
-    left.as_str().eq_ignore_ascii_case(right.as_str())
 }
 
 /// The components that the locator pairs of one Design stream name.
@@ -294,7 +290,7 @@ impl<'a> Reader<'a> {
     fn selects_in(&self, group: &DesignConstructionOperandGroup, place: &LimitPlace) -> bool {
         group.members().iter().all(|member| {
             self.recipe_context(member.value)
-                .is_some_and(|context| same(&context, &place.context))
+                .is_some_and(|context| context.same_guid(&place.context))
         })
     }
 
@@ -313,7 +309,11 @@ impl<'a> Reader<'a> {
                     .or_else(|| self.body_context(member.value))
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(contexts.iter().all(|context| same(context, &place.context)))
+        Some(
+            contexts
+                .iter()
+                .all(|context| context.same_guid(&place.context)),
+        )
     }
 
     fn frame(

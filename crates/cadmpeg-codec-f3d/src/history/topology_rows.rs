@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::body_closures::stable_ref;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
@@ -11,7 +12,6 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology, HistoricalFaceSurface,
 };
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const EPS_CONE_SLOPE: f64 = 1.0e-9;
 
 pub(super) fn surface_of_face(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
-    sole(
+    exactly_one(
         topology
             .face_surfaces
             .iter()
@@ -34,7 +34,7 @@ pub(super) fn plane_of_surface(
     topology: &AsmHistoricalTopology,
     surface: i64,
 ) -> Option<&AsmHistoricalPlane> {
-    sole(
+    exactly_one(
         topology
             .surface_planes
             .iter()

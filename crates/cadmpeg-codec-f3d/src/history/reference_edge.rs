@@ -3,7 +3,7 @@
 
 use super::edge_operand_history::SideOneEdge;
 use crate::design::edge_resolve::shared_edge::common_edges;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::records::topology::edge_recipe::{
     DesignEdgeRecipeSelectorContext, DesignEdgeRecipeStructure,
 };
@@ -34,7 +34,7 @@ pub(super) fn side_one_edge(
 
 fn side_one_candidate_from_sets(edge_sets: &[&[i64]], candidate_edges: &[i64]) -> Option<i64> {
     let common = common_edges(edge_sets.iter().copied().map(Some))?;
-    sole(
+    exactly_one(
         common
             .into_iter()
             .filter(|edge| candidate_edges.contains(edge)),
@@ -97,7 +97,7 @@ pub(super) fn fan_pair_common_edge(
             .ok()
             .and_then(|ordinal| shared_edges(reference_contexts, ordinal))
     }))?;
-    sole(
+    exactly_one(
         common
             .into_iter()
             .filter(|edge| transition_deleted_edges.contains(edge)),
@@ -118,7 +118,7 @@ pub(super) fn primary_reference_common_edge(
     if faces.len() < 2 {
         return None;
     }
-    sole(common.into_iter())
+    exactly_one(common.into_iter())
 }
 
 #[cfg(test)]

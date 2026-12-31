@@ -79,6 +79,27 @@ impl<'a> StreamTypes<'a> {
         }
     }
 
+    /// Whether the sole registered type of `record` is `guid`, in either letter
+    /// case.
+    #[inline]
+    pub(crate) fn is_type(&self, record: impl std::borrow::Borrow<u64>, guid: &str) -> bool {
+        self.get(record)
+            .is_some_and(|(registered, _)| registered.eq_ignore_ascii_case(guid))
+    }
+
+    /// Whether the sole registered type of `record` is `guid` at `version`.
+    #[inline]
+    pub(crate) fn is_typed(
+        &self,
+        record: impl std::borrow::Borrow<u64>,
+        guid: &str,
+        version: u32,
+    ) -> bool {
+        self.get(record).is_some_and(|(registered, stored)| {
+            stored == version && registered.eq_ignore_ascii_case(guid)
+        })
+    }
+
     /// Whether a reference to `target` can state `inline`. A target without a
     /// sole registered type admits every inline type.
     pub(crate) fn admits_inline(&self, target: u64, inline: Option<&str>) -> bool {
@@ -158,8 +179,8 @@ use cadmpeg_core::CodecError;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 use crate::design::decode::SliceCache;
-use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::ids::{meta_stream_name, meta_stream_pairs_entry, native_stream};
@@ -248,7 +269,7 @@ fn component_name(bulk_name: &str, entity: u64) -> String {
 }
 
 fn insert_component_naming_space(
-    state: (&mut ComponentBindings, &mut NamedRecords),
+    state: (&mut ComponentBindings, &mut NamedCount),
     bulk_name: &str,
     site: BindingSite,
     component_record_index: u64,
@@ -270,7 +291,7 @@ fn insert_component_naming_space(
     let bindings = by_component.entry(component_record_index).or_default();
     if let Some((existing, existing_record)) = bindings
         .iter_mut()
-        .find(|(existing, _)| existing.context_uuid == context_uuid)
+        .find(|(existing, _)| existing.context_uuid.same_guid(&context_uuid))
     {
         if existing.name.is_none() && name.is_some() {
             existing.name = name.map(|(name, _)| name);
@@ -407,8 +428,8 @@ fn linked_component_binding(
 #[derive(Debug)]
 pub(crate) struct DecodedComponentNamingSpaces {
     pub(crate) spaces: Vec<DesignComponentNamingSpace>,
-    pub(crate) unbound: NamedRecords,
-    pub(crate) reference_contexts: NamedRecords,
+    pub(crate) unbound: NamedCount,
+    pub(crate) reference_contexts: NamedCount,
 }
 
 fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
@@ -469,8 +490,8 @@ pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,
 ) -> Result<DecodedComponentNamingSpaces, CodecError> {
     let mut out = Vec::new();
-    let mut unbound = NamedRecords::default();
-    let mut reference_contexts = NamedRecords::default();
+    let mut unbound = NamedCount::default();
+    let mut reference_contexts = NamedCount::default();
     for meta_entry in scan
         .entries
         .iter()

@@ -12,14 +12,15 @@ use super::{clear, selects_for, Inputs, LimitFaces};
 use crate::design::decode::operands::limit_places::{selects_profile, LimitPlaces};
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::ScopeGroups;
 use crate::history::brep_source::historical_brep_source;
-use crate::history::extrude_target::{share_plane, sole};
+use crate::history::extrude_target::share_plane;
 use crate::history::face_operand_history::bind_historical_recipe_reference_candidates;
 use crate::history::face_recipe::own_name::named_faces;
 use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::recipe_index::RecipeTopologyCache;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitFace;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -41,16 +42,17 @@ pub(crate) fn bind(
         return Ok(found);
     }
     let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
+    let scope_groups = ScopeGroups::of(inputs.groups);
     for extrusion in extrusions {
         let scope = extrusion.scope;
-        let Some((group, places)) = placed_group(extrusion, places, inputs.groups) else {
+        let Some((group, places)) = placed_group(extrusion, places, &scope_groups) else {
             continue;
         };
         let members = group
             .members()
             .iter()
             .map(|member| {
-                sole(operands.iter().filter(|operand| {
+                exactly_one(operands.iter().filter(|operand| {
                     selects_for(operand, group) && operand.record_index() == member.value
                 }))
             })
@@ -83,7 +85,7 @@ pub(crate) fn bind(
 fn placed_group<'g, 'p>(
     extrusion: &Extrusion<'_>,
     places: &'p HashMap<String, LimitPlaces>,
-    groups: &'g [DesignConstructionOperandGroup],
+    groups: &ScopeGroups<'g>,
 ) -> Option<(&'g DesignConstructionOperandGroup, &'p LimitPlaces)> {
     if !matches!(
         extrusion.profile,
@@ -96,11 +98,12 @@ fn placed_group<'g, 'p>(
         return None;
     }
     let scope = extrusion.scope;
-    let group = sole(groups.iter().filter(|group| {
-        group.scope_record_index == scope.record_index
-            && native_stream(&group.id) == native_stream(&scope.id)
-            && selects_profile(group)
-    }))?;
+    let group = *exactly_one(
+        groups
+            .of_scope(scope)
+            .iter()
+            .filter(|group| selects_profile(group)),
+    )?;
     Some((group, places.get(&group.id)?))
 }
 
@@ -169,13 +172,13 @@ fn named_slots(
             bind_historical_recipe_reference_candidates(reference, topology, &mut recipes)?;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let slot = sole(named_faces(&operand, topology).into_iter()).or_else(|| {
-            match index.resolve_own_name(&operand, topology, &work) {
-                Ok(slot) => slot,
-                Err(cadmpeg_core::decode::BudgetExhausted) => {
-                    losses.push(crate::history::deleted_named_face::work_exceeded(&operand));
-                    None
-                }
+        let slot = exactly_one(named_faces(&operand, topology).into_iter()).or_else(|| match index
+            .resolve_own_name(&operand, topology, &work)
+        {
+            Ok(slot) => slot,
+            Err(cadmpeg_core::decode::BudgetExhausted) => {
+                losses.push(crate::history::deleted_named_face::work_exceeded(&operand));
+                None
             }
         });
         let Some(slot) = slot.filter(|slot| !slots.contains(slot)) else {

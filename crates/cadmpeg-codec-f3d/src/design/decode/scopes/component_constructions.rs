@@ -28,6 +28,7 @@ use crate::layout::component_insert_scope_283_262_257 as component_scope_283_257
 use crate::layout::component_insert_scope_283_262_385 as component_scope_283_385;
 use crate::layout::component_insert_typed_matrix_scope_584_prefix as typed_insert;
 use crate::layout::component_insert_typed_relation_177 as typed_relation;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -42,7 +43,6 @@ use cadmpeg_f3d_native::records::feature::patterns;
 use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternInstances;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -1082,7 +1082,7 @@ pub(super) fn component_insert_is_active(
     let Some(index) = scope.reference_members().values().next() else {
         return false;
     };
-    sole(relations(bytes, records, *index, bytes.len(), |step| {
+    exactly_one(relations(bytes, records, *index, bytes.len(), |step| {
         step.scope.0 == u64::from(scope.record_index)
     }))
     .is_some_and(|relation| relation.step.is_settled())
@@ -1105,7 +1105,7 @@ fn insert_relation<'a>(
     scope: &'a DesignParameterScope,
     length: usize,
 ) -> Option<Relation<'a>> {
-    let relation = sole(relations(
+    let relation = exactly_one(relations(
         bytes,
         records,
         *scope.reference_members().values().next()?,
@@ -1410,7 +1410,7 @@ pub(super) fn exact_copy_paste_component_operation(
         let prefix = scope_prefix(bytes, scope, relation_record_index)?;
         let source_transform = prefix.source_transform?;
         let copied_transform = prefix.target_transform?;
-        let relation = sole(relations(
+        let relation = exactly_one(relations(
             bytes,
             records,
             relation_record_index,
@@ -1422,7 +1422,7 @@ pub(super) fn exact_copy_paste_component_operation(
             },
         ))?;
         let copied_occurrence_record_index = u32::try_from(relation.step.carrier.0).ok()?;
-        let copied = sole(occurrences.iter().filter(|occurrence| {
+        let copied = exactly_one(occurrences.iter().filter(|occurrence| {
             native_stream(&occurrence.id) == Some(stream)
                 && occurrence.record_index == copied_occurrence_record_index
                 && occurrence.byte_offset() < u64_from_index(relation.at)
@@ -1442,9 +1442,9 @@ pub(super) fn exact_copy_paste_component_operation(
             .filter(|occurrence| occurrence.stands_at(source_transform))
             .peekable();
         let source = if at_source.peek().is_some() {
-            sole(at_source)
+            exactly_one(at_source)
         } else {
-            sole(older().filter(|occurrence| occurrence.transform().is_none()))
+            exactly_one(older().filter(|occurrence| occurrence.transform().is_none()))
         }?;
         Some(Ok(DesignCopyPasteComponentOperation {
             relation_record_index,
@@ -1502,7 +1502,7 @@ pub(super) fn bind_component_pattern_occurrences(
     let Some(component_guid) = component_guid else {
         return Ok(());
     };
-    let Some(seed) = sole(occurrences.iter().filter(|occurrence| {
+    let Some(seed) = exactly_one(occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.byte_offset() < byte_offset
             && occurrence
@@ -1556,7 +1556,7 @@ fn unique_pattern_occurrence<'a>(
     ordinal: u32,
     occurrences: &'a [DesignComponentOccurrence],
 ) -> Option<&'a DesignComponentOccurrence> {
-    sole(occurrences.iter().filter(|occurrence| {
+    exactly_one(occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.transform().map(|frame| frame.offset) == Some(frame.transform.offset)
             && occurrence.occurrence_ordinal() == ordinal

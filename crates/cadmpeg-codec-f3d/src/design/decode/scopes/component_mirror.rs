@@ -92,9 +92,7 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn registered(&self, record: u64, guid: &str) -> bool {
-        self.types
-            .get(record)
-            .is_some_and(|(stored, _)| stored.eq_ignore_ascii_case(guid))
+        self.types.is_type(record, guid)
     }
 
     /// The one value that `parse` reads from a frame of `record`, where the

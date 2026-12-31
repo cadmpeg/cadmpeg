@@ -2,8 +2,8 @@
 //! The sketch curve that a stored selection names by its persistent numbers.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegionMember;
@@ -89,7 +89,7 @@ impl<'a> CurveName<'a> {
         &self,
         curves: &'c [SketchCurveIdentity],
     ) -> Option<&'c SketchCurveIdentity> {
-        sole(curves.iter().filter(|curve| self.names(curve)))
+        exactly_one(curves.iter().filter(|curve| self.names(curve)))
     }
 }
 
@@ -607,7 +607,7 @@ impl<'a> SketchCurveIndex<'a> {
                         .secondary
                         .is_none_or(|secondary| curve.secondary_id == secondary)
                         .then_some(*curve),
-                    CurveSlot::Many(list) => sole(list.iter().copied().filter(|curve| {
+                    CurveSlot::Many(list) => exactly_one(list.iter().copied().filter(|curve| {
                         name.secondary
                             .is_none_or(|secondary| curve.secondary_id == secondary)
                     })),
@@ -623,7 +623,7 @@ impl<'a> SketchCurveIndex<'a> {
                             .then_some(curve)
                     }
                     IndexCurveSlot::Many(list) => {
-                        sole(list.iter().map(|&idx| &slice[idx]).filter(|curve| {
+                        exactly_one(list.iter().map(|&idx| &slice[idx]).filter(|curve| {
                             name.secondary
                                 .is_none_or(|secondary| curve.secondary_id == secondary)
                         }))

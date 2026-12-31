@@ -40,9 +40,9 @@ use cadmpeg_ir::transform::Transform;
 use crate::design::assembly::{
     conflicting_rotation_lane, conflicting_rotation_limits, RigidAsBuilt,
 };
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::operand_keys::{KeyedChildren, KeyedOccurrences, Named, OperandKeys};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyLimitKind, DesignJointFrameSense, DesignQualifiedAssemblyOperand,
 };
@@ -625,26 +625,26 @@ pub(super) fn project(
         .iter()
         .filter_map(|feature| Some((&inputs.bound(feature)?.id, feature.id.clone())))
         .collect::<HashMap<_, _>>();
-    let mut unprojected = NamedRecords::default();
-    let mut assumed = NamedRecords::default();
-    let mut unframed = NamedRecords::default();
-    let mut rigid_joints = NamedRecords::default();
-    let mut rigid_pairs = NamedRecords::default();
-    let mut rigid_groups = NamedRecords::default();
-    let mut native_ranges = NamedRecords::default();
-    let mut unread_ranges = NamedRecords::default();
-    let mut dependent_ranges = NamedRecords::default();
-    let mut unsigned_ranges = NamedRecords::default();
-    let mut opposed_ranges = NamedRecords::default();
-    let mut omitted = NamedRecords::default();
-    let mut unplaced_owners = NamedRecords::default();
-    let mut unplaced_origins = NamedRecords::default();
-    let mut unresolved_members = NamedRecords::default();
-    let mut assumed_ranges = NamedRecords::default();
-    let mut assumed_senses = NamedRecords::default();
-    let mut driven = NamedRecords::default();
-    let mut native_states = NamedRecords::default();
-    let mut assumed_bulbs = NamedRecords::default();
+    let mut unprojected = NamedCount::default();
+    let mut assumed = NamedCount::default();
+    let mut unframed = NamedCount::default();
+    let mut rigid_joints = NamedCount::default();
+    let mut rigid_pairs = NamedCount::default();
+    let mut rigid_groups = NamedCount::default();
+    let mut native_ranges = NamedCount::default();
+    let mut unread_ranges = NamedCount::default();
+    let mut dependent_ranges = NamedCount::default();
+    let mut unsigned_ranges = NamedCount::default();
+    let mut opposed_ranges = NamedCount::default();
+    let mut omitted = NamedCount::default();
+    let mut unplaced_owners = NamedCount::default();
+    let mut unplaced_origins = NamedCount::default();
+    let mut unresolved_members = NamedCount::default();
+    let mut assumed_ranges = NamedCount::default();
+    let mut assumed_senses = NamedCount::default();
+    let mut driven = NamedCount::default();
+    let mut native_states = NamedCount::default();
+    let mut assumed_bulbs = NamedCount::default();
     for feature in features.iter_mut() {
         let link = is_motion_link(&feature.definition.operation);
         if !link
@@ -916,14 +916,9 @@ pub(super) fn unbound<'a>(
         .iter()
         .filter(|joint| !joined.contains(joint.scope.as_str()))
         .map(|joint| joint.id.as_str())
-        .collect::<NamedRecords>();
-    (!unbound.is_empty()).then(|| {
-        F3dLossCode::AssemblyDesignJointUnprojected.note(format!(
-            "{} Fusion joint(s) have no joint feature: {}",
-            unbound.count(),
-            unbound
-        ))
-    })
+        .collect::<NamedCount>();
+    F3dLossCode::AssemblyDesignJointUnprojected
+        .note_named_list(&unbound, "Fusion joint(s) have no joint feature")
 }
 
 fn framed(connector: &JointConnector) -> bool {

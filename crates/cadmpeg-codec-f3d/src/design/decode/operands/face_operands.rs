@@ -82,6 +82,9 @@ pub(crate) fn is_draft_face_role(role: DesignOperandRole) -> bool {
     )
 }
 
+/// The role of the boundary group of a surface offset.
+pub(crate) const SURFACE_OFFSET_BOUNDARY_ROLE: DesignOperandRole = DesignOperandRole::PROFILE;
+
 pub(crate) fn is_emboss_profile_group(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
@@ -100,7 +103,7 @@ pub(crate) fn face_group_role_admitted(
     use DesignFeatureFamily as Fam;
     let role = group.role();
     match design_feature_family(&scope.kind()) {
-        Some(Fam::SurfaceOffset) => role == DesignOperandRole::PROFILE,
+        Some(Fam::SurfaceOffset) => role == SURFACE_OFFSET_BOUNDARY_ROLE,
         Some(Fam::SheetMetalConvert | Fam::SheetMetalBend | Fam::SheetMetalUnfold) => {
             role == DesignOperandRole::ROLE_0X10
         }
@@ -412,13 +415,10 @@ pub(crate) fn decode_face_operands(
             .enumerate()
         {
             if stream_types.as_ref().is_some_and(|types| {
-                !types
-                    .get(u64::from(*record_index))
-                    .is_some_and(|(guid, _)| {
-                        guid.eq_ignore_ascii_case(
-                            cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
-                        )
-                    })
+                !types.is_type(
+                    u64::from(*record_index),
+                    cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
+                )
             }) {
                 continue;
             }
@@ -616,11 +616,10 @@ pub(crate) fn decode_face_operands(
                 continue;
             };
             if datum_types.as_ref().is_some_and(|types| {
-                !types.get(u64::from(record_index)).is_some_and(|(guid, _)| {
-                    guid.eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
-                    )
-                })
+                !types.is_type(
+                    u64::from(record_index),
+                    cadmpeg_f3d_native::records::feature::path_features::pipe::RECIPE_GUID,
+                )
             }) {
                 continue;
             }

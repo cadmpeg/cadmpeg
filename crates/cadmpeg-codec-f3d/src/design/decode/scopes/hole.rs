@@ -199,7 +199,9 @@ fn hole_locations(
         .values()
         .filter_map(|record_index| {
             let (type_guid, version) = stream_types.get(u64::from(*record_index))?;
-            (type_guid == POINT_DATA_TYPE_GUID).then_some((record_index, version))
+            type_guid
+                .eq_ignore_ascii_case(POINT_DATA_TYPE_GUID)
+                .then_some((record_index, version))
         })
         .map(|(record_index, version)| {
             let ExactPointData {

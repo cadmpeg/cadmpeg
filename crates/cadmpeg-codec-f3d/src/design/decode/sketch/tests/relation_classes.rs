@@ -45,7 +45,7 @@ fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_siblin
             &payload,
             (RELATION_TYPE_GUID, 1),
             (
-                &mut crate::loss::named_records::NamedRecords::default(),
+                &mut cadmpeg_core::text::NamedCount::default(),
                 &mut given_up,
             ),
         )

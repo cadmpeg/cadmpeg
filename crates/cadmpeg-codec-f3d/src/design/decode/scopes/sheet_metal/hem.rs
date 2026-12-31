@@ -9,12 +9,12 @@ use crate::layout::edge_flange_reference_groups_wide as groups;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::hem_common_controls as controls;
 use crate::layout::hem_operation_tail as tail;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::sheet_metal::{
     DesignHemForm, DesignHemFrame, DesignHemOperation, DesignHemParameterOwners,
     SheetMetalHemBendPosition,
@@ -57,7 +57,7 @@ pub(in crate::design::decode::scopes) fn bind_hem_operation_from_parameters(
         return;
     };
     let has_kind = |record_index: u32, expected: &str| {
-        let mut matches = scope
+        let kinds = scope
             .owners_at(record_index, parameter_owners)
             .filter(|owner| scope.names_owner(owner))
             .flat_map(|owner| {
@@ -69,7 +69,7 @@ pub(in crate::design::decode::scopes) fn bind_hem_operation_from_parameters(
                     })
                     .map(DesignParameter::source_kind)
             });
-        matches.next().is_some_and(|kind| kind == expected) && matches.next().is_none()
+        cadmpeg_core::decode::exactly_one(kinds).is_some_and(|kind| kind == expected)
     };
     let Some((start, table)) = usize::try_from(scope.byte_offset())
         .ok()
@@ -114,7 +114,7 @@ fn resolve_shifted_hem<'a, I: IntoIterator<Item = Option<DesignHemOperation>>>(
     has_kind: &impl Fn(u32, &str) -> bool,
     read: impl Fn(usize, View<'a>) -> I,
 ) -> Option<DesignHemOperation> {
-    sole(
+    exactly_one(
         SHEET_METAL_HEADER_SHIFTS
             .into_iter()
             .filter_map(|shift| {

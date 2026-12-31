@@ -191,7 +191,7 @@ fn skipped_loss(records: &[SkippedMotion], code: F3dLossCode, what: &str) -> Opt
         return None;
     }
     let named = records.iter().fold(
-        crate::loss::named_records::NamedRecords::default(),
+        cadmpeg_core::text::NamedCount::default(),
         |mut acc, record| {
             acc.push(&format!("{}#{}", record.stream, record.record_index));
             acc
@@ -259,11 +259,11 @@ pub(crate) fn assumed_motion_loss(
         }
     }
     (!unmoved.is_empty()).then(|| {
-        let mut named_scopes = crate::loss::named_records::NamedRecords::default();
+        let mut named_scopes = cadmpeg_core::text::NamedCount::default();
         for scope in &unmoved {
             named_scopes.push(scope);
         }
-        let mut named_records = crate::loss::named_records::NamedRecords::default();
+        let mut named_records = cadmpeg_core::text::NamedCount::default();
         for record in &records {
             named_records.push(record);
         }
@@ -871,12 +871,8 @@ fn as_built_motion_joint(
     as_built: &AsBuiltJoints<'_>,
 ) -> Option<u32> {
     const MIN_CODE_DELTA: usize = FREEDOM_ENTRY_PREFIX.len() + 4;
-    let is_type = |index, guid: &str, version| {
-        as_built
-            .types
-            .get(u64::from(index))
-            .is_some_and(|(actual, v)| v == version && actual.eq_ignore_ascii_case(guid))
-    };
+    let is_type =
+        |index, guid: &str, version| as_built.types.is_typed(u64::from(index), guid, version);
     let (guid, version) = as_built.types.get(u64::from(motion.index))?;
     if !guid.eq_ignore_ascii_case(MOTION_TYPE_GUID) || !matches!(version, 2 | 3) {
         return None;

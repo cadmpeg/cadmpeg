@@ -623,14 +623,11 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         "writes these parameters without their fits: a Fusion user parameter holds no tolerance",
         fits,
     ));
-    if !integers.is_empty() {
-        integers.sort_unstable();
-        losses.push(F3dLossCode::WriterIntegerAsReal.note(format!(
-            "{} integer parameter(s) were written as Fusion user parameters, which hold a real: {}",
-            integers.len(),
-            integers.join(", ")
-        )));
-    }
+    integers.sort_unstable();
+    losses.extend(F3dLossCode::WriterIntegerAsReal.note_named_list(
+        &integers.iter().collect(),
+        "integer parameter(s) were written as Fusion user parameters, which hold a real",
+    ));
     let mut plan = ParameterPlan {
         written,
         driven,

@@ -67,7 +67,7 @@ impl<'a> Points<'a> {
                 at.entities
                     .iter()
                     .map(|entity| entity.as_str())
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                    .collect::<cadmpeg_core::text::NamedCount>()
             ))
         }));
         Ok(Self {

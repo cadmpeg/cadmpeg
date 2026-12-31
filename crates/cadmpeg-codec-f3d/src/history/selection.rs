@@ -323,7 +323,7 @@ pub(super) fn bind_face_selection(
                 cadmpeg_f3d_native::ids::native_stream(&group.id) == Some(stream)
                     && group.scope_record_index == scope.record_index
             });
-            let Some(target) = cadmpeg_f3d_native::records::feature::scope_layout::sole(
+            let Some(target) = cadmpeg_core::decode::exactly_one(
                 scoped
                     .clone()
                     .filter(|group| group.role() == DesignOperandRole::ROLE_0X10),
@@ -335,7 +335,7 @@ pub(super) fn bind_face_selection(
                     .ok()
                     .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
                     != Some(&target.record_index)
-                || cadmpeg_f3d_native::records::feature::scope_layout::sole(
+                || cadmpeg_core::decode::exactly_one(
                     scoped.filter(|group| group.record_index == target.record_index),
                 )
                 .is_none()
@@ -1774,10 +1774,10 @@ fn unique_state_topology(
     history_id: &str,
     state_id: i64,
 ) -> Option<std::sync::Arc<AsmHistoricalTopology>> {
-    let history = cadmpeg_f3d_native::records::feature::scope_layout::sole(
+    let history = cadmpeg_core::decode::exactly_one(
         histories.iter().filter(|history| history.id == history_id),
     )?;
-    let state = cadmpeg_f3d_native::records::feature::scope_layout::sole(
+    let state = cadmpeg_core::decode::exactly_one(
         history
             .states()
             .iter()

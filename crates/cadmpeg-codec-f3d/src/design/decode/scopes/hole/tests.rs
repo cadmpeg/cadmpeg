@@ -261,6 +261,7 @@ fn located_hole(
     version: u32,
     references: [Option<u32>; 2],
     repeated: Option<(u32, [[f64; 4]; 4])>,
+    point_type: &str,
 ) -> cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction {
     use crate::test_support::direction_frame::{push_locator, Locator};
     let mut pair = Vec::new();
@@ -316,7 +317,7 @@ fn located_hole(
         &scope,
         &StreamTypes::from_iter([
             (55_u64, (POINT_DIRECTION_TYPE_GUID, version)),
-            (70_u64, (super::POINT_DATA_TYPE_GUID, 3)),
+            (70_u64, (point_type, 3)),
             (u64::from(OWNER_LOCATOR), (LOCATOR_TYPE, 5)),
             (u64::from(SOURCE_LOCATOR), (LOCATOR_TYPE, 5)),
         ]),
@@ -345,7 +346,7 @@ fn a_hole_and_its_point_record_name_the_frames_of_their_numbers() {
             DesignDirectionFrame::Unread,
         ),
     ] {
-        let hole = located_hole(version, references, None);
+        let hole = located_hole(version, references, None, super::POINT_DATA_TYPE_GUID);
         assert_eq!(hole.frame, frame);
         let [location] = hole.locations.as_slice() else {
             panic!("one point record")
@@ -377,7 +378,12 @@ fn a_locator_with_two_frames_gives_no_pose() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     let both = [Some(OWNER_LOCATOR), Some(SOURCE_LOCATOR)];
-    let hole = located_hole(4, both, Some((OWNER_LOCATOR, other)));
+    let hole = located_hole(
+        4,
+        both,
+        Some((OWNER_LOCATOR, other)),
+        super::POINT_DATA_TYPE_GUID,
+    );
     assert_eq!(hole.frame, DesignDirectionFrame::Unread);
     let [location] = hole.locations.as_slice() else {
         panic!("one point record")
@@ -457,4 +463,11 @@ fn a_hole_accepts_a_lowercase_point_direction_type_guid() {
     let lower = POINT_DIRECTION_TYPE_GUID.to_ascii_lowercase();
     types.insert(55, (lower.as_str(), 4));
     assert!(exact_hole_construction(&bytes, &records, &scope, &types).is_some());
+}
+
+#[test]
+fn a_hole_accepts_a_lowercase_point_data_type_guid() {
+    let lower = super::POINT_DATA_TYPE_GUID.to_ascii_lowercase();
+    let hole = located_hole(4, [None, None], None, &lower);
+    assert_eq!(hole.locations.len(), 1);
 }

@@ -214,8 +214,7 @@ fn edge_wrapper(
     edge: &DesignReferenceFlangeEdge,
 ) -> Option<DesignReferenceFlangeEdge> {
     let index = edge.wrapper.as_ref()?.value;
-    let (guid, version) = types.get(u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(EDGE_WRAPPER_GUID) || version != 1 {
+    if !types.is_typed(u64::from(index), EDGE_WRAPPER_GUID, 1) {
         return None;
     }
     let mut found = None;

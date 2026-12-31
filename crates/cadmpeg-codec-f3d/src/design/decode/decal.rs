@@ -8,8 +8,8 @@ use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::zero_run_end;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
-use crate::loss::named_records::NamedRecords;
 use crate::metastream::next_indexed_record_offset;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -71,8 +71,8 @@ pub(crate) fn project_decal_images(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
-    let mut unresolved_images = NamedRecords::default();
-    let mut unresolved_definitions = NamedRecords::default();
+    let mut unresolved_images = NamedCount::default();
+    let mut unresolved_definitions = NamedCount::default();
     for scope in scopes.iter().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Decal
     }) {

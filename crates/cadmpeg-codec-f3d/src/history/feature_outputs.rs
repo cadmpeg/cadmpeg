@@ -28,10 +28,17 @@ mod output_steps;
 /// What `feature.output-body-unbound` reports of a Base Feature.
 const UNBOUND_BINDING: &str =
     "a Base Feature body binding without a unique active body in its BREP namespace.";
-/// What `feature.output-body-unbound` reports of any other feature, after the
-/// number of its slots.
-const UNBOUND_SLOTS: &str =
-    " affected body slot(s) without a unique active body in its BREP namespace.";
+/// What `feature.output-body-unbound` reports of `slots` slots of any other
+/// feature. `without_stored_body` states that no stored state after the feature
+/// gives their bodies either.
+pub(crate) fn unbound_slots_text(feature: &str, slots: usize, without_stored_body: bool) -> String {
+    let stored = if without_stored_body {
+        " and without a body in the stored state after the feature"
+    } else {
+        ""
+    };
+    format!("{feature} has {slots} affected body slot(s) without a unique active body in its BREP namespace{stored}.")
+}
 
 pub(crate) fn combine_deletes_solid(
     scope: &DesignParameterScope,
@@ -452,7 +459,7 @@ fn producer_outputs(
         })?;
         losses.push(
             crate::loss::F3dLossCode::FeatureOutputBodyUnbound
-                .note(format!("{} has {missing}{UNBOUND_SLOTS}", producer.id))
+                .note(unbound_slots_text(producer.id.as_str(), missing, false))
                 .with_entity(producer.id.as_str())
                 .with_tally(missing),
         );

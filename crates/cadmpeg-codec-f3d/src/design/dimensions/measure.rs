@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::math::Vector3;
 
@@ -175,7 +175,7 @@ pub(super) fn only_line_pair<T: Copy>(
     fits: impl Fn(Straight, Straight) -> bool,
 ) -> Option<[T; 2]> {
     let pairs = unordered_pairs(lines.iter());
-    let (first, second) = sole(pairs.filter(|(first, second)| fits(first.1, second.1)))?;
+    let (first, second) = exactly_one(pairs.filter(|(first, second)| fits(first.1, second.1)))?;
     Some([first.0, second.0])
 }
 
@@ -267,13 +267,14 @@ pub(super) fn only_line_carrier_pair<T: Copy>(
             .then(|| apart(first, second))
             .flatten()
     };
-    let (first, second) = sole(unordered_pairs(carriers.iter()).filter(|(first, second)| {
-        (first.len() > 1 || second.len() > 1)
-            && first
-                .iter()
-                .find_map(|first| second.iter().find_map(|second| spans(first.1, second.1)))
-                .is_some_and(&fits)
-    }))?;
+    let (first, second) =
+        exactly_one(unordered_pairs(carriers.iter()).filter(|(first, second)| {
+            (first.len() > 1 || second.len() > 1)
+                && first
+                    .iter()
+                    .find_map(|first| second.iter().find_map(|second| spans(first.1, second.1)))
+                    .is_some_and(&fits)
+        }))?;
     Some([first, second].map(|carrier| carrier.iter().map(|(item, _)| *item).collect()))
 }
 

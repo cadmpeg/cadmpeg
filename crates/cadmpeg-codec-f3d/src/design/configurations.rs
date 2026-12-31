@@ -6,8 +6,8 @@ use cadmpeg_core::container::ContainerRole;
 use crate::container::ContainerScan;
 use crate::design::parameters::Parameter;
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::configuration::table::{
@@ -36,7 +36,7 @@ fn configuration_property_key(
 #[derive(Debug, Default)]
 pub(crate) struct DecodedConfigurations {
     pub(crate) documents: Vec<DesignConfiguration>,
-    pub(crate) unbound_roots: NamedRecords,
+    pub(crate) unbound_roots: NamedCount,
 }
 
 pub(crate) fn decode_configurations(
@@ -91,11 +91,11 @@ fn decode_configuration_document(
 fn attach_roots(
     documents: &mut [DesignConfiguration],
     rows: Vec<cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow>,
-) -> Result<NamedRecords, CodecError> {
+) -> Result<NamedCount, CodecError> {
     let name = |row: &cadmpeg_f3d_native::records::configuration::DesignConfigurationActiveRow| {
         format!("record {} of table {}", row.record_index, row.table_id)
     };
-    let mut unbound = NamedRecords::default();
+    let mut unbound = NamedCount::default();
     if rows.len() > 1 {
         for row in &rows {
             unbound.push(&name(row));

@@ -452,17 +452,15 @@ impl F3dIncrementalDecoder {
             asm.apply_step(ctx, &input, workers.max(1))
         };
         match applied {
-            Ok(out) => match check_added_links(&out) {
+            Ok(out) => match accept_step(&mut snapshot.sketch_regions, &out) {
                 Ok(()) => {
-                    if snapshot.sketch_regions.apply_step(&out).is_err() {
-                        return HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(
-                            "the sketch regions of the engine's rows lost count".to_owned(),
-                        ));
-                    }
                     self.snapshot = Some(snapshot);
                     HotUnitOutcome::Result(UnitDecodeResult::Incremental(Box::new(out)))
                 }
-                Err(error) => {
+                Err(StepRejection::SketchLost) => HotUnitOutcome::Result(
+                    UnitDecodeResult::DecodeFailed(SKETCH_REGIONS_LOST.to_owned()),
+                ),
+                Err(StepRejection::Links(error)) => {
                     asm.rewind(&before);
                     if !refill {
                         self.snapshot = Some(snapshot);
@@ -615,21 +613,22 @@ impl F3dIncrementalDecoder {
         if !out.trace_totals().apply_to(ctx) {
             return Err(WaveStepAcceptError::ResourceLimit);
         }
-        if let Err(error) = check_added_links(out) {
-            return Err(WaveStepAcceptError::Links(error.to_string()));
+        match accept_step(&mut snapshot.sketch_regions, out) {
+            Ok(()) => {}
+            Err(StepRejection::Links(error)) => return Err(WaveStepAcceptError::Links(error)),
+            Err(StepRejection::SketchLost) => {
+                let message = SKETCH_REGIONS_LOST.to_owned();
+                if step_checkpoint.is_some() {
+                    self.snapshot = None;
+                    return Err(WaveStepAcceptError::Links(message));
+                }
+                return Err(WaveStepAcceptError::SketchLost(message));
+            }
         }
         if let Some(checkpoint) = step_checkpoint {
             if let Some(asm) = snapshot.asm.as_mut() {
                 asm.rewind(checkpoint);
             }
-        }
-        if snapshot.sketch_regions.apply_step(out).is_err() {
-            let msg = "the sketch regions of the engine's rows lost count".to_owned();
-            if step_checkpoint.is_some() {
-                self.snapshot = None;
-                return Err(WaveStepAcceptError::Links(msg));
-            }
-            return Err(WaveStepAcceptError::SketchLost(msg));
         }
         Ok(())
     }
@@ -823,6 +822,25 @@ pub(super) fn build_wave_delta_slot_changes(
             Arc::from(changes)
         })
         .collect()
+}
+
+const SKETCH_REGIONS_LOST: &str = "the sketch regions of the engine's rows lost count";
+
+enum StepRejection {
+    Links(String),
+    SketchLost,
+}
+
+/// Accepts a decoded step: its added links check, and the sketch regions
+/// advance with its rows.
+fn accept_step(
+    sketch_regions: &mut SketchRegionState<OrderKey>,
+    out: &AsmStepOutput,
+) -> Result<(), StepRejection> {
+    check_added_links(out).map_err(|error| StepRejection::Links(error.to_string()))?;
+    sketch_regions
+        .apply_step(out)
+        .map_err(|_| StepRejection::SketchLost)
 }
 
 /// `check_links` over the attributes that `out` inserts or changes, in row

@@ -10,9 +10,9 @@
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::face_resolve::placement_basis;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
@@ -89,10 +89,11 @@ impl Projection {
         let [start, end] = VertexPositions::new(topology)
             .edge_ends(edge)?
             .map(|end| axes.point(end));
-        let sample = sole(topology.edge_samples.iter().filter(|row| row.edge == edge))?;
+        let sample = exactly_one(topology.edge_samples.iter().filter(|row| row.edge == edge))?;
         let interior = axes.point(sample.interior);
-        let curve = sole(topology.edge_curves.iter().filter(|row| row.entity == edge))?.carrier?;
-        let carrier = sole(topology.curve_axes.iter().filter(|row| row.curve == curve))?;
+        let curve =
+            exactly_one(topology.edge_curves.iter().filter(|row| row.entity == edge))?.carrier?;
+        let carrier = exactly_one(topology.curve_axes.iter().filter(|row| row.curve == curve))?;
         let center = axes.point(carrier.origin);
         let axis = axes.direction(carrier.direction).unit()?;
 

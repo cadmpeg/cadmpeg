@@ -118,11 +118,7 @@ struct Side {
 
 impl<'a> Reader<'a, '_> {
     fn has_type(&self, index: u32, guid: &str, version: u32) -> bool {
-        self.types
-            .get(u64::from(index))
-            .is_some_and(|(saved_guid, saved_version)| {
-                saved_guid.eq_ignore_ascii_case(guid) && saved_version == version
-            })
+        self.types.is_typed(u64::from(index), guid, version)
     }
 
     fn frame(&self, index: u32) -> Option<&'a [u8]> {

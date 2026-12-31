@@ -10,6 +10,7 @@ use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -24,7 +25,6 @@ use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeSc
 use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletGroup;
 use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletParameters;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
@@ -649,7 +649,7 @@ pub(super) fn revolve_angle_owner<'a>(
     local_ordinal: u32,
     rule: RevolveAngleRule,
 ) -> Option<&'a DesignParameterOwner> {
-    sole(scope.referenced_owners(parameter_owners).filter(|owner| {
+    exactly_one(scope.referenced_owners(parameter_owners).filter(|owner| {
         record_index.is_none_or(|index| owner.record_index() == index)
             && owner.local_ordinal() == local_ordinal
             && rule.admits(owner.evaluated_value().get())

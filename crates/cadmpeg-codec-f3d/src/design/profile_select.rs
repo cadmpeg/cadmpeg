@@ -42,7 +42,7 @@ use cadmpeg_f3d_native::history_records::states::{histories_of_scope, unique_his
 use cadmpeg_f3d_native::ids::native_stream;
 
 use crate::design::decode::operands::face_sources::OperandHeaderIndex;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::records::{
     entity_header::DesignEntityHeader,
     feature::scope::DesignParameterScope,
@@ -940,7 +940,7 @@ fn spatial_curve_group<'a>(
     let stream = native_stream(&group.id)?;
     let selections = loft_curve_selections(group, resolution.paths.profile_curves)?;
     let (sketch_scope, owner_text) = selections_name_one_sketch(&selections, false)?;
-    let placement = sole(
+    let placement = exactly_one(
         selection_placements(
             resolution.paths.placements,
             stream,
@@ -1264,7 +1264,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 };
                 let mut spatial_group = None;
                 if let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile {
-                    let typed_group = cadmpeg_f3d_native::records::feature::scope_layout::sole(
+                    let typed_group = cadmpeg_core::decode::exactly_one(
                         curve_resolution
                             .groups
                             .of_scope(scope)
@@ -5960,7 +5960,7 @@ fn sole_profile_group<'a>(
     operand: &DesignSketchProfileOperand,
     groups: &ScopeGroups<'a>,
 ) -> Option<&'a DesignConstructionOperandGroup> {
-    sole(groups.of_scope(scope).iter().copied().filter(|group| {
+    exactly_one(groups.of_scope(scope).iter().copied().filter(|group| {
         group.role() == DesignOperandRole::PROFILE
             && matches!(group.members(), [member] if member.value == operand.record_index)
     }))
@@ -6751,14 +6751,14 @@ fn resolve_entity_selection_path_indexed(
             primary_identity = Some(operand.primary_identity);
         }
         if let Some(expected) = asset_id {
-            if expected != operand.asset_id.as_str() {
+            if !expected.eq_ignore_ascii_case(operand.asset_id.as_str()) {
                 return None;
             }
         } else {
             asset_id = Some(operand.asset_id.as_str());
         }
         if let Some(expected) = context_id {
-            if expected != operand.context_id.as_str() {
+            if !expected.eq_ignore_ascii_case(operand.context_id.as_str()) {
                 return None;
             }
         } else {
@@ -6860,7 +6860,7 @@ trait CurveSpace {
         entities: &'a [Self::Entity],
     ) -> Option<&'a Self::Entity> {
         let id = self.curve_id_in(index, curve);
-        sole(entities.iter().filter(|entity| self.holds(entity, &id)))
+        exactly_one(entities.iter().filter(|entity| self.holds(entity, &id)))
     }
 }
 
@@ -7372,7 +7372,7 @@ fn native_group_profile(
                 selection.sketch_scope_record_index,
                 &[selection],
             );
-            sole(
+            exactly_one(
                 selected
                     .into_iter()
                     .filter(|placement| placement.entity_id.suffix() == owner),
@@ -8393,7 +8393,7 @@ fn forms_one_chain(
         .iter()
         .map(|id| {
             let held = resolution.paths.spatial_sketch_entities.iter();
-            sole(held.filter(|held| held.sketch == *sketch && held.id() == id))
+            exactly_one(held.filter(|held| held.sketch == *sketch && held.id() == id))
                 .map(|curve| &curve.geometry)
         })
         .collect();
@@ -8483,7 +8483,7 @@ fn sole_chain<P: Copy + Into<[f64; N]>, const N: usize>(
         .chunks_exact(2)
         .map(|ends| [ends[0], ends[1]])
         .collect();
-    sole(chains(&ends).into_iter()).filter(|chain| !matches!(chain, Chain::Branched(_)))
+    exactly_one(chains(&ends).into_iter()).filter(|chain| !matches!(chain, Chain::Branched(_)))
 }
 
 fn section_owner(

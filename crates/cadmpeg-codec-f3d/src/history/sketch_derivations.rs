@@ -58,6 +58,7 @@ use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::bytes::{
     empty_prologue_end, is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
 };
@@ -68,7 +69,6 @@ use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeRefer
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignVertexRecipe, DesignVertexRecipeDraft,
 };
@@ -359,11 +359,9 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         return Ok(None);
     }
     let headers_by_key = inputs.headers;
-    let scopes_by_key: FastMap<(&str, u32), &DesignParameterScope> = inputs
-        .scopes
-        .iter()
-        .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
-        .collect();
+    let scopes_by_key = crate::design::index_by_stream_record(inputs.scopes, |scope| {
+        (&scope.id, scope.record_index)
+    });
     let source_ordinals =
         crate::design::features::ordinals(inputs.scopes, inputs.timelines).positions;
     let features = FeatureStates::new(
@@ -2278,7 +2276,7 @@ pub(crate) fn resolve_edge_source<'a>(
         return Ok(None);
     }
     let shared = common_edges(unique_faces.into_iter().map(boundary));
-    Ok(shared.and_then(|edges| sole(edges.into_iter())))
+    Ok(shared.and_then(|edges| exactly_one(edges.into_iter())))
 }
 
 pub(crate) fn resolve_vertex_source<'a>(

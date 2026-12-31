@@ -480,7 +480,7 @@ fn finalize_result(
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
     body.losses
         .extend(crate::tree::state_root_definition(ctx, token, &mut ir)?);
-    members.apply(
+    let renamed_occurrences = members.apply(
         ctx,
         token,
         &mut ir,
@@ -497,7 +497,11 @@ fn finalize_result(
     if let Some((_, walk)) = root {
         removed_occurrences.extend_mapped(&walk.removed_occurrences, |id| {
             let id = renamed.get(id).map_or(id, String::as_str);
-            members.map(id).unwrap_or_else(|| id.to_owned())
+            renamed_occurrences
+                .get(id)
+                .cloned()
+                .or_else(|| members.map(id))
+                .unwrap_or_else(|| id.to_owned())
         })?;
     }
     let mut member_scope_histories = root
@@ -515,7 +519,11 @@ fn finalize_result(
         removed_occurrences.extend_mapped(&member.removed_occurrences, |id| {
             let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
             let stated = renamed.get(&scoped).unwrap_or(&scoped);
-            members.map(stated).unwrap_or_else(|| stated.clone())
+            renamed_occurrences
+                .get(stated)
+                .cloned()
+                .or_else(|| members.map(stated))
+                .unwrap_or_else(|| stated.clone())
         })?;
         member_scope_histories = member_scope_histories.joined(member.scope_histories.mapped(map));
         history_facts.merge_mapped(std::mem::take(&mut member.facts), map);

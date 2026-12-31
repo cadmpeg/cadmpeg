@@ -9,7 +9,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::records::feature::scope_layout::sole;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
@@ -1918,19 +1918,19 @@ impl AsmHistoricalTopology {
         if !self.faces.contains(&slot) {
             return None;
         }
-        let surface = sole(
+        let surface = exactly_one(
             self.face_surfaces
                 .iter()
                 .filter(|binding| binding.entity == slot)
                 .map(|binding| binding.carrier),
         )?;
-        let normal = sole(
+        let normal = exactly_one(
             self.surface_planes
                 .iter()
                 .filter(|plane| plane.surface == surface)
                 .map(|plane| plane.normal),
         )?;
-        let forward = sole(
+        let forward = exactly_one(
             self.face_senses
                 .iter()
                 .filter(|sense| sense.face == slot)

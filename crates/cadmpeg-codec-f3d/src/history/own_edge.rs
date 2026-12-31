@@ -5,9 +5,9 @@ use super::body_closures::stable_ref;
 use super::edge_operand_history::EdgeReading;
 use super::selection::EdgeContextIndex;
 use crate::design::face_resolve::effective_faces;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::{reference_lanes, DesignRecipeReference};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure;
@@ -123,7 +123,7 @@ pub(super) fn named_edge(
     topology: &AsmHistoricalTopology,
 ) -> Option<(i64, EdgeReading)> {
     if edges.len() < 2 {
-        return Some((sole(edges.iter().copied())?, EdgeReading::Plain));
+        return Some((exactly_one(edges.iter().copied())?, EdgeReading::Plain));
     }
     let own = first_operand(references);
     let mut complete = BTreeSet::new();
@@ -163,14 +163,14 @@ pub(super) fn named_edge(
                     .is_none_or(|between| between.contains(edge))
         })
         .collect::<BTreeSet<_>>();
-    if let Some(edge) = sole(proven.iter().copied()) {
+    if let Some(edge) = exactly_one(proven.iter().copied()) {
         return Some((edge, EdgeReading::Plain));
     }
     let likely = narrowed(
         narrowed(edges.clone(), &exact),
         &between.unwrap_or_default(),
     );
-    sole(likely.iter().copied())
+    exactly_one(likely.iter().copied())
         .or_else(|| {
             naming(own)
                 .map(|reference| {
@@ -179,7 +179,7 @@ pub(super) fn named_edge(
                         .collect::<BTreeSet<_>>()
                 })
                 .find(|named| !named.is_empty())
-                .and_then(|named| sole(named.into_iter()))
+                .and_then(|named| exactly_one(named.into_iter()))
         })
         .map(|edge| (edge, EdgeReading::FirstNamed))
 }

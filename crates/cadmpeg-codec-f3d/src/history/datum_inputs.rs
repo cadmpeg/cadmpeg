@@ -19,6 +19,7 @@ use crate::design::decode::operands::datum_inputs::{
     DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
 use crate::design::scope_histories::HistoryDraft;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -31,7 +32,6 @@ use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
@@ -585,7 +585,7 @@ impl<'a> Surroundings<'a> {
                     .is_some_and(|((_, normal), direction)| {
                         normal.dot(direction).abs() <= DATUM_INPUT_LINE_SINE
                     })
-                || sole(
+                || exactly_one(
                     self.topology
                         .surface_axes
                         .iter()

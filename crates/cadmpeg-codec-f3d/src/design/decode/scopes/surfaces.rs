@@ -16,6 +16,7 @@ use super::shared_frames::zero_run_end;
 use crate::design::decode::operands::construction_groups::parse_construction_operand_group_with_offsets;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
+use crate::design::decode::operands::face_operands::SURFACE_OFFSET_BOUNDARY_ROLE;
 use crate::design::decode::parameters::parse_parameter_owner;
 use crate::design::decode::text::fixed_guid_end;
 use crate::design::decode::text::fixed_relaxed_guid_text;
@@ -343,7 +344,7 @@ pub(super) fn exact_surface_offset_operation(
         records,
         scope,
         DesignFeatureFamily::SurfaceOffset,
-        DesignOperandRole::PROFILE,
+        SURFACE_OFFSET_BOUNDARY_ROLE,
     )
     else {
         return Ok(None);

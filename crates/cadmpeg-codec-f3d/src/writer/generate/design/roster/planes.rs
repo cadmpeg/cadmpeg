@@ -15,9 +15,9 @@ use super::super::types;
 use super::super::{Culprit, RecordFailure};
 use super::owned::{self, Owned};
 use super::sketches::{
-    item_companion, item_tail, placement_path, placement_transform, tracked_results, transform,
-    write_placement_record, Classes, ItemTail, PathRecords, PlacementBase, COMPONENT, NULL_GUID,
-    ORIGIN_PLANES,
+    item_companion, item_tail, origin_plane_record, placement_path, placement_transform,
+    tracked_results, transform, write_placement_record, Classes, ItemTail, PathRecords,
+    PlacementBase, COMPONENT, NULL_GUID,
 };
 use super::{count, Context, AGGREGATE};
 use crate::writer::generate::presentation::TypeRow;
@@ -91,6 +91,7 @@ impl PlaneRecords {
         let first_identity = take(types::TRACKED_IDENTITY)?;
         let (placement, placement_stamps, placement_companion) =
             super::swept::allocate_stamped(&mut take, types::SKETCH_PLACEMENT)?;
+        let (scope_stamps, scope_companion) = super::swept::allocate_stamps(&mut take)?;
         let records = Self {
             entity,
             scope,
@@ -102,8 +103,8 @@ impl PlaneRecords {
             placement,
             placement_stamps,
             placement_companion,
-            scope_stamps: take(types::RECORD_TIMESTAMPS)?,
-            scope_companion: take(types::ITEM_TAIL_COMPANION)?,
+            scope_stamps,
+            scope_companion,
             tracked: take(types::TRACKED_RESULTS)?,
             extra: [
                 take(types::PARAMETER)?,
@@ -251,9 +252,7 @@ impl Item<'_> {
                 },
             )?;
         }
-        let parent = u64::from(ORIGIN_PLANES)
-            .checked_add(u64::from(self.planned.base.ordinal()))
-            .ok_or_else(|| CodecError::NotImplemented("WorkPlane parent record overflow".into()))?;
+        let parent = u64::from(origin_plane_record(self.planned.base));
         placement_path(
             self.ctx,
             self.classes,

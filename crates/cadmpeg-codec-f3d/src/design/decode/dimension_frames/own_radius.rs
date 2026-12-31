@@ -4,9 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 
@@ -44,10 +44,10 @@ impl<'a> RadialOwners<'a> {
                 circles.insert(frame.governing_owner_record_index, circle);
             }
         }
-        let own = |owner: u32| sole(named.get(&owner)?.iter().copied()).flatten();
+        let own = |owner: u32| exactly_one(named.get(&owner)?.iter().copied()).flatten();
         let mut settled = HashSet::new();
         for (owner, circle) in circles {
-            let Some(scope) = sole(
+            let Some(scope) = exactly_one(
                 self.owners_with_parameter()
                     .filter(|(row, _)| row.record_index() == owner),
             )
@@ -91,13 +91,13 @@ impl<'a> RadialOwners<'a> {
         let parameter = self
             .parameters
             .get(&(self.stream, frame.governing_owner_record_index))?;
-        let member = sole(
+        let member = exactly_one(
             frame
                 .operands()
                 .iter()
                 .filter_map(|operand| operand.geometry_record_index),
         )?;
-        let circle = sole(self.curves.iter().filter(|curve| {
+        let circle = exactly_one(self.curves.iter().filter(|curve| {
             curve.record_index == member.get() && native_stream(&curve.id) == Some(self.stream)
         }))?;
         (circle.owner_reference == Some(frame.owner_reference)

@@ -15,6 +15,7 @@ use cadmpeg_ir::scalar::Length;
 
 use crate::design_v11::body::Source;
 use crate::design_v11::exactness::{Mark, MarkOwner};
+use crate::design_v11::state_picks::its_role;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
 
@@ -160,7 +161,6 @@ fn swap_paths(feature: &FeatureId, marks: &mut [Mark], losses: &mut [LossNote]) 
         }
     }
     let code = F3dLossCode::FeatureExtrudeLimitFaceUnresolved.kind();
-    let head = format!("feature {feature}: its span ");
     for loss in losses
         .iter_mut()
         .filter(|loss| loss.code == code && loss.is_about(feature))
@@ -188,9 +188,7 @@ fn swap_paths(feature: &FeatureId, marks: &mut [Mark], losses: &mut [LossNote]) 
                     .to_owned()
                 })
                 .collect();
-            if let Some(message) = other(&loss.message, &head, " ") {
-                loss.message = message;
-            }
+            loss.message = loss.message.replacen(&its_role(from), &its_role(to), 1);
             *loss = loss.clone().with_fields(&next_fields);
         }
     }

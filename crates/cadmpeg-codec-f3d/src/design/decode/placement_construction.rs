@@ -6,12 +6,13 @@
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::placement_indexed_prefix as long;
-use crate::loss::named_records::NamedRecords;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::sole_in_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::placement_construction::{
     supported_version, DesignPlacementConstruction, PlacementConstructionWire, PlacementFields,
@@ -45,7 +46,7 @@ pub(crate) fn sole_referenced<'a>(
     scope: &DesignParameterScope,
     placements: &'a [DesignPlacementConstruction],
 ) -> Option<&'a DesignPlacementConstruction> {
-    sole(
+    exactly_one(
         placements
             .iter()
             .filter(|placement| references(scope, placement)),
@@ -59,9 +60,12 @@ pub(crate) fn sole_record<'a>(
     placements: &'a [DesignPlacementConstruction],
 ) -> Option<&'a DesignPlacementConstruction> {
     let stream = native_stream(&scope.id)?;
-    sole(placements.iter().filter(|placement| {
-        placement.record_index == u64::from(record) && native_stream(&placement.id) == Some(stream)
-    }))
+    sole_in_stream(
+        stream,
+        placements,
+        |placement| &placement.id,
+        |placement| placement.record_index == u64::from(record),
+    )
 }
 
 pub(crate) fn has_inferred_axis(placement: &DesignPlacementConstruction) -> bool {
@@ -128,7 +132,7 @@ pub(crate) fn checked_solved_frame(
 
 pub(crate) struct DecodedPlacements {
     pub(crate) records: Vec<DesignPlacementConstruction>,
-    pub(crate) unparsed: NamedRecords,
+    pub(crate) unparsed: NamedCount,
     pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
 }
 
@@ -257,7 +261,7 @@ pub(crate) fn decode(
 ) -> Result<DecodedPlacements, CodecError> {
     let mut result = DecodedPlacements {
         records: Vec::new(),
-        unparsed: NamedRecords::default(),
+        unparsed: NamedCount::default(),
         given_up: Vec::new(),
     };
     super::meta::for_each_registered_stream(

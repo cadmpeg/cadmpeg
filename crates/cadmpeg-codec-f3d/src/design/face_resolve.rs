@@ -5,6 +5,7 @@
 use crate::design::dimensions::sketch_normal_sign;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -12,7 +13,6 @@ use cadmpeg_f3d_native::records::{
     feature::{
         extrude::{DesignExtrudeExtent, DesignExtrudePrologue},
         scope::DesignParameterScope,
-        scope_layout::sole,
     },
     sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity},
     sketch_placement::DesignSketchPlacement,
@@ -654,7 +654,7 @@ fn split_face_updated_target_slots(
         .enumerate()
     {
         let ordinal = u32::try_from(ordinal).ok()?;
-        let (_, operand) = sole(operands.members(group, ordinal, *record_index).filter(
+        let (_, operand) = exactly_one(operands.members(group, ordinal, *record_index).filter(
             |(_, operand)| {
                 operand.recipe_kind
                     == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace

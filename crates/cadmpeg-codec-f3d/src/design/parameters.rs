@@ -286,22 +286,13 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
         joint_origins.insert(key, (origin, feature, joint, joint_key));
     }
     let created_together = joints_created_with_origins(inputs, &origins_of_joints);
-    let owners = inputs
-        .owners
-        .iter()
-        .filter_map(|owner| Some(((native_stream(owner.id())?, owner.record_index()), owner)))
-        .collect::<HashMap<_, _>>();
+    let owners = crate::design::index_by_stream_record(inputs.owners, |owner| {
+        (owner.id(), owner.record_index())
+    });
     let axes = AxisBindings::new(inputs.parameters, inputs.owners, inputs.scopes);
-    let by_record = inputs
-        .parameters
-        .iter()
-        .filter_map(|parameter| {
-            Some((
-                (native_stream(&parameter.id)?, parameter.record_index),
-                parameter,
-            ))
-        })
-        .collect::<HashMap<_, _>>();
+    let by_record = crate::design::index_by_stream_record(inputs.parameters, |parameter| {
+        (&parameter.id, parameter.record_index)
+    });
     let unique_names = cadmpeg_core::decode::unique_keys(
         inputs
             .parameters

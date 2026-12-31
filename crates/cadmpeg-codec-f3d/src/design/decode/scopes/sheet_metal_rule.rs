@@ -13,9 +13,7 @@ use cadmpeg_f3d_native::records::sheet_metal_settings::{
 pub(super) const UNFOLD_GUID: &str = "EC187027-FF97-48A3-8031-F923807E630B";
 
 pub(super) fn typed(types: &StreamTypes<'_>, index: u32, guid: &str, version: u32) -> bool {
-    types
-        .get(u64::from(index))
-        .is_some_and(|(found, v)| found.eq_ignore_ascii_case(guid) && v == version)
+    types.is_typed(u64::from(index), guid, version)
 }
 
 pub(super) fn local(
@@ -51,14 +49,17 @@ fn decoded_settings_rule(
     index: u32,
 ) -> Option<(u32, bool)> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&owner_scope.id)?;
-    let mut matching = sources.sheet_metal_settings.iter().filter(|settings| {
-        settings.record_index == u64::from(index)
-            && settings.owner_record_index == u64::from(owner_scope.record_index)
-            && cadmpeg_f3d_native::ids::native_stream(settings.id()) == Some(stream)
-    });
-    let settings = matching.next()?;
+    let settings = cadmpeg_f3d_native::ids::sole_in_stream(
+        stream,
+        sources.sheet_metal_settings,
+        |settings| settings.id(),
+        |settings| {
+            settings.record_index == u64::from(index)
+                && settings.owner_record_index == u64::from(owner_scope.record_index)
+        },
+    )?;
     let rule = u32::try_from(settings.rule_record_index).ok()?;
-    (matching.next().is_none()).then_some((rule, settings.mask_order_assumed))
+    Some((rule, settings.mask_order_assumed))
 }
 
 pub(super) fn linked_settings_rule(

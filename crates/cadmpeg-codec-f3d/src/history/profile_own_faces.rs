@@ -21,9 +21,10 @@ use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
+use crate::design::profile_select::face_profile_sets::stays_native_text;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::scope_members::{OperandPlaces, ScopeGroups};
-use crate::loss::F3dLossCode;
+use crate::loss::{restate_tail, F3dLossCode};
 use cadmpeg_f3d_native::history_records::chain::interval::StateInterval;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, unique_history_state_pair};
@@ -129,8 +130,13 @@ pub(crate) fn bind(
             let disputed = F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.kind();
             for loss in &mut *losses {
                 if loss.code == disputed && loss.is_about(&group) {
-                    if let Some((_, reason)) = loss.message.split_once(": ") {
-                        loss.message = format!("{takes_faces} {reason}");
+                    let reason = loss.fields().and_then(<[_]>::first).cloned();
+                    if let Some(reason) = reason {
+                        restate_tail(
+                            loss,
+                            &stays_native_text(&group, &reason),
+                            &format!("{takes_faces} {reason}."),
+                        );
                     }
                 }
             }

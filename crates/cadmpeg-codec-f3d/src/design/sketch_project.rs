@@ -1050,19 +1050,14 @@ pub(crate) fn project_spatial_sketch_constraints(
     {
         record_indices.insert(native_ref, record_index);
     }
-    let mut projected = HashMap::new();
-    for entity in entities {
-        let Some((key, value)) = (|| {
+    let projected: HashMap<_, _> =
+        cadmpeg_core::decode::unique_entries(entities.iter().filter_map(|entity| {
             let native_ref = entity.native_ref.as_deref()?;
             Some((
                 (native_stream(native_ref)?, *record_indices.get(native_ref)?),
                 entity,
             ))
-        })() else {
-            continue;
-        };
-        projected.insert(key, value);
-    }
+        }));
     let mut constraints = Vec::new();
     for relation in relations {
         let Some(constraint) = (|| -> Option<SpatialSketchConstraint> {

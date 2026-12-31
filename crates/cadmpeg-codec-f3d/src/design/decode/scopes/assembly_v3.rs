@@ -42,9 +42,7 @@ const ADDITIONAL_TAIL_TYPE_GUID: &str =
     cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
 
 fn is_additional_tail(types: &StreamTypes<'_>, record: u32) -> bool {
-    types.get(u64::from(record)).is_some_and(|(guid, version)| {
-        guid.eq_ignore_ascii_case(ADDITIONAL_TAIL_TYPE_GUID) && version == 1
-    })
+    types.is_typed(u64::from(record), ADDITIONAL_TAIL_TYPE_GUID, 1)
 }
 
 pub(crate) fn registered(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
@@ -1023,12 +1021,11 @@ pub(crate) fn valid_alignment(
                     .checked_add(stride)
                     .map(u64_from_index)
                     .and_then(|offset| scope.byte_offset().checked_add(offset))
-            || !types
-                .get(u64::from(joint.value))
-                .is_some_and(|(guid, version)| {
-                    guid.eq_ignore_ascii_case(JOINT_TYPE_GUID)
-                        && version == separate_joint::JOINT_VERSION
-                })
+            || !types.is_typed(
+                u64::from(joint.value),
+                JOINT_TYPE_GUID,
+                separate_joint::JOINT_VERSION,
+            )
     }) {
         return false;
     }

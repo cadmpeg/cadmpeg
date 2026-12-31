@@ -620,9 +620,7 @@ impl Reader<'_, '_> {
     }
 
     fn registered(&self, record: u32, type_guid: &str) -> bool {
-        self.types
-            .get(u64::from(record))
-            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(type_guid))
+        self.types.is_type(u64::from(record), type_guid)
     }
 }
 

@@ -3,10 +3,10 @@
 
 use std::borrow::Cow;
 
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -236,7 +236,7 @@ impl<'a, T: ScopeOperand> Operands<'a, T> {
         ordinal: u32,
         record_index: u32,
     ) -> Option<&'a T> {
-        sole(self.members(group, ordinal, record_index)).map(|(_, operand)| operand)
+        exactly_one(self.members(group, ordinal, record_index)).map(|(_, operand)| operand)
     }
 
     pub(crate) fn at(
@@ -253,7 +253,7 @@ impl<'a, T: ScopeOperand> Operands<'a, T> {
         group: &DesignConstructionOperandGroup,
         record_index: u32,
     ) -> Option<&'a T> {
-        sole(self.at(group, record_index))
+        exactly_one(self.at(group, record_index))
     }
 }
 

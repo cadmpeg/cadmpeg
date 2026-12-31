@@ -12,6 +12,7 @@ use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegion;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::BTreeSet;
@@ -127,22 +128,25 @@ fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchPro
             return Some(vec![whole_use(only, false)?]);
         }
     }
-    let near =
-        |left: Point2, right: Point2| (left.u - right.u).hypot(left.v - right.v) <= tolerance;
-    let mut open = curves
+    let ends = curves
         .iter()
         .map(|curve| {
-            Some((
-                *curve,
+            Some(
                 curve
                     .geometry
                     .curve()?
                     .ends()?
                     .map(cadmpeg_ir::scalar::FinitePoint2::get),
-            ))
+            )
         })
         .collect::<Option<Vec<_>>>()?;
-    if open.len() > 1 && open.iter().any(|(_, [from, to])| near(*from, *to)) {
+    let joints = PointGrid::<_, 2>::of(tolerance, ends.iter().flatten().copied()).joints();
+    let mut open = curves
+        .iter()
+        .copied()
+        .zip(joints.chunks_exact(2).map(|pair| [pair[0], pair[1]]))
+        .collect::<Vec<_>>();
+    if open.len() > 1 && open.iter().any(|(_, [from, to])| from == to) {
         return None;
     }
     let (first, [start, mut reached]) = open.pop()?;
@@ -152,9 +156,9 @@ fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchPro
             .iter()
             .enumerate()
             .filter_map(|(index, (_, [from, to]))| {
-                if near(*from, reached) {
+                if *from == reached {
                     Some((index, false, *to))
-                } else if near(*to, reached) {
+                } else if *to == reached {
                     Some((index, true, *from))
                 } else {
                     None
@@ -168,7 +172,7 @@ fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchPro
         ring.push(whole_use(curve, reversed)?);
         reached = end;
     }
-    near(start, reached).then_some(ring)
+    (start == reached).then_some(ring)
 }
 
 fn whole_use(curve: &SketchEntity, reversed: bool) -> Option<SketchProfileBoundaryUse> {

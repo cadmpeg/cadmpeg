@@ -94,14 +94,20 @@ pub(crate) fn bind(inputs: Inputs<'_>, draft: &mut HistoryDraft) -> HashSet<Stri
     let recipes = index(inputs.recipes, |recipe| {
         Some((
             member_key(&recipe.id),
-            (recipe.asset_id.as_str(), recipe.context_id.as_str()),
+            (
+                recipe.asset_id.identity_key(),
+                recipe.context_id.identity_key(),
+            ),
         ))
     });
     let identities = index(inputs.identities, |identity| {
         let persistent = identity.persistent_identity()?;
         Some((
             member_key(&identity.id),
-            (persistent.asset_id.as_str(), persistent.context_id.as_str()),
+            (
+                persistent.asset_id.identity_key(),
+                persistent.context_id.identity_key(),
+            ),
         ))
     });
     for scope in inputs.scopes.iter().filter(|scope| {

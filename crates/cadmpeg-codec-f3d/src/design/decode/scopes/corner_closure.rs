@@ -71,11 +71,10 @@ fn operation(
     if !closes(view)? {
         return None;
     }
-    let mut reliefs = scope.reference_members().values().filter(|record| {
-        types
-            .get(u64::from(**record))
-            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(CORNER_GUID))
-    });
+    let mut reliefs = scope
+        .reference_members()
+        .values()
+        .filter(|record| types.is_type(u64::from(**record), CORNER_GUID));
     let relief = match (reliefs.next(), reliefs.next()) {
         (None, _) => None,
         (Some(record), None) => Some(relief(bytes, records, scope, types, *record)?),

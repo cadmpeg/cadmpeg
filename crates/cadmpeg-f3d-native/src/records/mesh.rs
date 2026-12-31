@@ -200,6 +200,11 @@ impl DesignRelaxedGuidText {
     pub fn identity_key(&self) -> cadmpeg_ir::ids::IdentityKey {
         self.0.to_ascii_lowercase()
     }
+
+    /// Whether both texts name one GUID. Letter case does not count.
+    pub fn same_guid(&self, other: &Self) -> bool {
+        self.as_str().eq_ignore_ascii_case(other.as_str())
+    }
 }
 
 impl TryFrom<String> for DesignRelaxedGuidText {

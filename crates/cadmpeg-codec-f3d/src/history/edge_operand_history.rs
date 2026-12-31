@@ -27,12 +27,12 @@ use super::treatment_index::TreatmentCache;
 use crate::design::decode::own_reference::precedes_closing_table;
 use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
 use crate::design::scope_histories::HistoryDraft;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::same_axis_line;
 use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::BTreeSet;
@@ -1911,9 +1911,9 @@ pub(super) fn unique_open_boundary_recipe_edge(
             .filter_map(free_edges)
             .flatten()
             .collect::<BTreeSet<_>>();
-        let edge = sole(marked.into_iter()).or_else(|| {
+        let edge = exactly_one(marked.into_iter()).or_else(|| {
             let mut marks = own.iter().filter_map(free_edges);
-            sole(marks.find(|edges| !edges.is_empty())?.into_iter())
+            exactly_one(marks.find(|edges| !edges.is_empty())?.into_iter())
         })?;
         return Some((edge, EdgeReading::FirstNamed));
     }

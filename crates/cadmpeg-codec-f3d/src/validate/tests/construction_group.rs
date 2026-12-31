@@ -246,3 +246,16 @@ fn a_contour_flange_body_role_group_is_the_profile_of_its_current_frame() {
         );
     }
 }
+
+#[test]
+fn an_invalid_operand_group_finding_names_the_failing_checks() {
+    let findings = group_findings(&native(false, false));
+    let [finding] = findings.as_slice() else {
+        panic!("one finding, got {findings:?}")
+    };
+    assert_eq!(
+        finding.message,
+        "Fusion Design construction operand group has an invalid frame: scope, record_header, \
+         frame_records, resolved_members"
+    );
+}

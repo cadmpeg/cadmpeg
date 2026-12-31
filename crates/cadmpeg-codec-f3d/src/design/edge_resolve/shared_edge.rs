@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The edges that several edge sets hold in common.
 
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure;
 
 pub(crate) fn common_edges<E: AsRef<[i64]>>(
@@ -37,7 +37,7 @@ pub(crate) fn primary_side_shared_edge<E: AsRef<[i64]>>(
         return None;
     };
     let common = common_edges([edges(*first), edges(*second)])?;
-    sole(
+    exactly_one(
         common
             .into_iter()
             .filter(|edge| boundary_edges.contains(edge)),

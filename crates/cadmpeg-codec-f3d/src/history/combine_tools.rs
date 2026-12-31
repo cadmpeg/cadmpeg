@@ -10,6 +10,7 @@ use super::brep_source::{entity_slot, historical_brep_source, is_history_of_blob
 use super::linked_states::inferred_history_losses;
 use super::{finalized_documents, projection_was_finalized};
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::document_prefix;
@@ -20,7 +21,6 @@ use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodyNode, DesignCombineOperation,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
 use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignComponentBody,
@@ -367,7 +367,7 @@ impl OperandComponent<'_> {
         let [blob] = self.blob_names else {
             return None;
         };
-        sole(histories.iter().enumerate().filter(|(_, history)| {
+        exactly_one(histories.iter().enumerate().filter(|(_, history)| {
             document_prefix(&history.id) == document && is_history_of_blob(&history.id, blob)
         }))
         .map(|(position, _)| position)

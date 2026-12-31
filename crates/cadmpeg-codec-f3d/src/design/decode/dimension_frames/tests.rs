@@ -529,7 +529,7 @@ fn a_position_without_ordered_references_does_not_end_an_interval() {
         assert_eq!(
             passed
                 .values()
-                .map(crate::loss::named_records::NamedRecords::count)
+                .map(cadmpeg_core::text::NamedCount::count)
                 .sum::<usize>(),
             charged,
             "{kind}"

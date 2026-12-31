@@ -14,6 +14,7 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::sole_in_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
@@ -124,18 +125,20 @@ fn find_unique_recipe<'a>(
     allow_any_kind: bool,
 ) -> Option<&'a ConstructionRecipe> {
     if recipes.len() < 16 {
-        let mut matches = recipes.iter().filter(|recipe| {
-            recipe.byte_offset > recipe_start
-                && recipe.byte_offset < next_byte_offset
-                && (allow_any_kind
-                    || matches!(
-                        recipe.kind,
-                        ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace
-                    ))
-                && native_stream(&recipe.id) == Some(stream)
-        });
-        let recipe = matches.next()?;
-        return matches.next().is_none().then_some(recipe);
+        return sole_in_stream(
+            stream,
+            recipes,
+            |recipe| &recipe.id,
+            |recipe| {
+                recipe.byte_offset > recipe_start
+                    && recipe.byte_offset < next_byte_offset
+                    && (allow_any_kind
+                        || matches!(
+                            recipe.kind,
+                            ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace
+                        ))
+            },
+        );
     }
     with_recipe_index_cache(recipes, |by_stream| {
         let entries = by_stream.get(stream)?;

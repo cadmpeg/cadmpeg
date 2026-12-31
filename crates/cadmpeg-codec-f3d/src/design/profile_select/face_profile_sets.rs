@@ -156,12 +156,16 @@ impl SetRule {
     }
 }
 
+/// What a loss says of a profile group of an Extrude that keeps no faces.
+pub(crate) fn stays_native_text(group: &str, reason: &str) -> String {
+    format!("Extrude profile group {group} stays native: {reason}.")
+}
+
 pub(crate) fn disputed(group: &str, reason: &str) -> LossNote {
     F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
-        .note(format!(
-            "Extrude profile group {group} stays native: {reason}."
-        ))
+        .note(stays_native_text(group, reason))
         .about(group)
+        .with_fields([reason])
 }
 
 pub(crate) fn bind_extrude_face_profile_sets(
@@ -385,12 +389,13 @@ fn bind_one(
             )]);
         }
         CapReading::Capped => {
-            return Ok(vec![F3dLossCode::FeatureExtrudeProfileFaceSearchCapped.note(
-                format!(
-                    "Extrude profile group {group} stays native: its end-cap search passed a local cap of {} faces or {} caps on one plane, {} outline points, or {} edges on one face.",
-                    limits.pool_faces, limits.cap_faces, limits.outline_points, limits.face_edges,
-                ),
-            ).about(&group)]);
+            let reason = format!(
+                "its end-cap search passed a local cap of {} faces or {} caps on one plane, {} outline points, or {} edges on one face",
+                limits.pool_faces, limits.cap_faces, limits.outline_points, limits.face_edges,
+            );
+            return Ok(vec![F3dLossCode::FeatureExtrudeProfileFaceSearchCapped
+                .note(stays_native_text(&group, &reason))
+                .about(&group)]);
         }
     };
     let Some(ordered) = member_order(&members, &faces) else {

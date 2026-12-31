@@ -11,9 +11,9 @@ use crate::layout::assembly_as_built_421_frame_327 as as_built_421_frame_327;
 use crate::layout::assembly_as_built_421_frame_376 as as_built_421_frame_376;
 use crate::layout::assembly_as_built_421_frame_448 as as_built_421_frame_448;
 use crate::layout::assembly_as_built_421_scope as as_built_421;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::located_references_at;
 use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
@@ -163,7 +163,7 @@ pub(super) fn exact_legacy_as_built_421_solved_frame(
     };
     let frame_record_index = frame_reference.value;
     let expected_class_tag = generation.frame_class_tag();
-    let frame_start = sole(records.offsets(frame_record_index).iter().copied().filter(
+    let frame_start = exactly_one(records.offsets(frame_record_index).iter().copied().filter(
         |frame_start| {
             exact_indexed_header_at(bytes, *frame_start, frame_record_index).as_deref()
                 == Some(expected_class_tag)

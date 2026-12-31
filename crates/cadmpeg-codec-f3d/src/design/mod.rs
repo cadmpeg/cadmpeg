@@ -51,18 +51,19 @@ pub(crate) mod trimmed_regions;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 
+/// Indexes `items` by the stream and record number that `key` reads of each.
+/// A number that two items of one stream state names neither of them: the
+/// records do not say which one a reference means. An id without a stream is
+/// absent.
 pub(crate) fn index_by_stream_record<'a, T>(
-    items: &'a [T],
+    items: impl IntoIterator<Item = &'a T>,
     key: impl Fn(&'a T) -> (&'a str, u32),
 ) -> FastMap<(&'a str, u32), &'a T> {
-    let mut index = FastMap::default();
-    for item in items {
+    cadmpeg_core::decode::unique_entries(items.into_iter().filter_map(|item| {
         let (id, record_index) = key(item);
-        if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(id) {
-            index.insert((stream, record_index), item);
-        }
-    }
-    index
+        let stream = cadmpeg_f3d_native::ids::native_stream(id)?;
+        Some(((stream, record_index), item))
+    }))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

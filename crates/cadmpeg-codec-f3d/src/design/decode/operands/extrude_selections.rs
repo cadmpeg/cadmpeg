@@ -261,8 +261,8 @@ pub(crate) fn member_identities<'a>(
                 && identity.following_byte_offset() == member.byte_offset()
                 && identity.persistent_identity().is_some_and(|persistent| {
                     persistent.local_id == member.local_id
-                        && persistent.asset_id == member.asset_id
-                        && persistent.context_id == member.context_id
+                        && persistent.asset_id.same_guid(&member.asset_id)
+                        && persistent.context_id.same_guid(&member.context_id)
                 })
         })
         .collect::<Vec<_>>();

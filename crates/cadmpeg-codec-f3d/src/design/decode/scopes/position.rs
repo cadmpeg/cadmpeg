@@ -80,11 +80,7 @@ fn stores_inline_guid(bytes: &[u8], row: &DesignCapturedPosition) -> bool {
 }
 
 fn names_registered_records(positions: &DesignCapturedPositions, types: &StreamTypes<'_>) -> bool {
-    let is = |record: u64, expected: &str| {
-        types
-            .get(record)
-            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(expected))
-    };
+    let is = |record: u64, expected: &str| types.is_type(record, expected);
     let joints = positions.prefix.iter().flat_map(|prefix| &prefix.joints);
     positions
         .rows

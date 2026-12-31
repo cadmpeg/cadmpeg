@@ -24,8 +24,8 @@ use crate::design::scope_members::ScopeGroups;
 use crate::design::sketch_curves::{native_stream_fast, CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -1120,7 +1120,7 @@ fn read_current_profile(
         };
         settled &= region.further.is_empty();
         for part in parts {
-            if sole(part.iter().filter(|stored| stored.outer)).is_none() {
+            if exactly_one(part.iter().filter(|stored| stored.outer)).is_none() {
                 return Ok(None);
             }
             let Some(loops) = part

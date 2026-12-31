@@ -38,7 +38,16 @@ pub(super) const OWNER_COLLECTION: u32 = 199;
 pub(in crate::writer::generate::design) const CURVE_SECONDARY_IDENTITY: u64 = 0;
 pub(in crate::writer::generate::design) const ORIGIN_POINT: u32 = 25;
 pub(in crate::writer::generate::design) const ORIGIN_AXES: u32 = 26;
-pub(in crate::writer::generate::design) const ORIGIN_PLANES: u32 = 29;
+const ORIGIN_PLANES: u32 = 29;
+
+/// The record of the origin plane `plane`.
+pub(super) const fn origin_plane_record(plane: OriginPlane) -> u32 {
+    match plane {
+        OriginPlane::Xy => ORIGIN_PLANES,
+        OriginPlane::Xz => ORIGIN_PLANES + 1,
+        OriginPlane::Yz => ORIGIN_PLANES + 2,
+    }
+}
 pub(in crate::writer::generate::design) const FAMILY: &str = "Sketch";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const GENESIS: u64 = 2;
@@ -585,11 +594,7 @@ impl Item<'_> {
         Ok(match self.planned.support {
             Support::Origin(plane) => SupportFrame {
                 matrix: matrix(plane),
-                entity: u64::from(ORIGIN_PLANES)
-                    .checked_add(u64::from(plane.ordinal()))
-                    .ok_or_else(|| {
-                        CodecError::NotImplemented("origin plane record overflow".into())
-                    })?,
+                entity: u64::from(origin_plane_record(plane)),
                 transform: transform(plane),
             },
             Support::Construction(index) => {

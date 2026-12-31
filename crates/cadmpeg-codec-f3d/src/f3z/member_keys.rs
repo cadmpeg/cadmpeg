@@ -205,6 +205,7 @@ impl MemberKeys {
         })
     }
 
+    /// The new identity of each occurrence, by the identity that it had.
     pub(super) fn apply(
         &self,
         ctx: &DecodeContext<'_>,
@@ -213,9 +214,9 @@ impl MemberKeys {
         joints: &mut Vec<ScopeJoint>,
         fidelity: &mut SourceFidelity,
         losses: &mut [LossNote],
-    ) -> Result<(), CodecError> {
+    ) -> Result<HashMap<String, String, FastBuildHasher>, CodecError> {
         if self.keys.is_empty() {
-            return Ok(());
+            return Ok(HashMap::default());
         }
         super::merge::rescope_losses(
             losses,
@@ -361,7 +362,7 @@ impl MemberKeys {
         fidelity
             .file_digests
             .retain(|definition, _| files.contains(definition));
-        Ok(())
+        Ok(occurrences)
     }
 }
 

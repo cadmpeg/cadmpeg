@@ -4,8 +4,8 @@ use crate::design::geometry::profile_notes::ProfileNotes;
 use std::cell::RefCell;
 
 use super::*;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::loss::LossNote;
 
 const EPS_DENSIFICATION_REGION: f64 = 1.0e-6;
@@ -17,7 +17,7 @@ const EPS_SHARED_ARRANGEMENT: f64 = 1.0e-6;
 const LINEAR: [f64; 5] = [0.0, 0.0, 0.5, 1.0, 1.0];
 const QUADRATIC: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
 
-fn features_of(work: &ProfileGeometryWork, note: ProfileNotes) -> NamedRecords {
+fn features_of(work: &ProfileGeometryWork, note: ProfileNotes) -> NamedCount {
     work.counted_features.borrow()[note.ordinals().next().unwrap()].clone()
 }
 

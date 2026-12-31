@@ -2,9 +2,9 @@
 //! The parameter owners that belong to one Design scope.
 
 use super::scope::DesignParameterScope;
-use super::scope_layout::sole;
 use crate::ids::native_stream;
 use crate::records::parameters::DesignParameterOwner;
+use cadmpeg_core::decode::exactly_one;
 
 impl DesignParameterScope {
     /// Whether `owner` names this scope and the reference table names `owner`.
@@ -69,6 +69,6 @@ impl DesignParameterScope {
         record_index: u32,
         owners: &'a [DesignParameterOwner],
     ) -> Option<&'a DesignParameterOwner> {
-        sole(self.owners_at(record_index, owners))
+        exactly_one(self.owners_at(record_index, owners))
     }
 }

@@ -77,8 +77,7 @@ pub(super) fn decode(
         ),
         _ => return None,
     };
-    let (stored_guid, stored_version) = types.get(u64::from(scope.record_index))?;
-    if !stored_guid.eq_ignore_ascii_case(guid) || stored_version != version {
+    if !types.is_typed(u64::from(scope.record_index), guid, version) {
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;

@@ -152,7 +152,7 @@ fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -
             Some(item) => format!("{scope} (at timeline item {item})"),
             None => scope.to_string(),
         })
-        .collect::<crate::loss::named_records::NamedRecords>();
+        .collect::<cadmpeg_core::text::NamedCount>();
     F3dLossCode::ConsumedBodyEndAssumed.note(format!(
         "Design body {entity} in {stream}: the consumed-body run of scope(s) {scopes} omits the body, and no other timeline item is known to consume it. The body is assumed to end at the first of these scopes in timeline order (DR-4445A)."
     ))

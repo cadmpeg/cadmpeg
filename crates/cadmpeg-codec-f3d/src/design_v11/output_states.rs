@@ -16,7 +16,8 @@ use super::records::Records;
 use super::states::{Scope, Tails};
 use super::stored::consumed::{PairBodies, ScopeBodies};
 use crate::history::body_closures::stable_ref;
-use crate::loss::F3dLossCode;
+use crate::history::feature_outputs::unbound_slots_text;
+use crate::loss::{restate_tail, F3dLossCode};
 use cadmpeg_f3d_native::records::feature::derived_base::{derived_base_group, is_derived_base};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
@@ -25,7 +26,6 @@ mod tests;
 
 /// What `feature.output-body-unbound` reports of a feature, after the number
 /// of its slots without a body, where the state after it gives the others.
-const UNSTATED_SLOTS: &str = " affected body slot(s) without a unique active body in its BREP namespace and without a body in the stored state after the feature.";
 
 /// The bodies of a feature that `feature.output-body-unbound` reports.
 pub(super) enum Unbound {
@@ -207,18 +207,24 @@ impl StatedOutputs {
     /// Whether `loss` still reports a body, once it counts only the bodies
     /// that the states do not give. The loss of a Base Feature counts none.
     fn leaves(&self, loss: &mut LossNote) -> bool {
-        let stated = loss
-            .subjects()
-            .find_map(|subject| self.0.get(&FeatureId::mint(subject).ok()?));
+        let stated = loss.subjects().find_map(|subject| {
+            let feature = FeatureId::mint(subject).ok()?;
+            let stated = self.0.get(&feature)?;
+            Some((feature, stated))
+        });
+        let Some((feature, stated)) = stated else {
+            return true;
+        };
         match (stated, loss.tally()) {
-            (Some(Stated::Base), None) => false,
-            (Some(Stated::Slots(held)), Some(slots)) => {
+            (Stated::Base, None) => false,
+            (Stated::Slots(held), Some(slots)) => {
                 let Some(remaining) = slots.checked_sub(*held) else {
                     return true;
                 };
-                // The label of an archive member can stand before the feature.
-                if let Some((head, _)) = loss.message.rsplit_once(" has ") {
-                    loss.message = format!("{head} has {remaining}{UNSTATED_SLOTS}");
+                let text = |slots, without| unbound_slots_text(feature.as_str(), slots, without);
+                let now = text(remaining, true);
+                if !restate_tail(loss, &text(slots, false), &now) {
+                    restate_tail(loss, &text(slots, true), &now);
                 }
                 loss.set_tally(remaining);
                 remaining > 0

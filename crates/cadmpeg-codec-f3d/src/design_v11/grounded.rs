@@ -19,9 +19,9 @@ use super::joint::{codec_name, native_name, Places};
 use super::records::Records;
 use super::timeline::{container_id, item_feature_id};
 use crate::design::components::paths::LocalOccurrencePaths;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::operand_keys::{KeyMode, KeyedChildren, OperandKeys};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID;
 
@@ -30,7 +30,7 @@ const PINNED_OCCURRENCE: &str = "occurrence";
 #[derive(Default)]
 struct Pins {
     fixed: BTreeMap<OccurrenceId, Vec<FeatureId>>,
-    unread: BTreeMap<String, NamedRecords>,
+    unread: BTreeMap<String, NamedCount>,
 }
 
 pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) {
@@ -43,7 +43,7 @@ pub(super) fn state(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote
         .filter_map(|occurrence| occurrence.native_ref.as_ref())
         .map(cadmpeg_ir::ids::Identity::as_str)
         .collect::<BTreeSet<_>>();
-    let mut unstated = BTreeMap::<&str, NamedRecords>::new();
+    let mut unstated = BTreeMap::<&str, NamedCount>::new();
     let local = records
         .design_component_occurrences
         .iter()
@@ -218,20 +218,16 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                 .push(&format!("{stream} entity {entity}"));
         }
     }
-    if !assumed.is_empty() {
-        losses.push(F3dLossCode::AssemblyOccurrencePinStateAssumed.note(format!(
-            "{} pin feature(s) have no read state and are assumed to be in force: {}",
-            assumed.len(),
-            list(&assumed)
-        )));
-    }
-    if !linked.is_empty() {
-        losses.push(F3dLossCode::AssemblyOccurrencePinNative.note(format!(
-            "{} pin feature(s) fix an occurrence inside a linked design; the grounding that the linked design states does not include the pin: {}",
-            linked.len(),
-            list(&linked)
-        )));
-    }
+    losses.extend(
+        F3dLossCode::AssemblyOccurrencePinStateAssumed.note_named_list(
+            &list(&assumed),
+            "pin feature(s) have no read state and are assumed to be in force",
+        ),
+    );
+    losses.extend(F3dLossCode::AssemblyOccurrencePinNative.note_named_list(
+        &list(&linked),
+        "pin feature(s) fix an occurrence inside a linked design; the grounding that the linked design states does not include the pin",
+    ));
     pins
 }
 
@@ -241,11 +237,11 @@ fn segment(stream: &str) -> &str {
         .map_or(stream, |(segment, _)| segment)
 }
 
-fn list(features: &[FeatureId]) -> crate::loss::named_records::NamedRecords {
+fn list(features: &[FeatureId]) -> cadmpeg_core::text::NamedCount {
     features
         .iter()
         .map(ToString::to_string)
-        .collect::<crate::loss::named_records::NamedRecords>()
+        .collect::<cadmpeg_core::text::NamedCount>()
 }
 
 struct Target<'k> {

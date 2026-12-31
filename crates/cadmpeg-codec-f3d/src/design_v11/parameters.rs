@@ -251,13 +251,10 @@ pub(crate) fn project(
             "parameter(s) with a blank name",
         ),
     ] {
-        if !ids.is_empty() {
-            losses.push(code.note(format!(
-                "{} {what}, which the design omits: {}",
-                ids.len(),
-                ids.join(" ")
-            )));
-        }
+        losses.extend(code.note_named_list(
+            &ids.into_iter().collect(),
+            &format!("{what}, which the design omits"),
+        ));
     }
     let moved = |parameter: &Parameter| {
         parameter
@@ -279,13 +276,10 @@ pub(crate) fn project(
         })
         .map(|(parameter, ..)| parameter.id.as_str())
         .collect::<Vec<_>>();
-    if !joint_origins.is_empty() {
-        losses.push(F3dLossCode::ParameterJointOriginOwnerAssumed.note(format!(
-            "{} model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin, where the creation times do not show that one operation created both; a joint scope with no decoded operand frame and no datum envelope is not compared: {}",
-            joint_origins.len(),
-            joint_origins.join(" ")
-        )));
-    }
+    losses.extend(F3dLossCode::ParameterJointOriginOwnerAssumed.note_named_list(
+        &joint_origins.into_iter().collect(),
+        "model parameter(s) of joint origin(s) with no timeline position are assumed to be parameters, without a position, of the one joint whose decoded operands name the joint origin, where the creation times do not show that one operation created both; a joint scope with no decoded operand frame and no datum envelope is not compared",
+    ));
     let unplaced = |parameter: &Parameter| {
         moved(parameter)
             || places

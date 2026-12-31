@@ -4,7 +4,9 @@
 use crate::container::ContainerScan;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::sole_in_stream;
 use cadmpeg_f3d_native::ids::{native_scope_matches, native_stream};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::coil::{
@@ -13,7 +15,6 @@ use cadmpeg_f3d_native::records::feature::coil::{
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::MaybeRecordedValue;
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
@@ -101,9 +102,12 @@ fn resolved_placement<'a>(
     if !transform.value.is_right_handed() {
         return None;
     }
-    let header = sole(headers.iter().filter(|header| {
-        native_stream(&header.id) == Some(stream) && header.record_index == selection_index
-    }))?;
+    let header = sole_in_stream(
+        stream,
+        headers,
+        |header| &header.id,
+        |header| header.record_index == selection_index,
+    )?;
     let frame = matches!(version, 4 | 12 | 16).then_some((
         Bound::Frame(DesignCoilTransform {
             transform: transform.value,

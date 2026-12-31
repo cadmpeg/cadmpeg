@@ -18,7 +18,7 @@ use cadmpeg_f3d_native::bytes::{
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 
 use super::meta::metadata_for_bulk_stream;
-use crate::loss::named_records::NamedRecords;
+use cadmpeg_core::text::NamedCount;
 
 pub(crate) const EXTERNAL_DERIVE_TYPE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
 
@@ -74,7 +74,7 @@ pub(crate) struct DesignExternalDerive {
 
 pub(crate) fn decode_external_derives(
     scan: &ContainerScan,
-    unread: &mut NamedRecords,
+    unread: &mut NamedCount,
 ) -> Result<Vec<DesignExternalDerive>, CodecError> {
     let mut derives = Vec::new();
     for entry in scan

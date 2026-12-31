@@ -8,9 +8,9 @@ use crate::container::ContainerScan;
 use crate::layout::{
     inline_mesh_record as record, inline_mesh_scope as scope, inline_mesh_topology as topology,
 };
-use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
 use cadmpeg_ir::math::Point3;
@@ -39,7 +39,7 @@ pub(crate) struct InlineMeshGeometry {
 pub(crate) fn decode_inline_meshes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    unread: &mut NamedRecords,
+    unread: &mut NamedCount,
 ) -> Result<Vec<(DesignInlineMesh, InlineMeshGeometry)>, CodecError> {
     let mut out = Vec::new();
     for entry in scan

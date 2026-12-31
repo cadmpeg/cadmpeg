@@ -94,10 +94,7 @@ fn distance_owner(
     {
         return Some(false);
     }
-    types
-        .get(u64::from(index))
-        .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(OWNER_GUID))
-        .then_some(true)
+    types.is_type(u64::from(index), OWNER_GUID).then_some(true)
 }
 
 fn travel(

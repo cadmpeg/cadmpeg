@@ -1041,6 +1041,22 @@ fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
                 && actual == parameter
     ));
 
+    let detached = |name: &str, v: f64| {
+        let mut entities = entities.clone();
+        entities[3] = point(name, 4.0, v);
+        let candidates = crate::design::dimensions::recipe_linear_dimension_candidates(
+            &entities, &sketch, 2.0, &parameter, 1.0e-5,
+        );
+        crate::design::dimensions::recipe_extension_point_dimension(
+            &candidates,
+            &entities,
+            &sketch,
+            1.0e-5,
+        )
+    };
+    assert!(detached("synthetic:test:id#extension", 1.0e-7).is_some());
+    assert!(detached("synthetic:test:id#extension", 1.0e-3).is_none());
+
     let mut ambiguous = entities;
     ambiguous.extend([
         point("synthetic:test:id#second-carrier-start", 12.0, 5.0),

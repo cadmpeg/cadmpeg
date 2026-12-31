@@ -149,7 +149,7 @@ pub(super) fn validate_extrude_selection_members(ctx: &Ctx, findings: &mut Vec<F
         }) && member.scope_tail.is_none_or(|tail| {
             group.is_some_and(|group| tail.scope_record_index == group.scope_record_index)
         }) && selected_profile
-            .is_none_or(|profile| profile.asset_id == member.asset_id)
+            .is_none_or(|profile| profile.asset_id.same_guid(&member.asset_id))
             && member.resolved_geometry == expected_target
             && member
                 .operand_identity_ids
@@ -266,7 +266,9 @@ pub(super) fn validate_extrude_selection_group_members(
                     .and_then(|ordinal| {
                         members_by_slot.get(&(native_stream, group.record_index, ordinal))
                     })
-                    .is_some_and(|member| member.context_id.as_str() == context_id)
+                    .is_some_and(|member| {
+                        member.context_id.as_str().eq_ignore_ascii_case(context_id)
+                    })
             })
         });
         if !(complete && context_consistent) {

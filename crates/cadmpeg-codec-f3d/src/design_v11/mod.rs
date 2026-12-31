@@ -200,6 +200,7 @@ pub(crate) struct Projected {
 pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
 pub(crate) use output_states::StatedOutputs;
 pub(crate) use stored::consumed::{omitted_operands_loss, rewrite_omitted_operands, Restated};
+pub(crate) use stored::{UNREAD_DERIVE, UNREAD_SOURCE};
 
 pub(crate) struct RestateState<'a> {
     pub(crate) absent_limits: &'a mut BTreeMap<FeatureId, AbsentLimit>,
@@ -1332,7 +1333,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
                 missing
                     .iter()
                     .map(BodyId::as_str)
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                    .collect::<cadmpeg_core::text::NamedCount>()
             )));
         }
     }
@@ -1453,7 +1454,7 @@ impl<'a> StateTailsIndex<'a> {
                 && history_of(&thread.id) == Some(history);
             is_assumed.then_some(scope.id.as_str())
         });
-        let holes = assumed.collect::<crate::loss::named_records::NamedRecords>();
+        let holes = assumed.collect::<cadmpeg_core::text::NamedCount>();
         F3dLossCode::HistoryHoleThreadStateAssumed.note_records_if_any(
                 &holes,
                 "Hole scope(s) have no current result body, and no linked-scope entry that the decoder reads names their Thread. The state after such a Hole is assumed to be the state after its Thread.",
@@ -1576,7 +1577,7 @@ fn unread_scope(
     if !later.is_empty() {
         losses.push(F3dLossCode::HistoryStateUnread.note(format!(
             "scope {definition}: the states after features {} are not stated: they lie in a timeline after the first of the scope.",
-            later.into_iter().collect::<crate::loss::named_records::NamedRecords>()
+            later.into_iter().collect::<cadmpeg_core::text::NamedCount>()
         )));
     }
 }
@@ -1831,7 +1832,7 @@ fn settle_components(
         for (owner, features) in withheld {
             losses.push(F3dLossCode::HistoryMemberComponentUnstated.note(format!(
                 "scope {definition}: features {} retain component None; their model owner is {owner}",
-                features.iter().collect::<crate::loss::named_records::NamedRecords>()
+                features.iter().collect::<cadmpeg_core::text::NamedCount>()
             )));
         }
     }

@@ -21,9 +21,7 @@ const RULE_NAME_END: &str = "(Convert)";
 const INDEXED_HEADER: usize = 11;
 
 fn is_type(types: &StreamTypes<'_>, index: u32, guid: &str) -> bool {
-    types
-        .get(u64::from(index))
-        .is_some_and(|(found, _)| found.eq_ignore_ascii_case(guid))
+    types.is_type(u64::from(index), guid)
 }
 
 fn recipe<'a>(

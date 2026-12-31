@@ -32,7 +32,7 @@ use crate::container::{self, ContainerScan};
 use crate::design::decode::dimension_frames as frames;
 use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
-use crate::loss::named_records::NamedRecords;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
@@ -154,7 +154,7 @@ pub(super) struct DesignNative {
     pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
     design_body_bounds: Vec<DesignBodyBounds>,
     pub(super) design_configurations: Vec<NativeDesignConfiguration>,
-    pub(super) configuration_roots_unbound: NamedRecords,
+    pub(super) configuration_roots_unbound: NamedCount,
     design_parameter_scopes: Vec<DesignParameterScope>,
     design_record_headers: Vec<DesignRecordHeader>,
     design_surface_trim_operations: Vec<DesignSurfaceTrimOperation>,
@@ -452,10 +452,10 @@ struct Histories {
     decoded: Vec<AsmHistory>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     /// The BREP streams whose history binding exceeded its work cap.
-    unbound: NamedRecords,
+    unbound: NamedCount,
     /// The BREP streams whose history binding stayed in its limits and gave
     /// no state a topology.
-    topology_unread: NamedRecords,
+    topology_unread: NamedCount,
     archive_keys: cadmpeg_f3d_native::history_records::fast_map::FastMap<
         String,
         cadmpeg_asm::history::ArchiveKey,
@@ -544,7 +544,7 @@ impl Histories {
 }
 
 /// The loss of the BREP streams whose history binding exceeded its work cap.
-fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
+fn unbound_histories_loss(streams: &NamedCount) -> Option<LossNote> {
     F3dLossCode::HistoryBindingWorkExceeded.note_records_if_any(
             streams,
             &format!(
@@ -554,13 +554,11 @@ fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
 }
 
 /// The loss of the BREP streams whose history has a state that does not resolve.
-fn unread_topologies_loss(streams: &NamedRecords) -> Option<LossNote> {
-    (!streams.is_empty()).then(|| {
-        F3dLossCode::HistoryTopologyUnread.note_records(
-            streams,
-            "ASM history stream(s) keep their bulletin boards and history records without historical topology because a state does not resolve: a change names a record that the history does not hold, or the records of the state do not give a topology.",
-        )
-    })
+fn unread_topologies_loss(streams: &NamedCount) -> Option<LossNote> {
+    F3dLossCode::HistoryTopologyUnread.note_records_if_any(
+        streams,
+        "ASM history stream(s) keep their bulletin boards and history records without historical topology because a state does not resolve: a change names a record that the history does not hold, or the records of the state do not give a topology.",
+    )
 }
 
 const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
@@ -2644,7 +2642,7 @@ pub(super) fn owner_related_indices(
 }
 
 struct RelatedDesignOutcome {
-    untyped_tracking_paths: NamedRecords,
+    untyped_tracking_paths: NamedCount,
     losses: Vec<LossNote>,
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,

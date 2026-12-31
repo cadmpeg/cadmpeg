@@ -21,6 +21,7 @@ use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
 use crate::layout::dimension_annotation_absent_metadata as annotation_absent_metadata;
 use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::error::readable;
@@ -29,7 +30,6 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     dimensions::{
@@ -2092,7 +2092,7 @@ fn frame_owner(
             .get(run_end..paired)
             .is_some_and(|rest| rest.iter().all(|byte| *byte == 0))
     };
-    sole((operands..paired).filter_map(|at| {
+    exactly_one((operands..paired).filter_map(|at| {
         let marked = marked_record_reference(bytes, at)
             .map(|owner| (owner, MARKED_REFERENCE_LEN))
             .filter(|(_, len)| {

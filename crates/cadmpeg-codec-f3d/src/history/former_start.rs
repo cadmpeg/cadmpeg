@@ -27,8 +27,8 @@ use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
@@ -310,7 +310,7 @@ fn former_face(
         named.retain(|face| deleted.contains(face));
         if !named.is_empty() {
             let planes = FacePlanes::new(&topology);
-            let face = sole(named.into_iter().filter(|face| {
+            let face = exactly_one(named.into_iter().filter(|face| {
                 travel
                     .start(&topology, &planes, *face)
                     .is_some_and(|start| travel.ends_at_cap(start))

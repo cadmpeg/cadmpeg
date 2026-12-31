@@ -50,8 +50,16 @@ pub(super) fn allocate_stamped(
     take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
     row: TypeRow,
 ) -> Result<(u32, u32, u32), CodecError> {
+    let record = take(row)?;
+    let (stamps, companion) = allocate_stamps(take)?;
+    Ok((record, stamps, companion))
+}
+
+/// The timestamp and companion records of a stamped record.
+pub(super) fn allocate_stamps(
+    take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
+) -> Result<(u32, u32), CodecError> {
     Ok((
-        take(row)?,
         take(types::RECORD_TIMESTAMPS)?,
         take(types::ITEM_TAIL_COMPANION)?,
     ))

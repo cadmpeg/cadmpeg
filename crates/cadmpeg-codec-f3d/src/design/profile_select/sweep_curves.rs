@@ -11,10 +11,10 @@ use crate::design::profiles::ProfileRef;
 use crate::design::scope_members::ScopeGroups;
 use crate::design::sketch_curves::SketchCurveIndex;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use std::cell::RefCell;
@@ -38,7 +38,7 @@ pub(super) fn bind(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let Some(&group) = sole(
+        let Some(&group) = exactly_one(
             scope_groups
                 .at(Some(stream), scope.record_index)
                 .iter()

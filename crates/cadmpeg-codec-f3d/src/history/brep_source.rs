@@ -9,11 +9,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 
 use crate::brep::brep_identity_namespace;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::text::percent_decodes_to;
 use cadmpeg_f3d_native::history_records::states::history_state_pair;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
 use cadmpeg_f3d_native::ids::{document_prefix, SCHEME_PREFIX};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
     state_id
@@ -118,7 +118,7 @@ pub(super) fn sole_history<'a>(
     histories: impl IntoIterator<Item = &'a AsmHistory>,
     holds: impl Fn(&str) -> bool,
 ) -> Option<&'a AsmHistory> {
-    sole(
+    exactly_one(
         histories
             .into_iter()
             .filter(|history| historical_brep_source(&history.id).is_some_and(&holds)),
@@ -131,7 +131,7 @@ pub(super) fn output_history<'b>(
     primary_brep: Option<&'b str>,
 ) -> Option<usize> {
     let name = output_source(bodies, primary_brep)?;
-    sole(
+    exactly_one(
         histories
             .iter()
             .enumerate()
@@ -147,7 +147,7 @@ pub(super) fn output_state_pair<'a>(
     primary_brep: Option<&str>,
 ) -> Option<(&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState)> {
     let name = output_source(bodies, primary_brep)?;
-    sole(
+    exactly_one(
         histories
             .iter()
             .filter(|history| is_history_of(history, name))

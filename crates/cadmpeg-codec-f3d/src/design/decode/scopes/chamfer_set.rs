@@ -13,6 +13,7 @@ use crate::design::decode::scope_tables::{
 use crate::design::DesignFeatureFamily;
 use crate::layout::chamfer_set_head as head;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::chamfer_set::{
@@ -20,7 +21,6 @@ use cadmpeg_f3d_native::records::feature::chamfer_set::{
     DesignChamferSetList, DesignChamferSetSpec,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
@@ -153,7 +153,7 @@ fn chamfer_set_list(
     let fits_versions = known.is_some();
     let list = match known {
         Some(list) => list,
-        None => sole([0, 1].into_iter().filter_map(|zero_bytes| {
+        None => exactly_one([0, 1].into_iter().filter_map(|zero_bytes| {
             set_list(
                 bytes,
                 records,
@@ -268,7 +268,7 @@ fn set_list(
             Some(counts) => *counts.get(ordinal)?,
             None => 0,
         };
-        let set = sole(layouts.iter().filter_map(|layout| {
+        let set = exactly_one(layouts.iter().filter_map(|layout| {
             chamfer_set(
                 bytes,
                 records,
@@ -320,7 +320,7 @@ fn chamfer_set(
     scope: &DesignParameterScope,
     layout: ChamferSetLayout,
 ) -> Option<DesignChamferSet> {
-    let (start, end) = sole(records.frames(record_index))?;
+    let (start, end) = exactly_one(records.frames(record_index))?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.seek(start.checked_add(head::ZERO_RUN_10)?)?;
     let mut members = Members(view);

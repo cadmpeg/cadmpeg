@@ -13,6 +13,7 @@ use crate::layout::{
     indexed_design_record_header as indexed_header,
 };
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::{
     local_reference_target, lp_utf16_bounded, skip_empty_prologue, take_reference,
@@ -26,7 +27,6 @@ use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
     OWNER_TYPE,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
@@ -290,11 +290,7 @@ pub(super) fn exact_occurrence_transfer(
         .links_valid(
             scope,
             |index| u64::try_from(records.first_at_or_after(0, index)?).ok(),
-            |index, guid| {
-                types
-                    .get(u64::from(index))
-                    .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(guid))
-            },
+            |index, guid| types.is_type(u64::from(index), guid),
         )
         .then_some(value)
 }
@@ -421,7 +417,7 @@ fn relation_targets(
 ) -> Option<RelationTargets> {
     let nonzero =
         |(target, _): StepReference<'_>| u32::try_from(target).ok().filter(|target| *target != 0);
-    let relation = sole(relations(bytes, records, index, scope_at, |step| {
+    let relation = exactly_one(relations(bytes, records, index, scope_at, |step| {
         nonzero(step.carrier).is_some()
             && nonzero(step.middle).is_some()
             && nonzero(step.scope)
@@ -440,12 +436,8 @@ fn paired_owner_collection(
     paired: usize,
     index: u32,
 ) -> Option<u64> {
-    paired_owner(bytes, paired, index).filter(|collection| {
-        *collection != 0
-            && types
-                .get(*collection)
-                .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(OWNER_TYPE))
-    })
+    paired_owner(bytes, paired, index)
+        .filter(|collection| *collection != 0 && types.is_type(*collection, OWNER_TYPE))
 }
 
 struct PlacementCarrier {
@@ -460,11 +452,7 @@ fn placement_carrier(
     types: &StreamTypes<'_>,
     relation: &RelationTargets,
 ) -> Option<PlacementCarrier> {
-    let is = |record: u32, guid: &str| {
-        types
-            .get(u64::from(record))
-            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(guid))
-    };
+    let is = |record: u32, guid: &str| types.is_type(u64::from(record), guid);
     if !is(
         relation.occurrence_record_index,
         OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -595,7 +583,7 @@ fn cut_source(
                 owner: component_owner(bytes, records, types, collection, scope_at)?,
             })
         });
-    sole(found)
+    exactly_one(found)
 }
 
 fn cut_source_world_placement(

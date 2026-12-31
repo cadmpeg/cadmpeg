@@ -263,9 +263,8 @@ fn origin(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> 
             ],
         )?;
     }
-    for (index, plane) in
-        (super::sketches::ORIGIN_PLANES..).zip([OriginPlane::Xy, OriginPlane::Xz, OriginPlane::Yz])
-    {
+    for plane in [OriginPlane::Xy, OriginPlane::Xz, OriginPlane::Yz] {
+        let index = super::sketches::origin_plane_record(plane);
         let [origin, u, v] = plane.entity_frame();
         ctx.templated(
             out,

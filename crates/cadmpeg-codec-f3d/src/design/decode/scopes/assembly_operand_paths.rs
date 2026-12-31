@@ -657,11 +657,7 @@ fn exact_assembly_operand_path_envelope(
     let zero_marker_position_wrapper = position_identity
         && bytes.get(wrapper_at.checked_add(v4_wrapper::MARKER)?)
             == Some(&v4_wrapper::MARKER_VALUE)
-        && stream_types
-            .get(u64::from(wrapper_record_index))
-            .is_some_and(|(guid, version)| {
-                version == 1 && guid.eq_ignore_ascii_case(PATH_WRAPPER_TYPE_GUID)
-            });
+        && stream_types.is_typed(u64::from(wrapper_record_index), PATH_WRAPPER_TYPE_GUID, 1);
     if variable_reference && wrapper_class_tag != "397"
         || bytes.get(
             wrapper_at.checked_add(path_wrapper::ZERO_RUN_10)?
@@ -705,11 +701,7 @@ fn exact_assembly_operand_path_envelope(
     retain_path(retained, form)?;
     let mut paths = path_spans.into_iter().map(|(record_index, start, limit)| {
         if (compact_as_built || super::assembly_v3::registered(scope, stream_types))
-            && !stream_types
-                .get(u64::from(record_index))
-                .is_some_and(|(guid, version)| {
-                    guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID) && version == 4
-                })
+            && !stream_types.is_typed(u64::from(record_index), TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)
         {
             return None;
         }

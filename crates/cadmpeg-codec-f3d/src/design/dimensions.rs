@@ -23,11 +23,12 @@ use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
 use crate::layout::sketch_item_dimension_frame_radial as radial_measurement;
 use crate::layout::sketch_item_dimension_frame_tangent as tangent_measurement;
 use crate::layout::sketch_item_dimension_frame_text as text_frame;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::{
     dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
@@ -114,7 +115,6 @@ const EPS_DIMENSIONS_SPATIAL_COUNTED_OFFSET_DIMENSION_DEFINITION_E9: f64 = 1.0e-
 const EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_LOCUS_DIMENSION_DEFINITION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E12: f64 = 1.0e-12;
-const EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9: f64 = 1.0e-9;
@@ -873,7 +873,7 @@ fn own_circle_groups(
         if !each_names_its_own(peers.iter().map(|peer| {
             named
                 .get(&(&repeated.sketch, *peer))
-                .and_then(|members| sole(members.iter()))
+                .and_then(|members| exactly_one(members.iter()))
         })) {
             shared.insert(parameter);
         }
@@ -1507,7 +1507,11 @@ fn project_all_dimension_constraints(
                 state_zero_group_relation(&locus_entities, group.owner_role, linear_tolerance)
             {
                 let is_radial_extension = matches!(definition, Definition::Coincident { .. })
-                    && radial_extension_annotation_group(&locus_entities, parameter)
+                    && radial_extension_annotation_group(
+                        &locus_entities,
+                        parameter,
+                        linear_tolerance,
+                    )
                     && !matches!(
                         locus_entities.as_slice(),
                         [first, second]
@@ -1619,7 +1623,7 @@ fn project_all_dimension_constraints(
                     .copied()?;
                 locus_entities.push(entity);
             }
-            if !radial_extension_annotation_group(&locus_entities, parameter) {
+            if !radial_extension_annotation_group(&locus_entities, parameter, linear_tolerance) {
                 return None;
             }
             let mut locus_indices = Vec::new();
@@ -2508,35 +2512,26 @@ fn stored_driving(
 
 /// The parameter record of each parameter owner.
 fn owned_parameters(owners: &[DesignParameterOwner]) -> HashMap<(&str, u32), u32> {
-    owners
-        .iter()
-        .filter_map(|owner| {
-            let scope = native_stream(owner.id())?;
-            Some((
-                (scope, owner.record_index()),
-                owner.parameter_record_index(),
-            ))
-        })
-        .collect()
+    cadmpeg_core::decode::unique_entries(owners.iter().filter_map(|owner| {
+        let scope = native_stream(owner.id())?;
+        Some((
+            (scope, owner.record_index()),
+            owner.parameter_record_index(),
+        ))
+    }))
 }
 
-fn parameters_by_record(parameters: &[DesignParameter]) -> HashMap<(&str, u32), &DesignParameter> {
-    parameters
-        .iter()
-        .filter_map(|parameter| {
-            Some((
-                (native_stream(&parameter.id)?, parameter.record_index),
-                parameter,
-            ))
-        })
-        .collect()
+fn parameters_by_record(parameters: &[DesignParameter]) -> FastMap<(&str, u32), &DesignParameter> {
+    index_by_stream_record(parameters, |parameter| {
+        (&parameter.id, parameter.record_index)
+    })
 }
 
 pub(crate) fn frame_readings<'a>(
     presentation_frames: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     annotation_frames: &'a [DesignDimensionAnnotationFrame],
     owners: &[DesignParameterOwner],
-    parameters: &HashMap<(&'a str, u32), &DesignParameter>,
+    parameters: &FastMap<(&'a str, u32), &DesignParameter>,
 ) -> HashMap<(&'a str, u32), FrameReading> {
     let owned = owned_parameters(owners);
     let presentations = presentation_frames.iter().filter_map(|frame| {
@@ -2572,7 +2567,7 @@ pub(crate) fn annotation_frame_readings<'a, 'b>(
     stream: &'a str,
     annotation_frames: impl IntoIterator<Item = &'b DesignDimensionAnnotationFrame>,
     owners: &[DesignParameterOwner],
-    parameters: &HashMap<(&'a str, u32), &DesignParameter>,
+    parameters: &FastMap<(&'a str, u32), &DesignParameter>,
 ) -> HashMap<(&'a str, u32), FrameReading> {
     let owned = owned_parameters(owners);
     let mut readings = HashMap::<_, FrameReading>::new();
@@ -2590,7 +2585,7 @@ fn collect_annotation_readings<'a, 'b>(
     readings: &mut HashMap<(&'a str, u32), FrameReading>,
     annotation_frames: impl IntoIterator<Item = &'b DesignDimensionAnnotationFrame>,
     owned: &HashMap<(&str, u32), u32>,
-    parameters: &HashMap<(&'a str, u32), &DesignParameter>,
+    parameters: &FastMap<(&'a str, u32), &DesignParameter>,
     scope_of: impl Fn(&'b DesignDimensionAnnotationFrame) -> Option<&'a str>,
 ) {
     for frame in annotation_frames {
@@ -2613,7 +2608,7 @@ fn collect_annotation_readings<'a, 'b>(
 
 fn record_frame_reading<'a>(
     readings: &mut HashMap<(&'a str, u32), FrameReading>,
-    parameters: &HashMap<(&'a str, u32), &DesignParameter>,
+    parameters: &FastMap<(&'a str, u32), &DesignParameter>,
     scope: &'a str,
     record_index: u32,
     bytes: &[u8],
@@ -3363,7 +3358,7 @@ fn unique_point_class_dimension_definition(
 
     let expected = linear_dimension_length(parameter, value)?;
     let places = measure::places(sketch_shapes(entities, sketch).points, linear_tolerance);
-    let (first, second) = sole(measure::unordered_pairs(places.iter()).filter(
+    let (first, second) = exactly_one(measure::unordered_pairs(places.iter()).filter(
         |(first, second)| {
             let across = Vector3::new(
                 second.1.x - first.1.x,
@@ -3759,15 +3754,11 @@ pub(crate) fn project_spatial_dimension_constraints(
     for (native_ref, record) in native_records {
         native_record_indices.insert(native_ref, record);
     }
-    let mut spatial_by_record = HashMap::new();
-    for entity in spatial_entities {
-        let Some(native_ref) = entity.native_ref.as_deref() else {
-            continue;
-        };
-        if let Some(key) = native_record_indices.get(native_ref) {
-            spatial_by_record.insert(*key, entity);
-        }
-    }
+    let spatial_by_record: HashMap<_, _> =
+        cadmpeg_core::decode::unique_entries(spatial_entities.iter().filter_map(|entity| {
+            let key = native_record_indices.get(entity.native_ref.as_deref()?)?;
+            Some((*key, entity))
+        }));
     let payload_frames = frames_in_payloads(annotation_frames);
     let parameters_by_record = parameters_by_record(parameters);
     let readings = frame_readings(
@@ -5520,9 +5511,24 @@ fn radial_locus_dimension_definition(
     }
 }
 
+/// Whether `point` lies on the line through `start` and `end`, which differ.
+fn on_carrier(point: Point2, [start, end]: [Point2; 2], linear_tolerance: f64) -> bool {
+    let du = end.u - start.u;
+    let dv = end.v - start.v;
+    let length = du.hypot(dv);
+    if length <= EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E12 {
+        return false;
+    }
+    let along =
+        ((point.u - start.u) * (du / length) + (point.v - start.v) * (dv / length)) / length;
+    let foot = Point2::new(start.u + along * du, start.v + along * dv);
+    points_close(point, foot, linear_tolerance)
+}
+
 fn radial_extension_annotation_group(
     loci: &[&crate::design::sketches::SketchEntity],
     parameter: &DesignParameter,
+    linear_tolerance: f64,
 ) -> bool {
     if !design_dimension_unit(parameter)
         || !(parameter.source_kind_str().starts_with("Radius Dimension")
@@ -5547,17 +5553,7 @@ fn radial_extension_annotation_group(
         ) => (*position, *start, *end),
         _ => return false,
     };
-    let du = end.u - start.u;
-    let dv = end.v - start.v;
-    let length = du.hypot(dv);
-    if length <= EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E12 {
-        return false;
-    }
-    let relative_u = point.u - start.u;
-    let relative_v = point.v - start.v;
-    relative_u.mul_add(dv, -relative_v * du).abs()
-        <= EPS_DIMENSIONS_RADIAL_EXTENSION_ANNOTATION_GROUP_E9
-            * (1.0 + length + relative_u.abs().max(relative_v.abs()))
+    on_carrier(point.get(), [start.get(), end.get()], linear_tolerance)
 }
 
 pub(crate) fn remove_dimension_frame_relations(
@@ -6522,14 +6518,9 @@ fn recipe_extension_point_dimension(
                     }
                     let relative_u = detached.u - start.u;
                     let relative_v = detached.v - start.v;
-                    let carrier_error = relative_u
-                        .mul_add(dv / length, -relative_v * (du / length))
-                        .abs();
-                    let carrier_tolerance = EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9
-                        * (1.0 + length + relative_u.abs().max(relative_v.abs()));
                     let projection =
                         (relative_u * (du / length) + relative_v * (dv / length)) / length;
-                    carrier_error <= carrier_tolerance
+                    on_carrier(detached, [start, end], linear_tolerance)
                         && !(-EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9
                             ..=1.0 + EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9)
                             .contains(&projection)

@@ -29,12 +29,12 @@ use crate::layout::assembly_legacy_class_412_path_425 as class_412_path;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 pub(super) fn exact_legacy_class_388_scope(
     bytes: &[u8],
@@ -545,7 +545,7 @@ fn exact_legacy_class_388_operand_path_envelope(
         return None;
     }
     let locator_end = locator_at.checked_add(path_locator::LEN)?;
-    let wrapper_at = sole(
+    let wrapper_at = exactly_one(
         records
             .offsets(wrapper_record_index)
             .iter()

@@ -178,11 +178,10 @@ pub(super) fn operation(
     if !view.is_empty() {
         return None;
     }
-    let bend_radius_override = scope.reference_members().values().any(|index| {
-        types
-            .get(u64::from(*index))
-            .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(BEND_RADIUS_OVERRIDE_GUID))
-    });
+    let bend_radius_override = scope
+        .reference_members()
+        .values()
+        .any(|index| types.is_type(u64::from(*index), BEND_RADIUS_OVERRIDE_GUID));
     let rule = linked_rule(bytes, records, types, settings.value, scope, sources);
     Some(DesignContourFlangeOperation {
         operation,

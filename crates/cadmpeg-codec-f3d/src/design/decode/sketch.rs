@@ -4,8 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 use cadmpeg_f3d_native::records::identity::located_references;
@@ -43,6 +43,7 @@ use crate::layout::sketch_short_explicit_member_head as short_head;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -51,7 +52,7 @@ use cadmpeg_f3d_native::records::sketch_geometry::TextPlacement;
 use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
     entity_header::{DesignEntityHeader, DESIGN_MODULE_SKETCH},
-    feature::{scope::DesignParameterScope, scope_layout::sole},
+    feature::scope::DesignParameterScope,
     references::{LostEdgeReference, PersistentReference, PersistentReferenceKind},
     sketch_geometry::{
         SketchCurveGeometry, SketchCurveIdentity, SketchGeometryGroup, SketchPoint,
@@ -417,7 +418,7 @@ fn decode_sketch_visibilities_with_frames(
         .partition::<Vec<_>, _>(|frame| {
             frame.design_type.version == CURRENT_SKETCH_CONTAINER_VERSION
         });
-    let mut unread = std::collections::BTreeMap::<u32, NamedRecords>::new();
+    let mut unread = std::collections::BTreeMap::<u32, NamedCount>::new();
     for frame in others {
         let version = unread.entry(frame.design_type.version).or_default();
         version.push(&frame.entity_id.to_string());
@@ -465,9 +466,7 @@ fn decode_sketch_visibilities_with_frames(
         } else {
             format!(
                 "sketches {} list it",
-                names
-                    .iter()
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                names.iter().collect::<cadmpeg_core::text::NamedCount>()
             )
         }
     };
@@ -2028,7 +2027,7 @@ pub(crate) fn decode_sketch_relations(
         let scope = ids::native_scope(&entry.name);
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut framed_offsets = std::collections::HashSet::new();
-        let mut final_ones = NamedRecords::default();
+        let mut final_ones = NamedCount::default();
         if let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? {
             for frame in scan_design_primary_frames(scan, &entry.name, &meta)? {
                 let design_type = frame.design_type;
@@ -2126,7 +2125,7 @@ fn decode_sketch_relation_or_give_up(
     record: &DesignRecordHeader,
     payload: &[u8],
     (type_guid, version): (&str, u32),
-    (final_ones, given_up): (&mut NamedRecords, &mut Vec<GivenUpFrame>),
+    (final_ones, given_up): (&mut NamedCount, &mut Vec<GivenUpFrame>),
 ) -> Result<(), CodecError> {
     let previous = out.len();
     let result = decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version)
@@ -3307,7 +3306,7 @@ fn decode_closed_sketch_text_tail(
     width_factor: NonNegativeReal,
     class_tail: ReadClassTail,
 ) -> Option<SketchTextTail> {
-    sole(TEXT_REFERENCE_SLOTS.into_iter().flat_map(|first_slot| {
+    exactly_one(TEXT_REFERENCE_SLOTS.into_iter().flat_map(|first_slot| {
         TEXT_REFERENCE_SLOTS
             .into_iter()
             .filter_map(move |second_slot| {
@@ -4177,12 +4176,12 @@ fn decode_sketch_curve_identities_with_frames(
     let groups = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
     let base_version = sketch_curve_base_version(meta);
     let mut unlisted = Vec::new();
-    let mut unread_members = NamedRecords::default();
-    let mut open_construction = NamedRecords::default();
-    let mut assumed_spline_layout = NamedRecords::default();
-    let mut typed_reference_curves = NamedRecords::default();
-    let mut unread_fixed = NamedRecords::default();
-    let mut other_colour = <[NamedRecords; 2]>::default();
+    let mut unread_members = NamedCount::default();
+    let mut open_construction = NamedCount::default();
+    let mut assumed_spline_layout = NamedCount::default();
+    let mut typed_reference_curves = NamedCount::default();
+    let mut unread_fixed = NamedCount::default();
+    let mut other_colour = <[NamedCount; 2]>::default();
     let mut out = Vec::new();
     for frame in frames {
         let payload = &bytes[frame.start..frame.end];
@@ -4782,10 +4781,16 @@ pub(crate) fn bind_sketch_graph(
                 },
             ))
         }));
-    let mut operands = HashMap::new();
-    for (key, operand) in operand_entries {
-        operands.insert(key, operand);
-    }
+    let operand_entries = operand_entries.collect::<Vec<_>>();
+    let repeated = cadmpeg_core::decode::repeated_keys(operand_entries.iter().map(|(key, _)| *key))
+        .into_iter()
+        .map(|(scope, record_index)| format!("{scope} record {record_index}"))
+        .collect::<cadmpeg_core::text::NamedCount>();
+    losses.extend(F3dLossCode::SketchRecordNumberRepeated.note_named_list(
+        &repeated,
+        "record number(s) name two sketch records each, so a relation that states one of them keeps no operand for it",
+    ));
+    let operands: HashMap<_, _> = cadmpeg_core::decode::unique_entries(operand_entries);
     for relation in relations {
         let scope = native_stream(&relation.id).ok_or_else(|| {
             crate::design::text::malformed_design(format_args!(

@@ -911,7 +911,7 @@ fn project_feature<'s>(
                 severed
                     .iter()
                     .map(u32::to_string)
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                    .collect::<cadmpeg_core::text::NamedCount>()
             )).with_entity(feature.id.as_str()));
         }
         if !selected.native.is_empty() {

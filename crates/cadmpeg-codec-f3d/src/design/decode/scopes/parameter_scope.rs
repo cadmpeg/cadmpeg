@@ -102,10 +102,10 @@ use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
-use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
@@ -699,7 +699,7 @@ fn records_without_scope(
 
 /// The loss for the `records` of one feature type that have no admitted scope.
 fn unread_records_loss(family: &str, records: &BTreeSet<u32>, stream: &str) -> Option<LossNote> {
-    let mut named = NamedRecords::default();
+    let mut named = NamedCount::default();
     for record in records {
         named.push(&record.to_string());
     }

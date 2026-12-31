@@ -18,8 +18,8 @@ use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 struct Travel {
     sweep: Vector3,
@@ -110,7 +110,7 @@ fn bind_start(
         linear_tolerance: input.linear_tolerance,
         angular_tolerance: input.angular_tolerance,
     };
-    let face = sole(
+    let face = exactly_one(
         named_faces(operand, &before)
             .into_iter()
             .filter(|face| change.starts_at(*face, &travel) == Some(true)),

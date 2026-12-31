@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_container::MemberPath;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
@@ -946,27 +947,12 @@ fn validate_guid(value: &str, field: &str) -> Result<(), CodecError> {
     Ok(())
 }
 
-fn asset_base_is_valid(mut characters: impl Iterator<Item = char>) -> bool {
-    let Some(first) = characters.next() else {
-        return false;
-    };
-    let second = characters.next();
-    let third = characters.next();
-    if first == '.' && (second.is_none() || (second == Some('.') && third.is_none())) {
-        return false;
-    }
-    std::iter::once(first)
-        .chain(second)
-        .chain(third)
-        .chain(characters)
-        .all(|character| !matches!(character, '/' | '\\' | '\0'))
-}
-
 fn validate_asset_base(
     value: impl std::fmt::Debug,
     chars: impl Iterator<Item = char>,
 ) -> Result<(), CodecError> {
-    if !asset_base_is_valid(chars) {
+    let name = chars.collect::<String>();
+    if name.contains('/') || MemberPath::of(&name) != MemberPath::File {
         return Err(malformed(
             "asset-folder base name",
             format_args!("invalid path component {value:?}"),

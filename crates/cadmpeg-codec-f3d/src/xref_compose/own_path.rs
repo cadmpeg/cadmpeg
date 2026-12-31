@@ -15,11 +15,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use crate::design::components::neutral_affine;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::{pose_below, InstanceTree, OwnerRecords};
 use crate::xref::operation_pose::agree;
 use crate::xref_compose::operation_pose::Projection;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
 use cadmpeg_f3d_native::records::xref::{XrefOwnedPose, XrefReference};
 
@@ -73,9 +73,9 @@ pub(crate) fn own_pose(
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OwnPoseRecords {
-    pub(crate) placed: NamedRecords,
-    pub(crate) disagreeing: NamedRecords,
-    pub(crate) unbound: NamedRecords,
+    pub(crate) placed: NamedCount,
+    pub(crate) disagreeing: NamedCount,
+    pub(crate) unbound: NamedCount,
 }
 
 impl OwnPoseRecords {

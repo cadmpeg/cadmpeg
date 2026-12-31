@@ -10,6 +10,7 @@ use crate::design::decode::scopes::extrude::is_class_296_two_sided_to_faces_scop
 use cadmpeg_f3d_native::records;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::report::Severity;
 use std::collections::{BTreeSet, HashSet};
 
 pub(super) fn validate_unclosed_operand_groups(ctx: &Ctx, findings: &mut Vec<Finding>) {
@@ -81,32 +82,55 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
         );
         let count_offset_valid = member_count_offset == Some(if prefixed { 88 } else { 21 })
             || (compact_split_tool && member_count_offset == Some(compact_count));
-        let frame_valid = count_offset_valid
-            && group.members().first().is_none_or(|member| {
+        let mut failed = Vec::new();
+        let mut check = |name: &'static str, holds: bool| {
+            if !holds {
+                failed.push(name);
+            }
+        };
+        check("member_count_offset", count_offset_valid);
+        check(
+            "member_offset",
+            group.members().first().is_none_or(|member| {
                 frame
                     .member_count_offset
                     .checked_add(5)
                     .is_some_and(|expected_offset| member.offset == expected_offset)
-            })
-            && frame.trailing_records().first().is_none_or(|record| {
+            }),
+        );
+        check(
+            "trailing_record_span",
+            frame.trailing_records().first().is_none_or(|record| {
                 group
                     .role_offset()
                     .checked_sub(record.offset)
                     .is_some_and(|span| matches!(span, 10 | 50))
-            })
-            && member_run_end.is_some_and(|end| group.role_offset() >= end)
-            && group.role().raw().trailing_zeros() >= 32
-            && frame
+            }),
+        );
+        check(
+            "role_offset",
+            member_run_end.is_some_and(|end| group.role_offset() >= end),
+        );
+        check("role_bits", group.role().raw().trailing_zeros() >= 32);
+        check(
+            "paired_offset",
+            frame
                 .opaque_scalar_offset()
                 .checked_add(8)
-                .is_some_and(|expected_offset| group.paired_byte_offset > expected_offset)
-            && frame
+                .is_some_and(|expected_offset| group.paired_byte_offset > expected_offset),
+        );
+        check(
+            "frame_records",
+            frame
                 .auxiliary_records
                 .iter()
                 .map(|record| &record.value)
                 .chain(frame.trailing_records().iter().map(|record| &record.value))
-                .all(|record_index| records_by_index.contains_key(&(native_stream, *record_index)))
-            && frame.trailing_transforms().iter().all(|transform| {
+                .all(|record_index| records_by_index.contains_key(&(native_stream, *record_index))),
+        );
+        check(
+            "trailing_transforms",
+            frame.trailing_transforms().iter().all(|transform| {
                 frame
                     .trailing_records()
                     .iter()
@@ -123,8 +147,11 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                             header.byte_offset == transform.following_byte_offset()
                                 && header.class_tag == transform.following_class_tag
                         })
-            })
-            && frame.trailing_dual_transforms().iter().all(|transform| {
+            }),
+        );
+        check(
+            "trailing_dual_transforms",
+            frame.trailing_dual_transforms().iter().all(|transform| {
                 frame
                     .trailing_records()
                     .iter()
@@ -147,8 +174,11 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         .is_some_and(|expected_offset| {
                             transform.second_transform_offset == expected_offset
                         })
-            })
-            && frame.trailing_flags().iter().all(|flag| {
+            }),
+        );
+        check(
+            "trailing_flags",
+            frame.trailing_flags().iter().all(|flag| {
                 frame
                     .trailing_records()
                     .iter()
@@ -163,8 +193,11 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                         .byte_offset
                         .checked_add(22)
                         .is_some_and(|expected_offset| flag.value_offset == expected_offset)
-            })
-            && frame.auxiliary_paths().iter().all(|path| {
+            }),
+        );
+        check(
+            "auxiliary_paths",
+            frame.auxiliary_paths().iter().all(|path| {
                 frame
                     .auxiliary_records
                     .iter()
@@ -183,8 +216,10 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                             header.byte_offset == path.following_byte_offset()
                                 && header.class_tag == path.following_class_tag
                         })
-            });
-        let valid = scope.is_some_and(|scope| {
+            }),
+        );
+        check("scope", scope.is_some());
+        if let Some(scope) = scope {
             let role_is_valid = match design::design_feature_family(&scope.kind()) {
                 Some(design::DesignFeatureFamily::Extrude) => {
                     match group.operand_role {
@@ -579,53 +614,82 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                 }
                 None => false,
             };
-            role_is_valid
-                && usize::try_from(group.scope_reference_ordinal)
+            check("operand_role", role_is_valid);
+            check(
+                "scope_ordinal",
+                usize::try_from(group.scope_reference_ordinal)
                     .ok()
                     .and_then(|ordinal| scope.reference_members().values().nth(ordinal))
-                    == Some(&group.record_index)
-                && group
+                    == Some(&group.record_index),
+            );
+            check(
+                "member_naming",
+                group
                     .members()
                     .iter()
                     .map(|member| &member.value)
-                    .all(|member| {
-                        scope
-                            .names_record(*member)
-                    })
-        }) && header.is_some_and(|header| {
-            header.byte_offset == group.byte_offset && header.class_tag == group.class_tag
-        }) && frame_valid
-            && (!group.members().is_empty()
+                    .all(|member| scope.names_record(*member)),
+            );
+        }
+        check(
+            "record_header",
+            header.is_some_and(|header| {
+                header.byte_offset == group.byte_offset && header.class_tag == group.class_tag
+            }),
+        );
+        check(
+            "path_seed_members",
+            (!group.members().is_empty()
                 || scope.is_some_and(|scope| {
                     matches!(
-                        design::design_feature_family(&scope.kind()),
-                        Some(
-                            design::DesignFeatureFamily::CircularPattern
-                                | design::DesignFeatureFamily::RectangularPattern
-                        )
-                    ) || scope.kind()
-                        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
-                }) && is_path_seed_group(group))
-            && {
-                let mut seen = HashSet::new();
-                for member in group.members() {
-                    seen.insert(member.value);
-                }
-                seen.len() == group.members().len()
-            }
-            && group
+                    design::design_feature_family(&scope.kind()),
+                    Some(
+                        design::DesignFeatureFamily::CircularPattern
+                            | design::DesignFeatureFamily::RectangularPattern
+                    )
+                ) || scope.kind()
+                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
+                }) && is_path_seed_group(group)),
+        );
+        let mut seen = HashSet::new();
+        check(
+            "unique_members",
+            group
+                .members()
+                .iter()
+                .all(|member| seen.insert(member.value)),
+        );
+        check(
+            "resolved_members",
+            group
                 .members()
                 .iter()
                 .map(|member| &member.value)
-                .all(|member| records_by_index.contains_key(&(native_stream, *member)))
-            && operand_group_slots.insert((native_stream, group.scope_record_index, group.scope_reference_ordinal));
-        if !valid {
-            push_constant_finding(
-                findings,
-                Check::NativeLinks,
-                "Fusion Design construction operand group has an invalid frame",
-                Some(group.id.clone()),
-            );
+                .all(|member| records_by_index.contains_key(&(native_stream, *member))),
+        );
+        // A group takes its slot only when its own links hold.
+        if failed.is_empty()
+            && !operand_group_slots.insert((
+                native_stream,
+                group.scope_record_index,
+                group.scope_reference_ordinal,
+            ))
+        {
+            failed.push("unique_slot");
+        }
+        if !failed.is_empty() {
+            findings.push(Finding {
+                entity: Some(group.id.clone()),
+                ..Finding::new(
+                    Check::NativeLinks,
+                    super::NATIVE_CONSTANT_RULE,
+                    Severity::Error,
+                    format!(
+                        "Fusion Design construction operand group has an invalid frame: {}",
+                        failed.join(", ")
+                    ),
+                )
+            });
         }
     }
 }
@@ -722,7 +786,7 @@ pub(super) fn validate_construction_operand_identities<'a>(
                         && header.class_tag == *identity.following_class_tag()
                 });
         let persistent_shape = identity.persistent_identity().is_none_or(|persistent| {
-            selected_profile.is_none_or(|profile| profile.asset_id == persistent.asset_id)
+            selected_profile.is_none_or(|profile| profile.asset_id.same_guid(&persistent.asset_id))
                 && (persistent.next_record_index != 0
                     || (identity
                         .following_byte_offset()

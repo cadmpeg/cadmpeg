@@ -5,8 +5,9 @@
 //! roster" and "Type table"). Each GUID is spelled as the type table stores
 //! it.
 
+use super::super::sketch::OriginPlane;
 use super::super::types;
-use super::sketches::{ORIGIN_AXES, ORIGIN_PLANES, ORIGIN_POINT};
+use super::sketches::{origin_plane_record, ORIGIN_AXES, ORIGIN_POINT};
 use crate::writer::generate::presentation::TypeRow;
 use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
@@ -204,9 +205,9 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
     (ORIGIN_AXES, types::ORIGIN_AXIS),
     (ORIGIN_AXES + 1, types::ORIGIN_AXIS),
     (ORIGIN_AXES + 2, types::ORIGIN_AXIS),
-    (ORIGIN_PLANES, types::ORIGIN_PLANE),
-    (ORIGIN_PLANES + 1, types::ORIGIN_PLANE),
-    (ORIGIN_PLANES + 2, types::ORIGIN_PLANE),
+    (origin_plane_record(OriginPlane::Xy), types::ORIGIN_PLANE),
+    (origin_plane_record(OriginPlane::Xz), types::ORIGIN_PLANE),
+    (origin_plane_record(OriginPlane::Yz), types::ORIGIN_PLANE),
     (
         32,
         row(

@@ -3,8 +3,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
 
@@ -2220,9 +2220,9 @@ pub(crate) fn decode_parameter_companions(
     scan: &ContainerScan,
     owners: &[DesignParameterOwner],
     headers: &OperandHeaderIndex,
-) -> Result<(Vec<DesignParameterCompanion>, NamedRecords), CodecError> {
+) -> Result<(Vec<DesignParameterCompanion>, NamedCount), CodecError> {
     let mut out = Vec::new();
-    let mut unread = NamedRecords::default();
+    let mut unread = NamedCount::default();
     for owner in owners {
         let Some(scope) = native_stream(owner.id()) else {
             continue;
@@ -2421,7 +2421,7 @@ pub(crate) fn end_payloads_at_a_position<'f>(
 pub(crate) fn companions_past_a_parameter(
     companions: &[DesignParameterCompanion],
     bounds: &CompanionBounds<'_>,
-) -> BTreeMap<String, NamedRecords> {
+) -> BTreeMap<String, NamedCount> {
     companions_past(companions, |stream, payload| {
         bounds.passes_a_parameter(stream, payload)
     })
@@ -2430,7 +2430,7 @@ pub(crate) fn companions_past_a_parameter(
 pub(crate) fn companions_past_a_position(
     companions: &[DesignParameterCompanion],
     bounds: &CompanionBounds<'_>,
-) -> BTreeMap<String, NamedRecords> {
+) -> BTreeMap<String, NamedCount> {
     companions_past(companions, |stream, payload| {
         bounds.first_position(stream, payload).is_some()
     })
@@ -2439,8 +2439,8 @@ pub(crate) fn companions_past_a_position(
 fn companions_past(
     companions: &[DesignParameterCompanion],
     passes: impl Fn(&str, std::ops::Range<u64>) -> bool,
-) -> BTreeMap<String, NamedRecords> {
-    let mut passing = BTreeMap::<String, NamedRecords>::new();
+) -> BTreeMap<String, NamedCount> {
+    let mut passing = BTreeMap::<String, NamedCount>::new();
     for companion in companions {
         let (Some(stream), Some(payload)) =
             (native_stream(companion.id()), payload_interval(companion))

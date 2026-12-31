@@ -664,7 +664,7 @@ fn walk_feature_in_scope(
         let slots = assumed
             .iter()
             .map(i64::to_string)
-            .collect::<crate::loss::named_records::NamedRecords>();
+            .collect::<cadmpeg_core::text::NamedCount>();
         losses.push(code.note(format!(
             "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to {owner} that the input state omits too, and the picks name the entities of the other slots",
             feature.id
@@ -2197,6 +2197,12 @@ impl From<&Position> for PosKey {
 const PAGE_WORDS: usize = 64;
 const PAGE_BITS: usize = PAGE_WORDS * 64;
 
+/// How the reason of a pick loss names the role that it reports. The message
+/// and the fields of the loss name one role, so a swap of roles changes both.
+pub(super) fn its_role(role: &str) -> String {
+    format!("its {role}")
+}
+
 #[derive(Clone, Default)]
 struct PagedBits {
     pages: Vec<Option<Arc<[u64; PAGE_WORDS]>>>,
@@ -3413,7 +3419,10 @@ impl FeatureWalker<'_, '_> {
             out.push((
                 code,
                 role.to_owned(),
-                format!("its {role} pick {record} keeps its native identity: {reason}"),
+                format!(
+                    "{} pick {record} keeps its native identity: {reason}",
+                    its_role(role)
+                ),
             ));
         };
         let mut out: Vec<(F3dLossCode, String, String)> = Vec::new();
@@ -3447,7 +3456,10 @@ impl FeatureWalker<'_, '_> {
                     out.push((
                         code,
                         role.to_owned(),
-                        format!("{unbound} of the picks that its {role} group selects together name no entity of the state before the feature"),
+                        format!(
+                            "{unbound} of the picks that {} group selects together name no entity of the state before the feature",
+                            its_role(role)
+                        ),
                     ));
                 }
             }
@@ -3502,7 +3514,10 @@ impl FeatureWalker<'_, '_> {
             (
                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
                 role.to_owned(),
-                format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
+                format!(
+                    "{} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe",
+                    its_role(role)
+                ),
             )
         }));
     }

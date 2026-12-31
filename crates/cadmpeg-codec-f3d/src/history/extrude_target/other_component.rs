@@ -3,6 +3,7 @@
 //! another occurrence of the same component.
 
 use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::ScopeGroups;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
@@ -11,7 +12,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
-use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_frame, sole};
+use super::{changed_faces, crosses_travel, equal_target, exact_plane, profile_frame};
 use crate::design::decode::operands::limit_places::{ConfirmedEnd, LimitPlaces};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -27,6 +28,7 @@ use crate::history::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history::topology_rows;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::states::unique_history_state;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
@@ -155,9 +157,10 @@ pub(crate) fn bind(
         return Ok(found);
     }
     let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
+    let scope_groups = ScopeGroups::of(inputs.groups);
     for extrusion in extrusions {
         for (group, limit) in inputs
-            .start(extrusion)
+            .start(extrusion, &scope_groups)
             .into_iter()
             .chain(inputs.ends(extrusion))
         {
@@ -167,7 +170,7 @@ pub(crate) fn bind(
             let members = operands
                 .iter_mut()
                 .filter(|operand| selects_for(operand, group));
-            let Some(operand) = sole(members) else {
+            let Some(operand) = exactly_one(members) else {
                 continue;
             };
             let face = inputs.face(
@@ -231,7 +234,7 @@ pub(crate) fn confirm(
             let members = operands
                 .iter_mut()
                 .filter(|operand| selects_for(operand, group));
-            let Some(operand) = sole(members) else {
+            let Some(operand) = exactly_one(members) else {
                 continue;
             };
             if places.same_component() || !names_own_face(operand) {
@@ -269,7 +272,7 @@ impl Inputs<'_> {
             .flatten()
             .filter_map(|end| match end {
                 TravelEnd::Faces { group, offset } => {
-                    let group = sole(self.groups.iter().filter(|held| held.id == *group))?;
+                    let group = exactly_one(self.groups.iter().filter(|held| held.id == *group))?;
                     Some((group, FaceLimit::End(*offset)))
                 }
                 _ => None,
@@ -347,16 +350,17 @@ impl Inputs<'_> {
     }
 
     /// The one start group of `extrusion`, and its offset.
-    fn start(
+    fn start<'g>(
         &self,
         extrusion: &Extrusion<'_>,
-    ) -> Option<(&DesignConstructionOperandGroup, FaceLimit)> {
-        let scope = extrusion.scope;
-        let group = sole(self.groups.iter().filter(|group| {
-            group.scope_record_index == scope.record_index
-                && native_stream(&group.id) == native_stream(&scope.id)
-                && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Start)
-        }))?;
+        groups: &ScopeGroups<'g>,
+    ) -> Option<(&'g DesignConstructionOperandGroup, FaceLimit)> {
+        let group = *exactly_one(
+            groups
+                .of_scope(extrusion.scope)
+                .iter()
+                .filter(|group| group.extrude_face_role() == Some(DesignExtrudeFaceRole::Start)),
+        )?;
         let offset = match extrusion.travel.start {
             TravelStart::Faces { offset, .. } => Some(offset),
             _ => None,
@@ -481,12 +485,12 @@ impl Inputs<'_> {
             .copied()
             .filter(|slot| agrees(*slot).unwrap_or_default())
             .collect::<BTreeSet<_>>();
-        let confirmed = sole(agreeing.iter().copied());
+        let confirmed = exactly_one(agreeing.iter().copied());
         let recipe_index = std::cell::OnceCell::new();
         let recipes = || recipe_index.get_or_init(|| FaceRecipeIndex::new(&topology));
         let slot = confirmed
             .or_else(|| withdrawn.filter(|slot| candidates.contains(slot)))
-            .or_else(|| sole(named.iter().chain(&fully_named).copied()))
+            .or_else(|| exactly_one(named.iter().chain(&fully_named).copied()))
             .or_else(|| {
                 let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
                 match recipes().resolve_own_name(&named_operand, &topology, &work) {
@@ -617,7 +621,7 @@ impl Inputs<'_> {
             return self.unedited_state(stream, history, ordinals);
         };
         let state_id = state_id?;
-        sole(
+        exactly_one(
             history
                 .states()
                 .iter()
@@ -634,7 +638,7 @@ impl Inputs<'_> {
         history: &'h AsmHistory,
         ordinals: &ScopeOrder<'_>,
     ) -> Option<&'h AsmDeltaState> {
-        let state = sole(history.states().iter().filter(|state| {
+        let state = exactly_one(history.states().iter().filter(|state| {
             history
                 .topology(state)
                 .is_some_and(|topology| !topology.faces.is_empty())

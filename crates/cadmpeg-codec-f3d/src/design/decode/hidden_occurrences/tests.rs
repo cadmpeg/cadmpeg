@@ -151,7 +151,7 @@ fn a_path_in_any_order_hides_the_occurrence_inside_all_the_others() {
             );
             assert_eq!(
                 binding.order_assumed,
-                crate::loss::named_records::NamedRecords::from_iter([entry.id.as_str()])
+                cadmpeg_core::text::NamedCount::of([entry.id.as_str()])
             );
         }
     }
@@ -412,7 +412,7 @@ fn a_hidden_record_without_an_occurrence_reports_its_id() {
     assert_eq!(occurrences[0].visible, Some(false));
     assert_eq!(
         binding.native,
-        crate::loss::named_records::NamedRecords::from_iter([unbound.id.as_str()])
+        cadmpeg_core::text::NamedCount::of([unbound.id.as_str()])
     );
     assert_eq!(
         binding

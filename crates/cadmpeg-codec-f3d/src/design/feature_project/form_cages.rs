@@ -3056,7 +3056,7 @@ fn body_membership(
                 &scope.id,
                 &format!(
                     "no Form body record names the scope, its tracking selections declare zero members, and Form body records of other owners name the cage entries {}; read the scope as owning no cage",
-                    foreign_cages.iter().collect::<crate::loss::named_records::NamedRecords>()
+                    foreign_cages.iter().collect::<cadmpeg_core::text::NamedCount>()
                 ),
             );
             return facts.membership(

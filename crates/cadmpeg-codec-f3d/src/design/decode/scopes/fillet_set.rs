@@ -15,6 +15,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::sole_in_stream;
 use cadmpeg_f3d_native::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
     DesignFilletSetListForm, EarlierConstantLayout,
@@ -668,13 +669,16 @@ fn owned_source_kind<'a>(
 ) -> Option<&'a str> {
     let stream = native_stream(&scope.id)?;
     let owner = scope.sole_owner_at(owner_record_index, parameter_owners)?;
-    let mut owned = parameters.iter().filter(|parameter| {
-        native_stream(&parameter.id) == Some(stream)
-            && parameter.record_index == owner.parameter_record_index()
-            && parameter.owner_record_index() == Some(owner.record_index())
-    });
-    let parameter = owned.next()?;
-    owned.next().is_none().then(|| parameter.source_kind_str())
+    let parameter = sole_in_stream(
+        stream,
+        parameters,
+        |parameter| &parameter.id,
+        |parameter| {
+            parameter.record_index == owner.parameter_record_index()
+                && parameter.owner_record_index() == Some(owner.record_index())
+        },
+    )?;
+    Some(parameter.source_kind_str())
 }
 
 pub(crate) fn fillet_set_matches_radius_group(

@@ -27,10 +27,10 @@ use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::ProfileRef;
 use crate::design::scope_members::{OperandPlaces, Operands};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
 };
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::{
     construction::DesignConstructionOperandGroup, face::DesignFaceOperand,
 };
@@ -466,7 +466,7 @@ fn eval_candidate_inner(
             ctx.operands,
             updated,
         );
-        selection_slots(&start_sel).and_then(|slots| sole(slots.into_iter()))
+        selection_slots(&start_sel).and_then(|slots| exactly_one(slots.into_iter()))
     } else {
         None
     };
@@ -820,7 +820,7 @@ fn reconciled(
             let [member] = group.members() else {
                 return None;
             };
-            sole(
+            exactly_one(
                 input
                     .operands
                     .iter()
@@ -1095,7 +1095,7 @@ fn equal_target(
     if others.is_empty() {
         return Some(first);
     }
-    if let Some(slot) = sole(retained.iter()).filter(|slot| closest.contains(slot)) {
+    if let Some(slot) = exactly_one(retained.iter()).filter(|slot| closest.contains(slot)) {
         return Some(*slot);
     }
     share_plane(closest, before, tolerances).then_some(first)
@@ -1106,7 +1106,7 @@ pub(super) fn sole_face_member_by_id<'a>(
     groups: &[DesignConstructionOperandGroup],
     operands: &'a mut [DesignFaceOperand],
 ) -> Option<&'a mut DesignFaceOperand> {
-    let group = sole(groups.iter().filter(|held| held.id == group_id))?;
+    let group = exactly_one(groups.iter().filter(|held| held.id == group_id))?;
     sole_face_operand(group, operands)
 }
 
@@ -1127,7 +1127,7 @@ pub(super) fn sole_face_operand<'a>(
     let [member] = group.members() else {
         return None;
     };
-    sole(
+    exactly_one(
         operands
             .iter_mut()
             .filter(|operand| in_group(operand, group) && operand.record_index() == member.value),
@@ -1244,7 +1244,7 @@ fn selected_group_faces<'a>(
     operands: &Operands<'_, DesignFaceOperand>,
     current: &AsmDeltaState,
 ) -> Result<Option<(&'a DesignConstructionOperandGroup, FaceSelection)>, CodecError> {
-    let Some(group) = sole(groups.iter().filter(|held| held.id == group_id)) else {
+    let Some(group) = exactly_one(groups.iter().filter(|held| held.id == group_id)) else {
         return Ok(None);
     };
     let mut selection = crate::design::face_resolve::selected_limit(scope, group, operands)?;
@@ -1269,7 +1269,7 @@ pub(super) fn start_face_slot(
     Ok(
         selected_group_faces(scope, group, groups, operands, current)?
             .and_then(|(_, face)| selection_slots(&face))
-            .and_then(|slots| sole(slots.into_iter())),
+            .and_then(|slots| exactly_one(slots.into_iter())),
     )
 }
 
@@ -1306,7 +1306,7 @@ pub(super) fn sole_target_ahead<T>(
     if ahead.is_empty() && matches!(travel.sides, TravelSides::One(_)) {
         ahead = along(sweep.scale(-1.0));
     }
-    sole(ahead.into_iter())
+    exactly_one(ahead.into_iter())
 }
 
 /// The target that lies ahead of the start along the travel.
@@ -1343,7 +1343,9 @@ fn select_target(
     offset: f64,
     tolerances: (f64, f64),
 ) -> Option<i64> {
-    sole(passing_targets(referenced, before, caps, start, sweep, offset, tolerances).into_iter())
+    exactly_one(
+        passing_targets(referenced, before, caps, start, sweep, offset, tolerances).into_iter(),
+    )
 }
 
 /// The referenced faces whose plane, moved by `offset`, holds a cap and lies

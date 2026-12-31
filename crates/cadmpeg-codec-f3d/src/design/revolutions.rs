@@ -74,9 +74,7 @@ pub(crate) fn read<'a>(
         };
         let sole = |role| {
             let held = groups.of_scope(scope).iter().copied();
-            cadmpeg_f3d_native::records::feature::scope_layout::sole(
-                held.filter(|group| group.role() == role),
-            )
+            cadmpeg_core::decode::exactly_one(held.filter(|group| group.role() == role))
         };
         let elsewhere = groups
             .of_scope(scope)

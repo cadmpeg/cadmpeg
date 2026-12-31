@@ -3,6 +3,7 @@
 //! and the side on which their caps lie.
 
 use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::ScopeGroups;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 
-use super::{changed_faces, sole};
+use super::changed_faces;
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
 use crate::design::decode::sketch_component_place::component_placement;
@@ -21,6 +22,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::sketches::{Sketch, SketchFrame};
 use crate::history::face_selections::extrude_selection_state;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::{
@@ -59,6 +61,7 @@ pub(crate) fn read(
     inputs: &Inputs<'_>,
 ) -> Result<OpposedNormals, CodecError> {
     let placements = inputs.placements();
+    let scope_groups = ScopeGroups::of(inputs.groups);
     let mut streams = HashMap::new();
     let mut found = Vec::new();
     for extrusion in extrusions {
@@ -71,7 +74,7 @@ pub(crate) fn read(
         };
         let opposed = design
             .as_ref()
-            .and_then(|design| inputs.opposed(design, extrusion, &placements));
+            .and_then(|design| inputs.opposed(design, extrusion, &placements, &scope_groups));
         if let Some(opposed) = opposed {
             found.push((extrusion.scope.id.clone(), opposed));
         }
@@ -123,13 +126,14 @@ impl<'a> Inputs<'a> {
         design: &DesignStream<'_>,
         extrusion: &Extrusion<'_>,
         placements: &Placements<'_>,
+        groups: &ScopeGroups<'_>,
     ) -> Option<DesignExtrudeOpposedNormal> {
         let scope = extrusion.scope;
         let prologue = scope.extrude_prologue()?;
         if prologue.direction_reversed() {
             return None;
         }
-        let placement = self.placement(scope, placements)?;
+        let placement = self.placement(scope, placements, groups)?;
         let rows = placement.transform();
         let axis = Vector3::new(rows[0][2], rows[1][2], rows[2][2]).unit()?;
         let (normal, normal_offset) = pick_normal(design.bytes, prologue)?;
@@ -155,14 +159,12 @@ impl<'a> Inputs<'a> {
         &self,
         scope: &'b DesignParameterScope,
         placements: &Placements<'b>,
+        groups: &ScopeGroups<'_>,
     ) -> Option<&'b DesignSketchPlacement> {
         let stream = native_stream(&scope.id)?;
         let profile = scope.extrude_profile().or_else(|| {
-            sole(self.groups.iter().filter(|group| {
-                group.scope_record_index == scope.record_index
-                    && group.role() == DesignOperandRole::PROFILE
-                    && !group.members().is_empty()
-                    && native_stream(&group.id) == Some(stream)
+            exactly_one(groups.of_scope(scope).iter().filter(|group| {
+                group.role() == DesignOperandRole::PROFILE && !group.members().is_empty()
             }))?
             .sketch_profile
             .as_ref()

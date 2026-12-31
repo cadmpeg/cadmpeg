@@ -387,16 +387,9 @@ fn frames_of_other_values(
         }
     }
     let owned = owned_parameters(inputs.owners);
-    let parameters = inputs
-        .parameters
-        .iter()
-        .filter_map(|parameter| {
-            Some((
-                (native_stream(&parameter.id)?, parameter.record_index),
-                parameter,
-            ))
-        })
-        .collect::<HashMap<_, _>>();
+    let parameters = crate::design::index_by_stream_record(inputs.parameters, |parameter| {
+        (&parameter.id, parameter.record_index)
+    });
     let states_other_value = |frame: &DesignDimensionAnnotationFrame| {
         let scope = native_stream(&frame.id)?;
         let record_index = *owned.get(&(scope, frame.governing_owner_record_index))?;

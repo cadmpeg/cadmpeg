@@ -2,6 +2,7 @@
 //! Scope history binding.
 
 use super::brep_source::{is_history_of_blob, sole_history_for_faces, FaceMatch};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -10,7 +11,6 @@ use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::derived_base::derived_base_results;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use std::collections::BTreeMap;
 
 use crate::design::scope_histories::HistoryDraft;
@@ -213,7 +213,7 @@ impl<'a> ScopeBodies<'a> {
         let group = self.group(scope);
         let start =
             group.partition_point(|binding| binding.entity_suffix <= u64::from(scope.record_index));
-        let body = sole(
+        let body = exactly_one(
             group[start..]
                 .iter()
                 .take_while(|binding| {
@@ -225,7 +225,7 @@ impl<'a> ScopeBodies<'a> {
                         .is_none_or(|&owner| owner == scope.id)
                 }),
         )?;
-        let history = sole(
+        let history = exactly_one(
             candidates
                 .iter()
                 .filter(|history| is_history_of_blob(&history.id, body.blob_name())),
@@ -247,7 +247,7 @@ pub(crate) fn named_by_stored_data(
     scope_candidates(scopes, &lookup, histories)
         .iter()
         .filter_map(|(scope, candidates)| {
-            let alone = sole(candidates.iter()).filter(|_| {
+            let alone = exactly_one(candidates.iter()).filter(|_| {
                 scope
                     .history_state_id()
                     .is_some_and(|state| lookup.is_in_one_history(state))
@@ -480,7 +480,7 @@ fn unique_suffix_history<'h>(
     if bindings.next().is_some() {
         return None;
     }
-    sole(
+    exactly_one(
         candidates
             .iter()
             .filter(|history| is_history_of_blob(&history.id, binding.blob_name())),

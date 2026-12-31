@@ -742,10 +742,12 @@ fn radial_extension_annotations_require_a_point_on_the_line_carrier() {
     assert!(radial_extension_annotation_group(
         &[&extension_point, &line],
         &parameter,
+        0.0,
     ));
     assert!(!radial_extension_annotation_group(
         &[&off_carrier, &line],
         &parameter,
+        0.0,
     ));
 
     let mut linear = parameter;
@@ -762,6 +764,7 @@ fn radial_extension_annotations_require_a_point_on_the_line_carrier() {
     assert!(!radial_extension_annotation_group(
         &[&extension_point, &line],
         &linear,
+        0.0,
     ));
 }
 

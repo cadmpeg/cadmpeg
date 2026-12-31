@@ -126,11 +126,11 @@ fn unsupported_parameter_owners_report_a_loss_only_when_present() {
 
 #[test]
 fn an_undecoded_brep_blob_is_named() {
-    use crate::loss::named_records::NamedRecords;
-    assert!(super::super::undecoded_blobs_loss(&NamedRecords::default()).is_none());
+    use cadmpeg_core::text::NamedCount;
+    assert!(super::super::undecoded_blobs_loss(&NamedCount::default()).is_none());
     let blob = "FusionAssetName[Active]/Breps.BlobParts/BREP.second.smb";
-    let loss = super::super::undecoded_blobs_loss(&NamedRecords::from_iter([blob]))
-        .expect("one undecoded blob");
+    let loss =
+        super::super::undecoded_blobs_loss(&NamedCount::of([blob])).expect("one undecoded blob");
     assert_eq!(
         loss.code,
         crate::loss::F3dLossCode::BrepBlobUndecoded.kind()

@@ -15,11 +15,11 @@ use crate::design::extrusions::Extrusion;
 use crate::design::scope_members::OperandPlaces;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -152,7 +152,7 @@ pub(crate) fn bind(
         let qualifying: Vec<_> = raw
             .into_iter()
             .filter_map(|(id, start, offset, is_sole)| {
-                let group = sole(input.groups.iter().filter(|group| group.id == id))?;
+                let group = exactly_one(input.groups.iter().filter(|group| group.id == id))?;
                 let operands = places
                     .get_or_insert_with(|| OperandPlaces::of(input.operands))
                     .list(input.operands);

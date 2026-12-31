@@ -9,6 +9,7 @@ use super::fillets::{
 use super::operand_groups::{recipe_program_operand_length, recipe_reference_frames_match};
 use super::{design_stream, push_constant_finding, push_unread_operand_finding, Ctx};
 use crate::design;
+use crate::design::decode::operands::face_operands::is_draft_face_role;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records;
@@ -92,11 +93,10 @@ pub(super) fn validate_face_operands<'a>(
                     })
                     .unwrap_or_default()
             });
-        let topology_recipe_member = stream_types
-            .get(u64::from(operand.record_index()))
-            .is_some_and(|(guid, _)| {
-                guid.eq_ignore_ascii_case(records::feature::path_features::pipe::RECIPE_GUID)
-            });
+        let topology_recipe_member = stream_types.is_type(
+            u64::from(operand.record_index()),
+            records::feature::path_features::pipe::RECIPE_GUID,
+        );
         let scope = scopes_by_index.get(&(native_stream, operand.scope_record_index));
         let header = records_by_index.get(&(native_stream, operand.record_index()));
         let recipe = recipes_by_id.get(operand.recipe_id.as_str());
@@ -879,11 +879,8 @@ pub(super) fn draft_face_recipe_admitted(
     kind: records::recipes::ConstructionRecipeKind,
 ) -> bool {
     use records::recipes::ConstructionRecipeKind::{BoundedFace, Face};
-    match role {
-        DesignOperandRole::ROLE_0X10 => kind == BoundedFace,
-        DesignOperandRole::ROLE_0X21 => matches!(kind, Face | BoundedFace),
-        _ => false,
-    }
+    is_draft_face_role(role)
+        && (kind == BoundedFace || (kind == Face && role == DesignOperandRole::ROLE_0X21))
 }
 
 fn registered_datum_face_scope(

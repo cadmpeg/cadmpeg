@@ -21,7 +21,8 @@ use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 pub(super) mod consumed;
 
 const UNREAD_BODIES: &str = "the bodies of the base feature";
-const UNREAD_DERIVE: &str = "the source and the frame of the derived bodies";
+pub(crate) const UNREAD_DERIVE: &str = "the source and the frame of the derived bodies";
+pub(crate) const UNREAD_SOURCE: &str = "the source of the derived bodies";
 const UNREAD_PLACEMENT: &str = "the placement of the moved bodies";
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
@@ -258,7 +259,7 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
                 .unread
                 .push(super::derived_context::UNREAD_ASSOCIATIVITY);
         }
-        _ if snapshot => source.unread.push("the source of the derived bodies"),
+        _ if snapshot => source.unread.push(UNREAD_SOURCE),
         _ => source.unread.push(UNREAD_DERIVE),
     }
     if source.read.partly_captured(source.scope) {

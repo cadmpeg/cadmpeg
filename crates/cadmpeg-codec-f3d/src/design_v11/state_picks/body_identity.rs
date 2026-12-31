@@ -10,11 +10,11 @@ use cadmpeg_ir::ids::BodyId;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
 use crate::history::brep_source::{historical_brep_source, is_history_of_blob};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::body_ops::DesignCopyPasteBodiesOperation;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_links::current_persistent_design_links;
 
 use super::super::records::{BodySlotIndex, Records};
@@ -71,7 +71,9 @@ pub(super) fn collect(
             if candidates.is_some_and(|bodies| bodies.len() > 1) {
                 rejected.insert(key.clone());
             }
-            candidates.and_then(|bodies| sole(bodies.iter())).cloned()
+            candidates
+                .and_then(|bodies| exactly_one(bodies.iter()))
+                .cloned()
         } else {
             None
         };
@@ -100,7 +102,7 @@ pub(super) fn collect(
         let candidates = current.linked(stream, &design.id.value, i64::from(selector.value));
         bodies.insert(
             key,
-            sole(candidates.iter())
+            exactly_one(candidates.iter())
                 .copied()
                 .cloned()
                 .map(StoredBody::Held),
@@ -294,7 +296,7 @@ pub(super) fn copy_sources<'a>(
                 let StoredBody::Held(body) = held
                     .by_entity
                     .get(&(stream, suffix))
-                    .and_then(|bodies| sole(bodies.iter()))?
+                    .and_then(|bodies| exactly_one(bodies.iter()))?
                 else {
                     return None;
                 };

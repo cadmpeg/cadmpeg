@@ -55,7 +55,7 @@ pub(crate) fn charge(
             let markers = markers
                 .iter()
                 .map(String::as_str)
-                .collect::<crate::loss::named_records::NamedRecords>();
+                .collect::<cadmpeg_core::text::NamedCount>();
             notes.push(
                 F3dLossCode::FeatureSelectionReferenceLost
                     .note(format!(

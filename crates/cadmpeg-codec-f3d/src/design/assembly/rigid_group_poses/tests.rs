@@ -757,7 +757,7 @@ fn recorded_outer_owner(
         ]
         .into_iter()
         .collect(),
-        native: crate::loss::named_records::NamedRecords::default(),
+        native: cadmpeg_core::text::NamedCount::default(),
     };
     let root = RootComponent {
         record: 3,

@@ -17,6 +17,7 @@ use crate::design::decode::assembly::exact_legacy_as_built_421_solved_frame;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly;
@@ -26,7 +27,6 @@ use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
@@ -74,8 +74,10 @@ fn members_match_at(scope: &DesignParameterScope, start: usize, owners: &[Locate
 /// Whether the reference table of `scope` names `owners` contiguously at one
 /// place only.
 fn members_match_once(scope: &DesignParameterScope, owners: &[Located<u32>]) -> bool {
-    sole((0..scope.reference_members().len()).filter(|&at| members_match_at(scope, at, owners)))
-        .is_some()
+    exactly_one(
+        (0..scope.reference_members().len()).filter(|&at| members_match_at(scope, at, owners)),
+    )
+    .is_some()
 }
 
 /// Read a counted run of additional owners. The offset of each reference is that
@@ -245,11 +247,7 @@ fn legacy_assembly_alignment(
     if let Some(count) = crate::design::assembly::ownerless_as_built_owner_count(scope) {
         use crate::layout::assembly_ownerless_as_built_scope as layout;
         let start = usize::try_from(scope.byte_offset()).ok()?;
-        if !stream_types
-            .get(u64::from(scope.record_index))
-            .is_some_and(|(guid, version)| {
-                version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
-            })
+        if !stream_types.is_typed(u64::from(scope.record_index), AS_BUILT_SCOPE_TYPE_GUID, 1)
             || bytes
                 .get(start.checked_add(11)?..start.checked_add(layout::FIRST_LEADING_REFERENCE)?)
                 != Some(&[0; 10])
@@ -337,11 +335,7 @@ fn legacy_assembly_alignment(
                     return None;
                 }
             }
-            if !stream_types
-                .get(u64::from(scope.record_index))
-                .is_some_and(|(guid, version)| {
-                    version == 1 && guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
-                })
+            if !stream_types.is_typed(u64::from(scope.record_index), AS_BUILT_SCOPE_TYPE_GUID, 1)
                 || !stream_types
                     .get(u64::from(joint))
                     .is_some_and(|(guid, version)| {

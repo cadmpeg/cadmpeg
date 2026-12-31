@@ -18,8 +18,8 @@ use super::read::{Read, Together};
 use super::records::Records;
 use crate::design::features::Feature;
 use crate::design::parameters::expression_identifiers;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::ids::native_stream;
 
 pub(super) fn report(
@@ -53,23 +53,19 @@ pub(super) fn report(
         .map(|feature| feature.scope.id.as_str())
         .filter(|scope| !stated_scopes.contains(scope) && hole_threads.get(scope) != Some(&true))
         .collect::<Vec<_>>();
-    if !missing.is_empty() {
-        let unstated_threads = missing
-            .iter()
-            .filter(|scope| hole_threads.contains_key(*scope))
-            .count();
-        let threads = if unstated_threads == 0 {
-            String::new()
-        } else {
-            format!(" For {unstated_threads} Thread scope(s) of them the feature of the Hole states the thread, but it does not state their suppression state or result, or their stream has a Thread scope that is not read.")
-        };
-        losses.push(F3dLossCode::FeatureScopeUnprojected.note_records(
-            &missing.into_iter().collect::<NamedRecords>(),
-            &format!(
-                "decoded feature scope(s) have no neutral construction-history feature.{threads}"
-            ),
-        ));
-    }
+    let unstated_threads = missing
+        .iter()
+        .filter(|scope| hole_threads.contains_key(*scope))
+        .count();
+    let threads = if unstated_threads == 0 {
+        String::new()
+    } else {
+        format!(" For {unstated_threads} Thread scope(s) of them the feature of the Hole states the thread, but it does not state their suppression state or result, or their stream has a Thread scope that is not read.")
+    };
+    losses.extend(F3dLossCode::FeatureScopeUnprojected.note_records_if_any(
+        &missing.into_iter().collect::<NamedCount>(),
+        &format!("decoded feature scope(s) have no neutral construction-history feature.{threads}"),
+    ));
     let stated_parameters = design
         .parameters
         .iter()
@@ -85,7 +81,7 @@ pub(super) fn report(
         .iter()
         .map(|parameter| parameter.id.as_str())
         .filter(|parameter| !stated_parameters.contains(parameter))
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     losses.extend(F3dLossCode::ParameterUnprojected.note_records_if_any(
         &missing_parameters,
         "decoded Design parameter(s) have no neutral parameter.",
@@ -150,7 +146,7 @@ pub(super) fn report(
         })
         .sum::<usize>();
     if unbound != 0 {
-        let parameters = unbound_parameters.into_iter().collect::<NamedRecords>();
+        let parameters = unbound_parameters.into_iter().collect::<NamedCount>();
         losses.push(F3dLossCode::ParameterExpressionUnbound.note(format!(
             "{unbound} decoded parameter expression symbol(s) name same-stream parameters without a neutral dependency edge. Records: {parameters}."
         )));
@@ -168,7 +164,7 @@ fn definition_incomplete(
         .map(|scope| (scope.id.as_str(), scope))
         .collect::<HashMap<_, _>>();
     let mut families = BTreeMap::<String, usize>::new();
-    let mut incomplete = NamedRecords::default();
+    let mut incomplete = NamedCount::default();
     for feature in &design.features {
         if feature.unstated.is_none()
             && !unread.contains(&feature.id)
@@ -198,18 +194,15 @@ fn definition_incomplete(
             *count = next;
         }
     }
-    if !incomplete.is_empty() {
-        let families = families
-            .iter()
-            .map(|(family, count)| format!("{family}={count}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Some(F3dLossCode::FeatureDefinitionIncomplete.note_records(
-            &incomplete,
-            &format!("feature scope(s) have no complete neutral feature definition: {families}."),
-        ));
-    }
-    None
+    let families = families
+        .iter()
+        .map(|(family, count)| format!("{family}={count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    F3dLossCode::FeatureDefinitionIncomplete.note_records_if_any(
+        &incomplete,
+        &format!("feature scope(s) have no complete neutral feature definition: {families}."),
+    )
 }
 
 pub(super) fn restate_definition_incomplete(

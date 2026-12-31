@@ -26,11 +26,11 @@ use super::archive_pool::{subtype_table_from_lease, HistoryArchivePool};
 use super::brep_source::is_history_of_blob;
 use crate::container::{self, ContainerScan};
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 // resource-cap: MAX_HISTORY_BODIES = 4
 const MAX_HISTORY_BODIES: usize = 64;
@@ -95,7 +95,7 @@ pub(crate) fn derived_base_snapshots(
             continue;
         }
         let blob = result.blob_name();
-        let Some(history) = sole(
+        let Some(history) = exactly_one(
             histories
                 .iter()
                 .filter(|history| is_history_of_blob(&history.id, blob)),

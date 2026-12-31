@@ -134,7 +134,7 @@ type Attached = (
     Vec<LossNote>,
 );
 
-fn attached(tables: Tables) -> Attached {
+fn archive(tables: Tables) -> Vec<u8> {
     let linked_entities: Vec<u64> = [51, 58].into_iter().chain(tables.absent_record).collect();
     let types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (PERSISTENT_ID_TABLE_TYPE, "", 1, "Fusion", &[50, 57]),
@@ -163,12 +163,16 @@ fn attached(tables: Tables) -> Attached {
         indexed_header(&mut bulk, *tag, entity);
         bulk.extend_from_slice(&payload);
     }
-    let archive = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+    f3d_with_smbh_and_instance_properties_and_design_with_metastream(
         &[],
         &[],
         &bulk,
         &design_metastream_with_records(&types, &records),
-    );
+    )
+}
+
+fn attached(tables: Tables) -> Attached {
+    let archive = archive(tables);
     with_scan(&archive, |scan| {
         let stream = scan
             .entries
@@ -281,4 +285,34 @@ fn a_table_record_that_no_record_index_holds_is_reported() {
         ..Tables::default()
     });
     only_an_unread_scope_table(&losses);
+}
+
+#[test]
+fn a_design_decode_without_history_reports_an_unread_scope_table() {
+    use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, NativeDemand, Product};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let mut unread = linked(LINK);
+    unread.push(0);
+    let archive = archive(Tables {
+        linked: unread,
+        ..Tables::default()
+    });
+    let options = DecodeOptions {
+        demand: DecodeDemand::at(DecodeDepth::Design)
+            .with_native(NativeDemand::None)
+            .without(Product::ModelingHistory)
+            .without(Product::StoredStates),
+        ..DecodeOptions::default()
+    };
+    let decoded = crate::F3dCodec
+        .decode(&mut std::io::Cursor::new(archive), &options)
+        .unwrap();
+    let reports = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::ScopeTableUnread.kind())
+        .count();
+    assert_eq!(reports, 1);
 }

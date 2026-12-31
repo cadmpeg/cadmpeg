@@ -361,3 +361,15 @@ fn conflicting_duplicate_tool_parameter_reports_loss() {
         "expected CamParameterConflict for setup and operation conflicts, got {setup_losses:?}"
     );
 }
+
+#[test]
+fn a_repeated_object_id_is_reported() {
+    let repeated = |second: &str| {
+        let (_, losses) = parse_text(&format!(
+            r#"<document><object id="job" strategy="setup"/><object id="folder" parent="job"/><object id="{second}"/></document>"#
+        ));
+        has_loss(&losses, F3dLossCode::CamObjectIdRepeated)
+    };
+    assert!(repeated("folder"));
+    assert!(!repeated("other"));
+}

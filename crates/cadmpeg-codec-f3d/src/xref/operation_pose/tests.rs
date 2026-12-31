@@ -849,10 +849,10 @@ fn native_operation_tables_name_every_duplicate_and_unread_frame() {
     let scope = cadmpeg_f3d_native::ids::native_scope(stream);
     let mut table = OperationTables::default();
     assert!(table.poses.is_empty());
-    assert_eq!(table.native, NamedRecords::default());
+    assert_eq!(table.native, NamedCount::default());
     register(&ctx, &mut table, stream, &[], Some(1)).unwrap();
     assert!(table.poses.is_empty());
-    assert_eq!(table.native, NamedRecords::from_iter([scope.as_str()]));
+    assert_eq!(table.native, NamedCount::of([scope.as_str()]));
 
     let mut table = OperationTables::default();
     for carrier in [20_u64, 21, 22] {

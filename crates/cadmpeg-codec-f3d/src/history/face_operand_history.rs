@@ -574,7 +574,7 @@ fn split_tool_names_note(
         slots
             .iter()
             .map(String::as_str)
-            .collect::<crate::loss::named_records::NamedRecords>()
+            .collect::<cadmpeg_core::text::NamedCount>()
     };
     let selection = match names {
         RepeatedNames::Dropped(dropped) if !dropped.is_empty() => format!(

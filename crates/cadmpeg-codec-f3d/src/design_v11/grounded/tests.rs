@@ -31,7 +31,7 @@ fn unread_pins_keep_their_registered_entity_ids() {
         native.unread,
         BTreeMap::from([(
             String::new(),
-            NamedRecords::from_iter([
+            NamedCount::of([
                 "f3d:Design/MetaStream.dat entity 900",
                 "f3d:Design/MetaStream.dat entity 901",
             ]),

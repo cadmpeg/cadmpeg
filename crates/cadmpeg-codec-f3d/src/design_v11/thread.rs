@@ -247,10 +247,8 @@ pub(super) fn stated_by_hole<'a>(
         })
         .filter_map(|scope| native_stream(&scope.id))
         .collect::<BTreeSet<_>>();
-    let holes = scopes
-        .iter()
-        .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
-        .collect::<BTreeMap<_, _>>();
+    let holes =
+        crate::design::index_by_stream_record(scopes, |scope| (&scope.id, scope.record_index));
     let single_threads = cadmpeg_core::decode::unique_keys(stated.iter().map(|(hole, _)| *hole));
     let history = |scope: &DesignParameterScope| {
         histories

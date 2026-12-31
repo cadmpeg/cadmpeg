@@ -17,10 +17,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::components::ComponentInserts;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::{
     assembly::{
         DesignAssemblyAlignment, DesignAssemblyAxialOperandTarget, DesignAssemblyLimitKind,
@@ -1126,22 +1126,22 @@ pub(crate) fn project_assembly_joints_with_paths(
         }),
     );
     let mut joints = BTreeMap::<String, ScopeJoint>::new();
-    let mut unprojected = NamedRecords::default();
-    let mut partial_alignments = NamedRecords::default();
+    let mut unprojected = NamedCount::default();
+    let mut partial_alignments = NamedCount::default();
     let mut undecoded_motions = std::collections::BTreeSet::new();
-    let mut undecoded_motion_joints = NamedRecords::default();
-    let mut unread_motion_joints = NamedRecords::default();
-    let mut paired_joints = NamedRecords::default();
-    let mut root_contexts = NamedRecords::default();
-    let mut unprojected_members = NamedRecords::default();
-    let mut resting_joints = NamedRecords::default();
-    let mut malformed_rest_joints = NamedRecords::default();
-    let mut native_angular_limits = NamedRecords::default();
-    let mut assumed_active = NamedRecords::default();
-    let mut native_states = NamedRecords::default();
-    let mut assumed_connector_operands = NamedRecords::default();
-    let mut assumed_additional_owner_motion = NamedRecords::default();
-    let mut assumed_path_words = NamedRecords::default();
+    let mut undecoded_motion_joints = NamedCount::default();
+    let mut unread_motion_joints = NamedCount::default();
+    let mut paired_joints = NamedCount::default();
+    let mut root_contexts = NamedCount::default();
+    let mut unprojected_members = NamedCount::default();
+    let mut resting_joints = NamedCount::default();
+    let mut malformed_rest_joints = NamedCount::default();
+    let mut native_angular_limits = NamedCount::default();
+    let mut assumed_active = NamedCount::default();
+    let mut native_states = NamedCount::default();
+    let mut assumed_connector_operands = NamedCount::default();
+    let mut assumed_additional_owner_motion = NamedCount::default();
+    let mut assumed_path_words = NamedCount::default();
     for scope in scopes {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -1292,13 +1292,11 @@ pub(crate) fn project_assembly_joints_with_paths(
             &partial_alignments,
             "Design assembly joint scope(s) were retained natively with partial alignment: joint motion binding, tail activation state or operand paths are unresolved.",
         ));
-    if !undecoded_motion_joints.is_empty() {
-        let reasons = undecoded_motions.into_iter().collect::<Vec<_>>().join("; ");
-        losses.push(F3dLossCode::AssemblyJointMotionUndecoded.note_records(
-            &undecoded_motion_joints,
-            &format!("Design assembly joint(s) have a motion that does not map to a joint kind ({reasons})."),
-        ));
-    }
+    let reasons = undecoded_motions.into_iter().collect::<Vec<_>>().join("; ");
+    losses.extend(F3dLossCode::AssemblyJointMotionUndecoded.note_records_if_any(
+        &undecoded_motion_joints,
+        &format!("Design assembly joint(s) have a motion that does not map to a joint kind ({reasons})."),
+    ));
     losses.extend(F3dLossCode::AssemblyJointMotionUndecoded.note_records_if_any(
             &unread_motion_joints,
             "Design assembly joint(s) were projected as fixed: the joint record's motion is not decoded.",
@@ -1915,7 +1913,7 @@ fn unique_scope<'a>(
     record_index: u32,
     kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> Option<&'a DesignParameterScope> {
-    sole(scopes.iter().filter(|scope| {
+    exactly_one(scopes.iter().filter(|scope| {
         native_stream(&scope.id) == Some(stream)
             && scope.record_index == record_index
             && scope.kind() == *kind

@@ -16,8 +16,8 @@ use crate::layout::edge_flange_legacy_single_edge_fixed_operation as edge_flange
 use crate::layout::edge_flange_multi_edge_fixed_operation as edge_flange_multi;
 use crate::layout::edge_flange_to_object_fixed_operation_section as flange_to_object;
 use crate::layout::sheet_metal_scope_flange_side as flange_side_layout;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::sheet_metal::DesignBaseFlangeOperation;
 use cadmpeg_f3d_native::records::feature::sheet_metal::DesignBendPosition;
 use cadmpeg_f3d_native::records::feature::sheet_metal::DesignEdgeFlangeEdge;
@@ -211,7 +211,7 @@ pub(super) fn exact_edge_flange_operation(
             edge_flange_to_object_operation_at(bytes, start, paired_at, references, shift),
         ]
     });
-    sole(
+    exactly_one(
         classed_candidates
             .into_iter()
             .chain(shifted_candidates)

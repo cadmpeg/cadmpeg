@@ -5,6 +5,7 @@ use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
 use crate::layout::base_feature_class_452_262_expanded as class_452_expanded;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
@@ -18,7 +19,6 @@ use cadmpeg_f3d_native::records::feature::base_feature::{
     local_reference_field, DesignBaseFeatureBodyReferenceForm,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use std::collections::HashMap;
 
@@ -800,7 +800,7 @@ fn owner_timeline_name(
     (at, frame_end): (usize, usize),
 ) -> Option<cadmpeg_f3d_native::records::feature::base_feature::DesignTimelineName> {
     let bytes = bytes.get(..frame_end)?;
-    sole((at..frame_end).filter_map(|key_at| {
+    exactly_one((at..frame_end).filter_map(|key_at| {
         let (_, after_key) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
             bytes,
             key_at,
@@ -999,7 +999,7 @@ fn paste_sources(
     let single = parameter_bodies.len() == 1;
     for pair in pairs {
         let copy = pair.copy.to_ascii_lowercase();
-        let (ordinal, _) = sole(parameter_bodies.iter().enumerate().filter(|(_, body)| {
+        let (ordinal, _) = exactly_one(parameter_bodies.iter().enumerate().filter(|(_, body)| {
             single
                 || nodes
                     .copies
@@ -1044,7 +1044,7 @@ pub(super) fn timeline_owned_base_feature(
             owners
                 .iter()
                 .map(|owner| owner.record.to_string())
-                .collect::<crate::loss::named_records::NamedRecords>(),
+                .collect::<cadmpeg_core::text::NamedCount>(),
             owner.record
         )));
         if let DesignBaseFeatureConstruction::TimelineOwnedBodies {

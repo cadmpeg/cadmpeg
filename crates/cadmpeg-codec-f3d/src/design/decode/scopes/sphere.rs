@@ -11,6 +11,7 @@ use crate::layout::{
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::sole_in_stream;
 use cadmpeg_f3d_native::records::feature::primitives::{
     DesignSphereLocalFrameAssumption, DesignSpherePrimitive,
 };
@@ -117,10 +118,12 @@ pub(super) fn decode(
         }
     };
     let stream = native_stream(&scope.id)?;
-    let mut candidates = owners.iter().filter(|owner| {
-        owner.record_index() == diameter_record_index && native_stream(owner.id()) == Some(stream)
-    });
-    let owner = candidates.next().filter(|_| candidates.next().is_none());
+    let owner = sole_in_stream(
+        stream,
+        owners,
+        |owner| owner.id(),
+        |owner| owner.record_index() == diameter_record_index,
+    );
     let (value, diameter_offset, parameter_index, diameter_owner_assumed) = match owner {
         Some(owner) => (
             owner.evaluated_value().get(),

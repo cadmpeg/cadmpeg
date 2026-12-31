@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -385,7 +385,7 @@ fn warn_conflicting_parameters(
     losses: &mut Vec<LossNote>,
 ) {
     let mut first = BTreeMap::<&str, (&str, Option<&str>)>::new();
-    let mut reported = std::collections::BTreeSet::<&str>::new();
+    let mut reported = BTreeSet::<&str>::new();
     for parameter in parameters {
         if parameter.name.is_empty() {
             continue;
@@ -559,11 +559,24 @@ fn parse(
     let index = Index::new(ctx, document.tree(), member)?;
     let mut setups = BTreeMap::new();
     let mut memo = HashMap::new();
-    let objects: BTreeMap<_, _> = document
+    let mut objects = BTreeMap::new();
+    let mut repeated = BTreeSet::new();
+    for node in document
         .descendants()
         .filter(|node| node.has_tag_name("object"))
-        .filter_map(|node| node.attribute("id").map(|id| (id, node)))
-        .collect();
+    {
+        if let Some(id) = node.attribute("id") {
+            if objects.insert(id, node).is_some() {
+                repeated.insert(id);
+            }
+        }
+    }
+    if !repeated.is_empty() {
+        losses.push(F3dLossCode::CamObjectIdRepeated.note(format!(
+            "CAM document {member:?}: object id(s) {} occur more than once; the last object of an id is taken as the parent that the id names",
+            cadmpeg_core::text::NamedCount::of(&repeated)
+        )));
+    }
     let mut tool_ids = BTreeMap::<&str, Vec<(usize, NativeId)>>::new();
     let mut tool_numbers = BTreeMap::<String, Vec<(usize, NativeId)>>::new();
     for node in document.descendants().filter(|node| index.is_setup(*node)) {

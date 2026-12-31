@@ -20,8 +20,9 @@ use super::super::types;
 use super::owned::Owned;
 use super::sketches::{item_companion, matrix, point_identity, NULL_GUID};
 use super::swept::{
-    allocate_stamped, allocator, profile_has_arc, GroupRecords, Place, ResultRecords, ScopeRecords,
-    SelectionRecords, StartRecords, Swept, SweptTopology, AXIS_ROLE, PROFILE_ROLE,
+    allocate_stamped, allocate_stamps, allocator, profile_has_arc, GroupRecords, Place,
+    ResultRecords, ScopeRecords, SelectionRecords, StartRecords, Swept, SweptTopology, AXIS_ROLE,
+    PROFILE_ROLE,
 };
 use super::Context;
 use crate::writer::generate::presentation::TypeRow;
@@ -94,11 +95,8 @@ impl RevolveRecords {
             ];
             let (start, start_stamps, start_companion) =
                 allocate_stamped(&mut take, types::REVOLVE_START)?;
-            let (scope_stamps, scope_companion, tracked) = (
-                take(types::RECORD_TIMESTAMPS)?,
-                take(types::ITEM_TAIL_COMPANION)?,
-                take(types::TRACKED_RESULTS)?,
-            );
+            let (scope_stamps, scope_companion) = allocate_stamps(&mut take)?;
+            let tracked = take(types::TRACKED_RESULTS)?;
             let results = ResultRecords::allocate(&mut take, plan.entries().count())?;
             let [profile_wrapper, axis_wrapper, start_identity, selection_identity] = [
                 take(types::PLACEMENT_TRACKING_FLAG)?,

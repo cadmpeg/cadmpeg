@@ -17,8 +17,8 @@ use cadmpeg_ir::CadIr;
 
 use super::appearance_index::{AppearanceIndex, Selection};
 use crate::design::decode::components::is_root_instance;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
@@ -75,17 +75,17 @@ pub(crate) enum OwnAppearance {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Unstated {
-    pub(crate) native: NamedRecords,
-    pub(crate) bodies: NamedRecords,
-    pub(crate) unclear: NamedRecords,
-    pub(crate) undecoded: NamedRecords,
-    pub(crate) paths: NamedRecords,
-    pub(crate) versions: NamedRecords,
-    pub(crate) root_bodies: NamedRecords,
-    pub(crate) root_hidden: NamedRecords,
-    pub(crate) materials: NamedRecords,
-    pub(crate) tokens: NamedRecords,
-    pub(crate) several: NamedRecords,
+    pub(crate) native: NamedCount,
+    pub(crate) bodies: NamedCount,
+    pub(crate) unclear: NamedCount,
+    pub(crate) undecoded: NamedCount,
+    pub(crate) paths: NamedCount,
+    pub(crate) versions: NamedCount,
+    pub(crate) root_bodies: NamedCount,
+    pub(crate) root_hidden: NamedCount,
+    pub(crate) materials: NamedCount,
+    pub(crate) tokens: NamedCount,
+    pub(crate) several: NamedCount,
 }
 
 impl Unstated {
@@ -659,7 +659,7 @@ pub(crate) fn bind(
         .unread
         .iter()
         .map(String::as_str)
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     for record in (0..appearances.set.len())
         .filter(|record| !repeats.contains(record) && !several.contains(record))
         .filter(|record| {
@@ -677,12 +677,12 @@ pub(crate) fn bind(
         bodies
             .into_iter()
             .map(BodyId::as_str)
-            .collect::<NamedRecords>()
+            .collect::<NamedCount>()
     };
     let [kept, unclear, undecoded, root_bodies, root_hidden] =
         [assumed, unclear, undecoded, root_bodies, root_hidden].map(body_ids);
     let record_names = |records: &BTreeSet<usize>| {
-        let mut names = NamedRecords::default();
+        let mut names = NamedCount::default();
         for record in records {
             names.push(&appearances.set[*record].name());
         }

@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::bytes::{empty_prologue_end, zeros_in};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::layout::named_parameter_scope_tail as named_tail;
@@ -165,11 +166,6 @@ pub struct OrdinaryRigidGroupTail {
     end: usize,
 }
 
-pub fn sole<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
-    let item = items.next()?;
-    items.next().is_none().then_some(item)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionalTailReference {
     Absent,
@@ -254,7 +250,7 @@ impl OrdinaryRigidGroupTail {
     }
 
     fn unique_closed(length: usize, candidates: impl Iterator<Item = Self>) -> Option<Self> {
-        sole(candidates.filter(|candidate| candidate.end == length))
+        exactly_one(candidates.filter(|candidate| candidate.end == length))
     }
 
     fn forms() -> impl Iterator<Item = Self> {

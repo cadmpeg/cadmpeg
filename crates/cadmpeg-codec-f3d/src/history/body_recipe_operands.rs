@@ -11,6 +11,7 @@ use super::brep_source::{active_brep_face_matches_source, historical_brep_source
 use super::face_boundaries::face_changes_across_state_chain;
 use super::{finalized_documents, projection_was_finalized, selection};
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::extend_unique;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
@@ -21,7 +22,6 @@ use cadmpeg_f3d_native::history_records::states::{
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
@@ -314,7 +314,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 .keys()
                 .filter_map(|history| histories.get(*history))
                 .map(|history| history.id.as_str())
-                .collect::<crate::loss::named_records::NamedRecords>();
+                .collect::<cadmpeg_core::text::NamedCount>();
             let loss = F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
                 "body-recipe operand {} of scope {}: the scope and the operand select no state pair of one history; the operand is assumed to select body slot {body_slot} of {sources}, which the operands with the same recipe select",
                 operand.id, operand.scope_record_index
@@ -513,7 +513,7 @@ impl<'h> LastBodyLinks<'h> {
             .get(cadmpeg_f3d_native::ids::document_prefix(&operand.id))?
             .as_ref()?;
         let (design_id, selector) = design_link(operand, recipes_by_id)?;
-        sole(
+        exactly_one(
             histories
                 .iter()
                 .filter_map(|history| self.bodies.get(&(*history, design_id, selector))),

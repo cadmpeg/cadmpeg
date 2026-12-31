@@ -201,8 +201,10 @@ impl DesignEdgeIdentityOperand {
     pub fn layout(&self) -> DesignEdgeIdentityLayout {
         self.layout
     }
-    pub fn lineage_key(&self) -> (&str, &str) {
-        (self.asset_id.as_str(), self.context_id.as_str())
+    /// The asset and context of the selection, as index keys that ignore
+    /// letter case.
+    pub fn lineage_key(&self) -> (cadmpeg_ir::ids::IdentityKey, cadmpeg_ir::ids::IdentityKey) {
+        (self.asset_id.identity_key(), self.context_id.identity_key())
     }
     fn asset_id_offset(&self) -> u64 {
         let base = self.local_id_offset();

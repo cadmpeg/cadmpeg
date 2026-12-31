@@ -63,9 +63,7 @@ pub(super) fn project(
                     .note(format!(
                         "feature {}: the design operation does not state the parameters {}.",
                         feature.id,
-                        unstated
-                            .iter()
-                            .collect::<crate::loss::named_records::NamedRecords>()
+                        unstated.iter().collect::<cadmpeg_core::text::NamedCount>()
                     ))
                     .with_entity(feature.id.as_str()),
             );

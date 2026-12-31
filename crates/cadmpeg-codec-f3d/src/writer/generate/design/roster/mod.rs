@@ -704,15 +704,19 @@ impl Context<'_> {
             }
         }
         for item in self.roster.geometry() {
-            match &item.kind {
-                ItemKind::Extrude { plan, records } => {
-                    parameters.push((&plan.along, records.along[1], records.along[0]));
-                    parameters.push((&plan.taper, records.taper[1], records.taper[0]));
-                }
-                ItemKind::Revolve { plan, records } => {
-                    parameters.push((&plan.angle, records.angle[1], records.angle[0]));
-                }
-            }
+            // In the order of `SweptTopology::param_ids`.
+            let planned = match &item.kind {
+                ItemKind::Extrude { plan, .. } => vec![&plan.along, &plan.taper],
+                ItemKind::Revolve { plan, .. } => vec![&plan.angle],
+            };
+            let topology = item.topology();
+            let records = topology.param_ids.into_iter().zip(topology.param_owners);
+            parameters.extend(
+                planned
+                    .into_iter()
+                    .zip(records)
+                    .map(|(parameter, (record, owner))| (parameter, record, owner)),
+            );
         }
         parameters
     }

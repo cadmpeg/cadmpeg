@@ -15,6 +15,7 @@ use crate::layout::{
     derived_instance_suffix_prefix as suffix_layout, indexed_design_record_header as header_layout,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignDerivedInstanceAuxiliaryPair, DesignDerivedInstanceCarrier,
@@ -24,7 +25,6 @@ use cadmpeg_f3d_native::records::feature::assembly_features::{
     OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::mesh::{DesignGuidText, DesignRelaxedGuidText};
 
 const SCOPE_TYPE_GUID: &str = "66E375EA-40F1-4115-8D83-0F23DD30593E";
@@ -321,7 +321,8 @@ fn read_relation(
     occurrences: &[DesignComponentOccurrence],
 ) -> ReadResult<Option<DesignDerivedInstanceRelation>> {
     let owned = |step: &OccurrenceStepView<'_>| step.is_of(scope.record_index, SCOPE_TYPE_GUID);
-    let Some(found) = sole(relations(bytes, records, record_index, bytes.len(), owned)) else {
+    let Some(found) = exactly_one(relations(bytes, records, record_index, bytes.len(), owned))
+    else {
         return Ok(None);
     };
     let mut relation = owned_relation(ctx, &found.step)?;

@@ -91,9 +91,7 @@ pub(in crate::design::decode::scopes) fn joint_claims(
 }
 
 fn is_joint(types: &StreamTypes<'_>, record: u32) -> bool {
-    types
-        .get(u64::from(record))
-        .is_some_and(|(guid, _)| guid.eq_ignore_ascii_case(JOINT_TYPE_GUID))
+    types.is_type(u64::from(record), JOINT_TYPE_GUID)
 }
 
 pub(in crate::design::decode::scopes) struct Sources<'a> {

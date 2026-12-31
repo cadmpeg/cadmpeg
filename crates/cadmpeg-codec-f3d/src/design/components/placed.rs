@@ -94,7 +94,7 @@ fn inserted(
             let names = candidates
                 .into_iter()
                 .map(|candidate| candidate.id.as_str())
-                .collect::<crate::loss::named_records::NamedRecords>();
+                .collect::<cadmpeg_core::text::NamedCount>();
             losses.push(F3dLossCode::FeatureComponentInsertAmbiguous.note(format!(
                 "component insert {} matches multiple xref references ({names}): no unresolved occurrence was added",
                 scope.id

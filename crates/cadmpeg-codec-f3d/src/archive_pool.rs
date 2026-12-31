@@ -258,6 +258,14 @@ impl PoolInner {
         PoolCounters::inc(hits);
     }
 
+    /// The resident buffer of `key`, stamped as the latest use.
+    fn touch_raw(&self, key: &RawBufferKey, counters: &PoolCounters) -> Option<&Arc<[u8]>> {
+        let slot = self.raw_buffers.get(key)?;
+        let bytes = slot.bytes.as_ref()?;
+        slot.last_used.store(counters.tick(), Ordering::Release);
+        Some(bytes)
+    }
+
     fn try_pin_raw(&self, key: &RawBufferKey, counters: &PoolCounters) -> Option<Arc<[u8]>> {
         let slot = self.raw_buffers.get(key)?;
         let bytes = slot.bytes.as_ref()?;
@@ -730,24 +738,13 @@ impl HistoryArchivePool {
     /// Evicts older inactive buffers if needed; returns `false` without
     /// caching when the buffer alone exceeds the remaining soft budget.
     pub(crate) fn cache_raw_bytes(&self, key: RawBufferKey, bytes: Arc<[u8]>) -> bool {
-        {
-            let inner = self.read();
-            if let Some(slot) = inner.raw_buffers.get(&key) {
-                if slot.bytes.is_some() {
-                    let stamp = self.counters.tick();
-                    slot.last_used.store(stamp, Ordering::Release);
-                    return true;
-                }
-            }
+        if self.read().touch_raw(&key, &self.counters).is_some() {
+            return true;
         }
         let size = u64_from_index(bytes.len());
         let mut inner = self.write();
-        if let Some(slot) = inner.raw_buffers.get(&key) {
-            if slot.bytes.is_some() {
-                let stamp = self.counters.tick();
-                slot.last_used.store(stamp, Ordering::Release);
-                return true;
-            }
+        if inner.touch_raw(&key, &self.counters).is_some() {
+            return true;
         }
         let (dropped, _) = inner.evict_for(&self.ledger, &self.counters, size, Some(&key), None);
         let Some(reservation) = self.ledger.try_reserve(size) else {
@@ -851,17 +848,9 @@ impl HistoryArchivePool {
     /// Return a cloned handle to a Tier-1 resident raw buffer if present,
     /// updating LRU and hit stats without re-inflating or pinning.
     pub(crate) fn get_raw_bytes(&self, key: &RawBufferKey) -> Option<Arc<[u8]>> {
-        let inner = self.read();
-        if let Some(slot) = inner.raw_buffers.get(key) {
-            if let Some(bytes) = slot.bytes.as_ref() {
-                let stamp = self.counters.tick();
-                slot.last_used.store(stamp, Ordering::Release);
-                let bytes = Arc::clone(bytes);
-                PoolCounters::inc(&self.counters.raw_hits);
-                return Some(bytes);
-            }
-        }
-        None
+        let bytes = Arc::clone(self.read().touch_raw(key, &self.counters)?);
+        PoolCounters::inc(&self.counters.raw_hits);
+        Some(bytes)
     }
 
     /// Immediately evict an unpinned Tier-1 raw buffer for `key`, preserving

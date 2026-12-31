@@ -214,7 +214,7 @@ pub(super) fn project_feature(
                 unvalued
                     .iter()
                     .map(u32::to_string)
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                    .collect::<cadmpeg_core::text::NamedCount>()
             )
         };
         return Err(format!(

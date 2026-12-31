@@ -120,10 +120,8 @@ fn leaders<'a>(
     if ordinals.leaders.is_empty() {
         return HashMap::new();
     }
-    let by_record = scopes
-        .iter()
-        .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
-        .collect::<HashMap<_, _>>();
+    let by_record =
+        crate::design::index_by_stream_record(scopes, |scope| (&scope.id, scope.record_index));
     scopes
         .iter()
         .filter_map(|scope| {

@@ -38,7 +38,7 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 /// The operand that every link of a derive record leaves unread, except where
 /// a history holds the derived body and where the derive has no result body.
-pub(super) const UNREAD_FRAME: &str = "the frame of the derived bodies";
+pub(crate) const UNREAD_FRAME: &str = "the frame of the derived bodies";
 
 /// The operand that the decoder reads from no field of a derive record.
 pub(super) const UNREAD_ASSOCIATIVITY: &str = "the associativity of the link";
@@ -590,7 +590,7 @@ pub(crate) fn unite(
                         others
                             .iter()
                             .map(|other| shown(other))
-                            .collect::<crate::loss::named_records::NamedRecords>()
+                            .collect::<cadmpeg_core::text::NamedCount>()
                     ),
                 };
                 format!(

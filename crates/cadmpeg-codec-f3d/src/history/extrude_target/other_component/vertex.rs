@@ -8,7 +8,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{exact_plane, profile_frame, selects_for, sole, Inputs};
+use super::{exact_plane, profile_frame, selects_for, Inputs};
 use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -18,6 +18,7 @@ use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history::topology_cache::TopologyQueryCache;
 use crate::history::vertex_recipes::common_recipe_vertex;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitVertex;
@@ -66,7 +67,7 @@ pub(crate) fn bind(
             let (Some(names), Some(places), Some(group)) = (
                 names.get(group),
                 inputs.places.get(group),
-                sole(inputs.groups.iter().filter(|held| held.id == *group)),
+                exactly_one(inputs.groups.iter().filter(|held| held.id == *group)),
             ) else {
                 continue;
             };
@@ -212,8 +213,8 @@ impl Inputs<'_> {
         if self.places.contains_key(group) {
             return None;
         }
-        let group = sole(self.groups.iter().filter(|held| held.id == *group))?;
-        let operand = sole(
+        let group = exactly_one(self.groups.iter().filter(|held| held.id == *group))?;
+        let operand = exactly_one(
             operands
                 .iter()
                 .filter(|operand| selects_for(operand, group)),

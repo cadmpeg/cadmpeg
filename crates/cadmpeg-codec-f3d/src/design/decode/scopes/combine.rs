@@ -683,10 +683,7 @@ fn operand_list_fields_hold(
         if !companions.insert(*record_index) {
             return Err("a companion repeats");
         }
-        if !stream_types
-            .get(u64::from(*record_index))
-            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(REMOVE_BODY_TYPE_GUID))
-        {
+        if !stream_types.is_type(u64::from(*record_index), REMOVE_BODY_TYPE_GUID) {
             return Err("a companion is not registered as a RemoveBody scope");
         }
         let [at, end] = records.offsets(*record_index) else {
@@ -795,7 +792,7 @@ impl UnconfirmedConsumption {
             records
                 .iter()
                 .map(ToString::to_string)
-                .collect::<crate::loss::named_records::NamedRecords>()
+                .collect::<cadmpeg_core::text::NamedCount>()
         };
         match (&self.tools[..], &self.companion_selections[..]) {
             ([], []) => None,

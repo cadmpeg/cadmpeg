@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::{exact_plane, sole, Inputs, Target};
+use super::{exact_plane, Inputs, Target};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::component_context::scope_components;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
@@ -19,6 +19,7 @@ use crate::history::body_closures::stable_ref;
 use crate::history::face_operand_history::OwnNameFace;
 use crate::history::face_selections::scope_selection_state;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
@@ -84,7 +85,7 @@ impl ProfileSources<'_> {
         let normal = sketch.frame.normal.get().unit()?;
         let scope = extrusion.scope;
         let stream = native_stream(&scope.id);
-        let group = sole(
+        let group = exactly_one(
             groups
                 .of_scope(scope)
                 .iter()
@@ -112,7 +113,7 @@ impl ProfileSources<'_> {
             .find(|placement| crate::record_ids::neutral_sketch_id(placement) == *id)?;
         let holder =
             placement.scope_record_index.and_then(|record| {
-                sole(scopes.iter().filter(|held| {
+                exactly_one(scopes.iter().filter(|held| {
                     held.record_index == record && native_stream(&held.id) == stream
                 }))
             });
@@ -172,7 +173,7 @@ pub(super) fn refuse(
         return refused;
     };
     for id in face_ends(&extrusion.travel.sides) {
-        let Some(group) = sole(input.groups.iter().filter(|group| group.id == id)) else {
+        let Some(group) = exactly_one(input.groups.iter().filter(|group| group.id == id)) else {
             continue;
         };
         let Some(operand) = super::sole_face_operand(group, input.operands) else {

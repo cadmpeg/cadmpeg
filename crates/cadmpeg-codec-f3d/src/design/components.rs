@@ -18,9 +18,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::xref::pose_rows;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::component_path::DesignComponentPath;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -63,7 +63,7 @@ pub(crate) fn root_occurrence_id(
     let repeated = components
         .values()
         .filter_map(|components| components.stated_root())
-        .filter(|other| other.context_uuid == root.context_uuid)
+        .filter(|other| other.context_uuid.same_guid(&root.context_uuid))
         .take(2)
         .count()
         > 1;
@@ -233,9 +233,9 @@ pub(crate) fn is_stored_frame_occurrence(occurrence: &Occurrence) -> bool {
 fn place_uninstanced_definitions(
     occurrences: &mut BTreeMap<String, (Occurrence, Option<&DesignComponentOccurrence>)>,
     definitions: &BTreeMap<String, ProductDefinition>,
-) -> Result<NamedRecords, cadmpeg_core::CodecError> {
+) -> Result<NamedCount, cadmpeg_core::CodecError> {
     if occurrences.is_empty() {
-        return Ok(NamedRecords::default());
+        return Ok(NamedCount::default());
     }
     let instanced = occurrences
         .values()
@@ -413,15 +413,15 @@ enum ComponentIdentity<'a> {
 
 #[derive(Default)]
 struct DerivedProjectionLosses {
-    carrier_placements: NamedRecords,
-    unplaced_copies: NamedRecords,
-    scope_placements: NamedRecords,
-    context_transforms: NamedRecords,
-    definitions: NamedRecords,
-    unrepresentable_placements: NamedRecords,
+    carrier_placements: NamedCount,
+    unplaced_copies: NamedCount,
+    scope_placements: NamedCount,
+    context_transforms: NamedCount,
+    definitions: NamedCount,
+    unrepresentable_placements: NamedCount,
 }
 
-fn carrier_ids(carriers: &[&DesignComponentOccurrence]) -> NamedRecords {
+fn carrier_ids(carriers: &[&DesignComponentOccurrence]) -> NamedCount {
     carriers.iter().map(|carrier| carrier.id.as_str()).collect()
 }
 
@@ -432,7 +432,7 @@ struct Projector<'a> {
     definitions: BTreeMap<String, ProductDefinition>,
     occurrences: BTreeMap<String, (Occurrence, Option<&'a DesignComponentOccurrence>)>,
     parents: BTreeMap<String, OccurrenceId>,
-    unplaced: BTreeMap<Unplaced, NamedRecords>,
+    unplaced: BTreeMap<Unplaced, NamedCount>,
     rejected: BTreeSet<&'a str>,
     current_poses: BTreeSet<&'a str>,
     operation_current_poses: usize,
@@ -514,27 +514,27 @@ fn local_poses_agree(
 
 #[derive(Default)]
 struct PathPoseOutcome {
-    unresolved: NamedRecords,
-    disagreeing: NamedRecords,
-    changed: NamedRecords,
+    unresolved: NamedCount,
+    disagreeing: NamedCount,
+    changed: NamedCount,
     /// Largest translation change, in millimetres.
     largest_shift_mm: f64,
-    inferred_carriers: NamedRecords,
+    inferred_carriers: NamedCount,
     inferred_instances: usize,
     inferred_groups: usize,
-    marked_prelude_placements: NamedRecords,
-    object_prelude_placements: NamedRecords,
-    pathless_prelude_placements: NamedRecords,
-    ordinal_prefix_one_placements: NamedRecords,
+    marked_prelude_placements: NamedCount,
+    object_prelude_placements: NamedCount,
+    pathless_prelude_placements: NamedCount,
+    ordinal_prefix_one_placements: NamedCount,
     path_streams: BTreeSet<String>,
     operation_placed: BTreeSet<String>,
     applied_carriers: BTreeSet<String>,
     applied_instances: BTreeSet<String>,
     path_targets: BTreeSet<String>,
     blocked_streams: BTreeSet<String>,
-    superseded: BTreeMap<paths::Supersession, NamedRecords>,
+    superseded: BTreeMap<paths::Supersession, NamedCount>,
     superseded_instances: BTreeMap<String, paths::Supersession>,
-    unresolved_chains: NamedRecords,
+    unresolved_chains: NamedCount,
 }
 
 struct PathInstance {
@@ -1700,8 +1700,8 @@ impl<'a> Projector<'a> {
             })
             .collect::<BTreeSet<_>>();
         let mut unbound = BTreeMap::<&str, BTreeSet<BodyId>>::new();
-        let mut roster_owners = NamedRecords::default();
-        let mut undefined_roster_owners = NamedRecords::default();
+        let mut roster_owners = NamedCount::default();
+        let mut undefined_roster_owners = NamedCount::default();
         for binding in self.sources.body_bindings {
             let Some(body) = binding.body.as_ref() else {
                 continue;
@@ -1762,7 +1762,7 @@ impl<'a> Projector<'a> {
                     && occurrence.name.is_some()
             })
             .map(|(occurrence, _)| occurrence.id.as_str())
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         let mut occurrences = self.occurrences.into_values().collect::<Vec<_>>();
         occurrences.sort_by(|(left, left_carrier), (right, right_carrier)| {
             (
@@ -1798,7 +1798,7 @@ impl<'a> Projector<'a> {
                     && !self.path_poses.applied_carriers.contains(&carrier.id)
             })
             .map(|carrier| carrier.id.as_str())
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         let fallback_owners = self
             .sources
             .body_bindings
@@ -1812,14 +1812,14 @@ impl<'a> Projector<'a> {
                     )
             })
             .map(|binding| binding.id().as_str())
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         let unresolved_owners = self
             .sources
             .body_bindings
             .iter()
             .filter(|binding| binding.body.is_some() && binding.component_owner_unresolved)
             .map(|binding| binding.id().as_str())
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         let mut losses: Vec<LossNote> = self
             .unplaced
             .into_iter()
@@ -1852,25 +1852,23 @@ impl<'a> Projector<'a> {
                 .kept
                 .iter()
                 .map(|(stream, record)| format!("{record} of {stream}"))
-                .collect::<crate::loss::named_records::NamedRecords>();
+                .collect::<cadmpeg_core::text::NamedCount>();
             losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
                 "component-path carriers whose occurrence chain passes a fixed local component-occurrence frame with a source reference and leaves its containers are assumed not to be superseded: {carriers}"
             )));
         }
-        if !self.current_poses.is_empty() {
-            let operations = match self.operation_current_poses {
-                0 => String::new(),
-                count => format!(
-                    ", and the placements that component operations state for {count} of them stay in the native scopes"
-                ),
-            };
-            losses.push(F3dLossCode::LocalOccurrenceCurrentPose.note_records(
-                &self.current_poses.iter().copied().collect(),
-                &format!(
-                    "local occurrence(s) in the root component take their current pose from a component-path carrier; their stored placements stay in the native frames{operations}."
-                ),
-            ));
-        }
+        let operations = match self.operation_current_poses {
+            0 => String::new(),
+            count => format!(
+                ", and the placements that component operations state for {count} of them stay in the native scopes"
+            ),
+        };
+        losses.extend(F3dLossCode::LocalOccurrenceCurrentPose.note_records_if_any(
+            &self.current_poses.iter().copied().collect(),
+            &format!(
+                "local occurrence(s) in the root component take their current pose from a component-path carrier; their stored placements stay in the native frames{operations}."
+            ),
+        ));
         losses.extend(F3dLossCode::LocalOccurrencePathPose.note_records_if_any(
                 &self.path_poses.changed,
                 &format!(
@@ -2243,7 +2241,7 @@ pub(crate) fn attach_history_container_owners(
         let owner = match components.get(stream) {
             Some(stream_components) => {
                 let root_match = stream_components.roots.get(&component_id).or_else(|| {
-                    cadmpeg_f3d_native::records::feature::scope_layout::sole(
+                    cadmpeg_core::decode::exactly_one(
                         stream_components
                             .roots
                             .values()
@@ -2367,7 +2365,7 @@ pub(crate) fn state_component_properties(
             unassigned.len(),
             format!(
                 "stored component propert(ies) of a named property set, or of a name other than Part Number and Description, are not stated: {}",
-                unassigned.iter().collect::<crate::loss::named_records::NamedRecords>()
+                unassigned.iter().collect::<cadmpeg_core::text::NamedCount>()
             ),
         ),
         (
@@ -2375,7 +2373,7 @@ pub(crate) fn state_component_properties(
             unplaced.len(),
             format!(
                 "component(s) store a part number or a description that no product definition states: {}",
-                unplaced.iter().collect::<crate::loss::named_records::NamedRecords>()
+                unplaced.iter().collect::<cadmpeg_core::text::NamedCount>()
             ),
         ),
     ]
@@ -2399,11 +2397,11 @@ fn component_definition(id: ProductDefinitionId, bodies: Vec<BodyId>) -> Product
 pub(crate) struct ComponentInserts {
     occurrences: BTreeMap<String, OccurrenceId>,
     unresolved: Vec<UnresolvedComponentInsert>,
-    unplaced: NamedRecords,
-    moved: NamedRecords,
-    unordered: NamedRecords,
+    unplaced: NamedCount,
+    moved: NamedCount,
+    unordered: NamedCount,
     ambiguous: Vec<(String, Vec<String>)>,
-    assumed_containers: NamedRecords,
+    assumed_containers: NamedCount,
     frame_assumptions: Vec<LossNote>,
 }
 
@@ -2598,7 +2596,7 @@ impl ComponentInserts {
         for (scope, candidates) in &self.ambiguous {
             losses.push(F3dLossCode::FeatureComponentInsertAmbiguous.note(format!(
                 "component insert {scope} matches multiple xref references ({}): no unresolved occurrence was added",
-                candidates.iter().collect::<crate::loss::named_records::NamedRecords>()
+                candidates.iter().collect::<cadmpeg_core::text::NamedCount>()
             )));
         }
         losses

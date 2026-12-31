@@ -22,10 +22,10 @@ use crate::layout::{
     construction_operand_extended_path_prefix as extended_path,
     indexed_design_record_header as indexed_header, split_body_compact_group_prefix as split_group,
 };
-use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference};
@@ -58,11 +58,7 @@ pub(super) fn reference_group_parse(
 ) -> ConstructionOperandGroupParse {
     use crate::design::decode::placement_construction;
 
-    let registered = |expected: &str| {
-        stream_types
-            .get(u64::from(record_index))
-            .is_some_and(|(type_guid, _)| type_guid.eq_ignore_ascii_case(expected))
-    };
+    let registered = |expected: &str| stream_types.is_type(u64::from(record_index), expected);
     if registered(POINT_DATA_TYPE_GUID) {
         return ConstructionOperandGroupParse::NotAGroup;
     }
@@ -1116,9 +1112,9 @@ pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
     headers: &OperandHeaderIndex,
-) -> Result<(Vec<DesignConstructionOperandIdentity>, NamedRecords), CodecError> {
+) -> Result<(Vec<DesignConstructionOperandIdentity>, NamedCount), CodecError> {
     let mut registries = HashMap::new();
-    let mut untyped = NamedRecords::default();
+    let mut untyped = NamedCount::default();
     let mut out = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {
@@ -1166,7 +1162,7 @@ pub(crate) fn decode_construction_operand_identities(
 }
 
 pub(crate) fn untyped_tracking_path_loss(
-    groups: &NamedRecords,
+    groups: &NamedCount,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.note_records_if_any(
         groups,

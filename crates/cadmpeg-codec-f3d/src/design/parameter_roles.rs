@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Role of an owned Design parameter: a sketch dimension or a construction input.
 
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::collections::{HashMap, HashSet};
 
-use crate::loss::{named_records::NamedRecords, F3dLossCode};
+use crate::loss::{F3dLossCode, NamedCount};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::{
     entity_header::DesignFeatureTimeline,
@@ -19,8 +20,8 @@ use cadmpeg_ir::report::loss::LossNote;
 /// or a text of the sketch names the owner as its input. The parameter of every
 /// other scope or timeline item is a construction input.
 pub(crate) struct ParameterRoles<'a> {
-    owners: HashMap<(&'a str, u32), &'a DesignParameterOwner>,
-    scopes: HashMap<(&'a str, u32), &'a DesignParameterScope>,
+    owners: FastMap<(&'a str, u32), &'a DesignParameterOwner>,
+    scopes: FastMap<(&'a str, u32), &'a DesignParameterScope>,
     item_owners: HashSet<(&'a str, u64, u64)>,
     sketch_inputs: HashSet<(&'a str, u32)>,
 }
@@ -67,16 +68,12 @@ impl<'a> ParameterRoles<'a> {
                 inputs.map(move |owner| (stream, owner))
             });
         Self {
-            owners: owners
-                .iter()
-                .filter_map(|owner| {
-                    Some(((native_stream(owner.id())?, owner.record_index()), owner))
-                })
-                .collect(),
-            scopes: scopes
-                .iter()
-                .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
-                .collect(),
+            owners: crate::design::index_by_stream_record(owners, |owner| {
+                (owner.id(), owner.record_index())
+            }),
+            scopes: crate::design::index_by_stream_record(scopes, |scope| {
+                (&scope.id, scope.record_index)
+            }),
             item_owners: super::parameters::item_owners(timelines),
             sketch_inputs: pattern_inputs.chain(text_inputs).collect(),
         }
@@ -114,7 +111,7 @@ impl<'a> ParameterRoles<'a> {
     /// when the parameter names an owner or is read as a dimension. A detached
     /// parameter belongs to the document and has no owner to name.
     pub(crate) fn settle(&self, parameters: &mut [DesignParameter]) -> Option<LossNote> {
-        let mut assumed = NamedRecords::default();
+        let mut assumed = NamedCount::default();
         for parameter in parameters {
             if let Some(dimension) = self.is_dimension(parameter) {
                 parameter.set_dimension(dimension);

@@ -3,20 +3,19 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::scope_members::Operands;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::matching::{self, Matching};
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::{
-    feature::{
-        scope::DesignParameterScope, scope_layout::sole,
-        work_geometry::DesignEdgeTreatmentVertexOperand,
-    },
+    feature::{scope::DesignParameterScope, work_geometry::DesignEdgeTreatmentVertexOperand},
     topology::{
         construction::DesignConstructionOperandGroup,
         edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand},
         historical_context::DesignEdgeRecipeReferenceContext,
     },
 };
+use cadmpeg_ir::scalar::scalar_close;
 use std::collections::{BTreeSet, HashSet};
 
 pub(crate) mod group_edges;
@@ -25,9 +24,6 @@ pub(crate) mod surface_patch;
 use group_edges::GroupEdges;
 use shared_edge::common_edges;
 use surface_patch::{surface_patch_grouped_recipe_edges, SurfacePatchRecipeEdges};
-
-const EPS_EDGE_RESOLVE_RADIUS_EDGE_GROUP_CANDIDATES_E9: f64 = 1.0e-9;
-const EPS_EDGE_RESOLVE_RADIUS_EDGE_IDENTITY_GROUP_CANDIDATES_E9: f64 = 1.0e-9;
 
 fn sorted_transition_slots(slots: &[i64]) -> Vec<i64> {
     let mut sorted = slots.to_vec();
@@ -1451,7 +1447,6 @@ pub(super) fn radius_edge_group_candidates(
     if operands.is_empty() || !radius.is_finite() || radius <= 0.0 {
         return None;
     }
-    let tolerance = EPS_EDGE_RESOLVE_RADIUS_EDGE_GROUP_CANDIDATES_E9 * (1.0 + radius.abs());
     let mut chain = Vec::new();
     for operand in operands {
         if let Some(edge) = resolved_edge_operand(operand) {
@@ -1460,7 +1455,7 @@ pub(super) fn radius_edge_group_candidates(
         for edge in operand
             .treatment_radius_candidates
             .iter()
-            .filter(|candidate| (candidate.radius.get() - radius).abs() <= tolerance)
+            .filter(|candidate| scalar_close(candidate.radius.get(), radius))
             .map(|candidate| candidate.edge_slot)
         {
             chain.push(edge);
@@ -1475,7 +1470,7 @@ pub(super) fn radius_edge_group_candidates(
         let has_radius_candidate = operand
             .treatment_radius_candidates
             .iter()
-            .any(|candidate| (candidate.radius.get() - radius).abs() <= tolerance);
+            .any(|candidate| scalar_close(candidate.radius.get(), radius));
         if resolved_edge_operand(operand).is_none()
             && !has_radius_candidate
             && !operand.changed_boundary_edge_slots.is_empty()
@@ -1501,7 +1496,6 @@ fn transition_complete_edge_group_candidates(
     {
         return None;
     }
-    let tolerance = EPS_EDGE_RESOLVE_RADIUS_EDGE_GROUP_CANDIDATES_E9 * (1.0 + radius.abs());
     let [first, rest @ ..] = identities else {
         return None;
     };
@@ -1517,7 +1511,7 @@ fn transition_complete_edge_group_candidates(
     let mut blended = first
         .treatment_radius_candidates
         .iter()
-        .filter(|candidate| (candidate.radius.get() - radius).abs() <= tolerance)
+        .filter(|candidate| scalar_close(candidate.radius.get(), radius))
         .map(|candidate| candidate.edge_slot)
         .collect::<Vec<_>>();
     blended.sort_unstable_by(Ord::cmp);
@@ -1566,7 +1560,7 @@ fn sole_identity<'a>(
     member: u32,
     identities: &Operands<'a, DesignEdgeIdentityOperand>,
 ) -> Option<&'a DesignEdgeIdentityOperand> {
-    sole(
+    exactly_one(
         identities
             .at(group, member)
             .filter(|identity| identity.group_record_index == group.record_index),
@@ -1805,10 +1799,9 @@ fn partition_leftover_treatment_groups(
     if taken.iter().any(|slot| !transition.contains(slot)) || leftover.len() < identities.len() {
         return false;
     }
-    let tolerance = EPS_EDGE_RESOLVE_RADIUS_EDGE_GROUP_CANDIDATES_E9 * (1.0 + radius.abs());
     if leftover.iter().any(|slot| {
         !first.treatment_radius_candidates.iter().any(|candidate| {
-            candidate.edge_slot == *slot && (candidate.radius.get() - radius).abs() <= tolerance
+            candidate.edge_slot == *slot && scalar_close(candidate.radius.get(), radius)
         })
     }) {
         return false;
@@ -1845,8 +1838,6 @@ fn radius_edge_identity_group_candidates(
     if operands.is_empty() || !radius.is_finite() || radius <= 0.0 {
         return None;
     }
-    let tolerance =
-        EPS_EDGE_RESOLVE_RADIUS_EDGE_IDENTITY_GROUP_CANDIDATES_E9 * (1.0 + radius.abs());
     let use_transition_radius = operands.len() == 1;
     let mut chain = Vec::new();
     for operand in operands {
@@ -1863,7 +1854,7 @@ fn radius_edge_identity_group_candidates(
             for edge in operand
                 .treatment_radius_candidates
                 .iter()
-                .filter(|candidate| (candidate.radius.get() - radius).abs() <= tolerance)
+                .filter(|candidate| scalar_close(candidate.radius.get(), radius))
                 .map(|candidate| candidate.edge_slot)
             {
                 contribution.push(edge);

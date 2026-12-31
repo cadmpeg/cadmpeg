@@ -48,7 +48,7 @@ pub(crate) fn project_canvas_images(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
-    let mut unresolved = crate::loss::named_records::NamedRecords::default();
+    let mut unresolved = cadmpeg_core::text::NamedCount::default();
     for image in images {
         let Some(_) = scopes.iter().find(|scope| {
             scope.record_index == image.scope_record_index
@@ -72,12 +72,10 @@ pub(crate) fn project_canvas_images(
             assets.push(asset);
         }
     }
-    if !unresolved.is_empty() {
-        losses.push(crate::loss::F3dLossCode::CanvasImageUnresolved.note_records(
-            &unresolved,
-            "Canvas feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
-        ));
-    }
+    losses.extend(crate::loss::F3dLossCode::CanvasImageUnresolved.note_records_if_any(
+        &unresolved,
+        "Canvas feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
+    ));
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(assets)
 }

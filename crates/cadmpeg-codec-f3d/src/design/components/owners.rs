@@ -54,7 +54,9 @@ pub(crate) fn placement(
         {
             return None;
         }
-        let rows = if carrier.current_pose.is_some() {
+        // A current pose is the world pose of an occurrence in the root
+        // component. A nested occurrence keeps its stored placement.
+        let rows = if carrier.current_pose.is_some() && carrier.owner_entity == root.root_entity {
             let superseded = superseded.get_or_insert_with(|| {
                 super::paths::superseded_paths(
                     sources.paths,

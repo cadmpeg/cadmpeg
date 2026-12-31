@@ -15,6 +15,7 @@ use crate::layout::assembly_axial_role_prefix as axial_role;
 use crate::layout::assembly_axial_selector_prefix as axial_selector;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::feature::assembly;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAxialOperandTarget;
@@ -23,7 +24,6 @@ use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
@@ -121,7 +121,7 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
         if divergent && !has_direct_frame {
             continue;
         }
-        let Some(assembly) = sole(scopes.iter_mut().filter(|scope| {
+        let Some(assembly) = exactly_one(scopes.iter_mut().filter(|scope| {
             scope.kind() == scope::DesignFeatureKind::Assemble
                 && scope.record_index == assembly_record_index
         })) else {
@@ -298,12 +298,12 @@ fn exact_assembly_axial_operand_target(
             let inserts = || scopes.iter().filter(carries_role);
             let active =
                 |insert: &DesignParameterScope| component_insert_is_active(bytes, records, insert);
-            let component_insert = if let Some(insert) = sole(inserts()) {
+            let component_insert = if let Some(insert) = exactly_one(inserts()) {
                 chosen = scopes.iter().any(carries_unread_role) && !active(insert);
                 insert
             } else {
                 chosen = true;
-                sole(inserts().filter(|insert| active(insert)))?
+                exactly_one(inserts().filter(|insert| active(insert)))?
             };
             Some(
                 DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {

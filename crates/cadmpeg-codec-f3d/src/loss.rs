@@ -13,9 +13,7 @@
 //! the per-instance message to the caller. Local codes appear on
 //! [`LossNote::code`] under the `f3d` namespace.
 
-pub(crate) mod named_records;
-
-use self::named_records::NamedRecords;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, NamespacedLossKind},
     Severity,
@@ -26,6 +24,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum F3dLossCode {
     CamToolNumberReferenceAssumed => ("cam.tool-number-reference-assumed", Warning, DecodeDiagnostic),
     CamStructureAssumed => ("cam.structure-assumed", Warning, DecodeDiagnostic),
+    CamObjectIdRepeated => ("cam.object-id-repeated", Warning, DecodeDiagnostic),
     CamSetupAssumed => ("cam.setup-assumed", Warning, DecodeDiagnostic),
     CamToolReferenceLastAssumed => ("cam.tool-reference-last-assumed", Warning, DecodeDiagnostic),
     CamNativeOnly => ("cam.native-only", Warning, RecordNotTyped),
@@ -657,6 +656,7 @@ pub(crate) enum F3dLossCode {
     SketchCurveUndecoded => ("sketch.curve-undecoded", Warning, GeometryNotTransferred),
     SketchContainerUndecoded => ("sketch.container-undecoded", Warning, ReferenceGraphNotClosed),
     ConfigurationProjectionNative => ("configuration.projection-native", Warning, MetadataNotTransferred),
+    SketchRecordNumberRepeated => ("sketch.record-number-repeated", Warning, ReferenceGraphNotClosed),
     SketchOwnerConflict => ("sketch.owner-conflict", Warning, ReferenceGraphNotClosed),
     SketchRelationOwnerUnresolved => ("sketch.relation-owner-unresolved", Warning, ReferenceGraphNotClosed),
     SketchRelationFinalByteAssumed => ("sketch.relation-final-byte-assumed", Warning, MetadataNotTransferred),
@@ -1149,11 +1149,7 @@ impl F3dLossCode {
     /// Build a [`LossNote`] that counts and names `records`. `finding` is the
     /// sentence that follows the count.
     #[must_use]
-    pub(crate) fn note_records(
-        self,
-        records: &named_records::NamedRecords,
-        finding: &str,
-    ) -> LossNote {
+    pub(crate) fn note_records(self, records: &NamedCount, finding: &str) -> LossNote {
         self.note(format!("{} {finding} Records: {records}.", records.count()))
     }
 
@@ -1161,7 +1157,7 @@ impl F3dLossCode {
     #[must_use]
     pub(crate) fn note_records_if_any(
         self,
-        records: &named_records::NamedRecords,
+        records: &NamedCount,
         finding: &str,
     ) -> Option<LossNote> {
         (!records.is_empty()).then(|| self.note_records(records, finding))
@@ -1169,10 +1165,21 @@ impl F3dLossCode {
 
     /// Build a [`LossNote`] that counts and comma-joins `items` when non-empty.
     #[must_use]
-    pub(crate) fn note_named_list(self, records: &NamedRecords, finding: &str) -> Option<LossNote> {
+    pub(crate) fn note_named_list(self, records: &NamedCount, finding: &str) -> Option<LossNote> {
         (!records.is_empty())
             .then(|| self.note(format!("{} {finding}: {records}.", records.count())))
     }
+}
+
+/// Puts `now` in place of `written` at the end of the message of `loss`, where
+/// the writer of the loss built `written`. A label that composition put before
+/// it stays.
+pub(crate) fn restate_tail(loss: &mut LossNote, written: &str, now: &str) -> bool {
+    let Some(label) = loss.message.strip_suffix(written) else {
+        return false;
+    };
+    loss.message = format!("{label}{now}");
+    true
 }
 
 #[cfg(test)]

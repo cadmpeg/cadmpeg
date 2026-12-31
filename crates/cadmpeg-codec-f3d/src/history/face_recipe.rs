@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::cache::SnapshotCache;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -12,7 +13,6 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::face::{
     prefix_operand_count, prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
 };
@@ -1560,7 +1560,7 @@ impl FaceRecipeIndex {
             let bound = rings.any(|ring| {
                 let mut covered = FastSet::default();
                 nodes.iter().all(|node| {
-                    sole(ring.iter().copied().filter(|edge| {
+                    exactly_one(ring.iter().copied().filter(|edge| {
                         self.node_matches(node, *edge, lanes, ClauseDirection::Either)
                     }))
                     .is_some_and(|edge| covered.insert(edge))

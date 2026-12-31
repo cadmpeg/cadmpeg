@@ -523,14 +523,17 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
                     incoming.version_urn,
                 ),
             ] {
-                if stored.trim().is_empty() {
-                    if !other.trim().is_empty() {
-                        *stored = other;
+                let present = |value: &str| (!value.trim().is_empty()).then(|| value.to_owned());
+                let mut merged = present(stored);
+                match merge_identity_value(&mut merged, present(&other)) {
+                    Ok(()) => {
+                        if let Some(value) = merged {
+                            *stored = value;
+                        }
                     }
-                } else if !other.trim().is_empty() && *stored != other {
-                    identity_losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+                    Err(_) => identity_losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
                         "{name}: conflicting design {field} values {stored:?} and {other:?}; keeping the first design row"
-                    )));
+                    ))),
                 }
             }
             continue;
@@ -733,16 +736,10 @@ pub(crate) fn design_for<'a>(
         .find(|design| design.target_file_name == reference.relative_path)
 }
 
-pub(crate) fn merge_identity_value(
-    stored: &mut Option<cadmpeg_core::text::NonBlankString>,
-    incoming: Option<cadmpeg_core::text::NonBlankString>,
-) -> Result<
-    (),
-    (
-        cadmpeg_core::text::NonBlankString,
-        cadmpeg_core::text::NonBlankString,
-    ),
-> {
+pub(crate) fn merge_identity_value<T: Clone + PartialEq>(
+    stored: &mut Option<T>,
+    incoming: Option<T>,
+) -> Result<(), (T, T)> {
     match (stored.as_ref(), incoming) {
         (Some(previous), Some(value)) if previous != &value => Err((previous.clone(), value)),
         (None, value) => {
@@ -1372,7 +1369,7 @@ fn component_path_len(body: &[u8]) -> Option<usize> {
     let (_, at) = occurrence_path_members(body)?;
     let placement = at.checked_add(1)?;
     let mut lengths = std::collections::BTreeSet::new();
-    for magic in [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)] {
+    for magic in SERIALIZER_READINGS {
         for identity_marker in [true, false] {
             let Some((_, tail)) = placement_matrix_end(
                 body,
@@ -1969,14 +1966,9 @@ fn legacy_attributed_placement_generation(
     let members_start = properties.end();
     let leading_len = if leading_placement {
         let flag_at = members_start.checked_add(legacy_members::METADATA_GUID_LENGTH)?;
-        match *body.get(flag_at)? {
-            1 => 1,
-            0 => {
-                decode_matrix::<XrefPlacementTransform>(body, flag_at.checked_add(1)?)?;
-                129
-            }
-            _ => return None,
-        }
+        let (_, end) =
+            placement_matrix_end(body, flag_at, true, decode_matrix::<XrefPlacementTransform>)?;
+        end.checked_sub(flag_at)?
     } else {
         0
     };
@@ -3337,12 +3329,16 @@ fn owned_marks_match(reference: &XrefReference, owner_stated: bool) -> bool {
                 .all(|pose| pose.superseded || !marked.contains(&chain(pose))))
 }
 
+/// The serializer magics under which retained frame bytes are read.
+const SERIALIZER_READINGS: [Option<u32>; 2] =
+    [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)];
+
 /// What `read` finds in a retained record, whose stream form is not retained.
 fn readings<'a, T>(
     body: &'a [u8],
     read: impl Fn(&'a [u8], Option<u32>) -> Option<T> + 'a,
 ) -> impl Iterator<Item = T> + 'a {
-    [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
+    SERIALIZER_READINGS
         .into_iter()
         .filter_map(move |magic| read(body, magic))
 }
@@ -3729,12 +3725,9 @@ pub(crate) fn legacy_typed_component_insert_carrier(
 }
 
 fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
-    let mut at = legacy_occurrence_prefix(body, false)?.end;
-    match *body.get(at)? {
-        1 => at = at.checked_add(1)?,
-        0 => at = at.checked_add(129)?,
-        _ => return None,
-    }
+    let flag_at = legacy_occurrence_prefix(body, false)?.end;
+    let (_, mut at) =
+        placement_matrix_end(body, flag_at, true, decode_matrix::<XrefPlacementTransform>)?;
     if View::u32_le_at(body, at)? != 0 {
         return None;
     }
