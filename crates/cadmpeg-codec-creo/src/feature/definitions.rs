@@ -1256,17 +1256,15 @@ fn decode_variable_guess(
     cache: &scalar::ScalarCache,
     variable_type: VariableType,
 ) -> (ScalarLane, usize) {
-    if payload.get(offset) == Some(&0x18) {
-        if let Some(after_tag) = offset.checked_add(1) {
-            let suffix = (0..3).try_fold(after_tag, |at, _| {
-                let (_, next) = psb::compact_int(payload, at).filter(|_| at < end)?;
-                Some(next)
-            });
-            let ends = |at| at == end || matches!(payload.get(at), Some(0xe0..=0xe3 | 0xf1..=0xf3));
-            if suffix.is_some_and(ends) {
-                return (ScalarLane::Value(0.0), after_tag);
-            }
-        }
+    if let Some(after_tag) = psb::zero_prefix(payload, offset, |after_tag| {
+        let suffix = (0..3).try_fold(after_tag, |at, _| {
+            let (_, next) = psb::compact_int(payload, at).filter(|_| at < end)?;
+            Some(next)
+        });
+        let ends = |at| at == end || matches!(payload.get(at), Some(0xe0..=0xe3 | 0xf1..=0xf3));
+        suffix.is_some_and(ends)
+    }) {
+        return (ScalarLane::Value(0.0), after_tag);
     }
     let decoded = decode_typed_variable_field(payload, offset, end, cache, variable_type);
     // A full-width opener owns exactly nine bytes. A short image cannot use
@@ -1744,10 +1742,7 @@ pub(crate) fn equation_table(
             break;
         };
         let explicit_argument_count = if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let Some(after_open) = cursor.checked_add(1) else {
-                break;
-            };
-            let Some((count, next)) = psb::compact_int(payload, after_open) else {
+            let Some((count, next)) = psb::array_count_at(payload, cursor) else {
                 break;
             };
             cursor = next;
@@ -2014,9 +2009,9 @@ fn segment_row_trailer(view: &mut View<'_>) -> Option<()> {
         match *view.unread().first()? {
             psb::token::COMPOUND_CLOSE => break,
             0xf0 | 0xf1 => view.skip(1)?,
-            psb::token::ENTITY_REF | psb::token::ARRAY_OPEN => {
-                view.skip(1)?;
-                psb::compact(view)?;
+            psb::token::ENTITY_REF => psb::skip_class_ref(view, psb::compact)?,
+            psb::token::ARRAY_OPEN => {
+                psb::array_count(view, psb::compact)?;
             }
             psb::token::NAMED_RECORD => {
                 view.skip(2)?;
@@ -2094,7 +2089,7 @@ fn segment_table_body(
         let offset = find_bytes(payload, label, cursor, close)?;
         let mut p = offset.checked_add(label.len())?;
         if payload.get(p) == Some(&psb::token::ARRAY_OPEN) {
-            let (declared, next) = psb::compact_int(payload, p.checked_add(1)?)?;
+            let (declared, next) = psb::array_count_at(payload, p)?;
             (usize::try_from(declared).ok()? == count).then_some(())?;
             p = next;
         }
@@ -2662,7 +2657,7 @@ fn trim_vertex_entry_bounds(
 ) -> Option<(usize, u32, usize, usize)> {
     let mut cursor = offset;
     if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, next) = psb::compact_int(payload, cursor.checked_add(1)?)?;
+        let (count, next) = psb::array_count_at(payload, cursor)?;
         cursor = next;
         let entities_start = cursor;
         for _ in 0..count {
@@ -2838,13 +2833,7 @@ fn named_trim_vertex_prototype_complete(
     let Some(array) = entity_ids.checked_add(b"ent_ids\0".len()) else {
         return false;
     };
-    if payload.get(array) != Some(&psb::token::ARRAY_OPEN) {
-        return false;
-    }
-    let Some(count_start) = array.checked_add(1) else {
-        return false;
-    };
-    let Some((count @ 2.., mut cursor)) = psb::compact_int(payload, count_start) else {
+    let Some((count @ 2.., mut cursor)) = psb::array_count_at(payload, array) else {
         return false;
     };
     for _ in 0..count {
@@ -3547,10 +3536,7 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     let mut reference_plane_datum_geometry_id = None;
     if let Some(references) = find_bytes(payload, b"\xe0\x00ref_planes\0", section, placement_end) {
         let mut cursor = references.checked_add(b"\xe0\x00ref_planes\0".len())?;
-        let array = (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN))
-            .then(|| cursor.checked_add(1))
-            .flatten()
-            .and_then(|after_open| psb::compact_int(payload, after_open));
+        let array = psb::array_count_at(payload, cursor);
         if let Some((count, next)) = array {
             cursor = next;
             for _ in 0..count {
@@ -3594,10 +3580,7 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
         {
             cursor = cursor.checked_add(1)?;
         }
-        let array = (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN))
-            .then(|| cursor.checked_add(1))
-            .flatten()
-            .and_then(|after_open| psb::compact_int(payload, after_open));
+        let array = psb::array_count_at(payload, cursor);
         if let Some((count, next)) = array {
             cursor = next;
             for _ in 0..count {
@@ -3777,8 +3760,7 @@ fn named_dimension_reference(
     let sense = next_nullable_segment_int(payload, &mut cursor).ok()?;
     let point_label = find_bytes(payload, b"point\0", cursor, end)?;
     cursor = point_label.checked_add(b"point\0".len())?;
-    (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (declared_count, after_count) = psb::compact_int(payload, cursor.checked_add(1)?)?;
+    let (declared_count, after_count) = psb::array_count_at(payload, cursor)?;
     (declared_count == 2).then_some(())?;
     cursor = after_count;
     let point = segment_slots(payload, &mut cursor, 2)?;
@@ -4298,15 +4280,10 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
                 };
                 cursor = next;
             }
-            if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-                let Some(after_tag) = cursor.checked_add(1) else {
-                    break 'rows;
-                };
-                let Ok((_, next)) = psb::reference_id(payload, after_tag) else {
-                    break 'rows;
-                };
-                cursor = next;
-            }
+            let Some(next) = psb::skip_entity_ref(payload, cursor) else {
+                break 'rows;
+            };
+            cursor = next;
             let Some(entity_id) = next_solver_int(payload, &mut cursor) else {
                 break 'rows;
             };
@@ -5506,7 +5483,7 @@ fn saved_named_scalars_span<const N: usize>(
         cursor = cursor.checked_add(1)?;
     }
     if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, next) = psb::compact_int(payload, cursor.checked_add(1)?)?;
+        let (count, next) = psb::array_count_at(payload, cursor)?;
         (usize::try_from(count).ok()? == N).then_some(())?;
         cursor = next;
     }
@@ -5553,7 +5530,8 @@ fn saved_repeat(
         }
     }
     match payload.get(cursor..cursor.checked_add(2)?)? {
-        [0x18, next] if copies(*next).is_some() => Some((Some(0.0), 1, 1)),
+        [_, next] => psb::zero_prefix(payload, cursor, |_| copies(*next).is_some())
+            .map(|_| (Some(0.0), 1, 1)),
         _ => None,
     }
 }
@@ -6001,12 +5979,17 @@ fn saved_spline_entities(
             let value_start = points_label
                 .checked_add(POINTS_LABEL.len())
                 .ok_or_else(|| CodecError::malformed("Creo saved spline offset overflows usize"))?;
-            let extents_start = points_label
-                .checked_add(POINTS.len())
-                .ok_or_else(|| CodecError::malformed("Creo saved spline offset overflows usize"))?;
-            let extents = psb::compact_int(payload, extents_start)
-                .and_then(|(declared, next)| Some((declared, psb::compact_int(payload, next)?)));
-            if let Some((declared, (3, mut cursor))) = extents {
+            let extents = payload
+                .get(value_start..)
+                .and_then(scalar::dimensioned_scalar_header)
+                .filter(|header| header.count == 3)
+                .and_then(|header| {
+                    Some((
+                        header.dimensions,
+                        value_start.checked_add(header.values_start)?,
+                    ))
+                });
+            if let Some((declared, mut cursor)) = extents {
                 declared_point_count = Some(declared);
                 interpolation_body_range = Some((value_start, cursor));
                 point_count = payload.get(cursor..body_end).and_then(|remaining| {
@@ -6123,14 +6106,10 @@ fn saved_spline_parameter(
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
     let prefix = *payload.get(offset)?;
-    if prefix == 0x18 {
-        let after_prefix = offset.checked_add(1)?;
-        if payload
-            .get(after_prefix)
-            .is_some_and(|next| matches!(next, 0x2d | 0x6d | 0x85 | 0x93 | 0x9e))
-        {
-            return Some((0.0, after_prefix));
-        }
+    if let Some(next) = psb::zero_prefix(payload, offset, |next| {
+        matches!(payload.get(next), Some(0x2d | 0x6d | 0x85 | 0x93 | 0x9e))
+    }) {
+        return Some((0.0, next));
     }
     if matches!(prefix, 0x6d | 0x85 | 0x93 | 0x9e) {
         return scalar::ieee7_dict(payload, offset, scalar::positive_dict_head(prefix)?);
