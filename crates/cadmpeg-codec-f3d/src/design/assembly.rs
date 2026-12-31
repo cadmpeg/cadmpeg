@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
 use cadmpeg_ir::design::ops::shared::JointMotion;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -1385,7 +1386,7 @@ fn scope_limits(
 }
 
 fn ordered_limits(minimum: f64, maximum: f64) -> Option<(FiniteReal, FiniteReal)> {
-    (minimum <= maximum)
+    (!bounds_reversed(&minimum, &maximum))
         .then(|| Some((FiniteReal::new(minimum)?, FiniteReal::new(maximum)?)))
         .flatten()
 }

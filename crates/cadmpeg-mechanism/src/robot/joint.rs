@@ -7,7 +7,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ops::joint::turn_within;
+use cadmpeg_ir::design::ops::joint::{bounds_reversed, turn_within};
 use cadmpeg_ir::design::ops::shared as design;
 use cadmpeg_ir::design::ops::shared::{
     AxisLimits, Bounds, DriveAxis, DriveMode, JointDrive, JointKind, JointMotion,
@@ -131,8 +131,22 @@ fn left(motion: &JointMotion, limits: &[AxisLimits]) -> Option<Vec<DriveAxis>> {
     Some(left)
 }
 
-/// The bounds of a limit, in radians or metres.
+/// The bounds of a limit that hold a value, in radians or metres.
 fn bounds(limit: &AxisLimits) -> [Option<f64>; 2] {
+    if reversed(limit) {
+        [None; 2]
+    } else {
+        stated_bounds(limit)
+    }
+}
+
+/// Whether the lower bound of `limit` lies above its upper bound.
+fn reversed(limit: &AxisLimits) -> bool {
+    matches!(stated_bounds(limit), [Some(min), Some(max)] if bounds_reversed(&min, &max))
+}
+
+/// The bounds as `limit` states them, in radians or metres.
+fn stated_bounds(limit: &AxisLimits) -> [Option<f64>; 2] {
     fn literals<Q>(bounds: Option<&Bounds<Q>>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2] {
         bounds.map_or([None; 2], |bounds| {
             [&bounds.min, &bounds.max].map(|bound| match bound {
@@ -408,7 +422,11 @@ impl<'ir> Builder<'ir> {
             let locks = [[None; 2], [Some(0.0); 2]].contains(&bounds(limit));
             locks || free.contains(&limit.freedom())
         });
-        if !read || limits.iter().any(partly_read) {
+        if !read
+            || limits
+                .iter()
+                .any(|limit| partly_read(limit) || reversed(limit))
+        {
             self.open.push(feature.id.as_str());
         }
         let accelerates = drives

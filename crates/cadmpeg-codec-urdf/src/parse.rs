@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
 use cadmpeg_ir::report::loss::LossNote;
 use roxmltree::{Document, Node};
 
@@ -788,7 +789,7 @@ impl<'a> Parser<'a> {
                     let effort = self.parse_optional_f64(child, "joint/limit", "effort");
                     let velocity = self.parse_optional_f64(child, "joint/limit", "velocity");
                     if let (Some(lo), Some(hi)) = (lower, upper) {
-                        if lo > hi {
+                        if bounds_reversed(&lo, &hi) {
                             self.model.losses.push(UrdfLossCode::InvalidAttribute.note(format!(
                                 "<joint name=\"{name}\"> has inverted limits lower={lo} > upper={hi}"
                             )));

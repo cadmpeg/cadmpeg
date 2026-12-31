@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
 use cadmpeg_ir::report::loss::LossNote;
 use roxmltree::{Document, Node};
 
@@ -1034,7 +1035,7 @@ impl<'a> Parser<'a> {
                 self.invalid_attr("joint", "range", raw);
                 return None;
             };
-            if lo > hi {
+            if bounds_reversed(&lo, &hi) {
                 self.invalid_attr("joint", "range", raw);
                 return None;
             }

@@ -18,6 +18,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::joint::bounds_reversed;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Coupling, Joint, JointConnector, JointKind, JointMotion,
     JointOffset,
@@ -632,7 +633,7 @@ impl Read<'_> {
             Some((name, value))
         });
         if let [Some((_, min)), Some((_, max))] = limits {
-            if min > max {
+            if bounds_reversed(&min, &max) {
                 limits.reverse();
             }
         }
