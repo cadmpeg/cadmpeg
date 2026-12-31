@@ -145,3 +145,21 @@ fn a_vertexless_edge_on_a_placed_open_carrier_is_flagged() {
         report.findings
     );
 }
+
+#[test]
+fn a_vertexless_parameterized_intersection_is_closed_by_its_supports_not_its_cache() {
+    let mut ir = cadmpeg_ir::test_support::vertex_tolerance::tolerant_edge_cube();
+    // The supports run over [0, 10] from one corner to the other; the cache is
+    // a full circle, which closes on itself.
+    ir.geometry.edges[0].ends = None;
+    ir.geometry.edges[0].set_param_range(None);
+    let report = validate_neutral(&ir).expect("validate the neutral model");
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.entity.as_deref() == Some(ir.geometry.edges[0].id.as_str())
+                && finding.rule.as_str() == "geometry_consistency.edge-no-vertex-lies-open-carrier"
+        }),
+        "expected the open-carrier finding, got: {:?}",
+        report.findings
+    );
+}

@@ -339,17 +339,29 @@ fn check_support_sides(
 
 fn carrier_is_open(
     ctx: &DecodeContext<'_>,
-    geometry: &cadmpeg_ir::geometry::CurveGeometry,
-    domain: Option<[f64; 2]>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &cadmpeg_ir::geometry::Curve,
     bound: impl Fn([Point3; 2]) -> f64,
 ) -> Result<bool, CodecError> {
-    if let Some([start_t, end_t]) = domain {
-        let (Some(at_start), Some(at_end)) = (
-            measured_point(cadmpeg_ir::eval::decode::curve_point(
-                ctx, geometry, start_t,
-            ))?,
-            measured_point(cadmpeg_ir::eval::decode::curve_point(ctx, geometry, end_t))?,
-        ) else {
+    // A parameterized tolerant intersection ends where its supports say, not
+    // where its cache does.
+    let domain = curve
+        .geometry
+        .procedural_construction()
+        .and_then(|id| index.procedural_curves(id.as_str(), StandardIndex))
+        .and_then(|construction| construction.definition().intersection_parameterization())
+        .map(|parameterization| parameterization.parameter_range().endpoints())
+        .or_else(|| cadmpeg_ir::eval::edge_range::bounded_domain(curve));
+    if let Some(range) = domain {
+        let [at_start, at_end] = range.map(|parameter| {
+            measured_point(cadmpeg_ir::eval::edge_curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                index,
+                curve,
+                parameter,
+            ))
+        });
+        let (Some(at_start), Some(at_end)) = (at_start?, at_end?) else {
             return Ok(false);
         };
         return Ok(!cadmpeg_ir::eval::curve_endpoints_coincident(
@@ -357,11 +369,15 @@ fn carrier_is_open(
             bound([at_start, at_end]),
         ));
     }
-    Ok(geometry.solved().is_some_and(SolvedCurveGeometry::is_open))
+    Ok(curve
+        .geometry
+        .solved()
+        .is_some_and(SolvedCurveGeometry::is_open))
 }
 
 pub(super) fn vertexless_edge_on_open_carrier(
     ctx: &DecodeContext<'_>,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
     edge: &cadmpeg_ir::topology::Edge,
     curve: &cadmpeg_ir::geometry::Curve,
@@ -382,12 +398,9 @@ pub(super) fn vertexless_edge_on_open_carrier(
             fit,
         ],
     );
-    carrier_is_open(
-        ctx,
-        &curve.geometry,
-        cadmpeg_ir::eval::edge_range::bounded_domain(curve),
-        |ends| coincidence_allowance(in_force, &[fit], magnitude(&ends)).max(binding),
-    )
+    carrier_is_open(ctx, index, curve, |ends| {
+        coincidence_allowance(in_force, &[fit], magnitude(&ends)).max(binding)
+    })
 }
 
 pub(super) fn check_edge_endpoint_consistency(
@@ -445,6 +458,7 @@ fn check_edges<'ir>(
         let Some(ends) = &edge.ends else {
             if vertexless_edge_on_open_carrier(
                 ctx,
+                comparisons.index,
                 ir.tolerances.linear,
                 edge,
                 curve,
