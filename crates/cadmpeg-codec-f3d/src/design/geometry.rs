@@ -4252,7 +4252,16 @@ fn sketch_arrangement_faces_with_nodes(
                 continue;
             }
             let own = component[edges[edge_index].nodes[0]];
-            let area = signed_polygon_area(&polyline);
+            let mut doubled = 0.0;
+            for (use_, entity) in ring.boundary.iter().zip(&boundary_entities) {
+                doubled += geometric!(use_doubled_area(
+                    &entities[*entity].geometry,
+                    use_.parameter_range.endpoints(),
+                    use_.reversed,
+                    polyline[0],
+                ));
+            }
+            let area = doubled / 2.0;
             if area > tolerance * tolerance {
                 faces.push(SketchArrangementFace {
                     ring,
@@ -5472,6 +5481,21 @@ pub(super) fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Opt
         }
         _ => None,
     }
+}
+
+/// Twice the signed area between the chords to `about` and the part of a
+/// line, a circle or a spline between two of its parameters.
+fn use_doubled_area(
+    geometry: &SketchGeometry,
+    [from, to]: [f64; 2],
+    reversed: bool,
+    about: Point2,
+) -> Option<f64> {
+    let doubled = match geometry.curve()? {
+        PlanarCurve::Nurbs(curve) => PlanarSpans::build(curve)?.doubled_area(from, to, about),
+        _ => curve_part(geometry, [from, to])?.doubled_area(about),
+    };
+    Some(if reversed { -doubled } else { doubled })
 }
 
 /// The parameters over which a curve is whole, a full circle and a full
