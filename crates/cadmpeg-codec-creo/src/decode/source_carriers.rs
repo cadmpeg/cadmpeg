@@ -17,6 +17,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
@@ -32,6 +33,9 @@ use cadmpeg_core::decode::exactly_one;
 
 /// The stored record that a carrier comes from.
 const EPS_CARRIER_AGREEMENT: f64 = 1.0e-9;
+/// The sine of the angle at which the cosine is within
+/// `EPS_CARRIER_AGREEMENT` of one.
+const CARRIER_PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
 
 fn point_scale(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> f64 {
     [a.x, a.y, a.z, b.x, b.y, b.z]
@@ -78,26 +82,27 @@ fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(a)),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(b)),
-        ) => {
-            if !close_dir(*a.frame().axis(), *b.frame().axis()) {
-                return false;
-            }
-            let (distance, _) =
-                axial_offset_and_radial_distance(*a.origin(), *a.frame().axis(), *b.origin());
+        ) => parallel::planes(
+            (*a.origin(), *a.frame().axis()),
+            (*b.origin(), *b.frame().axis()),
+            CARRIER_PARALLEL_SINE,
+        )
+        .is_some_and(|(_, distance)| {
             distance.abs() <= EPS_CARRIER_AGREEMENT * point_scale(*a.origin(), *b.origin())
-        }
+        }),
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(a)),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(b)),
         ) => {
-            if !close_dir(*a.frame().axis(), *b.frame().axis())
-                || !close_len(a.radius().get(), b.radius().get())
-            {
-                return false;
-            }
-            let (_, radial) =
-                axial_offset_and_radial_distance(*a.origin(), *a.frame().axis(), *b.origin());
-            radial <= EPS_CARRIER_AGREEMENT * point_scale(*a.origin(), *b.origin())
+            close_len(a.radius().get(), b.radius().get())
+                && parallel::lines(
+                    (*a.origin(), *a.frame().axis()),
+                    (*b.origin(), *b.frame().axis()),
+                    CARRIER_PARALLEL_SINE,
+                )
+                .is_some_and(|(_, radial)| {
+                    radial <= EPS_CARRIER_AGREEMENT * point_scale(*a.origin(), *b.origin())
+                })
         }
         (
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(a)),

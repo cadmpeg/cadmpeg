@@ -3,11 +3,12 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::axis::Axis;
-use crate::vecmath::{dot, scale as scale_vector, sub, unit_length};
+use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{PositiveLength, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 
 use crate::container::ContainerScan;
 
@@ -22,7 +23,8 @@ use super::patches::{envelope_scale, PatchRanges};
 use cadmpeg_core::decode::exactly_one;
 
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
-const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
+/// The sine of the angle at which the cosine is within 1e-9 of one.
+const AXIS_PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
 const EPS_COORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_DIAMETER_NONZERO: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
@@ -570,26 +572,20 @@ fn directed_placement_matches_axis(
         return false;
     };
     let origin = origin.get();
-    let axis = axis.get();
-    let delta = [
-        position.x - origin.x,
-        position.y - origin.y,
-        position.z - origin.z,
-    ];
-    let axis = [axis.x, axis.y, axis.z];
-    let alignment = dot([direction.x, direction.y, direction.z], axis);
-    if !alignment.is_finite() || alignment.abs() < 1.0 - EPS_AXIS_ALIGNMENT {
+    let line = |point, direction| Some((point, UnitVector3::normalized(direction)?));
+    let Some((_, distance)) = line(origin, axis.get())
+        .zip(line(position, direction))
+        .and_then(|(placed, other)| parallel::lines(placed, other, AXIS_PARALLEL_SINE))
+    else {
         return false;
-    }
-    let residual = sub(delta, scale_vector(axis, dot(delta, axis)));
-    let residual = dot(residual, residual).sqrt();
+    };
     let scale = [
         position.x, position.y, position.z, origin.x, origin.y, origin.z,
     ]
     .into_iter()
     .map(f64::abs)
     .fold(1.0, f64::max);
-    residual.is_finite() && residual <= EPS_COORDINATE_AGREEMENT * scale
+    distance.is_finite() && distance <= EPS_COORDINATE_AGREEMENT * scale
 }
 
 pub(in crate::decode) fn simple_drilled_hole_axis_placement(
@@ -621,7 +617,6 @@ pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
     diameter: f64,
 ) -> Option<crate::decode::operation::HolePlacement> {
     let first = *frames.first()?;
-    let axis = unit_length(*first.frame().orthonormal_frame().axis());
     let coordinate_scale = frames
         .iter()
         .flat_map(|frame| frame.frame().origin())
@@ -632,25 +627,26 @@ pub(in crate::decode) fn simple_drilled_axis_placement_from_frames(
     frames
         .iter()
         .all(|frame| {
-            let candidate_axis = unit_length(*frame.frame().orthonormal_frame().axis());
             let radius_scale = frame.radius().get().max(radius.abs()).max(1.0);
-            if (frame.radius().get() - radius).abs() > EPS_RADIUS_AGREEMENT * radius_scale {
-                return false;
-            }
-            let alignment = dot(axis, candidate_axis);
-            if alignment.abs() < 1.0 - EPS_AXIS_ALIGNMENT {
-                return false;
-            }
-            let delta = std::array::from_fn::<_, 3, _>(|index| {
-                frame.frame().origin()[index] - first.frame().origin()[index]
-            });
-            let radial = sub(delta, scale_vector(axis, dot(delta, axis)));
-            dot(radial, radial).sqrt() <= EPS_COORDINATE_AGREEMENT * coordinate_scale
+            (frame.radius().get() - radius).abs() <= EPS_RADIUS_AGREEMENT * radius_scale
         })
-        .then_some(crate::decode::operation::HolePlacement::Axis {
-            origin: first.frame().finite_origin(),
-            axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::from(axis))?,
-        })
+        .then_some(())?;
+    parallel::one_line(
+        frames.iter().map(|frame| {
+            (
+                Point3::from(frame.frame().origin()),
+                *frame.frame().orthonormal_frame().axis(),
+            )
+        }),
+        AXIS_PARALLEL_SINE,
+        EPS_COORDINATE_AGREEMENT * coordinate_scale,
+    )?;
+    Some(crate::decode::operation::HolePlacement::Axis {
+        origin: first.frame().finite_origin(),
+        axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::from(unit_length(
+            *first.frame().orthonormal_frame().axis(),
+        )))?,
+    })
 }
 
 #[derive(Debug, Clone, Copy)]

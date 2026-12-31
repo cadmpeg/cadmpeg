@@ -4,7 +4,9 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use crate::feature::{
     property, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcWorkPlane,
@@ -69,23 +71,14 @@ pub(super) fn reference_form(owner: PmDcReference, target: PmDcReference) -> boo
 }
 
 pub(crate) fn same_plane(first: &PmDcWorkPlane, second: &PmDcWorkPlane) -> bool {
-    let normal = |plane: &PmDcWorkPlane| {
+    let carrier = |plane: &PmDcWorkPlane| {
         let u = Vector3::from(plane.u_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
         let v = Vector3::from(plane.v_axis.map(cadmpeg_ir::scalar::FiniteReal::get));
-        u.cross(v).unit()
+        let origin = Point3::from(plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get));
+        Some((origin, UnitVector3::normalized(u.cross(v))?))
     };
-    let point = |plane: &PmDcWorkPlane| {
-        Vector3::from(plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get))
-    };
-    let (Some(first_normal), Some(second_normal)) = (normal(first), normal(second)) else {
-        return false;
-    };
-    let (first_point, second_point) = (point(first), point(second));
-    let offset = Vector3::new(
-        first_point.x - second_point.x,
-        first_point.y - second_point.y,
-        first_point.z - second_point.z,
-    );
-    first_normal.cross(second_normal).norm() <= EPS_PLANE_COINCIDENT
-        && second_normal.dot(offset).abs() <= EPS_PLANE_COINCIDENT
+    carrier(first)
+        .zip(carrier(second))
+        .and_then(|(first, second)| parallel::planes(second, first, EPS_PLANE_COINCIDENT))
+        .is_some_and(|(_, distance)| distance.abs() <= EPS_PLANE_COINCIDENT)
 }

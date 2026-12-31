@@ -12,6 +12,8 @@ use cadmpeg_ir::eval::{analytic_surface_parameters, edge_range::conic_angle_with
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve};
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use crate::families::standard::records::{
     StandardCurveGeometry, StandardCurveSupport, StandardFaceBounds,
@@ -1320,11 +1322,12 @@ fn circle_range_from_revolution_witnesses(
     bounds: &[StandardFaceBounds],
 ) -> Option<[f64; 2]> {
     let c_axis = *circle.frame().axis().as_raw();
-    if c_axis.cross(surf_axis).norm() > AXIS_PARALLEL_TOLERANCE {
-        return None;
-    }
-    let center_offset = circle.center().get().vector_from(surf_origin);
-    if center_offset.cross(surf_axis).norm() > ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
+    let (_, apart) = parallel::lines(
+        (surf_origin, UnitVector3::normalized(surf_axis)?),
+        (circle.center().get(), *circle.frame().axis()),
+        AXIS_PARALLEL_TOLERANCE,
+    )?;
+    if apart > ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
         return None;
     }
     let (pos, neg) = circle_arcs(circle, ends)?;

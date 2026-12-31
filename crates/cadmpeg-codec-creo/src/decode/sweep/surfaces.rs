@@ -1329,8 +1329,12 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
             let expected_radius = cone.radius().get() + axial * cone.half_angle().get().tan();
             let tolerance = tolerance(offset, expected_radius.abs());
             expected_radius > 0.0
-                && parallel(other_axis)
-                && cross_len(offset, other_axis) <= tolerance
+                && parallel::lines(
+                    (cone.origin().get(), *cone.frame().axis()),
+                    (circle.center().get(), *circle.frame().axis()),
+                    EPS_SAMPLE_ANGLE,
+                )
+                .is_some_and(|(_, distance)| distance <= tolerance)
                 && (radius - expected_radius).abs() <= tolerance
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {

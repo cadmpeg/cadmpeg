@@ -9,6 +9,7 @@ use crate::feature::definitions::{
     FeatureDefinition, FeatureParameterFrameKind, FeatureParameterFrameOwner,
 };
 use crate::loss::CreoLossCode;
+use crate::plane::PlaneEquation;
 use crate::surface::PlaneLocalSystem;
 use crate::vecmath::{cross, dot, local_system_lanes};
 use cadmpeg_core::decode::exactly_one;
@@ -98,11 +99,23 @@ fn datum_frame(
     Ok(Some(transform))
 }
 
+/// The sine of the angle at which the cosine is within 1e-9 of one.
+const PLANE_PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
+
 fn plane_agrees(transform: &FeatureSectionTransform, normal: [f64; 3], offset: f64) -> bool {
-    let n = transform.normal();
-    (dot(n, normal).abs() - 1.0).abs() <= EPS_PLACEMENT_GEOMETRY
-        && (dot(normal, transform.origin()) - offset).abs()
-            <= EPS_PLACEMENT_GEOMETRY * offset.abs().max(1.0)
+    let stored = PlaneEquation {
+        origin: normal.map(|component| component * offset),
+        normal,
+    };
+    let section = PlaneEquation {
+        origin: transform.origin(),
+        normal: transform.normal(),
+    };
+    stored
+        .parallel_to(section, PLANE_PARALLEL_SINE)
+        .is_some_and(|(_, distance)| {
+            distance.abs() <= EPS_PLACEMENT_GEOMETRY * offset.abs().max(1.0)
+        })
 }
 
 fn candidate(

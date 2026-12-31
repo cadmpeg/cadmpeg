@@ -30,6 +30,17 @@ fn same_half_angle(before: &AsmHistoricalCone, after: &AsmHistoricalCone) -> boo
     (after.half_angle - before.half_angle).abs() <= FACE_MOTION_DIRECTION_TOLERANCE
 }
 
+/// Whether two axis lines are one line with one sense.
+fn same_line(line: (Point3, Vector3), other: (Point3, Vector3)) -> bool {
+    let unit = |(origin, axis)| Some((origin, UnitVector3::normalized(axis)?));
+    unit(line)
+        .zip(unit(other))
+        .and_then(|(line, other)| parallel::lines(line, other, FACE_MOTION_DIRECTION_TOLERANCE))
+        .is_some_and(|(sense, apart)| {
+            sense == Sense::Forward && apart <= FACE_MOTION_POSITION_TOLERANCE
+        })
+}
+
 fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
     let sense = parallel::directions(
         UnitVector3::normalized(left)?,
@@ -158,12 +169,7 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                 )
         }
         (FaceMotion::Offset { distance }, Carrier::Cylinder(before), Carrier::Cylinder(after)) => {
-            let Some(axis) = before.axis.unit() else {
-                return false;
-            };
-            same_direction(before.axis, after.axis) == Some(true)
-                && after.origin.vector_from(before.origin).cross(axis).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+            same_line((before.origin, before.axis), (after.origin, after.axis))
                 && close((after.radius - before.radius).abs() - distance.get().abs())
         }
         (FaceMotion::Offset { distance }, Carrier::Cone(before), Carrier::Cone(after)) => {
@@ -173,9 +179,8 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
             // The apex moves along the axis, and the distance between the two
             // surfaces is the part of that shift across them.
             let shift = after.apex.vector_from(before.apex);
-            same_direction(before.axis, after.axis) == Some(true)
+            same_line((before.apex, before.axis), (after.apex, after.axis))
                 && close(after.half_angle - before.half_angle)
-                && shift.cross(axis).norm() <= FACE_MOTION_POSITION_TOLERANCE
                 && close((shift.dot(axis) * before.half_angle.sin()).abs() - distance.get().abs())
         }
         _ => false,
@@ -211,10 +216,8 @@ fn row_slides(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> b
     let Some(axis) = before.axis.unit() else {
         return false;
     };
-    same_direction(before.axis, after.axis) == Some(true)
+    same_line((before.origin, before.axis), (after.origin, after.axis))
         && (after.radius - before.radius).abs() <= FACE_MOTION_POSITION_TOLERANCE
-        && after.origin.vector_from(before.origin).cross(axis).norm()
-            <= FACE_MOTION_POSITION_TOLERANCE
         && direction.get().cross(axis).norm() <= FACE_MOTION_DIRECTION_TOLERANCE
 }
 

@@ -21,6 +21,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use super::dimensions::FeatureFacts;
 use crate::operation::{DirectedRun, Layout};
@@ -425,9 +426,7 @@ fn measure_direction(
 /// fix. A plane fixes the one along its normal, a cylinder the two across its
 /// axis, and a sphere, torus, or circular cone all three from its center or apex.
 fn offsets(from: &SolvedSurfaceGeometry, to: &SolvedSurfaceGeometry) -> Vec<(Vector3, f64)> {
-    let parallel = |a: UnitVector3, b: UnitVector3| {
-        Vector3::from(a).cross(Vector3::from(b)).norm() <= PARALLEL_EPS
-    };
+    let parallel = |a, b| parallel::directions(a, b, PARALLEL_EPS).is_some();
     let shift_axes = |shift: Vector3| {
         [
             Vector3::new(1.0, 0.0, 0.0),

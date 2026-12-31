@@ -13,6 +13,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -42,6 +43,9 @@ use crate::vecmath::dot;
 
 const EPS_CYLINDER_POSITION: f64 = 1.0e-8;
 const EPS_CYLINDER_GEOMETRY: f64 = 1.0e-9;
+/// The sine of the angle at which the cosine is within `EPS_CYLINDER_GEOMETRY`
+/// of one.
+const CYLINDER_PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
 
 fn add_cylinder_count(total: &mut usize, delta: usize) -> Result<(), cadmpeg_core::CodecError> {
     *total = total.checked_add(delta).ok_or_else(|| {
@@ -579,15 +583,17 @@ fn round_edge_cylinder_frame(
                     ) else {
                         continue;
                     };
+                    let line = |frame: &crate::surface::PositionalCylinderFrame| {
+                        (
+                            Point3::from(frame.frame().origin()),
+                            *frame.frame().orthonormal_frame().axis(),
+                        )
+                    };
                     let same_line = candidate.is_some_and(|candidate| {
-                        let parallel = dot(candidate.frame().axis(), frame.frame().axis()).abs();
-                        let origin_distance = distance_from_axis(
-                            candidate.frame().origin(),
-                            frame.frame().origin(),
-                            frame.frame().axis(),
-                        );
-                        parallel >= 1.0 - EPS_CYLINDER_GEOMETRY
-                            && origin_distance <= EPS_CYLINDER_GEOMETRY * radius.max(1.0)
+                        parallel::lines(line(&frame), line(&candidate), CYLINDER_PARALLEL_SINE)
+                            .is_some_and(|(_, distance)| {
+                                distance <= EPS_CYLINDER_GEOMETRY * radius.max(1.0)
+                            })
                     });
                     if !same_line {
                         if candidate.is_some() {

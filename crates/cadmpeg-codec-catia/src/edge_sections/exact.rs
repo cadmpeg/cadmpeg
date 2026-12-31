@@ -433,7 +433,12 @@ impl Axis {
         };
         match (self, other) {
             (Self::Line(origin, a), Self::Line(point, b)) => {
-                (parallel(a, b) && holds(origin, a, point)).then_some((origin, a))
+                let (_, apart) = cadmpeg_ir::topology::parallel::lines(
+                    (origin, UnitVector3::normalized(a)?),
+                    (point, UnitVector3::normalized(b)?),
+                    PARALLEL_SINE,
+                )?;
+                (apart <= COAXIAL_MM).then_some((origin, a))
             }
             (Self::Line(origin, a), Self::Point(point))
             | (Self::Point(point), Self::Line(origin, a)) => {

@@ -37,6 +37,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use std::collections::BTreeMap;
 
@@ -275,19 +276,12 @@ fn typed_parallel_offset(
     }
     let (target, parent_plane, flipped_ref) =
         plane_pick_target(cluster, types, listed_index, id, first_parent)?;
-    let parent_normal = *parent_plane.normal.as_raw();
     let child_normal = *resolved.normal.as_raw();
-    if child_normal.dot(parent_normal).abs() < 1.0 - EPS_NORMAL_UNIT {
-        return None;
-    }
-    let child_o = resolved.origin.get();
-    let parent_o = parent_plane.origin.get();
-    let actual_along_parent = Vector3::new(
-        child_o.x - parent_o.x,
-        child_o.y - parent_o.y,
-        child_o.z - parent_o.z,
-    )
-    .dot(parent_normal);
+    let (_, actual_along_parent) = parallel::planes(
+        (parent_plane.origin.get(), parent_plane.normal),
+        (resolved.origin.get(), resolved.normal),
+        EPS_NORMAL_UNIT,
+    )?;
     let expected_along_parent = if against {
         -value_m * MM_PER_M
     } else {
@@ -871,6 +865,18 @@ mod tests {
                     Some((200, 33, 201, 202)),
                 ),
             },
+            // Tilted 1e-3 rad from XY at the stated offset: not a parallel offset.
+            TestObject {
+                id: 104,
+                form: 0,
+                flags: 0,
+                body: plane_body_with_offset(
+                    [0.0, 0.0, 0.05],
+                    [1.0e-3_f64.sin(), 0.0, 1.0e-3_f64.cos()],
+                    [1.0e-3_f64.cos(), 0.0, -(1.0e-3_f64.sin())],
+                    Some((200, 33, 201, 202)),
+                ),
+            },
             TestObject {
                 id: 200,
                 form: 1,
@@ -915,7 +921,7 @@ mod tests {
         let types =
             TypeTable::parse(&type_table(&[REF_PLANE_CLASS, "Double Value Object"], &[])).unwrap();
 
-        let listed: Vec<Listed> = [100, 101, 102, 103]
+        let listed: Vec<Listed> = [100, 101, 102, 103, 104]
             .into_iter()
             .map(|id| Listed {
                 object: id,
@@ -924,16 +930,18 @@ mod tests {
             })
             .collect();
         let datum = || FeatureOperation::unresolved(OperationFamily::Datum);
-        let mut ir = crate::test_support::design_of([100, 101, 102, 103].map(|id| (id, datum())));
+        let mut ir =
+            crate::test_support::design_of([100, 101, 102, 103, 104].map(|id| (id, datum())));
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
 
-        // Only plane 103 (mismatched origin) should charge plane-construction-assumed.
+        // Planes 103 (mismatched origin) and 104 (tilted) charge
+        // plane-construction-assumed.
         let assumed: Vec<_> = losses
             .iter()
             .filter(|l| l.code.local_code() == "feature.plane-construction-assumed")
             .collect();
-        assert_eq!(assumed.len(), 1, "{assumed:?}");
+        assert_eq!(assumed.len(), 2, "{assumed:?}");
 
         let plane_of = |idx: usize| match &ir.design.features[idx].definition.operation {
             FeatureOperation::Datum(d) => match &d.element {
@@ -976,8 +984,8 @@ mod tests {
             )))
         );
 
-        // 103: refused, resolved-only.
-        let p103 = plane_of(3);
-        assert!(p103.inputs.is_empty());
+        // 103 and 104: refused, resolved-only.
+        assert!(plane_of(3).inputs.is_empty());
+        assert!(plane_of(4).inputs.is_empty());
     }
 }

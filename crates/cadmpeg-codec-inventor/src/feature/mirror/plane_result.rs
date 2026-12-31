@@ -9,6 +9,8 @@ use crate::feature::{
 use crate::label::PmDcFeatureLabel;
 use crate::pmdc::PmDcReference;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 const EPS_PLANE_POSITION: f64 = 1.0e-9;
 const EPS_PLANE_DIRECTION: f64 = 1.0e-10;
@@ -66,10 +68,13 @@ pub(super) fn source<'a>(
     let base = mirror_plane.origin.get();
     let origin: Point3 = base.translated(reflect(source_plane.origin.get().vector_from(base)), 1.0);
     let direction = reflect(*source_plane.normal.as_raw());
-    let offset = result_plane.origin.get().vector_from(origin).dot(direction);
-    (direction.cross(*result_plane.normal.as_raw()).norm() <= EPS_PLANE_DIRECTION
-        && offset.abs() <= EPS_PLANE_POSITION)
-        .then_some(source)
+    parallel::planes(
+        (origin, UnitVector3::normalized(direction)?),
+        (result_plane.origin.get(), result_plane.normal),
+        EPS_PLANE_DIRECTION,
+    )
+    .is_some_and(|(_, offset)| offset.abs() <= EPS_PLANE_POSITION)
+    .then_some(source)
 }
 
 #[cfg(test)]

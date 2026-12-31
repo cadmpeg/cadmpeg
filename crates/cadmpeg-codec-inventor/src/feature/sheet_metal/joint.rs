@@ -220,15 +220,15 @@ impl Joint {
             return false;
         };
         let axis = *first.frame().axis().as_raw();
-        let offset = second
-            .origin()
-            .get()
-            .vector_from(first.origin().get())
-            .cross(axis);
+        let one_axis = cadmpeg_ir::topology::parallel::lines(
+            (first.origin().get(), *first.frame().axis()),
+            (second.origin().get(), *second.frame().axis()),
+            EPS_JOINT_DIRECTION,
+        )
+        .is_some_and(|(_, apart)| apart <= EPS_JOINT_LENGTH);
         let radii = [first, second].map(|cylinder| cylinder.radius().get());
         let same = |a: f64, b: f64| (a - b).abs() <= EPS_JOINT_LENGTH;
-        if !parallel(axis, *second.frame().axis().as_raw())
-            || offset.norm() > EPS_JOINT_LENGTH
+        if !one_axis
             || !same(radii[0].min(radii[1]), self.inside_radius)
             || !same(radii[0].max(radii[1]), self.inside_radius + self.thickness)
             || !perpendicular(axis, self.normal)

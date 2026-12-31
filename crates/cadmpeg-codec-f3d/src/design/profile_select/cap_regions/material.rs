@@ -37,6 +37,8 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use super::{
     boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance, edge_piece,
@@ -220,10 +222,17 @@ impl Wall {
                     normal: other_normal,
                 },
             ) => {
-                let across = (other_at.u - at.u) * normal.dot(frame.u)
-                    + (other_at.v - at.v) * normal.dot(frame.v);
-                normal.cross(*other_normal).norm() <= PERPENDICULAR_WALL
-                    && across.abs() <= tolerance
+                let plane = |at: &Point2, normal: Vector3| {
+                    let point = frame.u.scale(at.u) + frame.v.scale(at.v);
+                    Some((
+                        Point3::new(point.x, point.y, point.z),
+                        UnitVector3::normalized(normal)?,
+                    ))
+                };
+                plane(at, *normal)
+                    .zip(plane(other_at, *other_normal))
+                    .and_then(|(plane, other)| parallel::planes(plane, other, PERPENDICULAR_WALL))
+                    .is_some_and(|(_, across)| across.abs() <= tolerance)
             }
             (
                 Self::Cylinder { center, radius },

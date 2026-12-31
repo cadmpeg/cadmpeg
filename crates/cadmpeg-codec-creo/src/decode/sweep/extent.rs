@@ -1150,8 +1150,9 @@ pub(in super::super) fn resolved_feature_extrusion_span(
     }))
 }
 
-/// Reports each feature whose cylinder frames and cap planes state different
-/// lengths. The frames define the extent.
+/// Reports each feature whose sources of the extent disagree. The cylinder
+/// frames define the extent before the cap planes, and both before the planes
+/// of the feature along the section normal.
 pub(in super::super) fn report_extent_conflicts(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -1167,31 +1168,74 @@ pub(in super::super) fn report_extent_conflicts(
         let Some(feature_id) = feature_id_for_section_transform(definition, transform) else {
             continue;
         };
-        let Some((ExtrudeExtent::OneSided(frames), direction)) =
-            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
-        else {
-            continue;
+        let mut report = |message: String| {
+            losses.push(
+                CreoLossCode::FeatureSweepIncomplete
+                    .note(format!("Extrusion feature {feature_id} takes {message}.")),
+            );
         };
+        let cylinders =
+            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform);
         let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
-        if caps_oppose(caps, direction) {
-            losses.push(CreoLossCode::FeatureSweepIncomplete.note(format!(
-                "Extrusion feature {feature_id} takes its direction from its cap planes; \
-                 its cylinders state the opposite direction."
-            )));
-            continue;
-        }
-        let Some((Some(ExtrudeExtent::OneSided(caps)), _)) = caps else {
+        let cylinders = match cylinders {
+            Some((_, direction)) if caps_oppose(caps, direction) => {
+                report(
+                    "its direction from its cap planes; its cylinders state the opposite direction"
+                        .to_owned(),
+                );
+                None
+            }
+            cylinders => cylinders,
+        };
+        let cap_length = match caps {
+            Some((Some(ExtrudeExtent::OneSided(length)), direction)) => {
+                Some((length.get().abs(), direction))
+            }
+            _ => None,
+        };
+        let (kept, direction, source) = match cylinders {
+            Some((ExtrudeExtent::OneSided(length), direction)) => {
+                let length = length.get().abs();
+                if let Some((caps, _)) = cap_length {
+                    if extents_differ(length, caps) {
+                        report(format!(
+                            "its length {length} from its cylinders; its cap planes are {caps} apart"
+                        ));
+                    }
+                }
+                (length, direction, "cylinders")
+            }
+            Some(_) => continue,
+            None => match cap_length {
+                Some((length, direction)) => (length, direction, "cap planes"),
+                None => continue,
+            },
+        };
+        let normal = transform.normal();
+        let span =
+            feature_plane_equations(scan, ir, source_carriers, feature_id).and_then(|planes| {
+                let planes = planes.into_iter().map(|plane| (plane.origin, plane.normal));
+                extrusion_span(transform.origin(), normal, planes)
+            });
+        let Some(span) = span else {
             continue;
         };
-        let [frames, caps] = [frames.get().abs(), caps.get().abs()];
-        if (frames - caps).abs() > EPS_SWEEP_EXTENT_GEOMETRY * frames.max(caps).max(1.0) {
-            losses.push(CreoLossCode::FeatureSweepIncomplete.note(format!(
-                "Extrusion feature {feature_id} takes its length {frames} from its cylinders; \
-                 its cap planes are {caps} apart."
-            )));
+        let length = span.upper() - span.lower();
+        if !span_leaves_along(span, normal, direction) {
+            report(format!(
+                "its direction from its {source}; its section planes state another direction"
+            ));
+        } else if extents_differ(kept, length) {
+            report(format!(
+                "its length {kept} from its {source}; its section planes are {length} apart"
+            ));
         }
     }
     Ok(())
+}
+
+fn extents_differ(first: f64, second: f64) -> bool {
+    (first - second).abs() > EPS_SWEEP_EXTENT_GEOMETRY * first.max(second).max(1.0)
 }
 
 #[cfg(test)]

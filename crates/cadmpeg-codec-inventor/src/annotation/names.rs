@@ -12,6 +12,8 @@ use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use crate::feature::naming_attribute::NamingAttribute;
 use crate::layout::{
@@ -332,17 +334,11 @@ impl<'m> BodyNames<'m> {
 
     /// Whether the face lies on a cylinder about the line of `axis`.
     pub(super) fn coaxial(&self, face: &str, axis: &Axis) -> bool {
-        let length = axis.span.norm();
-        self.cylinders.get(face).is_some_and(|cylinder| {
-            length > 0.0
-                && axis.span.cross(cylinder.span).norm() <= EPS_EXACT * length
-                && axis
-                    .origin
-                    .vector_from(cylinder.origin)
-                    .cross(cylinder.span)
-                    .norm()
-                    <= EPS_COARSE
-        })
+        let line = |line: &Axis| Some((line.origin, UnitVector3::normalized(line.span)?));
+        self.cylinders
+            .get(face)
+            .and_then(|cylinder| parallel::lines(line(cylinder)?, line(axis)?, EPS_EXACT))
+            .is_some_and(|(_, apart)| apart <= EPS_COARSE)
     }
 }
 

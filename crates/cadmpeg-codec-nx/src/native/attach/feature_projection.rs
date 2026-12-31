@@ -2101,14 +2101,16 @@ fn blind_bore_cylinder(
                     angular_tolerance.sin(),
                 )
                 .is_none()
-                || Vector3::new(
-                    center.x - cylinder.line_origin.x,
-                    center.y - cylinder.line_origin.y,
-                    center.z - cylinder.line_origin.z,
+                || parallel::lines(
+                    (
+                        cylinder.line_origin,
+                        UnitVector3::normalized(cylinder.axis)?,
+                    ),
+                    (center, UnitVector3::normalized(circle_axis)?),
+                    // The two checks above allow one angular tolerance each.
+                    (2.0 * angular_tolerance).sin(),
                 )
-                .cross(cylinder.axis)
-                .norm()
-                    > linear_tolerance
+                .is_none_or(|(_, distance)| distance > linear_tolerance)
                 || (Vector3::new(center.x, center.y, center.z).dot(cylinder.axis) - *station).abs()
                     > linear_tolerance
                 || (Vector3::new(origin.x, origin.y, origin.z).dot(cylinder.axis) - *station).abs()

@@ -17,6 +17,7 @@ use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -46,6 +47,8 @@ use crate::uniqueness::UniqueById;
 use cadmpeg_core::decode::exactly_one;
 
 const EPS_AGREE: f64 = 1.0e-9;
+/// The sine of the angle at which the cosine is within `EPS_AGREE` of one.
+const AGREE_PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_TWIN_CONSTANT: f64 = 1.0e-9;
 
@@ -466,14 +469,21 @@ fn topology_bound_cylinder_frame(
         .chain(base_axis)
         .map(f64::abs)
         .fold(radius.max(1.0), f64::max);
+    let line_of = |origin: [f64; 3], direction: [f64; 3]| {
+        Some((
+            Point3::from(origin),
+            UnitVector3::normalized(Vector3::from(direction))?,
+        ))
+    };
+    let base = line_of(center0, base_axis)?;
+    // The distance from the axis of the first circle to a parallel line.
+    let distance_from_base = |origin, direction| {
+        parallel::lines(base, line_of(origin, direction)?, AGREE_PARALLEL_SINE)
+            .map(|(_, distance)| distance)
+    };
     for &(center, axis, circle_radius) in &circles {
-        (dot(axis, base_axis).abs() >= 1.0 - EPS_AGREE).then_some(())?;
         ((circle_radius - radius).abs() <= EPS_AGREE * scale).then_some(())?;
-        let offset: [f64; 3] = std::array::from_fn(|index| center[index] - center0[index]);
-        let axial = dot(offset, base_axis);
-        let transverse: [f64; 3] =
-            std::array::from_fn(|index| offset[index] - axial * base_axis[index]);
-        (dot(transverse, transverse).sqrt() <= EPS_AGREE * scale).then_some(())?;
+        (distance_from_base(center, axis)? <= EPS_AGREE * scale).then_some(())?;
     }
     circles
         .iter()
@@ -483,12 +493,7 @@ fn topology_bound_cylinder_frame(
         })
         .then_some(())?;
     for &(_, line) in &lines {
-        (dot(line.direction, base_axis).abs() >= 1.0 - EPS_AGREE).then_some(())?;
-        let offset: [f64; 3] = std::array::from_fn(|index| line.origin[index] - center0[index]);
-        let axial = dot(offset, base_axis);
-        let transverse: [f64; 3] =
-            std::array::from_fn(|index| offset[index] - axial * base_axis[index]);
-        let distance = dot(transverse, transverse).sqrt();
+        let distance = distance_from_base(line.origin, line.direction)?;
         ((distance - radius).abs() <= EPS_AGREE * scale).then_some(())?;
     }
     let mut chart: Option<TopologyBoundCylinderFrame> = None;
