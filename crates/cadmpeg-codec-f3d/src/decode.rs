@@ -1184,6 +1184,18 @@ fn report_design_projection_gaps(
         &history_budget_skips,
         "ASM history stream(s) retain only their state headers, with no bulletin boards, history records or historical topology, because their estimated retained size exceeded the decode session's remaining retained-byte allowance.",
     );
+    let stopped_derivations = native
+        .sketch_derivations
+        .iter()
+        .filter(|derivation| derivation.recipe_search_exhausted)
+        .map(|derivation| derivation.id.as_str())
+        .collect::<NamedRecords>();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::FaceRecipeMatchWorkExceeded,
+        &stopped_derivations,
+        "sketch derivation source(s) stay unresolved because their recipe search reached its work limit.",
+    );
     let recipe_search_skips = native
         .design_edge_operands
         .iter()

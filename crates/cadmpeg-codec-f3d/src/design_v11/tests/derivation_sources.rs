@@ -76,6 +76,7 @@ fn derivation() -> SketchDerivation {
             entity_record_index: PLANE - 1,
         }),
         sibling_candidates: Vec::new(),
+        recipe_search_exhausted: false,
         sibling_occurrence_records: Vec::new(),
         assumed_source: None,
         source_places: None,

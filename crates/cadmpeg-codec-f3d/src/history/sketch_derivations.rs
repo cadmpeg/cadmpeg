@@ -196,7 +196,10 @@ impl PreparedDerivationJob<'_> {
             return;
         };
         let selected = |finding: &Option<Finding<SourceHit>>| {
-            matches!(finding, Some(Finding::Assumed(_) | Finding::Open))
+            matches!(
+                finding,
+                Some(Finding::Assumed(_) | Finding::Open | Finding::Exhausted)
+            )
         };
         let in_component = |history: usize| history == component.history_index;
         if read
@@ -928,6 +931,7 @@ pub(super) fn finish_sketch_derivation_sources(
             every_name: hit.every_name,
         };
         let derivation = &mut derivations[job.derivation_index];
+        derivation.recipe_search_exhausted |= findings.contains(&Finding::Exhausted);
         match choose_source(findings, job.entering) {
             SourceChoice::Stated(hit) => {
                 derivation.source_places = job.places_of(hit);
@@ -1017,6 +1021,8 @@ enum Finding<T> {
     Stated(T),
     Assumed(T),
     Open,
+    /// Open because the recipe search reached its work limit.
+    Exhausted,
 }
 
 impl<T> Finding<T> {
@@ -1025,6 +1031,7 @@ impl<T> Finding<T> {
             Self::Stated(item) => Finding::Stated(change(item)),
             Self::Assumed(item) => Finding::Assumed(change(item)),
             Self::Open => Finding::Open,
+            Self::Exhausted => Finding::Exhausted,
         }
     }
 }
@@ -1069,14 +1076,14 @@ enum SourceChoice {
 }
 
 fn choose_source(findings: Vec<Finding<SourceHit>>, entering: Option<usize>) -> SourceChoice {
-    let open = findings.contains(&Finding::Open);
+    let open = findings.contains(&Finding::Open) || findings.contains(&Finding::Exhausted);
     let mut stated = Vec::new();
     let mut assumed = Vec::new();
     for finding in findings {
         match finding {
             Finding::Stated(hit) => stated.push(hit),
             Finding::Assumed(hit) => assumed.push(hit),
-            Finding::Open => {}
+            Finding::Open | Finding::Exhausted => {}
         }
     }
     if let Some(only) = one_match(&stated, entering) {
@@ -2073,7 +2080,7 @@ fn picked(
     kind: SketchDerivationEntityKind,
 ) -> Option<Finding<SourceEntity>> {
     match pick {
-        _ if exhausted => Some(Finding::Open),
+        _ if exhausted => Some(Finding::Exhausted),
         ResultPick::NoMatch => None,
         ResultPick::One(slot) => Some(Finding::Assumed(SourceEntity::new(kind, slot))),
         ResultPick::OfFirstOperand(slot) => Some(Finding::Assumed(SourceEntity {
@@ -2191,6 +2198,7 @@ pub(crate) fn resolve_face_source<'a>(
             read => read,
         };
         let Ok(read) = read else {
+            operand.recipe_search_exhaustions = 1;
             caches.search_exhausted = true;
             return Ok(None);
         };
@@ -2843,6 +2851,7 @@ mod tests {
                 resolved_sketch_source: None,
                 datum_source: None,
                 sibling_candidates: Vec::new(),
+                recipe_search_exhausted: false,
                 sibling_occurrence_records: Vec::new(),
                 assumed_source: None,
                 source_places: None,

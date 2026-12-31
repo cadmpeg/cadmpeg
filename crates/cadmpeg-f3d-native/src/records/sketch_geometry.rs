@@ -1487,6 +1487,10 @@ pub struct SketchDerivation {
     /// The sketch point and curve records that the record made, in stored
     /// order. `None` is an entry that names no record.
     pub results: Vec<Option<u32>>,
+    /// Decode-only diagnostic: a recipe search for the source reached its work
+    /// limit.
+    #[serde(skip)]
+    pub recipe_search_exhausted: bool,
     /// The B-rep entity uniquely proved in the sketch's entering history state
     /// when the source selection group holds a recipe or whole-body member
     /// that resolves cleanly.
@@ -2545,6 +2549,7 @@ mod tests {
                 entity_record_index: 12,
             }),
             sibling_candidates: vec![source(false), source(true)],
+            recipe_search_exhausted: false,
             sibling_occurrence_records: Vec::new(),
             assumed_source: Some(super::SketchDerivationAssumedSource {
                 source: source(false),

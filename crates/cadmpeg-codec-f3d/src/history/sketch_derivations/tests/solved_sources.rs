@@ -222,6 +222,7 @@ fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> Ske
         resolved_sketch_source: None,
         datum_source: None,
         sibling_candidates: Vec::new(),
+        recipe_search_exhausted: false,
         sibling_occurrence_records: Vec::new(),
         assumed_source: None,
         source_places: None,
