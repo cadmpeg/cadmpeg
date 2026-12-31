@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
-    DefinitionRef, OccurrencePath, PathStep, PickContext, Picked, Picks, StepRef,
+    DefinitionRef, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, StepRef,
 };
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
@@ -25,7 +25,7 @@ use cadmpeg_f3d_native::records::feature::combine::{
 };
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_f3d_native::records::feature::scope::{
-    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+    DesignFeatureKind, DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::xref::{XrefPlacementSource, XrefReference};
 
@@ -269,7 +269,16 @@ fn archive(
     ir
 }
 
-fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
+fn projected(ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
+    projected_with(ir, None)
+}
+
+/// [`projected`] where the documents of the archive have the Design assets
+/// `assets`.
+fn projected_with(
+    mut ir: cadmpeg_ir::CadIr,
+    assets: Option<&BTreeSet<String>>,
+) -> (Vec<Picked>, Vec<LossNote>) {
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         super::super::project(
@@ -278,7 +287,10 @@ fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
             &mut ir,
             DecodeDepth::Design,
             &HashMap::new(),
-            crate::design_v11::Reads::default(),
+            crate::design_v11::Reads {
+                held_assets: assets,
+                ..Default::default()
+            },
             &mut losses,
         )
         .unwrap();
@@ -547,8 +559,7 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     );
 }
 
-#[test]
-fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
+fn modern_archive() -> cadmpeg_ir::CadIr {
     let mut ir = archive(
         placement(),
         &[Some(TOOL)],
@@ -571,7 +582,12 @@ fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
         )
         .unwrap();
     });
-    let (picks, losses) = projected(ir);
+    ir
+}
+
+#[test]
+fn a_modern_cross_document_tool_states_no_body_and_charges_a_loss() {
+    let (picks, losses) = projected(modern_archive());
     assert!(picks.iter().all(|pick| pick.context.is_none()));
     assert_charges(&losses, F3dLossCode::FeatureCombineToolExternalBodyUnbound);
 }
@@ -582,4 +598,81 @@ fn a_combine_without_cross_document_selectors_charges_no_tool_loss() {
     let (picks, losses) = projected(ir);
     assert!(picks.iter().all(|pick| pick.context.is_none()));
     assert!(losses.is_empty(), "{losses:#?}");
+}
+
+/// The loss message of the unbound tools in `losses`.
+fn unbound_message(losses: &[LossNote]) -> &str {
+    let mut unbound = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureCombineToolExternalBodyUnbound.kind());
+    let (Some(loss), None) = (unbound.next(), unbound.next()) else {
+        panic!("one unbound loss: {losses:#?}");
+    };
+    &loss.message
+}
+
+#[test]
+fn the_loss_says_where_the_named_design_is_not_in_the_container() {
+    const ABSENT: &str = "the design that tool record 12 names is not in the container";
+    let named = BTreeSet::from(["11111111-1111-4111-8111-111111111111".to_owned()]);
+    let another = BTreeSet::from(["33333333-3333-4333-8333-333333333333".to_owned()]);
+    let unplaced: fn() -> cadmpeg_ir::CadIr = || {
+        archive(
+            placement(),
+            &[Some((SOURCE_OCCURRENCE + 1, BROWSER_NODE, 500))],
+            &[visibility(MEMBER_BODY, 0, BROWSER_NODE)],
+            true,
+        )
+    };
+    let archives: [fn() -> cadmpeg_ir::CadIr; 2] = [unplaced, modern_archive];
+    for ir in archives {
+        for (assets, absent) in [(Some(&another), true), (Some(&named), false), (None, false)] {
+            let (picks, losses) = projected_with(ir(), assets);
+            assert!(picks.iter().all(|pick| pick.resolved.is_none()));
+            assert_eq!(
+                unbound_message(&losses).contains(ABSENT),
+                absent,
+                "{losses:#?}"
+            );
+        }
+    }
+
+    let alone = super::super::body::tests::Document::new([scope(&[Some(TOOL)])]).stated();
+    assert!(
+        unbound_message(&alone.losses).contains(ABSENT),
+        "{:#?}",
+        alone.losses
+    );
+    let local = super::super::body::tests::Document::new([scope(&[None])]).stated();
+    assert!(!local.noted(F3dLossCode::FeatureCombineToolExternalBodyUnbound));
+}
+
+#[test]
+fn a_tool_whose_pick_states_its_body_charges_no_absent_design() {
+    let scope = scope(&[Some(TOOL)]);
+    let DesignScopePayload::Combine(stored) = scope.payload() else {
+        panic!("combine scope")
+    };
+    let operation = stored.operation.as_ref().unwrap();
+    let feature = crate::record_ids::neutral_feature_id(&scope);
+    let mut pick = Picked::new(PickTarget::Native { within: None });
+    assert!(super::absent(&feature, operation, std::slice::from_ref(&pick), None).is_some());
+    pick.resolved = Some(vec![EntityRef::Body(BodyId::mint(MEMBER_BODY).unwrap())]);
+    assert!(super::absent(&feature, operation, &[pick], None).is_none());
+}
+
+#[test]
+fn a_document_alone_charges_only_a_tool_of_a_design_that_it_is_not() {
+    let scope = scope(&[Some(TOOL)]);
+    let operation = scope.combine_operation().unwrap();
+    let feature = crate::record_ids::neutral_feature_id(&scope);
+    let picks = [Picked::new(PickTarget::Native { within: None })];
+    let own = BTreeSet::from(["11111111-1111-4111-8111-111111111111".to_owned()]);
+    let another = BTreeSet::from(["33333333-3333-4333-8333-333333333333".to_owned()]);
+    for (held, charged) in [(Some(&own), false), (Some(&another), true), (None, true)] {
+        assert_eq!(
+            super::absent(&feature, operation, &picks, held).map(|loss| loss.code),
+            charged.then(|| F3dLossCode::FeatureCombineToolExternalBodyUnbound.kind())
+        );
+    }
 }

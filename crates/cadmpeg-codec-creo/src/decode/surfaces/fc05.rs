@@ -129,7 +129,7 @@ impl Fc05Sink<'_, '_> {
             self.ctx,
             self.ir,
             self.annotations,
-            surface_id,
+            surface_id.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
             CarrierRecord {
                 section: "VisibGeom",
@@ -142,11 +142,13 @@ impl Fc05Sink<'_, '_> {
         }
         if position_assumed {
             self.losses.push(
-                crate::loss::CreoLossCode::CylinderPositionAssumed.note(format!(
-                    "Cylinder {cylinder_id} has different positions in its cap circle at byte \
+                crate::loss::CreoLossCode::CylinderPositionAssumed
+                    .note(format!(
+                        "Cylinder {cylinder_id} has different positions in its cap circle at byte \
                      {offset} and in its reference circle, and no plane decides; the cap \
                      circle is used"
-                )),
+                    ))
+                    .with_entity(surface_id.as_str()),
             );
         }
         Ok(true)
