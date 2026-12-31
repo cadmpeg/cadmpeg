@@ -5180,6 +5180,7 @@ mod tests {
                 "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.body-link-length-assumed",
                 "geometry.persistent-subentity-tag-unreadable",
+                "geometry.persistent-subentity-tag-unnamed",
                 "design.body-members-unreadable",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
