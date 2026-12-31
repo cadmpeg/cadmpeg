@@ -92,11 +92,8 @@ fn a_two_sided_extrude_without_a_seventh_slot_names_the_target_of_its_second_sid
     let start = || group(226, 700, &[720], Other(DesignOperandRole::FACES));
     let end = |record| group(226, record, &[730], Other(DesignOperandRole::ROLE_0X12));
     let extent = DesignExtrudeExtent::TwoSidedToFaces;
-    let head = [Some(701), None, None, Some(702)];
-    let slots = |tail: [Option<u32>; 3]| {
-        let [a, b, c, d] = head;
-        let [e, f, g] = tail;
-        [a, b, c, d, e, f, g]
+    let slots = |[fifth, sixth, seventh]: [Option<u32>; 3]| {
+        [Some(701), None, None, Some(702), fifth, sixth, seventh]
     };
     for typed in [false, true] {
         for (tail, ends, absent) in [
