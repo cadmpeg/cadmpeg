@@ -37,8 +37,6 @@ const MESH_DIRECTORY: &str = "Directory";
 /// What stands between the configuration name and the ordinal in the name of a
 /// shape that an assembly keeps.
 const SHAPE_NAME_INFIX: &str = "-_flexible";
-/// Marker that opens a class declaration.
-const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 /// The first character of the display state name that ends a component record.
 const DISPLAY_STATE_LEAD: char = '<';
 /// The kind word of a reference to an edge.
