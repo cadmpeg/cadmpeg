@@ -603,6 +603,21 @@ impl<'a> Inputs<'a> {
     }
 }
 
+/// The definition whose picks state the operands of a joint, and the component
+/// whose context they are picked in. The component states them where it
+/// reaches every operand, and else `owner` where it does.
+pub(super) fn reading_site<'a>(
+    component: Option<&'a ProductDefinitionId>,
+    owner: &'a ProductDefinitionId,
+    reaches: impl Fn(&ProductDefinitionId) -> bool,
+) -> (&'a ProductDefinitionId, Option<&'a ProductDefinitionId>) {
+    match component.filter(|component| *component != owner) {
+        Some(component) if !reaches(component) && reaches(owner) => (owner, Some(component)),
+        Some(component) => (component, None),
+        None => (owner, None),
+    }
+}
+
 pub(super) fn project(
     features: &mut [Feature],
     owner: &ProductDefinitionId,
@@ -688,21 +703,12 @@ pub(super) fn project(
             coupled: &coupled,
             inputs,
         };
-        let (site, cleared) = match &component {
-            Some(component)
-                if component != owner
-                    && !site(component, None).roots(joint)
-                    && (source.group || site(owner, None).roots(joint)) =>
-            {
-                if source.group {
-                    (site(owner, None), true)
-                } else {
-                    (site(owner, Some(component)), false)
-                }
-            }
-            Some(component) => (site(component, None), false),
-            None => (site(owner, None), false),
-        };
+        // A group leaves its component rather than pick in its context.
+        let (at, context) = reading_site(component.as_ref(), owner, |at| {
+            (source.group && at == owner) || site(at, None).roots(joint)
+        });
+        let cleared = source.group && context.is_some();
+        let site = site(at, context.filter(|_| !source.group));
         let operation = match site.operation(joint) {
             Ok(operation) => operation,
             Err(reason) => {

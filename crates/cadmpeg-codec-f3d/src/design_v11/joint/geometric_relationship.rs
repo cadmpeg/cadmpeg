@@ -377,18 +377,12 @@ pub(super) fn project_feature(
             .get(&(stream.to_owned(), operand.occurrence_path.clone()))
             .and_then(Option::as_ref)
     });
-    let (pick_owner, context_owner) = match feature.component.as_ref().filter(|comp| *comp != owner)
-    {
-        Some(comp)
-            if resolved_occurrences
+    let (pick_owner, context_owner) =
+        super::reading_site(feature.component.as_ref(), owner, |at| {
+            resolved_occurrences
                 .iter()
-                .all(|occ| occ.is_none_or(|occ| places.path(occ, comp).is_some())) =>
-        {
-            (comp, None)
-        }
-        Some(comp) => (owner, Some(comp)),
-        None => (owner, None),
-    };
+                .all(|occ| occ.is_none_or(|occ| places.path(occ, at).is_some()))
+        });
     let mut build_connector = |lane: usize| {
         connector(
             &constraint.sides[lane],
