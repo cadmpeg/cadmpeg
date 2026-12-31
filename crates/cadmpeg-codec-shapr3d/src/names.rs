@@ -1504,6 +1504,21 @@ mod tests {
 
     #[test]
     fn replays_modeler_effects_and_filters_deleted_partitions() {
+        replay_an_import_and_a_delete(
+            r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#,
+        );
+    }
+
+    #[test]
+    fn a_damaged_step_beside_a_sound_one_keeps_its_call_records() {
+        replay_an_import_and_a_delete(
+            r#"{"functionName":"MaterializeImportedBodies","stepName":"Import","parameters":[]}"#,
+        );
+    }
+
+    /// Replays an import step `import` and a Delete step that states no
+    /// parameters.
+    fn replay_an_import_and_a_delete(import: &str) {
         let key_del = mp_bytes(|b| {
             crate::msgpack::test_encode::write_array_len(b, 2);
             crate::msgpack::test_encode::write_i64(b, 20);
@@ -1553,7 +1568,7 @@ mod tests {
                 without_rowid: false,
                 rows: vec![
                     (1, vec![Field::Int(1), Field::Int(0), Field::Text(r#"{"children":[10,20]}"#)]),
-                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(r#"{"functionName":"MaterializeImportedBodies","stepName":"Import"}"#)]),
+                    (10, vec![Field::Int(10), Field::Int(2), Field::Text(import)]),
                     (20, vec![Field::Int(20), Field::Int(2), Field::Text(r#"{"functionName":"Delete","stepName":"Delete"}"#)]),
                 ],
             },
