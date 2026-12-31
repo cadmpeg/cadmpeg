@@ -46,7 +46,7 @@ pub(crate) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> 
     let rotation = ProperRigidTransform::new(transform).and_then(|rigid| rigid.axis_angle());
     if let Some((axis, angle)) = rotation {
         let direction = *axis.as_raw();
-        if translation.dot(direction) == 0.0 {
+        if translation.is_perpendicular_to(direction, EPS_MOVE_FACE_MOTION_ROUNDING) {
             let cotangent = (angle.get() * 0.5).tan().recip();
             let turned_translation = direction.cross(translation).scale(cotangent);
             let center = Vector3::new(

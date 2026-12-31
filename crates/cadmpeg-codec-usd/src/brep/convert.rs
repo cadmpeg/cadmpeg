@@ -2513,6 +2513,38 @@ fn oriented_pcurve(
             .get(face)
             .map(|surface| (surface, out.tolerance)),
     };
+    let plane = matches!(carrier, (Catalog::Analytic, index)
+        if brep.analytic_surfaces.get(*index).is_some_and(|surface| surface.kind == SurfaceKind::Plane));
+    // `derive_pcurves` serves the NURBS carriers; a curved analytic face with no
+    // pcurve takes one from its edge on the converted surface.
+    if oriented.pcurve.is_none() && !plane {
+        let record = brep.faces.get(face)?;
+        let position = record.loops.iter().position(|loop_| {
+            brep.loops
+                .get(*loop_)
+                .is_some_and(|loop_| loop_.oriented_edges.contains(&index))
+        })?;
+        let surface = out.nurbs_surfaces.get(face)?;
+        let edge_curve = out.nurbs_curves.get(oriented.edge)?;
+        let range = out.edges.get(oriented.edge)?.range;
+        let guide = derived_guide(
+            surface,
+            edge_curve,
+            range,
+            oriented.orientation,
+            (position == 0) == record.same_sense,
+            out.tolerance,
+        )?;
+        return projected_nurbs_pcurve(
+            surface,
+            &guide,
+            edge_curve,
+            range,
+            oriented.orientation,
+            tolerance,
+        )
+        .map(|curve| (curve, false));
+    }
     let curve = match oriented.pcurve {
         Some((Catalog::Nurbs, pcurve)) => brep.nurbs_pcurves.get(pcurve)?.clone(),
         Some((Catalog::Analytic, pcurve)) => {
@@ -2544,8 +2576,6 @@ fn oriented_pcurve(
         }),
         (Catalog::Nurbs, _) => None,
     };
-    let plane = matches!(carrier, (Catalog::Analytic, index)
-        if brep.analytic_surfaces.get(*index).is_some_and(|surface| surface.kind == SurfaceKind::Plane));
     let edge_curve = out.nurbs_curves.get(oriented.edge)?;
     let range = out.edges.get(oriented.edge)?.range;
     match revolved {

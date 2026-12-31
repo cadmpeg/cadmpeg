@@ -797,7 +797,9 @@ fn primitive_placement_ignores_a_support_that_names_no_object() {
     ] {
         let document = unattached.replace(PLACEMENT, &format!("{PLACEMENT}{support}"));
         let decoded = decode_document(&document).unwrap();
-        assert!(design_primitive(&decoded, "Box").placement.is_some());
+        assert!(decoded.report().losses.iter().all(|loss| {
+            loss.code.to_string() != "fcstd/feature.primitive-placement-unresolved"
+        }));
     }
 }
 
