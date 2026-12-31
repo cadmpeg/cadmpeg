@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense, Vertex};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -164,47 +165,26 @@ fn edge_curve_point(
     )
 }
 
-fn golden_minimize(
-    mut lo: f64,
-    mut hi: f64,
+/// The most golden-section steps of one nearest-parameter search.
+const NEAREST_STEPS: u32 = 60;
+
+fn nearest_between(
+    lo: f64,
+    hi: f64,
     mut distance: impl FnMut(f64) -> Result<Option<f64>, CodecError>,
-) -> Result<Option<(f64, f64)>, CodecError> {
-    const INV_PHI: f64 = 0.618_033_988_749_894_9;
-    const GOLDEN_PARAM_REL_TOL: f64 = 1.0e-12;
-    let mut c = hi - INV_PHI * (hi - lo);
-    let mut d = lo + INV_PHI * (hi - lo);
-    let (Some(mut fc), Some(mut fd)) = (distance(c)?, distance(d)?) else {
-        return Ok(None);
+) -> Result<Option<Minimum>, CodecError> {
+    let from = Minimum {
+        parameter: lo.midpoint(hi),
+        value: f64::INFINITY,
     };
-    for _ in 0..60 {
-        if (hi - lo) <= GOLDEN_PARAM_REL_TOL * lo.abs().max(hi.abs()).max(1.0) {
-            break;
-        }
-        if fc <= fd {
-            hi = d;
-            d = c;
-            fd = fc;
-            c = hi - INV_PHI * (hi - lo);
-            let Some(next) = distance(c)? else {
-                return Ok(None);
-            };
-            fc = next;
-        } else {
-            lo = c;
-            c = d;
-            fc = fd;
-            d = lo + INV_PHI * (hi - lo);
-            let Some(next) = distance(d)? else {
-                return Ok(None);
-            };
-            fd = next;
-        }
+    let found = narrowed([lo, hi], from, NEAREST_STEPS, f64::NEG_INFINITY, |t| {
+        distance(t).map_err(Some)?.ok_or(None)
+    });
+    match found {
+        Ok(nearest) => Ok(Some(nearest)),
+        Err(None) => Ok(None),
+        Err(Some(error)) => Err(error),
     }
-    let mid = lo.midpoint(hi);
-    let Some(fm) = distance(mid)? else {
-        return Ok(None);
-    };
-    Ok(Some((mid, fm)))
 }
 
 fn locate_unique_parameter(
@@ -250,7 +230,9 @@ fn locate_unique_parameter(
     let merge_gap = UNIQUE_PARAM_MERGE_REL_GAP * span.max(1.0);
     let mut matches: Vec<f64> = Vec::new();
     for (a, b) in brackets {
-        let Some((t_star, _)) = golden_minimize(a, b, |t| {
+        let Some(Minimum {
+            parameter: t_star, ..
+        }) = nearest_between(a, b, |t| {
             Ok(lifted_point(ctx, geometry, surface, t)?.map(|p| p.distance(target)))
         })?
         else {
@@ -341,7 +323,7 @@ fn subrange_matches_edge_curve(
         let b = c_lo
             + c_span * f64::from(u32::try_from(b_i).map_err(|_| CodecError::malformed("bracket"))?)
                 / f64::from(c_samples);
-        let Some((_, min_d)) = golden_minimize(a, b, |s| {
+        let Some(Minimum { value: min_d, .. }) = nearest_between(a, b, |s| {
             Ok(edge_curve_point(ctx, curve, s)?.map(|p| lifted.distance(p)))
         })?
         else {

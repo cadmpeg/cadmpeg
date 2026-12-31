@@ -38,6 +38,7 @@ use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -2121,7 +2122,7 @@ fn distance<const N: usize>(one: [f64; N], other: [f64; N]) -> f64 {
 
 /// The samples of each knot span in the search for the parameter of a point.
 const SPAN_SAMPLES: u32 = 128;
-/// The steps that narrow the interval around a sample. Each keeps two thirds of it.
+/// The most golden-section steps that narrow the interval around a sample.
 const NARROWING_STEPS: u32 = 96;
 
 /// The parameter at which the spline passes within [`EPS_SPLINE_END_M`] of `point`: `usual`
@@ -2158,27 +2159,22 @@ fn passing<const N: usize>(spline: &SplineRecord<N>, point: [f64; N], usual: f64
             {
                 continue;
             }
-            let near = narrowed([(at - step).max(low), (at + step).min(high)], gap)?;
+            let from = Minimum {
+                parameter: at,
+                value: gaps[index],
+            };
+            let bracket = [(at - step).max(low), (at + step).min(high)];
+            let near = narrowed(bracket, from, NARROWING_STEPS, f64::NEG_INFINITY, |t| {
+                gap(t).ok_or(())
+            })
+            .ok()?
+            .parameter;
             if on(&near) {
                 return Some(near);
             }
         }
     }
     None
-}
-
-/// The parameter in `interval` where `gap` is least, for a gap with one minimum there.
-fn narrowed([mut low, mut high]: [f64; 2], gap: impl Fn(f64) -> Option<f64>) -> Option<f64> {
-    for _ in 0..NARROWING_STEPS {
-        let third = (high - low) / 3.0;
-        let (left, right) = (low + third, high - third);
-        if gap(left)? <= gap(right)? {
-            high = right;
-        } else {
-            low = left;
-        }
-    }
-    Some(f64::midpoint(low, high))
 }
 
 const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / NATIVE_TO_IR;

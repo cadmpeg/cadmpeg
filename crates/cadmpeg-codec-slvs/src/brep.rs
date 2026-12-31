@@ -24,6 +24,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::members::NonEmptyMembers;
+use cadmpeg_ir::numeric::minimum::sampled;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     DirectedParameterRange, FinitePoint2, FinitePoint3, IncreasingParameterInterval,
@@ -1604,30 +1605,10 @@ fn eval_polyline(points: &[[f64; 3]], param: f64) -> [f64; 3] {
 }
 
 fn project_point_on_curve(curve: &LoweredCurve, target: [f64; 3]) -> f64 {
-    let samples = 64usize;
-    let denom = f64_from_index(samples).unwrap_or(1.0);
-    let mut best_t = 0.0;
-    let mut best_d = dist3(curve.eval(0.0), target);
-    for i in 1..=samples {
-        let t = f64_from_index(i).unwrap_or(0.0) / denom;
-        let d = dist3(curve.eval(t), target);
-        if d < best_d {
-            best_d = d;
-            best_t = t;
-        }
-    }
-    let mut lo = (best_t - 1.0 / denom).max(0.0);
-    let mut hi = (best_t + 1.0 / denom).min(1.0);
-    for _ in 0..24 {
-        let m1 = lo + (hi - lo) / 3.0;
-        let m2 = hi - (hi - lo) / 3.0;
-        if dist3(curve.eval(m1), target) < dist3(curve.eval(m2), target) {
-            hi = m2;
-        } else {
-            lo = m1;
-        }
-    }
-    0.5 * (lo + hi)
+    let Ok(nearest) = sampled([0.0, 1.0], 64, 24, f64::NEG_INFINITY, |t| {
+        Ok::<_, std::convert::Infallible>(dist3(curve.eval(t), target))
+    });
+    nearest.map_or(0.0, |nearest| nearest.parameter)
 }
 
 fn eval_bezier_surface_with_partials(

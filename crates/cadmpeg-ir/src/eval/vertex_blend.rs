@@ -29,6 +29,7 @@ use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
 use crate::index::ModelIndex;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::numeric::minimum::{narrowed, Minimum};
 use crate::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
 
 /// Center of the canonical regular `M`-gon inside `[0, 1]^2`.
@@ -55,8 +56,6 @@ const MIN_NORM: f64 = 1.0e-12;
 const SEED_EDGE_SAMPLES: u32 = 16;
 /// Golden-section refinement iterations on each candidate boundary curve.
 const SEED_REFINE_STEPS: u32 = 24;
-/// Golden ratio conjugate `(sqrt(5) - 1) / 2`.
-const INV_PHI: f64 = 0.618_033_988_749_894_9;
 /// Multiplier around the closest coarse edge distance for refining candidates.
 const SEED_CANDIDATE_FACTOR: f64 = 4.0;
 
@@ -503,36 +502,18 @@ pub fn boundary_seed(
         if coarse_d > threshold {
             continue;
         }
-        let mut low = (coarse_s - inv_steps).max(0.0);
-        let mut high = (coarse_s + inv_steps).min(1.0);
-        let mut mid_lo = high - INV_PHI * (high - low);
-        let mut mid_hi = low + INV_PHI * (high - low);
-        let mut f_lo = eval_pt(edge, mid_lo)?.map_or(f64::INFINITY, |pt| pt.distance(target));
-        let mut f_hi = eval_pt(edge, mid_hi)?.map_or(f64::INFINITY, |pt| pt.distance(target));
-        for _ in 0..SEED_REFINE_STEPS {
-            if f_lo < f_hi {
-                high = mid_hi;
-                mid_hi = mid_lo;
-                f_hi = f_lo;
-                mid_lo = high - INV_PHI * (high - low);
-                f_lo = eval_pt(edge, mid_lo)?.map_or(f64::INFINITY, |pt| pt.distance(target));
-            } else {
-                low = mid_lo;
-                mid_lo = mid_hi;
-                f_lo = f_hi;
-                mid_hi = low + INV_PHI * (high - low);
-                f_hi = eval_pt(edge, mid_hi)?.map_or(f64::INFINITY, |pt| pt.distance(target));
-            }
-        }
-        let (mut best_s, mut best_d) = (coarse_s, coarse_d);
-        if f_lo < best_d {
-            best_d = f_lo;
-            best_s = mid_lo;
-        }
-        if f_hi < best_d {
-            best_d = f_hi;
-            best_s = mid_hi;
-        }
+        let bracket = [
+            (coarse_s - inv_steps).max(0.0),
+            (coarse_s + inv_steps).min(1.0),
+        ];
+        let from = Minimum {
+            parameter: coarse_s,
+            value: coarse_d,
+        };
+        let nearest = narrowed(bracket, from, SEED_REFINE_STEPS, f64::NEG_INFINITY, |s| {
+            eval_pt(edge, s).map(|point| point.map_or(f64::INFINITY, |pt| pt.distance(target)))
+        })?;
+        let (best_d, best_s) = (nearest.value, nearest.parameter);
         if best_d.is_finite() && winner.is_none_or(|(prev, _, _)| best_d < prev) {
             winner = Some((best_d, edge, best_s));
         }

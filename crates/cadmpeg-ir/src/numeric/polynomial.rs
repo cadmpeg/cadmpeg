@@ -737,7 +737,9 @@ fn polynomial_interval_value_bound<const N: usize>(
                 ),
             };
         }
-        len = len.checked_sub(1).unwrap_or_default();
+        if let Some(shorter) = len.checked_sub(1) {
+            len = shorter;
+        }
         let Ok(order) = u32::try_from(order) else {
             return f64::INFINITY;
         };
