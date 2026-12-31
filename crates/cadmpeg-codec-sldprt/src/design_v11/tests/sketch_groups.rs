@@ -2,9 +2,11 @@
 //! The circular patterns that the relation groups of a sketch state.
 
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Operand, SketchPatternLayout, SketchRelation};
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::Length;
@@ -12,11 +14,12 @@ use cadmpeg_ir::scalar::Length;
 use super::*;
 use crate::carchive::reader::{WalkedEntry, WalkedForm, WalkedGroup, WalkedMember, WalkedRow};
 use crate::design_read::relations::{
-    ArrayKind, RowGroup, SketchConstraint, SketchConstraintDefinitionInput, SketchNativeOperand,
+    ArrayKind, RowGroup, RowPlace, RowRelation, SketchConstraint, SketchConstraintDefinitionInput,
+    SketchNativeOperand,
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::relation_table::row_id;
+use crate::resolved_features::relation_table::{row_id, SKETCH_OFFSET};
 
 const LANE: &str = "7";
 
@@ -237,4 +240,83 @@ fn a_pattern_of_the_sketch_of_another_configuration_is_stated() {
     let origin = Some(Operand::Frame(PrincipalEntity::Origin));
     let stated = pattern_of(&instances, 4, [0.0; 2], None, true);
     assert_eq!(stated, (origin, true));
+}
+
+/// The parameter has the value -30 and the result lies 30 to the left of its
+/// source, so the offset states the negation of the parameter.
+#[test]
+fn an_offset_sized_by_a_parameter_of_the_other_sign_states_its_negation() {
+    let keywords = br#"<Keywords Name="Block">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="8">
+            <Dimension Name="D1">50</Dimension>
+            <Dimension Name="D2">-30</Dimension>
+            <Dimension Name="D3">10</Dimension>
+        </Sketch>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+    </Keywords>"#;
+    let classes = [
+        ("moProfileFeature_c", "Sketch1", 8),
+        ("moExtrusion_c", "Boss", 7),
+    ];
+    let ir = part_with_history(keywords, &classes);
+    let (mut ir, mut read) = super::state_zero::read_fixture_for(ir);
+    ir.geometry = Topology::default();
+    read.sketch_entities.clear();
+    read.sketch_constraints.clear();
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let sketch = read.sketches[0].id.clone();
+    let operands = [("source", 0.0), ("result", 30.0)].map(|(key, v)| {
+        let id: SketchEntityId = mint(&format!("sldprt:model:sketch-entity#test:{key}"));
+        let line = SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, v),
+            end: Point2::new(40.0, v),
+        };
+        let geometry = SketchGeometry::try_from(line).unwrap();
+        read.sketch_entities
+            .push(SketchEntity::new(id.clone(), sketch.clone(), geometry));
+        (ArrayKind::Line, RowPlace::Own(SketchLocus::Entity(id)))
+    });
+    let definition = SketchConstraintDefinitionInput::Native {
+        native_kind: cadmpeg_core::nonblank_literal!("sldprt:sketch-relation:47"),
+        native_flags: Some(0),
+        native_properties: std::collections::BTreeMap::new(),
+        entities: Vec::new(),
+        parameter: None,
+        operands: [0, 1]
+            .map(|object| SketchNativeOperand {
+                native_kind: cadmpeg_core::nonblank_literal!("sldprt:relation-operand:line"),
+                object_index: Some(object),
+                native_ref: None,
+            })
+            .into(),
+    };
+    let relation: cadmpeg_ir::design::ids::SketchConstraintId = mint(&row_id(LANE, 100));
+    read.sketch_constraints.push(SketchConstraint {
+        id: relation.clone(),
+        sketch,
+        definition: definition.try_into().unwrap(),
+        driving: None,
+        native_ref: None,
+    });
+    let row = RowRelation {
+        code: SKETCH_OFFSET,
+        operands: operands.into(),
+        size: Some("D2".to_owned()),
+    };
+    read.row_relations.rows.insert(relation, row);
+    let objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let (_, _, typed) = typed_timeline_with_ids(&ir, &native, None, objects, &read, None, no_ids());
+    let distance =
+        typed
+            .sketches
+            .constraints
+            .iter()
+            .find_map(|constraint| match &constraint.relation {
+                SketchRelation::Offset(offset) => Some(offset.distance.clone()),
+                _ => None,
+            });
+    assert!(
+        matches!(distance, Some(Dimension::Negated(_))),
+        "{distance:?}"
+    );
 }

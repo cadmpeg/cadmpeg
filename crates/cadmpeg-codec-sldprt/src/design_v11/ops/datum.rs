@@ -4,7 +4,6 @@
 //! object stores, and an offset plane is offset from its reference by its
 //! distance. An operand that the decoder does not read is an unread input.
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::construction::{
     kinds, AnyConstruction, AxisValue, Construction, ConstructionInput, ConstructionKind,
     FrameValue, InputReference, InputRole, PlaneValue, Relation, ScalarDimension, Subject,
@@ -27,7 +26,6 @@ use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::units::Tolerances;
 
 use super::super::read::Read;
-use super::super::typed::named;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{PlaneRelation, PointPlace, WalkedPlaneReference};
@@ -43,15 +41,13 @@ use crate::resolved_features::datums::{
 use crate::resolved_features::terminations::WalkedFace;
 use crate::stored::NATIVE_TO_IR;
 
-type Named = (FeatureId, Option<String>);
-
 #[derive(Default)]
 pub(super) struct Losses {
-    pub(super) unread: Vec<Named>,
-    disagreed: Vec<Named>,
-    constructed_axis: Vec<Named>,
-    angled_axis: Vec<Named>,
-    support_assumed: Vec<Named>,
+    pub(super) unread: Vec<FeatureId>,
+    disagreed: Vec<FeatureId>,
+    constructed_axis: Vec<FeatureId>,
+    angled_axis: Vec<FeatureId>,
+    support_assumed: Vec<FeatureId>,
 }
 
 impl Losses {
@@ -59,47 +55,36 @@ impl Losses {
         [
             (
                 SldprtLossCode::DesignDatumUnresolved,
-                "user datums state neither what they follow nor their geometry: the decoder \
-                 reads neither from their records",
+                "the user datum states neither what it follows nor its geometry: the decoder \
+                 reads neither from its record",
                 &self.unread,
             ),
             (
                 SldprtLossCode::DesignDatumUnresolved,
-                "user datums read frame records that disagreed or could not be settled",
+                "the user datum reads frame records that disagreed or could not be settled",
                 &self.disagreed,
             ),
             (
                 SldprtLossCode::DesignDatumPlaneAxisConstructed,
-                "reference planes state an origin and x axis the decoder constructs from their \
+                "the reference plane states an origin and x axis the decoder constructs from its \
                  mid-plane constraint",
                 &self.constructed_axis,
             ),
             (
                 SldprtLossCode::DesignDatumPlaneAxisAngled,
-                "reference planes with an angular D1 take the u-axis of their angular frame as \
-                 their x axis; offset planes on them can store another u-axis for it",
+                "the reference plane with an angular D1 takes the u-axis of its angular frame as \
+                 its x axis; offset planes on it can store another u-axis for it",
                 &self.angled_axis,
             ),
             (
                 SldprtLossCode::DesignDatumSupportAssumed,
-                "offset planes take as their support the face that their object names; the \
+                "the offset plane takes as its support the face that its object names; the \
                  solid holds no face of that identity to confirm it, or a later feature moved it",
                 &self.support_assumed,
             ),
         ]
         .into_iter()
-        .filter(|(_, _, datums)| !datums.is_empty())
-        .map(|(code, text, datums)| {
-            code.note(format!(
-                "{} {text}: {}",
-                datums.len(),
-                NamedCount::of(
-                    datums
-                        .iter()
-                        .map(|(feature, name)| named(feature, name.as_deref()))
-                ),
-            ))
-        })
+        .flat_map(|(code, text, datums)| code.notes_about(datums, text))
         .collect()
     }
 }
@@ -139,7 +124,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
         }
     }
     let angled = reader.holds("D1", &ANGLE);
-    let datum = || (reader.feature.id.clone(), reader.feature.name.clone());
+    let datum = || reader.feature.id.clone();
     let losses = &mut reader.out.datums;
     let silent = states_nothing(&element);
     let frame_disagreed = read.datums.planes.get(&record.id).is_some_and(|plane| {
@@ -188,7 +173,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
                         });
                     if let Some(picks) = super::picks::named(std::iter::once(face)) {
                         if support == Some(Support::Absent) {
-                            let datum = (reader.feature.id.clone(), reader.feature.name.clone());
+                            let datum = reader.feature.id.clone();
                             reader.out.datums.support_assumed.push(datum);
                         }
                         reference.picks = picks;

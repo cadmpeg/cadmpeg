@@ -820,6 +820,7 @@ fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        nested_contained_poses: Vec::new(),
         hidden_contained: Vec::new(),
     };
     let named = |label: Option<&str>, stored: Option<&str>| {
@@ -945,6 +946,7 @@ fn reparent_pass_two_does_not_override_pass_one_ambiguity() {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        nested_contained_poses: Vec::new(),
         hidden_contained: Vec::new(),
     };
     let group = DesignNewComponent {
