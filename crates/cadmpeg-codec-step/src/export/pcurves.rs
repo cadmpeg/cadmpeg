@@ -149,18 +149,10 @@ pub(super) fn align_spline_to_edge<'a>(
         if knots.iter().any(|knot| !knot.is_finite()) {
             return None;
         }
-        let poles = if reversed {
-            match nurbs.pole_rows() {
-                PcurveNurbsPoles::Polynomial { points } => PcurveNurbsPoles::Polynomial {
-                    points: points.iter().rev().copied().collect(),
-                },
-                PcurveNurbsPoles::Rational { points } => PcurveNurbsPoles::Rational {
-                    points: points.iter().rev().copied().collect(),
-                },
-            }
-        } else {
-            nurbs.pole_rows().clone()
-        };
+        let mut poles = nurbs.pole_rows().clone();
+        if reversed {
+            poles.reverse();
+        }
         let nurbs = PcurveNurbs::new(nurbs.degree(), knots, poles, nurbs.periodic()).ok()?;
         Some(PcurveGeometry::Nurbs { nurbs })
     })();

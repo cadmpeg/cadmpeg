@@ -28,9 +28,11 @@ use crate::design::geometry::counted_incidence::leaves_out_pieces;
 use crate::design::geometry::entity_positions::EntityPositions;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    arrangement_region_containing_points, point_on_sketch_curve, profile_loops_are_independent,
-    region_containing_points, sketch_entity_endpoints, ProfileGeometryWork,
+    any_curve_passes, arrangement_region_containing_points, point_on_sketch_curve,
+    profile_loops_are_independent, region_containing_points, sketch_entity_endpoints,
+    ProfileGeometryWork,
 };
+use crate::design::scope_members::ScopeGroups;
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, FacePoints};
@@ -130,8 +132,6 @@ impl FacePointsCache {
 
 struct ExtrudeFastIndex<'a> {
     groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignExtrudeSelectionGroup>>,
-    entity_groups_by_key:
-        FastMap<(&'a str, u32, &'a str), Option<&'a DesignConstructionOperandGroup>>,
     sketches_by_id: FastMap<&'a str, &'a crate::design::sketches::Sketch>,
     curves: SketchCurveIndex<'a>,
     entities_by_sketch_id: FastMap<
@@ -161,22 +161,6 @@ impl<'a> ExtrudeFastIndex<'a> {
         }
         for matched in groups_by_scope.values_mut() {
             matched.sort_by_key(|group| group.scope_reference_ordinal);
-        }
-        let mut entity_groups_by_key: FastMap<
-            (&'a str, u32, &'a str),
-            Option<&'a DesignConstructionOperandGroup>,
-        > = FastMap::with_capacity_and_hasher(
-            inputs.curve_resolution.groups.len(),
-            BuildHasherDefault::default(),
-        );
-        for group in inputs.curve_resolution.groups {
-            if let Some(stream) = native_stream(&group.id) {
-                cadmpeg_core::decode::insert_unique(
-                    &mut entity_groups_by_key,
-                    (stream, group.scope_record_index, group.id.as_str()),
-                    group,
-                );
-            }
         }
         let mut sketches_by_id: FastMap<&'a str, &'a crate::design::sketches::Sketch> =
             FastMap::with_capacity_and_hasher(inputs.sketches.len(), BuildHasherDefault::default());
@@ -210,7 +194,6 @@ impl<'a> ExtrudeFastIndex<'a> {
         }
         Ok(Self {
             groups_by_scope,
-            entity_groups_by_key,
             sketches_by_id,
             curves: SketchCurveIndex::with_owners_for_slice(
                 inputs.curve_resolution.paths.curve_identities,
@@ -309,7 +292,7 @@ impl<'a> ExtrudeProfileResolution<'a> {
 }
 
 pub(crate) struct SketchCurveSelectionResolution<'a> {
-    pub(crate) groups: &'a [DesignConstructionOperandGroup],
+    pub(crate) groups: &'a ScopeGroups<'a>,
     pub(crate) paths: EntitySelectionPathResolution<'a>,
 }
 
@@ -783,10 +766,8 @@ fn curve_group_reason(
     let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile else {
         return None;
     };
-    let group = selection.groups.iter().find(|group| {
-        group.id == *native
-            && group.scope_record_index == scope.record_index
-            && selects_sketch_curves(group, selection.paths.profile_curves)
+    let group = *selection.groups.of_scope(scope).iter().find(|group| {
+        group.id == *native && selects_sketch_curves(group, selection.paths.profile_curves)
     })?;
     if let Some(absent) = absent.filter(|absent| !absent.identities.is_empty()) {
         return Some(format!(
@@ -1283,24 +1264,14 @@ fn bind_one_extrude_profile_selection_indexed(
                 };
                 let mut spatial_group = None;
                 if let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile {
-                    let typed_group = if let Some(fast) = fast {
-                        native_stream(&scope.id).and_then(|stream| {
-                            fast.entity_groups_by_key
-                                .get(&(stream, scope.record_index, native.as_str()))
-                                .copied()
-                                .flatten()
-                        })
-                    } else {
-                        let mut entity_groups = curve_resolution.groups.iter().filter(|group| {
-                            group.id == *native
-                                && native_stream(&group.id) == native_stream(&scope.id)
-                                && group.scope_record_index == scope.record_index
-                        });
-                        match (entity_groups.next(), entity_groups.next()) {
-                            (Some(group), None) => Some(group),
-                            _ => None,
-                        }
-                    };
+                    let typed_group = cadmpeg_f3d_native::records::feature::scope_layout::sole(
+                        curve_resolution
+                            .groups
+                            .of_scope(scope)
+                            .iter()
+                            .copied()
+                            .filter(|group| group.id == *native),
+                    );
                     let live = typed_group.and_then(|group| {
                         live_profile_members(group, curve_resolution.paths.profile_curves)
                     });
@@ -5768,14 +5739,8 @@ pub(in crate::design) fn selection_containing_points(
             .collect::<Vec<_>>();
         let mut matches = true;
         for point in &projected {
-            let mut on_boundary = false;
-            for &entity in profile_entities.iter().flatten() {
-                if point_on_sketch_curve(*point, &entity.geometry, tolerance) {
-                    on_boundary = true;
-                    break;
-                }
-            }
-            if !on_boundary {
+            let curves = profile_entities.iter().flatten().copied();
+            if !any_curve_passes(*point, curves, tolerance) {
                 matches = false;
                 break;
             }
@@ -5993,13 +5958,10 @@ fn resolve_profile_curve_regions_indexed(
 fn sole_profile_group<'a>(
     scope: &DesignParameterScope,
     operand: &DesignSketchProfileOperand,
-    groups: &'a [DesignConstructionOperandGroup],
+    groups: &ScopeGroups<'a>,
 ) -> Option<&'a DesignConstructionOperandGroup> {
-    let stream = native_stream(&scope.id);
-    sole(groups.iter().filter(|group| {
-        native_stream(&group.id) == stream
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::PROFILE
+    sole(groups.of_scope(scope).iter().copied().filter(|group| {
+        group.role() == DesignOperandRole::PROFILE
             && matches!(group.members(), [member] if member.value == operand.record_index)
     }))
 }
@@ -8830,18 +8792,16 @@ pub(crate) fn bind_scope_sketch_profiles(
         ScopeProfile::Sweep => scope.kind() == DesignFeatureKind::Sweep,
     };
     let mut items = Vec::new();
+    let scope_groups = ScopeGroups::of(groups);
     for scope in scopes.iter().filter(|scope| include_scope(scope)) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
         let mut seen = FastSet::default();
-        let group_profiles = groups
+        let group_profiles = scope_groups
+            .of_scope(scope)
             .iter()
-            .filter(|group| {
-                native_stream(&group.id) == Some(stream)
-                    && group.scope_record_index == scope.record_index
-                    && group.role() == DesignOperandRole::PROFILE
-            })
+            .filter(|group| group.role() == DesignOperandRole::PROFILE)
             .filter_map(|group| group.sketch_profile.as_ref());
         let operand = match features {
             ScopeProfile::SheetMetal => scope.base_flange_profile(),

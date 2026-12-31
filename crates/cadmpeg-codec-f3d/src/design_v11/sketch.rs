@@ -23,6 +23,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::scalar::scalar_close;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -59,7 +60,6 @@ use self::points::Points;
 use self::poles::Poles;
 use super::parameters::OwnerPlace;
 use super::timeline;
-use crate::design::constraints::scalar_close;
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches;

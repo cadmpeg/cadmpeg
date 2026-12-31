@@ -345,3 +345,35 @@ fn a_held_body_that_another_instance_places_charges_bodies_instanced() {
         )]
     );
 }
+
+#[test]
+fn instance_bodies_replace_prototype_bodies_on_targeted_occurrence() {
+    let (mut ir, part) = cube();
+    let original = ir.geometry.bodies[0].id.clone();
+    let replaced = with_body_copy(&mut ir, "replaced");
+    let mut top = definition("top", Vec::new());
+    top.instance_bodies
+        .push(cadmpeg_ir::products::InstanceBodies {
+            bodies: vec![replaced.clone()],
+            ..cadmpeg_ir::products::InstanceBodies::new(
+                cadmpeg_ir::design::selection::OccurrencePath(vec![
+                    cadmpeg_ir::design::selection::PathStep::new(
+                        cadmpeg_ir::design::selection::StepRef::Occurrence(occurrence_id("cut")),
+                    ),
+                ]),
+            )
+        });
+    let plain = occurrence("plain", &part, None, 0, Transform::identity()).0;
+    let cut = occurrence("cut", &part, None, 1, shifted(4.0)).0;
+    top.occurrences = vec![plain.id.clone(), cut.id.clone()];
+    ir.model.product_definitions = vec![part, top];
+    ir.model.occurrences.extend([plain, cut]);
+    let parts = part_structure(&ir);
+    let targets: Vec<_> = parts
+        .assemblies
+        .iter()
+        .flat_map(|assembly| assembly.instances.iter().map(|i| i.part.clone()))
+        .collect();
+    assert!(targets.contains(&PartTarget::Body(original)), "{targets:?}");
+    assert!(targets.contains(&PartTarget::Body(replaced)), "{targets:?}");
+}

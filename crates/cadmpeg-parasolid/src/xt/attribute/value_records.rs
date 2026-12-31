@@ -2,7 +2,7 @@
 //! Framed Parasolid attribute-value records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::counted_values::{BorrowedValues, CountedValues};
+use super::counted_values::{nonzero_references_end, BorrowedValues, CountedValues, ReferenceLane};
 use super::unicode_value::{UnicodeLane, UnicodeValue};
 use crate::pointer::read_at as read_xmt;
 use crate::records::node_type::{
@@ -46,7 +46,7 @@ pub struct EntityValueRecords<'a> {
     pub vectors: Vec<ValueRecord<CountedValues<[f64; 3]>>>,
     /// Type-87 axis value records.
     pub axes: Vec<ValueRecord<CountedValues<[[f64; 3]; 2]>>>,
-    /// Type-88 tag value records.
+    /// Type-88 tag value records; each value is an encoded node index.
     pub tags: Vec<ValueRecord<CountedValues<u32>>>,
     /// Type-89 direction value records.
     pub directions: Vec<ValueRecord<CountedValues<[f64; 3]>>>,
@@ -185,7 +185,7 @@ enum ValuePayload<'a> {
     Points(BorrowedValues<'a, [f64; 3]>),
     Vectors(BorrowedValues<'a, [f64; 3]>),
     Axes(BorrowedValues<'a, [[f64; 3]; 2]>),
-    Tags(BorrowedValues<'a, u32>),
+    Tags(ReferenceLane<'a>),
     Directions(BorrowedValues<'a, [f64; 3]>),
     Unicode(UnicodeLane<'a>),
 }
@@ -207,7 +207,11 @@ fn value_record_frame_at(bytes: &[u8], offset: usize) -> Option<ValueRecordFrame
     let tag = *bytes.get(offset.checked_add(1)?)?;
     let header = value_record_header_at(bytes, offset, tag)?;
     let at = header.payload_offset;
-    let end = at.checked_add(header.count.checked_mul(value_width(tag)?)?)?;
+    let end = if u16::from(tag) == TAG_VALUES {
+        nonzero_references_end(bytes, at, header.count)?
+    } else {
+        at.checked_add(header.count.checked_mul(value_width(tag)?)?)?
+    };
     let payload = value_payload(tag, bytes.get(at..end)?)?;
     if matches!(
         payload,
@@ -232,7 +236,7 @@ pub(super) fn stored_value(bytes: &[u8], offset: usize) -> Option<(u8, &[u8])> {
 
 fn value_width(tag: u8) -> Option<usize> {
     match tag {
-        0x52 | 0x58 => Some(4),
+        0x52 => Some(4),
         0x53 => Some(8),
         0x54 => Some(1),
         0x55..=0x57 | 0x59 => Some(24),
@@ -256,7 +260,7 @@ fn value_payload(tag: u8, raw: &[u8]) -> Option<ValuePayload<'_>> {
         0x55 => BorrowedValues::new(raw).map(ValuePayload::Points),
         0x56 => BorrowedValues::new(raw).map(ValuePayload::Vectors),
         0x57 => BorrowedValues::new(raw).map(ValuePayload::Axes),
-        0x58 => BorrowedValues::new(raw).map(ValuePayload::Tags),
+        0x58 => ReferenceLane::new(raw).map(ValuePayload::Tags),
         0x59 => BorrowedValues::new(raw).map(ValuePayload::Directions),
         0x62 => UnicodeLane::new(raw).map(ValuePayload::Unicode),
         _ => None,
@@ -298,7 +302,7 @@ fn value_data_type(kind: u16) -> Option<DataType> {
         REAL_VALUES => Some(DataType::Real),
         CHAR_VALUES => Some(DataType::Char),
         POINT_VALUES | VECTOR_VALUES | AXIS_VALUES | DIRECTION_VALUES => Some(DataType::Vector),
-        TAG_VALUES => Some(DataType::Unestablished(b't')),
+        TAG_VALUES => Some(DataType::Tag),
         UNICODE_VALUES => Some(DataType::Word),
         _ => None,
     }
@@ -329,7 +333,7 @@ fn append_value_record<'a>(
         ValuePayload::RawString(value) => {
             records
                 .raw_strings
-                .push(retained(offset, end, xmt, value.to_vec()));
+                .push(retained(offset, byte_len, xmt, value.to_vec()));
         }
         ValuePayload::Points(value) => {
             records

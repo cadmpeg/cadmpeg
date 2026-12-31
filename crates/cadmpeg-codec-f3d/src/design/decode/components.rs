@@ -597,9 +597,8 @@ where
         let ids = dropped
             .iter()
             .map(|occurrence| occurrence.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let why = why(&ids);
+            .collect::<crate::loss::named_records::NamedRecords>();
+        let why = why(&ids.to_string());
         for occurrence in dropped {
             match (self.frame)(occurrence) {
                 Some(frame) => frame.give_up(cause, &why, self.given_up),
@@ -851,7 +850,7 @@ fn unregistered_leading_flag_loss(
         crate::loss::F3dLossCode::LocalOccurrenceTypeUnregistered.note(format!(
             "{} leading-flag local component-occurrence frame(s) are read as occurrences although the occurrence-placement type row does not register their record: {}.",
             unregistered.len(),
-            unregistered.join(", ")
+            unregistered.iter().collect::<crate::loss::named_records::NamedRecords>()
         ))
     })
 }

@@ -15,6 +15,7 @@
 
 pub(crate) mod named_records;
 
+use self::named_records::NamedRecords;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, NamespacedLossKind},
     Severity,
@@ -112,6 +113,7 @@ pub(crate) enum F3dLossCode {
     DimensionPairedFlagAssumed => ("dimension.paired-flag-assumed", Warning, MetadataNotTransferred),
     DimensionCompanionRelationAssumed => ("dimension.companion-relation-assumed", Warning, MetadataNotTransferred),
     DimensionFrameRelationAssumed => ("dimension.frame-relation-assumed", Warning, MetadataNotTransferred),
+    DimensionOperandsFoundBySize => ("dimension.operands-found-by-size", Warning, FeatureHistoryRetained),
     BodyReferenceTailUntyped => ("body-reference.tail-untyped", Warning, RecordNotTyped),
     BodyRecipeSerializationFormAssumed => ("body-recipe.serialization-form-assumed", Warning, FeatureHistoryRetained),
     PlacementConstructionUntyped => ("placement.construction-untyped", Warning, RecordNotTyped),
@@ -1035,6 +1037,7 @@ pub(crate) enum F3dLossCode {
     BodyMapSelectorsOrdinalAssumed => ("geometry.body-map-selectors-ordinal-assumed", Warning, DecodeDiagnostic),
     BodyLinkLengthAssumed => ("geometry.body-link-length-assumed", Warning, DecodeDiagnostic),
     PersistentSubentityTagUnreadable => ("geometry.persistent-subentity-tag-unreadable", Warning, DecodeDiagnostic),
+    PersistentSubentityTagUnnamed => ("geometry.persistent-subentity-tag-unnamed", Info, DecodeDiagnostic),
     BodyMembersUnreadable => ("design.body-members-unreadable", Warning, DecodeDiagnostic),
     SolvedRecordUntyped => ("geometry.solved-record-untyped", Warning, RecordNotTyped),
     MaterialNotTransferred => ("material.not-transferred", Warning, MaterialNotTransferred),
@@ -1166,9 +1169,9 @@ impl F3dLossCode {
 
     /// Build a [`LossNote`] that counts and comma-joins `items` when non-empty.
     #[must_use]
-    pub(crate) fn note_named_list(self, items: &[String], finding: &str) -> Option<LossNote> {
-        (!items.is_empty())
-            .then(|| self.note(format!("{} {finding}: {}.", items.len(), items.join(", "))))
+    pub(crate) fn note_named_list(self, records: &NamedRecords, finding: &str) -> Option<LossNote> {
+        (!records.is_empty())
+            .then(|| self.note(format!("{} {finding}: {records}.", records.count())))
     }
 }
 
@@ -1286,6 +1289,7 @@ mod tests {
                 "dimension.paired-flag-assumed",
                 "dimension.companion-relation-assumed",
                 "dimension.frame-relation-assumed",
+                "dimension.operands-found-by-size",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",
@@ -2071,6 +2075,7 @@ mod tests {
                 "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.body-link-length-assumed",
                 "geometry.persistent-subentity-tag-unreadable",
+                "geometry.persistent-subentity-tag-unnamed",
                 "design.body-members-unreadable",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",

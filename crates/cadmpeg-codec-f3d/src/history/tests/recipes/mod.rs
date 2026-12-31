@@ -52,10 +52,7 @@ fn direct_body_fixture() -> (
                 group_id.into(),
                 10,
                 20,
-                vec![cadmpeg_f3d_native::records::identity::Located {
-                    value: 21,
-                    offset: 0,
-                }],
+                crate::design::test_support::located_members(&[21], 0),
                 cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::BODIES_B,
                 ),
