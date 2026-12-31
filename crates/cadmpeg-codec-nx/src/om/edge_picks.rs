@@ -95,9 +95,7 @@ fn flag(bytes: &[u8], at: &mut usize) -> Option<()> {
 }
 
 fn tolerance(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let end = at.checked_add(8_usize)?;
-    ShiftedBinary64::read(bytes.get(*at..end)?)?;
-    *at = end;
+    ShiftedBinary64::read(cadmpeg_core::bytes::take_at(bytes, at, 8_usize)?)?;
     Some(())
 }
 

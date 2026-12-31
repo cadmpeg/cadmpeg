@@ -6,17 +6,17 @@
 
 **Question.** How should `RotationPivot`, `RotationOffset`, `ScalingPivot`, `ScalingOffset`, `GeometricTranslation`, `GeometricRotation`, and `GeometricScaling` compose when a `Model` carries non-zero pivots or Maya/3ds Max geometric offsets?
 
-**Known.** `cadmpeg-codec-fbx` currently lowers `Lcl Translation`, `Lcl Rotation` (with Euler orders `0..=5`), `Lcl Scaling`, `PreRotation`, and `PostRotation` into `Occurrence.transform`.
+**Known.** `cadmpeg-codec-fbx` composes the full local pivot chain (`T * Roff * Rp * Rpre * R * Rpost^-1 * Rp^-1 * Soff * Sp * S * Sp^-1` with Euler orders `0..=5`) into `Occurrence.transform` and applies `GeometricTranslation`, `GeometricRotation`, and `GeometricScaling` strictly to each model's own geometry so child `Model` nodes do not inherit them.
 
-**Need.** Author synthetic FBX binary and ASCII fixtures with non-zero rotation/scaling pivots and geometric offsets in an independent DCC exporter and verify resulting world vertex positions against the composed local matrix.
+**Need.** Cross-check additional fixtures from independent DCC exporters carrying mixed non-zero pivots and non-uniform scaling across deeply nested hierarchies.
 
 ### FBX-02. Layer elements (normals, UVs, vertex colors, and material indices)
 
 **Question.** How should `LayerElementNormal`, `LayerElementUV`, `LayerElementColor`, and `LayerElementMaterial` (`ByPolygonVertex`, `ByVertice`, `ByPolygon`, `AllSame` with `Direct` vs `IndexToDirect`) map onto CADIR `TessellationMesh` shading channels and `Appearance` records across triangulated n-gons?
 
-**Known.** Polygons are currently lowered as unshaded `TessellationMesh::List` triangles, and `Material`/`Texture`/`Video` objects emit `fbx/material.texture-not-transferred`.
+**Known.** `cadmpeg-codec-fbx` lowers `LayerElementNormal` (`ShadedList` / `CornerShadedList` with unit normals), `LayerElementUV` channel 0 (`"uv0"`), `LayerElementColor`, and `LayerElementMaterial` (`TessellationTriangleGroup` partitions) across `ByPolygonVertex`, `ByVertice`, `ByPolygon`, and `AllSame` (`Direct` / `IndexToDirect`) preserving exact corner alignment during n-gon fan triangulation. `Material` nodes and embedded PNG/JPEG `Video`/`Texture` payloads lower into CADIR `Appearance`, `AppearanceBinding`, and `Asset` records; external unembedded textures, unsupported/corrupt image payloads, unlinked textures/videos, and layered/shader nodes emit `fbx/material.texture-not-transferred`.
 
-**Need.** Verify corner-index alignment during fan triangulation of n-gons for `ByPolygonVertex` normals and UVs, and map `Material` diffuse/PBR properties onto CADIR appearances.
+**Need.** Extend coverage to additional UV channels beyond channel 0, external sidecar texture resolution, and layered/node-graph shader networks.
 
 ### FBX-03. Coordinate-system basis conversion (`UpAxis` / `FrontAxis` / `CoordAxis`)
 
@@ -30,6 +30,6 @@
 
 **Question.** What exact knot vector, multiplicity, rationality, and trimming conventions do FBX `NurbsCurve`, `NurbsSurface`, and `TrimNurbsSurface` objects use across versions 7.1–7.7?
 
-**Known.** Non-mesh `Geometry` subclasses (`NurbsCurve`, `NurbsSurface`, `SubDiv`, `Patch`, `TrimNurbsSurface`) are currently inventoried with `fbx/geometry.nurbs-subd-not-transferred`.
+**Known.** Open/clamped exact `NurbsCurve` and untrimmed `NurbsSurface` geometries (in both binary and ASCII FBX) lower into CADIR wire and sheet `Body` records scaled by `UnitScaleFactor * 10.0` (cm to mm). `SubDiv`, `Patch`, `TrimNurbsSurface`, `Boundary`, periodic forms, and non-clamped/invalid knot vectors emit `fbx/geometry.nurbs-subd-not-transferred`.
 
-**Need.** Collect clean-room authored NURBS curve and trimmed NURBS surface `.fbx` files and validate exact control point, weight, and knot lowering into CADIR `NurbsCurve` / `NurbsSurface`.
+**Need.** Validate periodic NURBS curves/surfaces, `TrimNurbsSurface` boundary trimming loops, and `SubDiv` crease/limit-surface lowering.

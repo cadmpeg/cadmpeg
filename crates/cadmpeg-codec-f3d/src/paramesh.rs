@@ -353,13 +353,10 @@ fn protobuf_fields(message: &[u8]) -> Result<Vec<(u64, ProtobufValue<'_>)>, Code
                 let count = usize::try_from(take_varint(message, &mut at)?).map_err(|_| {
                     CodecError::malformed("paramesh protobuf byte count is out of range")
                 })?;
-                let end = at.checked_add(count).ok_or_else(|| {
-                    CodecError::malformed("paramesh protobuf byte field is truncated")
-                })?;
-                let bytes = message.get(at..end).ok_or_else(|| {
-                    CodecError::malformed("paramesh protobuf byte field is truncated")
-                })?;
-                at = end;
+                let bytes =
+                    cadmpeg_core::bytes::take_at(message, &mut at, count).ok_or_else(|| {
+                        CodecError::malformed("paramesh protobuf byte field is truncated")
+                    })?;
                 fields.push((key >> 3, ProtobufValue::Bytes(bytes)));
             }
             5 => {
@@ -878,13 +875,8 @@ fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError
                 ))
             }
         };
-        let end = at
-            .checked_add(count)
+        let raw = cadmpeg_core::bytes::take_at(bytes, at, count)
             .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        let raw = bytes
-            .get(*at..end)
-            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        *at = end;
         let value = std::str::from_utf8(raw)
             .map_err(|_| CodecError::malformed("paramesh stream name is not UTF-8"))?;
         Ok(value.to_owned())
@@ -996,13 +988,8 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
                 ))
             }
         };
-        let end = at
-            .checked_add(width)
+        let raw = cadmpeg_core::bytes::take_at(bytes, at, width)
             .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        let raw = bytes
-            .get(*at..end)
-            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        *at = end;
         Ok(StreamDescriptorValue::Integer(
             raw.iter()
                 .fold(0, |value, byte| (value << 8) | u64::from(*byte)),
@@ -1040,13 +1027,8 @@ fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)
                 ))
             }
         };
-        let end = at
-            .checked_add(key_count)
+        let raw = cadmpeg_core::bytes::take_at(bytes, &mut at, key_count)
             .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        let raw = bytes
-            .get(at..end)
-            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        at = end;
         let key = std::str::from_utf8(raw)
             .map_err(|_| CodecError::malformed("paramesh stream descriptor key is not UTF-8"))?
             .to_owned();
@@ -1202,10 +1184,8 @@ fn inflate_stream_inner(
                     .ok_or_else(|| {
                         CodecError::malformed("paramesh split stream offset overflows")
                     })?;
-                let end = start.checked_add(4).ok_or_else(|| {
-                    CodecError::malformed("paramesh split stream offset overflows")
-                })?;
-                bytes[start..end].copy_from_slice(value);
+                cadmpeg_core::bytes::overwrite(&mut bytes, start, value)
+                    .map_err(|_| CodecError::malformed("paramesh split stream offset overflows"))?;
             }
         }
         let mut descriptor = vec![

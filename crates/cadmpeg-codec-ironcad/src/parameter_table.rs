@@ -153,9 +153,7 @@ fn slot(bytes: &[u8], mut at: usize, wide: bool) -> Option<(Slot, usize)> {
     let values = match flags {
         UNSET => None,
         0 if elements == count || (is_array && count <= elements) => {
-            let end = at.checked_add(count.checked_mul(width)?)?;
-            let stored = bytes.get(at..end)?;
-            at = end;
+            let stored = cadmpeg_core::bytes::take_at(bytes, &mut at, count.checked_mul(width)?)?;
             Some(if width == 8 {
                 Values::Real(
                     stored

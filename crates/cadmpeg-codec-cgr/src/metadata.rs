@@ -188,10 +188,7 @@ impl<'a> Reader<'a> {
     }
 
     fn read_bytes(&mut self, len: usize) -> Option<&'a [u8]> {
-        let end = self.at.checked_add(len)?;
-        let slice = self.data.get(self.at..end)?;
-        self.at = end;
-        Some(slice)
+        cadmpeg_core::bytes::take_at(self.data, &mut self.at, len)
     }
 
     fn read_utf8_u16(&mut self) -> Option<&'a str> {

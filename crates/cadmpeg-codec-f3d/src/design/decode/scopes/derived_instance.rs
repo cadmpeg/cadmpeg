@@ -239,10 +239,7 @@ fn members<T: Clone>(
 }
 
 fn take<'a>(bytes: &'a [u8], at: &mut usize, count: usize) -> ReadResult<&'a [u8]> {
-    let end = at.checked_add(count).ok_or(ReadError::Form)?;
-    let value = bytes.get(*at..end).ok_or(ReadError::Form)?;
-    *at = end;
-    Ok(value)
+    cadmpeg_core::bytes::take_at(bytes, at, count).ok_or(ReadError::Form)
 }
 
 fn read_count(bytes: &[u8], at: &mut usize, minimum: usize) -> ReadResult<usize> {
