@@ -21,6 +21,8 @@ struct Early<'a> {
     slots: [Option<u32>; 6],
     /// The profile groups, the created bodies, the consumed bodies, and the body groups.
     lists: [&'a [u32]; 4],
+    /// The bytes between the lists and the reference count.
+    gap: &'a [u8],
 }
 
 const JOIN: Early<'static> = Early {
@@ -29,6 +31,7 @@ const JOIN: Early<'static> = Early {
     normal: [0.0, 0.6, -0.8],
     slots: [None, Some(65), Some(71), None, Some(69), None],
     lists: [&[PROFILE_GROUP], &[], &[], &[BODY_GROUP]],
+    gap: &[],
 };
 
 impl Early<'_> {
@@ -64,6 +67,7 @@ impl Early<'_> {
             bytes.extend_from_slice(&unit.to_le_bytes());
         }
         bytes.push(0);
+        bytes.extend_from_slice(self.gap);
         (bytes, operation)
     }
 
@@ -163,6 +167,14 @@ fn an_early_extrude_is_refused_where_its_slots_and_lists_do_not_fill_the_record(
     });
     refused(Early {
         slots: [Some(58), Some(65), Some(71), None, Some(69), None],
+        ..JOIN
+    });
+    refused(Early {
+        lists: [&[PROFILE_GROUP, BODY_GROUP], &[], &[], &[BODY_GROUP]],
+        ..JOIN
+    });
+    refused(Early {
+        gap: &[0xff; 11],
         ..JOIN
     });
 }
