@@ -1292,7 +1292,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     if major_diameter.is_none() {
         reader.unread("the diameter of a thread");
     }
-    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value()?);
+    let standard = hole.and_then(|hole| context.read.hole_data(hole).designation.value());
     if standard.is_some() {
         reader.inferred("definition.operation.value.spec.standard");
     }

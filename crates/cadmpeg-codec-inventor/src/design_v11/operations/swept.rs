@@ -55,17 +55,6 @@ pub(super) fn datum_pick(id: &FeatureId) -> Projected<OrderedSelection> {
     )])
 }
 
-pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane>> {
-    Ok(Construction {
-        inputs: vec![ConstructionInput::coincident(datum_pick(id)?)],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::default(),
-    })
-}
-
 pub(super) fn plane(
     value: crate::sketch::read::PlaneFrame,
     native: &str,

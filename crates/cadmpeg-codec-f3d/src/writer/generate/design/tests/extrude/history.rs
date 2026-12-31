@@ -883,8 +883,13 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
     let (_, decoded, _) = write_bytes_as(&ir, MissingStateForm::HistoryTrue);
     let scope = decoded.root_scope().expect("root scope");
     let features = crate::writer::generate::design::scope_features(&decoded, scope);
-    let sketches =
-        crate::writer::generate::design::sketch_plan(&decoded, &features, None, &BTreeMap::new());
+    let sketches = crate::writer::generate::design::sketch_plan(
+        &decoded,
+        &features,
+        None,
+        &BTreeMap::new(),
+        None,
+    );
     let mut parameters = crate::writer::generate::design::parameters::plan(
         &decoded,
         &scope.definition,

@@ -45,7 +45,7 @@ use cadmpeg_ir::design::ops::swept::{
     SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
+    Hand, LoopNesting, NativeOption, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     MemberOrder, NativeOwner, Ordered, PickTarget, Picked, Picks, PrincipalEntity, Selection,

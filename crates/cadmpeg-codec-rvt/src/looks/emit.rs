@@ -160,7 +160,7 @@ pub(crate) fn emit_looks_ir(
             if opacity.is_none() {
                 losses.push(RvtLossCode::MaterialUnreadable.note(format!(
                     "material `{}` states a transparency {transparency} outside 0 to 1; read as opaque",
-                    mat.name
+                    mat.name.as_deref().unwrap_or_default()
                 )));
             }
             opacity

@@ -971,10 +971,11 @@ mod tests {
     use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::options::NativeOptions;
 
-    use super::super::operands::{Operands, OptionValue};
     use super::super::operations::Stated;
     use super::{feature, Charges, FeatureFacts, Homes, Place, Reach};
     use crate::loss::CatiaLossCode;
+    use crate::operation::shape::OptionValue;
+    use crate::operation::Operands;
 
     #[test]
     fn two_values_for_one_option_are_charged() {
