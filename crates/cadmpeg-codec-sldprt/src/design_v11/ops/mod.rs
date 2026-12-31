@@ -14,6 +14,7 @@ mod dressup;
 mod extrude;
 mod flex;
 mod hole;
+mod mold;
 mod offset_witness;
 pub(super) mod outside;
 mod pattern;
@@ -67,6 +68,7 @@ pub(super) struct Out {
     /// The structural members.
     members: Vec<FeatureId>,
     weld_beads: Vec<FeatureId>,
+    molds: Vec<FeatureId>,
     gussets: Vec<FeatureId>,
     datums: datum::Losses,
     extrudes: extrude::Losses,
@@ -153,6 +155,8 @@ pub(super) struct Out {
     thicken_words: Vec<FeatureId>,
     /// The domes with no option byte set.
     plain_domes: Vec<FeatureId>,
+    /// The ribs whose flags are read.
+    rib_words: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -549,6 +553,17 @@ impl Out {
                 NamedCount::of(features)
             )));
         }
+        if !self.rib_words.is_empty() {
+            let features = self.rib_words.iter();
+            notes.push(SldprtLossCode::DesignRibWordsAssumed.note(format!(
+                "the flags 0x1, 0x2 and 0x10 of a rib are read as growth along the sketch normal, \
+                 thickness on both sides and growth to the other side of the curves, as the walls \
+                 of ribs in a stored solid lie; the end at which a draft states the thickness is \
+                 not read; {} ribs rest on it: {}",
+                self.rib_words.len(),
+                NamedCount::of(features)
+            )));
+        }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
                 "Sweep guide curves, path alignment and cap settings remain in native records: {}",
@@ -749,6 +764,15 @@ impl Out {
             notes.push(SldprtLossCode::DesignGussetShapeNative.note(format!(
                 "{} gussets keep the dimensions of their shape as native options: {}",
                 self.gussets.len(),
+                NamedCount::of(features),
+            )));
+        }
+        if !self.molds.is_empty() {
+            let features = self.molds.iter();
+            notes.push(SldprtLossCode::DesignMoldOperandNative.note(format!(
+                "{} mold features keep the operands that CADIR has no form for as native options; \
+                 the loops of a shut-off surface stand in one boundary: {}",
+                self.molds.len(),
                 NamedCount::of(features),
             )));
         }

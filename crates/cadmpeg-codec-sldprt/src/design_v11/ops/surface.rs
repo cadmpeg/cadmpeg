@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::{
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
+use crate::carchive::molds::WalkedMold;
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
@@ -436,6 +437,10 @@ fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
 }
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    if let Some(WalkedMold::ShutOff(loops)) = context.read.mold(reader.record) {
+        return super::mold::shut_off(&mut reader, loops, UNREAD_OUTPUT);
+    }
     let contacts = reader
         .context
         .read
