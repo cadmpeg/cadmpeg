@@ -381,4 +381,29 @@ fn fillet_edge_group_without_its_face_group_keeps_one_to_one_pairing() {
     .is_empty());
 }
 
+#[test]
+fn a_parameter_that_no_radius_law_uses_does_not_hide_the_law() {
+    let scope = localized_fillet_scope();
+    let groups = [localized_fillet_group(100, 0, vec![200])];
+    let parameters = [
+        localized_fillet_parameter(10, 11, "Radius", Some("mm"), 0.3),
+        localized_fillet_parameter(20, 21, "SetbackDistance", Some("mm"), 0.1),
+    ];
+    let owners = [
+        localized_fillet_owner(10, 11, 0),
+        localized_fillet_owner(20, 21, 1),
+    ];
+    let assignments =
+        decode_fillet_radius_groups(std::slice::from_ref(&scope), &groups, &owners, &parameters);
+    assert_eq!(
+        assignments
+            .iter()
+            .map(|assignment| &assignment.law)
+            .collect::<Vec<_>>(),
+        [&DesignFilletRadiusLaw::Constant {
+            radius_parameter_record_index: 11,
+        }]
+    );
+}
+
 mod fillet_set_groups;
