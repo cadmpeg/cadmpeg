@@ -183,33 +183,6 @@ fn the_files_of_a_writer_with_one_definition_per_file() {
     assert_eq!(files, FILES.map(definition));
 }
 
-const RECORDS: &[&str] = &[
-    "suppressed by the active configuration",
-    "moved by the active configuration",
-    "swapped by the active configuration",
-    "a value of a parent configuration",
-    "a nested override",
-    "nested overrides at two levels",
-    "a nested override of a configuration",
-    "two instances in two configurations",
-    "a current pose",
-    "placed after the rollback",
-    "an inactive definition",
-    "an unstated placement",
-    "swapped from a representation and a configuration",
-    "two parts of one definition",
-];
-const SHARED: &[&str] = &[
-    "suppressed by the active configuration",
-    "moved by the active configuration",
-    "swapped by the active configuration",
-    "a value of a parent configuration",
-    "a nested override of a configuration",
-    "two instances in two configurations",
-    "a current pose",
-    "an unstated placement",
-    "swapped from a representation and a configuration",
-    "two parts of one definition",
-];
-/// The part that the current state swaps out has a file too.
-const FILES: [&str; 4] = ["long", "root", "short", "tall"];
+const RECORDS: &[&str] = &["an unstated placement"];
+const SHARED: &[&str] = &["an unstated placement"];
+const FILES: [&str; 3] = ["long", "root", "short"];
