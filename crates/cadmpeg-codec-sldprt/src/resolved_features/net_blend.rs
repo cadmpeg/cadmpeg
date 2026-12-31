@@ -8,6 +8,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::ops::Range;
 
 use super::scalars::LaneObjects;
+use super::stream_votes::StreamVotes;
 use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::layout::feature_object_block_tail as tail;
 use crate::layout::net_blend_controls as controls;
@@ -119,6 +120,7 @@ pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
     version: impl Fn(&FeatureInputLane) -> Option<u32>,
+    votes: &StreamVotes,
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
     let objects = LaneObjects::new(histories, lanes);
@@ -130,7 +132,7 @@ pub(crate) fn enrich(
                 let (value, width) = object_inputs(&lane.native_payload[object], preferred)?;
                 Some((value, (width != preferred).then_some(width)))
             };
-            Some((key, objects.agreed(feature, read)?))
+            Some((key, objects.decided(votes, feature, read)?))
         })
         .collect::<Vec<_>>();
     for ((history, feature), (value, assumed_width)) in records {

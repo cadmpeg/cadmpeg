@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::stream_votes::StreamVotes;
 use crate::sheet_classes::BEND_CLASS;
 use crate::sheet_classes::EDGE_FLANGE_CLASS;
 use std::collections::HashMap;
@@ -17,7 +18,7 @@ use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{before, from_object};
 use super::selections::component_vector_markers;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use crate::sole::{sole, unanimous};
+use crate::sole::sole;
 
 const EDGE_DATA_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
 const EDGE_GEOMETRY_CLASS: &str = "moLinearEdgeGeom_c";
@@ -104,7 +105,11 @@ struct Reading {
     picks: Option<Picks>,
 }
 
-pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<EdgeFlange> {
+pub(crate) fn read(
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
+) -> Vec<EdgeFlange> {
     let mut flanges = Vec::new();
     for history in histories {
         let by_source = history.features_by_source();
@@ -115,7 +120,7 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
         {
             let source = feature.source_value();
             let reading = source
-                .map(|source| agreed(lanes, source, &by_source))
+                .map(|source| agreed(lanes, source, &by_source, votes))
                 .unwrap_or_default();
             flanges.push(EdgeFlange {
                 feature: feature.id.clone(),
@@ -136,34 +141,44 @@ fn agreed(
     lanes: &[FeatureInputLane],
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
+    votes: &StreamVotes,
 ) -> Reading {
     let readings = lanes
         .iter()
-        .filter_map(|lane| lane_reading(lane, source, by_source))
+        .filter_map(|lane| Some((lane, lane_reading(lane, source, by_source)?)))
         .collect::<Vec<_>>();
-    let Some((first, rest)) = readings.split_first() else {
+    let Some(((_, first), rest)) = readings.split_first() else {
         return Reading::default();
     };
-    let bends = first
-        .bends
+    let named = readings
         .iter()
-        .filter(|child| {
-            rest.iter()
-                .all(|other| other.bends.iter().any(|named| named == *child))
-        })
-        .cloned()
+        .map(|(lane, reading)| (*lane, Some(&reading.bends)))
         .collect::<Vec<_>>();
-    let children_disagree = unanimous(readings.iter().map(|reading| &reading.bends)).is_none();
+    let decided = votes.decided(&named).copied();
+    let children_disagree = decided.is_none();
+    let bends = decided.map_or_else(
+        || {
+            let held = |child: &&String| rest.iter().all(|(_, other)| other.bends.contains(child));
+            first.bends.iter().filter(held).cloned().collect()
+        },
+        Clone::clone,
+    );
     let bend = sole(&bends).filter(|_| !children_disagree).cloned();
     Reading {
         bend,
         bends,
         children_disagree,
-        outline: unanimous(readings.iter().map(|reading| &reading.outline))
-            .cloned()
-            .flatten(),
-        form: unanimous(readings.iter().map(|reading| reading.form)).flatten(),
-        picks: unanimous(readings.iter().map(|reading| reading.picks)).flatten(),
+        outline: votes.stored(
+            readings
+                .iter()
+                .map(|(lane, reading)| (*lane, reading.outline.clone())),
+        ),
+        form: votes.stored(readings.iter().map(|(lane, reading)| (*lane, reading.form))),
+        picks: votes.stored(
+            readings
+                .iter()
+                .map(|(lane, reading)| (*lane, reading.picks)),
+        ),
     }
 }
 

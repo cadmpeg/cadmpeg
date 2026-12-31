@@ -7,6 +7,7 @@ use super::parameter_classes::{ambiguous_count_cell, count_cell, count_trailer};
 use super::relation_records::{
     compact_scalar_layout, legacy_scalar_layout, scalar_role, shifted_value_only_scalar_trailer,
 };
+use super::stream_votes::StreamVotes;
 use super::{
     is_class_token, scalar_header_end, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER,
     SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
@@ -28,7 +29,6 @@ use crate::layout::feature_input_operand_cell12 as operand_cell;
 use crate::layout::feature_input_padded_scalar_cell as padded;
 use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
-use crate::sole::unanimous;
 
 /// The scalars that state a dimension, of those that hold its name: the driving
 /// ones, or the native ones where none drives.
@@ -712,15 +712,18 @@ impl<'a> LaneObjects<'a> {
         self.0.iter().map(|(lane, objects)| (*lane, objects))
     }
 
-    pub(crate) fn agreed<T: PartialEq>(
+    /// What the lanes that hold `feature` give, after the vote.
+    pub(crate) fn decided<T: Clone + PartialEq>(
         &self,
+        votes: &StreamVotes,
         feature: &Feature,
         read: impl Fn(&FeatureInputLane, Range<usize>) -> Option<T>,
     ) -> Option<T> {
         let readings = self
             .iter()
-            .filter_map(|(lane, objects)| Some(read(lane, objects.span(feature)?)));
-        unanimous(readings).flatten()
+            .filter_map(|(lane, objects)| Some((lane, read(lane, objects.span(feature)?))))
+            .collect::<Vec<_>>();
+        votes.decided(&readings).cloned()
     }
 }
 

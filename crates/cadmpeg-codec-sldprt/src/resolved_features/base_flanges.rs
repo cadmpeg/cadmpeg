@@ -11,9 +11,9 @@ use cadmpeg_core::decode::View;
 
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects;
+use super::stream_votes::StreamVotes;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::sheet_classes::{GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
-use crate::sole::unanimous;
 
 const BASE_FLANGE_CLASS: &str = "moSMBaseFlange_c";
 
@@ -57,7 +57,11 @@ struct Reading {
     flag_unread: bool,
 }
 
-pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<BaseFlange> {
+pub(crate) fn read(
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
+) -> Vec<BaseFlange> {
     let mut flanges = Vec::new();
     for history in histories {
         let by_source = history.features_by_source();
@@ -69,21 +73,31 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
             let readings = feature.source_value().map_or_else(Vec::new, |source| {
                 let lanes = lanes.iter();
                 lanes
-                    .filter_map(|lane| lane_reading(lane, source, &by_source))
+                    .filter_map(|lane| Some((lane, lane_reading(lane, source, &by_source)?)))
                     .collect()
             });
             let object = |field: fn(&Reading) -> &Option<String>| {
-                unanimous(readings.iter().map(field)).and_then(Clone::clone)
+                let stated = readings
+                    .iter()
+                    .map(|(lane, reading)| (*lane, field(reading).clone()));
+                votes.stored(stated)
             };
-            let side = unanimous(readings.iter().map(|reading| reading.side)).flatten();
+            let profile = object(|reading| &reading.profile);
+            let template = object(|reading| &reading.template);
+            let attached = readings
+                .iter()
+                .map(|(lane, reading)| (*lane, Some(reading.attached)))
+                .collect::<Vec<_>>();
+            let side = readings.iter().map(|(lane, reading)| (*lane, reading.side));
+            let side = votes.stored(side);
             flanges.push(BaseFlange {
                 feature: feature.id.clone(),
-                profile: object(|reading| &reading.profile),
-                template: object(|reading| &reading.template),
-                attached: unanimous(readings.iter().map(|reading| reading.attached))
-                    .unwrap_or_default(),
+                profile,
+                template,
+                attached: votes.decided(&attached).copied().unwrap_or_default(),
                 side,
-                flag_unread: side.is_some() && readings.iter().any(|reading| reading.flag_unread),
+                flag_unread: side.is_some()
+                    && readings.iter().any(|(_, reading)| reading.flag_unread),
             });
         }
     }

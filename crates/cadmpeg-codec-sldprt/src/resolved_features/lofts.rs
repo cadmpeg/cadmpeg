@@ -6,6 +6,7 @@ use super::scalars::FeatureObjectNames;
 use super::selections::{
     component_child_prefix_at, component_profile_path_record_at, component_profile_placed_record_at,
 };
+use super::stream_votes::StreamVotes;
 use super::sweeps::read::{class_body, wire_contact_end};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::{
@@ -14,7 +15,6 @@ use crate::layout::{
     loft_section_tail as tail, sweep_component_suffix as suffix,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
-use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
 use std::collections::HashSet;
 
@@ -253,6 +253,7 @@ fn consensus(
     feature: &Feature,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    streams: &StreamVotes,
 ) -> Result<Operands, Unread> {
     let Some(source) = feature.source_value() else {
         return Err(Unread::Reason("it has no object identifier"));
@@ -265,7 +266,7 @@ fn consensus(
         .filter_map(Feature::source_value)
         .filter(|id| *id < source)
         .collect::<HashSet<_>>();
-    let mut votes = Vec::new();
+    let mut readings = Vec::new();
     for lane in lanes {
         let names = FeatureObjectNames::new(&lane.names);
         if !names.has_candidate(feature) {
@@ -292,34 +293,42 @@ fn consensus(
                 })
                 .ok_or("its section records are unreadable"),
         };
-        votes.push(reading);
+        readings.push((lane, reading));
     }
-    let Some(first) = votes.first() else {
+    let active = readings.iter().find(|(lane, _)| streams.is_active(lane));
+    let Some((_, first)) = active.or(readings.first()) else {
         return Err(Unread::Absent);
     };
-    let first = first.clone().map_err(Unread::Reason)?;
-    let sections = votes
+    let sections = readings
         .iter()
-        .map(|reading| reading.as_ref().ok().map(|reading| &reading.sections));
-    if unanimous(sections).is_none() {
+        .map(|(lane, reading)| (*lane, reading.as_ref().ok().map(|r| &r.sections)))
+        .collect::<Vec<_>>();
+    let Some(sections) = streams
+        .decided(&sections)
+        .map(|sections| (*sections).clone())
+    else {
+        let disagree = "its configurations do not agree on its section records";
         return Err(Unread::Reason(
-            "its configurations do not agree on its section records",
+            first.as_ref().err().copied().unwrap_or(disagree),
         ));
-    }
-    let guides = unanimous(votes.iter().flatten().map(|reading| &reading.guides))
-        .cloned()
-        .unwrap_or(Err(
-            "its configurations do not agree on its guide-curve records",
-        ));
-    Ok(Operands {
-        sections: first.sections,
-        guides,
-        short_form: votes.iter().flatten().any(|reading| reading.short_form),
-        guide_short_form: votes
+    };
+    let guides = readings
+        .iter()
+        .map(|(lane, reading)| (*lane, reading.as_ref().ok().map(|r| &r.guides)));
+    let guides = streams.stored(guides).cloned().unwrap_or(Err(
+        "its configurations do not agree on its guide-curve records",
+    ));
+    let read = || {
+        readings
             .iter()
-            .flatten()
-            .any(|reading| reading.guide_short_form),
-        all_reference: votes.iter().flatten().all(|reading| reading.all_reference),
+            .filter_map(|(_, reading)| reading.as_ref().ok())
+    };
+    Ok(Operands {
+        sections,
+        guides,
+        short_form: read().any(|reading| reading.short_form),
+        guide_short_form: read().any(|reading| reading.guide_short_form),
+        all_reference: read().all(|reading| reading.all_reference),
     })
 }
 
@@ -385,12 +394,13 @@ pub(crate) fn operands(
     record: &Feature,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    streams: &StreamVotes,
 ) -> Option<LoftOperands> {
     if !is_loft(record) {
         return None;
     }
     let surface = class_kind(record) == NativeClassKind::SurfaceLoft;
-    let operands = match consensus(record, histories, lanes) {
+    let operands = match consensus(record, histories, lanes, streams) {
         Ok(operands) => operands,
         Err(Unread::Absent) => return None,
         Err(Unread::Reason(reason)) => return Some(unread(reason)),

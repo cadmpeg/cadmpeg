@@ -4,11 +4,12 @@
 
 use super::axes::{line_blocks, without_rounding};
 use super::scalars::{FeatureObjects, LaneObjects};
+use super::stream_votes::{Reading, StreamVotes};
 use crate::carchive::rules::feature::body_id_list_len;
 use crate::classification::FeatureClass;
 use crate::records::classify;
 use crate::records::{indexed_features, FeatureInputLane};
-use crate::sole::{sole, unanimous_by};
+use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
@@ -168,8 +169,9 @@ pub(crate) fn enrich_history_move_face_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     part_version: Option<u32>,
+    votes: &StreamVotes,
 ) {
-    let directions = move_face_directions(histories, lanes, part_version);
+    let directions = move_face_directions(histories, lanes, part_version, votes);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -195,8 +197,9 @@ pub(crate) fn move_face_directions(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     part_version: Option<u32>,
+    votes: &StreamVotes,
 ) -> BTreeMap<String, UnitVector3> {
-    let mut candidates = BTreeMap::<(usize, usize), Vec<Option<UnitVector3>>>::new();
+    let mut candidates = BTreeMap::<(usize, usize), Vec<Reading<'_, UnitVector3>>>::new();
     for lane in lanes {
         let objects = FeatureObjects::new(histories, lane);
         for (key, feature) in indexed_features(histories) {
@@ -219,7 +222,7 @@ pub(crate) fn move_face_directions(
                     && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
             });
             if direction_specs != 1 || sole(line_refs).is_none() {
-                candidates.entry(key).or_default().push(None);
+                candidates.entry(key).or_default().push((lane, None));
                 continue;
             }
             let blocks = line_blocks(&lane.native_payload, start, end, part_version);
@@ -230,32 +233,28 @@ pub(crate) fn move_face_directions(
                     unique.push(direction);
                 }
             }
-            candidates
-                .entry(key)
-                .or_default()
-                .push(match unique.as_slice() {
-                    [direction] => Some(*direction),
-                    _ => None,
-                });
+            let direction = match unique.as_slice() {
+                [direction] => Some(*direction),
+                _ => None,
+            };
+            candidates.entry(key).or_default().push((lane, direction));
         }
     }
     let mut directions = BTreeMap::new();
-    for ((history_index, feature_index), candidates) in candidates {
-        let same = |left: &Option<UnitVector3>, right: &Option<UnitVector3>| {
-            left.zip(*right).is_some_and(|(left, right)| {
-                let (left, right) = (left.as_raw(), right.as_raw());
-                [left.x - right.x, left.y - right.y, left.z - right.z]
-                    .iter()
-                    .all(|part| {
-                        part.abs() <= EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
-                    })
-            })
-        };
-        let Some(Some(first)) = unanimous_by(candidates, same) else {
-            continue;
+    for ((history_index, feature_index), readings) in candidates {
+        let same = |left: &UnitVector3, right: &UnitVector3| {
+            let (left, right) = (left.as_raw(), right.as_raw());
+            [left.x - right.x, left.y - right.y, left.z - right.z]
+                .iter()
+                .all(|part| {
+                    part.abs() <= EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
+                })
         };
         let feature = &histories[history_index].features[feature_index];
-        directions.insert(feature.id.clone(), first);
+        let Some(direction) = votes.decided_by(&readings, same).copied() else {
+            continue;
+        };
+        directions.insert(feature.id.clone(), direction);
     }
     directions
 }
@@ -263,8 +262,9 @@ pub(crate) fn move_face_directions(
 pub(crate) fn enrich_history_move_body_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) {
-    let translations = move_body_translations(histories, lanes);
+    let translations = move_body_translations(histories, lanes, votes);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -286,6 +286,7 @@ pub(crate) fn enrich_history_move_body_translations(
 pub(crate) fn move_body_translations(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> BTreeMap<String, [Length; 3]> {
     let objects = LaneObjects::new(histories, lanes);
     let read = |lane: &FeatureInputLane, object: Range<usize>| {
@@ -302,7 +303,7 @@ pub(crate) fn move_body_translations(
         .flat_map(|history| &history.features)
         .filter(|feature| classify(feature) == Some(FeatureClass::MoveBody))
         .filter_map(|feature| {
-            let translation = objects.agreed(feature, read)?.get();
+            let translation = objects.decided(votes, feature, read)?.get();
             let translation = [
                 millimetres(translation.x)?,
                 millimetres(translation.y)?,

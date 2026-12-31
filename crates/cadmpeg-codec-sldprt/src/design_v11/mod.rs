@@ -413,11 +413,12 @@ pub(crate) fn project(
     let joins = sources
         .as_ref()
         .map(|sources| states::between::joins(sources, &timeline.features));
-    let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
-    let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
-    let hems = crate::resolved_features::hems::read(histories, lanes);
-    let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
-    let conversions = crate::resolved_features::conversions::read(histories, lanes);
+    let mut votes = StreamVotes::new(active);
+    let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes, &votes);
+    let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes, &votes);
+    let hems = crate::resolved_features::hems::read(histories, lanes, &votes);
+    let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes, &votes);
+    let conversions = crate::resolved_features::conversions::read(histories, lanes, &votes);
     if !listed
         && !global_parameters
         && read.sketches.is_empty()
@@ -455,7 +456,6 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    let mut votes = StreamVotes::new(active);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes, &votes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     readings

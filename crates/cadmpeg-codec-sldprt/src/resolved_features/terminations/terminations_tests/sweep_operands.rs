@@ -288,3 +288,17 @@ fn two_lanes_with_same_unsourced_section_reference_keep_profile() {
         "two lanes with the same unsourced section reference must agree"
     );
 }
+
+/// Two configuration lanes hold one section reference that names no source
+/// feature. Each lane spells it with its own key and offset, and the two
+/// spellings state the same section.
+#[test]
+fn two_lanes_with_a_section_reference_without_a_source_keep_the_profile() {
+    let mut input = input(false, false, false);
+    let other = other_configuration(&input);
+    enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        &[input.lane.clone(), other],
+    );
+    assert!(profile(&input).is_some());
+}

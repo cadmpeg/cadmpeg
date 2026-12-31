@@ -147,7 +147,7 @@ impl<'a> Objects<'a> {
                 hole_positions.extend(position.map(|position| (record.id.clone(), position)));
             }
             if classify(record) == Some(FeatureClass::Loft) {
-                let operands = lofts::operands(record, histories, lanes);
+                let operands = lofts::operands(record, histories, lanes, votes);
                 loft_operands.extend(operands.map(|operands| (record.id.clone(), operands)));
             }
             if classify(record) == Some(FeatureClass::Sweep) {
@@ -211,7 +211,7 @@ impl<'a> Objects<'a> {
             hole_targets,
             body_moves: move_body_translations(histories, lanes),
             combines: combine_selections(histories, lanes).0,
-            drafts: draft_operands_of(histories, lanes),
+            drafts: draft_operands_of(histories, lanes, votes),
             face_moves: move_face_directions(histories, lanes, part_version),
             hole_positions,
             hole_profiles,
@@ -234,7 +234,7 @@ impl<'a> Objects<'a> {
             profiles: adjacent_extrusion_profiles(histories, lanes),
             revolutions,
             witnessed,
-            split_lines: split_line_projections(histories, lanes),
+            split_lines: split_line_projections(histories, lanes, votes),
             sweeps,
             sweep_twists,
             lofts: loft_operands,

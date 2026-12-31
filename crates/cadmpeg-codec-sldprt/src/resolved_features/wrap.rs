@@ -6,6 +6,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::is_class_token;
 use super::names::name_end;
 use super::scalars::LaneObjects;
+use super::stream_votes::StreamVotes;
 use crate::layout::{wrap_scalar_compact as compact, wrap_scalar_expanded as expanded};
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
@@ -52,6 +53,7 @@ fn object_scalar(object: &[u8]) -> Option<f64> {
 pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> Vec<LossNote> {
     let objects = LaneObjects::new(histories, lanes);
     let scalars = indexed_features(histories)
@@ -62,7 +64,8 @@ pub(crate) fn enrich(
             let read = |lane: &FeatureInputLane, object: Range<usize>| {
                 object_scalar(&lane.native_payload[object])
             };
-            (key, objects.agreed(feature, read))
+            let scalar = objects.decided(votes, feature, read);
+            (key, scalar)
         })
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
@@ -129,7 +132,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut histories = [history];
-        let losses = enrich(&mut histories, &lanes);
+        let losses = enrich(&mut histories, &lanes, &StreamVotes::default());
         assert_eq!(losses.len(), 1);
         (
             histories[0].features[0]

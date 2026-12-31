@@ -95,13 +95,16 @@ pub(crate) fn enrich_history_semantic(
         supplemental_lanes,
         &mut votes,
     );
-    crate::resolved_features::operations::enrich_history_split_lines(histories, lanes);
+    crate::resolved_features::operations::enrich_history_split_lines(histories, lanes, &votes);
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(
         histories,
         lanes,
         part.version,
+        &votes,
     );
-    crate::resolved_features::direct_edits::enrich_history_move_body_translations(histories, lanes);
+    crate::resolved_features::direct_edits::enrich_history_move_body_translations(
+        histories, lanes, &votes,
+    );
     crate::resolved_features::parameters::enrich_history_parameters(
         histories, lanes, true, &mut votes,
     );
@@ -641,6 +644,7 @@ pub(crate) fn project_configuration_sketch_states_with_cache(
             &nodes,
             histories,
             scoped_lanes,
+            &StreamVotes::default(),
             crate::resolved_features::sweeps::Geometry {
                 sketches: &read.sketches,
                 entities: &mut read.sketch_entities,

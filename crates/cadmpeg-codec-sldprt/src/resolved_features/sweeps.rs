@@ -264,11 +264,17 @@ fn votes<'a>(
     (votes, retained)
 }
 
-/// The lane and the operand that give the path: the lanes that name a source
-/// name one.
+/// The lane and the operand that give the path: the active configuration's
+/// lane where it names a source, else the lanes that name a source name one.
 fn agreed_operand<'v, 'a>(
     votes: &'v [(&'a FeatureInputLane, read::Read)],
+    streams: &StreamVotes,
 ) -> Option<(&'a FeatureInputLane, &'v read::Operand)> {
+    let active = votes.iter().find(|(lane, _)| streams.is_active(lane));
+    let active = active.and_then(|(lane, read)| Some((*lane, read.operand()?)));
+    if active.is_some_and(|(_, operand)| operand.source.is_some()) {
+        return active;
+    }
     let mut stored = votes
         .iter()
         .filter_map(|(lane, read)| Some((*lane, read.operand()?)))
@@ -347,6 +353,7 @@ pub(crate) fn sweeps<'map>(
     nodes: &[Node],
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    streams: &StreamVotes,
     mut geometry: Geometry<'_>,
     losses: &mut Vec<LossNote>,
     classes: &impl Fn(&str) -> Option<&'map HashMap<u16, String>>,
@@ -407,7 +414,7 @@ pub(crate) fn sweeps<'map>(
         if votes.iter().all(|(_, read)| read.operand().is_none()) {
             continue;
         }
-        let Some((lane, operand)) = agreed_operand(&votes) else {
+        let Some((lane, operand)) = agreed_operand(&votes, streams) else {
             let clause = "disagreeing sweep path records".to_owned();
             result.insert(record.id.clone(), SweepPath::Retained(clause));
             continue;

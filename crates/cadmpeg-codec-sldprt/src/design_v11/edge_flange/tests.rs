@@ -608,6 +608,7 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
             name(34, 200),
             name(36, stop),
         ])],
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert!(two[0].bend.is_none());
     assert_eq!(two[0].bends.len(), 2);
@@ -623,6 +624,7 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
             name(36, stop),
             name(37, stop + 50),
         ])],
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert_eq!(
         bend_lengths(&first_only, &timeline, &entries),
@@ -640,6 +642,7 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
             ]),
             lane(vec![name(33, 0), name(36, stop)]),
         ],
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     let edge = timeline
         .features
@@ -663,6 +666,7 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
                 name(36, stop),
             ]),
         ],
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
     );
     assert!(one_and_two[0].bend.is_none());
     assert!(one_and_two[0].children_disagree);

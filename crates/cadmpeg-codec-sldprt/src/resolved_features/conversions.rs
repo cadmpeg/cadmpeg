@@ -6,8 +6,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::stream_votes::StreamVotes;
 use crate::sheet_classes::BEND_CLASS;
-use crate::sole::{sole, unanimous};
+use crate::sole::sole;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
@@ -62,7 +63,11 @@ pub(crate) struct Stated {
     pub(crate) bends: Vec<BendRadius>,
 }
 
-pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<Conversion> {
+pub(crate) fn read(
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
+) -> Vec<Conversion> {
     let mut conversions = Vec::new();
     for history in histories {
         let by_source = history.features_by_source();
@@ -71,10 +76,17 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
             .iter()
             .filter(|feature| feature.input_class.as_deref() == Some(CONVERT_CLASS))
         {
-            let stated = match feature.source_value() {
-                Some(source) => agreed(lanes, source, &by_source),
-                None => None,
-            };
+            let stated = feature.source_value().and_then(|source| {
+                let readings = lanes
+                    .iter()
+                    .filter_map(|lane| {
+                        let window = window(lane, source, &by_source)?;
+                        let stated = stated(&lane.native_payload, window);
+                        Some((lane, stated.map(|(stated, _)| stated)))
+                    })
+                    .collect::<Vec<_>>();
+                votes.decided(&readings).cloned()
+            });
             conversions.push(Conversion {
                 feature: feature.id.clone(),
                 stated,
@@ -82,21 +94,6 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
         }
     }
     conversions
-}
-
-fn agreed(
-    lanes: &[FeatureInputLane],
-    source: u32,
-    by_source: &HashMap<u32, Option<&Feature>>,
-) -> Option<Stated> {
-    let mut readings = Vec::new();
-    for lane in lanes {
-        let Some(window) = window(lane, source, by_source) else {
-            continue;
-        };
-        readings.push(stated(&lane.native_payload, window).map(|(stated, _)| stated));
-    }
-    unanimous(readings).flatten()
 }
 
 fn window(

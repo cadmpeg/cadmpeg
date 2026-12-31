@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::stream_votes::StreamVotes;
 use crate::sheet_classes::BEND_CLASS;
 use crate::sheet_classes::CORNER_RELIEF_CLASS;
 use std::collections::HashMap;
@@ -21,7 +22,6 @@ use crate::layout::{
     corner_relief_tear_parameters as tear,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use crate::sole::unanimous;
 
 const CORNER_CLASS: &str = "moOneCornerRelief_c";
 const BEND_END_CLASS: &str = "moOneBendEnd_c";
@@ -65,8 +65,12 @@ struct Reading {
 }
 
 /// The corner reliefs of `histories`, with what the lanes of `lanes` that
-/// hold the object state alike.
-pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<CornerRelief> {
+/// hold the object give after the vote.
+pub(crate) fn read(
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
+) -> Vec<CornerRelief> {
     let mut reliefs = Vec::new();
     for history in histories {
         let by_source = history.features_by_source();
@@ -87,30 +91,22 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                     let end = after
                         .first()
                         .map_or(lane.native_payload.len(), |&(offset, _)| offset);
-                    reading(lane, start..end, &by_source)
+                    (lane, reading(lane, start..end, &by_source))
                 })
                 .collect::<Vec<_>>();
-            let stated = agreed(&readings);
+            let cuts = readings.iter().map(|(lane, reading)| (*lane, reading.cut));
+            let cut = votes.stored(cuts);
+            let bends = readings
+                .iter()
+                .map(|(lane, reading)| (*lane, reading.bends.clone()));
             reliefs.push(CornerRelief {
                 feature: feature.id.clone(),
-                cut: stated.cut,
-                bends: stated.bends,
+                cut,
+                bends: votes.stored(bends),
             });
         }
     }
     reliefs
-}
-
-/// The values that every reading states alike.
-fn agreed(readings: &[Reading]) -> Reading {
-    Reading {
-        cut: unanimous(readings.iter().map(|reading| &reading.cut))
-            .copied()
-            .flatten(),
-        bends: unanimous(readings.iter().map(|reading| &reading.bends))
-            .cloned()
-            .flatten(),
-    }
 }
 
 /// What the corner relief object at `window` of `lane` states. An object of

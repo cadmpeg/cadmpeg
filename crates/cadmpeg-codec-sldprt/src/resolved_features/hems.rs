@@ -14,6 +14,7 @@ use super::lane_objects::{declared, from_object};
 use super::selections::{
     compact_component_reference_list, component_vector_at, component_vector_markers,
 };
+use super::stream_votes::StreamVotes;
 use super::terminations::compact_surface_selection_value;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::sheet_classes::{BEND_CLASS, HEM_CLASS};
@@ -73,8 +74,12 @@ pub(crate) struct Hem {
 }
 
 /// The hems of `histories`, with what the lanes of `lanes` that hold the
-/// object state alike.
-pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Vec<Hem> {
+/// object give after the vote.
+pub(crate) fn read(
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
+) -> Vec<Hem> {
     let mut hems = Vec::new();
     for history in histories {
         let by_source = history.features_by_source();
@@ -83,7 +88,8 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
             .iter()
             .filter(|feature| feature.input_class.as_deref() == Some(HEM_CLASS))
         {
-            let mut stated: Option<(Option<Fold>, Option<Edge>)> = None;
+            let mut folds = Vec::new();
+            let mut edges = Vec::new();
             for lane in lanes {
                 let Some((start, after)) = feature
                     .source_value()
@@ -110,20 +116,11 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                     .and_then(|next| after.get(next))
                     .map_or(lane.native_payload.len(), |&(offset, _)| offset);
                 let fold = bend.and_then(|(source, bend)| fold(lane, source, bend));
-                let edge = edge(lane, start..end);
-                match &mut stated {
-                    None => stated = Some((fold, edge)),
-                    Some(first) => {
-                        if first.0 != fold {
-                            first.0 = None;
-                        }
-                        if first.1 != edge {
-                            first.1 = None;
-                        }
-                    }
-                }
+                folds.push((lane, fold));
+                edges.push((lane, edge(lane, start..end)));
             }
-            let (fold, edge) = stated.unwrap_or_default();
+            let fold = votes.stored(folds);
+            let edge = votes.stored(edges);
             hems.push(Hem {
                 feature: feature.id.clone(),
                 fold,

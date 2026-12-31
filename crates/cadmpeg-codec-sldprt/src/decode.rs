@@ -3293,9 +3293,11 @@ fn build_ir(
                 })
             },
         );
+        let votes = stream_votes::StreamVotes::new(active);
         pmi_losses.extend(crate::resolved_features::wrap::enrich(
             &mut histories,
             &lanes,
+            &votes,
         ));
         let lane_version = |lane: &crate::records::FeatureInputLane| {
             crate::resolved_features::assembly::lane_version(scan, lane)
@@ -3304,6 +3306,7 @@ fn build_ir(
             &mut histories,
             &lanes,
             lane_version,
+            &votes,
         ));
         crate::resolved_features::imported::recover(
             ctx,
@@ -3706,6 +3709,7 @@ fn build_ir(
             &read.nodes,
             &histories,
             &all_lanes,
+            &stream_votes::StreamVotes::new(stream_votes::active_slot(scan, &histories)),
             crate::resolved_features::sweeps::Geometry {
                 sketches: &read.sketches,
                 entities: &mut read.sketch_entities,

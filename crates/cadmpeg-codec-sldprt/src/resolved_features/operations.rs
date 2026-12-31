@@ -3,6 +3,7 @@
 
 use super::is_class_token;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
+use super::stream_votes::{Reading, StreamVotes};
 use crate::classification::FeatureClass;
 use crate::history::classify::{extrude_feature_op, joins_by_default};
 use crate::layout::extrusion_boundary_operation_trailer as boundary_tr;
@@ -487,8 +488,9 @@ pub(crate) fn extrusion_lane_operation_of(
 pub(crate) fn enrich_history_split_lines(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) {
-    let projections = split_line_projections(histories, lanes);
+    let projections = split_line_projections(histories, lanes, votes);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -510,8 +512,9 @@ pub(crate) fn enrich_history_split_lines(
 pub(crate) fn split_line_projections(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> HashMap<String, Option<String>> {
-    let mut observations = HashMap::<String, (bool, bool)>::new();
+    let mut observations = HashMap::<&str, Vec<Reading<'_, bool>>>::new();
     for lane in lanes {
         let objects = FeatureObjects::new(histories, lane);
         for feature in histories.iter().flat_map(|history| &history.features) {
@@ -527,22 +530,17 @@ pub(crate) fn split_line_projections(
                 .iter()
                 .filter(|class| class.name == "moPLineProject_c" && span.contains(&class.offset))
                 .count();
-            if let Some(observation) = observations.get_mut(&feature.id) {
-                if project_classes == 1 {
-                    observation.0 = true;
-                } else {
-                    observation.1 = true;
-                }
-            } else {
-                let key = feature.id.clone();
-                observations.insert(key, (project_classes == 1, project_classes != 1));
-            }
+            let observed = observations.entry(feature.id.as_str()).or_default();
+            observed.push((lane, Some(project_classes == 1)));
         }
     }
     let mut projections = HashMap::new();
     for history in histories {
         for feature in &history.features {
-            if observations.get(&feature.id) == Some(&(true, false)) {
+            let Some(observed) = observations.get(feature.id.as_str()) else {
+                continue;
+            };
+            if votes.decided(observed) == Some(&true) {
                 let tool = split_line_source_sketch(feature, &history.features);
                 projections.insert(feature.id.clone(), tool.map(|tool| tool.id.clone()));
             }

@@ -9,6 +9,7 @@ use crate::records::ObjectId;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
+use crate::resolved_features::stream_votes::StreamVotes;
 use cadmpeg_ir::design::options::BooleanOp as Stated;
 use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
@@ -88,7 +89,11 @@ fn split_line_projection_mode_requires_one_owned_project_class() {
     };
 
     let mut projected = vec![history.clone()];
-    enrich_history_split_lines(&mut projected, std::slice::from_ref(&lane));
+    enrich_history_split_lines(
+        &mut projected,
+        std::slice::from_ref(&lane),
+        &StreamVotes::default(),
+    );
     assert_eq!(
         projected[0].features[0]
             .properties
@@ -113,7 +118,7 @@ fn split_line_projection_mode_requires_one_owned_project_class() {
         name: "moPLineProject_c".into(),
     });
     let mut ambiguous = vec![history.clone()];
-    enrich_history_split_lines(&mut ambiguous, &[ambiguous_lane]);
+    enrich_history_split_lines(&mut ambiguous, &[ambiguous_lane], &StreamVotes::default());
     assert!(!ambiguous[0].features[0]
         .properties
         .contains_key(SPLIT_LINE_MODE_PROPERTY));
@@ -123,7 +128,7 @@ fn split_line_projection_mode_requires_one_owned_project_class() {
     duplicate_sketch.source_id = FeatureSource::from_value(20);
     history.features.insert(2, duplicate_sketch);
     let mut ambiguous_tool = vec![history];
-    enrich_history_split_lines(&mut ambiguous_tool, &[lane]);
+    enrich_history_split_lines(&mut ambiguous_tool, &[lane], &StreamVotes::default());
     assert_eq!(
         ambiguous_tool[0].features[0]
             .properties

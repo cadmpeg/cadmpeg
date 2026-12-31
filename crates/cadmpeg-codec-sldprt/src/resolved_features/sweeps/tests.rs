@@ -3,6 +3,7 @@ use crate::records::{
     FeatureInputClass, FeatureInputName, FeatureSource, ObjectId, SketchInputEntity,
     SketchInputKind,
 };
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::design::front_sketch;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
@@ -206,6 +207,7 @@ fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
         &input.nodes,
         std::slice::from_ref(&input.history),
         std::slice::from_ref(&input.lane),
+        &StreamVotes::default(),
         Geometry {
             sketches: &input.sketches,
             entities: &mut input.entities,
@@ -247,6 +249,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
         &input.nodes,
         &[input.history],
         &[input.lane, other],
+        &StreamVotes::default(),
         Geometry {
             sketches: &input.sketches,
             entities: &mut input.entities,
@@ -306,6 +309,7 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
             &input.nodes,
             &[input.history],
             &[input.lane, other],
+            &StreamVotes::default(),
             Geometry {
                 sketches: &input.sketches,
                 entities: &mut input.entities,

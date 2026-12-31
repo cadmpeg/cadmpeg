@@ -3,7 +3,7 @@
 
 use crate::container;
 use crate::records::{FeatureHistory, FeatureInputLane};
-use crate::sole::{sole, unanimous};
+use crate::sole::{sole, unanimous_by};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeSet;
@@ -54,19 +54,29 @@ impl StreamVotes {
         &self,
         readings: &'a [Reading<'_, T>],
     ) -> Option<&'a T> {
+        self.decided_by(readings, T::eq)
+    }
+
+    /// The value that needs no assumption, where `same` says that two readings
+    /// state one value.
+    pub(crate) fn decided_by<'a, T>(
+        &self,
+        readings: &'a [Reading<'_, T>],
+        same: impl Fn(&T, &T) -> bool,
+    ) -> Option<&'a T> {
         let active = readings.iter().find(|(lane, _)| self.is_active(lane));
         match active {
-            Some((active, _)) => of_stream(readings, active),
-            None => unanimous(readings.iter().map(|(_, value)| value.as_ref()))?,
+            Some((active, _)) => of_stream(readings, active, same),
+            None => unanimous_values(readings.iter().map(|(_, value)| value.as_ref()), same),
         }
     }
 
     /// The value of the streams that store one, where it needs no assumption.
     pub(crate) fn stored<'a, T: Clone + PartialEq>(
         &self,
-        readings: impl Iterator<Item = Reading<'a, T>>,
+        readings: impl IntoIterator<Item = Reading<'a, T>>,
     ) -> Option<T> {
-        let stored = readings.filter(|(_, value)| value.is_some());
+        let stored = readings.into_iter().filter(|(_, value)| value.is_some());
         self.decided(&stored.collect::<Vec<_>>()).cloned()
     }
 
@@ -81,7 +91,7 @@ impl StreamVotes {
         }
         let (first, _) = readings.first()?;
         let open = |(lane, value): &Reading<'_, T>| value.is_some() && !self.is_active(lane);
-        let value = of_stream(readings, first).filter(|_| readings.iter().all(open))?;
+        let value = of_stream(readings, first, T::eq).filter(|_| readings.iter().all(open))?;
         self.assumed.insert(name.into());
         Some(value.clone())
     }
@@ -99,12 +109,25 @@ impl StreamVotes {
     }
 }
 
-fn of_stream<'a, T: PartialEq>(
+fn of_stream<'a, T>(
     readings: &'a [Reading<'_, T>],
     stream: &FeatureInputLane,
+    same: impl Fn(&T, &T) -> bool,
 ) -> Option<&'a T> {
     let own = readings.iter().filter(|(lane, _)| lane.id == stream.id);
-    unanimous(own.map(|(_, value)| value.as_ref()))?
+    unanimous_values(own.map(|(_, value)| value.as_ref()), same)
+}
+
+/// The one value that `values` all give. A stream that does not read gives no
+/// value, so it differs from every value.
+fn unanimous_values<'a, T>(
+    values: impl Iterator<Item = Option<&'a T>>,
+    same: impl Fn(&T, &T) -> bool,
+) -> Option<&'a T> {
+    unanimous_by(values, |left, right| match (left, right) {
+        (Some(left), Some(right)) => same(left, right),
+        (left, right) => left.is_none() && right.is_none(),
+    })?
 }
 
 #[cfg(test)]

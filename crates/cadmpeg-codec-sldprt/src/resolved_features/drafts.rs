@@ -10,6 +10,7 @@ use super::selections::{
     compact_mixed_component_path, component_vector_at, component_vector_markers,
     component_vector_path_at, is_component_vector_selector,
 };
+use super::stream_votes::{Reading, StreamVotes};
 use crate::classification::FeatureClass;
 use crate::records::classify;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
@@ -23,7 +24,7 @@ use crate::layout::draft_addressed_normal_frame as addressed_frame;
 use crate::layout::draft_aligned_direction_frame as aligned_dir;
 use crate::layout::draft_extended_direction_frame as extended_dir;
 use crate::layout::draft_plane_reference_prefix as draft_plane;
-use crate::sole::{sole, unanimous, unanimous_by};
+use crate::sole::{sole, unanimous};
 
 const EPS_DRAFTS_SAME_DRAFT_OPERANDS_E12: f64 = 1.0e-12;
 
@@ -624,36 +625,32 @@ fn unique_draft_direction(payload: &[u8], start: usize, end: usize) -> Option<Un
 pub(crate) fn draft_operands_of(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> HashMap<String, DraftOperands> {
-    let mut candidates = HashMap::<String, Vec<DraftOperands>>::new();
+    let mut candidates = HashMap::<&str, Vec<Reading<'_, DraftOperands>>>::new();
     for lane in lanes {
-        for (feature, operands) in draft_operand_candidates(histories, lane) {
-            candidates.entry(feature).or_default().push(operands);
+        let objects = FeatureObjects::new(histories, lane);
+        for feature in histories.iter().flat_map(|history| &history.features) {
+            if classify(feature) != Some(FeatureClass::Draft) {
+                continue;
+            }
+            let Some(span) = objects.span(feature) else {
+                continue;
+            };
+            let operands = draft_operands(feature, lane, span.start, span.end);
+            candidates
+                .entry(feature.id.as_str())
+                .or_default()
+                .push((lane, operands));
         }
     }
-    candidates
-        .into_iter()
-        .filter_map(|(feature, operands)| {
-            Some((feature, unanimous_by(operands, same_draft_operands)?))
-        })
-        .collect()
-}
-
-fn draft_operand_candidates(
-    histories: &[crate::records::FeatureHistory],
-    lane: &FeatureInputLane,
-) -> Vec<(String, DraftOperands)> {
-    let objects = FeatureObjects::new(histories, lane);
-    let mut candidates = Vec::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        let Some(span) = objects.span(feature) else {
-            continue;
-        };
-        if let Some(operands) = draft_operands(feature, lane, span.start, span.end) {
-            candidates.push((feature.id.clone(), operands));
+    let mut operands_of = HashMap::new();
+    for (feature, readings) in candidates {
+        if let Some(operands) = votes.decided_by(&readings, same_draft_operands).cloned() {
+            operands_of.insert(feature.to_owned(), operands);
         }
     }
-    candidates
+    operands_of
 }
 
 #[cfg(test)]
