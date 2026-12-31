@@ -9,6 +9,7 @@ use super::written;
 use crate::test_support::plan_at;
 use cadmpeg_test_support::losses::charged;
 use cadmpeg_test_support::model::{id, push_edge, push_vertex};
+use std::collections::BTreeSet;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -1916,4 +1917,52 @@ fn a_sphere_cap_with_a_stated_parameter_curve_reaches_its_pole() {
             );
         }
     }
+}
+
+#[test]
+fn a_restated_support_gives_its_new_curves_ids_that_no_curve_has() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
+        .expect("an evaluation context");
+    let restate = |ir: &CadIr| {
+        let (restated, ..) =
+            crate::writer::rational_support::rational_analytic_supports(&ctx, ir, |_| true)
+                .expect("the support is restated");
+        restated.into_owned()
+    };
+    let mut checked = 0;
+    for ir in [
+        sphere_lune(1.0),
+        sphere_lune(5.0),
+        cone_sector(5.0),
+        torus_patch([5.0, 5.0]),
+        cut_cylinder_sector(5.0, false),
+    ] {
+        let (stated, _) = crate::writer::exact::state_pcurves(&ctx, &ir, |_| true)
+            .expect("the curves are stated");
+        let mut stated = stated.into_owned();
+        let first = restate(&stated);
+        let Some(made) = first
+            .geometry
+            .pcurves
+            .iter()
+            .find(|pcurve| pcurve.id.as_str().starts_with("iges:writer:pcurve#"))
+        else {
+            continue;
+        };
+        checked += 1;
+        let mut taken = stated.geometry.pcurves[0].clone();
+        taken.id = made.id.clone();
+        stated.geometry.pcurves.push(taken);
+        let second = restate(&stated);
+        let mut ids = BTreeSet::new();
+        for pcurve in &second.geometry.pcurves {
+            assert!(
+                ids.insert(pcurve.id.as_str()),
+                "two curves have {}",
+                pcurve.id
+            );
+        }
+    }
+    assert!(checked > 0, "no fixture makes a curve");
 }

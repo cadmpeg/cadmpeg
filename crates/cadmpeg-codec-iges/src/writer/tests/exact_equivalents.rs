@@ -952,3 +952,68 @@ fn a_wide_face_or_fit_tolerance_leaves_the_resolution_of_the_file() {
         }
     }
 }
+
+#[test]
+fn a_face_that_keeps_its_sense_keeps_the_curves_an_exchanged_face_shares() {
+    let single = first_face_sheet(cube_with_pcurves(false));
+    let mut ir = shared_cubes(single, None, None, &TOPOLOGY_KINDS);
+    for face in &mut ir.geometry.faces {
+        face.sense = Sense::Reversed;
+    }
+    // A shifted second curve keeps the second face from being exchanged.
+    let kept_loops = ir.geometry.faces[1]
+        .loops
+        .stated()
+        .cloned()
+        .collect::<Vec<_>>();
+    let coedge = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|coedge| kept_loops.contains(&coedge.owner_loop))
+        .expect("a coedge of the second face");
+    let mut shifted_use = coedge.pcurves[0].clone();
+    let mut shifted = ir
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id == shifted_use.pcurve)
+        .expect("the parameter curve")
+        .clone();
+    shifted.id = cadmpeg_ir::ids::PcurveId::mint("test:model:pcurve#shifted").expect("identity");
+    let mut form =
+        cadmpeg_ir::geometry::pcurve::PcurveGeneralForm::new(None, shifted.parameter_range(), None);
+    form.uv_offset = cadmpeg_ir::scalar::FiniteVector::new([1.0, 0.0]);
+    shifted.metadata = PcurveMetadata::General { form };
+    shifted_use.pcurve = shifted.id.clone();
+    coedge.pcurves.push(shifted_use);
+    ir.geometry.pcurves.push(shifted);
+
+    let restated = crate::writer::exact::forward_supports(&ir);
+
+    let geometry_of = |document: &CadIr, face: usize| {
+        let loops = document.geometry.faces[face]
+            .loops
+            .stated()
+            .cloned()
+            .collect::<Vec<_>>();
+        document
+            .geometry
+            .coedges
+            .iter()
+            .filter(|coedge| loops.contains(&coedge.owner_loop))
+            .map(|coedge| {
+                document
+                    .geometry
+                    .pcurves
+                    .iter()
+                    .find(|pcurve| pcurve.id == coedge.pcurves[0].pcurve)
+                    .expect("the parameter curve")
+                    .geometry
+                    .clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(geometry_of(restated.as_ref(), 1), geometry_of(&ir, 1));
+    assert_ne!(geometry_of(restated.as_ref(), 0), geometry_of(&ir, 0));
+}
