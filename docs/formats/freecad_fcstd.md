@@ -4035,6 +4035,14 @@ join and cut apply to the current body. Each body has its `App::Origin`, and its
 solid feature links the previous solid feature as `BaseFeature`; the last one
 is the `Tip`.
 
+`AllowMultiFace` of a pad, pocket, revolution or groove is `true` where the loops
+of its profile nest alternately or no rule is stated, and `false` where they nest
+one level or every level. `Refine` and `FuzzyTolerance` are written where the
+source states them. The writer leaves out a feature that is suppressed, whose
+suppression reads a parameter, that has a placement of its own, or whose profile
+loops are independent regions. `fcstd/writer.feature-not-transferred` names each
+of these, and each setting of a written feature that its object does not hold.
+
 A sketch is written when a feature first reads it, in the body of that feature;
 the writer writes the remaining sketches in the last body. The sketch attaches
 to the body origin's `XY_Plane` with map mode `ObjectXY` and an attachment
