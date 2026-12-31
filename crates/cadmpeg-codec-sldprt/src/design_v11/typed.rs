@@ -61,6 +61,7 @@ pub(super) struct Typed<'a> {
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     pub(super) corner_breaks: break_corner::Stated,
     pub(super) flange_edges: BTreeMap<FeatureId, Vec<Picked>>,
+    pub(super) hem_edges: BTreeMap<FeatureId, Vec<Picked>>,
     pub(super) external: Vec<ProductDefinition>,
 }
 
@@ -311,6 +312,12 @@ pub(super) fn project<'a>(
     operations.bound.extend(walls);
     let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
     let flange_edges = ops::flange_edges(&timeline.features, &context, &mut operations);
+    let hem_edges = ops::hem_edges(
+        &timeline.features,
+        &context,
+        scope.sheet.hems,
+        &mut operations,
+    );
     let mut rows = ops::outside::rows(
         &timeline.features,
         &context,
@@ -528,6 +535,7 @@ pub(super) fn project<'a>(
         inferred: operations.inferred,
         corner_breaks,
         flange_edges,
+        hem_edges,
         external: external.into_values().collect(),
     })
 }
