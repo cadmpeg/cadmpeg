@@ -140,9 +140,8 @@ fn registry_declaration_at<'a>(
     if name_len == 0 {
         return None;
     }
-    let name_start = at.checked_add(1)?;
-    let name_end = name_start.checked_add(name_len)?;
-    let raw = bytes.get(name_start..name_end)?;
+    let mut name_end = at.checked_add(1)?;
+    let raw = cadmpeg_core::bytes::take_at(bytes, &mut name_end, name_len)?;
     if name_end >= end
         || !raw.starts_with(prefix)
         || !raw.iter().all(|byte| (0x20..0x7f).contains(byte))

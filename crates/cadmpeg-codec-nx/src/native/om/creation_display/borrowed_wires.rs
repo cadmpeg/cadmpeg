@@ -56,8 +56,13 @@ impl Serialize for RmCreationDisplayDataRelation {
             RmCreationDisplayDataEncoding::Target { .. } => None,
         };
         if let Some(first) = first {
-            wire.serialize_entry("first_index", &first.atom.value())?;
-            wire.serialize_entry("raw_first_index", &RawCompactIndex(first.atom))?;
+            crate::native::features::borrowed_wires::serialize_token_pair(
+                &mut wire,
+                "first_index",
+                "raw_first_index",
+                first.atom.value(),
+                first.atom.raw(),
+            )?;
             wire.serialize_entry("first_index_source_offset", &first.offset)?;
         }
         wire.serialize_entry("class_name", CLASS_NAME)?;

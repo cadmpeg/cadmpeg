@@ -6,8 +6,8 @@ use crate::design_read::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
     after_end, common_second, consensus_termination_vote, end_spec, extrusion_end_specs,
-    reversed_end_specs, single_face_reference, FaceCondition, FaceReference, SecondEnd,
-    Termination, WalkedFace,
+    reversed_end_specs, single_face_reference, walked_target, FaceCondition, FaceReference,
+    SecondEnd, Termination, WalkedFace,
 };
 use crate::test_support::carchive::walk_of;
 use crate::test_support::stored_face::{curved_sheet, flat_sheet, stored};
@@ -104,7 +104,7 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
         };
         let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
         let lanes = std::slice::from_ref(&lane);
-        let spec = extrusion_end_specs(&histories, lanes, &walked)
+        let spec = extrusion_end_specs(&histories, lanes, &walked, None)
             .remove("extrusion")
             .unwrap();
         assert!(matches!(spec.termination, Some(Termination::Face { .. })));
@@ -180,6 +180,7 @@ fn two_walked_directions_take_their_references_in_order() {
             &histories,
             std::slice::from_ref(&lane),
             &WalkedStartTags::of(&exact),
+            None,
         )
         .remove("extrusion")
         .expect("the extrusion's end spec");
@@ -276,7 +277,7 @@ fn heights(references: Vec<Option<WalkedEndTarget>>, bytes: &[u8], end: usize) -
     let walked = WalkedStartTags::of(&exact)
         .with_face_planes(&service_decode_context(), lanes)
         .expect("read");
-    let spec = extrusion_end_specs(&histories, lanes, &walked)
+    let spec = extrusion_end_specs(&histories, lanes, &walked, None)
         .remove("extrusion")
         .expect("the extrusion's end spec");
     let first = spec.termination.as_ref().expect("a first end");
@@ -404,4 +405,44 @@ fn a_stored_face_behind_the_start_of_an_extrusion_is_not_that_of_its_end() {
     let plane = plane_before_start(stored_end).expect("a plane");
     assert_eq!(plane.origin().get().z, 250.0);
     assert_eq!(plane_before_start(140), None);
+}
+
+#[test]
+fn a_scan_that_names_only_the_reference_takes_the_face_that_the_walk_reads_in_it() {
+    let list = vec![77, 5, 7, 0, 268];
+    let end = WalkedEndSpec {
+        header: 44,
+        kind_at: 60,
+        end: 200,
+        marks: [0; 3],
+        references: None,
+        direction: None,
+        target: Some(WalkedEndTarget::Face {
+            marker: 150,
+            list: Some(list.clone()),
+            foreign: Some(ForeignEntity::default()),
+        }),
+    };
+    for (scanned, named) in [(100, true), (150, true), (160, false), (30, false)] {
+        let mut vote = Termination::Face {
+            condition: FaceCondition::ToFace,
+            reference: FaceReference::Lane {
+                reference: single_face_reference("7", scanned),
+                canonical: None,
+            },
+            selection: None,
+            walked: None,
+            identity: String::new(),
+        };
+        walked_target(&mut vote, "7", &end);
+        let Termination::Face { walked, .. } = vote else {
+            panic!("a face")
+        };
+        let face = named.then(|| WalkedFace {
+            list: list.clone(),
+            foreign: Some(ForeignEntity::default()),
+            plane: None,
+        });
+        assert_eq!(walked, face, "a reference scanned at {scanned}");
+    }
 }

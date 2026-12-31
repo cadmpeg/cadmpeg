@@ -10,7 +10,7 @@ use super::super::reader::{
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, object_after_zeros,
-    two_handle_at, ver_or, M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
+    skip_counted_ptrs, two_handle_at, ver_or, M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
 };
 use super::refs::{handle_only, handle_only_at, handle_run, handle_run_end, refblock};
 use super::sketch;
@@ -140,11 +140,13 @@ fn surface_target_end(r: &Reader<'_>) -> Option<usize> {
 pub(crate) fn uptoface(reader: &mut Reader<'_>) -> Res<()> {
     let lead = uptoface_lead(reader).unwrap_or(UPTOFACE_LEAD.len());
     reader.skip(lead);
-    let outer = reader.st.sk.uptoface_target();
-    reader.st.sk.set_uptoface_target(true);
-    let target = reader.ptr(None);
-    reader.st.sk.set_uptoface_target(outer);
-    let target = target?;
+    let target = super::with_flag(
+        reader,
+        |st| st.sk.uptoface_target(),
+        |st, v| st.sk.set_uptoface_target(v),
+        true,
+        |r| r.ptr(None),
+    )?;
     if target.obj_class() == Some("moPlaneRef_w") && reader.zeros(reader.p, 4) {
         // A plane target: its handle block and box stand in the plane, and
         // u32 `0` comes before the tail.
@@ -252,10 +254,7 @@ const UP_TO_BODY_REACH: usize = 160;
 /// block and a box of four f64 and u32 `0`.
 pub(crate) fn up_to_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(9);
-    let n = r.u16()?;
-    for _ in 0..n {
-        r.ptr(None)?;
-    }
+    let n = skip_counted_ptrs(r, u16::MAX, "up-to-body count")?;
     let reach =
         r.p.checked_add(UP_TO_BODY_REACH)
             .ok_or_else(|| bad("up-to-body reach"))?;
@@ -560,10 +559,13 @@ fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
 
 fn direction(r: &mut Reader<'_>) -> Res<()> {
     r.end_direction = None;
-    r.st.sk.set_end_direction(true);
-    let direction = r.ptr(Some(&["moDirectionSpec_c"]));
-    r.st.sk.set_end_direction(false);
-    direction?;
+    super::with_flag(
+        r,
+        |st| st.sk.end_direction(),
+        |st, v| st.sk.set_end_direction(v),
+        true,
+        |r| r.ptr(Some(&["moDirectionSpec_c"])),
+    )?;
     if handle_only_at(r) {
         handle_only(r)?;
         let plane = sketch::box_plane(r)?;

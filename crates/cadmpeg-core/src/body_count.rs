@@ -22,6 +22,12 @@ pub enum BodyEffect {
     Unknown,
 }
 
+/// Whether every effect before a feature is certainly `BodyEffect::None`.
+#[must_use]
+pub fn no_body_before(effects: impl IntoIterator<Item = BodyEffect>) -> bool {
+    effects.into_iter().all(|effect| effect == BodyEffect::None)
+}
+
 /// Prove that exactly one body exists immediately before each step.
 ///
 /// `final_count` describes the state after these steps, not another saved state.
@@ -62,7 +68,7 @@ pub fn single_body_before(steps: &[BodyEffect], final_count: Option<usize>) -> V
 #[cfg(test)]
 mod tests {
     use super::{
-        single_body_before,
+        no_body_before, single_body_before,
         BodyEffect::{self, Add, AddSome, First, InPlace, MayMergeOrRemove, MaySplit, Unknown},
     };
 
@@ -116,5 +122,13 @@ mod tests {
             single_body_before(&[First, BodyEffect::None, InPlace], None),
             [false, true, true]
         );
+    }
+
+    #[test]
+    fn no_body_before_requires_every_effect_to_be_none() {
+        assert!(no_body_before([]));
+        assert!(no_body_before([BodyEffect::None, BodyEffect::None]));
+        assert!(!no_body_before([BodyEffect::None, First]));
+        assert!(!no_body_before([BodyEffect::None, Unknown]));
     }
 }

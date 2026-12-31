@@ -6,9 +6,7 @@
 use super::curve_conversion::TURN_ARCS;
 use super::curve_uses::agreed_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{
-    entry_transform, points_coincide, WireProjectionInput, WireProjectionOutcome,
-};
+use super::geometry::{points_coincide, WireProjectionInput, WireProjectionOutcome};
 use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
@@ -148,18 +146,15 @@ impl CompositePointContext<'_, '_, '_, '_> {
         else {
             return Ok(None);
         };
-        let transform = match entry_transform(
+        let Some(transform) = super::try_entry_transform(
             entry,
             self.entries,
             self.records,
             self.global.matrix_context(),
             self.ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                error.non_resource()?;
-                return Ok(None);
-            }
+        )?
+        else {
+            return Ok(None);
         };
         let point = transform.apply_point(Point3::new(
             x * self.global.length_factor_mm(),

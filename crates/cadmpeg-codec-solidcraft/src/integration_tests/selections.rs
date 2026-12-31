@@ -271,6 +271,95 @@ fn sided_curves_profile_decodes_as_typed_or_reports_loss() {
 }
 
 #[test]
+fn sweep_sided_curves_profile_decodes_as_typed_region() {
+    let document = json!({"format": "solidcraft/87", "name": "SweepProf", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "ProfileSketch", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [10.0, 0.0]},
+             {"id": "p3", "pos": [10.0, 10.0]}, {"id": "p4", "pos": [0.0, 10.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 2, "name": "PathSketch", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XZ"},
+         "sketch": {"points": [
+             {"id": "q1", "pos": [5.0, 0.0]}, {"id": "q2", "pos": [5.0, 20.0]}],
+          "curves": [{"id": "l1", "type": "line", "a": 0, "b": 1}]}},
+        {"id": 3, "name": "Sweep1", "suppressed": false, "type": "sweep", "sketch": 1,
+         "profiles": {"type": "sided_curves", "loops": [[
+             {"curve": "c1", "side": "left"}, {"curve": "c2", "side": "left"},
+             {"curve": "c3", "side": "left"}, {"curve": "c4", "side": "left"}]]},
+         "path_sketch": 2, "path": ["l1"], "operation": "new_body"}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    assert_eq!(
+        ops[2]["definition"]["operation"]["kind"], "sweep",
+        "{ops:?}"
+    );
+    let kind = ops[2]["definition"]["operation"]["value"]["section"]["picks"]["value"][0]["target"]
+        ["kind"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing section target kind: {}", ops[2]));
+    assert_eq!(
+        kind, "sketch_region",
+        "sweep sided_curves should decode as sketch_region: {ops:?}"
+    );
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
+
+#[test]
+fn fabrication_sided_curves_profiles_decode_as_typed_regions() {
+    let profile = json!({"type": "sided_curves", "loops": [[
+        {"curve": "c1", "side": "left"}, {"curve": "c2", "side": "left"},
+        {"curve": "c3", "side": "left"}, {"curve": "c4", "side": "left"}]]});
+    let document = json!({"format": "solidcraft/87", "name": "FabProf", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Box1", "suppressed": false, "type": "box",
+         "corner": [0.0, 0.0, 0.0], "length": "20 mm", "width": "20 mm", "height": "4 mm",
+         "operation": "new_body"},
+        {"id": 2, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [2.0, 2.0]}, {"id": "p2", "pos": [18.0, 2.0]},
+             {"id": "p3", "pos": [18.0, 18.0]}, {"id": "p4", "pos": [2.0, 18.0]}],
+          "curves": [
+             {"id": "c1", "type": "line", "a": 0, "b": 1},
+             {"id": "c2", "type": "line", "a": 1, "b": 2},
+             {"id": "c3", "type": "line", "a": 2, "b": 3},
+             {"id": "c4", "type": "line", "a": 3, "b": 0}]}},
+        {"id": 3, "name": "Vents", "suppressed": false, "type": "cell_grid", "sketch": 2,
+         "profiles": profile.clone(), "mode": "cut", "shape": "hexagon", "size": "4 mm",
+         "dot_grid": "hexagonal", "web": "1 mm", "clip": "snap", "through_all": true,
+         "direction": "positive", "targets": ["Body1"]},
+        {"id": 4, "name": "Bend", "suppressed": false, "type": "living_hinge", "sketch": 2,
+         "profiles": profile, "slot_length": "8 mm", "bridge": "1 mm",
+         "row_spacing": "2 mm", "clip": "run_out", "targets": ["Body1"]},
+        {"id": 5, "name": "Missing", "suppressed": false, "type": "living_hinge", "sketch": 2,
+         "profiles": {"type": "sided_curves", "loops": [[{"curve": "nope", "side": "left"}]]},
+         "slot_length": "8 mm", "bridge": "1 mm", "row_spacing": "2 mm", "clip": "run_out",
+         "targets": ["Body1"]}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    for (index, op_kind) in [(2, "cell_field"), (3, "living_hinge")] {
+        let op = &ops[index]["definition"]["operation"];
+        assert_eq!(op["kind"], op_kind, "{op}");
+        let kind = op["value"]["region"]["picks"]["value"][0]["target"]["kind"]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing region target kind: {op}"));
+        assert_eq!(kind, "sketch_region", "{op}");
+    }
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
+}
+
+#[test]
 fn cylinder_fillet_regenerates_after_stripping_source() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     let document = json!({"format": "solidcraft/87", "name": "CylFillet", "units": "mm",

@@ -1871,3 +1871,25 @@ fn conflicting_hole_families_are_reported_as_unread() {
     assert_eq!(bore(&hole).head, None);
     assert!(unread.contains("the family of a hole"), "{unread}");
 }
+
+#[test]
+fn cosmetic_thread_count_prefixed_diameter_is_not_a_blind_length() {
+    let pair = hole_and_thread(
+        3,
+        &[],
+        &[("D1", "12"), ("D2", "4X &lt;MOD-DIAM&gt;6")],
+        FacePath::Traversed,
+    );
+    let plain = hole_and_thread(
+        3,
+        &[],
+        &[("D1", "12"), ("D2", "&lt;MOD-DIAM&gt;6")],
+        FacePath::Traversed,
+    );
+    assert_eq!(
+        pair.thread.spec.major_diameter.is_some(),
+        plain.thread.spec.major_diameter.is_some(),
+        "count-prefixed <MOD-DIAM> must resolve the same major diameter as bare <MOD-DIAM>"
+    );
+    assert_eq!(pair.thread.spec.length, plain.thread.spec.length);
+}

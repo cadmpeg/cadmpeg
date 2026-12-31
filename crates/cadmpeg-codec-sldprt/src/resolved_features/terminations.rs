@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::component_paths::{
-    component_feature_precedes, component_path_features, component_path_terminal_feature,
+    component_feature_precedes, component_path_input_features, component_path_terminal_feature,
     is_profile_feature_object, same_component_path_semantics,
 };
 use super::feature_sources::FeatureIndex;
@@ -211,8 +211,7 @@ impl Termination {
         else {
             return None;
         };
-        let prefix = single_face_reference(lane_key, String::new());
-        reference.strip_prefix(&prefix)?.parse().ok()
+        scanned_marker(reference, lane_key)
     }
 
     /// The plane of the face of another document that it names.
@@ -343,7 +342,7 @@ pub(crate) fn reversed_end_specs(
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
 ) -> HashMap<String, Vec<EndSpecAnchor>> {
-    end_specs(histories, lanes, walked)
+    end_specs(histories, lanes, walked, None)
         .anchors
         .into_iter()
         .map(|(record, anchors)| {
@@ -427,6 +426,7 @@ pub(crate) fn extrusion_end_specs(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> HashMap<String, EndSpec> {
     let EndSpecs {
         terminations,
@@ -437,7 +437,7 @@ pub(crate) fn extrusion_end_specs(
         mut start_faces,
         mut start_entities,
         seconds,
-    } = end_specs(histories, lanes, walked);
+    } = end_specs(histories, lanes, walked, length_unit);
     terminations
         .into_iter()
         .map(|(record, votes)| {
@@ -511,6 +511,7 @@ fn end_specs(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> EndSpecs {
     let mut terminations = HashMap::<String, Vec<Option<Termination>>>::new();
     let mut anchors = HashMap::<String, Vec<Option<EndSpecAnchor>>>::new();
@@ -565,12 +566,12 @@ fn end_specs(
                 let Some(value) = feature.parameters.get(name.value.as_str()) else {
                     continue;
                 };
-                if crate::history::literals::parse_dimension_display_length(value).is_some_and(
-                    |value| {
+                if crate::history::literals::parse_dimension_display_length_in(value, length_unit)
+                    .is_some_and(|value| {
                         (value.get() - scalar_value.get() * NATIVE_TO_IR).abs()
                             <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
-                    },
-                ) {
+                    })
+                {
                     owners.push(feature);
                 }
             }
@@ -1111,8 +1112,9 @@ pub(crate) fn enrich_history_extrusion_terminations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
     walked: &WalkedStartTags,
+    length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let specs = extrusion_end_specs(histories, lanes, walked);
+    let specs = extrusion_end_specs(histories, lanes, walked, length_unit);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -1538,16 +1540,8 @@ pub(crate) fn combine_path(
     if !precedes(&producer) {
         return None;
     }
-    let mut dependencies = Vec::new();
-    for component in &components {
-        if let Some(record) =
-            component_path_terminal_feature(std::slice::from_ref(component), features)
-        {
-            if precedes(&record) && !dependencies.contains(&record) {
-                dependencies.push(record);
-            }
-        }
-    }
+    let mut dependencies =
+        component_path_input_features(&components, features, consumer.id.as_str());
     if !dependencies.contains(&producer) {
         dependencies.push(producer.clone());
     }
@@ -1669,18 +1663,14 @@ fn reference_path(
         }
         let markers = component_vector_markers(payload, marker_start..object.end);
         let components = component_reference_curve_path_at(payload, sole(markers)?)?;
-        let precedes = |id: &String| {
-            features
-                .first_by_id(id)
-                .is_some_and(|source| component_feature_precedes(source, sweep.into()))
-        };
         let records = component_path_terminal_feature(&components, features)
-            .filter(precedes)
-            .map(|_| component_path_features(&components, features))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(precedes)
-            .collect();
+            .filter(|id| {
+                features
+                    .first_by_id(id)
+                    .is_some_and(|source| component_feature_precedes(source, sweep.into()))
+            })
+            .map(|_| component_path_input_features(&components, features, sweep.id.as_str()))
+            .unwrap_or_default();
         let curves = components
             .iter()
             .filter_map(|curve| {
@@ -2077,6 +2067,12 @@ fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
     vote.face_marker(lane_key).is_some_and(|at| at >= end.end)
 }
 
+/// The offset in its lane that a scanned face reference names.
+fn scanned_marker(reference: &str, lane_key: &str) -> Option<usize> {
+    let prefix = single_face_reference(lane_key, "");
+    reference.strip_prefix(&prefix)?.parse().ok()
+}
+
 fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
     match (&end.target, vote) {
         (
@@ -2087,11 +2083,16 @@ fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
             }),
             Termination::Face {
                 reference: FaceReference::Lane { reference, .. },
+                selection,
                 walked,
                 identity,
                 ..
             },
-        ) if *reference == single_face_reference(lane_key, *marker) => {
+        ) if *reference == single_face_reference(lane_key, *marker)
+            || (selection.is_none()
+                && scanned_marker(reference, lane_key)
+                    .is_some_and(|at| (end.header..*marker).contains(&at))) =>
+        {
             if foreign.is_some() {
                 *identity = format!("{foreign:?}:{list:?}");
             }

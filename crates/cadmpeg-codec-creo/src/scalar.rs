@@ -878,10 +878,8 @@ pub(crate) fn decode_saved_conic_local_system_prefix(
         *value = decoded;
         cursor = next;
     }
-    let end = cursor.checked_add(3)?;
-    (body.get(cursor..end) == Some(&[0x18, 0xe5, 0x0f])).then_some(())?;
+    (cadmpeg_core::bytes::take_at(body, &mut cursor, 3)? == [0x18, 0xe5, 0x0f]).then_some(())?;
     values[5..9].copy_from_slice(&[0.0, 0.0, 0.0, 1.0]);
-    cursor = end;
     for value in values.iter_mut().skip(9) {
         let (decoded, next) = decode_tabulated_cylinder_first_frame_coordinate(body, cursor, cache)
             .or_else(|| decode_in_row_lane(body, cursor, cache))?;
@@ -3107,8 +3105,7 @@ fn ieee_prefixed<const TAIL: usize>(
     let tail = data.get(start..end)?;
     let mut raw = [0; 8];
     raw[..prefix.len()].copy_from_slice(prefix);
-    let prefix_end = prefix.len().checked_add(TAIL)?;
-    raw.get_mut(prefix.len()..prefix_end)?.copy_from_slice(tail);
+    cadmpeg_core::bytes::overwrite(&mut raw, prefix.len(), tail).ok()?;
     Some((be_f64(raw), end))
 }
 
@@ -3146,6 +3143,7 @@ pub(crate) fn named_constant(selector: u8) -> Option<f64> {
         0x04 => f64::from_bits(ONE_BELOW),
         0x05 => -f64::from_bits(ONE_BELOW),
         0x07 => 0.001,
+        0x08 => 0.003,
         0x09 => 0.005,
         0x0a => 0.01,
         0x0b => 0.06,

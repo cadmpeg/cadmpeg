@@ -108,7 +108,7 @@ pub(crate) struct Walk {
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
-    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
     pub(crate) lines: Vec<reader::WalkedLine>,
     pub(crate) member_parts: Vec<(usize, reader::MemberPart)>,
     pub(crate) thread_values: Vec<reader::ThreadValues>,
@@ -146,6 +146,8 @@ pub(crate) struct Walk {
     pub(crate) helices: Vec<reader::HelixWords>,
     /// The references of points, in stream order.
     pub(crate) point_references: Vec<reader::WalkedPoint>,
+    /// The number of the feature of each dome read whose closing option bytes are zero.
+    pub(crate) plain_domes: Vec<u32>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
     /// The fill patterns, in stream order.
     pub(crate) fills: Vec<reader::WalkedFill>,
@@ -536,6 +538,7 @@ fn finish(
         plane_references: r.plane_references,
         helices: r.helices,
         point_references: r.point_references,
+        plain_domes: r.plain_domes,
         mirrors: r.mirrors,
         fills: r.fills,
         starts: r.starts,

@@ -74,11 +74,24 @@ fn crossing(first: &Carrier, second: &Carrier) -> Option<FinitePoint2> {
         | (Carrier::Segment(ends), Carrier::Circle { center, radius }) => {
             segment_circle(*ends, center.get(), *radius)
         }
+        (Carrier::Circle { center, radius }, line @ Carrier::Line { .. })
+        | (line @ Carrier::Line { .. }, Carrier::Circle { center, radius }) => {
+            let [start, end] = line.line()?;
+            line_circle(start, end, center.get(), *radius)
+        }
         _ => {
             let ([a, b], [c, d]) = (first.line()?, second.line()?);
             line_crossing(a, b, c, d, EPS_PARALLEL_SINE)
         }
     }
+}
+
+fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64) -> Option<FinitePoint2> {
+    crate::uniqueness::all_equal(
+        line_circle_intersections(start, end, center, radius)?
+            .into_iter()
+            .map(|(_, point)| point),
+    )
 }
 
 fn segment_circle(
@@ -190,5 +203,14 @@ mod tests {
         assert_eq!(corner(&[across, upright, diagonal]), Some(point(0.0, 0.0)));
         assert_eq!(corner(&[across, upright, beside]), None);
         assert_eq!(corner(&[across]), None);
+    }
+
+    #[test]
+    fn an_infinite_line_tangent_to_a_circle_forms_a_corner() {
+        let tangent = line([2.0, 0.0], [0.0, 1.0]);
+        assert_eq!(corner(&[circle(0.0, 2.0), tangent]), Some(point(2.0, 0.0)));
+        assert_eq!(corner(&[tangent, circle(0.0, 2.0)]), Some(point(2.0, 0.0)));
+        let chord = line([0.0, 0.0], [0.0, 1.0]);
+        assert_eq!(corner(&[circle(0.0, 2.0), chord]), None);
     }
 }

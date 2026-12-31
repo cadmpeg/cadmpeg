@@ -113,6 +113,8 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ASCON KOMPAS-3D `.m3d`, `.a3d`, and `.cdw`                    | L0    |
 | C3D Labs Geometric Kernel `.c3d`                              | L0    |
 | TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)                   | L0    |
+| MuJoCo MJCF `.xml` and `.mjcf`                                | L0    |
+| URDF `.urdf`                                                  | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -628,7 +630,7 @@ Placed meshes, NURBS geometry, intrinsic primitives, and `PrelimBrep` bodies sca
 ### Write and round trip
 
 - **Native write (Partial):** Emits USDA (`1.0`–`1.3`), USDC `0.8.0` (LZ4 compressed), or USDZ in meters or caller-selected scene units and up axis (`EncodeInput::scene`). Writes `Xform` occurrences, shared `Prototypes`, `Mesh` prims with `GeomSubset` bindings, `PrelimBrep` rational NURBS B-reps with their exact carriers alongside a tessellated fallback, `NurbsCurves`, `Points`, multi-context materials (`UsdPreviewSurface`, `MaterialX`, MDL), and `UsdPhysics`/PhysX rigid-body and joint schemas. Output passes `usdchecker`. An occurrence's bill-of-materials exclusion has no USD form and reports `usd/export.bom-exclusion-not-written`.
-- **Round trip (Partial):** Preserves geometry within `f32` rounding (and B-rep within model tolerance), occurrences, materials, physics joints, and design records; [`scripts/check-usd-simulation.py`](../scripts/check-usd-simulation.py) verifies round-trip dynamics agreement in PhysX and Newton.
+- **Round trip (Partial):** Preserves geometry within `f32` rounding (and B-rep within model tolerance), occurrences, materials, physics joints, and design records; [`scripts/check-simulation.py`](../scripts/check-simulation.py) verifies round-trip dynamics agreement in PhysX and Newton.
 
 See [`formats/usd.md`](formats/usd.md) and [`formats/usd-open-items.md`](formats/usd-open-items.md).
 
@@ -1923,6 +1925,54 @@ Content detection distinguishing TopSolid 7 ZIP packages and binary streams (`.T
 - **Write:** None.
 
 See [`formats/topsolid.md`](formats/topsolid.md) and [`formats/topsolid-open-items.md`](formats/topsolid-open-items.md).
+
+## MuJoCo MJCF `.xml` and `.mjcf`
+
+**Container and kernel:** The XML model format of the MuJoCo simulator. A model is a tree of bodies with joints, masses, and collision geometry, and has no exact geometry.
+
+<!-- generated: dialects mjcf -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write   |
+| -------------- | -------- | ------- |
+| `mjcf:xml`     | detected | emitted |
+| `mjcf:unknown` | refused  | none    |
+
+<!-- /generated: dialects mjcf -->
+
+Content detection, the name of a model, and the counts of its elements establish L0. Bodies, joints, and geometry are not read. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects a first element `<mujoco>` after an optional byte order mark, declarations, and comments. Reports `mjcf/model.decode-pending`.
+- **Write:** Writes a [link model](simulation.md#link-models) of an assembly as one file with its meshes. Each part that moves is a body with its joints, mass, and geometry. Couplings, closed loops, drives, and contact filters are written.
+
+See [`formats/mjcf.md`](formats/mjcf.md) and [`formats/mjcf-open-items.md`](formats/mjcf-open-items.md).
+
+## URDF `.urdf`
+
+**Container and kernel:** The XML robot model format of ROS. A model is a tree of links with joints, masses, and geometry, has its meshes in files of their own, and has no exact geometry.
+
+<!-- generated: dialects urdf -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write   |
+| -------------- | -------- | ------- |
+| `urdf:xml`     | detected | emitted |
+| `urdf:unknown` | refused  | none    |
+
+<!-- /generated: dialects urdf -->
+
+Content detection, the name of a model, and the counts of its elements establish L0. Links, joints, and geometry are not read. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects a first element `<robot>` after an optional byte order mark, declarations, and comments. Reports `urdf/model.decode-pending`.
+- **Write:** Writes a [link model](simulation.md#link-models) of an assembly as one file and one STL file for each mesh. Each part that moves is a link with its joint, mass, and geometry. A coupling is a `mimic`. Closed loops, motors, springs, and friction are left out and reported.
+
+See [`formats/urdf.md`](formats/urdf.md) and [`formats/urdf-open-items.md`](formats/urdf-open-items.md).
 
 ## Maintaining these profiles
 

@@ -185,12 +185,7 @@ fn shared_cylinder_generator_line(
         return None;
     }
     let direction = crate::vecmath::normalize(displacement)?;
-    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-        cadmpeg_ir::math::Point3::from(points[0]),
-        cadmpeg_ir::math::Vector3::from(direction),
-    )
-    .ok()
-    .map(|line| CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
+    crate::decode::sweep::generator::shared_generator_line(&faces, points[0], direction, points)
 }
 
 fn same_sphere(first: SphereEquation, second: SphereEquation) -> bool {

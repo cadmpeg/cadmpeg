@@ -313,6 +313,7 @@ fn t19_memo_hit_parity_with_consumed_unnamed_key_lost_working_and_unread_project
             )],
             unnamed: true,
             stops_at: None,
+            stops_chain: false,
         },
     };
     let stored_steps = StoredWalkSteps::from_walk(walk);
@@ -836,6 +837,7 @@ fn t19_four_retries_sweep_abandoned_walk_ids_and_trim_base_chain_suffixes() {
             unnamed: false,
             changes,
             stops_at,
+            stops_chain: false,
         });
         let trace = {
             let da = DecodeArena::new();

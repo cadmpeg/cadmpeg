@@ -169,13 +169,7 @@ fn decode_sews_boundary_roundoff_with_declared_coordinate_significance() {
 fn decode_builds_a_trimmed_sheet_from_a_native_circle_pcurve() {
     let result = decode(trimmed_circle_pcurve_file());
 
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D9")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
+    let face = crate::test_support::test_lookups::face_by_id(result.ir(), "iges:model:face#D9");
     let loop_ = first_loop(result.ir(), face);
     let coedge = first_coedge(result.ir(), loop_);
     assert_eq!(coedge.pcurves.len(), 1);
@@ -187,13 +181,7 @@ fn decode_builds_a_trimmed_sheet_from_a_native_circle_pcurve() {
 fn decode_maps_a_line_generatrix_pcurve_to_the_neutral_distance_parameter() {
     let result = decode(trimmed_procedural_line_surface_of_revolution_file());
 
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D13")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
+    let face = crate::test_support::test_lookups::face_by_id(result.ir(), "iges:model:face#D13");
     let surface = result
         .ir()
         .geometry
@@ -279,13 +267,7 @@ fn decode_unscales_procedural_pcurve_coordinates_before_neutral_mapping() {
     let result =
         decode(trimmed_procedural_line_surface_of_revolution_file_with_global(INCH_GLOBAL));
 
-    let face = result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id.as_str() == "iges:model:face#D13")
-        .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
+    let face = crate::test_support::test_lookups::face_by_id(result.ir(), "iges:model:face#D13");
     let loop_ = first_loop(result.ir(), face);
     let coedge = first_coedge(result.ir(), loop_);
     let pcurve = result
