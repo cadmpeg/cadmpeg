@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{
@@ -1342,22 +1343,12 @@ fn circumcircle_arc(
     pm: [f64; 2],
     p2: [f64; 2],
 ) -> Option<([f64; 2], [f64; 2], Curve2d)> {
-    let ax = p0[0] - pm[0];
-    let ay = p0[1] - pm[1];
-    let bx = p2[0] - pm[0];
-    let by = p2[1] - pm[1];
-    let denom = 2.0 * (ax * by - ay * bx);
-    let scale_ref = ax.hypot(ay) * bx.hypot(by);
-    if !(scale_ref > 0.0 && scale_ref.is_finite()) || denom.abs() <= COLLINEAR_TOL * scale_ref {
-        return None;
-    }
-    let a2 = ax * ax + ay * ay;
-    let b2 = bx * bx + by * by;
-    let cx = pm[0] + (a2 * by - b2 * ay) / denom;
-    let cy = pm[1] + (ax * b2 - bx * a2) / denom;
+    let point = |[u, v]: [f64; 2]| Point2::new(u, v);
+    let (center, radius) = circle::through(point(pm), point(p0), point(p2))?;
+    let cx = center.get().u;
+    let cy = center.get().v;
     let center = [cx, cy];
-    let radius = dist(p0, center);
-    if !(radius > DEGENERATE_LEN_TOL && radius.is_finite()) {
+    if radius <= DEGENERATE_LEN_TOL {
         return None;
     }
     let a0 = (p0[1] - cy).atan2(p0[0] - cx);

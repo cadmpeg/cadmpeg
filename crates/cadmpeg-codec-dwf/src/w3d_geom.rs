@@ -23,6 +23,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::point_cloud::PointCloud;
 use cadmpeg_ir::scalar::{
     FinitePoint3, InteriorAngle, ParameterInterval, PositiveLength, UnitVector3,
@@ -720,26 +721,12 @@ fn to_v3(v: [f64; 3]) -> Vector3 {
 type ThreePointCircle = ([f64; 3], [f64; 3], [f64; 3], f64, f64);
 
 fn three_point_circle(p0: [f64; 3], p1: [f64; 3], p2: [f64; 3]) -> Option<ThreePointCircle> {
-    let a = vec_sub(p1, p0);
-    let b = vec_sub(p2, p0);
-    let axb = vec_cross(a, b);
-    let axb2 = vec_dot(axb, axb);
-    if !axb2.is_finite() || axb2 <= 1e-18 {
+    let (center, normal, radius) = circle::through_3d(to_pt3(p0), to_pt3(p1), to_pt3(p2))?;
+    let [center, normal] = [center.get().into(), (*normal.as_raw()).into()];
+    if radius <= MIN_CURVE_EXTENT {
         return None;
     }
-    let a2 = vec_dot(a, a);
-    let b2 = vec_dot(b, b);
-    let num = vec_sub(
-        vec_scale(vec_cross(axb, a), b2),
-        vec_scale(vec_cross(axb, b), a2),
-    );
-    let center = vec_add(p0, vec_scale(num, 1.0 / (2.0 * axb2)));
-    let normal = vec_unit(axb)?;
     let r_vec = vec_sub(p0, center);
-    let radius = vec_norm(r_vec);
-    if !radius.is_finite() || radius <= MIN_CURVE_EXTENT {
-        return None;
-    }
     let u_axis = vec_unit(r_vec)?;
     let v_axis = vec_cross(normal, u_axis);
     let mid_r = vec_sub(p1, center);

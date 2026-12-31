@@ -18,6 +18,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -30,7 +31,6 @@ use crate::xml::Point2Mm;
 pub(crate) const MIN_CURVE_LENGTH_MM: f64 = 1.0e-7;
 pub(crate) const CONTOUR_CLOSE_TOL_MM: f64 = 1.0e-3;
 pub(crate) const ARC_RADIUS_FIT_REL_TOL: f64 = 1.0e-4;
-pub(crate) const CIRCLE_3PT_MIN_AREA: f64 = 1.0e-10;
 pub(crate) const MIN_LOOP_AREA_MM2: f64 = 1.0e-10;
 pub(crate) const BOUND_DEPTH_TOL_MM: f64 = 1.0e-4;
 const GEOM_INTERSECT_TOL_MM: f64 = 1.0e-6;
@@ -582,25 +582,16 @@ pub(crate) fn three_point_circle(
     let (Some(p1), Some(p2), Some(p3)) = (p1, p2, p3) else {
         return None;
     };
-    let ax = p2.x - p1.x;
-    let ay = p2.y - p1.y;
-    let bx = p3.x - p1.x;
-    let by = p3.y - p1.y;
-    let denom = 2.0 * (ax * by - ay * bx);
-    if !denom.is_finite() || denom.abs() <= CIRCLE_3PT_MIN_AREA {
-        return None;
-    }
-    let a2 = ax * ax + ay * ay;
-    let b2 = bx * bx + by * by;
-    let ux = (by * a2 - ay * b2) / denom;
-    let uy = (ax * b2 - bx * a2) / denom;
-    let radius = ux.hypot(uy);
-    let cx = p1.x + ux;
-    let cy = p1.y + uy;
-    if !(cx.is_finite() && cy.is_finite() && radius.is_finite() && radius > MIN_CURVE_LENGTH_MM) {
-        return None;
-    }
-    Some((Point2Mm { x: cx, y: cy }, radius))
+    let [p1, p2, p3] = [p1, p2, p3].map(|point| Point2::new(point.x, point.y));
+    let (center, radius) = circle::through(p1, p2, p3)?;
+    let center = center.get();
+    (radius > MIN_CURVE_LENGTH_MM).then_some((
+        Point2Mm {
+            x: center.u,
+            y: center.v,
+        },
+        radius,
+    ))
 }
 
 fn chain_is_closed(segs: &[Seg2d]) -> bool {
