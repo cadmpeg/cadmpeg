@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::axis::SectionAxis;
 use super::super::coordinates::resolved_section_coordinates_with_losses;
 use super::super::radii::resolved_section_radii;
-use super::{section_line_direction_fixed_coordinate, stated_differences};
+use super::super::skamp::section_segment_rows;
+use super::{line_evidence, section_line_direction, stated_differences, LineDirection};
 use crate::feature::definitions::test_support::{replace_points, with_points};
 use crate::feature::definitions::{
     FeatureCircleSegment, FeatureDefinition, FeatureRelation, FeatureRelationTable,
@@ -254,10 +255,14 @@ fn inactive_relations_that_disagree_fill_no_coordinate() {
 
 #[test]
 fn a_zero_direction_component_fixes_one_coordinate_of_a_line() {
+    let fixes = |axis| Some(LineDirection::Fixes(axis));
     for (directions, expected) in [
-        ([Some(0), Some(1), None], Some(SectionAxis::U)),
-        ([Some(0), None, None], Some(SectionAxis::U)),
-        ([Some(1), Some(0), None], Some(SectionAxis::V)),
+        ([Some(0), Some(1), None], fixes(SectionAxis::U)),
+        ([Some(0), None, None], fixes(SectionAxis::U)),
+        ([Some(1), Some(0), None], fixes(SectionAxis::V)),
+        ([Some(1), Some(1), Some(0)], Some(LineDirection::Oblique)),
+        ([None, Some(1), Some(0)], Some(LineDirection::Oblique)),
+        ([Some(1), None, Some(0)], Some(LineDirection::Oblique)),
         ([Some(0), Some(0), None], None),
         ([None, None, None], None),
     ] {
@@ -265,14 +270,16 @@ fn a_zero_direction_component_fixes_one_coordinate_of_a_line() {
             directions,
             ..line()
         };
-        assert_eq!(section_line_direction_fixed_coordinate(&segment), expected);
+        assert_eq!(section_line_direction(&segment), expected);
         let mut definition = line_definition([None; 2]);
         definition.segments = Some(segment_table(vec![SegmentRow::Ordinary(segment)]));
         let mut point = [None; 2];
-        if let Some(axis) = expected {
+        if let Some(LineDirection::Fixes(axis)) = expected {
             point[axis.index()] = Some(0.0);
         }
-        assert_eq!(second_point(&definition).0, point);
+        let (solved, losses) = second_point(&definition);
+        assert_eq!(solved, point);
+        assert!(losses.is_empty());
     }
 }
 
@@ -361,6 +368,124 @@ fn a_reference_line_gives_the_fixed_coordinate_of_its_segment() {
         let definition = referenced_line(directions, segment, ends);
         assert_eq!(second_point(&definition).0, expected);
     }
+}
+
+/// The external identifiers of the lines whose direction or reference line
+/// contradicts their fixed coordinate.
+fn contradicting_lines(definition: &FeatureDefinition) -> Vec<u32> {
+    let segments = section_segment_rows(definition);
+    line_evidence(definition, &segments, &BTreeMap::new()).contradicting
+}
+
+fn set_selector(definition: &mut FeatureDefinition, selector: u32) {
+    definition
+        .segments
+        .as_mut()
+        .expect("segments")
+        .rows
+        .edit_ordinary(|rows| rows[0].vertical_horizontal = Some(selector));
+}
+
+fn assert_line_losses(losses: &[LossNote], contradicted: bool) {
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        vec![&CreoLossCode::SectionLineEvidenceContradiction.kind(); usize::from(contradicted)]
+    );
+}
+
+#[test]
+fn a_direction_that_contradicts_the_line_selector_gives_no_coordinate() {
+    for (selector, directions, contradicted) in [
+        (0, [Some(0), Some(1), Some(0)], false),
+        (0, [Some(0), None, Some(0)], false),
+        (1, [Some(1), Some(0), Some(1)], false),
+        (0, [Some(1), Some(0), Some(1)], true),
+        (1, [Some(0), Some(1), Some(0)], true),
+        (0, [Some(1), Some(1), Some(0)], true),
+        (1, [None, Some(1), Some(0)], true),
+        (0, [Some(0), Some(0), Some(0)], false),
+        (0, [None; 3], false),
+        (2, [Some(1), Some(1), Some(0)], false),
+    ] {
+        let mut definition = line_definition([None; 2]);
+        definition.segments = Some(segment_table(vec![SegmentRow::Ordinary(FeatureSegment {
+            directions,
+            ..line()
+        })]));
+        set_selector(&mut definition, selector);
+        let mut expected = [None; 2];
+        if let Some(axis) = SectionAxis::from_selector(selector) {
+            expected[axis.index()] = Some(0.0);
+        }
+        let (point, losses) = second_point(&definition);
+        assert_eq!(point, expected);
+        assert_line_losses(&losses, contradicted);
+        assert_eq!(
+            contradicting_lines(&definition),
+            vec![7; usize::from(contradicted)]
+        );
+    }
+}
+
+#[test]
+fn a_contradicting_direction_leaves_the_other_rows_in_use() {
+    let mut definition = line_definition([None; 2]);
+    definition.segments = Some(segment_table(vec![SegmentRow::Ordinary(FeatureSegment {
+        directions: [Some(1), Some(0), Some(1)],
+        ..line()
+    })]));
+    set_selector(&mut definition, 0);
+    definition.relations = Some(relation_table(vec![relation(V, DISTANCE, 1, Some(0))]));
+    let (point, losses) = second_point(&definition);
+    assert_eq!(point, [Some(0.0), Some(5.0)]);
+    assert_line_losses(&losses, true);
+}
+
+#[test]
+fn a_reference_line_that_varies_on_the_fixed_axis_counts_once() {
+    let agreeing = [Some(0), Some(1), Some(0)];
+    let contradicting = [Some(1), Some(0), Some(1)];
+    let shared = [[2.0, -100.0], [2.0, 100.0]];
+    let varying = [[2.0, -100.0], [3.0, 100.0]];
+    for (selector, directions, ends, expected, lines) in [
+        (Some(0), agreeing, shared, [Some(2.0), None], vec![]),
+        (Some(0), agreeing, varying, [None; 2], vec![7]),
+        (Some(0), [None; 3], varying, [None; 2], vec![7]),
+        (None, agreeing, varying, [None; 2], vec![7]),
+        (Some(0), contradicting, shared, [Some(2.0), None], vec![7]),
+        (Some(0), contradicting, varying, [None; 2], vec![7, 7]),
+        (None, [None; 3], varying, [None; 2], vec![]),
+    ] {
+        let mut definition =
+            referenced_line(directions, SectionReferenceSegment::ExternalId(7), ends);
+        if let Some(selector) = selector {
+            set_selector(&mut definition, selector);
+        }
+        let (point, losses) = second_point(&definition);
+        assert_eq!(point, expected);
+        assert_line_losses(&losses, !lines.is_empty());
+        assert_eq!(contradicting_lines(&definition), lines);
+    }
+}
+
+#[test]
+fn a_reference_line_takes_no_axis_from_a_direction_that_stored_ends_refute() {
+    let mut definition = referenced_line(
+        [Some(0), Some(1), Some(0)],
+        SectionReferenceSegment::ExternalId(7),
+        [[3.0, -100.0], [3.0, 100.0]],
+    );
+    let stored = BTreeMap::from([((1, SectionAxis::U), 0.0), ((2, SectionAxis::U), 3.0)]);
+    let segments = section_segment_rows(&definition);
+    let evidence = line_evidence(&definition, &segments, &stored);
+    assert!(evidence.equations.is_empty());
+    assert_eq!(evidence.contradicting, [7]);
+
+    set_selector(&mut definition, 0);
+    let segments = section_segment_rows(&definition);
+    let evidence = line_evidence(&definition, &segments, &stored);
+    assert_eq!(evidence.equations.len(), 2);
+    assert!(evidence.contradicting.is_empty());
 }
 
 #[test]

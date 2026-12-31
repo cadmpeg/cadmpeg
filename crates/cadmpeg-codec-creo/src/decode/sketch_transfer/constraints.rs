@@ -1496,7 +1496,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 let dimension = match definition
                     .dimensions
                     .as_ref()
-                    .zip(relation.dimension_ordinal())
+                    .zip(relation.stored_dimension_ordinal())
                 {
                     Some((dimensions, ordinal)) => crate::capture_refusal(
                         &mut coordinate_refusal,
@@ -1597,6 +1597,9 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             return Some(orientation);
                         }
                     }
+                    if relation.states_equality() {
+                        return None;
+                    }
                     if dimension.unit() != crate::feature::definitions::DimensionUnit::Millimeters {
                         return None;
                     }
@@ -1639,7 +1642,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             ));
                         }
                     }
-                    if relation.relation_type != 0 || !matches!(relation.sign, -1..=1) {
+                    if relation.relation_type != 0 || !matches!(relation.sign, -1 | 1) {
                         return None;
                     }
                     if let Some(vectors) = relation.operand_vectors {
@@ -1757,7 +1760,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 if (distance_contradicts || typed.is_none())
                     && unique_relation_id
                     && relation.relation_type == 0
-                    && matches!(relation.sign, -1..=1)
+                    && matches!(relation.sign, -1 | 1)
                 {
                     if let Some((dimension, parameter)) = dimension.as_ref() {
                         let linear = dimension.unit()

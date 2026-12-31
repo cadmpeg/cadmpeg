@@ -821,9 +821,23 @@ pub(crate) struct FeatureRelation {
 }
 
 impl FeatureRelation {
+    /// Whether the relation states an equality, which has no distance.
+    pub(crate) fn states_equality(&self) -> bool {
+        self.relation_type == 0 && self.sign == 0
+    }
+
+    /// The stored dimension selector as an index into the section's dimension
+    /// table, also when the relation takes no value from that dimension.
+    pub(crate) fn stored_dimension_ordinal(&self) -> Option<usize> {
+        usize::try_from(self.dimension_id?).ok()
+    }
+
     /// The index of the relation's dimension in the section's dimension table.
     pub(crate) fn dimension_ordinal(&self) -> Option<usize> {
-        usize::try_from(self.dimension_id?).ok()
+        if self.states_equality() {
+            return None;
+        }
+        self.stored_dimension_ordinal()
     }
 
     /// Whether this is the terminal row of a table, which relates no operands.

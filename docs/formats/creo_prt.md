@@ -4888,9 +4888,13 @@ leaves relation activity unspecified.
 When the incidence contains exactly two items whose senses resolve to section
 loci, those loci define the measured endpoints in stored order. This join is
 independent of whether the relation discriminator has a neutral typed mapping.
-A type-zero relation with sign zero, one, or `f6`, a defined `dimtab_ptr`
+A type-zero relation with sign one or `f6`, a defined `dimtab_ptr`
 selector whose dimension type is linear, and a two-locus joined incidence is
-the Euclidean distance between the joined loci. A nonempty incidence without
+the Euclidean distance between the joined loci. A type-zero relation with sign
+zero states an equality, with every operand-vector form. It has no distance and
+no dimension: its `dimtab_ptr` selector is zero or `f6`, and a selector of zero
+does not name the first dimension. When it replays no orientation incidence as
+stated below, it stays native without a dimensional parameter. A nonempty incidence without
 exactly two resolved loci remains an entity-level distance. A non-linear or
 schema-defined selected dimension does not define a neutral distance. The more
 specific operand-vector and `verhor` forms below refine that distance to
@@ -4911,8 +4915,7 @@ when the relation joins exactly one active unary type-one or type-two incidence
 on the same line, the vector point pair is that line's endpoint pair, and the
 line's independent orientation selectors agree with the incidence kind. The
 relation transfers as the joined horizontal or vertical line constraint without
-a dimensional parameter. When an unindexed sign-zero row does not satisfy those
-orientation-replay conditions, it falls through to ordinary distance transfer.
+a dimensional parameter.
 A nonzero schema-defined value remains native.
 The same locus and entity mappings apply when the joined incidence is disabled;
 the resulting distance is inactive and does not require its equation to be
@@ -4953,9 +4956,9 @@ A type-zero relation with `a=[first_point,second_point,null,1]` and
 states the axis: `[0,0,0,0]` selects section `u` and `[1,1,0,1]` selects section
 `v`. Another `b` states no axis. Sign `1` states `second-first=+value` and sign
 `f6` states `second-first=-value`, where `value` is the value of the selected
-dimension. Sign zero states `second-first=0`; its dimension selector then
-selects no distance. The form `c=[15,16,15,24]` with sign zero and no dimension
-states the same equality. A row of a dimension table that misses a declared
+dimension. Sign zero states `second-first=0`; its dimension selector selects no
+distance, as in every type-zero relation with sign zero. The form
+`c=[15,16,15,24]` with sign zero and no dimension states the same equality. A row of a dimension table that misses a declared
 dimension supplies no value. Rows that state different differences for the same
 point pair and axis define no solved coordinate. A row that names one point two
 times states no difference.
@@ -4968,9 +4971,9 @@ changes no coordinate that the section solution has, and it charges
 `section.inactive-relation-assumed` for each section that takes a coordinate
 from it.
 
-A type-zero relation with vectors `a=[first_point,second_point,null,1]`,
-`b=[0,0,0,0]` or `b=[1,1,0,1]`, and `c=[15,16,15,1]` is a
-segment-aligned linear dimension.
+A type-zero relation with sign one or `f6`, vectors
+`a=[first_point,second_point,null,1]`, `b=[0,0,0,0]` or `b=[1,1,0,1]`, and
+`c=[15,16,15,1]` is a segment-aligned linear dimension.
 Its dimension selector is a zero-based index into `dimtab_ptr`. `verhor=1`
 selects the section `u` difference and `verhor=0` selects the section `v`
 difference. The sign has the meaning above.
@@ -8045,11 +8048,19 @@ exactly at the field-group width. A raw `verhor` value of `f5` adds one field be
 The first two direction fields of a line row are the components of its unit
 direction along section `u` and `v`. A zero component states that both ends of
 the line have the same coordinate on that axis. Two zero components state no
-direction.
+direction. A component of `f6` is not zero. When neither component is zero, the
+line is oblique and its ends differ on both axes. Two `f6` components give no
+direction to the decoder.
 
 The other section rows have priority over a line direction and over the saved
 line of a section reference. A direction or a saved line that contradicts them
 supplies no coordinate and charges `section.line-evidence-contradiction`.
+When `verhor` or an orientation incidence fixes a coordinate of the line, a
+direction that fixes the other coordinate, or that is oblique, is a
+contradiction. A direction that fixes the same coordinate adds nothing. A saved
+line whose two ends differ on the fixed coordinate of its line is one
+contradiction. That coordinate comes from `verhor` or an incidence, and from the
+direction only when stored end coordinates do not contradict the direction.
 
 For line rows, `verhor = 0` constrains the line vertical in section coordinates and `verhor = 1` constrains it horizontal. Other `verhor` values are not direction selectors.
 

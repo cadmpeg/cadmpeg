@@ -294,11 +294,23 @@ fn common_point_length_refuses_a_second_relation_for_the_same_dimension() {
         .relations
         .as_mut()
         .expect("relations");
-    let mut conflicting = table.rows.first().expect("relation").clone();
-    conflicting.sign = 0;
+    let conflicting = table.rows.first().expect("relation").clone();
     table.rows.push(conflicting);
     table.declared_count = 3;
     assert_eq!(length(&scan, 42, span), None);
+    // An equality with the same stored selector has no dimension.
+    scan.features
+        .definitions
+        .first_mut()
+        .expect("section")
+        .relations
+        .as_mut()
+        .expect("relations")
+        .rows
+        .last_mut()
+        .expect("row")
+        .sign = 0;
+    assert_eq!(length(&scan, 42, span).map(NonZeroLength::get), Some(12.0));
 }
 
 #[test]

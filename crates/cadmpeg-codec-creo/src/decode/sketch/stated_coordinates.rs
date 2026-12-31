@@ -127,36 +127,102 @@ fn stated_difference(
     })
 }
 
-/// The coordinate that both ends of a line share because one component of its
-/// stored unit direction is zero.
-fn section_line_direction_fixed_coordinate(segment: &FeatureSegment) -> Option<SectionAxis> {
+/// The stored unit direction of a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineDirection {
+    /// Both ends have the same coordinate on this axis.
+    Fixes(SectionAxis),
+    /// Neither component is zero.
+    Oblique,
+}
+
+fn section_line_direction(segment: &FeatureSegment) -> Option<LineDirection> {
     if !matches!(segment.kind, FeatureSegmentKind::Line(_)) {
         return None;
     }
     match segment.directions {
-        [Some(0), Some(0), _] => None,
-        [Some(0), _, _] => Some(SectionAxis::U),
-        [_, Some(0), _] => Some(SectionAxis::V),
-        _ => None,
+        [Some(0), Some(0), _] | [None, None, _] => None,
+        [Some(0), _, _] => Some(LineDirection::Fixes(SectionAxis::U)),
+        [_, Some(0), _] => Some(LineDirection::Fixes(SectionAxis::V)),
+        _ => Some(LineDirection::Oblique),
     }
 }
 
-/// The fixed coordinates that the stored lines of the section references give
-/// to the end points of their segments.
+/// What the stored direction of a line adds to the other section rows.
+enum DirectionEvidence {
+    Nothing,
+    Equation(SectionCoordinateEquation),
+    Contradiction,
+}
+
+/// The coordinate that both ends of `segment` share, and what its stored
+/// direction adds. A contradicting direction fixes no coordinate.
+fn line_fixed_coordinate(
+    definition: &FeatureDefinition,
+    segment: &FeatureSegment,
+    stored_coordinates: &BTreeMap<SectionCoordinateVariable, f64>,
+) -> (Option<SectionAxis>, DirectionEvidence) {
+    let fixed = section_line_fixed_coordinate(definition, segment);
+    match (fixed, section_line_direction(segment)) {
+        (Some(axis), Some(direction)) if direction != LineDirection::Fixes(axis) => {
+            (fixed, DirectionEvidence::Contradiction)
+        }
+        (None, Some(LineDirection::Fixes(axis))) => {
+            let [first, second] = segment.point_ids();
+            let equation = SectionCoordinateEquation::point_difference(first, second, axis, 0.0);
+            if contradicts_stored(&equation, stored_coordinates) {
+                (None, DirectionEvidence::Contradiction)
+            } else {
+                (Some(axis), DirectionEvidence::Equation(equation))
+            }
+        }
+        _ => (fixed, DirectionEvidence::Nothing),
+    }
+}
+
+/// The equations that line directions and reference lines state.
+#[derive(Default)]
+struct LineEvidence {
+    equations: Vec<SectionCoordinateEquation>,
+    /// The external identifier of the line for each direction and each
+    /// reference line that contradicts the fixed coordinate of its line.
+    contradicting: Vec<u32>,
+}
+
+fn line_evidence(
+    definition: &FeatureDefinition,
+    segments: &[&FeatureSegment],
+    stored_coordinates: &BTreeMap<SectionCoordinateVariable, f64>,
+) -> LineEvidence {
+    let mut evidence = LineEvidence::default();
+    for segment in segments {
+        match line_fixed_coordinate(definition, segment, stored_coordinates).1 {
+            DirectionEvidence::Nothing => {}
+            DirectionEvidence::Equation(equation) => evidence.equations.push(equation),
+            DirectionEvidence::Contradiction => evidence.contradicting.push(segment.external_id),
+        }
+    }
+    append_reference_line_evidence(definition, segments, stored_coordinates, &mut evidence);
+    evidence
+}
+
+/// Append the fixed coordinates that the stored lines of the section references
+/// give to the end points of their segments.
 ///
 /// The ends of a stored line are not the ends of its segment. Only the
 /// coordinate that both stored ends share is a coordinate of the segment.
-fn reference_line_coordinates(
+fn append_reference_line_evidence(
     definition: &FeatureDefinition,
     segments: &[&FeatureSegment],
-) -> Vec<(u32, SectionAxis, f64)> {
+    stored_coordinates: &BTreeMap<SectionCoordinateVariable, f64>,
+    evidence: &mut LineEvidence,
+) {
     let (Some(table), Some(section)) = (&definition.segments, &definition.section_3d) else {
-        return Vec::new();
+        return;
     };
     let ReferencePlanes::Positional(references) = &section.reference_planes else {
-        return Vec::new();
+        return;
     };
-    let mut coordinates = Vec::new();
     for line in references.iter().filter_map(|row| row.line.as_ref()) {
         let external_id = match line.segment {
             SectionReferenceSegment::ExternalId(external_id) => external_id,
@@ -173,25 +239,28 @@ fn reference_line_coordinates(
         else {
             continue;
         };
-        let Some(axis) = section_line_fixed_coordinate(definition, segment)
-            .or_else(|| section_line_direction_fixed_coordinate(segment))
-        else {
+        let (Some(axis), _) = line_fixed_coordinate(definition, segment, stored_coordinates) else {
             continue;
         };
         let [first, second] = line.ends.map(|end| end[axis.index()]);
-        if !approximately_equal(first, second) {
-            continue;
+        if approximately_equal(first, second) {
+            evidence.equations.extend(
+                segment
+                    .point_ids()
+                    .map(|point| SectionCoordinateEquation::point_value(point, axis, first)),
+            );
+        } else {
+            evidence.contradicting.push(external_id);
         }
-        coordinates.extend(segment.point_ids().map(|point| (point, axis, first)));
     }
-    coordinates
 }
 
 /// Append the equations that line directions and reference lines state.
 ///
-/// The equations that are already there have priority. An equation that
-/// disagrees with stored coordinates, or that belongs to a group of coordinates
-/// that loses a solved value, is withdrawn with a loss.
+/// The equations that are already there have priority. A direction or a
+/// reference line that disagrees with the fixed coordinate of its line, and an
+/// equation that disagrees with stored coordinates or that belongs to a group of
+/// coordinates that loses a solved value, is left out with a loss.
 pub(super) fn append_line_evidence(
     ctx: &DecodeContext<'_>,
     definition: &FeatureDefinition,
@@ -200,25 +269,38 @@ pub(super) fn append_line_evidence(
     equations: &mut Vec<SectionCoordinateEquation>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut evidence = Vec::new();
-    for segment in segments {
-        if section_line_fixed_coordinate(definition, segment).is_some() {
-            continue;
-        }
-        if let Some(axis) = section_line_direction_fixed_coordinate(segment) {
-            let [first, second] = segment.point_ids();
-            evidence.push(SectionCoordinateEquation::point_difference(
-                first, second, axis, 0.0,
-            ));
-        }
+    let LineEvidence {
+        equations: stated,
+        contradicting,
+    } = line_evidence(definition, segments, stored_coordinates);
+    let withdrawn = append_consistent_equations(ctx, stated, stored_coordinates, equations)?;
+    let left_out = contradicting
+        .iter()
+        .map(|_| ())
+        .chain(withdrawn.iter().map(|_| ()))
+        .count();
+    if left_out > 0 {
+        losses.push(
+            crate::loss::CreoLossCode::SectionLineEvidenceContradiction.note(format!(
+                "Section definition {} at offset {} leaves out {left_out} coordinates that line directions and reference lines state, because its other rows contradict them",
+                definition.identity.id(),
+                definition.offset,
+            )),
+        );
     }
-    evidence.extend(
-        reference_line_coordinates(definition, segments)
-            .into_iter()
-            .map(|(point, axis, value)| SectionCoordinateEquation::point_value(point, axis, value)),
-    );
+    Ok(())
+}
+
+/// Append the equations of `evidence` that take no value from the solution of
+/// `equations`, and return the other ones.
+fn append_consistent_equations(
+    ctx: &DecodeContext<'_>,
+    evidence: Vec<SectionCoordinateEquation>,
+    stored_coordinates: &BTreeMap<SectionCoordinateVariable, f64>,
+    equations: &mut Vec<SectionCoordinateEquation>,
+) -> Result<Vec<SectionCoordinateEquation>, CodecError> {
     if evidence.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let (mut withdrawn, evidence): (Vec<_>, Vec<_>) = evidence
         .into_iter()
@@ -264,17 +346,7 @@ pub(super) fn append_line_evidence(
         withdrawn.extend(contradicting);
         equations.extend(kept);
     }
-    if !withdrawn.is_empty() {
-        losses.push(
-            crate::loss::CreoLossCode::SectionLineEvidenceContradiction.note(format!(
-                "Section definition {} at offset {} leaves out {} coordinates that line directions and reference lines state, because its other rows contradict them",
-                definition.identity.id(),
-                definition.offset,
-                withdrawn.len(),
-            )),
-        );
-    }
-    Ok(())
+    Ok(withdrawn)
 }
 
 /// Whether stored coordinates give every term of `equation` and refute it.
