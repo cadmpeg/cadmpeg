@@ -177,7 +177,18 @@ fn source_pair(
 }
 
 fn positions(scopes: &[DesignParameterScope], items: &[(u64, u64)]) -> Vec<(u32, u64)> {
-    let mut ordinals = std::collections::HashMap::new();
+    positions_beside(&[], scopes, items)
+}
+
+fn positions_beside(
+    placed: &[(u32, u64)],
+    scopes: &[DesignParameterScope],
+    items: &[(u64, u64)],
+) -> Vec<(u32, u64)> {
+    let mut ordinals = placed
+        .iter()
+        .map(|&(record, ordinal)| ((STREAM, record), ordinal))
+        .collect::<std::collections::HashMap<_, _>>();
     take_owner_positions(
         STREAM,
         &scopes.iter().collect::<Vec<_>>(),
@@ -193,6 +204,60 @@ fn positions(scopes: &[DesignParameterScope], items: &[(u64, u64)]) -> Vec<(u32,
         .collect::<Vec<_>>();
     taken.sort_unstable();
     taken
+}
+
+#[test]
+fn a_source_pair_scope_has_no_part_in_the_operation_of_a_repeated_owner_scope() {
+    for captured in [false, true] {
+        for (previous, state) in [(8, 9), (2, 9)] {
+            let scopes = [
+                derived(72, 2, 8, Some(50)),
+                source_pair(73, (previous, state), 50, captured),
+            ];
+            assert_eq!(grouped(&scopes), [[72]], "{captured} {previous}");
+            assert_eq!(positions(&scopes, &[(50, 0)]), [(72, 0)]);
+        }
+    }
+}
+
+#[test]
+fn the_snapshot_of_a_scope_with_a_position_moves_no_position() {
+    const RECORDS: [u32; 3] = [72, 73, 74];
+    let bit = |set: u32, at: u32| set >> at & 1 == 1;
+    for states in [[(2, 8), (8, 9), (9, 10)], [(2, 8), (2, 60), (2, 155)]] {
+        for (repeated, own) in (0..8).flat_map(|set| (0..8).map(move |own| (set, own))) {
+            let mut scopes = [0, 1, 2].map(|at| {
+                let record = RECORDS[at];
+                let (previous, state) = states[at];
+                if bit(repeated, record - RECORDS[0]) {
+                    derived(record, previous, state, Some(50))
+                } else {
+                    source_pair(record, (previous, state), 50, false)
+                }
+            });
+            let placed = RECORDS
+                .into_iter()
+                .filter(|record| bit(own, record - RECORDS[0]))
+                .map(|record| (record, u64::from(record)))
+                .collect::<Vec<_>>();
+            let before = positions_beside(&placed, &scopes, &[(50, 0)]);
+            for scope in &mut scopes {
+                if before
+                    .iter()
+                    .any(|(record, _)| *record == scope.record_index)
+                {
+                    if let Some(source) = &mut scope.derived_base_source {
+                        source.snapshot = Some(DesignDerivedBaseSnapshot { body_slot: 1 });
+                    }
+                }
+            }
+            assert_eq!(
+                positions_beside(&placed, &scopes, &[(50, 0)]),
+                before,
+                "repeated owner {repeated:03b}, own position {own:03b}, {states:?}"
+            );
+        }
+    }
 }
 
 #[test]

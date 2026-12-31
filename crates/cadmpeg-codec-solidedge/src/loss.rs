@@ -60,6 +60,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParameterExpressionUnread,
     ParameterLinkMismatch,
     ParameterDiameterAssumed,
+    ParameterDoubledDistanceAssumed,
     ObjectReadsCapped,
     FeatureStorageUnread,
     FeatureChainAssumed,
@@ -95,6 +96,8 @@ pub(crate) enum SolidEdgeLossCode {
     SketchProjectionEndsDiffer,
     SketchDimensionDrivingAssumed,
     SketchDimensionPointsAssumed,
+    SketchDimensionKindAssumed,
+    SketchDimensionReferenceAssumed,
     SketchDimensionFormulaUnread,
     SketchProxyTagAssumed,
     SketchProjectedOperandAssumed,
@@ -459,6 +462,10 @@ impl SolidEdgeLossCode {
                 "parameters.diameter-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::ParameterDoubledDistanceAssumed => (
+                "parameters.doubled-distance-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -554,6 +561,14 @@ impl SolidEdgeLossCode {
             ),
             Self::SketchDimensionPointsAssumed => (
                 "sketch.dimension-points-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchDimensionKindAssumed => (
+                "sketch.dimension-kind-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchDimensionReferenceAssumed => (
+                "sketch.dimension-reference-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SketchDimensionFormulaUnread => (
@@ -1285,6 +1300,7 @@ mod tests {
             SolidEdgeLossCode::ParameterExpressionUnread,
             SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::ParameterDiameterAssumed,
+            SolidEdgeLossCode::ParameterDoubledDistanceAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::SketchFixedPointAssumed,
             SolidEdgeLossCode::SketchProjectionEndsDiffer,

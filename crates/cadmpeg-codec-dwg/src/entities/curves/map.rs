@@ -2089,7 +2089,7 @@ fn map_ellipse(
     let span = e.end_param - e.start_param;
     let range = if !span.is_finite()
         || span.abs() <= 0.0
-        || (span.abs() - TAU).abs() <= FULL_TURN_TOL_RAD
+        || cadmpeg_ir::scalar::is_full_turn(span, FULL_TURN_TOL_RAD)
     {
         None
     } else if span > 0.0 {

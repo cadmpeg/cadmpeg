@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::word::{class_tag_at, LONG_TAG_WORD};
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -547,10 +548,7 @@ impl<'a> Instances<'a> {
         let mut named = BTreeMap::new();
         for (index, occurrence) in projection.occurrences.iter().enumerate() {
             if let (Some(owner), Some(name)) = (owners.get(&occurrence.id), &occurrence.name) {
-                named
-                    .entry((owner.id.as_str(), name.as_str()))
-                    .and_modify(|index| *index = None)
-                    .or_insert(Some(index));
+                insert_unique(&mut named, (owner.id.as_str(), name.as_str()), index);
             }
         }
         Self {

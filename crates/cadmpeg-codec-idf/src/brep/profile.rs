@@ -8,6 +8,7 @@
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::is_full_turn;
 
 use crate::parser::OutlineVertex;
 
@@ -205,7 +206,10 @@ pub(super) fn build_validated_loops(
 
         // Full-circle two-point encoding: (cx, cy, 0) then (px, py, +/-360).
         if count == 2
-            && (pts[1].included_angle_deg.abs() - 360.0).abs() <= FULL_CIRCLE_ANGLE_TOL_DEG
+            && is_full_turn(
+                pts[1].included_angle_deg.to_radians(),
+                FULL_CIRCLE_ANGLE_TOL_DEG.to_radians(),
+            )
         {
             let cx = pts[0].x * scale;
             let cy = pts[0].y * scale;
