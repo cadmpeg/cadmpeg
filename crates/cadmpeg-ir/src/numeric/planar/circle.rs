@@ -38,8 +38,9 @@ pub fn through(a: Point2, b: Point2, c: Point2) -> Option<(FinitePoint2, f64)> {
 pub fn through_3d(a: Point3, b: Point3, c: Point3) -> Option<(FinitePoint3, UnitVector3, f64)> {
     let [ab, ac] = [b.vector_from(a), c.vector_from(a)];
     let (along, length) = UnitVector3::normalized_with_length(ab)?;
-    let normal =
-        UnitVector3::normalized(along.as_raw().cross(*UnitVector3::normalized(ac)?.as_raw()))?;
+    // `normalized` takes a chord under an epsilon as no direction.
+    let (chord, _) = UnitVector3::normalized_with_length(ac)?;
+    let normal = UnitVector3::normalized(along.as_raw().cross(*chord.as_raw()))?;
     let (along, across) = (*along.as_raw(), normal.as_raw().cross(*along.as_raw()));
     let (center, radius) = through(
         Point2::new(0.0, 0.0),
