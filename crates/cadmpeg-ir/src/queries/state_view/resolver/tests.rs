@@ -942,14 +942,14 @@ fn composing_from_the_parent_alone_keeps_equal_records_and_duplicates_alike() {
     assert_ne!(text(&[point(1, 0.0)]), text(&[point(1, -0.0)]));
     assert_eq!(state.records().points.len(), 1);
 
-    // Into an empty arena the last of two records goes, also where they compare equal.
+    // Of two records that compare equal the first stays, also in an empty arena.
     let signed = [point(1, 0.0), point(1, -0.0)];
     let mut hashed = 0;
     let composed = composed_arena(&[], &HashSet::default(), &signed, &mut hashed);
-    let mut arena = SharedArena::from_slice(&[]);
+    let mut arena = SharedArena::default();
     upsert_arena(&mut arena, &mut None, &signed, &mut hashed);
     assert_eq!(text(&composed), text(&arena.to_vec()));
-    assert_eq!(text(&composed), text(&signed[1..]));
+    assert_eq!(text(&composed), text(&signed[..1]));
 
     // A composed state holds each identity once, so two of one are given to both ways directly.
     let twice = [
@@ -970,7 +970,7 @@ fn composing_from_the_parent_alone_keeps_equal_records_and_duplicates_alike() {
         let mut hashed = 0;
         let set: HashSet<&str, FastBuildHasher> = removed.iter().copied().collect();
         let composed = composed_arena(&twice, &set, &incoming, &mut hashed);
-        let mut arena = SharedArena::from_slice(&twice);
+        let mut arena = SharedArena::from_exact(twice.iter().cloned());
         let mut index = None;
         if !removed.is_empty() {
             remove_from_arena(&mut arena, &mut index, &removed, None, &mut hashed);

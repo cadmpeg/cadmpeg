@@ -237,7 +237,7 @@ impl<T: Clone> Records<T> for SharedArena<T> {
     }
 }
 
-/// `base` without the records `removed` names and with `incoming` in place of the records of
+/// `base` without the records `removed` names and with `incoming` written over the records of
 /// the same identity, new ones last: what [`remove_from_arena`] and [`upsert_arena`] make of it,
 /// in one pass over borrowed records.
 fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
@@ -246,11 +246,10 @@ fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
     incoming: &[T],
     hashed: &mut usize,
 ) -> Vec<T> {
-    let mut slots: HashMap<&str, Option<usize>, FastBuildHasher> = incoming
-        .iter()
-        .map(|record| (record.record_identity(), None))
-        .collect();
+    let written: HashSet<&str, FastBuildHasher> =
+        incoming.iter().map(ArenaRecord::record_identity).collect();
     bump_count(hashed, incoming.len());
+    let mut at: HashMap<Arc<str>, usize, FastBuildHasher> = HashMap::default();
     let mut cap = base.len();
     bump_count(&mut cap, incoming.len());
     let mut out = Vec::with_capacity(cap);
@@ -262,33 +261,20 @@ fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
                 continue;
             }
         }
-        if !slots.is_empty() {
+        if !written.is_empty() {
             bump_count(hashed, 1_usize);
             // Of several records under one identity the last one is replaced.
-            if let Some(slot) = slots.get_mut(id) {
-                *slot = Some(out.len());
+            if written.contains(id) {
+                at.insert(Arc::from(id), out.len());
             }
         }
         out.push(record.clone());
     }
-    let nothing_held = out.is_empty();
-    for record in incoming {
-        bump_count(hashed, 1_usize);
-        let Some(slot) = slots.get_mut(record.record_identity()) else {
-            continue;
-        };
-        if let Some(held) = slot.and_then(|slot| out.get_mut(slot)) {
-            // As in `upsert_arena`, a held record that compares equal stays, and of several
-            // records for an empty arena the last one holds: equal is not identical where a zero
-            // has a sign.
-            if nothing_held || *held != *record {
-                *held = record.clone();
-            }
-        } else {
-            *slot = Some(out.len());
-            out.push(record.clone());
-        }
-    }
+    bump_count(hashed, incoming.len());
+    let incoming = incoming.iter().map(Cow::Borrowed);
+    upsert_records(&mut out, &mut at, incoming, &(), |record, ()| {
+        record.record_identity()
+    });
     out.shrink_to_fit();
     out
 }
