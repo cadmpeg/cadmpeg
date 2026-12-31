@@ -282,6 +282,7 @@ fn project_points(
     let Some(Embedded {
         curve: projected,
         older_tag,
+        ..
     }) = embedded(rctx, proxy.0)
     else {
         return Ok(None);
@@ -362,6 +363,7 @@ fn project_owner_on(
     let Some(Embedded {
         curve: projected,
         older_tag,
+        ..
     }) = embedded(rctx, proxy)
     else {
         return Ok(None);
