@@ -612,26 +612,27 @@ pub(super) fn length_unit_symbol(decl: &StepLengthUnitDecl) -> Option<UnitSymbol
                 || trimmed.eq_ignore_ascii_case("inches")
                 || trimmed.eq_ignore_ascii_case("in")
             {
-                Some((UnitSymbol::In, 25.4))
+                Some(UnitSymbol::In)
             } else if trimmed.eq_ignore_ascii_case("foot")
                 || trimmed.eq_ignore_ascii_case("feet")
                 || trimmed.eq_ignore_ascii_case("ft")
             {
-                Some((UnitSymbol::Ft, 304.8))
+                Some(UnitSymbol::Ft)
             } else if trimmed.eq_ignore_ascii_case("yard")
                 || trimmed.eq_ignore_ascii_case("yards")
                 || trimmed.eq_ignore_ascii_case("yd")
             {
-                Some((UnitSymbol::Yd, 914.4))
+                Some(UnitSymbol::Yd)
             } else if trimmed.eq_ignore_ascii_case("mile")
                 || trimmed.eq_ignore_ascii_case("miles")
                 || trimmed.eq_ignore_ascii_case("mi")
             {
-                Some((UnitSymbol::Mi, 1_609_344.0))
+                Some(UnitSymbol::Mi)
             } else {
                 None
             };
-            candidate.and_then(|(symbol, expected): (UnitSymbol, f64)| {
+            candidate.and_then(|symbol| {
+                let expected = symbol.canonical().0;
                 let tol = super::EPS_GEOMETRY_READ_EXACT_GEOMETRY * expected.max(1.0);
                 ((*factor_to_mm - expected).abs() <= tol).then_some(symbol)
             })

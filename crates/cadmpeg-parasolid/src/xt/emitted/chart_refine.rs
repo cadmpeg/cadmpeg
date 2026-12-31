@@ -395,6 +395,19 @@ pub(crate) enum Support<'a, 'g, 'ctx> {
 }
 
 impl Support<'_, '_, '_> {
+    fn spine_seed(&self) -> Option<f64> {
+        match self {
+            Self::Pipe(blend) | Self::Track(blend, _) => blend.spine_seed(),
+            Self::Analytic(_) | Self::Offset { .. } => None,
+        }
+    }
+
+    fn start_from(&self, spine_seed: Option<f64>) {
+        if let Self::Pipe(blend) | Self::Track(blend, _) = self {
+            blend.start_from(spine_seed);
+        }
+    }
+
     const fn is_supported(&self) -> bool {
         match self {
             Self::Analytic(surface) | Self::Offset { base: surface, .. } => supported(surface),
@@ -427,6 +440,7 @@ fn refine_with(
     }
     let mut stored = Vec::with_capacity(points.len());
     let mut stored_seeds = Vec::with_capacity(points.len());
+    let mut spine_seeds = Vec::with_capacity(points.len());
     let mut left_points = Vec::new();
     for (index, point) in points.iter().enumerate() {
         let parameter = *knots.get(index + 1)?;
@@ -463,7 +477,16 @@ fn refine_with(
         }
         stored.push((parameter, point, tangent));
         stored_seeds.push(*refiner.seeds.borrow());
+        spine_seeds.push(supports.map(|support| support.spine_seed()));
     }
+    // A fillet that turns back on itself has a second nearest point on its far
+    // arm, so each search starts from the stored point that it leaves.
+    let start_at = |index: usize| {
+        *refiner.seeds.borrow_mut() = stored_seeds[index];
+        for (support, seed) in supports.iter().zip(spine_seeds[index]) {
+            support.start_from(seed);
+        }
+    };
     if points.first() == points.last() {
         let first = stored.first()?.1;
         stored.last_mut()?.1 = first;
@@ -499,7 +522,7 @@ fn refine_with(
         let mut reach = None;
         let mut first_departure = None;
         for to in from + 1..=last {
-            *refiner.seeds.borrow_mut() = stored_seeds[from];
+            start_at(from);
             if to == from + 1 {
                 let Some(dep) = departure(refiner, nodes[from], nodes[to], None) else {
                     break;
@@ -532,6 +555,7 @@ fn refine_with(
             }
             None => {
                 let (start, end) = (nodes[from], nodes[from + 1]);
+                start_at(from);
                 split(
                     refiner,
                     &SplitSpan {
@@ -735,6 +759,20 @@ fn point_within_supports(refiner: &Refiner<'_, '_>, point: Point3, tolerance: f6
     Some(true)
 }
 
+fn track_point(
+    blend: &BlendGeometry<'_, '_>,
+    side: usize,
+    point: Point3,
+) -> Option<(Point3, Vector3)> {
+    blend.allow_station();
+    blend.track_point(side, point)
+}
+
+fn pipe_foot(blend: &BlendGeometry<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
+    blend.allow_station();
+    blend.pipe_foot(point)
+}
+
 /// The point of the contact track of side `side` nearest `point`, or the foot
 /// on the ball's pipe where the track has no solution.
 fn track_foot(
@@ -742,9 +780,7 @@ fn track_foot(
     side: usize,
     point: Point3,
 ) -> Option<(Point3, Vector3)> {
-    blend
-        .track_point(side, point)
-        .or_else(|| blend.pipe_foot(point))
+    track_point(blend, side, point).or_else(|| pipe_foot(blend, point))
 }
 
 fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
@@ -755,7 +791,7 @@ fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
             slot,
             support,
             point,
-            |blend, _, point| blend.pipe_foot(point),
+            |blend, _, point| pipe_foot(blend, point),
         )?);
     }
     Some(distance)
@@ -962,9 +998,7 @@ fn project_with_initial_feet(
 ) -> Option<(Point3, Option<Vector3>)> {
     for support in refiner.supports {
         if let Support::Track(blend, side) = support {
-            return blend
-                .track_point(side, point)
-                .map(|(found, tangent)| (found, Some(tangent)));
+            return track_point(blend, side, point).map(|(found, tangent)| (found, Some(tangent)));
         }
     }
     let mut current = point;
@@ -1051,7 +1085,7 @@ fn support_foot(
     match support {
         Support::Analytic(surface) => surface_foot(surface),
         Support::Offset { base, distance } => offset_foot(base, surface_foot(base), distance),
-        Support::Pipe(blend) => blend.pipe_foot(point),
+        Support::Pipe(blend) => pipe_foot(blend, point),
         Support::Track(..) => None,
     }
 }

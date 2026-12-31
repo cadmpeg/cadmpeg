@@ -28,6 +28,7 @@ use cadmpeg_ir::tessellation::{
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::{CadIr, ExternalDocument};
 
+use crate::brep_lower::BrepOwner;
 use crate::globals::PrcGlobals;
 use crate::tessellation::{
     PrcFacePrimitive, PrcTess3d, PrcTess3dWire, PrcTessellationEntry, PrcTessellationSection,
@@ -65,12 +66,19 @@ pub(crate) struct LowerInput<'a> {
     pub(crate) tess_section: &'a PrcTessellationSection,
 }
 
+/// Result of lowering one file structure's globals, tree, and tessellations.
+pub(crate) struct LowerOutput {
+    pub(crate) counts: LoweredCounts,
+    pub(crate) brep_owners: Vec<BrepOwner>,
+    pub(crate) first_part_id: Option<ProductDefinitionId>,
+}
+
 /// Lowers one decoded PRC `FileStructure` into `ir`.
 pub(crate) fn lower_file_structure(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     input: &LowerInput<'_>,
-) -> Result<LoweredCounts, CodecError> {
+) -> Result<LowerOutput, CodecError> {
     let LowerInput {
         stream_idx,
         fs_idx,
@@ -89,6 +97,7 @@ pub(crate) fn lower_file_structure(
 
     let style_ids = lower_appearances(ctx, ir, stream_idx, fs_idx, globals)?;
 
+    let mut brep_owners = Vec::new();
     let mut lctx = LowerCtx {
         ctx,
         ir,
@@ -99,6 +108,7 @@ pub(crate) fn lower_file_structure(
         tree,
         tess_section,
         style_ids: &style_ids,
+        brep_owners: &mut brep_owners,
     };
 
     // 1. Lower PartDefinitions and their representation items.
@@ -144,7 +154,11 @@ pub(crate) fn lower_file_structure(
         counts.add_assign(occ_counts)?;
     }
 
-    Ok(counts)
+    Ok(LowerOutput {
+        counts,
+        brep_owners,
+        first_part_id: part_def_ids.first().cloned(),
+    })
 }
 
 fn lower_appearances(
@@ -253,6 +267,7 @@ struct LowerCtx<'a, 'b> {
     tree: &'a PrcTree,
     tess_section: &'a PrcTessellationSection,
     style_ids: &'a [Option<AppearanceId>],
+    brep_owners: &'a mut Vec<BrepOwner>,
 }
 
 fn lower_representation_item(
@@ -289,10 +304,7 @@ fn lower_representation_item(
                 )?;
             }
         }
-        PrcRepresentationItemKind::PolyBrepModel { tessellation_index }
-        | PrcRepresentationItemKind::BrepModel {
-            tessellation_index: Some(tessellation_index),
-        } => {
+        PrcRepresentationItemKind::PolyBrepModel { tessellation_index } => {
             let tess_idx = usize::try_from(*tessellation_index)
                 .map_err(|_| CodecError::Malformed("PRC tessellation index overflow".into()))?;
             let entry = lctx.tess_section.entries.get(tess_idx).ok_or_else(|| {
@@ -308,9 +320,37 @@ fn lower_representation_item(
             lower_tess_3d(lctx, part_idx, part_def_id, ri_idx, ri, mesh)?;
             counts.tessellations = checked_add(counts.tessellations, 1)?;
         }
-        PrcRepresentationItemKind::BrepModel {
-            tessellation_index: None,
-        } => {}
+        PrcRepresentationItemKind::BrepModel { tessellation_index } => {
+            let color = ri
+                .style_index
+                .and_then(|s| lctx.globals.resolve_style_color(s));
+            let appearance_id = ri
+                .style_index
+                .and_then(|s| resolve_style_appearance_id(lctx.style_ids, s));
+            lctx.brep_owners.push(BrepOwner {
+                part_def_id: part_def_id.clone(),
+                name: ri.name.clone(),
+                color,
+                visible: ri.visible,
+                appearance_id,
+            });
+            if let Some(tessellation_index) = tessellation_index {
+                let tess_idx = usize::try_from(*tessellation_index)
+                    .map_err(|_| CodecError::Malformed("PRC tessellation index overflow".into()))?;
+                let entry = lctx.tess_section.entries.get(tess_idx).ok_or_else(|| {
+                    CodecError::Malformed(format!(
+                        "PRC tessellation index {tessellation_index} out of range"
+                    ))
+                })?;
+                let PrcTessellationEntry::Mesh(mesh) = entry else {
+                    return Err(CodecError::Malformed(format!(
+                        "PRC RI {ri_idx} expects 3D mesh at tessellation index {tessellation_index}"
+                    )));
+                };
+                lower_tess_3d(lctx, part_idx, part_def_id, ri_idx, ri, mesh)?;
+                counts.tessellations = checked_add(counts.tessellations, 1)?;
+            }
+        }
         PrcRepresentationItemKind::PolyWire { tessellation_index } => {
             let tess_idx = usize::try_from(*tessellation_index).map_err(|_| {
                 CodecError::Malformed("PRC wire tessellation index overflow".into())

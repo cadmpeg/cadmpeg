@@ -4,6 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod boundary_planes;
+pub(crate) mod definitions;
+pub(crate) mod entities;
 pub(crate) mod plane_frames;
 
 use cadmpeg_core::bytes::find_from as find;
@@ -173,10 +175,10 @@ pub(crate) fn cylinders(
 ) -> Result<Vec<DatumCylinder>, CodecError> {
     let rows = crate::surface::rows(payload);
     let cache = scalar::ScalarCache::from_section(payload);
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let prototypes = crate::surface::named_prototype_records(ctx, payload, &mut refusals)?;
-    for refusal in refusals.take_records() {
-        losses.push(crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal));
+    for refusal in refusals {
+        losses.push(crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal.text));
     }
     let parameters = crate::surface::parameter_records_for_rows_cached(
         ctx,
@@ -289,13 +291,10 @@ fn active_cylinder_frame(
             continue;
         }
         let length = signed_length.abs();
-        let mut axis_indices = (0..3).filter(|index| close(spans[*index], length));
-        let Some(axis_index) = axis_indices.next() else {
+        let axis_indices = (0..3).filter(|index| close(spans[*index], length));
+        let Some(axis_index) = cadmpeg_core::decode::exactly_one(axis_indices) else {
             continue;
         };
-        if axis_indices.next().is_some() {
-            continue;
-        }
         let [first_radial, second_radial] = match axis_index {
             0 => [1, 2],
             1 => [0, 2],
@@ -397,13 +396,14 @@ fn outline_plane(
     frame: crate::surface::PositionalFrame,
 ) -> Option<DatumPlaneRecord> {
     let [x0, y0, z0, x1, y1, z1] = outline;
-    let mut axes = [(Axis::X, x0, x1), (Axis::Y, y0, y1), (Axis::Z, z0, z1)]
-        .into_iter()
-        .filter(|(_, a, b)| {
-            (a - b).abs() <= EPS_DATUM_COORDINATE_AGREEMENT * a.abs().max(b.abs()).max(1.0)
-        })
-        .map(|(axis, _, _)| axis);
-    let axis = axes.next().filter(|_| axes.next().is_none())?;
+    let equal = [(x0, x1), (y0, y1), (z0, z1)].map(|(a, b)| {
+        Some((a - b).abs() <= EPS_DATUM_COORDINATE_AGREEMENT * a.abs().max(b.abs()).max(1.0))
+    });
+    let axis = match crate::surface::sole_held_axis(equal)? {
+        0 => Axis::X,
+        1 => Axis::Y,
+        _ => Axis::Z,
+    };
     let normal = DatumPlane::new(axis, 0.0)?.normal();
     (crate::vecmath::dot(frame.axis(), normal).abs() >= 1.0 - EPS_DATUM_COORDINATE_AGREEMENT)
         .then_some(())?;

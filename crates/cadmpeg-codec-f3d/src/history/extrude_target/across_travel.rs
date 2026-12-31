@@ -155,9 +155,12 @@ pub(super) fn refuse(
     if ends_at_adjoining_faces(scope) {
         return refused;
     }
-    let Some(state) =
-        scope_selection_state(scope, input.scope_histories, input.histories, |_, _| true)
-    else {
+    let Some(state) = scope_selection_state(
+        scope,
+        input.scope_histories.of(&scope.id),
+        input.histories,
+        |_, _| true,
+    ) else {
         return refused;
     };
     let history = &input.histories[state.history];

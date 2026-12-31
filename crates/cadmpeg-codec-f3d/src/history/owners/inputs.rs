@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ids::SketchId;
 
 use super::Owned;
 use crate::design::datum::{entity_scopes::EntityScopes, work_point_input_history_state_id};
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::sketches::Sketches;
 use crate::history::scope_graph::{ScopeHistoryGraph, ScopeHistoryPredecessor};
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
@@ -181,23 +182,11 @@ pub(super) fn read(
     sketches: &Sketches,
     features: &[Owned],
     parameters: &[crate::design::parameters::Parameter],
+    scope_histories: &ScopeHistories,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<BTreeSet<usize>>, CodecError> {
     let index = Index::new(native, sketches, features);
-    let history = ScopeHistoryGraph::new(
-        &native.design_parameter_scopes,
-        &native.design_body_bindings,
-        &native.design_body_recipe_operands,
-        crate::history::edge_recipe_scope::Sources {
-            operands: &native.design_edge_operands,
-            recipes: &native.construction_recipes,
-            tags: &native.persistent_subentity_tags,
-            primary_brep: None,
-        },
-        &native.design_component_naming_spaces,
-        &native.asm_histories,
-        &native.design_feature_timelines,
-    );
+    let history = ScopeHistoryGraph::settled(native, scope_histories);
     let producers = crate::history::body_producers::BodyProducerIndex::new(native, &history);
     let entities = sketches
         .entities
@@ -376,8 +365,15 @@ mod tests {
             changes_history: true,
         };
         let mut losses = Vec::new();
-        let consumed = read(&native, &Sketches::default(), &[feature], &[], &mut losses)
-            .expect("cycle must not fail decode");
+        let consumed = read(
+            &native,
+            &Sketches::default(),
+            &[feature],
+            &[],
+            &ScopeHistories::default(),
+            &mut losses,
+        )
+        .expect("cycle must not fail decode");
         assert_eq!(consumed.len(), 1);
         assert!(losses.iter().any(|loss| {
             loss.code == crate::loss::F3dLossCode::HistoryStateUnread.kind()

@@ -20,13 +20,13 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
+use cadmpeg_ir::scalar::{Angle, InteriorAngle, PositiveLength, SlopeAngle};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use super::super::names::native;
 use super::super::read::selections::Stored;
 use super::super::swept::Context;
-use super::sizes::{ANGLE, LENGTH};
+use super::sizes::{Value, ANGLE, LENGTH};
 use super::Reader;
 use crate::brep::feature_source::FeatureSourceId;
 use crate::classification::FeatureClass;
@@ -38,12 +38,13 @@ use crate::history::literals::{
 use crate::history::parameters::EndConditionToken as Token;
 use crate::records;
 use crate::records::classify;
+use crate::resolved_features::hole_profile::SAME_ANGLE_RAD;
 use crate::resolved_features::hole_profile::{
     DrawnHole, HoleHead as Head, HoleTip, ProfileSizes, Shown,
 };
 use crate::resolved_features::holes::catalog::{EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{
-    outlined_hole, stated_recesses, thread_major_diameter, ProfileGeometry,
+    outlined_hole, stated_recesses, unique_thread_major_diameter, ProfileGeometry, ThreadMajor,
 };
 use crate::resolved_features::sketch_projection::FacePlane;
 use crate::sole::{sole, unanimous};
@@ -806,7 +807,15 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             }));
         }
         if !countersink {
-            if let Some(angle) = reader.named_size("DrillPointAngle", &ANGLE, InteriorAngle::new) {
+            let flat = reader
+                .value("DrillPointAngle", &ANGLE, Angle::new)
+                .and_then(|Value(angle)| angle)
+                .is_some_and(|angle| HoleBottom::is_flat_tip_angle(angle.get(), SAME_ANGLE_RAD));
+            if flat {
+                bore.bottom = Some(HoleBottom::Flat);
+            } else if let Some(angle) =
+                reader.named_size("DrillPointAngle", &ANGLE, InteriorAngle::new)
+            {
                 bore.bottom = Some(HoleBottom::DrillPoint {
                     angle: Some(angle),
                     depth_to: None,
@@ -1252,24 +1261,14 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let holes = holes_on_path(context, &faces);
     let hole = sole(holes.iter().copied());
     if major_diameter.is_none() {
-        let mut threads = holes
-            .into_iter()
-            .filter_map(|hole| {
+        if let ThreadMajor::One(record, major) = unique_thread_major_diameter(
+            holes,
+            |hole| {
                 let [_, sketch] = reader.hole_sketches(hole);
-                let profile = sketch
-                    .and_then(|sketch| Some((sketch, hole_profile(context, sketch)?.into_hole())));
-                let family = || context.read.hole_data(hole).family.value();
-                thread_major_diameter(hole, profile.as_ref(), family)
-            })
-            .collect::<Vec<_>>();
-        threads.dedup_by(|(later, major), (kept, shown)| {
-            let agree = major.value == shown.value;
-            if agree && later.id != kept.id {
-                shown.name = None;
-            }
-            agree
-        });
-        if let [(record, major)] = threads[..] {
+                sketch.and_then(|sketch| Some((sketch, hole_profile(context, sketch)?.into_hole())))
+            },
+            |hole| context.read.hole_data(hole).family.value(),
+        ) {
             if let Some(owner) = context.features.get(&record.id) {
                 let mut sizes = Sizes::new(&mut reader, owner);
                 major_diameter = Some(sizes.length(major));

@@ -32,6 +32,9 @@ use super::spine_samples::{closed_form_parameter, gap_squared, SpineSamples, SPI
 
 const BLEND_FIT_TOLERANCE_MM: f64 = 1.0e-5;
 const BLEND_FIT_LIMIT_MM: f64 = 1.0e-3;
+/// How far the distance of a ball's center from an edge can be from the radius
+/// where the ball rolls on that edge.
+const ROLLED_EDGE_TOLERANCE_MM: f64 = 1.0e-3;
 const SEED_SPANS: usize = 4;
 // resource-cap: MAX_SPLIT_DEPTH = 4
 const MAX_SPLIT_DEPTH: usize = 12;
@@ -103,6 +106,9 @@ type NurbsSeedEntry = (
     Option<[usize; 2]>,
 );
 
+/// The side and the index of a member, and the sign of its normal that the ball lies on.
+type MemberSideEntry = ((usize, usize), Option<f64>);
+
 type SavedNurbsSeed = (usize, usize, cadmpeg_ir::math::Point2, Option<[usize; 2]>);
 
 pub(crate) struct BlendGeometry<'a, 'ctx> {
@@ -118,6 +124,7 @@ pub(crate) struct BlendGeometry<'a, 'ctx> {
     nurbs_seeds: RefCell<Vec<NurbsSeedEntry>>,
     exact_spines: RefCell<Vec<ExactSpineEntry>>,
     exact_tracks: RefCell<Vec<ExactTrackEntry>>,
+    member_sides: RefCell<Vec<MemberSideEntry>>,
     solved_spines: &'a SolvedSpines,
     /// The samples of a spine without a closed form, once a point is inverted.
     /// `None` inside where the spine has no samples.
@@ -385,6 +392,12 @@ impl SolvedSpine {
             for (_, track) in &state.exact_tracks {
                 bytes = bytes.checked_add(exact_spine_bytes(track.as_deref())?)?;
             }
+            bytes = bytes.checked_add(u64_from_index(
+                state
+                    .member_sides
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<MemberSideEntry>())?,
+            ))?;
         }
         Some(bytes)
     }
@@ -423,6 +436,7 @@ struct BlendState {
     nurbs_seeds: Vec<SavedNurbsSeed>,
     exact_spines: Vec<ExactSpineEntry>,
     exact_tracks: Vec<ExactTrackEntry>,
+    member_sides: Vec<MemberSideEntry>,
     failure: Option<FitFailure>,
     foot_miss: Option<usize>,
 }
@@ -448,6 +462,7 @@ impl BlendState {
             nurbs_seeds,
             exact_spines: blend.exact_spines.borrow().clone(),
             exact_tracks: blend.exact_tracks.borrow().clone(),
+            member_sides: blend.member_sides.borrow().clone(),
             failure: blend.failure.get(),
             foot_miss: blend.foot_miss.get(),
         })
@@ -476,6 +491,10 @@ impl BlendState {
             .exact_tracks
             .borrow_mut()
             .clone_from(&self.exact_tracks);
+        blend
+            .member_sides
+            .borrow_mut()
+            .clone_from(&self.member_sides);
         blend.failure.set(self.failure);
         blend.foot_miss.set(self.foot_miss);
     }
@@ -486,7 +505,7 @@ fn member_nurbs_ptr(
 ) -> Option<*const cadmpeg_ir::geometry::nurbs::NurbsSurface> {
     let surface = match member {
         Side::Surface(surface) | Side::Offset { base: surface, .. } => surface,
-        Side::Blend(_) | Side::Wedge(_) => return None,
+        Side::Blend(_) | Side::Wedge(_) | Side::Edge(_) => return None,
     };
     match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
@@ -570,6 +589,8 @@ pub(crate) enum Side<'a, 'ctx> {
     },
     Blend(std::rc::Rc<BlendGeometry<'a, 'ctx>>),
     Wedge(Box<Wedge<'a>>),
+    /// A curve that the ball rolls on, held as the spine of a ball of radius zero.
+    Edge(Box<BlendGeometry<'a, 'ctx>>),
 }
 
 pub(crate) type KeyAliases<'a, 'ctx> =
@@ -601,6 +622,10 @@ impl<'a, 'ctx> Side<'a, 'ctx> {
                     key.surface_geometry(member)?;
                 }
                 key.numbers(&wedge.outside)
+            }
+            Self::Edge(edge) => {
+                key.add([4].into_iter())?;
+                key.curve(edge.spine)
             }
         }
     }
@@ -656,6 +681,33 @@ impl<'a> Wedge<'a> {
             outside,
         }))
     }
+}
+
+/// The curve `edge` as the support of a ball of radius `radius`, where the
+/// centers on `spine` lie at that distance from it (`parasolid.md` §6.5).
+pub(crate) fn rolled_edge<'a, 'ctx>(
+    ctx: &'a DecodeContext<'ctx>,
+    spine: &CurveGeometry,
+    edge: &'a CurveGeometry,
+    radius: f64,
+    points: FacePoints<'_>,
+    solved_spines: &'a SolvedSpines,
+) -> Result<Option<Side<'a, 'ctx>>, CodecError> {
+    let centers = spine_samples(ctx, spine, face_interval(ctx, spine, points)?)?;
+    let edge = BlendGeometry::with_sides(ctx, edge, [Vec::new(), Vec::new()], 0.0, solved_spines);
+    let rolls = !centers.is_empty()
+        && centers.iter().all(|center| {
+            edge.edge_foot(*center).is_some_and(|(foot, _)| {
+                (center.distance(foot) - radius).abs() <= ROLLED_EDGE_TOLERANCE_MM
+            })
+        });
+    if let Some(limit) = edge.take_refusal() {
+        return Err(limit);
+    }
+    Ok(rolls.then(|| {
+        edge.reset_seed();
+        Side::Edge(Box::new(edge))
+    }))
 }
 
 fn face_interval(
@@ -773,8 +825,10 @@ const MAX_CENTER_SOLVES: usize = 1 << 20;
 /// a nearest point on a contact track takes up to three per step.
 // resource-cap: MAX_POLYLINE_FALLBACK_SOLVES = 4
 const MAX_POLYLINE_FALLBACK_SOLVES: usize = 1 << 10;
+/// The same for a ball that rolls on another blend, whose own ball is solved
+/// again at each of those steps.
 // resource-cap: MAX_NESTED_POLYLINE_FALLBACK_SOLVES = 4
-const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 4;
+const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 16;
 const WINDOW_BOUNDARY_FRACTION: f64 = 1.0e-6;
 const MIN_CENTER_TRANSVERSALITY: f64 = 1.0e-8;
 const COINCIDENT_OFFSETS_MM: f64 = 1.0e-7;
@@ -840,6 +894,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             nurbs_seeds,
             exact_spines,
             exact_tracks,
+            // They follow from the spine and the sides, which the key holds.
+            member_sides: _,
             solved_spines: _,
             spine_samples: _,
             polyline: _,
@@ -928,6 +984,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             nurbs_seeds: RefCell::new(Vec::new()),
             exact_spines: RefCell::new(Vec::new()),
             exact_tracks: RefCell::new(Vec::new()),
+            member_sides: RefCell::new(Vec::new()),
             solved_spines,
             spine_samples: OnceCell::new(),
             polyline: SpinePolyline::of(spine),
@@ -949,6 +1006,26 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.nurbs_seeds.borrow_mut().clear();
         self.center_solves.set(0);
         self.fallback_solves.set(0);
+    }
+
+    /// The spine parameter that the next nearest-point search starts from.
+    pub(crate) fn spine_seed(&self) -> Option<f64> {
+        *self.last_parameter.borrow()
+    }
+
+    pub(crate) fn start_from(&self, spine_seed: Option<f64>) {
+        *self.last_parameter.borrow_mut() = spine_seed;
+    }
+
+    /// Allows the fallback solves of one fit to the next station, for this
+    /// ball and each ball that it rolls on.
+    pub(crate) fn allow_station(&self) {
+        self.fallback_solves.set(0);
+        for side in self.sides.iter().flatten() {
+            if let Side::Blend(blend) = side {
+                blend.allow_station();
+            }
+        }
     }
 
     fn reset_seeds(&self, blends: &[Rc<Self>]) {
@@ -1005,7 +1082,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
                             )
                     }
-                    Side::Blend(_) | Side::Wedge(_) => true,
+                    Side::Blend(_) | Side::Wedge(_) | Side::Edge(_) => true,
                 })
         })
     }
@@ -1248,6 +1325,16 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         found
     }
 
+    /// The nearest point of the spine itself and the direction from it to
+    /// `point`. The whole spine is searched each time.
+    fn edge_foot(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
+        self.reset_seed();
+        let (_, foot, _) = self.nearest_on(point, |s| self.spine_point(s))?;
+        let offset = point.vector_from(foot);
+        let length = offset.norm();
+        (length > 0.0 && length.is_finite()).then(|| (foot, offset.scale(1.0 / length)))
+    }
+
     pub(crate) fn pipe_foot(&self, point: Point3) -> Option<(Point3, cadmpeg_ir::math::Vector3)> {
         let (_, center, _) = self.nearest_on(point, |s| self.center(s))?;
         let offset = point.vector_from(center);
@@ -1468,6 +1555,13 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 foot
             }
             Side::Wedge(wedge) => Self::wedge_foot(wedge, point),
+            Side::Edge(edge) => {
+                let foot = edge.edge_foot(point);
+                if let Some(limit) = edge.take_refusal() {
+                    self.refusal.borrow_mut().get_or_insert(limit);
+                }
+                foot
+            }
         }
     }
 
@@ -1919,7 +2013,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if let Some((_, spine)) = self.exact_spines.borrow().iter().find(|(k, _)| *k == key) {
             return spine.clone();
         }
-        let solved = self.shared_spine(nurbs, self.candidates(members)?);
+        let sides = self.candidates(members)?;
+        for (slot, member) in sides.into_iter().enumerate() {
+            self.member_side(slot, member);
+        }
+        let solved = self.shared_spine(nurbs, sides);
         self.exact_spines.borrow_mut().push((key, solved.clone()));
         solved
     }
@@ -2256,8 +2354,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         while let Some((end, depth)) = stack.pop() {
             let start = *run.last()?;
             let middle = start.0.midpoint(end.0);
-            let exact = self.solve_center_with_feet(middle, members, hoisted_feet)?;
-            let err = hermite_spine_point(&[start, end], middle)?.distance(exact);
+            let mut err = 0.0_f64;
+            for fraction in CHECK_FRACTIONS {
+                let parameter = start.0 + (end.0 - start.0) * fraction;
+                let exact = self.solve_center_with_feet(parameter, members, hoisted_feet)?;
+                err = err.max(hermite_spine_point(&[start, end], parameter)?.distance(exact));
+            }
             if err <= SPINE_CACHE_TOLERANCE_MM
                 || (depth >= MAX_SPINE_CACHE_DEPTH && err <= SPINE_CACHE_LIMIT_MM)
             {
@@ -2270,6 +2372,47 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             }
         }
         Some(())
+    }
+
+    /// The sign of the normal of the surface `member` that the ball lies on, read
+    /// at the points of a polyline spine, which are stored centers. A chord between
+    /// them can run past the surface to its other side.
+    fn member_side(&self, slot: usize, member: &Side<'a, 'ctx>) -> Option<f64> {
+        let polyline = self.polyline.as_ref()?;
+        if !matches!(member, Side::Surface(_) | Side::Offset { .. }) {
+            return None;
+        }
+        let index = self.sides[slot]
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, member))?;
+        let key = (slot, index);
+        if let Some((_, side)) = self
+            .member_sides
+            .borrow()
+            .iter()
+            .find(|(known, _)| *known == key)
+        {
+            return *side;
+        }
+        let seeds = self.nurbs_seeds.take();
+        let mut side = None;
+        let mut turns = false;
+        for &center in &polyline.points {
+            let Some((foot, normal)) = self.side_normal(member, center) else {
+                continue;
+            };
+            let gap = center.vector_from(foot);
+            if (gap.norm() - self.radius).abs() > self.radius / 4.0 {
+                continue;
+            }
+            let at = normal_side(gap, normal);
+            turns |= side.is_some_and(|known: f64| known != at);
+            side = Some(at);
+        }
+        self.nurbs_seeds.replace(seeds);
+        let side = side.filter(|_| !turns);
+        self.member_sides.borrow_mut().push((key, side));
+        side
     }
 
     #[cfg(test)]
@@ -2307,6 +2450,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if solves > MAX_CENTER_SOLVES {
             return None;
         }
+        let stored_sides = [0, 1].map(|slot| self.member_side(slot, members[slot]));
         let mut current = self.spine_point(s)?;
         let mut last_step = f64::INFINITY;
         for _ in 0..MAX_CENTER_STEPS {
@@ -2323,11 +2467,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     self.foot_miss.set(Some(slot));
                     return None;
                 };
-                let side = if current.vector_from(foot).dot(normal) < 0.0 {
-                    -1.0
-                } else {
-                    1.0
-                };
+                let side = stored_sides[slot]
+                    .unwrap_or_else(|| normal_side(current.vector_from(foot), normal));
                 let offset = Point3::new(
                     foot.x + normal.x * side * self.radius,
                     foot.y + normal.y * side * self.radius,
@@ -2382,8 +2523,15 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         }
     }
 
+    /// The section at `s`. Each station allows the fallback solves anew to the
+    /// balls that this ball rolls on, because one fit has many stations.
     fn section(&self, s: f64) -> Option<SectionPoles> {
         self.foot_miss.set(None);
+        for side in self.sides.iter().flatten() {
+            if let Side::Blend(blend) = side {
+                blend.allow_station();
+            }
+        }
         let Some(center) = self.center(s) else {
             self.fail(match self.foot_miss.get() {
                 Some(side) => FitFailure::Foot { side, s },
@@ -2441,9 +2589,16 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let exact = self.section(s)?;
         let patch = hermite_patch(&start, &end);
         let mut departure: f64 = 0.0;
-        for t in CHECK_FRACTIONS {
-            let fitted = Point3::from(patch.point(0.5, t)?);
-            departure = departure.max(fitted.distance(arc_point(&exact, t)));
+        for along in CHECK_FRACTIONS {
+            let section = if along == 0.5 {
+                exact
+            } else {
+                self.section(start.0 + (end.0 - start.0) * along)?
+            };
+            for across in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let fitted = Point3::from(patch.point(along, across)?);
+                departure = departure.max(fitted.distance(arc_point(&section, across)));
+            }
         }
         if departure <= BLEND_FIT_TOLERANCE_MM
             || (depth >= MAX_SPLIT_DEPTH && departure <= BLEND_FIT_LIMIT_MM)
@@ -2474,6 +2629,15 @@ fn hermite_patch(start: &Node, end: &Node) -> BlendPatch {
     BlendPatch {
         range: [start.0, end.0],
         poles: [start.1, ahead, behind, end.1],
+    }
+}
+
+/// The sign of `normal` that `gap`, from a foot to a ball center, runs along.
+fn normal_side(gap: cadmpeg_ir::math::Vector3, normal: cadmpeg_ir::math::Vector3) -> f64 {
+    if gap.dot(normal) < 0.0 {
+        -1.0
+    } else {
+        1.0
     }
 }
 
@@ -2586,7 +2750,7 @@ fn offset_stays_on_sheet(
     }
 }
 
-const fn analytic(surface: &SurfaceGeometry) -> bool {
+pub(crate) const fn analytic(surface: &SurfaceGeometry) -> bool {
     matches!(
         surface,
         SurfaceGeometry::Solved(
@@ -2613,6 +2777,9 @@ mod tests {
     use std::rc::Rc;
 
     use super::Side;
+
+    mod rolled_edge;
+    mod stations;
 
     const EPS_PARAMETER_E9: f64 = 1.0e-9;
     const EPS_PARAMETER_E6: f64 = 1.0e-6;
@@ -4530,5 +4697,62 @@ mod tests {
             "exact_track accepted piece with error {max_err} mm > SPINE_CACHE_LIMIT_MM ({})",
             super::SPINE_CACHE_LIMIT_MM
         );
+    }
+
+    #[test]
+    fn a_blend_fit_checks_sections_between_the_midpoint_and_the_ends() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+        let floor = floor_plane();
+        let wall = wall_plane();
+        let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::new(
+                5,
+                [vec![0.0; 6], vec![1.0; 6]].concat(),
+                NurbsPoles3::Polynomial {
+                    points: [0.0, 0.2, 0.35, 0.65, 0.8, 1.0]
+                        .map(|along| Point3::new(1.0, along, 1.0))
+                        .to_vec(),
+                },
+                false,
+            )
+            .unwrap(),
+        ));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::new(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+            1.0,
+            &solved_spines,
+        )
+        .unwrap();
+        let node = |parameter| {
+            (
+                parameter,
+                geometry.section(parameter).unwrap(),
+                geometry.derivative(parameter, [0.0, 1.0]).unwrap(),
+            )
+        };
+        let (start, end) = (node(0.0), node(1.0));
+        let mut nodes = vec![start];
+        let mut error = 0.0;
+        geometry
+            .split(start, end, [0.0, 1.0], 0, &mut nodes, &mut error)
+            .unwrap();
+        assert!(nodes.len() > 2);
+        for fraction in [0.25_f64, 0.5, 0.75] {
+            let pair = nodes
+                .windows(2)
+                .find(|pair| pair[0].0 <= fraction && fraction <= pair[1].0)
+                .unwrap();
+            let patch = super::hermite_patch(&pair[0], &pair[1]);
+            let along = (fraction - pair[0].0) / (pair[1].0 - pair[0].0);
+            let point = Point3::from(patch.point(along, 0.0).unwrap());
+            let exact = fraction + fraction.powi(2) * (1.0 - fraction).powi(2) * (fraction - 0.5);
+            assert!((point.y - exact).abs() <= super::BLEND_FIT_TOLERANCE_MM);
+        }
     }
 }

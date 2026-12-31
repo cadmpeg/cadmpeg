@@ -276,7 +276,7 @@ fn open_members<'a>(
     for wave in wave_ranges(files, WAVE_ENTRIES, wave_bytes, weight) {
         let wave_files = &files[wave];
         let mut inflated = ctx
-            .fork_each_with(
+            .commit_prefix(ctx.fork_each_with(
                 ForkOptions {
                     workers,
                     max_inflight_weight: Some(wave_bytes),
@@ -290,9 +290,7 @@ fn open_members<'a>(
                         Some(None)
                     }
                 },
-            )
-            .into_iter()
-            .map_while(|fork| ctx.commit_fork(&fork).then_some(fork.value))
+            ))
             .fuse();
         for file in wave_files {
             accept(file, inflated.next().flatten())?;

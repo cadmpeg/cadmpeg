@@ -167,7 +167,9 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         "App::PropertyPythonObject" => (Family::PythonObject, "Python"),
         "App::PropertyColor" => (Family::Unknown, "PropertyColor"),
         "App::PropertyColorList" => (Family::Unknown, "ColorList"),
-        "App::PropertyMaterial" => (Family::Unknown, "PropertyMaterial"),
+        "App::PropertyMaterial" | "Materials::PropertyMaterial" => {
+            (Family::Unknown, "PropertyMaterial")
+        }
         "App::PropertyMaterialList" => (Family::Unknown, "MaterialList"),
         _ => {
             let family = match type_name {
@@ -183,8 +185,7 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
                 | "TechDraw::PropertyCosmeticVertexList"
                 | "TechDraw::PropertyGeomFormatList" => Family::List,
                 "Path::PropertyPath" => Family::String,
-                "Materials::PropertyMaterial"
-                | "Part::PropertyShapeHistory"
+                "Part::PropertyShapeHistory"
                 | "Part::PropertyFilletEdges"
                 | "Part::PropertyShapeCache" => Family::Unknown,
                 _ => return None,

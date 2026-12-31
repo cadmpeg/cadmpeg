@@ -28,7 +28,7 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NameEntry, NameTable, NativeName, TopoName};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
+    Fillet, FilletSection, FilletSet, FilletSize, ShellFeature,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
@@ -1214,18 +1214,15 @@ impl ShapesDecoder<'_, '_, '_> {
                             .cloned()
                             .unwrap_or_else(|| picked_native("edges")),
                     );
-                    FeatureOperation::Fillet(Box::new(Fillet {
-                        sets: vec![FilletSet::Edges {
-                            edges,
-                            section: FilletSection {
-                                size,
-                                ..FilletSection::new()
-                            },
-                            spine: None,
-                            hold: [None, None],
-                        }],
-                        ..Fillet::new(BlendControls::new())
-                    }))
+                    FeatureOperation::Fillet(Box::new(Fillet::single_set(FilletSet::Edges {
+                        edges,
+                        section: FilletSection {
+                            size,
+                            ..FilletSection::new()
+                        },
+                        spine: None,
+                        hold: [None, None],
+                    })))
                 } else {
                     inc_usize(&mut self.stats.damaged_steps, "damaged_steps")?;
                     inc_usize(

@@ -114,8 +114,8 @@ pub(super) fn read_fillet(
     if kind != "Part::Fillet" {
         let edges = required!(design_edges(ctx, kind, properties, links)?);
         let radius = required!(PositiveLength::from_assigned_real(required!(scalar_named(
-            ctx, properties, "Radius"
-        )?)));
+            properties, "Radius"
+        ))));
         return Ok(Some(ReadFillet { edges, radius }));
     }
     let (edges, values) = required!(part_edges(properties, entries, links)?);
@@ -140,7 +140,7 @@ pub(super) fn read_chamfer(
 ) -> Result<Option<ReadChamfer>, CodecError> {
     if kind != "Part::Chamfer" {
         let edges = required!(design_edges(ctx, kind, properties, links)?);
-        let size = required!(chamfer_size(ctx, properties)?);
+        let size = required!(chamfer_size(properties));
         let flip = kind == "PartDesign::Chamfer"
             && required!(bool_selector(ctx, properties, "FlipDirection", false)?);
         // A restore exchanges the two sides of a file older than version 1.
@@ -148,7 +148,7 @@ pub(super) fn read_chamfer(
             && program_version
                 .and_then(crate::native::freecad_program_version)
                 .is_some_and(|version| version < (1, 0))
-            && scalar_named(ctx, properties, "ChamferType")?
+            && scalar_named(properties, "ChamferType")
                 .is_some_and(|value| value.get() == 1.0 || value.get() == 2.0);
         return Ok(Some(ReadChamfer {
             edges,
@@ -180,37 +180,32 @@ pub(super) fn read_chamfer(
     }))
 }
 
-fn chamfer_size(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadChamferSize>, CodecError> {
+fn chamfer_size(properties: &[&PropertyRecord]) -> Option<ReadChamferSize> {
     let mode = match property(properties, "ChamferType") {
         None => 0,
-        Some(property) => match required!(scalar_value(ctx, property)?).get() {
+        Some(property) => match scalar_value(property)?.get() {
             value if value > -1.0 && value < 1.0 => 0,
             value if (1.0..2.0).contains(&value) => 1,
             value if (2.0..3.0).contains(&value) => 2,
-            _ => return Ok(None),
+            _ => return None,
         },
     };
-    let length = |name| -> Result<_, CodecError> {
-        Ok(scalar_named(ctx, properties, name)?.and_then(PositiveLength::from_assigned_real))
-    };
-    let first = required!(length("Size")?);
-    Ok(Some(match mode {
+    let length = |name| scalar_named(properties, name).and_then(PositiveLength::from_assigned_real);
+    let first = length("Size")?;
+    Some(match mode {
         0 => ReadChamferSize::Distance(first),
         1 => ReadChamferSize::Distances {
             first,
-            second: required!(length("Size2")?),
+            second: length("Size2")?,
         },
         _ => ReadChamferSize::DistanceAngle {
             distance: first,
-            angle: required!(scalar_named(ctx, properties, "Angle")?
+            angle: scalar_named(properties, "Angle")
                 .map(FiniteReal::get)
                 .filter(|angle| *angle > 0.0 && *angle < 180.0)
-                .and_then(|angle| InteriorAngle::new(angle.to_radians()))),
+                .and_then(|angle| InteriorAngle::new(angle.to_radians()))?,
         },
-    }))
+    })
 }
 
 fn design_edges(
@@ -258,7 +253,7 @@ pub(super) fn read_thickness(
     links: &Links<'_>,
 ) -> Result<Option<ReadThickness>, CodecError> {
     let value = required!(NonZeroLength::new(
-        required!(scalar_named(ctx, properties, "Value")?).get()
+        required!(scalar_named(properties, "Value")).get()
     ));
     let part = kind == "Part::Thickness";
     let selection = required!(property(properties, if part { "Faces" } else { "Base" }));
@@ -347,7 +342,7 @@ pub(super) fn read_draft(
             neutral_plane.map(|(_, direction)| direction),
         ),
     };
-    let angle = required!(scalar_named(ctx, properties, "Angle")?);
+    let angle = required!(scalar_named(properties, "Angle"));
     Ok(Some(ReadDraft {
         faces: ReadFaces::unresolved(links.selection(faces)),
         neutral: links.selection(neutral),

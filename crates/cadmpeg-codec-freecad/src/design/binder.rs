@@ -168,34 +168,33 @@ fn read_sub_shape(
         open_result,
         intersection,
     };
-    let mut contexts = properties
-        .iter()
-        .filter(|property| property.name == "Context");
-    let context = match contexts.next() {
-        Some(property) => {
-            let [link] = property.links() else {
-                return Ok(None);
-            };
-            if contexts.next().is_some() || property.type_name != "App::PropertyXLink" {
-                return Ok(None);
-            }
-            let path = match link.as_ref().map(LinkTarget::subelements) {
-                None | Some([]) => None,
-                Some([path]) if path.ends_with('.') => NonBlankString::new(path.clone()),
-                Some(_) => return Ok(None),
-            };
-            link.as_ref()
-                .filter(|link| link.object().is_some_and(|object| !object.is_empty()))
-                .and_then(|link| {
-                    Some(ReadBinderContext {
-                        target: target(link, links.feature_ids)?,
-                        object: NonBlankString::new(link.object()?.to_owned())?,
-                        path,
+    let context =
+        match crate::native::sole_named_property("", properties.iter().copied(), "Context") {
+            Ok(Some(property)) => {
+                let [link] = property.links() else {
+                    return Ok(None);
+                };
+                if property.type_name != "App::PropertyXLink" {
+                    return Ok(None);
+                }
+                let path = match link.as_ref().map(LinkTarget::subelements) {
+                    None | Some([]) => None,
+                    Some([path]) if path.ends_with('.') => NonBlankString::new(path.clone()),
+                    Some(_) => return Ok(None),
+                };
+                link.as_ref()
+                    .filter(|link| link.object().is_some_and(|object| !object.is_empty()))
+                    .and_then(|link| {
+                        Some(ReadBinderContext {
+                            target: target(link, links.feature_ids)?,
+                            object: NonBlankString::new(link.object()?.to_owned())?,
+                            path,
+                        })
                     })
-                })
-        }
-        None => None,
-    };
+            }
+            Ok(None) => None,
+            Err(_) => return Ok(None),
+        };
     Ok(Some(ReadSubShape {
         mode: match required!(selector("BindMode")) {
             0 => ReadBindMode::Synchronized,
@@ -204,7 +203,7 @@ fn read_sub_shape(
             _ => return Ok(None),
         },
         placement: if relative {
-            match super::integer_property(ctx, properties, "_Version")? {
+            match super::integer_property(properties, "_Version") {
                 Some(1..) => ReadBinderPlacement::Moves,
                 _ if grouped => ReadBinderPlacement::Follows,
                 _ => ReadBinderPlacement::Moves,

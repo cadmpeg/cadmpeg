@@ -156,22 +156,16 @@ fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
 
 /// An integer code. `1.0` and `1e0` are not codes.
 fn integer(node: roxmltree::Node<'_, '_>, name: &str) -> Option<i64> {
-    child(node, name)?.attribute("value")?.parse().ok()
+    crate::drawing_formats::parse_i64(child(node, name)?)
 }
 
 fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
-    let z = node.attribute("Z")?.parse::<f64>().ok()?;
-    if z != 0.0 {
-        return None;
-    }
-    FiniteVector::new([
-        node.attribute("X")?.parse().ok()?,
-        node.attribute("Y")?.parse().ok()?,
-    ])
+    let [x, y, z] = crate::drawing_formats::vector_coords(node)?;
+    (z == 0.0).then(|| FiniteVector::new([x, y]))?
 }
 
 fn boolean(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    crate::native::parse_bool(child(node, name)?.attribute("value")?)
+    crate::drawing_formats::techdraw_bool(child(node, name)?.attribute("value")?)
 }
 
 fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
@@ -180,17 +174,19 @@ fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
 }
 
 fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<DrawingCurve> {
+    use crate::drawing_formats::GeometryShape;
     let displayed = boolean(node, "Visible")?;
     let base = node;
     let geometry_type = integer(node, "GeometryType")?;
+    let (shape, base_fields, _) = crate::drawing_formats::geometry_kind(geometry_type)?;
     let expected_source = match source {
-        CurveSource::Cosmetic if geometry_type == 2 => 0,
+        CurveSource::Cosmetic if shape == GeometryShape::ArcOfCircle => 0,
         CurveSource::Cosmetic => 1,
         CurveSource::CenterLine => 2,
     };
     if integer(base, "Source")? != expected_source
         || integer(base, "ExtractType")? != 0
-        || integer(base, "GeomType")? != geometry_type
+        || integer(base, base_fields[0].name)? != geometry_type
     {
         return None;
     }
@@ -202,19 +198,19 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
     } else {
         CurveVisibility::Hidden
     };
-    let geometry = match geometry_type {
-        1 => DrawingCurveGeometry::Circle {
+    let geometry = match shape {
+        GeometryShape::Circle => DrawingCurveGeometry::Circle {
             center: point_y_down(child(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
         },
-        2 => DrawingCurveGeometry::Arc {
+        GeometryShape::ArcOfCircle => DrawingCurveGeometry::Arc {
             center: point(child(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
             start: point(child(node, "Start")?)?,
             middle: point(child(node, "Middle")?)?,
             end: point(child(node, "End")?)?,
         },
-        7 => {
+        GeometryShape::Generic => {
             let points: Vec<_> = child(node, "Points")?
                 .children()
                 .filter(|n| n.has_tag_name("Point"))
@@ -227,7 +223,6 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
                 end: point_y_down(*end)?,
             }
         }
-        _ => return None,
     };
     Some(DrawingCurve {
         visibility: Some(visibility),
@@ -239,7 +234,9 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
 
 fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<DrawingCurve> {
     let references = integer(node, "Type")?;
-    if ![0, 1, 2].contains(&integer(node, "Mode")?) || ![0, 1, 2].contains(&references) {
+    if !crate::drawing_formats::choice_in("CenterLine", "Mode", integer(node, "Mode")?)
+        || !crate::drawing_formats::choice_in("CenterLine", "Type", references)
+    {
         return None;
     }
     let mut curve = cosmetic(node, CurveSource::CenterLine)?;

@@ -9,7 +9,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
 /// Exact conversion factor from international feet to millimetres.
-pub(crate) const FEET_TO_MM: f64 = 304.8;
+pub(crate) const FEET_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Ft.canonical().0;
 
 /// Converts a scalar length in feet to millimetres.
 #[inline]

@@ -6,6 +6,10 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
+use cadmpeg_container::property_set::{
+    for_each_text_property, PID_AUTHOR, PID_COMMENTS, PID_KEYWORDS, PID_SUBJECT, PID_TITLE,
+    SUMMARY_INFORMATION,
+};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -30,9 +34,6 @@ const MAX_METADATA_VALUE_CHARS: usize = 256;
 
 // resource-cap: MAX_UTF16_LINE_CHARS = 1
 const MAX_UTF16_LINE_CHARS: usize = MAX_METADATA_VALUE_CHARS + 64;
-
-// resource-cap: MAX_OLE_STR_BYTES = 1
-const MAX_OLE_STR_BYTES: usize = MAX_METADATA_VALUE_CHARS + 1;
 
 // resource-cap: MAX_UTF16_SCAN_BYTES = 2
 const MAX_UTF16_SCAN_BYTES: usize = 256 * 1024;
@@ -614,84 +615,22 @@ fn parse_bool_flag(val: &str) -> Option<bool> {
 }
 
 /// Bounded OLE2 `\x05SummaryInformation` property-set reader for CFB wrappers.
-///
-/// Extracts standard `PID_TITLE` (2), `PID_SUBJECT` (3), `PID_AUTHOR` (4),
-/// `PID_KEYWORDS` (5), and `PID_COMMENTS` (6) LPSTR (`VT_LPSTR = 30`) values.
 fn parse_ole_summary_information(bytes: &[u8], meta: &mut PublishMetadata) {
-    // PropertySetStream header is at least 48 bytes; byte_order 0xFFFE at 0..2.
-    if bytes.len() < 48 || bytes[0] != 0xfe || bytes[1] != 0xff {
-        return;
-    }
-    let section_count = View::u32_le_at(bytes, 24).unwrap_or(0);
-    if section_count == 0 {
-        return;
-    }
-    let Some(section_offset) = View::u32_le_at(bytes, 44).and_then(|v| usize::try_from(v).ok())
-    else {
-        return;
-    };
-    let Some(section) = bytes.get(section_offset..) else {
-        return;
-    };
-    let Some(prop_count_raw) = View::u32_le_at(section, 4).and_then(|v| usize::try_from(v).ok())
-    else {
-        return;
-    };
-    let prop_count = prop_count_raw.min(MAX_OLE_PROPERTIES);
-
-    for idx in 0..prop_count {
-        let Some(offset_delta) = idx.checked_mul(8) else {
-            break;
-        };
-        let Some(entry_off) = 8usize.checked_add(offset_delta) else {
-            break;
-        };
-        let Some(pid) = View::u32_le_at(section, entry_off) else {
-            break;
-        };
-        let Some(rel_off) = entry_off
-            .checked_add(4)
-            .and_then(|off| View::u32_le_at(section, off))
-            .and_then(|v| usize::try_from(v).ok())
-        else {
-            continue;
-        };
-        let Some(vt) = View::u32_le_at(section, rel_off) else {
-            continue;
-        };
-        // VT_LPSTR (30)
-        if vt != 30 {
-            continue;
-        }
-        let Some(str_len) = rel_off
-            .checked_add(4)
-            .and_then(|off| View::u32_le_at(section, off))
-            .and_then(|v| usize::try_from(v).ok())
-        else {
-            continue;
-        };
-        let bounded_len = str_len.min(MAX_OLE_STR_BYTES);
-        let Some(str_start) = rel_off.checked_add(8) else {
-            continue;
-        };
-        let Some(str_end) = str_start.checked_add(bounded_len) else {
-            continue;
-        };
-        let Some(raw_str) = section.get(str_start..str_end) else {
-            continue;
-        };
-        let trimmed = raw_str.split(|&b| b == 0).next().unwrap_or(&[]);
-        let Ok(text) = std::str::from_utf8(trimmed) else {
-            continue;
-        };
-        let clean = sanitize_value(text);
-        match pid {
-            2 => set_if_absent(&mut meta.title, clean),
-            3 => set_if_absent(&mut meta.subject, clean),
-            4 => set_if_absent(&mut meta.author, clean),
-            5 => set_if_absent(&mut meta.keywords, clean),
-            6 => set_if_absent(&mut meta.comments, clean),
-            _ => {}
-        }
-    }
+    for_each_text_property(
+        bytes,
+        SUMMARY_INFORMATION,
+        MAX_OLE_PROPERTIES,
+        false,
+        |pid, decoded| {
+            let clean = sanitize_value(decoded);
+            match pid {
+                PID_TITLE => set_if_absent(&mut meta.title, clean),
+                PID_SUBJECT => set_if_absent(&mut meta.subject, clean),
+                PID_AUTHOR => set_if_absent(&mut meta.author, clean),
+                PID_KEYWORDS => set_if_absent(&mut meta.keywords, clean),
+                PID_COMMENTS => set_if_absent(&mut meta.comments, clean),
+                _ => {}
+            }
+        },
+    );
 }

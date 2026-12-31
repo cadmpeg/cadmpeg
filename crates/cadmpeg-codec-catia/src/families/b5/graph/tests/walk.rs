@@ -128,7 +128,10 @@ fn axis_groups_that_share_a_sheet_cost_work_linear_in_the_stream() {
     }
     let frames = object_stream_frames(&bytes).count();
     let budget = WorkBudget::new(COPIES * COPIES);
-    assert!(!select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget)).exhausted());
+    assert!(
+        !select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget), None)
+            .exhausted()
+    );
     assert!(budget.consumed() < 16 * frames);
 }
 
@@ -147,7 +150,9 @@ fn axis_groups_that_share_an_identity_with_many_sheets_exhaust_the_budget() {
         append_b5_record(&mut bytes, 0x61, 951, &counted_references(&[960]));
     }
     let budget = WorkBudget::new(COPIES * COPIES);
-    assert!(select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget)).exhausted());
+    assert!(
+        select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget), None).exhausted()
+    );
 }
 
 #[test]

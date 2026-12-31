@@ -47,7 +47,8 @@ pub(super) fn round(
 ) -> Projected {
     edge_dressup(&value.edges, value.radius, holder, stated, |edges, size| {
         FeatureOperation::Fillet(Box::new(Fillet {
-            sets: vec![FilletSet::Edges {
+            native_options,
+            ..Fillet::single_set(FilletSet::Edges {
                 edges,
                 section: FilletSection {
                     size: size.map(FilletSize::Radius),
@@ -55,9 +56,7 @@ pub(super) fn round(
                 },
                 spine: None,
                 hold: [None, None],
-            }],
-            native_options,
-            ..Fillet::new(BlendControls::default())
+            })
         }))
     })
 }

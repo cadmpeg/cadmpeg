@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic configuration-table documents and Design configuration root records.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
@@ -459,7 +460,7 @@ impl Natives {
                 &crate::history::owners::AttachInputs {
                     sketches: &crate::design::sketches::Sketches::default(),
                     parameters: &parameters,
-                    scope_histories: &std::collections::HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     inactive_outputs: &std::collections::BTreeSet::new(),
                     history_owners: &std::collections::HashMap::new(),
                 },

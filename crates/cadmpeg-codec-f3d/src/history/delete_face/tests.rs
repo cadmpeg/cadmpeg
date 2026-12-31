@@ -7,7 +7,6 @@ use cadmpeg_f3d_native::history_records::{AsmHistoricalCarrierBinding, AsmHistor
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use std::collections::HashMap;
 
 const ROLE_0X10: u64 = 0x10_0000_0000;
 
@@ -83,7 +82,7 @@ fn bind_after(
         std::slice::from_ref(&scope),
         std::slice::from_ref(group),
         std::slice::from_ref(&history),
-        &HashMap::from([(scope.id.clone(), history.id.clone())]),
+        &crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]),
         &mut withdrawals,
     );
     let codes = withdrawals.losses.into_iter().map(|loss| loss.code);

@@ -114,6 +114,16 @@ fn a_conversion_error_is_a_finding_and_a_nested_resource_limit_is_none() {
         "the namespace is invalid: native arena records: native record has an invalid owner: \
          test:native:record#child"
     );
+    assert_eq!(finding.entity, None);
+
+    let refused = crate::ids::Identity::new("test:native:record#refused").unwrap();
+    let finding = in_arena(crate::native::NativeConvertError::ReadRecord {
+        id: refused.clone(),
+        source: serde_json::from_str::<u32>("true").unwrap_err(),
+    })
+    .into_finding(rule.clone(), "the namespace is invalid")
+    .unwrap();
+    assert_eq!(finding.entity.as_deref(), Some(refused.as_str()));
 
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();

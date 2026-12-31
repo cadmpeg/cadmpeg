@@ -7,7 +7,7 @@ use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::operations::lists::{self, Entry, SketchLoops};
 use crate::loss::CreoLossCode;
 use crate::surface::unique_surface_row;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
@@ -270,33 +270,20 @@ fn owned_bodies(scan: &ContainerScan, ir: &CadIr, feature: u32) -> Vec<BodyId> {
             .and_modify(|owner| *owner = None)
             .or_insert(Some(row.feature_id));
     }
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .map(|shell| (shell.id.as_str(), shell.region.as_str()))
-        .collect::<BTreeMap<_, _>>();
-    let regions = ir
-        .geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str(), &region.body))
-        .collect::<BTreeMap<_, _>>();
+    let body_owners =
+        cadmpeg_ir::topology::owners::BodyOwners::new(&ir.geometry.regions, &ir.geometry.shells);
     let (mut own, mut foreign) = (BTreeSet::new(), BTreeSet::new());
     for face in &ir.geometry.faces {
-        let Some(body) = shells
-            .get(face.shell.as_str())
-            .and_then(|region| regions.get(region))
-        else {
+        let Some(body) = body_owners.of_face(face) else {
             continue;
         };
         let owner =
             crate::identity::numbered_identity(face.surface.as_str(), "creo:visibgeom:surface#")
                 .and_then(|id| owners.get(&id).copied().flatten());
         if owner == Some(feature) {
-            own.insert((*body).clone());
+            own.insert(body.clone());
         } else {
-            foreign.insert((*body).clone());
+            foreign.insert(body.clone());
         }
     }
     own.into_iter()

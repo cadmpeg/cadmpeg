@@ -13,7 +13,7 @@ use crate::psb;
 use super::super::super::feature_history::dimensions::{
     feature_dimension_table_complete, feature_relation_table_complete,
 };
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_DIMENSION_JOIN: f64 = 1.0e-9;
 const EPS_LENGTH_SPAN: f64 = 1.0e-9;

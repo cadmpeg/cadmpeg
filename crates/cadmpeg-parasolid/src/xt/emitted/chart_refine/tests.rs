@@ -915,3 +915,64 @@ fn a_chart_beside_a_contact_track_is_not_on_its_supports() {
         );
     }
 }
+
+#[test]
+fn a_contact_track_whose_ends_come_close_is_followed_on_its_own_arm() {
+    // A ball of radius 2 rolls 300 degrees around the corner of the floor
+    // `z = 0` and a tube of radius 10. It touches the floor on a circle of
+    // radius 8, whose two ends are nearer to each other than to its middle.
+    let floor = floor();
+    let tube = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .unwrap(),
+    ));
+    let around = |degrees: f64, z: f64| {
+        let (sine, cosine) = degrees.to_radians().sin_cos();
+        Point3::new(8.0 * cosine, 8.0 * sine, z)
+    };
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(
+        (0..=10)
+            .map(|step| around(30.0 * f64::from(step), 2.0))
+            .collect(),
+    )));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let solved_spines = SolvedSpines::default();
+    let ball = BlendGeometry::new(
+        &ctx,
+        &spine,
+        [vec![Side::Surface(&floor)], vec![Side::Surface(&tube)]],
+        2.0,
+        &solved_spines,
+    )
+    .unwrap();
+    let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(polyline(
+        (0..=7)
+            .map(|step| around(3.0 + 42.0 * f64::from(step), 0.0))
+            .collect(),
+    )));
+    let supports = [Support::Analytic(&floor), Support::Track(&ball, 0)];
+    let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
+    assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
+    let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
+    for sample in 0..=70 {
+        let at = f64::from(sample) / 10.0;
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, at))
+            .unwrap()
+            .unwrap()
+            .get();
+        assert!(point.z.abs() <= 2.0e-5, "{at}: {point:?}");
+        assert!(
+            (point.x.hypot(point.y) - 8.0).abs() <= 2.0e-5,
+            "{at}: {point:?}"
+        );
+        let near = around(3.0 + 42.0 * at, 0.0);
+        assert!(point.distance(near) < 0.5, "{at}: {point:?} {near:?}");
+    }
+}

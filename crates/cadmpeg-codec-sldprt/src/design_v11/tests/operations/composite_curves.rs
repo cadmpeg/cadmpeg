@@ -7,6 +7,7 @@ use cadmpeg_ir::design::ops::surface::CurveDefinition;
 use super::*;
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::references::ReferenceList;
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::carchive::walk_of;
 
@@ -22,6 +23,14 @@ fn composite_with(
     entities: Vec<Option<WalkedEntity>>,
     lists: Vec<Option<Vec<Option<WalkedEntity>>>>,
 ) -> Operation {
+    read(entities, lists).0
+}
+
+/// [`composite_with`], and whether the members come from the first of two different lists.
+fn read(
+    entities: Vec<Option<WalkedEntity>>,
+    lists: Vec<Option<Vec<Option<WalkedEntity>>>>,
+) -> (Operation, bool) {
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Helix1" id="5"/><Feature Name="Sheet1" id="7"/><Feature Name="Curve1" id="9"/></Keywords>"#,
         &[
@@ -44,9 +53,11 @@ fn composite_with(
     walk_of(&mut exact, &lane.id).reference_lists = lists.collect();
     let mut objects = super::super::objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
-    let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
     let feature = timeline_feature(&timeline, "Curve1");
-    feature.definition.operation.clone()
+    let assumed = SldprtLossCode::DesignCompositeCurveListAssumed.kind();
+    let assumed = typed.operations.iter().any(|note| note.code == assumed);
+    (feature.definition.operation.clone(), assumed)
 }
 
 #[test]
@@ -117,5 +128,33 @@ fn a_composite_curve_whose_lists_do_not_state_two_elements_keeps_its_kind() {
     }
     for entities in [vec![helix()], vec![helix(), helix()]] {
         assert!(matches!(composite(entities), Operation::Curve(_)));
+    }
+}
+
+#[test]
+fn a_longer_second_list_leaves_the_members_to_the_first() {
+    let side = |local| vec![74, 7, 1, 0, local];
+    let edge = |local| Some(WalkedEntity::Edge(vec![side(1), side(local)]));
+    let helix = || Some(WalkedEntity::Curve(5));
+    let members = vec![helix(), edge(2)];
+    let longer = vec![edge(3), edge(4), helix()];
+    let (operation, assumed) = read(Vec::new(), vec![Some(members.clone()), Some(longer)]);
+    let (alone, _) = read(Vec::new(), vec![Some(members)]);
+    assert!(matches!(operation, Operation::Knit(_)));
+    assert_eq!(operation, alone);
+    assert!(assumed);
+}
+
+#[test]
+fn a_composite_curve_that_stays_untyped_assumes_no_list() {
+    let helix = || Some(WalkedEntity::Curve(5));
+    let unknown = || Some(WalkedEntity::Curve(999));
+    // The first list has a member that names no feature, or one member only.
+    for members in [vec![helix(), unknown()], vec![helix()]] {
+        let mut longer = members.clone();
+        longer.push(Some(WalkedEntity::Curve(6)));
+        let (operation, assumed) = read(Vec::new(), vec![Some(members), Some(longer)]);
+        assert!(matches!(operation, Operation::Curve(_)));
+        assert!(!assumed);
     }
 }

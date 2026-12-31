@@ -163,15 +163,21 @@ pub(crate) fn array_header(
     Ok(ArrayHeader { count, class })
 }
 
+/// Skip an optional single-byte wrapper in `singles` or two-byte `f4 <sub>`
+/// wrapper with `sub` in `f4_subs`.
+pub(crate) fn skip_wrapper(view: &mut View<'_>, singles: &[u8], f4_subs: &[u8]) -> Option<()> {
+    match view.unread() {
+        [byte, ..] if singles.contains(byte) => view.skip(1),
+        [0xf4, sub, ..] if f4_subs.contains(sub) => view.skip(2),
+        _ => Some(()),
+    }
+}
+
 /// Read the header of an annotation array after an optional `f1`, `f2`, `f3`, or
 /// `f4 04`, and pass over the null elements before its first element. Return the
 /// header and the number of those null elements.
 pub(crate) fn annotation_array(view: &mut View<'_>) -> Option<(ArrayHeader, usize)> {
-    match view.unread() {
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        [0xf4, 0x04, ..] => view.skip(2)?,
-        _ => {}
-    }
+    skip_wrapper(view, &[0xf1, 0xf2, 0xf3], &[0x04])?;
     let header = array_header(view, compact).ok()?;
     let mut nulls = 0_usize;
     while view.unread().first() == Some(&0xe1) {
@@ -581,6 +587,42 @@ impl<'a> Cursor<'a> {
             false
         }
     }
+}
+
+/// Byte length of the named-record header starting at `offset` (`e0 <type<=0x24> <ident>\0`).
+pub(crate) fn named_record_length(body: &[u8], offset: usize) -> Option<usize> {
+    (body.get(offset) == Some(&token::NAMED_RECORD)).then_some(())?;
+    let field_type = *body.get(offset.checked_add(1_usize)?)?;
+    (field_type <= 0x24).then_some(())?;
+    let name = body.get(offset.checked_add(2_usize)?..)?;
+    let name_len = name.iter().take(96).position(|byte| *byte == 0)?;
+    let name = name.get(..name_len)?;
+    (!name.is_empty()
+        && name[0].is_ascii_alphabetic()
+        && name
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'(' | b')')))
+    .then_some(name_len.checked_add(3_usize)?)
+}
+
+/// First offset in `from..end` that begins a complete named-record header fitting inside `end`.
+pub(crate) fn next_named_record_header(payload: &[u8], from: usize, end: usize) -> Option<usize> {
+    let limit = end.min(payload.len());
+    let mut cursor = from;
+    while cursor < limit {
+        let offset = payload
+            .get(cursor..limit)?
+            .iter()
+            .position(|byte| *byte == token::NAMED_RECORD)?;
+        let at = cursor.checked_add(offset)?;
+        if named_record_length(payload, at)
+            .is_some_and(|length| at.checked_add(length).is_some_and(|end| end <= limit))
+        {
+            return Some(at);
+        }
+        cursor = at.checked_add(1_usize)?;
+    }
+    None
 }
 
 #[cfg(test)]

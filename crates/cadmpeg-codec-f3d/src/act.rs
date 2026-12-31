@@ -78,7 +78,7 @@ fn decode_record_frames(bytes: &[u8], meta: &MetaStream) -> Result<Vec<RecordFra
             let (tag, _) = meta.registered_tag(&registered, bytes, &frame)?;
             Ok(RecordFrame {
                 start: frame.start,
-                end: frame.end,
+                end: frame.member_end,
                 record_index: u32::try_from(frame.entity_id)
                     .map_err(|_| CodecError::malformed("F3D ACT record index exceeds u32"))?,
                 record_index_offset: frame
@@ -638,4 +638,50 @@ fn marker_value(bytes: &[u8], position: usize, frame_end: usize) -> Option<(u32,
         return None;
     }
     Some((View::u32_le_at(bytes, position.checked_add(1)?)?, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_record_frames;
+    use crate::metastream::{MetaStream, RecordIndexEntry};
+    use crate::test_support::indexed_header;
+    use cadmpeg_f3d_native::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
+
+    #[test]
+    fn secondary_record_bounds_act_record_frame_end() {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"256", 7);
+        bytes.resize(40, 0);
+        // Secondary base-class header placed inside the primary extent.
+        bytes[24..28].copy_from_slice(&3u32.to_le_bytes());
+        bytes[28..31].copy_from_slice(b"257");
+        bytes[31..35].copy_from_slice(&7u32.to_le_bytes());
+        let meta = MetaStream {
+            types: vec![SegmentTypeData {
+                byte_offset: 0,
+                type_guid: "00000000-0000-4000-8000-000000000001"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                type_guid_offset: 0,
+                base_type_guid: BaseTypeGuid::Absent,
+                version: 1,
+                version_offset: 0,
+                module: "ACT".to_owned(),
+                entities: ReferenceRun::unlocated(vec![7]),
+            }],
+            records: vec![RecordIndexEntry {
+                entity_id: 7,
+                bulk_offset: 0,
+            }],
+            secondary_records: vec![RecordIndexEntry {
+                entity_id: 7,
+                bulk_offset: 24,
+            }],
+        };
+        let frames = decode_record_frames(&bytes, &meta).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].end, 24);
+    }
 }

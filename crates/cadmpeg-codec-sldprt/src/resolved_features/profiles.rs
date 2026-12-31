@@ -65,6 +65,7 @@ use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
+use crate::carchive::reader::WalkedEntity;
 use crate::carchive::Walk;
 use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
@@ -317,6 +318,30 @@ impl ExactProfiles {
         let [first, last] =
             [span.start, span.end].map(|at| parts.partition_point(|part| part.0 < at));
         parts.get(first..last).unwrap_or_default()
+    }
+
+    /// The mold features in `span` of the lane `lane`, in stream order.
+    pub(crate) fn molds(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, Option<crate::carchive::molds::WalkedMold>)] {
+        let molds = self.slice(lane, |walk| &walk.molds);
+        let [first, last] =
+            [span.start, span.end].map(|at| molds.partition_point(|mold| mold.0 < at));
+        molds.get(first..last).unwrap_or_default()
+    }
+
+    /// The weld beads in `span` of the lane `lane`, in stream order.
+    pub(crate) fn weld_beads(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[(usize, Option<crate::carchive::references::WalkedBead>)] {
+        let beads = self.slice(lane, |walk| &walk.weld_beads);
+        let [first, last] =
+            [span.start, span.end].map(|at| beads.partition_point(|bead| bead.0 < at));
+        beads.get(first..last).unwrap_or_default()
     }
 
     pub(crate) fn lines(
@@ -877,6 +902,16 @@ impl ExactProfiles {
     pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
         let mut faces = self.walks.get(lane)?.flat_faces.iter().rev();
         faces.find(|(flat, _)| flat == name)?.1.as_ref()
+    }
+
+    /// The edges that the edge records of the edge flange `name` name, in stream order.
+    pub(crate) fn flange_edges(&self, lane: &str, name: &str) -> Option<Vec<&WalkedEntity>> {
+        let edges = self.walks.get(lane)?.flange_edges.iter();
+        let edges = edges.filter(|(flange, _)| flange == name);
+        let edges = edges
+            .map(|(_, edge)| edge.as_ref())
+            .collect::<Option<Vec<_>>>()?;
+        (!edges.is_empty()).then_some(edges)
     }
 
     pub(crate) fn thread(
@@ -4096,8 +4131,8 @@ type CircleReader = fn(&[u8], &SketchInputEntity, &[&SketchInputEntity]) -> Opti
 
 const LINE_OR_CIRCLE_READERS: [CircleReader; 7] = [
     indexed_full_circle,
-    legacy_profile_radial_circle,
     compact_profile_full_circle,
+    legacy_profile_radial_circle,
     compact_legacy_terminal_diameter_circle,
     compact_legacy_profile_full_circle,
     current_long_full_circle,
@@ -4106,8 +4141,8 @@ const LINE_OR_CIRCLE_READERS: [CircleReader; 7] = [
 
 const ARC_READERS: [CircleReader; 5] = [
     indexed_full_circle,
-    extended_dimensioned_full_circle,
     compact_profile_full_circle,
+    extended_dimensioned_full_circle,
     current_long_full_circle,
     wide_coordinate_roster_full_circle,
 ];
@@ -5263,21 +5298,18 @@ fn legacy_config_collinear_sketch(
             return None;
         };
         let negative_offset = usize::try_from(negative_curve.offset()).ok()?;
+        let negative_u =
+            super::markers::tagged_point_body(&lane.native_payload, negative_offset, false)?.get()
+                [0];
         if negative_offset
-            .checked_add(56)
-            .zip(negative_offset.checked_add(58))
+            .checked_add(66)
+            .zip(negative_offset.checked_add(74))
             .and_then(|(s, e)| lane.native_payload.get(s..e))
-            != Some(&[0x1e, 0x00])
-            || negative_offset
-                .checked_add(66)
-                .zip(negative_offset.checked_add(74))
-                .and_then(|(s, e)| lane.native_payload.get(s..e))
-                != Some(&0.0f64.to_le_bytes())
+            != Some(&0.0f64.to_le_bytes())
         {
             return None;
         }
-        let negative_u = View::f64_le_at(&lane.native_payload, negative_offset.checked_add(58)?)?;
-        if !negative_u.is_finite() || negative_u >= 0.0 {
+        if negative_u >= 0.0 {
             return None;
         }
         Some((

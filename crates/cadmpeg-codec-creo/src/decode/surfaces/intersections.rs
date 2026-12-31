@@ -12,8 +12,8 @@ use crate::decode::analytic::equations::{
     CarrierEquation, ConeEquation, CylinderEquation, SphereEquation, TorusEquation,
 };
 use crate::plane::PlaneEquation;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
+use cadmpeg_core::decode::exactly_one;
 
 use super::intersection_candidates::{
     apex_plane_cone_generators, axis_containing_plane_torus_circles, circle_candidate,
