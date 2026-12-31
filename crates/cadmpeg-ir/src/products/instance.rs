@@ -84,11 +84,15 @@ impl From<&NestedOverride> for InstanceState {
     }
 }
 
-fn owners_above<'ir>(
+fn owners_above<'ir, 'p, 'o>(
     root: &'ir ProductDefinition,
-    path: &[&Occurrence],
-    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition> + 'ir,
-) -> Option<impl Iterator<Item = (usize, Option<&'ir ProductDefinition>)> + 'ir> {
+    path: &'p [&'o Occurrence],
+    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition> + 'p,
+) -> Option<impl Iterator<Item = (usize, Option<&'ir ProductDefinition>)> + 'p>
+where
+    'ir: 'p,
+    'o: 'p,
+{
     let (_, above) = path.split_last()?;
     Some(
         std::iter::once(Some(root))
@@ -108,7 +112,7 @@ fn owners_above<'ir>(
 pub fn instance_bodies<'ir>(
     root: &'ir ProductDefinition,
     path: &[&Occurrence],
-    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition> + 'ir,
+    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition>,
 ) -> Option<&'ir [BodyId]> {
     owners_above(root, path, definition)?.find_map(|(depth, owner)| {
         owner?
@@ -125,7 +129,7 @@ pub fn instance_bodies<'ir>(
 pub fn has_instance_bodies_on<'ir>(
     root: &'ir ProductDefinition,
     path: &[&Occurrence],
-    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition> + 'ir,
+    definition: impl Fn(&ProductDefinitionId) -> Option<&'ir ProductDefinition>,
 ) -> bool {
     let Some(mut owners) = owners_above(root, path, definition) else {
         return false;
