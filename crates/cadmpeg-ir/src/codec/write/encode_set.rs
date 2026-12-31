@@ -12,7 +12,7 @@ use crate::arenas::{Arena, Seed};
 use crate::design::ids::{ContainerId, FeatureId};
 use crate::document::{CadIr, Design};
 use crate::give_up::Released;
-use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, ProductDefinitionId};
 use crate::products::{ProductDefinition, Storage};
 use crate::provenance::ExternalDocument;
 use crate::queries::history::{visit_owned_by_features, MemberOwner};

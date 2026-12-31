@@ -152,13 +152,13 @@ pub fn suppressed_in_overrides<'a, E>(
 /// each arrangement not replaced by an earlier one.
 pub fn active_arrangements<'a>(
     chain: impl IntoIterator<Item = &'a DesignConfiguration>,
-    base: Option<&'a [ArrangementId]>,
+    base: Option<&'a BTreeSet<ArrangementId>>,
     lookup: impl Fn(&ArrangementId) -> Option<&'a Arrangement>,
 ) -> Vec<&'a Arrangement> {
     let mut in_force: Vec<&Arrangement> = Vec::new();
     for named in chain
         .into_iter()
-        .map(|level| level.active_arrangements.as_slice())
+        .map(|level| &level.active_arrangements)
         .chain(base)
     {
         for id in named {

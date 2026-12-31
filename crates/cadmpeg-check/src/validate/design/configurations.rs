@@ -388,7 +388,7 @@ fn check_arrangements_in_force(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         let base = index
             .scopes
             .get(configuration.scope.as_str())
-            .map(|scope| scope.active_arrangements.as_slice());
+            .map(|scope| &scope.active_arrangements);
         let Some(chain) = index.configuration_chain(
             Some(configuration.scope.as_str()),
             Some(configuration.id.as_str()),

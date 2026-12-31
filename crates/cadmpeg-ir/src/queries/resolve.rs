@@ -77,7 +77,7 @@ impl Design {
         if base.is_some_and(|record| record.unstated.is_some()) {
             return Err(EditError::Unstated(scope.as_str().to_owned()));
         }
-        let base = base.map(|record| record.active_arrangements.as_slice());
+        let base = base.map(|record| &record.active_arrangements);
         let in_force = crate::design::configuration::active_arrangements(chain, base, |id| {
             self.arrangements
                 .iter()

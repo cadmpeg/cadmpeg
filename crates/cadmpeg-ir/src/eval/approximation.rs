@@ -642,13 +642,6 @@ impl<'a> Approximator<'a> {
         Some(SolvedSurfaceGeometry::Nurbs(fit.surface))
     }
 
-    /// Whether `face` failed trim validation on the fitted carrier of `surface`.
-    pub fn face_trim_failed(&self, surface: &str, face: &str) -> bool {
-        self.failed_trim_faces
-            .get(surface)
-            .is_some_and(|faces| faces.iter().any(|id| id == face))
-    }
-
     /// Fits `surfaces`, in the order they are expected to be asked for, on forks of the
     /// export's context and on worker threads, so that [`Self::surface`] can take each fit
     /// instead of running it.
@@ -1250,14 +1243,7 @@ impl<'ir> Approximator<'ir> {
 
     /// Read-only check for whether `face` failed trim validation on `surface`.
     pub fn face_trim_failed(&self, surface: &str, face: &str) -> bool {
-        if let Some(faces) = self.failed_trim_faces.get(surface) {
-            return faces.iter().any(|id| id == face);
-        }
-        self.ahead
-            .get(surface)
-            .and_then(|fork| fork.value.as_ref())
-            .and_then(|ahead| ahead.fit.as_ref())
-            .is_some_and(|fit| fit.failed_trim_faces.iter().any(|id| id == face))
+        self.ahead_view().face_trim_failed(surface, face)
     }
 
     /// Read-only check for a precomputed surface approximation.
@@ -2154,7 +2140,7 @@ fn trims_meet_vertices(
                             .unwrap_or((0, f64::INFINITY));
                         let last = curve_params.len() - 1;
                         let phi = 0.618_033_988_749_894_9_f64;
-                        let mut refine = |lo: f64, hi: f64| -> (f64, f64) {
+                        let refine = |lo: f64, hi: f64| -> (f64, f64) {
                             let (mut a, mut b) = (lo, hi);
                             let mut best = (init_dist, curve_params[best_idx]);
                             let probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
