@@ -1403,7 +1403,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
 
     fn has_instance_bodies_on(&self, path: &[&Occurrence]) -> bool {
         self.root_definition.is_some_and(|root| {
-            cadmpeg_ir::products::has_instance_bodies_on(root, path, |id| {
+            cadmpeg_ir::products::instance::has_instance_bodies_on(root, path, |id| {
                 self.definitions.get(id).copied()
             })
         })

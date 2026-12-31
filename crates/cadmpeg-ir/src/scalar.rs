@@ -74,7 +74,7 @@
 //! assert_eq!(Angle::from_assigned_real(value).get(), -2.5);
 //! ```
 
-mod arithmetic;
+pub mod arithmetic;
 mod intervals;
 mod products;
 #[doc(hidden)]
@@ -83,8 +83,8 @@ mod vectors;
 
 pub use arithmetic::{
     interpolate, multiply_divide, parameter_fraction, parameter_in_domain, power_of_two_bound,
-    product_quotient, reflect_parameter, reflected_knots, reverse_negated_knots,
-    scale_power_of_two, scaled_sinh_cosh, wrap_parameter,
+    product_quotient, reflect_parameter, reflected_knots, scale_power_of_two, scaled_sinh_cosh,
+    wrap_parameter,
 };
 pub use intervals::{
     DirectedParameterRange, IncreasingParameterInterval, ParameterInterval, ParameterRangeError,
@@ -138,8 +138,11 @@ impl<'de> Deserialize<'de> for FiniteBinary32 {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(f32::deserialize(deserializer)? + 0.0)
-            .ok_or_else(|| serde::de::Error::custom("FiniteBinary32 must be finite"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |v: f32| Self::new(v + 0.0),
+            "FiniteBinary32 must be finite",
+        )
     }
 }
 
@@ -220,8 +223,11 @@ impl<'de> Deserialize<'de> for UnitBinary32 {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(f32::deserialize(deserializer)? + 0.0)
-            .ok_or_else(|| serde::de::Error::custom("UnitBinary32 must be in [0, 1]"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            |v: f32| Self::new(v + 0.0),
+            "UnitBinary32 must be in [0, 1]",
+        )
     }
 }
 
@@ -320,8 +326,11 @@ macro_rules! checked_scalar {
             fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
             where D: serde::Deserializer<'de>,
             {
-                Self::new(f64::deserialize(deserializer)? + 0.0)
-                    .ok_or_else(|| serde::de::Error::custom($error))
+                cadmpeg_core::absent_key::deserialize_validated(
+                    deserializer,
+                    |value: f64| Self::new(value + 0.0),
+                    $error,
+                )
             }
         }
 

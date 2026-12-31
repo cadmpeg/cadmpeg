@@ -554,8 +554,8 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef, "configuration");
 
-mod instance;
-pub use instance::{decisive_path, has_instance_bodies_on, instance_bodies, InstanceState};
+pub mod instance;
+pub use instance::{decisive_path, instance_bodies, InstanceState};
 
 mod representation;
 pub use representation::{

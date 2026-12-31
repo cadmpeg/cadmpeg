@@ -201,7 +201,7 @@ fn extend_lanes(
 }
 
 fn reflect(knots: &mut [f64], lanes: &mut [Vec<HomogeneousPole>]) {
-    cadmpeg_ir::scalar::reverse_negated_knots(knots);
+    cadmpeg_ir::scalar::arithmetic::reverse_negated_knots(knots);
     for lane in lanes {
         lane.reverse();
     }

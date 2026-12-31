@@ -23,6 +23,8 @@ const SKETCH_CONSTRAINTS_MARKER: [u8; 6] = [0xe0, 0x18, 0x01, 0x10, 0x81, 0x01];
 const ENT_LIST_MARKER: [u8; 5] = [0xc4, 0x01, 0x0a, 0x81, 0x01];
 const ENT_ONE_MARKER: [u8; 4] = [0xc4, 0x01, 0x0a, 0x81];
 const OWNER_MARKER: [u8; 5] = [0xe0, 0x38, 0x01, 0x10, 0x81];
+const ENTITY_VERTEX_MARKER: [u8; 4] = [0xcc, 0x01, 0x17, 0x21];
+const VERTEX_OWNER_MARKER: [u8; 5] = [0xe0, 0x2c, 0x01, 0x17, 0x21];
 const DIM_REF_MARKER: [u8; 4] = [0xc4, 0x01, 0x0a, 0x61];
 const CLASS_VERSION_PREFIX: [u8; 3] = [0x04, 0x01, 0xc0];
 const DIM_VALUE_PREFIX: [u8; 5] = [0x00, 0x00, 0x80, 0xd8, 0x01];
@@ -660,23 +662,106 @@ fn resolve_vertices(
     resolved
 }
 
+/// Resolves single-vertex `CS2_vertex` objects bidirectionally linked to a
+/// projected `Point` entity (`cc 01 17 21 <vertex>` on the point and
+/// `e0 2c 01 17 21 <point>` on the vertex) without creating a duplicate helper
+/// point entity.
+fn resolve_point_vertices(
+    table: &ModelObjectTable<'_>,
+    ref_entities: &BTreeSet<usize>,
+    geom_entities: &BTreeMap<usize, GeomEntityEntry<'_>>,
+    already_bound: &BTreeMap<usize, ResolvedSketchVertex>,
+) -> BTreeMap<usize, usize> {
+    let mut point_vertices = BTreeMap::new();
+    let mut conflicted = BTreeSet::new();
+    for (&ent_idx, ent) in geom_entities {
+        if ent.kind != GeomEntityKind::Point {
+            continue;
+        }
+        let Some((ent_bytes, _)) = table.object(ent_idx) else {
+            continue;
+        };
+        let Some(ep) = find_bytes(ent_bytes, &ENTITY_VERTEX_MARKER) else {
+            continue;
+        };
+        let Some(mut at) = ep.checked_add(ENTITY_VERTEX_MARKER.len()) else {
+            continue;
+        };
+        // Skip list-form `cc 01 17 21 01 <len> ...` used by curves.
+        if ent_bytes.get(at) == Some(&0x01) {
+            continue;
+        }
+        let Some(ModelRef::Index(vertex_idx)) = read_model_ref(ent_bytes, &mut at, ent_idx) else {
+            continue;
+        };
+        if already_bound.contains_key(&vertex_idx)
+            || geom_entities.contains_key(&vertex_idx)
+            || ref_entities.contains(&vertex_idx)
+        {
+            continue;
+        }
+        let Some((v_bytes, _)) = table.object(vertex_idx) else {
+            continue;
+        };
+        let Some(vp) = find_bytes(v_bytes, &VERTEX_OWNER_MARKER) else {
+            continue;
+        };
+        let Some(mut v_at) = vp.checked_add(VERTEX_OWNER_MARKER.len()) else {
+            continue;
+        };
+        if v_bytes.get(v_at) == Some(&0x01) {
+            continue;
+        }
+        let Some(ModelRef::Index(owner_idx)) = read_model_ref(v_bytes, &mut v_at, vertex_idx)
+        else {
+            continue;
+        };
+        if owner_idx != ent_idx {
+            continue;
+        }
+        if let Some(&prev) = point_vertices.get(&vertex_idx) {
+            if prev != ent_idx {
+                point_vertices.remove(&vertex_idx);
+                conflicted.insert(vertex_idx);
+            }
+        } else if !conflicted.contains(&vertex_idx) {
+            point_vertices.insert(vertex_idx, ent_idx);
+        }
+    }
+    point_vertices
+}
+
 struct DecodeEnv<'a, 'b> {
     table: &'a ModelObjectTable<'b>,
     basis: [Vector3; 3],
     ref_entities: &'a BTreeSet<usize>,
     geom_entities: &'a BTreeMap<usize, GeomEntityEntry<'a>>,
     vertices: &'a BTreeMap<usize, ResolvedSketchVertex>,
+    point_vertices: &'a BTreeMap<usize, usize>,
     vertex_owners: &'a BTreeMap<usize, BTreeSet<usize>>,
     length_scale: f64,
     tolerances: &'a Tolerances,
 }
 
-impl DecodeEnv<'_, '_> {
+impl<'a> DecodeEnv<'a, '_> {
+    fn resolve_point_entity(&self, idx: usize) -> Option<&'a GeomEntityEntry<'a>> {
+        let &ent_idx = self.point_vertices.get(&idx)?;
+        self.geom_entities
+            .get(&ent_idx)
+            .filter(|e| e.kind == GeomEntityKind::Point)
+    }
+
     fn entity_shape(&self, idx: usize) -> Option<(ResolvedConstraintOperand, Shape)> {
         if let Some(v) = self.vertices.get(&idx) {
             return Some((
                 ResolvedConstraintOperand::Vertex(v.object_id),
                 Shape::of_planar(&PlanarCurve::Point(v.point))?,
+            ));
+        }
+        if let Some(ent) = self.resolve_point_entity(idx) {
+            return Some((
+                ResolvedConstraintOperand::Entity(ent.object_id),
+                Shape::of_planar(ent.curve)?,
             ));
         }
         if let Some(ent) = self.geom_entities.get(&idx) {
@@ -693,6 +778,12 @@ impl DecodeEnv<'_, '_> {
             return Some((
                 ResolvedConstraintOperand::Vertex(v.object_id),
                 Shape::of_planar(&PlanarCurve::Point(v.point))?,
+            ));
+        }
+        if let Some(ent) = self.resolve_point_entity(idx) {
+            return Some((
+                ResolvedConstraintOperand::Entity(ent.object_id),
+                Shape::of_planar(ent.curve)?,
             ));
         }
         if let Some(ent) = self.geom_entities.get(&idx) {
@@ -847,6 +938,10 @@ fn decode_geo_constraint(
             if env.ref_entities.contains(r) {
                 ConstraintOutcome::Internal
             } else if let Some(ent) = env.geom_entities.get(r) {
+                ConstraintOutcome::Decoded(ResolvedConstraintKind::Fixed(
+                    ResolvedConstraintOperand::Entity(ent.object_id),
+                ))
+            } else if let Some(ent) = env.resolve_point_entity(*r) {
                 ConstraintOutcome::Decoded(ResolvedConstraintKind::Fixed(
                     ResolvedConstraintOperand::Entity(ent.object_id),
                 ))
@@ -1426,12 +1521,14 @@ pub(super) fn parse_sketch_constraints(
             tol: tolerances.linear.get(),
         },
     );
+    let point_vertices = resolve_point_vertices(table, ref_entities, geom_entities, &vertices);
     let env = DecodeEnv {
         table,
         basis,
         ref_entities,
         geom_entities,
         vertices: &vertices,
+        point_vertices: &point_vertices,
         vertex_owners: &vertex_owners,
         length_scale,
         tolerances,

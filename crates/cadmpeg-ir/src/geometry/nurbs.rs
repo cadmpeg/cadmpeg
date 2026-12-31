@@ -161,7 +161,7 @@ impl KnotVector {
     }
 
     pub(super) fn reverse_negated(&mut self) {
-        crate::scalar::reverse_negated_knots(&mut self.0);
+        crate::scalar::arithmetic::reverse_negated_knots(&mut self.0);
     }
 
     pub(super) fn reverse_reflected(&mut self, start: FiniteReal, end: FiniteReal) -> Option<()> {

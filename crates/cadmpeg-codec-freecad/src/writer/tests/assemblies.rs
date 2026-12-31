@@ -502,8 +502,8 @@ fn instance_body_overrides_are_named_in_export_losses() {
     ir.model.product_definitions[0]
         .instance_bodies
         .push(InstanceBodies {
-            occurrence: path,
             bodies: vec![body],
+            ..InstanceBodies::new(path)
         });
     let (_, report) = write(&ir);
     assert!(

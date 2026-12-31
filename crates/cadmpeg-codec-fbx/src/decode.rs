@@ -17,7 +17,7 @@ use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind,
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{
     CadIr, ContainerKind, ContainerSummary, ExternalDocument, SourceFidelity, SourceMeta,
@@ -25,7 +25,13 @@ use cadmpeg_ir::{
 
 use crate::ast::{clean_object_name, FbxDocument, FbxNode, FbxProperty};
 use crate::detect::{self, FbxProbe};
+use crate::layers::{self, FbxMeshLayers, TriangulatedFace};
 use crate::loss::FbxLossCode;
+use crate::materials::{
+    self, FbxMaterial, FbxTexture, FbxVideo, MaterialScene, MaterialTextureLink,
+    TessMaterialBinding, MAX_FBX_MATERIALS, MAX_FBX_TEXTURES, MAX_FBX_VIDEOS,
+};
+use crate::nurbs::{self, FbxNurbsGeometry, NurbsEmitEnv};
 use crate::{ascii, binary};
 
 /// Default FBX `UnitScaleFactor` in centimeters (1 FBX unit = 1 cm = 10 mm).
@@ -84,6 +90,7 @@ struct FbxGeometryMesh {
     name: String,
     vertices: Vec<[f64; 3]>,
     polygon_vertex_indices: Vec<i32>,
+    layers: FbxMeshLayers,
 }
 
 struct FbxModelNode {
@@ -93,8 +100,15 @@ struct FbxModelNode {
     lcl_translation: [f64; 3],
     lcl_rotation: [f64; 3],
     lcl_scaling: [f64; 3],
+    rotation_offset: [f64; 3],
+    rotation_pivot: [f64; 3],
     pre_rotation: Option<[f64; 3]>,
     post_rotation: Option<[f64; 3]>,
+    scaling_offset: [f64; 3],
+    scaling_pivot: [f64; 3],
+    geometric_translation: [f64; 3],
+    geometric_rotation: [f64; 3],
+    geometric_scaling: [f64; 3],
     rotation_order: i32,
     visible: Option<bool>,
 }
@@ -102,7 +116,7 @@ struct FbxModelNode {
 #[derive(Debug, Default)]
 struct UnloweredInventory {
     nurbs_subd: usize,
-    material_texture: usize,
+    unsupported_material_nodes: usize,
     deformer: usize,
     animation: usize,
     light_camera: usize,
@@ -112,9 +126,15 @@ struct FbxScene {
     header: HeaderInfo,
     globals: GlobalSettingsInfo,
     geometries: Vec<FbxGeometryMesh>,
+    nurbs: Vec<FbxNurbsGeometry>,
+    materials: Vec<FbxMaterial>,
+    textures: Vec<FbxTexture>,
+    videos: Vec<FbxVideo>,
     models: Vec<FbxModelNode>,
     /// `(child_id, parent_id)` from `Connections` (`C: "OO", child, parent`).
     oo_connections: Vec<(i64, i64)>,
+    /// `(child_id, parent_id, property_name)` from `Connections` (`C: "OP", child, parent, prop`).
+    op_connections: Vec<(i64, i64, String)>,
     inventory: UnloweredInventory,
     scan_capped: bool,
 }
@@ -234,9 +254,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let mut ir = CadIr::empty();
 
     let has_model_content = !scene.geometries.is_empty()
+        || !scene.nurbs.is_empty()
         || !scene.models.is_empty()
+        || !scene.materials.is_empty()
+        || !scene.textures.is_empty()
+        || !scene.videos.is_empty()
         || scene.inventory.nurbs_subd > 0
-        || scene.inventory.material_texture > 0
+        || scene.inventory.unsupported_material_nodes > 0
         || scene.inventory.deformer > 0
         || scene.inventory.animation > 0
         || scene.inventory.light_camera > 0;
@@ -532,8 +556,13 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
     let header = extract_header(doc);
     let globals = extract_global_settings(doc);
     let mut geometries = Vec::new();
+    let mut nurbs = Vec::new();
+    let mut materials = Vec::new();
+    let mut textures = Vec::new();
+    let mut videos = Vec::new();
     let mut models = Vec::new();
     let mut oo_connections = Vec::new();
+    let mut op_connections = Vec::new();
     let mut inventory = UnloweredInventory::default();
     let mut scan_capped = false;
 
@@ -562,15 +591,33 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         continue;
                     };
                     let subclass_lower = subclass.to_ascii_lowercase();
+                    if subclass_lower == "nurbscurve" {
+                        if nurbs.len() >= MAX_SCENE_GEOMETRIES {
+                            scan_capped = true;
+                            continue;
+                        }
+                        if let Some(parsed) = nurbs::parse_nurbs_curve(obj, fbx_id, name) {
+                            nurbs.push(parsed);
+                        } else {
+                            bump_inventory(&mut inventory.nurbs_subd, 1, &mut scan_capped);
+                        }
+                        continue;
+                    }
+                    if subclass_lower == "nurbssurface" {
+                        if nurbs.len() >= MAX_SCENE_GEOMETRIES {
+                            scan_capped = true;
+                            continue;
+                        }
+                        if let Some(parsed) = nurbs::parse_nurbs_surface(obj, fbx_id, name) {
+                            nurbs.push(parsed);
+                        } else {
+                            bump_inventory(&mut inventory.nurbs_subd, 1, &mut scan_capped);
+                        }
+                        continue;
+                    }
                     if matches!(
                         subclass_lower.as_str(),
-                        "nurbs"
-                            | "nurbscurve"
-                            | "nurbssurface"
-                            | "subdiv"
-                            | "patch"
-                            | "trimnurbssurface"
-                            | "boundary"
+                        "nurbs" | "subdiv" | "patch" | "trimnurbssurface" | "boundary"
                     ) {
                         bump_inventory(&mut inventory.nurbs_subd, 1, &mut scan_capped);
                         continue;
@@ -640,8 +687,22 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         find_vec3_property(obj, "Lcl Rotation").unwrap_or([0.0, 0.0, 0.0]);
                     let lcl_scaling =
                         find_vec3_property(obj, "Lcl Scaling").unwrap_or([1.0, 1.0, 1.0]);
+                    let rotation_offset =
+                        find_vec3_property(obj, "RotationOffset").unwrap_or([0.0, 0.0, 0.0]);
+                    let rotation_pivot =
+                        find_vec3_property(obj, "RotationPivot").unwrap_or([0.0, 0.0, 0.0]);
                     let pre_rotation = find_vec3_property(obj, "PreRotation");
                     let post_rotation = find_vec3_property(obj, "PostRotation");
+                    let scaling_offset =
+                        find_vec3_property(obj, "ScalingOffset").unwrap_or([0.0, 0.0, 0.0]);
+                    let scaling_pivot =
+                        find_vec3_property(obj, "ScalingPivot").unwrap_or([0.0, 0.0, 0.0]);
+                    let geometric_translation =
+                        find_vec3_property(obj, "GeometricTranslation").unwrap_or([0.0, 0.0, 0.0]);
+                    let geometric_rotation =
+                        find_vec3_property(obj, "GeometricRotation").unwrap_or([0.0, 0.0, 0.0]);
+                    let geometric_scaling =
+                        find_vec3_property(obj, "GeometricScaling").unwrap_or([1.0, 1.0, 1.0]);
                     let rotation_order = find_i32_property(obj, "RotationOrder").unwrap_or(0);
                     let visible = find_fbx_property(obj, "Visibility")
                         .and_then(|vals| vals.first())
@@ -659,15 +720,74 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         lcl_translation,
                         lcl_rotation,
                         lcl_scaling,
+                        rotation_offset,
+                        rotation_pivot,
                         pre_rotation,
                         post_rotation,
+                        scaling_offset,
+                        scaling_pivot,
+                        geometric_translation,
+                        geometric_rotation,
+                        geometric_scaling,
                         rotation_order,
                         visible,
                     });
                 }
-                "Material" | "Texture" | "Video" | "LayeredTexture" | "Implementation"
-                | "BindingTable" => {
-                    bump_inventory(&mut inventory.material_texture, 1, &mut scan_capped);
+                "Material" => {
+                    let Some((fbx_id, name, _subclass)) =
+                        parse_object_header(obj, &mut next_synthetic_id)
+                    else {
+                        scan_capped = true;
+                        continue;
+                    };
+                    if materials.len() >= MAX_FBX_MATERIALS {
+                        scan_capped = true;
+                        continue;
+                    }
+                    materials.push(materials::extract_material(
+                        obj,
+                        fbx_id,
+                        name,
+                        find_fbx_property,
+                    ));
+                }
+                "Texture" => {
+                    let Some((fbx_id, name, _subclass)) =
+                        parse_object_header(obj, &mut next_synthetic_id)
+                    else {
+                        scan_capped = true;
+                        continue;
+                    };
+                    if textures.len() >= MAX_FBX_TEXTURES {
+                        scan_capped = true;
+                        continue;
+                    }
+                    textures.push(materials::extract_texture(
+                        obj,
+                        fbx_id,
+                        name,
+                        find_fbx_property,
+                    ));
+                }
+                "Video" => {
+                    let Some((fbx_id, name, _subclass)) =
+                        parse_object_header(obj, &mut next_synthetic_id)
+                    else {
+                        scan_capped = true;
+                        continue;
+                    };
+                    if videos.len() >= MAX_FBX_VIDEOS {
+                        scan_capped = true;
+                        continue;
+                    }
+                    videos.push(materials::extract_video(obj, fbx_id, name));
+                }
+                "LayeredTexture" | "Implementation" | "BindingTable" => {
+                    bump_inventory(
+                        &mut inventory.unsupported_material_nodes,
+                        1,
+                        &mut scan_capped,
+                    );
                 }
                 "Deformer" | "SubDeformer" | "Pose" => {
                     bump_inventory(&mut inventory.deformer, 1, &mut scan_capped);
@@ -701,9 +821,6 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                 continue;
             }
             let conn_type = conn.properties.first().and_then(FbxProperty::as_str);
-            if conn_type != Some("OO") {
-                continue;
-            }
             let child_id = conn.properties.get(1).and_then(|prop| {
                 prop.as_i64()
                     .or_else(|| prop.as_str().and_then(|s| v6_name_to_id.get(s).copied()))
@@ -719,8 +836,21 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                     })
                 })
             });
-            if let (Some(c), Some(p)) = (child_id, parent_id) {
-                oo_connections.push((c, p));
+            let (Some(c), Some(p)) = (child_id, parent_id) else {
+                continue;
+            };
+            match conn_type {
+                Some("OO") => oo_connections.push((c, p)),
+                Some("OP") => {
+                    let prop_name = conn
+                        .properties
+                        .get(3)
+                        .and_then(FbxProperty::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    op_connections.push((c, p, prop_name));
+                }
+                _ => {}
             }
         }
     }
@@ -729,8 +859,13 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
         header,
         globals,
         geometries,
+        nurbs,
+        materials,
+        textures,
+        videos,
         models,
         oo_connections,
+        op_connections,
         inventory,
         scan_capped,
     }
@@ -807,11 +942,14 @@ fn extract_geometry_mesh(
         vertices.push([chunk[0], chunk[1], chunk[2]]);
     }
 
+    let layers = layers::extract_mesh_layers(node);
+
     Some(FbxGeometryMesh {
         fbx_id,
         name,
         vertices,
         polygon_vertex_indices: raw_indices,
+        layers,
     })
 }
 
@@ -820,12 +958,6 @@ fn emit_inventory_losses(inventory: &UnloweredInventory, losses: &mut Vec<LossNo
         losses.push(FbxLossCode::NurbsSubdNotTransferred.note(format!(
             "FBX scene contains {} NURBS/SubD/Patch geometry object(s) not lowered in L0",
             inventory.nurbs_subd
-        )));
-    }
-    if inventory.material_texture > 0 {
-        losses.push(FbxLossCode::MaterialTextureNotTransferred.note(format!(
-            "FBX scene contains {} material/texture/video object(s) not lowered to CADIR appearances",
-            inventory.material_texture
         )));
     }
     if inventory.deformer > 0 {
@@ -854,11 +986,72 @@ fn lower_scene(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    if scene.models.is_empty() && scene.geometries.is_empty() {
+    if scene.models.is_empty()
+        && scene.geometries.is_empty()
+        && scene.nurbs.is_empty()
+        && scene.materials.is_empty()
+        && scene.textures.is_empty()
+        && scene.videos.is_empty()
+        && scene.inventory.unsupported_material_nodes == 0
+    {
         return Ok(());
     }
 
     let scale_to_mm = scene.globals.unit_scale_cm * CM_TO_MM;
+
+    // Lower materials, textures, and embedded videos first so bindings can reference them.
+    let mat_ids: BTreeSet<i64> = scene.materials.iter().map(|m| m.fbx_id).collect();
+    let tex_ids: BTreeSet<i64> = scene.textures.iter().map(|t| t.fbx_id).collect();
+    let vid_ids: BTreeSet<i64> = scene.videos.iter().map(|v| v.fbx_id).collect();
+
+    let mut model_materials: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    let mut tex_to_material: Vec<MaterialTextureLink> = Vec::new();
+    let mut video_to_texture: Vec<(i64, i64)> = Vec::new();
+
+    for &(child_id, parent_id) in &scene.oo_connections {
+        if mat_ids.contains(&child_id) {
+            let list = model_materials.entry(parent_id).or_default();
+            if !list.contains(&child_id) {
+                list.push(child_id);
+            }
+        } else if tex_ids.contains(&child_id) && mat_ids.contains(&parent_id) {
+            tex_to_material.push(MaterialTextureLink {
+                texture_id: child_id,
+                material_id: parent_id,
+                slot: "DiffuseColor".to_owned(),
+            });
+        } else if vid_ids.contains(&child_id) && tex_ids.contains(&parent_id) {
+            video_to_texture.push((child_id, parent_id));
+        }
+    }
+    for (child_id, parent_id, prop_name) in &scene.op_connections {
+        if tex_ids.contains(child_id) && mat_ids.contains(parent_id) {
+            tex_to_material.push(MaterialTextureLink {
+                texture_id: *child_id,
+                material_id: *parent_id,
+                slot: prop_name.clone(),
+            });
+        }
+    }
+
+    let mat_scene = MaterialScene {
+        materials: &scene.materials,
+        textures: &scene.textures,
+        videos: &scene.videos,
+        tex_to_material: &tex_to_material,
+        video_to_texture: &video_to_texture,
+        unsupported_material_nodes: scene.inventory.unsupported_material_nodes,
+    };
+    let mat_to_appearance = materials::lower_materials_and_assets(ctx, &mat_scene, ir, losses)?;
+
+    if scene.models.is_empty()
+        && scene.geometries.is_empty()
+        && scene.nurbs.is_empty()
+        && ir.model.appearances.is_empty()
+        && ir.model.assets.is_empty()
+    {
+        return Ok(());
+    }
 
     let root_id = ProductDefinitionId::mint("fbx:model:product#root")
         .map_err(|error| CodecError::malformed(format_args!("fbx root product id: {error}")))?;
@@ -874,11 +1067,16 @@ fn lower_scene(
     for (idx, geom) in scene.geometries.iter().enumerate() {
         geom_by_id.entry(geom.fbx_id).or_insert(idx);
     }
+    let mut nurbs_by_id: BTreeMap<i64, usize> = BTreeMap::new();
+    for (idx, item) in scene.nurbs.iter().enumerate() {
+        nurbs_by_id.entry(item.fbx_id()).or_insert(idx);
+    }
 
     // Resolve OO connections:
-    // - Geometry -> Model(s)
+    // - Geometry / NURBS -> Model(s)
     // - Model -> Parent Model(s) (or Root = 0)
     let mut geom_to_models: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    let mut nurbs_to_models: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     let mut model_parents: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     let mut model_has_children: BTreeSet<i64> = BTreeSet::new();
     let mut model_has_geom: BTreeSet<i64> = BTreeSet::new();
@@ -886,6 +1084,12 @@ fn lower_scene(
     for &(child_id, parent_id) in &scene.oo_connections {
         if geom_by_id.contains_key(&child_id) && model_by_id.contains_key(&parent_id) {
             let owners = geom_to_models.entry(child_id).or_default();
+            if !owners.contains(&parent_id) {
+                owners.push(parent_id);
+            }
+            model_has_geom.insert(parent_id);
+        } else if nurbs_by_id.contains_key(&child_id) && model_by_id.contains_key(&parent_id) {
+            let owners = nurbs_to_models.entry(child_id).or_default();
             if !owners.contains(&parent_id) {
                 owners.push(parent_id);
             }
@@ -987,15 +1191,26 @@ fn lower_scene(
             .get(&geom.fbx_id)
             .map_or([].as_slice(), Vec::as_slice);
 
-        let owner_def_id = match owners {
-            [] => root_id.clone(),
-            [single_model_id] => model_def_ids
-                .get(single_model_id)
-                .cloned()
-                .unwrap_or_else(|| root_id.clone()),
+        let (owner_def_id, baked_geom_offset, bound_materials) = match owners {
+            [] => (root_id.clone(), None, [].as_slice()),
+            [single_model_id] => {
+                let owner_def_id = model_def_ids
+                    .get(single_model_id)
+                    .cloned()
+                    .unwrap_or_else(|| root_id.clone());
+                let baked = model_by_id
+                    .get(single_model_id)
+                    .and_then(|&idx| scene.models.get(idx))
+                    .and_then(|m| build_geometric_offset_rows(m, scale_to_mm));
+                let mats = model_materials
+                    .get(single_model_id)
+                    .map_or([].as_slice(), Vec::as_slice);
+                (owner_def_id, baked, mats)
+            }
             multiple => {
                 // Instanced geometry: mint a shared Part ProductDefinition for the
-                // geometry and place an identity Occurrence inside each referencing Model.
+                // geometry and place an Occurrence carrying each model's own geometric
+                // offset (so child Model nodes do NOT inherit it).
                 let shared_def_id =
                     ProductDefinitionId::mint(format!("fbx:model:product#geom-{geom_idx}"))
                         .map_err(|error| {
@@ -1019,7 +1234,13 @@ fn lower_scene(
                         occ_counter = occ_counter.checked_add(1).ok_or_else(|| {
                             CodecError::malformed("FBX occurrence counter overflowed")
                         })?;
-                        let mut occ = Occurrence::new(occ_id.clone(), shared_def_id.clone(), None);
+                        let geom_xform = model_by_id
+                            .get(model_id)
+                            .and_then(|&idx| scene.models.get(idx))
+                            .and_then(|m| build_geometric_offset_rows(m, scale_to_mm))
+                            .and_then(Transform::affine);
+                        let mut occ =
+                            Occurrence::new(occ_id.clone(), shared_def_id.clone(), geom_xform);
                         if !geom.name.is_empty() {
                             occ.name = Some(geom.name.clone());
                         }
@@ -1030,11 +1251,110 @@ fn lower_scene(
                         }
                     }
                 }
-                shared_def_id
+                let mats = multiple
+                    .first()
+                    .and_then(|id| model_materials.get(id))
+                    .map_or([].as_slice(), Vec::as_slice);
+                (shared_def_id, None, mats)
             }
         };
 
-        emit_geometry_tessellation(ctx, geom, geom_idx, scale_to_mm, &owner_def_id, ir, losses)?;
+        let emit_env = MeshEmitEnv {
+            geom_idx,
+            scale_to_mm,
+            geom_offset_rows: baked_geom_offset.as_ref(),
+            owner_def_id: &owner_def_id,
+        };
+        let slot_groups = emit_geometry_tessellation(ctx, geom, &emit_env, ir, losses)?;
+        if let Some(tess_id) = slot_groups.0 {
+            let binding = TessMaterialBinding {
+                tess_id: &tess_id,
+                geom_idx,
+                model_material_ids: bound_materials,
+                mat_to_appearance: &mat_to_appearance,
+                slot_to_group_name: slot_groups.1.as_ref(),
+            };
+            materials::bind_materials_to_tessellation(ctx, &binding, ir)?;
+        }
+    }
+
+    // Lower each exact NurbsCurve / NurbsSurface into a validated CADIR Body.
+    for (nurbs_idx, item) in scene.nurbs.iter().enumerate() {
+        let owners = nurbs_to_models
+            .get(&item.fbx_id())
+            .map_or([].as_slice(), Vec::as_slice);
+
+        let (owner_def_id, baked_geom_offset) = match owners {
+            [] => (root_id.clone(), None),
+            [single_model_id] => {
+                let owner_def_id = model_def_ids
+                    .get(single_model_id)
+                    .cloned()
+                    .unwrap_or_else(|| root_id.clone());
+                let baked = model_by_id
+                    .get(single_model_id)
+                    .and_then(|&idx| scene.models.get(idx))
+                    .and_then(|m| build_geometric_offset_rows(m, scale_to_mm));
+                (owner_def_id, baked)
+            }
+            multiple => {
+                let shared_def_id =
+                    ProductDefinitionId::mint(format!("fbx:model:product#nurbs-{nurbs_idx}"))
+                        .map_err(|error| {
+                            CodecError::malformed(format_args!("fbx shared nurbs def id: {error}"))
+                        })?;
+                let mut shared_def =
+                    ProductDefinition::new(shared_def_id.clone(), Storage::Embedded);
+                shared_def.kind = Some(ProductDefinitionKind::Part);
+                if !item.name().is_empty() {
+                    shared_def.source_name = Some(item.name().to_owned());
+                }
+                child_defs.insert(shared_def_id.clone(), shared_def);
+
+                for model_id in multiple {
+                    if let Some(parent_def_id) = model_def_ids.get(model_id).cloned() {
+                        let occ_id =
+                            OccurrenceId::mint(format!("fbx:model:occurrence#occ-{occ_counter}"))
+                                .map_err(|error| {
+                                CodecError::malformed(format_args!("fbx nurbs occ id: {error}"))
+                            })?;
+                        occ_counter = occ_counter.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("FBX occurrence counter overflowed")
+                        })?;
+                        let geom_xform = model_by_id
+                            .get(model_id)
+                            .and_then(|&idx| scene.models.get(idx))
+                            .and_then(|m| build_geometric_offset_rows(m, scale_to_mm))
+                            .and_then(Transform::affine);
+                        let mut occ =
+                            Occurrence::new(occ_id.clone(), shared_def_id.clone(), geom_xform);
+                        if !item.name().is_empty() {
+                            occ.name = Some(item.name().to_owned());
+                        }
+                        ctx.charge_entities(1, "FBX instanced NURBS occurrence")?;
+                        ir.model.occurrences.push(occ);
+                        if let Some(pdef) = child_defs.get_mut(&parent_def_id) {
+                            pdef.occurrences.push(occ_id);
+                        }
+                    }
+                }
+                (shared_def_id, None)
+            }
+        };
+
+        let owner_def = if owner_def_id == root_id {
+            &mut root_def
+        } else if let Some(def) = child_defs.get_mut(&owner_def_id) {
+            def
+        } else {
+            &mut root_def
+        };
+        let nurbs_env = NurbsEmitEnv {
+            nurbs_idx,
+            scale_to_mm,
+            geom_offset_rows: baked_geom_offset.as_ref(),
+        };
+        nurbs::emit_nurbs_body(ctx, item, &nurbs_env, owner_def, ir, losses)?;
     }
 
     ctx.charge_entities(1, "FBX root product definition")?;
@@ -1047,24 +1367,46 @@ fn lower_scene(
     Ok(())
 }
 
+type TessellationEmitResult = (Option<TessellationId>, Option<BTreeMap<usize, String>>);
+
+struct MeshEmitEnv<'a> {
+    geom_idx: usize,
+    scale_to_mm: f64,
+    geom_offset_rows: Option<&'a [[f64; 4]; 3]>,
+    owner_def_id: &'a ProductDefinitionId,
+}
+
 fn emit_geometry_tessellation(
     ctx: &DecodeContext<'_>,
     geom: &FbxGeometryMesh,
-    geom_idx: usize,
-    scale_to_mm: f64,
-    owner_def_id: &ProductDefinitionId,
+    env: &MeshEmitEnv<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<TessellationEmitResult, CodecError> {
+    let geom_idx = env.geom_idx;
+    let scale_to_mm = env.scale_to_mm;
+    let geom_offset_rows = env.geom_offset_rows;
+    let owner_def_id = env.owner_def_id;
     let mut vertices = Vec::with_capacity(geom.vertices.len());
     for &[x, y, z] in &geom.vertices {
-        let pt = Point3::new(x * scale_to_mm, y * scale_to_mm, z * scale_to_mm);
+        let sx = x * scale_to_mm;
+        let sy = y * scale_to_mm;
+        let sz = z * scale_to_mm;
+        let (px, py, pz) = match geom_offset_rows {
+            Some(m) => (
+                m[0][0] * sx + m[0][1] * sy + m[0][2] * sz + m[0][3],
+                m[1][0] * sx + m[1][1] * sy + m[1][2] * sz + m[1][3],
+                m[2][0] * sx + m[2][1] * sy + m[2][2] * sz + m[2][3],
+            ),
+            None => (sx, sy, sz),
+        };
+        let pt = Point3::new(px, py, pz);
         let Some(finite) = FinitePoint3::new(pt) else {
             losses.push(FbxLossCode::GeometryInvalid.note(format!(
                 "FBX Geometry `{}` (id {}) contains non-finite vertex coordinate",
                 geom.name, geom.fbx_id
             )));
-            return Ok(());
+            return Ok((None, None));
         };
         vertices.push(finite);
     }
@@ -1074,10 +1416,10 @@ fn emit_geometry_tessellation(
             "FBX Geometry `{}` (id {}) vertex count exceeds u32 index width",
             geom.name, geom.fbx_id
         )));
-        return Ok(());
+        return Ok((None, None));
     };
 
-    let (triangles, invalid_polys, tri_capped) =
+    let (faces, invalid_polys, tri_capped) =
         triangulate_polygon_vertex_indices(&geom.polygon_vertex_indices, &vertices);
 
     if invalid_polys > 0 {
@@ -1092,31 +1434,44 @@ fn emit_geometry_tessellation(
             geom.name, geom.fbx_id
         )));
     }
-    if triangles.is_empty() {
+    if faces.is_empty() {
         losses.push(FbxLossCode::GeometryInvalid.note(format!(
             "FBX Geometry `{}` (id {}) produced zero valid triangles",
             geom.name, geom.fbx_id
         )));
-        return Ok(());
+        return Ok((None, None));
     }
 
-    let Some(lane_bytes) = tessellation_lane_bytes(vertices.len(), triangles.len()) else {
+    let Some(lane_bytes) = tessellation_lane_bytes(vertices.len(), faces.len()) else {
         losses.push(FbxLossCode::GeometryInvalid.note(format!(
             "FBX Geometry `{}` (id {}) tessellation byte size overflowed",
             geom.name, geom.fbx_id
         )));
-        return Ok(());
+        return Ok((None, None));
     };
     ctx.retain_bytes(lane_bytes, "retain FBX mesh tessellation")?;
 
     let tess_id = TessellationId::mint(format!("fbx:model:tessellation#mesh-{geom_idx}"))
         .map_err(|error| CodecError::malformed(format_args!("fbx tessellation id: {error}")))?;
 
-    let mesh = TessellationMesh::List {
+    let normal_inv_t = geom_offset_rows.and_then(|m| {
+        let lin = [
+            [m[0][0], m[0][1], m[0][2]],
+            [m[1][0], m[1][1], m[1][2]],
+            [m[2][0], m[2][1], m[2][2]],
+        ];
+        inverse3(&lin).map(|inv| transpose3(&inv))
+    });
+
+    let mesh = layers::build_tessellation_mesh(
         vertices,
-        triangles,
-    };
-    let tessellation = match Tessellation::from_parts(tess_id, mesh, Vec::new()) {
+        &faces,
+        geom.layers.normal.as_ref(),
+        normal_inv_t.as_ref(),
+    );
+    let vertex_count = mesh.vertex_count();
+
+    let mut tessellation = match Tessellation::from_parts(tess_id.clone(), mesh, Vec::new()) {
         Ok(tess) => {
             let name = if geom.name.trim().is_empty() {
                 None
@@ -1135,13 +1490,39 @@ fn emit_geometry_tessellation(
                 "FBX Geometry `{}` (id {}) failed tessellation admission: {error}",
                 geom.name, geom.fbx_id
             )));
-            return Ok(());
+            return Ok((None, None));
         }
     };
 
+    if let Some(layer_uv) = geom.layers.uv0.as_ref() {
+        if let Some(uv0) = layers::build_uv0_coordinates(layer_uv, vertex_count, &faces) {
+            if let Ok(updated) = tessellation.clone().with_texture_coordinates(vec![uv0]) {
+                tessellation = updated;
+            }
+        }
+    }
+
+    if let Some(layer_color) = geom.layers.color.as_ref() {
+        if let Some(colors) = layers::build_mesh_colors(layer_color, vertex_count, &faces) {
+            if let Ok(updated) = tessellation.clone().with_colors(Some(colors)) {
+                tessellation = updated;
+            }
+        }
+    }
+
+    let mut slot_names: Option<BTreeMap<usize, String>> = None;
+    if let Some(layer_mat) = geom.layers.material.as_ref() {
+        if let Some((groups, names)) = layers::build_material_groups(layer_mat, &faces) {
+            if let Ok(updated) = tessellation.clone().with_triangle_groups(groups) {
+                tessellation = updated;
+                slot_names = Some(names);
+            }
+        }
+    }
+
     ctx.charge_entities(1, "FBX tessellation")?;
     ir.model.tessellations.push(tessellation);
-    Ok(())
+    Ok((Some(tess_id), slot_names))
 }
 
 fn tessellation_lane_bytes(vertex_count: usize, triangle_count: usize) -> Option<u64> {
@@ -1154,26 +1535,29 @@ fn tessellation_lane_bytes(vertex_count: usize, triangle_count: usize) -> Option
 
 /// Decodes FBX `PolygonVertexIndex` (where negative entries are bitwise-NOT
 /// end-of-polygon markers: `!raw` = `-(raw + 1)`) and triangulates each
-/// valid polygon into triangles with `cadmpeg_tessellate::polygon`.
+/// valid polygon with `cadmpeg_tessellate::polygon` while preserving exact
+/// source corner (`pv_idx`) and polygon (`poly_idx`) indices for layer element
+/// alignment.
 fn triangulate_polygon_vertex_indices(
     raw_indices: &[i32],
     vertices: &[FinitePoint3],
-) -> (Vec<[u32; 3]>, usize, bool) {
+) -> (Vec<TriangulatedFace>, usize, bool) {
     const POLYGON_EAR_LIMIT: usize = 8192;
     let Ok(vertex_count) = u32::try_from(vertices.len()) else {
         return (Vec::new(), 1, false);
     };
-    let mut triangles: Vec<[u32; 3]> = Vec::new();
-    let mut ring: Vec<u32> = Vec::new();
+    let mut faces: Vec<TriangulatedFace> = Vec::new();
+    let mut ring: Vec<(u32, usize)> = Vec::new();
     let mut ring_invalid = false;
     let mut invalid_polys = 0_usize;
     let mut capped = false;
+    let mut poly_idx = 0_usize;
 
-    for &raw in raw_indices {
+    for (pv_idx, &raw) in raw_indices.iter().enumerate() {
         let is_end = raw < 0;
         let decoded = if is_end { !raw } else { raw };
         match u32::try_from(decoded) {
-            Ok(idx) if idx < vertex_count => ring.push(idx),
+            Ok(idx) if idx < vertex_count => ring.push((idx, pv_idx)),
             _ => {
                 ring_invalid = true;
             }
@@ -1184,7 +1568,9 @@ fn triangulate_polygon_vertex_indices(
             } else {
                 let pts: Vec<Point3> = ring
                     .iter()
-                    .filter_map(|&idx| vertices.get(usize::try_from(idx).ok()?).map(|p| p.get()))
+                    .filter_map(|&(idx, _)| {
+                        vertices.get(usize::try_from(idx).ok()?).map(|p| p.get())
+                    })
                     .collect();
                 let mut local: Vec<[usize; 3]> = Vec::new();
                 if pts.len() != ring.len()
@@ -1193,16 +1579,21 @@ fn triangulate_polygon_vertex_indices(
                     bump_inventory(&mut invalid_polys, 1, &mut capped);
                 } else {
                     for [a, b, c] in local {
-                        if triangles.len() >= MAX_TRIANGLES_PER_MESH {
+                        if faces.len() >= MAX_TRIANGLES_PER_MESH {
                             capped = true;
                             break;
                         }
-                        triangles.push([ring[a], ring[b], ring[c]]);
+                        faces.push(TriangulatedFace {
+                            vertices: [ring[a].0, ring[b].0, ring[c].0],
+                            corners: [ring[a].1, ring[b].1, ring[c].1],
+                            polygon: poly_idx,
+                        });
                     }
                 }
             }
             ring.clear();
             ring_invalid = false;
+            bump_inventory(&mut poly_idx, 1, &mut capped);
             if capped {
                 break;
             }
@@ -1214,7 +1605,7 @@ fn triangulate_polygon_vertex_indices(
         bump_inventory(&mut invalid_polys, 1, &mut capped);
     }
 
-    (triangles, invalid_polys, capped)
+    (faces, invalid_polys, capped)
 }
 
 fn would_create_cycle(
@@ -1243,8 +1634,10 @@ fn would_create_cycle(
     false
 }
 
-/// Builds a CADIR affine [`Transform`] (`M = T * R_pre * R_lcl * R_post^T * S`)
-/// for an FBX `Model` node, scaling translation from FBX units (cm) to mm.
+/// Builds a CADIR affine [`Transform`] implementing the full Autodesk FBX local
+/// pivot chain:
+/// `M_local = T * Roff * Rp * Rpre * R * Rpost^-1 * Rp^-1 * Soff * Sp * S * Sp^-1`
+/// scaling translations from FBX units (cm) to millimeters.
 fn build_model_transform(
     model: &FbxModelNode,
     scale_to_mm: f64,
@@ -1253,13 +1646,57 @@ fn build_model_transform(
     let t = model.lcl_translation;
     let r = model.lcl_rotation;
     let s = model.lcl_scaling;
+    let roff = model.rotation_offset;
+    let rp = model.rotation_pivot;
+    let soff = model.scaling_offset;
+    let sp = model.scaling_pivot;
     let has_pre = model.pre_rotation.is_some_and(|v| v != [0.0, 0.0, 0.0]);
     let has_post = model.post_rotation.is_some_and(|v| v != [0.0, 0.0, 0.0]);
 
-    if t == [0.0, 0.0, 0.0] && r == [0.0, 0.0, 0.0] && s == [1.0, 1.0, 1.0] && !has_pre && !has_post
+    if t == [0.0, 0.0, 0.0]
+        && r == [0.0, 0.0, 0.0]
+        && s == [1.0, 1.0, 1.0]
+        && roff == [0.0, 0.0, 0.0]
+        && rp == [0.0, 0.0, 0.0]
+        && soff == [0.0, 0.0, 0.0]
+        && sp == [0.0, 0.0, 0.0]
+        && !has_pre
+        && !has_post
     {
         return None;
     }
+
+    let t_mat = trans4([t[0] * scale_to_mm, t[1] * scale_to_mm, t[2] * scale_to_mm]);
+    let roff_mat = trans4([
+        roff[0] * scale_to_mm,
+        roff[1] * scale_to_mm,
+        roff[2] * scale_to_mm,
+    ]);
+    let rp_mat = trans4([
+        rp[0] * scale_to_mm,
+        rp[1] * scale_to_mm,
+        rp[2] * scale_to_mm,
+    ]);
+    let rp_inv = trans4([
+        -rp[0] * scale_to_mm,
+        -rp[1] * scale_to_mm,
+        -rp[2] * scale_to_mm,
+    ]);
+    let soff_mat = trans4([
+        soff[0] * scale_to_mm,
+        soff[1] * scale_to_mm,
+        soff[2] * scale_to_mm,
+    ]);
+    let sp_mat = trans4([
+        sp[0] * scale_to_mm,
+        sp[1] * scale_to_mm,
+        sp[2] * scale_to_mm,
+    ]);
+    let sp_inv = trans4([
+        -sp[0] * scale_to_mm,
+        -sp[1] * scale_to_mm,
+        -sp[2] * scale_to_mm,
+    ]);
 
     let mut rot = euler_matrix_deg(r, model.rotation_order, model, losses);
     if let Some(pre) = model.pre_rotation {
@@ -1274,29 +1711,28 @@ fn build_model_transform(
             rot = mul3(&rot, &r_post_inv);
         }
     }
+    let r_mat = rot4(&rot);
+    let s_mat = scale4(s);
 
-    let rows = [
-        [
-            rot[0][0] * s[0],
-            rot[0][1] * s[1],
-            rot[0][2] * s[2],
-            t[0] * scale_to_mm,
-        ],
-        [
-            rot[1][0] * s[0],
-            rot[1][1] * s[1],
-            rot[1][2] * s[2],
-            t[1] * scale_to_mm,
-        ],
-        [
-            rot[2][0] * s[0],
-            rot[2][1] * s[1],
-            rot[2][2] * s[2],
-            t[2] * scale_to_mm,
-        ],
-    ];
+    // M = T * Roff * Rp * (Rpre * R * Rpost^-1) * Rp^-1 * Soff * Sp * S * Sp^-1
+    let m = mul4(
+        &t_mat,
+        &mul4(
+            &roff_mat,
+            &mul4(
+                &rp_mat,
+                &mul4(
+                    &r_mat,
+                    &mul4(
+                        &rp_inv,
+                        &mul4(&soff_mat, &mul4(&sp_mat, &mul4(&s_mat, &sp_inv))),
+                    ),
+                ),
+            ),
+        ),
+    );
 
-    match Transform::affine(rows) {
+    match Transform::affine(m) {
         Some(transform) => Some(transform),
         None => {
             losses.push(FbxLossCode::TransformInvalid.note(format!(
@@ -1306,6 +1742,92 @@ fn build_model_transform(
             None
         }
     }
+}
+
+/// Builds the FBX geometric offset affine matrix `M_geom = T_geom * R_geom * S_geom`,
+/// returning `None` when identity. Applied strictly to the model's own geometry
+/// (never inherited by child `Model` nodes).
+fn build_geometric_offset_rows(model: &FbxModelNode, scale_to_mm: f64) -> Option<[[f64; 4]; 3]> {
+    let gt = model.geometric_translation;
+    let gr = model.geometric_rotation;
+    let gs = model.geometric_scaling;
+    if gt == [0.0, 0.0, 0.0] && gr == [0.0, 0.0, 0.0] && gs == [1.0, 1.0, 1.0] {
+        return None;
+    }
+    let r = euler_matrix_xyz_deg(gr);
+    let rows = mul4(
+        &trans4([
+            gt[0] * scale_to_mm,
+            gt[1] * scale_to_mm,
+            gt[2] * scale_to_mm,
+        ]),
+        &mul4(&rot4(&r), &scale4(gs)),
+    );
+    let all_finite = rows.iter().flatten().all(|v| v.is_finite());
+    all_finite.then_some(rows)
+}
+
+fn trans4(t: [f64; 3]) -> [[f64; 4]; 3] {
+    [
+        [1.0, 0.0, 0.0, t[0]],
+        [0.0, 1.0, 0.0, t[1]],
+        [0.0, 0.0, 1.0, t[2]],
+    ]
+}
+
+fn rot4(r: &[[f64; 3]; 3]) -> [[f64; 4]; 3] {
+    [
+        [r[0][0], r[0][1], r[0][2], 0.0],
+        [r[1][0], r[1][1], r[1][2], 0.0],
+        [r[2][0], r[2][1], r[2][2], 0.0],
+    ]
+}
+
+fn scale4(s: [f64; 3]) -> [[f64; 4]; 3] {
+    [
+        [s[0], 0.0, 0.0, 0.0],
+        [0.0, s[1], 0.0, 0.0],
+        [0.0, 0.0, s[2], 0.0],
+    ]
+}
+
+fn mul4(a: &[[f64; 4]; 3], b: &[[f64; 4]; 3]) -> [[f64; 4]; 3] {
+    let mut out = [[0.0_f64; 4]; 3];
+    for r in 0..3 {
+        for c in 0..3 {
+            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+        }
+        out[r][3] = a[r][0] * b[0][3] + a[r][1] * b[1][3] + a[r][2] * b[2][3] + a[r][3];
+    }
+    out
+}
+
+fn inverse3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    let c00 = m[1][1] * m[2][2] - m[1][2] * m[2][1];
+    let c01 = m[1][2] * m[2][0] - m[1][0] * m[2][2];
+    let c02 = m[1][0] * m[2][1] - m[1][1] * m[2][0];
+    let det = m[0][0] * c00 + m[0][1] * c01 + m[0][2] * c02;
+    if !det.is_finite() || det.abs() <= 1e-24 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    Some([
+        [
+            c00 * inv_det,
+            (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * inv_det,
+            (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * inv_det,
+        ],
+        [
+            c01 * inv_det,
+            (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * inv_det,
+            (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * inv_det,
+        ],
+        [
+            c02 * inv_det,
+            (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * inv_det,
+            (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * inv_det,
+        ],
+    ])
 }
 
 fn rot_x(deg: f64) -> [[f64; 3]; 3] {
@@ -1423,12 +1945,13 @@ mod tests {
             .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
             .collect();
         let raw = [0_i32, 1, 2, 3, 4, !5];
-        let (tris, invalid, capped) = super::triangulate_polygon_vertex_indices(&raw, &verts);
+        let (faces, invalid, capped) = super::triangulate_polygon_vertex_indices(&raw, &verts);
         assert_eq!(invalid, 0);
         assert!(!capped);
-        assert_eq!(tris.len(), 4);
+        assert_eq!(faces.len(), 4);
         let mut area = 0.0_f64;
-        for [a, b, c] in tris {
+        for face in faces {
+            let [a, b, c] = face.vertices;
             let pa = verts[usize::try_from(a).unwrap()].get();
             let pb = verts[usize::try_from(b).unwrap()].get();
             let pc = verts[usize::try_from(c).unwrap()].get();
@@ -1448,9 +1971,9 @@ mod tests {
             .into_iter()
             .map(|c| FinitePoint3::new(Point3::new(c[0], c[1], c[2])).expect("finite"))
             .collect();
-        let (tris, invalid, _capped) =
+        let (faces, invalid, _capped) =
             super::triangulate_polygon_vertex_indices(&[0, 1, !2], &verts);
-        assert!(tris.is_empty());
+        assert!(faces.is_empty());
         assert_eq!(invalid, 1);
     }
 }

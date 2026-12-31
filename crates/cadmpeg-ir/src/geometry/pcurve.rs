@@ -2093,7 +2093,9 @@ impl PcurveGeometry {
                 None
             }
         };
-        let next = depth.saturating_add(1);
+        let Some(next) = depth.checked_add(1) else {
+            return Ok(None);
+        };
 
         Ok(match self {
             Self::Nurbs { nurbs } => crate::geometry::nurbs::nurbs_pcurve_parameter_domain(

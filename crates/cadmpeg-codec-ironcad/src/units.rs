@@ -241,11 +241,10 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
 /// The text of printable ASCII at `at` after its `u8` length. Moves `at` past it.
 pub(crate) fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
     let length = usize::from(*payload.get(*at)?);
-    let start = at.checked_add(1)?;
-    let end = start.checked_add(length)?;
-    let raw = payload.get(start..end)?;
+    let mut start = at.checked_add(1)?;
+    let raw = cadmpeg_core::bytes::take_at(payload, &mut start, length)?;
     let text = printable_ascii(raw)?;
-    *at = end;
+    *at = start;
     Some(text.to_owned())
 }
 
