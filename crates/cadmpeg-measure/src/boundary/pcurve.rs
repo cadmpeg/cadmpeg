@@ -210,7 +210,9 @@ impl<'ir> UseFrame<'_, 'ir> {
             t1,
             fit,
         };
-        let use_range = use_.parameter_range.map(|range| range.endpoints());
+        let use_range = use_
+            .parameter_range
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints);
         let mut candidates: Vec<Candidate> =
             stated_intervals(eval.ctx, pcurve, use_range, self.edge_range)?
                 .into_iter()

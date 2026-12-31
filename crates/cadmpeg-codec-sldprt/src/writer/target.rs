@@ -138,7 +138,7 @@ fn stored_losses(
     let source = image
         .baseline(ctx, token)
         .and_then(|source| source.comparison(ctx));
-    let stored = readable(source)?.map(|source| source.ir());
+    let stored = readable(source)?.map(cadmpeg_ir::DecodeResult::ir);
     Ok(kept_as_stored("SLDPRT", &reason, stored, ir))
 }
 
