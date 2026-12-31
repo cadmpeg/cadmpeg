@@ -362,7 +362,7 @@ impl History {
         }
         found.retain(|feature| {
             self.path(&Member::Feature(feature.clone()))
-                .is_some_and(|own| Self::holds(steps, inclusive, own))
+                .is_some_and(|own| self.is_live(own) && Self::holds(steps, inclusive, own))
         });
         found
     }
@@ -382,6 +382,14 @@ impl History {
         self.depends(Anchor::At(at), features)
     }
 
+    fn is_live(&self, own: &[Step]) -> bool {
+        own.iter().all(|step| {
+            self.rollback_cutoffs
+                .get(step.container.as_str())
+                .is_none_or(|&cutoff| step.index < cutoff)
+        })
+    }
+
     fn depends(&self, anchor: Anchor<'_>, features: &BTreeSet<FeatureId>) -> bool {
         match self.extent(anchor) {
             Some(Extent::Root(root)) => self
@@ -390,7 +398,7 @@ impl History {
                 .any(|id| features.contains(id)),
             Some(Extent::Path(steps, inclusive)) => features.iter().any(|id| {
                 self.path(&Member::Feature(id.clone()))
-                    .is_some_and(|own| Self::holds(&steps, inclusive, own))
+                    .is_some_and(|own| self.is_live(own) && Self::holds(&steps, inclusive, own))
             }),
             None => false,
         }

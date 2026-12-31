@@ -2054,10 +2054,10 @@ fn trims_meet_vertices(
                             let (lo, hi) = (t0.min(t1), t0.max(t1));
                             if t >= lo && t <= hi {
                                 let d = t1 - t0;
-                                let u = if d != 0.0 {
-                                    ((t - t0) / d).clamp(0.0, 1.0)
-                                } else {
+                                let u = if d == 0.0 {
                                     0.0
+                                } else {
+                                    ((t - t0) / d).clamp(0.0, 1.0)
                                 };
                                 return arc[seg] + u * (arc[seg + 1] - arc[seg]);
                             }
@@ -2080,7 +2080,11 @@ fn trims_meet_vertices(
                             .min_by(|a, b| a.1.total_cmp(&b.1))
                             .unwrap_or((0, f64::INFINITY));
                         let (mut a, mut b) = (
-                            curve_params[best_idx.checked_sub(1).unwrap_or(0)],
+                            if let Some(prev) = best_idx.checked_sub(1) {
+                                curve_params[prev]
+                            } else {
+                                curve_params[0]
+                            },
                             curve_params[(best_idx + 1).min(curve_params.len() - 1)],
                         );
                         let phi = 0.618_033_988_749_894_9_f64;
