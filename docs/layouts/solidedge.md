@@ -966,14 +966,16 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 88 | 4 | `short` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
-| 92 | 4 | `compact` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
-| 112 | 4 | `standard` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
+| 88 | 4 | `short` | `u32` | little | spec | \| `88` \| 22 \| |
+| 92 | 4 | `compact` | `u32` | little | spec | \| `92` \| 30 \| |
+| 100 | 4 | `reduced` | `u32` | little | spec | \| `100` \| 38 \| |
+| 112 | 4 | `standard` | `u32` | little | spec | \| `112` \| 38 \| |
 
 Unstated regions:
 
 - `0..88` (88 B): Uninterpreted prefix bytes.
-- `96..112` (16 B): Uninterpreted prefix bytes.
+- `96..100` (4 B): Uninterpreted prefix bytes.
+- `104..112` (8 B): Uninterpreted prefix bytes.
 
 ## `sketch_dim_legacy_operand`
 
@@ -984,8 +986,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
-| 18 | 4 | `point_index` | `u32` | little | spec | A 38-byte legacy operand stores the point index at entry offset 18. |
+| 0 | 4 | `entity` | `u32` | little | spec | Each entry starts with the `u32` curve identifier. |
+| 18 | 4 | `point_index` | `u32` | little | spec | A two-operand record with the count at `112` stores a point index at entry offset 18. |
 
 Unstated regions:
 
@@ -1001,11 +1003,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
+| 0 | 4 | `entity` | `u32` | little | spec | Each entry starts with the `u32` curve identifier. |
+| 26 | 4 | `selector` | `u32` | little | spec | An entry of 30 bytes stores the keypoint selector at entry offset 26. |
 
 Unstated regions:
 
-- `4..30` (26 B): Uninterpreted operand bytes.
+- `4..26` (22 B): Uninterpreted operand bytes.
 
 ## `sketch_dim_short_operand`
 
@@ -1016,7 +1019,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
+| 0 | 4 | `entity` | `u32` | little | spec | Each entry starts with the `u32` curve identifier. |
 
 Unstated regions:
 
@@ -1031,7 +1034,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `reference_line` | `u32` | little | spec | The `u32` eight bytes after that operand names a reference line, |
+| 8 | 4 | `reference_line` | `u32` | little | spec | the `u32` eight bytes after the last operand names a reference line, |
 | 16 | 8 | `value` | `f64` | little | spec | The value starts 16 bytes after the |
 
 Unstated regions:

@@ -23964,3 +23964,37 @@ offset = 24
 type = "f64[3]"
 source = "spec"
 anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point"
+
+[[record]]
+name = "loft_group_member_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/loft.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes"
+size = 142
+endianness = "little"
+
+[[record.field]]
+name = "zeros_first"
+offset = 0
+type = "bytes[66]"
+source = "spec"
+anchor = "142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes"
+endianness = "n/a"
+
+[[record.field]]
+name = "words"
+offset = 66
+type = "bytes[5]"
+source = "spec"
+anchor = "142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes"
+endianness = "n/a"
+value = [2, 0, 0, 0, 2]
+
+[[record.field]]
+name = "zeros_last"
+offset = 71
+type = "bytes[71]"
+source = "spec"
+anchor = "142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes"
+endianness = "n/a"
