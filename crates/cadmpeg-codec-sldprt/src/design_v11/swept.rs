@@ -45,7 +45,7 @@ pub(super) struct Context<'a> {
     pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     pub(super) entities: &'a [SketchEntity<Planar>],
     /// The ends of each planar curve that states none, as evaluated.
-    pub(super) evaluated_ends: &'c HashMap<SketchEntityId, [FinitePoint2; 2]>,
+    pub(super) evaluated_ends: &'a HashMap<SketchEntityId, [FinitePoint2; 2]>,
     pub(super) merged: &'a [(SketchEntity<Planar>, SketchEntityId)],
     pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
     /// Each point that a record of a planar sketch states, with its helper kind.

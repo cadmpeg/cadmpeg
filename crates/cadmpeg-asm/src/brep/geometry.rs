@@ -450,7 +450,6 @@ pub fn decode_curve(rec: &Record) -> Option<CurveGeometry> {
 fn decode_curve_carrier(rec: &Record, carrier: &Carrier) -> Option<CurveGeometry> {
     let base = carrier.first_position()?;
     let vectors = carrier.vectors();
-    let doubles = carrier.doubles();
     match rec.head() {
         "straight" => Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::new(

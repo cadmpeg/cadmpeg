@@ -9,6 +9,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::regions::{Arrangement, Face, FaceUse, TrimmedUse};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
 use cadmpeg_ir::math::Point2;

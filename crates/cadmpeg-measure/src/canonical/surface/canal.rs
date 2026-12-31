@@ -23,7 +23,6 @@ use cadmpeg_ir::eval::canal::{
 };
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
-use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
@@ -1231,7 +1230,7 @@ mod tests {
     use crate::context::Eval;
     use crate::owners::Owners;
     use crate::test_support::builders::{service_context, Builder};
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::topology::{BodyKind, Sense};
 
     #[test]
@@ -1545,6 +1544,7 @@ mod tests {
             work: &slice,
         };
         let curve = crate::canonical::curve::CurveChart::new(
+            &owners.index,
             owners.curve(spine_id.as_str()).unwrap(),
             Placement::identity(),
         )

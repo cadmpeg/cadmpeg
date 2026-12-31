@@ -74,7 +74,8 @@ pub(super) fn record(
         .as_ref()
         .and_then(Span::one_sided)
         .is_some_and(|(_, against)| against);
-    let depth_of = |amount| ir.dimension_value(amount).ok().flatten().map(Length::get);
+    let depth_of =
+        |amount: &Dimension<Length>| ir.dimension_value(amount).ok().flatten().map(Length::get);
     let check_positive = |label: &str, amount: &Dimension<Length>| -> Result<(), CodecError> {
         if let Some(depth) = depth_of(amount) {
             if depth == 0.0 {
