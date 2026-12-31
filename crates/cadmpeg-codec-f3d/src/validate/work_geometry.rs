@@ -122,9 +122,7 @@ fn valid_input_selections(
     (ref_type, selections): (u32, &[records::feature::scope::DesignWorkPlaneInput]),
 ) -> bool {
     use crate::design::decode::operands::work_constructions as constructions;
-    use crate::design::decode::placement_construction::work_planes::{
-        ANGLE_REF_TYPE, LINE_ANGLE_REF_TYPE, OFFSET_REF_TYPE, PATH_REF_TYPE, TANGENT_REF_TYPE,
-    };
+    use constructions::WorkPlaneInputKind;
     use records::feature::scope::DesignWorkPlaneInput;
     use records::recipes::ConstructionRecipeKind;
     let header = |record: u32| ctx.records_by_index.get(&(native_stream, record));
@@ -137,11 +135,17 @@ fn valid_input_selections(
         let Some(start) = header(record).map(|header| header.byte_offset) else {
             return false;
         };
-        match (ref_type, selection) {
-            (
-                ANGLE_REF_TYPE | LINE_ANGLE_REF_TYPE | OFFSET_REF_TYPE,
-                DesignWorkPlaneInput::Entity(entity),
-            ) => {
+        let kind = match selection {
+            DesignWorkPlaneInput::Entity(_) => WorkPlaneInputKind::Entity,
+            DesignWorkPlaneInput::SketchCurve(_) => WorkPlaneInputKind::SketchCurve,
+            DesignWorkPlaneInput::SketchProfile(_) => WorkPlaneInputKind::SketchProfile,
+            DesignWorkPlaneInput::Recipe(_) => WorkPlaneInputKind::Recipe,
+        };
+        if !constructions::work_plane_input_kinds(ref_type).contains(&kind) {
+            return false;
+        }
+        match selection {
+            DesignWorkPlaneInput::Entity(entity) => {
                 let offset = entity.primary_identity_offset;
                 constructions::registered_input_selection(registrations, record)
                     && start < offset
@@ -149,12 +153,12 @@ fn valid_input_selections(
                         .checked_add(3)
                         .and_then(header)
                         .is_none_or(|identity| identity.byte_offset < offset)
-                    && record
-                        .checked_add(4)
-                        .and_then(header)
-                        .is_none_or(|next| offset.checked_add(8) == Some(next.byte_offset))
+                    && record.checked_add(4).and_then(header).is_none_or(|next| {
+                        offset.checked_add(constructions::ENTITY_IDENTITY_TAIL)
+                            == Some(next.byte_offset)
+                    })
             }
-            (OFFSET_REF_TYPE, DesignWorkPlaneInput::SketchProfile(profile)) => {
+            DesignWorkPlaneInput::SketchProfile(profile) => {
                 let offset = profile.sketch_record_offset;
                 constructions::registered_sketch_profile(registrations, record)
                     && profile.sketch_record_index != 0
@@ -164,10 +168,7 @@ fn valid_input_selections(
                         .and_then(header)
                         .is_none_or(|nested| nested.byte_offset < offset)
             }
-            (
-                ANGLE_REF_TYPE | LINE_ANGLE_REF_TYPE | PATH_REF_TYPE,
-                DesignWorkPlaneInput::SketchCurve(curve),
-            ) => {
+            DesignWorkPlaneInput::SketchCurve(curve) => {
                 let offset = curve.sketch_placement_offset;
                 constructions::registered_path_curve_selection(registrations, record)
                     && curve.sketch_placement_record != 0
@@ -177,12 +178,12 @@ fn valid_input_selections(
                         .checked_add(3)
                         .and_then(header)
                         .is_none_or(|identity| identity.byte_offset < offset)
-                    && record
-                        .checked_add(4)
-                        .and_then(header)
-                        .is_none_or(|next| offset.checked_add(16) == Some(next.byte_offset))
+                    && record.checked_add(4).and_then(header).is_none_or(|next| {
+                        offset.checked_add(constructions::CURVE_IDENTITY_TAIL)
+                            == Some(next.byte_offset)
+                    })
             }
-            (TANGENT_REF_TYPE, DesignWorkPlaneInput::Recipe(input)) => {
+            DesignWorkPlaneInput::Recipe(input) => {
                 let envelope =
                     |index: u32| (0..=3).any(|delta| record.checked_add(delta) == Some(index));
                 let mut named = ctx
@@ -211,7 +212,6 @@ fn valid_input_selections(
                                 }
                     )
             }
-            _ => false,
         }
     })
 }

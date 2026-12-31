@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::scope_members::ScopeGroups;
+use crate::design::treatment_sets::is_law_role;
 use crate::design::treatment_sets::{lane_groups, law_of_roles, sole_weight, Law};
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use cadmpeg_f3d_native::ids::native_stream;
@@ -189,7 +190,7 @@ pub(crate) fn decode_fillet_radius_groups(
         }
         scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
         let scope_owners = scope.referenced_owners(owners).collect::<Vec<_>>();
-        let named_owners = scope_owners
+        let mut named_owners = scope_owners
             .iter()
             .filter_map(|owner| {
                 Some((
@@ -198,7 +199,10 @@ pub(crate) fn decode_fillet_radius_groups(
                 ))
             })
             .collect::<Vec<_>>();
-        if named_owners.len() == scope_owners.len() {
+        let every_owner_named = named_owners.len() == scope_owners.len();
+        // A parameter whose role no law has takes no part.
+        named_owners.retain(|(_, parameter)| is_law_role(parameter.source_kind_str()));
+        if every_owner_named {
             if let Some(sets) = reference_order_sets(scope, &scope_groups, &named_owners) {
                 for (ordinal, (group, radius, weight)) in sets.into_iter().enumerate() {
                     let Ok(group_ordinal) = u32::try_from(ordinal) else {

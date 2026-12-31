@@ -13,6 +13,7 @@ use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
@@ -28,19 +29,50 @@ pub(crate) const LOFT_SECTION_ROLES: [DesignOperandRole; 4] = [
 pub(crate) const LOFT_RAIL_ROLES: [DesignOperandRole; 2] =
     [DesignOperandRole::ROLE_0X5, DesignOperandRole::ROLE_0X7];
 
-/// The PROFILE groups that hold the section of a Sweep. With a guide surface,
-/// the group that holds only the stored carrier record is not one of them.
-pub(crate) fn sweep_section_groups<'s, 'a: 's>(
-    groups: &'s [&'a DesignConstructionOperandGroup],
+/// The operand groups of a Sweep, by what they hold.
+pub(crate) struct SweepGroups<'a> {
+    /// The PROFILE groups. With a guide surface, the group that holds only the
+    /// stored carrier record is not one of them.
+    pub(crate) sections: Vec<&'a DesignConstructionOperandGroup>,
+    /// The path, then the guide rail. A Sweep has no more than these two.
+    pub(crate) paths: Vec<&'a DesignConstructionOperandGroup>,
+    pub(crate) guide_surfaces: Vec<&'a DesignConstructionOperandGroup>,
+    pub(crate) bodies: Vec<&'a DesignConstructionOperandGroup>,
+}
+
+pub(crate) fn sweep_groups<'a>(
+    groups: &[&'a DesignConstructionOperandGroup],
     carrier: Option<u32>,
-) -> impl Iterator<Item = &'a DesignConstructionOperandGroup> + 's {
-    let guided = groups
-        .iter()
-        .any(|group| group.role() == DesignOperandRole::FACES);
-    groups.iter().copied().filter(move |group| {
-        group.role() == DesignOperandRole::PROFILE
-            && !(guided && carrier.is_some_and(|carrier| group.holds_only(carrier)))
-    })
+) -> SweepGroups<'a> {
+    let of = |roles: &[DesignOperandRole]| {
+        groups
+            .iter()
+            .copied()
+            .filter(|group| roles.contains(&group.role()))
+            .collect::<Vec<_>>()
+    };
+    let guide_surfaces = of(&[DesignOperandRole::FACES]);
+    let mut sections = of(&[DesignOperandRole::PROFILE]);
+    if !guide_surfaces.is_empty() {
+        sections.retain(|group| !carrier.is_some_and(|carrier| group.holds_only(carrier)));
+    }
+    SweepGroups {
+        sections,
+        paths: of(&[DesignOperandRole::ROLE_0X5]),
+        guide_surfaces,
+        bodies: of(&[DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B]),
+    }
+}
+
+/// The sketch-profile operand that is the sole member of `group`: `carrier`, or
+/// else the operand that the group holds.
+pub(crate) fn sole_profile_operand<'o>(
+    carrier: Option<&'o DesignSketchProfileOperand>,
+    group: &'o DesignConstructionOperandGroup,
+) -> Option<&'o DesignSketchProfileOperand> {
+    carrier
+        .or(group.sketch_profile.as_ref())
+        .filter(|operand| group.holds_only(operand.record_index))
 }
 
 pub(crate) struct LoftGroups<'a> {

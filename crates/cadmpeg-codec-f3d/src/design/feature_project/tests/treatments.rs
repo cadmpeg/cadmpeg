@@ -407,3 +407,36 @@ fn a_parameter_that_no_radius_law_uses_does_not_hide_the_law() {
 }
 
 mod fillet_set_groups;
+
+#[test]
+fn a_parameter_of_no_law_leaves_each_fillet_group_its_radius() {
+    let scope = localized_fillet_scope();
+    let groups = [
+        localized_fillet_group(100, 0, vec![200]),
+        localized_fillet_group(101, 1, vec![201]),
+    ];
+    let parameters = [
+        named_fillet_parameter(10, 11, "Radius", Some("mm"), 0.3),
+        named_fillet_parameter(20, 21, "Radius", Some("mm"), 0.4),
+        named_fillet_parameter(30, 31, "SetbackDistance", Some("mm"), 0.5),
+    ];
+    let owners = [
+        localized_fillet_owner(10, 11, 0),
+        localized_fillet_owner(20, 21, 1),
+        localized_fillet_owner(30, 31, 2),
+    ];
+    let assignments =
+        decode_fillet_radius_groups(std::slice::from_ref(&scope), &groups, &owners, &parameters);
+    let laws = assignments
+        .iter()
+        .map(|group| group.law.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        laws,
+        [11, 21].map(
+            |radius_parameter_record_index| DesignFilletRadiusLaw::Constant {
+                radius_parameter_record_index
+            }
+        )
+    );
+}

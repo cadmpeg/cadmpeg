@@ -577,12 +577,19 @@ fn a_recipe_with_three_closing_table_entries_binds_its_face() {
     );
 }
 #[test]
-fn mixed_nodes_side_candidate_is_linear_in_prefix_not_remaining_len() {
+fn a_mixed_side_is_linear_in_its_prefix_not_in_the_words_after_it() {
+    use crate::design::decode::operands::recipe_structure::{
+        edge_recipe_counted_side_candidates, mixed_side_edges, RecipeSideGrammar,
+    };
     let mut words = vec![2, 0, -1, 1, -1, 0, 0, -1];
     words.extend(std::iter::repeat_n(0, 5000));
     let budget = cadmpeg_core::decode::WorkBudget::new(32);
-    let ((_, edge_ordinals), _) = super::mixed_nodes::side_candidate(&budget, &words, 2).unwrap();
-    assert_eq!(edge_ordinals, Vec::<i32>::new());
+    let grammar = RecipeSideGrammar::Mixed { min_faces: 2 };
+    let sides = edge_recipe_counted_side_candidates(&budget, &words, grammar);
+    let [(side, _)] = sides.as_slice() else {
+        panic!("one side")
+    };
+    assert_eq!(mixed_side_edges(&side.payload_prefix), Some(Vec::new()));
     assert!(!budget.exhausted());
 }
 

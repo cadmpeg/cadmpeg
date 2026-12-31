@@ -14,9 +14,9 @@ use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
-use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
+use super::body::{output, Source, MM_PER_CM, TARGET_BODIES};
 use crate::design::extrude_travel::profile_and_bodies_read;
-use crate::design::feature_project::sweep_loft::sweep_section_groups;
+use crate::design::feature_project::sweep_loft::{sweep_groups, SweepGroups};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features::{
@@ -24,16 +24,13 @@ use cadmpeg_f3d_native::records::feature::path_features::{
     DesignSweepOrientation, DesignSweepOrientationKind, DesignSweepProfileScaling,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignSweepScope;
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 
-fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
-    let groups = source
-        .read
-        .groups(source.scope)
-        .iter()
-        .copied()
-        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5)
-        .collect::<Vec<_>>();
+fn paths(
+    groups: &[&DesignConstructionOperandGroup],
+    source: &mut Source<'_>,
+) -> [Option<OrderedSelection>; 2] {
     let operand = |index: usize, operand, source: &mut Source<'_>| {
         groups
             .get(index)
@@ -48,18 +45,18 @@ fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
     ]
 }
 
-fn rail_alone(operation: DesignExtrudeOperation, source: &Source<'_>) -> bool {
-    let groups = source.read.groups(source.scope);
-    let mut paths = groups
-        .iter()
-        .filter(|group| group.role() == DesignOperandRole::ROLE_0X5);
-    let (Some(path), None) = (paths.next(), paths.next()) else {
+fn rail_alone(
+    operation: DesignExtrudeOperation,
+    paths: &[&DesignConstructionOperandGroup],
+    source: &Source<'_>,
+) -> bool {
+    let [path] = paths else {
         return false;
     };
     source
         .scope
         .unclosed_group_precedes(path.scope_reference_ordinal)
-        && profile_and_bodies_read(operation, groups.iter().copied())
+        && profile_and_bodies_read(operation, source.read.groups(source.scope).iter().copied())
 }
 
 fn extent(along: Lane, against: Lane, source: &Source<'_>) -> PathExtent {
@@ -97,20 +94,29 @@ pub(super) fn sweep(
         _ => return None,
     };
     let body = source.stored_form(construction.operation, construction.solid_flag);
-    let [path, rail] = match paths(source) {
-        [Some(rail), None] if rail_alone(construction.operation, source) => [None, Some(rail)],
-        read => read,
-    };
-    let guide = source.group(DesignOperandRole::FACES);
     let carrier = stored.sweep_profile.as_ref();
-    let mut profiles = sweep_section_groups(
+    let SweepGroups {
+        sections,
+        paths: path_groups,
+        guide_surfaces,
+        bodies,
+    } = sweep_groups(
         source.read.groups(source.scope),
         carrier.map(|carrier| carrier.record_index),
     );
-    let profile = profiles
-        .next()
-        .filter(|_| profiles.next().is_none())
-        .and_then(|group| source.read.profile(source.scope, group, carrier));
+    let [path, rail] = match paths(&path_groups, source) {
+        [Some(rail), None] if rail_alone(construction.operation, &path_groups, source) => {
+            [None, Some(rail)]
+        }
+        read => read,
+    };
+    let guide = sole(
+        guide_surfaces
+            .into_iter()
+            .filter(|group| !group.members().is_empty()),
+    );
+    let profile =
+        sole(sections).and_then(|group| source.read.profile(source.scope, group, carrier));
     let orientation = match guide {
         Some(guide) => Some(SweepOrientation::Surface(
             source.members(Some(guide), "the guide surface"),
@@ -187,7 +193,7 @@ pub(super) fn sweep(
             NativeOption::Bool(Dimension::Literal(false)),
         );
     }
-    let targets = targets(construction.operation, source);
+    let targets = targets(construction.operation, &bodies, source);
     Some(FeatureOperation::Sweep(Box::new(Sweep {
         guides: rail
             .into_iter()
@@ -221,16 +227,13 @@ pub(super) fn sweep(
     })))
 }
 
-fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
+fn targets(
+    operation: DesignExtrudeOperation,
+    bodies: &[&DesignConstructionOperandGroup],
+    source: &mut Source<'_>,
+) -> Targets {
     source.targets(operation, source.holds_bodies(), |source| {
-        let mut groups = source
-            .read
-            .groups(source.scope)
-            .iter()
-            .copied()
-            .filter(|group| names_bodies(group.role()));
-        let group = groups.next().filter(|_| groups.next().is_none());
-        source.members(group, TARGET_BODIES)
+        source.members(sole(bodies.iter().copied()), TARGET_BODIES)
     })
 }
 

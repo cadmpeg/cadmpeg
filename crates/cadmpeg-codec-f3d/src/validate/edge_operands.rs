@@ -65,18 +65,15 @@ pub(super) fn validate_edge_operands<'a>(
         let scope = scopes_by_index.get(&(native_stream, operand.scope_record_index));
         let header = records_by_index.get(&(native_stream, operand.record_index()));
         let recipe = recipes_by_id.get(operand.recipe_id.as_str());
-        let design_reference = recipe
-            .and_then(|recipe| recipe.record_index)
-            .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0);
         let mut expected_references = design::decode::dimension_frames::decode_recipe_references(
             &operand.recipe_prefix_bytes,
             operand.recipe_prefix_offset(),
         );
-        let expected_faces = ctx.recipe_tags.answer_faces(
+        let expected_faces = design::decode::operands::operand_candidates::edge_operand_faces(
+            &ctx.recipe_tags,
             &operand.id,
+            recipe.copied(),
             &mut expected_references,
-            design_reference,
             historical_candidates_retained,
         );
         let expected_surface_patch_recipe_structure = scope.and_then(|scope| {

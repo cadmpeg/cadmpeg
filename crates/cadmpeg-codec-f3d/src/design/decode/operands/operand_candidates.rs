@@ -13,12 +13,14 @@ use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 use cadmpeg_f3d_native::records::sketch_links::PersistentSubentityTag;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_ir::ids::FaceId;
 use std::collections::HashSet;
 
 pub(crate) fn bind_face_operand_candidates(
@@ -33,43 +35,96 @@ pub(crate) fn bind_face_operand_candidates(
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
         operand.alternate_selector_candidate_faces.clear();
-        let design_reference = recipes
-            .get(operand.recipe_id.as_str())
-            .and_then(|recipe| joining_faces(recipe, &operand.recipe_prefix_bytes))
-            .map(i64::from)
-            .filter(|value| *value >= 0);
-        let faces = tags.answer_faces(
+        let answer = face_operand_answer(
+            &tags,
             &operand.id,
+            recipes.get(operand.recipe_id.as_str()).copied(),
+            &operand.recipe_prefix_bytes,
             &mut operand.recipe_references,
-            design_reference,
             false,
         );
-        let Some(design_reference) = design_reference else {
+        if answer.design_reference.is_none() {
             continue;
-        };
-        operand.candidate_faces = faces;
-        let referenced = referenced_operand_faces(&operand.recipe_references, design_reference);
-        operand.unreferenced_candidate_faces.clear();
-        for face in operand
-            .candidate_faces
-            .iter()
-            .filter(|face| !referenced.contains(face))
-        {
-            operand.unreferenced_candidate_faces.push(face.clone());
         }
-        operand.alternate_selector_candidate_faces.extend(
-            operand
-                .recipe_references
+        operand.candidate_faces = answer.candidate_faces;
+        operand.unreferenced_candidate_faces = answer.unreferenced_candidate_faces;
+        operand.alternate_selector_candidate_faces = answer.alternate_selector_candidate_faces;
+    }
+}
+
+/// The design reference of a face operand's recipe, where the recipe states one.
+fn face_design_reference(recipe: Option<&ConstructionRecipe>, prefix_bytes: &[u8]) -> Option<i64> {
+    recipe
+        .and_then(|recipe| joining_faces(recipe, prefix_bytes))
+        .map(i64::from)
+        .filter(|value| *value >= 0)
+}
+
+/// The faces that answer the references of one face operand. All lists are
+/// empty without a design reference.
+pub(crate) struct FaceAnswer {
+    pub(crate) design_reference: Option<i64>,
+    /// The faces of the recipe's own reference.
+    pub(crate) candidate_faces: Vec<FaceId>,
+    /// The candidate faces that no reference of that number lists.
+    pub(crate) unreferenced_candidate_faces: Vec<FaceId>,
+    pub(crate) alternate_selector_candidate_faces: Vec<FaceId>,
+}
+
+/// Bind each of `references` unless `bound` already holds, and answer the
+/// operand `owner`.
+pub(crate) fn face_operand_answer(
+    tags: &RecipeTags<'_>,
+    owner: &str,
+    recipe: Option<&ConstructionRecipe>,
+    prefix_bytes: &[u8],
+    references: &mut [DesignRecipeReference],
+    bound: bool,
+) -> FaceAnswer {
+    let design_reference = face_design_reference(recipe, prefix_bytes);
+    let candidate_faces = tags.answer_faces(owner, references, design_reference, bound);
+    let mut unreferenced_candidate_faces = Vec::new();
+    let mut alternate_selector_candidate_faces = Vec::new();
+    if let Some(design_reference) = design_reference {
+        let referenced = referenced_operand_faces(references, design_reference);
+        unreferenced_candidate_faces.extend(
+            candidate_faces
+                .iter()
+                .filter(|face| !referenced.contains(face))
+                .cloned(),
+        );
+        alternate_selector_candidate_faces.extend(
+            references
                 .iter()
                 .filter(|reference| reference.design_reference == design_reference)
                 .flat_map(|reference| &reference.alternate_selector_faces)
                 .cloned(),
         );
-        operand
-            .alternate_selector_candidate_faces
-            .sort_by(|left, right| left.as_str().cmp(right.as_str()));
-        operand.alternate_selector_candidate_faces.dedup();
+        alternate_selector_candidate_faces
+            .sort_by(|left: &FaceId, right| left.as_str().cmp(right.as_str()));
+        alternate_selector_candidate_faces.dedup();
     }
+    FaceAnswer {
+        design_reference,
+        candidate_faces,
+        unreferenced_candidate_faces,
+        alternate_selector_candidate_faces,
+    }
+}
+
+/// Bind each of `references` unless `bound` already holds, and return the faces
+/// that answer the edge operand `owner`.
+pub(crate) fn edge_operand_faces(
+    tags: &RecipeTags<'_>,
+    owner: &str,
+    recipe: Option<&ConstructionRecipe>,
+    references: &mut [DesignRecipeReference],
+    bound: bool,
+) -> Vec<FaceId> {
+    let design_reference = recipe
+        .and_then(|recipe| recipe.record_index)
+        .map(|record_index| i64::from(record_index.value));
+    tags.answer_faces(owner, references, design_reference, bound)
 }
 
 pub(crate) fn bind_past_datum_faces(
@@ -101,12 +156,10 @@ pub(crate) fn bind_past_datum_faces(
         {
             continue;
         }
-        let Some(design_reference) = recipes
-            .get(operand.recipe_id.as_str())
-            .and_then(|recipe| joining_faces(recipe, &operand.recipe_prefix_bytes))
-            .map(i64::from)
-            .filter(|value| *value >= 0)
-        else {
+        let Some(design_reference) = face_design_reference(
+            recipes.get(operand.recipe_id.as_str()).copied(),
+            &operand.recipe_prefix_bytes,
+        ) else {
             continue;
         };
         let mut faces = Vec::new();
@@ -142,15 +195,11 @@ pub(crate) fn bind_edge_operand_candidates(
     let tags = RecipeTags::new(tags);
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
-        let design_reference = recipes
-            .get(operand.recipe_id.as_str())
-            .and_then(|recipe| recipe.record_index)
-            .map(|record_index| i64::from(record_index.value))
-            .filter(|value| *value >= 0);
-        operand.candidate_faces = tags.answer_faces(
+        operand.candidate_faces = edge_operand_faces(
+            &tags,
             &operand.id,
+            recipes.get(operand.recipe_id.as_str()).copied(),
             &mut operand.recipe_references,
-            design_reference,
             false,
         );
     }

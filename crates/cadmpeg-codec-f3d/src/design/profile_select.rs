@@ -25,7 +25,7 @@ use crate::design::decode::operands::sketch_profiles::{
     composable_sketch_profiles, parse_sketch_profile, profile_flags_assumption_loss,
     profile_member_kind_assumption_loss,
 };
-use crate::design::feature_project::sweep_loft::sweep_section_groups;
+use crate::design::feature_project::sweep_loft::{loft_groups, sweep_groups};
 use crate::design::geometry::counted_incidence::leaves_out_pieces;
 use crate::design::geometry::entity_positions::EntityPositions;
 use crate::design::geometry::profile_notes::ProfileNotes;
@@ -7799,21 +7799,30 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         resolved_revolve_profiles.insert(group.id.clone(), (resolved, Some(profile)));
     }
     drop(requested_revolve_profiles);
-    let requested_loft_profiles: FastSet<_> = scopes
+    let section_groups = ScopeGroups::of(groups);
+    let loft_sections_of_scopes: FastSet<&str> = scopes
         .iter()
-        .filter(|scope| {
-            scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Loft
+        .filter_map(|scope| {
+            let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::Loft(Some(
+                construction,
+            )) = scope.payload()
+            else {
+                return None;
+            };
+            let owned = section_groups.at(native_stream(&scope.id), scope.record_index);
+            loft_groups(
+                construction,
+                owned,
+                &scope.unclosed_construction_operand_groups,
+            )
+            .ok()
         })
-        .map(|scope| (native_stream(&scope.id), scope.record_index))
+        .flat_map(|loft| loft.sections)
+        .map(|group| group.id.as_str())
         .collect();
     let mut resolved_profiles = FastMap::default();
     for group in groups.iter().filter(|group| {
-        matches!(
-            group.role(),
-            DesignOperandRole::PROFILE | DesignOperandRole::ROLE_0X43
-        ) && !group.members().is_empty()
-            && requested_loft_profiles
-                .contains(&(native_stream(&group.id), group.scope_record_index))
+        !group.members().is_empty() && loft_sections_of_scopes.contains(group.id.as_str())
     }) {
         let Some(stream) = native_stream(&group.id) else {
             continue;
@@ -8199,7 +8208,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. })
                 );
                 if let Some(stream) = native_stream(&group.id) {
-                    if requested_loft_profiles.contains(&(Some(stream), group.scope_record_index)) {
+                    if loft_sections_of_scopes.contains(group.id.as_str()) {
                         loft_sections.insert(
                             (
                                 stream.to_owned(),
@@ -8798,7 +8807,9 @@ pub(crate) fn bind_scope_sketch_profiles(
         // A sheet-metal scope stores no carrier, so each of its PROFILE groups
         // holds a section.
         let carrier = scope.sweep_profile().map(|profile| profile.record_index);
-        let group_profiles = sweep_section_groups(scope_groups.of_scope(scope), carrier)
+        let group_profiles = sweep_groups(scope_groups.of_scope(scope), carrier)
+            .sections
+            .into_iter()
             .filter_map(|group| group.sketch_profile.as_ref());
         let operand = match features {
             ScopeProfile::SheetMetal => scope.base_flange_profile(),

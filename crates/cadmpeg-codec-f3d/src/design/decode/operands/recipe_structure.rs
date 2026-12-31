@@ -293,9 +293,13 @@ pub(super) fn edge_recipe_side_sequences<'w>(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum RecipeSideGrammar {
+pub(crate) enum RecipeSideGrammar {
     Edge,
     Face,
+    /// The sides of a mixed node, whose payload prefix lists edge ordinals.
+    Mixed {
+        min_faces: u32,
+    },
 }
 
 impl RecipeSideGrammar {
@@ -305,7 +309,7 @@ impl RecipeSideGrammar {
                 .split_first()
                 .filter(|(&word, _)| matches!(word, -1..=1))
                 .map(|(_, rest)| rest),
-            Self::Face => recipe_delimiter(words),
+            Self::Face | Self::Mixed { .. } => recipe_delimiter(words),
         }
     }
 }
@@ -378,6 +382,37 @@ pub(super) fn complete_recipe_payload_prefix(budget: &WorkBudget, prefix: &[i32]
         }
     }
     false
+}
+
+/// The edge ordinals that the payload prefix of a mixed-node side lists: the
+/// word zero, or a count and that many ordinals, each before `-1, 0, 0, -1`.
+pub(crate) fn mixed_side_edges(prefix: &[i32]) -> Option<Vec<i32>> {
+    if prefix == [0] {
+        return Some(Vec::new());
+    }
+    let (&count_word, mut remaining) = prefix.split_first()?;
+    let count = usize::try_from(count_word)
+        .ok()
+        .filter(|&count| count > 0)?;
+    let mut edges = Vec::with_capacity(remaining.len() / 5);
+    for _ in 0..count {
+        let (&edge_ord, tail) = remaining.split_first()?;
+        if edge_ord < 0 {
+            return None;
+        }
+        remaining = tail.strip_prefix(&[-1, 0, 0, -1])?;
+        edges.push(edge_ord);
+    }
+    remaining.is_empty().then_some(edges)
+}
+
+/// The length of the payload prefix that starts `remaining` as a mixed-node
+/// side states it.
+fn mixed_payload_prefix_len(remaining: &[i32]) -> Option<usize> {
+    let count = usize::try_from(*remaining.first()?).ok()?;
+    let len = count.checked_mul(5)?.checked_add(1)?;
+    mixed_side_edges(remaining.get(..len)?)?;
+    Some(len)
 }
 
 fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Vec<usize> {
@@ -486,15 +521,15 @@ pub(crate) fn read_counted_side_payload(
     ))
 }
 
-pub(super) fn edge_recipe_counted_side_candidates<'w>(
+pub(crate) fn edge_recipe_counted_side_candidates<'w>(
     budget: &WorkBudget,
     words: &'w [i32],
     grammar: RecipeSideGrammar,
 ) -> Vec<(DesignTopologyRecipeSide, &'w [i32])> {
-    let min_faces = if grammar == RecipeSideGrammar::Face {
-        2
-    } else {
-        1
+    let min_faces = match grammar {
+        RecipeSideGrammar::Face => 2,
+        RecipeSideGrammar::Edge => 1,
+        RecipeSideGrammar::Mixed { min_faces } => min_faces,
     };
     let Some((header_value, scalars, remaining)) = read_counted_side_header(words, min_faces)
     else {
@@ -503,6 +538,10 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
     let mut candidates = Vec::new();
     let entry_count_positions = match grammar {
         RecipeSideGrammar::Face => face_recipe_payload_prefix_ends(budget, remaining),
+        RecipeSideGrammar::Mixed { .. } => mixed_payload_prefix_len(remaining)
+            .filter(|&len| budget.charge_by(len))
+            .into_iter()
+            .collect(),
         RecipeSideGrammar::Edge => (0..remaining.len())
             .filter(|&entry_count_at| {
                 entry_count_at
@@ -520,7 +559,7 @@ pub(super) fn edge_recipe_counted_side_candidates<'w>(
             entry_count_at,
             header_value,
             scalars.clone(),
-            grammar == RecipeSideGrammar::Face,
+            grammar != RecipeSideGrammar::Edge,
         ) {
             candidates.push(candidate);
         }

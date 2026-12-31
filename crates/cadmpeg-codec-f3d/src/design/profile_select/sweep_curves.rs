@@ -7,7 +7,7 @@ use super::{
     selection_owner, unresolved_group_reason, ArrangementReading, BoundSketchSelections,
     EntitySelectionPathResolution, ScopedExtrudeProfileResolution, SketchProfileResolution,
 };
-use crate::design::feature_project::sweep_loft::sweep_section_groups;
+use crate::design::feature_project::sweep_loft::{sole_profile_operand, sweep_groups};
 use crate::design::profiles::ProfileRef;
 use crate::design::scope_members::ScopeGroups;
 use crate::design::sketch_curves::SketchCurveIndex;
@@ -40,11 +40,10 @@ pub(super) fn bind(
         };
         let carrier = scope.sweep_profile().map(|profile| profile.record_index);
         let owned = scope_groups.at(Some(stream), scope.record_index);
-        let Some(group) = sole(sweep_section_groups(owned, carrier)) else {
+        let Some(group) = sole(sweep_groups(owned, carrier).sections) else {
             continue;
         };
-        let held = scope.sweep_profile().or(group.sketch_profile.as_ref());
-        if held.is_some_and(|operand| group.holds_only(operand.record_index))
+        if sole_profile_operand(scope.sweep_profile(), group).is_some()
             || loft_curve_selections(group, resolution.paths.profile_curves).is_none()
         {
             continue;

@@ -6,6 +6,9 @@
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
+use crate::design::decode::operands::recipe_structure::{
+    edge_recipe_counted_side_candidates, mixed_side_edges, RecipeSideGrammar,
+};
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
 use super::{
@@ -114,55 +117,15 @@ pub(super) fn has_mixed_counted_recipe(operand: &DesignFaceOperand) -> bool {
     ) || matches!(tail, [-1, -1, 1 | 2 | 4, ..])
 }
 
-fn parse_side_edge_prefix(prefix: &[i32]) -> Option<Vec<i32>> {
-    if prefix == [0] {
-        return Some(Vec::new());
-    }
-    let (&count_word, mut remaining) = prefix.split_first()?;
-    let count = usize::try_from(count_word)
-        .ok()
-        .filter(|&count| count > 0)?;
-    let mut edges = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (&edge_ord, tail) = remaining.split_first()?;
-        if edge_ord < 0 {
-            return None;
-        }
-        let tail = tail.strip_prefix(&[-1, 0, 0, -1])?;
-        edges.push(edge_ord);
-        remaining = tail;
-    }
-    remaining.is_empty().then_some(edges)
-}
-
-pub(super) fn side_candidate<'w>(
+fn side_candidate<'w>(
     budget: &WorkBudget,
     words: &'w [i32],
     min_faces: u32,
 ) -> Option<(ParsedSide, &'w [i32])> {
-    use crate::design::decode::operands::recipe_structure::{
-        read_counted_side_header, read_counted_side_payload,
-    };
-    let (header_value, scalars, remaining) = read_counted_side_header(words, min_faces)?;
-    let (entry_count_at, edge_ordinals) = match remaining.first().copied() {
-        Some(0) => (1usize, Vec::new()),
-        Some(count_word) => {
-            let len = usize::try_from(count_word)
-                .ok()
-                .and_then(|count| count.checked_mul(5))
-                .and_then(|n| n.checked_add(1))?;
-            let edge_ordinals = remaining.get(..len).and_then(parse_side_edge_prefix)?;
-            (len, edge_ordinals)
-        }
-        None => return None,
-    };
-    if !budget.charge_by(entry_count_at) {
-        return None;
-    }
-    let (side, tail) =
-        read_counted_side_payload(remaining, entry_count_at, header_value, scalars, true)?;
-    let tail = recipe_delimiter(tail)?;
-    Some(((side, edge_ordinals), tail))
+    let grammar = RecipeSideGrammar::Mixed { min_faces };
+    let (side, tail) = edge_recipe_counted_side_candidates(budget, words, grammar).pop()?;
+    let edges = mixed_side_edges(&side.payload_prefix)?;
+    Some(((side, edges), recipe_delimiter(tail)?))
 }
 
 impl MixedSide {
@@ -176,7 +139,8 @@ impl MixedSide {
     }
 }
 
-/// The `count` sides that start `words`, and the words after them.
+/// The `count` sides that start `words`, each closed by a delimiter, and the
+/// words after them.
 fn side_sequence<'w>(
     budget: &WorkBudget,
     words: &'w [i32],

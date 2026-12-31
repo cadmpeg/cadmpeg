@@ -381,23 +381,16 @@ pub(super) fn validate_operand_group_carriers<'a>(
                     edge_operand_records.contains(&(native_stream, *record_index))
                         || edge_treatment_vertex_records.contains(&(native_stream, *record_index))
                 });
-        let has_exact_sketch_profile_member = group.members().len() == 1
-            && ctx
-                .scopes_by_index
-                .get(&(native_stream, group.scope_record_index))
-                .is_some_and(|scope| {
-                    scope
-                        .extrude_profile()
-                        .or(scope.sweep_profile())
-                        .or(scope.base_flange_profile())
-                        .is_some_and(|profile| {
-                            group
-                                .members()
-                                .iter()
-                                .map(|member| member.value)
-                                .eq([profile.record_index])
-                        })
-                });
+        let has_exact_sketch_profile_member = ctx
+            .scopes_by_index
+            .get(&(native_stream, group.scope_record_index))
+            .is_some_and(|scope| {
+                scope
+                    .extrude_profile()
+                    .or(scope.sweep_profile())
+                    .or(scope.base_flange_profile())
+                    .is_some_and(|profile| group.holds_only(profile.record_index))
+            });
         let has_exact_native_profile_members = group.extrude_role()
             == Some(records::topology::extrude_selection::DesignExtrudeOperandRole::Profile)
             && ctx

@@ -8,7 +8,7 @@ use super::sketch_profiles::{
 };
 use crate::container::ContainerScan;
 use crate::design::extrusions::Extrusion;
-use crate::design::feature_project::sweep_loft::sweep_section_groups;
+use crate::design::feature_project::sweep_loft::{sole_profile_operand, sweep_groups};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
@@ -168,18 +168,15 @@ pub(crate) fn unstated_sweep_profile_losses(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let groups = sweep_section_groups(
+        let groups = sweep_groups(
             &records.groups_of(scope, stream, |_| true),
             sweep_profile.as_ref().map(|profile| profile.record_index),
         )
-        .collect::<Vec<_>>();
+        .sections;
         let [group] = groups.as_slice() else {
             continue;
         };
-        let operand = sweep_profile
-            .as_ref()
-            .or(group.sketch_profile.as_ref())
-            .filter(|operand| group.holds_only(operand.record_index));
+        let operand = sole_profile_operand(sweep_profile.as_ref(), group);
         let reason = if let Some(operand) = operand {
             records.unplaced_sketch(stream, operand)
         } else {

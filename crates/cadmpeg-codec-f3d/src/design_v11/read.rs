@@ -5,6 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
+use crate::design::feature_project::sweep_loft::sole_profile_operand;
 use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -3944,9 +3945,7 @@ impl<'a> Read<'a> {
         group: &DesignConstructionOperandGroup,
         operand: Option<&DesignSketchProfileOperand>,
     ) -> Option<Selection<O>> {
-        let sketch = operand
-            .or(group.sketch_profile.as_ref())
-            .filter(|profile| group.holds_only(profile.record_index))
+        let sketch = sole_profile_operand(operand, group)
             .and_then(|profile| self.sketch_profile(scope, profile));
         match sketch {
             Some(selection) => Some(selection),

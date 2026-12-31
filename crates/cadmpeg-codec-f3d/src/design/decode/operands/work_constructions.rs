@@ -258,6 +258,38 @@ const RECIPE_SELECTION_FIRST_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED
 const RECIPE_SELECTION_SECOND_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
 const RECIPE_RECORD_TYPE_GUID: &str = "7ACC2A03-0261-4879-A14A-A93D661A5BDC";
 
+/// The record kinds that select an input of a work plane.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkPlaneInputKind {
+    Entity,
+    SketchCurve,
+    SketchProfile,
+    Recipe,
+}
+
+/// The input kinds of a work plane of `ref_type`, in the order in which a
+/// record is read as each. A `ref_type` without kinds selects no input.
+pub(crate) fn work_plane_input_kinds(ref_type: u32) -> &'static [WorkPlaneInputKind] {
+    use crate::design::decode::placement_construction::work_planes::{
+        OFFSET_REF_TYPE, PATH_REF_TYPE,
+    };
+    use WorkPlaneInputKind::{Entity, Recipe, SketchCurve, SketchProfile};
+    match ref_type {
+        ANGLE_REF_TYPE | LINE_ANGLE_REF_TYPE => &[Entity, SketchCurve],
+        OFFSET_REF_TYPE => &[Entity, SketchProfile],
+        PATH_REF_TYPE => &[SketchCurve],
+        TANGENT_REF_TYPE => &[Recipe],
+        _ => &[],
+    }
+}
+
+/// The distance from the identity of an entity input to the next record.
+pub(crate) const ENTITY_IDENTITY_TAIL: u64 = 8;
+
+/// The distance from the sketch placement record of a sketch-curve input to the
+/// next record.
+pub(crate) const CURVE_IDENTITY_TAIL: u64 = 16;
+
 /// Record, on the frame of each `WorkPlane` whose placement has `refType` 3,
 /// the persistent entity selections among its reference-table members, with
 /// the primary identity each selects, as `work_plane_input_selection` reads
@@ -288,16 +320,7 @@ pub(crate) fn bind_work_plane_input_selections(
                 scope, placements,
             )
             .map(|placement| placement.fields.ref_type.value)
-            .filter(|ref_type| {
-                [
-                    ANGLE_REF_TYPE,
-                    LINE_ANGLE_REF_TYPE,
-                    TANGENT_REF_TYPE,
-                    OFFSET_REF_TYPE,
-                    crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE,
-                ]
-                .contains(ref_type)
-            })
+            .filter(|ref_type| !work_plane_input_kinds(*ref_type).is_empty())
         else {
             continue;
         };
@@ -321,33 +344,29 @@ pub(crate) fn bind_work_plane_input_selections(
         let mut selections = Vec::new();
         for &header in &member_headers {
             let selection = (|| {
-                if ref_type == ANGLE_REF_TYPE {
-                    return work_plane_input_selection(bytes, &registrations, header)
-                        .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Entity)
-                        .or_else(|| {
-                            work_plane_path_curve_selection(bytes, &registrations, header).map(
-                                cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchCurve,
+                use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
+                let kinds = work_plane_input_kinds(ref_type);
+                if !kinds.contains(&WorkPlaneInputKind::Recipe) {
+                    return kinds
+                        .iter()
+                        .find_map(|kind| match kind {
+                            WorkPlaneInputKind::Entity => {
+                                work_plane_input_selection(bytes, &registrations, header)
+                                    .map(DesignWorkPlaneInput::Entity)
+                            }
+                            WorkPlaneInputKind::SketchCurve => {
+                                work_plane_path_curve_selection(bytes, &registrations, header)
+                                    .map(DesignWorkPlaneInput::SketchCurve)
+                            }
+                            WorkPlaneInputKind::SketchProfile => work_plane_sketch_profile_input(
+                                bytes,
+                                &records,
+                                &registrations,
+                                header,
                             )
+                            .map(DesignWorkPlaneInput::SketchProfile),
+                            WorkPlaneInputKind::Recipe => None,
                         })
-                        .map(Ok);
-                }
-                if ref_type == OFFSET_REF_TYPE {
-                    return work_plane_input_selection(bytes, &registrations, header)
-                        .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::Entity)
-                        .or_else(|| {
-                            work_plane_sketch_profile_input(bytes, &records, &registrations, header)
-                                .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchProfile)
-                        })
-                        .map(Ok);
-                }
-                if ref_type == LINE_ANGLE_REF_TYPE {
-                    return work_plane_line_input(bytes, &registrations, header).map(Ok);
-                }
-                if ref_type
-                    == crate::design::decode::placement_construction::work_planes::PATH_REF_TYPE
-                {
-                    return work_plane_path_curve_selection(bytes, &registrations, header)
-                        .map(cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput::SketchCurve)
                         .map(Ok);
                 }
                 let limit = member_headers
@@ -595,7 +614,10 @@ pub(in crate::design::decode) fn work_plane_input_selection(
     .filter(|frame| {
         frame.secondary.is_none()
             && (Some(frame.next_record_index) == record_index.checked_add(4)
-                || frame.primary_identity_offset.checked_add(8) == Some(frame.next_byte_offset))
+                || frame
+                    .primary_identity_offset
+                    .checked_add(ENTITY_IDENTITY_TAIL)
+                    == Some(frame.next_byte_offset))
     })?;
     Some(
         cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInputSelection {
@@ -651,7 +673,10 @@ fn work_plane_path_curve_selection(
     if secondary.curve_identity.is_some()
         || frame.primary_identity == 0
         || secondary.identity.value == 0
-        || frame.primary_identity_offset.checked_add(16) != Some(frame.next_byte_offset)
+        || frame
+            .primary_identity_offset
+            .checked_add(CURVE_IDENTITY_TAIL)
+            != Some(frame.next_byte_offset)
     {
         return None;
     }

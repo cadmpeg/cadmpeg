@@ -338,6 +338,17 @@ pub(crate) fn sole_weight<S>(weights: &[S]) -> Option<&[S]> {
     (weights.len() <= 1).then_some(weights)
 }
 
+/// Whether a radius law, or the tangency weight beside it, reads a parameter of
+/// the role `role`.
+pub(crate) fn is_law_role(role: &str) -> bool {
+    let read = std::cell::Cell::new(role == "TangencyWeight");
+    let _ = law_of_roles(|roles, _| {
+        read.set(read.get() || roles.contains(&role));
+        Vec::<u32>::new()
+    });
+    read.get()
+}
+
 pub(crate) fn law_of_roles<S: Copy>(ordered: impl Fn(&[&str], Quantity) -> Vec<S>) -> Law<S> {
     let radius = ordered(&["Radius", "radius"], Quantity::LENGTH);
     let chord = ordered(&["ChordLen"], Quantity::LENGTH);

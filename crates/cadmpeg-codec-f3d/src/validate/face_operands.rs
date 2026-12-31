@@ -104,36 +104,23 @@ pub(super) fn validate_face_operands<'a>(
             &operand.recipe_prefix_bytes,
             operand.recipe_prefix_offset(),
         );
-        let recipe_design_reference = recipe
-            .and_then(|recipe| {
-                design::decode::own_reference::joining_faces(recipe, &operand.recipe_prefix_bytes)
-            })
-            .map(i64::from)
-            .filter(|value| *value >= 0);
-        let joined_faces = ctx.recipe_tags.answer_faces(
+        let answer = design::decode::operands::operand_candidates::face_operand_answer(
+            &ctx.recipe_tags,
             &operand.id,
+            recipe.copied(),
+            &operand.recipe_prefix_bytes,
             &mut expected_references,
-            recipe_design_reference,
             historical_candidates_retained,
         );
-        let expected_faces = joined_faces.iter().collect::<Vec<_>>();
-        let referenced_faces = expected_references
+        let expected_faces = answer.candidate_faces.iter().collect::<Vec<_>>();
+        let expected_unreferenced_faces = answer
+            .unreferenced_candidate_faces
             .iter()
-            .filter(|reference| Some(reference.design_reference) == recipe_design_reference)
-            .flat_map(|reference| &reference.candidate_faces)
-            .collect::<std::collections::HashSet<_>>();
-        let expected_unreferenced_faces = expected_faces
-            .iter()
-            .copied()
-            .filter(|face| !referenced_faces.contains(face))
             .collect::<Vec<_>>();
-        let mut expected_alternate_selector_faces = expected_references
+        let expected_alternate_selector_faces = answer
+            .alternate_selector_candidate_faces
             .iter()
-            .filter(|reference| Some(reference.design_reference) == recipe_design_reference)
-            .flat_map(|reference| &reference.alternate_selector_faces)
             .collect::<Vec<_>>();
-        expected_alternate_selector_faces.sort_by(|left, right| left.as_str().cmp(right.as_str()));
-        expected_alternate_selector_faces.dedup();
         let next_header_matches = match operand.registered_recipe_frame() {
             Some(frame) => {
                 scope.is_some_and(|scope| {
