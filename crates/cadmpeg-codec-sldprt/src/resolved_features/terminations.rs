@@ -32,6 +32,7 @@ use crate::stored::{finite_f64, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::math::Vector3;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -1065,7 +1066,7 @@ fn layout_depth_dimension_travel(
     let (start, end, direction) = layout_dimension_points(payload, value, layout)?;
     let span = [end[0] - start[0], end[1] - start[1], end[2] - start[2]];
     let length = dot(span, span).sqrt();
-    let unit = (dot(direction, direction).sqrt() - 1.0).abs() <= EPS_DEPTH_DIMENSION_TRAVEL;
+    let unit = Vector3::from(direction).is_unit_within(EPS_DEPTH_DIMENSION_TRAVEL);
     let along = dot(direction, span) >= (1.0 - EPS_DEPTH_DIMENSION_TRAVEL) * length;
     (length > 0.0 && unit && along).then_some(direction)
 }

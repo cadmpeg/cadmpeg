@@ -60,7 +60,7 @@ use crate::slots::{
     has_slot_header, is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at,
     ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SLOT_HEADER_LEN,
 };
-use crate::units::MM_PER_M;
+use crate::units::{positive_mm, MM_PER_M};
 
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
@@ -304,14 +304,12 @@ pub(crate) fn profile_selection(sketch: &SketchId) -> Result<OrderedSelection, S
     )
 }
 
-/// A positive length stored in metres, in millimetres.
+/// [`positive_mm`] as a literal dimension.
 pub(crate) fn positive_length(
     metres: f64,
     what: &str,
 ) -> Result<Dimension<PositiveLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
+    positive_mm(metres, what).map(Dimension::Literal)
 }
 
 /// [`positive_length`] as a signed length.

@@ -83,3 +83,13 @@ fn a_corner_seam_has_one_spelling() {
         refuses::<CornerRelief>(&format!(r#"{{"kind": "{unit}", "value": {{}}}}"#));
     }
 }
+
+#[test]
+fn a_k_factor_is_from_0_to_1() {
+    for factor in [0.0, 0.44, 1.0] {
+        assert!(super::k_factor_in_sheet(factor));
+    }
+    for factor in [-0.01, 1.5, f64::NAN] {
+        assert!(!super::k_factor_in_sheet(factor));
+    }
+}
