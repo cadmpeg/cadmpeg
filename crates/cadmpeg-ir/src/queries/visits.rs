@@ -92,41 +92,6 @@ pub(crate) fn record_reads<T: Nodes + Clone + Serialize>(record: &T) -> Reads {
     reader.found
 }
 
-fn js<T: Any>(record: &T) -> Option<serde_json::Value> {
-    let any: &dyn Any = record;
-    macro_rules! each { ($($t:ty),*) => { $(if let Some(v) = any.downcast_ref::<$t>() { return crate::hash::finite_json::to_json_value(v).ok(); })* } }
-    use crate::design::*;
-    each!(
-        feature::Feature,
-        parameter::DesignParameter,
-        parameter::ParameterDefinition,
-        program::ProgramBody,
-        configuration::FeatureStateOverride,
-        configuration::ParameterOverride,
-        feature::FeatureDefinition,
-        ops::sketch::Sketch,
-        ops::sketch::SpatialSketch,
-        spreadsheet::Spreadsheet,
-        ops::sketch::SketchEntity<ops::sketch::Planar>,
-        ops::sketch::SketchEntity<ops::sketch::Spatial>,
-        ops::sketch::SketchConstraint<ops::sketch::Planar>,
-        ops::sketch::SketchConstraint<ops::sketch::Spatial>,
-        crate::process::setup::Setup,
-        crate::process::operation::Operation,
-        crate::process::feature::MachiningFeature,
-        crate::process::groups::ProcessGroup,
-        crate::process::tool::Tool,
-        crate::process::tool::Preset,
-        crate::process::tool::Machine,
-        crate::process::setup::Program,
-        crate::process::groups::ProcessParameter,
-        Measure,
-        expr::Expression,
-        Vec<selection::Selection<selection::Ordered>>
-    );
-    None
-}
-
 fn compare_reads<T: Serialize>(record: &T, new: &Reads) {
     let Some(json) = crate::hash::finite_json::to_json_value(record).ok() else {
         eprintln!("UNCOMPARED reads {}", std::any::type_name::<T>());
@@ -632,37 +597,6 @@ impl Visit for Targets {
     }
 }
 
-fn any_json<T: Any>(record: &T) -> Option<serde_json::Value> {
-    let any: &dyn Any = record;
-    macro_rules! each { ($($t:ty),*) => { $(if let Some(v) = any.downcast_ref::<$t>() { return crate::hash::finite_json::to_json_value(v).ok(); })* } }
-    use crate::references::InstanceTarget as I;
-    each!(
-        crate::appearance::AppearanceBinding,
-        crate::attributes::SourceAttribute,
-        crate::pmi::PmiAnnotation,
-        crate::physics::MassProperties,
-        crate::physics::RigidBody,
-        crate::physics::Collider,
-        crate::physics::Articulation,
-        crate::physics::solver::SolverSettings,
-        crate::drawings::Drawing,
-        crate::declared_measures::DeclaredMeasure,
-        I<crate::presentation::PresentationItem>,
-        crate::topology::Body,
-        crate::topology::Face,
-        crate::topology::Edge,
-        crate::products::ProductDefinition,
-        crate::products::Occurrence,
-        crate::appearance::Appearance,
-        crate::assets::Asset,
-        crate::geometry::Surface,
-        crate::geometry::Curve,
-        crate::physics::PhysicalMaterial,
-        crate::physics::PhysicsScene
-    );
-    None
-}
-
 /// The targets that `record` holds.
 pub(crate) fn targets<T: Nodes + Clone + Serialize>(record: &T) -> Vec<Target> {
     let mut found = Targets::default();
@@ -784,20 +718,6 @@ pub(crate) fn names_deleted<T: Nodes + Clone + Serialize>(
         }
     }
     visit.found
-}
-
-fn erase<T: Any>(record: &T) -> Option<serde_json::Value> {
-    js(record).or_else(|| any_json(record)).or_else(|| {
-        let any: &dyn Any = record;
-        if let Some(v) = any.downcast_ref::<Tessellation>() {
-            return crate::hash::finite_json::to_json_value(v).ok();
-        }
-        if let Some(v) = any.downcast_ref::<crate::design::names::TopoName>() {
-            return crate::hash::finite_json::to_json_value(v).ok();
-        }
-        eprintln!("UNCOMPARED names {}", std::any::type_name::<T>());
-        None
-    })
 }
 
 #[cfg(test)]
