@@ -275,7 +275,9 @@ fn mixed_numeric_comparisons_preserve_integer_identity() {
 fn expression_rewrite_quotes_hyphenated_identifiers() {
     let aliases = std::collections::HashMap::from([("Width".into(), "Wall-Gauge".into())]);
     assert_eq!(
-        rewrite_parameter_expression("Width * 2", &aliases).as_deref(),
+        rewrite_parameter_expression("Width * 2", &aliases)
+            .unwrap()
+            .as_deref(),
         Some("\"Wall-Gauge\" * 2")
     );
 }

@@ -16,7 +16,7 @@ fn framed(payload: &[u8]) -> Vec<u8> {
 
 fn decode(bytes: &[u8]) -> Vec<CatiaConsolidatedClass61Record> {
     let frames = crate::wire::records::consolidated_records(bytes);
-    crate::test_support::with_service_context(|_ctx| records(bytes, &frames))
+    crate::test_support::with_service_context(|ctx| records(ctx, bytes, &frames))
         .expect("service roster admission")
 }
 

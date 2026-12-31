@@ -126,7 +126,13 @@ pub(in crate::decode) fn with_stored_placement(
             CreoLossCode::FeatureHolePlacementConflict => "stored placement and generated axis disagree; generated placement retained",
             _ => "the stored start is not the generated one; an entry face or a depth that belongs to the generated start is left out",
         };
-        carriers.push_loss(code.note(format!("Hole feature {feature_id}: {detail}")));
+        carriers.push_loss(
+            code.note(format!("Hole feature {feature_id}: {detail}"))
+                .with_entity(crate::identity::text(
+                    &crate::identity::MODEL_FEATURE,
+                    feature_id,
+                )),
+        );
     }
     hole
 }

@@ -165,13 +165,20 @@ pub(crate) struct StoredRun<'a> {
     stream: Option<&'a FragmentedStream>,
     run: LegacyEntityRun,
     records: OnceCell<Option<DesignRecords<'a>>>,
-    proxy_records: OnceCell<Option<Vec<ProxyRecord<'a>>>>,
+    proxy_records: OnceCell<Option<ProxyRun<'a>>>,
 }
 
 pub(in crate::legacy_entity) struct ProxyRecord<'a> {
     pub(in crate::legacy_entity) entity_id: u32,
     pub(in crate::legacy_entity) element: Option<&'a [u8]>,
     pub(in crate::legacy_entity) point: &'a [u8],
+}
+
+/// The connector proxy records of a run, up to the first one without a reading.
+pub(in crate::legacy_entity) struct ProxyRun<'a> {
+    pub(in crate::legacy_entity) records: Vec<ProxyRecord<'a>>,
+    /// Where the records end, when that is short of the catalog.
+    pub(in crate::legacy_entity) stopped: Option<usize>,
 }
 
 const PROXY_RECORD_OPENER: &[u8] = b"\x08\x0fCATAsmCstProxy";
@@ -219,7 +226,7 @@ impl<'a> StoredRun<'a> {
         )
     }
 
-    pub(in crate::legacy_entity) fn proxy_records(&self) -> Option<&[ProxyRecord<'a>]> {
+    pub(in crate::legacy_entity) fn proxy_records(&self) -> Option<&ProxyRun<'a>> {
         self.proxy_records
             .get_or_init(|| {
                 let start = self.run.first_identity.offset;
@@ -239,8 +246,14 @@ impl<'a> StoredRun<'a> {
                 let mut last_id = 0_u32;
                 let mut proxies = Vec::new();
                 while at < end {
-                    let raw = proxy::read(self.bytes.get(at..end)?, proxy_form)?;
-                    (raw.entity_id > last_id).then_some(())?;
+                    let Some(raw) = self
+                        .bytes
+                        .get(at..end)
+                        .and_then(|rest| proxy::read(rest, proxy_form))
+                        .filter(|raw| raw.entity_id > last_id)
+                    else {
+                        break;
+                    };
                     last_id = raw.entity_id;
                     proxies.push(ProxyRecord {
                         entity_id: raw.entity_id,
@@ -249,9 +262,30 @@ impl<'a> StoredRun<'a> {
                     });
                     at = at.checked_add(raw.end)?;
                 }
-                (!proxies.is_empty() && at == end).then_some(proxies)
+                Some(ProxyRun {
+                    records: proxies,
+                    stopped: (at != end).then_some(at),
+                })
             })
-            .as_deref()
+            .as_ref()
+    }
+
+    fn proxy_opens_at(&self, at: usize) -> bool {
+        self.bytes
+            .get(at..)
+            .is_some_and(|rest| rest.starts_with(PROXY_RECORD_OPENER))
+    }
+
+    /// The general reading of the records that start at `start` or after it.
+    fn records_from(&self, start: usize) -> DesignRecords<'a> {
+        let mut design = design_records::read(self.bytes, &self.run);
+        design.records.retain(|record| record.offset >= start);
+        design.unread_objects = design
+            .records
+            .iter()
+            .filter(|record| record.object.is_none())
+            .count();
+        design
     }
 
     pub(crate) fn records(&self) -> Option<&DesignRecords<'a>> {

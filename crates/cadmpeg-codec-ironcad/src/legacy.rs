@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -284,12 +285,10 @@ pub(crate) fn object_head(contents: &[u8], at: usize) -> Option<(u32, String, us
 pub(crate) fn object_items(contents: &[u8], mut at: usize) -> Option<(Vec<Item>, usize)> {
     let mut starts = Vec::new();
     loop {
-        let next = at.checked_add(ITEM_LEN)?;
-        contents.get(at..next)?;
-        let kind = View::u16_le_at(contents, at)?;
-        let start = usize::try_from(View::u64_le_at(contents, at.checked_add(16)?)?).ok()?;
         let prev = at;
-        at = next;
+        let item = take_at(contents, &mut at, ITEM_LEN)?;
+        let kind = View::u16_le_at(item, 0)?;
+        let start = usize::try_from(View::u64_le_at(item, 16)?).ok()?;
         if kind == 0 {
             let ends = starts
                 .iter()

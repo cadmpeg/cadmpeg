@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::any::Any;
 use std::collections::HashMap;
 
@@ -475,16 +476,15 @@ fn map_subd_mesh(
     let mut cursor = 0_usize;
     while cursor < e.faces.len() {
         let arity = cadmpeg_core::decode::index_from_u32(e.faces[cursor]);
-        let Some(ring_start) = cursor.checked_add(1) else {
+        let Some(mut ring_end) = cursor.checked_add(1) else {
             break;
         };
-        let Some(ring_end) = ring_start.checked_add(arity) else {
-            break;
-        };
-        if arity < 3 || ring_end > e.faces.len() {
+        if arity < 3 {
             break;
         }
-        let ring = &e.faces[ring_start..ring_end];
+        let Some(ring) = take_at(&e.faces, &mut ring_end, arity) else {
+            break;
+        };
         cursor = ring_end;
         if ring
             .iter()
