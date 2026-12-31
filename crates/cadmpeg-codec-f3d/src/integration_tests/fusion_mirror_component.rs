@@ -153,19 +153,17 @@ fn a_component_mirror_belongs_to_the_component_that_its_scope_names() {
     let design = edited(&design, &scope(27), &scope(227));
     let result = decode(replaced(archive, DESIGN, &design));
     let ir = result.ir();
-    let step = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str().ends_with(":569"))
-        .expect("the step of the mirror");
+    let mirrors = mirrors(&result);
+    let [(mirror, _)] = mirrors.as_slice() else {
+        panic!("one component mirror")
+    };
     let named = ir
         .model
         .product_definitions
         .iter()
         .find(|definition| definition.source_name.as_deref() == Some("A"))
         .expect("the component A");
-    assert_eq!(step.component.as_ref(), Some(&named.id));
+    assert_eq!(mirror.component.as_ref(), Some(&named.id));
     let root = &ir.design.scopes[0].definition;
     let holder = ir
         .model
@@ -183,7 +181,7 @@ fn a_component_mirror_belongs_to_the_component_that_its_scope_names() {
 }
 
 #[test]
-fn a_component_mirror_leaves_the_copies_of_nested_components_as_placements() {
+fn a_component_mirror_holds_the_copies_of_nested_components_in_its_result() {
     let result = decode(
         include_bytes!("../../../../corpus/f3d/mirror_component_with_removed_child.f3d").to_vec(),
     );
@@ -197,9 +195,27 @@ fn a_component_mirror_leaves_the_copies_of_nested_components_as_placements() {
         panic!("the plane is a work plane")
     };
     assert!(feature.as_str().ends_with(":646"));
-    assert!(result.ir().design.features.iter().any(|feature| matches!(
+    let ir = result.ir();
+    assert!(!ir.design.features.iter().any(|feature| matches!(
         &feature.definition.operation,
         FeatureOperation::Place(place)
             if place.occurrence.as_str().ends_with(INNER_TWO_MIRROR)
     )));
+    let ends = |id: &cadmpeg_ir::ids::OccurrenceId, key: &str| id.as_str().ends_with(key);
+    let outer = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| ends(&occurrence.id, OUTER_MIRROR))
+        .expect("the copy of the mirrored component");
+    let copy = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.id == outer.prototype)
+        .expect("the definition of the copy");
+    assert!(copy
+        .occurrences
+        .iter()
+        .any(|occurrence| ends(occurrence, INNER_TWO_MIRROR)));
 }

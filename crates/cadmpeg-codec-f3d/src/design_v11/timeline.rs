@@ -9,7 +9,8 @@
 //! envelope bound to it. A linked scope that is no item and that repeats the
 //! operation of an item in another component is a member of its own before the
 //! item that follows it, with the name, the suppression and the rolled-back
-//! flag of the item that links it. An item with no such
+//! flag of the item that links it. A component-mirror item is one feature with
+//! the steps that it owns. An item with no such
 //! scope is a feature of the family its record type establishes, or a native
 //! feature named by that type. A timeline group item is no feature: each
 //! group is a folder over the run of its member items.
@@ -120,6 +121,7 @@ impl Projected {
 pub(super) struct ItemRecords<'a> {
     pub(super) types: &'a [SegmentType],
     pub(super) removals: Option<&'a super::removed_occurrences::Options>,
+    pub(super) mirrors: Option<&'a super::component_mirror::Items<'a>>,
 }
 
 pub(super) fn project(
@@ -198,6 +200,18 @@ pub(super) fn project(
                 if matches!(entry, Entry::Item(_)) && item_types.is_group(record) {
                     continue;
                 }
+                let owner = item_records
+                    .mirrors
+                    .and_then(|mirrors| mirrors.record_of_step(stream, record));
+                if let Some(owner) = owner {
+                    if let Some(at) = positions.get(&owner).copied() {
+                        positions.insert(record, at);
+                    }
+                    continue;
+                }
+                let mirror = item_records
+                    .mirrors
+                    .and_then(|mirrors| mirrors.item(stream, record)?.scope());
                 let scope = order.scope(record);
                 let stored = match entry {
                     Entry::Follower(record) => order.features.get(&record).copied(),
@@ -222,6 +236,10 @@ pub(super) fn project(
                         ),
                     },
                 };
+                if let Some(step) = mirror {
+                    feature.native_ref = native_record_id(step.id.clone());
+                    feature.suppressed = step.stored_suppression().map(Dimension::Literal);
+                }
                 if let Some(tail) = tail {
                     losses.extend(crate::design::features::tail_flag_assumption_notes(
                         tail,
@@ -237,6 +255,7 @@ pub(super) fn project(
                 let mut after_marker = scope
                     .and_then(|scope| scope.tail_flags)
                     .or_else(|| tail.copied())
+                    .or_else(|| mirror?.tail_flags)
                     .map(|flags| flags.rolled_back);
                 match entry {
                     Entry::Item(record) => {
@@ -359,7 +378,10 @@ fn folders(
         let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
             continue;
         };
-        if placed.len() != group.members.len()
+        let complete = placed.len() == group.members.len();
+        // The steps of a component-mirror item have the place of the item.
+        placed.dedup();
+        if !complete
             || placed
                 .windows(2)
                 .any(|pair| pair[0].1.checked_add(1_usize) != Some(pair[1].0))

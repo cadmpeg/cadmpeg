@@ -483,7 +483,10 @@ impl Document {
             &mut features,
             &[],
             &BTreeMap::new(),
-            &self.records,
+            (
+                &self.records,
+                &super::super::component_mirror::Items::default(),
+            ),
             places,
             spanned,
         );

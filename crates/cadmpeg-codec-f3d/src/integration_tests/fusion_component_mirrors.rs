@@ -5,7 +5,8 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::refs::{Evaluated, Position};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
@@ -73,6 +74,41 @@ fn the_bodies_of_two_mirrored_components_stand_from_their_mirror_item_on() {
             "{states:?}"
         );
     }
+}
+
+#[test]
+fn a_mirror_of_two_components_is_one_feature() {
+    let result = F3dCodec
+        .decode(
+            &mut Cursor::new(include_bytes!(
+                "../../../../corpus/f3d/mirror_two_components.f3d"
+            )),
+            &DecodeOptions::default(),
+        )
+        .expect("decode the corpus file");
+    let design = &result.ir().design;
+    let [Container::Ordered { members, .. }] = design.containers.as_slice() else {
+        panic!("one timeline")
+    };
+    assert_eq!(members.len(), MIRROR + 1);
+    let mirrors = design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::MirrorComponents(mirror) => Some((feature, mirror)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(feature, mirror)] = mirrors.as_slice() else {
+        panic!("one component mirror")
+    };
+    assert_eq!(members[MIRROR], Member::Feature(feature.id.clone()));
+    assert_eq!(mirror.results.len(), 2);
+    assert!(mirror.plane.resolved.is_some());
+    assert_eq!(
+        feature.component.as_ref(),
+        Some(&design.scopes[0].definition)
+    );
 }
 
 #[test]
