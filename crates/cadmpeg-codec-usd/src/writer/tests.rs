@@ -1033,18 +1033,13 @@ fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
 
 #[derive(Debug, Default)]
 struct TestSpool {
-    bytes: std::cell::RefCell<Vec<u8>>,
-    restarts: std::cell::Cell<usize>,
+    opened: std::cell::Cell<usize>,
 }
 
 impl cadmpeg_core::decode::Spool for TestSpool {
-    fn restart(&self) {
-        self.bytes.borrow_mut().clear();
-        self.restarts.set(self.restarts.get() + 1);
-    }
-
-    fn append(&self, bytes: &[u8]) {
-        self.bytes.borrow_mut().extend_from_slice(bytes);
+    fn open(&self) -> Box<dyn cadmpeg_core::decode::SpoolStorage> {
+        self.opened.set(self.opened.get() + 1);
+        cadmpeg_core::decode::MemorySpool.open()
     }
 }
 
@@ -1053,7 +1048,7 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::hash::digest::Sha256Digest;
 
-    let check = |ir: &cadmpeg_ir::CadIr, expect_restart: bool| {
+    let check = |ir: &cadmpeg_ir::CadIr, expect_rewrite: bool| {
         let mem_plan = crate::UsdCodec
             .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
             .expect("memory plan");
@@ -1065,19 +1060,20 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
             .plan(
                 EncodeInput::new(ir, None)
                     .with_target(TargetRequest::Explicit("usda-1.0"))
-                    .with_spool(&spool, None),
+                    .with_spool(&spool),
             )
             .expect("spool plan");
-        let spooled_digest = spool_plan.spooled().expect("spooled digest").clone();
-        let got = spool.bytes.borrow().clone();
+        let (spool_report, payload) = spool_plan.into_spooled().expect("spooled payload");
+        assert_eq!(payload.sha256(), &Sha256Digest::digest(&mem_bytes));
+        let mut got = Vec::new();
+        payload.write_to(&mut got).expect("spooled write");
         assert_eq!(got, mem_bytes);
-        assert_eq!(spooled_digest, Sha256Digest::digest(&mem_bytes));
-        assert_eq!(spool_plan.report().losses, mem_report.losses);
-        if expect_restart {
+        assert_eq!(spool_report.losses, mem_report.losses);
+        if expect_rewrite {
             assert!(
-                spool.restarts.get() >= 2,
-                "expected fallback rewrite restart, got {}",
-                spool.restarts.get()
+                spool.opened.get() >= 2,
+                "expected fallback rewrite storage, got {}",
+                spool.opened.get()
             );
         }
     };

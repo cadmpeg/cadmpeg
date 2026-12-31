@@ -216,7 +216,7 @@ pub(crate) fn plan(
         drop(writer);
         let (text, spooled) = match text {
             LayerText::Held(text) => (text.into_bytes(), None),
-            LayerText::Spooled(digest) => (Vec::new(), Some(digest)),
+            LayerText::Spooled(payload) => (Vec::new(), Some(payload)),
         };
         let body = {
             let mut body = ExportBody::new(
@@ -236,7 +236,7 @@ pub(crate) fn plan(
             body.losses = losses;
             body.notes = vec![format!("USDA {version} text layer, {}", units_note(metres))];
             match spooled {
-                Some(digest) => body.with_spooled(digest),
+                Some(payload) => body.with_spooled(payload),
                 None => body,
             }
         };
@@ -573,14 +573,14 @@ fn mesh_properties(out: &mut Emitter, units: f64, tessellation: &Tessellation) {
 
 enum LayerText {
     Held(String),
-    Spooled(cadmpeg_ir::hash::digest::Sha256Digest),
+    Spooled(cadmpeg_ir::hash::spooled::SpooledPayload),
 }
 
 fn spool_text(
     spool: &dyn cadmpeg_core::decode::Spool,
     chunks: impl IntoIterator<Item = String>,
 ) -> LayerText {
-    let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
+    let mut sink = cadmpeg_ir::hash::spooled::SpoolSink::new(spool);
     for chunk in chunks {
         sink.write_shared(std::sync::Arc::new(chunk.into_bytes()));
     }
@@ -596,7 +596,7 @@ enum LayerOutcome {
     NeedsBufferedRewrite,
 }
 
-struct Writer<'ir, 'spool> {
+struct Writer<'ir> {
     pending: std::collections::VecDeque<brep_array::QueuedBody<'ir>>,
     prepared: std::collections::VecDeque<brep_array::Prepared<'ir>>,
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
@@ -609,7 +609,7 @@ struct Writer<'ir, 'spool> {
     supports: usize,
     version: &'static str,
     out: Emitter,
-    stream: Option<text::StreamState<'spool>>,
+    stream: Option<text::StreamState>,
     unwritten: Unwritten,
     materials: BTreeMap<String, String>,
     group_bindings: BTreeMap<String, &'ir AppearanceBinding>,
@@ -668,7 +668,7 @@ enum MeshTessellation<'a> {
     Consumed(&'a cadmpeg_ir::ids::TessellationId),
 }
 
-impl<'ir, 'spool> Writer<'ir, 'spool> {
+impl<'ir> Writer<'ir> {
     fn new(
         ctx: &'ir DecodeContext<'ir>,
         ir: &'ir CadIr,
@@ -976,7 +976,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     fn layer_with_workers_and_spool(
         &mut self,
         workers: usize,
-        spool: Option<&'spool dyn cadmpeg_core::decode::Spool>,
+        spool: Option<&dyn cadmpeg_core::decode::Spool>,
         allow_live_stream: bool,
     ) -> LayerOutcome {
         let root_definition = self.root_definition;
@@ -1138,8 +1138,8 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             for chunk in chunked.chunks {
                 stream.flush_chunk(chunk);
             }
-            let (digest, holds_prims) = stream.finish();
-            let text = LayerText::Spooled(digest);
+            let (payload, holds_prims) = stream.finish();
+            let text = LayerText::Spooled(payload);
             return self.layer_done(chunked.meta, initial.values, holds_prims, text);
         }
         if let Some(spool) = spool.filter(|_| !needs_rewrite) {
@@ -2405,7 +2405,7 @@ pub(super) fn ordered_records<'ir, T>(
     out.into_iter().map(|(_, record)| record).collect()
 }
 
-impl<'ir> Writer<'ir, '_> {
+impl<'ir> Writer<'ir> {
     fn own_face_color(
         &mut self,
         face: &cadmpeg_ir::ids::FaceId,

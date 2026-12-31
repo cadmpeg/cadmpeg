@@ -396,7 +396,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
     }
 }
 
-impl<'ir> Writer<'ir, '_> {
+impl<'ir> Writer<'ir> {
     pub(super) fn mesh_ahead(&mut self, bodies: &[QueuedBody<'ir>], target: usize) -> usize {
         self.mesh_ahead_with_workers(bodies, target, cadmpeg_core::parallelism::parallelism())
     }
@@ -746,7 +746,7 @@ fn exact_carriers(out: &mut super::Emitter, carrier: &exact::Instance) {
     }
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     fn hold_elements(&mut self, brep: &BrepPrim) {
         use crate::design::{EDGE, FACE, VERTEX};
         let path = self.out.path();

@@ -1104,7 +1104,7 @@ fn finite_floats<const N: usize>(values: [f64; N]) -> Option<String> {
         .then(|| floats(&values.map(normalize_zero)))
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     fn emit_joint_float(&mut self, line_prefix: &str, value: f64) {
         match finite_float(value) {
             Some(text) => self.out.line(&format!("{line_prefix}{text}")),

@@ -22,7 +22,7 @@ use crate::transform::Transform;
 
 crate::ids::id_type!(
     /// Stable assembly-joint identity.
-    JointId, compose
+    JointId => Any, compose
 );
 
 mod placements;

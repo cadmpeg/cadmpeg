@@ -335,7 +335,7 @@ impl StepByteSink for Vec<u8> {
     }
 }
 
-impl StepByteSink for cadmpeg_ir::codec::write::SpoolSink<'_> {
+impl StepByteSink for cadmpeg_ir::hash::spooled::SpoolSink {
     fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) -> std::io::Result<()> {
         Self::write_shared(self, chunk);
         Ok(())
