@@ -15,7 +15,7 @@ use crate::eval::foot::pcurve_foot;
 use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::pcurve_interval::search_seeds;
+use crate::eval::pcurve_interval::{search_seeds, stated_intervals};
 use crate::eval::EvaluationFailure;
 use crate::geometry::{pcurve::PcurveGeometry, SurfaceGeometry};
 use crate::math::Point3;
@@ -1068,17 +1068,7 @@ fn pcurve_parameter_ranges(
     pcurve_range: Option<[f64; 2]>,
     edge_range: Option<[f64; 2]>,
 ) -> Result<Option<Vec<[f64; 2]>>, ResourceLimit> {
-    let mut ranges = Vec::new();
-    ranges.extend(pcurve_range);
-    ranges.extend(
-        pcurve
-            .parameter_range()
-            .map(crate::scalar::FiniteVector::get),
-    );
-    ranges.extend(pcurve.geometry.trim_range(ctx)?);
-    if let Some([start, end]) = edge_range {
-        ranges.extend([[start, end], [-start, -end]]);
-    }
+    let mut ranges = stated_intervals(ctx, pcurve, pcurve_range, edge_range)?;
     if !ranges.is_empty() {
         if let Some(domain) = pcurve.geometry.parameter_domain(ctx)? {
             ranges.push(domain.endpoints());

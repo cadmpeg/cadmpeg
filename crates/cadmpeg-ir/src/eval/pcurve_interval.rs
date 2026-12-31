@@ -8,12 +8,12 @@ use std::collections::HashSet;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
-use crate::geometry::pcurve::PcurveGeometry;
+use crate::geometry::pcurve::{Pcurve, PcurveGeometry};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
-use crate::scalar::{interpolate, FiniteReal, IncreasingParameterInterval};
+use crate::scalar::{interpolate, FiniteReal, FiniteVector, IncreasingParameterInterval};
 
 /// Equal divisions of a pcurve's domain whose division points seed a search.
 const GRID_DIVISIONS: u32 = 64;
@@ -230,6 +230,29 @@ fn solved_parameter_domains(mut surface: &SolvedSurfaceGeometry) -> [Option<[f64
         nurbs_pcurve_parameter_domain(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
     ]
     .map(|domain| domain.map(IncreasingParameterInterval::endpoints))
+}
+
+/// The intervals that the document states for a use of `pcurve`, in the order
+/// to try them: that of the use, that of the pcurve, that of its trim, then that
+/// of the edge in each direction. The domain of the pcurve is not among them.
+///
+/// # Errors
+///
+/// Returns [`ResourceLimit`] when the pcurve nests past the session's depth.
+pub fn stated_intervals(
+    ctx: &DecodeContext<'_>,
+    pcurve: &Pcurve,
+    use_range: Option<[f64; 2]>,
+    edge_range: Option<[f64; 2]>,
+) -> Result<Vec<[f64; 2]>, ResourceLimit> {
+    let mut intervals = Vec::new();
+    intervals.extend(use_range);
+    intervals.extend(pcurve.parameter_range().map(FiniteVector::get));
+    intervals.extend(pcurve.geometry.trim_range(ctx)?);
+    if let Some([start, end]) = edge_range {
+        intervals.extend([[start, end], [-start, -end]]);
+    }
+    Ok(intervals)
 }
 
 /// The parameter domain of a curve that states a bounded one.

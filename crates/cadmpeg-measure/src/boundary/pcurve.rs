@@ -19,7 +19,7 @@
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::end_order::{chain_follows, EndMisses, EndOrder};
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
-use cadmpeg_ir::eval::pcurve_interval::search_seeds;
+use cadmpeg_ir::eval::pcurve_interval::{search_seeds, stated_intervals};
 use cadmpeg_ir::eval::{pcurve_point_and_tangent, EvaluationFailure};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::Surface;
@@ -210,33 +210,16 @@ impl<'ir> UseFrame<'_, 'ir> {
             t1,
             fit,
         };
-        let mut candidates: Vec<Candidate> = Vec::new();
-        if let Some(range) = use_.parameter_range {
-            candidates.push(Candidate {
-                range: range.endpoints(),
-                declared: true,
-            });
-        }
-        if let Some(range) = pcurve.parameter_range() {
-            candidates.push(Candidate {
-                range: range.get(),
-                declared: false,
-            });
-        }
-        if let Some(range) = pcurve.geometry.trim_range(eval.ctx)? {
-            candidates.push(Candidate {
-                range,
-                declared: false,
-            });
-        }
-        if let Some([start, end]) = self.edge_range {
-            for range in [[start, end], [-start, -end]] {
-                candidates.push(Candidate {
+        let use_range = use_.parameter_range.map(|range| range.endpoints());
+        let mut candidates: Vec<Candidate> =
+            stated_intervals(eval.ctx, pcurve, use_range, self.edge_range)?
+                .into_iter()
+                .enumerate()
+                .map(|(order, range)| Candidate {
                     range,
-                    declared: false,
-                });
-            }
-        }
+                    declared: order == 0 && use_range.is_some(),
+                })
+                .collect();
         if let Some(domain) = pcurve.geometry.parameter_domain(eval.ctx)? {
             candidates.push(Candidate {
                 range: domain.endpoints(),
