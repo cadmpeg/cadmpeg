@@ -245,6 +245,81 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
 }
 
 #[test]
+fn face_operand_losses_follow_the_records_of_their_scopes() {
+    use cadmpeg_f3d_native::records::identity::ReferenceRun;
+
+    let mut bytes = Vec::new();
+    let (mut scopes, mut headers, mut recipes) = (Vec::new(), Vec::new(), Vec::new());
+    for ordinal in 0..8u32 {
+        let member = 100 + 10 * ordinal;
+        let start = u64::try_from(bytes.len()).unwrap();
+        for index in [member, member, member + 1, member + 2, member + 3] {
+            indexed_header(&mut bytes, *b"306", index);
+        }
+        bytes.extend_from_slice(&24u32.to_le_bytes());
+        let recipe_at = bytes.len();
+        bytes.extend_from_slice(b"bounded_face_recipe_data");
+        bytes.resize(bytes.len() + 4 * 70_000, 0);
+        indexed_header(&mut bytes, *b"306", member + 4);
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("{STREAM}:design-parameter-scope#{}", 50 + ordinal),
+            DesignFeatureKind::Shell,
+            50 + ordinal,
+        )
+        .unwrap();
+        scope
+            .try_edit(|draft| {
+                draft.reference_members = ReferenceRun::unlocated(vec![member]);
+                draft.layout_fixture_references();
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scopes.push(scope);
+        headers.push(DesignRecordHeader {
+            id: format!("{STREAM}:design-record-header#{member}"),
+            record_index: member,
+            class_tag: "306".to_owned().try_into().unwrap(),
+            byte_offset: start,
+        });
+        recipes.push(ConstructionRecipe {
+            id: format!("{STREAM}:construction-recipe#{recipe_at}"),
+            byte_offset: u64::try_from(recipe_at).unwrap(),
+            kind: ConstructionRecipeKind::BoundedFace,
+            design: None,
+            recipe_index: 0,
+            record_index: None,
+        });
+    }
+    let archive = crate::test_support::body_reference_tail_fixture::archive(&bytes, &[]);
+    crate::test_support::with_decode_context(|ctx| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let losses = crate::design::decode::operands::face_operands::decode_face_operands(
+                ctx,
+                scan,
+                &scopes,
+                &[],
+                &indexed_operand_headers(&headers),
+                &recipes,
+                &[],
+            )
+            .unwrap()
+            .1;
+            let offsets = losses
+                .iter()
+                .map(|loss| json::to_value(&loss.provenance).unwrap()["offset"].as_u64())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                offsets,
+                headers
+                    .iter()
+                    .map(|header| Some(header.byte_offset))
+                    .collect::<Vec<_>>()
+            );
+        });
+    });
+}
+
+#[test]
 fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
     use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
     use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
