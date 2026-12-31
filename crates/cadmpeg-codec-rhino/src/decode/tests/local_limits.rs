@@ -175,7 +175,6 @@ fn mesh_commit_rejects_candidate_with_invalid_body_owner() {
             tessellation,
             warnings: crate::loss::Diagnostics::new(),
             losses: Vec::new(),
-            scaled: false,
             ngon_count: 0,
             quad_count: 0,
             proxy_fingerprint: None,

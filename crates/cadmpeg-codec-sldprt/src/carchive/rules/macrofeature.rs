@@ -8,11 +8,11 @@ use super::feature::{
     block, body_selector, f64s, feature, isclass, objat, M12345, PLANE_SELECTOR_TAIL, PMARK,
 };
 use super::sketch;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::macro_curve_component_tail as curve_tail;
 use crate::layout::three_sentinel_box_block as sentinel_box;
 use crate::layout::{macro_mesh_face, macro_mesh_vertex};
 use crate::word::tagword;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 const MACRO_HEAD: usize = 58;
 const MACRO_ICON_GAP: usize = 64;

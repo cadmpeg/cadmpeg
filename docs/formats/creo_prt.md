@@ -1791,7 +1791,12 @@ complete twelve-slot `local_sys f9 04 03` body and exactly one `half_angle`
 defines the carrier of its uniquely associated first surface row: columns zero,
 one, and two are the reference, transverse, and signed axis directions of a
 right-handed orthonormal frame, slots nine through eleven are the apex, and the
-positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
+finite `half_angle` with an absolute value in `(0, pi/2)` is the cone
+half-angle. A named `half_angle` stores a DICT scalar or a lattice scalar
+`19..4a` of §9.1: `28 <tail7>` gives `3f <tail7>`, and `41 <tail7>` gives
+`bf <tail7>`. A lattice scalar whose value is no cone half-angle still ends its
+field, and defines no cone. The points of a type-25 surface below give the
+meaning of a negative half-angle.
 Other cylinder and cone prototypes require a positional construction or feature
 placement.
 

@@ -463,6 +463,15 @@ fn current_states_list_bodies_of_the_current_geometry_once() {
 }
 
 #[test]
+fn a_scope_has_one_current_state_at_a_position() {
+    let mut ir = document();
+    let mut again = ir.design.scopes[0].current[0].clone();
+    again.bodies.clear();
+    ir.design.scopes[0].current.push(again);
+    assert_finding(&ir, "design.two-current-states-stand-one-position");
+}
+
+#[test]
 fn a_current_state_in_an_ordered_container_is_at_its_rollback() {
     let mut ir = document();
     ir.design.scopes[0].current[0].at = after("extrude");

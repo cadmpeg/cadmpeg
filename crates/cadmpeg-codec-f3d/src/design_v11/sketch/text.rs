@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch text and the relation that places it (§3.1).
 
+use cadmpeg_ir::scalar::scalar_close;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, SketchEntity,
-    SketchText, TextAlign, TextContent, TextLayout,
+    EntityForm, Planar, PlanarCurve, SketchEntity, SketchText, TextAlign, TextContent, TextLayout,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -16,7 +16,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::{PlanarRecords, Points, Scope, Sketches};
-use crate::design::constraints::scalar_close;
 use crate::design::sketches::{
     SketchConstraint, SketchConstraintDefinition as Kind, SketchEntity as Stored,
 };
@@ -105,24 +104,18 @@ impl<'a> Layouts<'a> {
             None => return native("has no anchor, frame or path", losses),
         };
         if let Some(placement) = stored.placement() {
-            let Ok(anchor) = SketchEntityId::mint(format!("{id}:anchor")) else {
+            let Some(anchor) = SketchEntity::text_anchor_id(id) else {
                 return native("has no valid anchor identity", losses);
             };
             if points.contains(&anchor) {
                 return native("has an occupied anchor identity", losses);
             }
-            out.entities.push(SketchEntity {
-                roles: vec![EntityRole {
-                    of: id.clone(),
-                    role: DefiningRole::Anchor,
-                }],
-                construction: Some(true),
-                ..SketchEntity::new(
-                    anchor,
-                    entity.sketch.clone(),
-                    EntityDefinition::Free(PlanarCurve::Point(placement.anchor)),
-                )
-            });
+            out.entities.push(SketchEntity::text_anchor(
+                anchor,
+                id.clone(),
+                entity.sketch.clone(),
+                placement.anchor,
+            ));
         }
         if let Some(Some(constraint)) = relation {
             self.consumed.insert(&constraint.id);

@@ -103,7 +103,8 @@ string is a byte count and that many printable ASCII bytes. Each field
 declares its name as a short string, pointer class as a big-endian u16, and extent as a positive
 integer using the biased index encoding. Extent zero is scalar, one is
 variable, and a greater extent is a fixed array. A zero pointer class adds the
-field type as a short string; a nonzero class identifies a pointer. Variable
+field type as a short string; a nonzero class identifies a pointer. A field of
+type `t` stores a tag in the encoding of a pointer field. Variable
 fields add their transmit flag as a byte. Fixed fields imply transmit flag
 one.
 
@@ -393,15 +394,16 @@ and original-curve slots. A fixed-record-shaped byte run with no such owner is
 not part of the body topology image.
 
 A CHART and a type-141 record of five non-null references are also record
-boundaries for a preceding fixed record. Attribute records of types 79 through 84
-are record boundaries for a preceding fixed record. In a byte scan, a complete
-type-81, type-82, or type-83 record that ends at a record boundary and spans at
-most 16,384 bytes owns its bytes: a fixed-record-shaped byte run inside that record
-is attribute data. An attribute-tag run with a count that spans more than
-16,384 bytes is schema text or node fields, and the nodes inside that span
-frame as nodes. The compact index 81, 82, or 83 of a complete fixed
-record has the same two bytes as these tags, so those bytes belong to the fixed
-record.
+boundaries for a preceding fixed record. Attribute records of types 79 through
+84 and 88 are record boundaries for a preceding fixed record. In a byte scan, a
+complete type-81, type-82, type-83, or type-88 record that ends at a record
+boundary and spans at most 16,384 bytes owns its bytes: a fixed-record-shaped
+byte run inside that record is attribute data. An attribute-tag run with a
+count that spans more than 16,384 bytes is schema text or node fields, and the
+nodes inside that span frame as nodes. For a type-88 record of more than 8,192
+values, the scan reads the first 8,192 values to accept the boundary. The
+compact index 81, 82, 83, or 88 of a complete fixed record has the same two
+bytes as these tags, so those bytes belong to the fixed record.
 
 Type 38 is the XT `INTERSECTION` node. A first-use declaration may append
 an `intersection_data` pointer to type 204 (`00cc`) `INTERSECTION_DATA`.
@@ -581,17 +583,17 @@ instance count, and a greater extent consumes that fixed number of values.
 An untransmitted variable field retains its descriptor and count but has no
 value storage.
 
-Every pointer value is a nonzero compact or extended XMT reference followed
-by status `00` or `01`. Null pointer value `1` remains distinct from the
-node's non-null identity. Characters and bytes occupy one byte, logicals are
-`00` or `01`, short and word fields occupy two big-endian bytes, and integer
-fields occupy four big-endian bytes, and all 32 bits of an integer field are
-significant. Real values occupy eight big-endian bytes. Interval, vector, and box
-values contain two, three, and six binary64 bit patterns. A Deltas Hvec
-contains eleven binary64 bit patterns in the order defined in section 6.3.
-Schema metadata and first-instance values retain separate boundaries inside
-one complete first-node span. A subsequent node or schema program owns its
-own storage.
+Every pointer or tag value is a nonzero compact or extended XMT reference
+followed by status `00` or `01`. Null pointer value `1` remains distinct from
+the node's non-null identity. Characters and bytes occupy one byte, logicals
+are `00` or `01`, short and word fields occupy two big-endian bytes, and
+integer fields occupy four big-endian bytes, and all 32 bits of an integer
+field are significant. Real values occupy eight big-endian bytes. Interval,
+vector, and box values contain two, three, and six binary64 bit patterns. A
+Deltas Hvec contains eleven binary64 bit patterns in the order defined in
+section 6.3. Schema metadata and first-instance values retain separate
+boundaries inside one complete first-node span. A subsequent node or schema
+program owns its own storage.
 
 The BODY effective field order with both lattice fields is:
 
@@ -1516,7 +1518,7 @@ When independent support inversion still leaves a procedural support lane incomp
 
 A support lane derived from the chart reproduces each CHART_s point within the larger of the chart `chordal_error` and the modeller linear precision `1.0e-8` m.
 
-Each CHART_s point first maps independently through one support carrier's inverse parameterization. Analytic planes, cylinders, cones, spheres, and tori use their closed-form inverse. A SWEPT_SURF and an OFFSET_SURF whose recursive support is a SWEPT_SURF share the sweep direction `d`, and the normal of each is perpendicular to `d`. For a directrix parameter `u`, the sweep parameter of the CHART_s point `p` on either surface is `(p - C(u)) · d / |d|²`. Without a seed, the directrix parameter is the one whose surface point is nearest `p` among evenly spaced samples of the B-curve knot domain or of one turn of a circle or ellipse directrix; a LINE directrix starts at `u = 0`. A SPUN_SURF and an OFFSET_SURF whose recursive support is a SPUN_SURF share the axis. Each profile point has an axial height and an axis distance, its meridian point. Without a seed, the profile parameter is the one whose meridian point is nearest the meridian point of `p` among evenly spaced samples of the B-curve knot domain or of one turn of a circle or ellipse profile. A LINE profile takes the parameters where its meridian point reaches the height of `p`, reaches the axis distance of `p`, and comes nearest the axis. The revolution angle is the signed angle about the axis from the profile point to `p`. Damped Gauss-Newton steps on the surface then refine that start. A positive-weight NURBS surface decomposes over every nonempty knot-span product into rational Bézier patches in homogeneous residual coordinates relative to the model point. The Euclidean residual control hull of each patch bounds its squared distance from the origin. Tensor de Casteljau subdivision at each parameter midpoint produces child patches with exact inherited domains. Branch-and-bound retains every patch whose lower bound can equal the best evaluated upper bound and subdivides until the patch squared-distance range is within the square of the governing geometric fit tolerance or its parameter interval is indivisible. When no geometric fit tolerance governs the inverse, binary64 arithmetic tolerance supplies this threshold. Safeguarded refinement remains inside the candidate patch; failed refinement retains the evaluated patch midpoint as its upper-bound witness. The closest solution is selected over the complete bounded knot domain to the governing tolerance, and each point after the first uses the preceding solution only to select between equal-distance solutions. A finite non-sentinel serialized point at the same ordinal is the preferred inverse seed. The seeds are the serialized points of the lane, then those of the opposite lane read as parameters of this support. After a completion wave in which the opposite lane completes, its point at the same ordinal, stated as serialized parameters of its own support, takes the place of an absent serialized opposite point. OFFSET_SURF preserves its support's parameterization. Inversion uses the support inverse before an offset-surface domain grid and refines against the offset surface; refinement terminates as soon as the mapped point lies within `chordal_error` of the CHART_s point. The complete derived lane atomically replaces an absent or sentinel-bearing lane only when forward evaluation reproduces every chart point within `chordal_error`. Each periodic model parameter of a derived lane point takes the representative, by integral periods, nearest the preceding lane point. A periodic B_SURFACE has its active knot-domain span as its period, and OFFSET_SURF inherits the periods of its recursive support. A complete serialized lane that already has a unique support assignment takes precedence.
+Each CHART_s point first maps independently through one support carrier's inverse parameterization. Analytic planes, cylinders, cones, spheres, and tori use their closed-form inverse. A SWEPT_SURF and an OFFSET_SURF whose recursive support is a SWEPT_SURF share the sweep direction `d`, and the normal of each is perpendicular to `d`. For a directrix parameter `u`, the sweep parameter of the CHART_s point `p` on either surface is `(p - C(u)) · d / |d|²`. Without a seed, the directrix parameter is the one whose surface point is nearest `p` among evenly spaced samples of the B-curve knot domain or of one turn of a circle or ellipse directrix; a LINE directrix starts at `u = 0`. A SPUN_SURF and an OFFSET_SURF whose recursive support is a SPUN_SURF share the axis. Each profile point has an axial height and an axis distance, its meridian point. Without a seed, the profile parameter is the one whose meridian point is nearest the meridian point of `p` among evenly spaced samples of the B-curve knot domain or of one turn of a circle or ellipse profile. A LINE profile takes the parameters where its meridian point reaches the height of `p`, reaches the axis distance of `p`, and comes nearest the axis. The revolution angle is the signed angle about the axis from the profile point to `p`. Damped Gauss-Newton steps on the surface then refine that start. In each search, a parameter that repeats on a SWEPT_SURF, on a SPUN_SURF, or on an OFFSET_SURF whose recursive support is one of them stays in the one period around the start of the search. A positive-weight NURBS surface decomposes over every nonempty knot-span product into rational Bézier patches in homogeneous residual coordinates relative to the model point. The Euclidean residual control hull of each patch bounds its squared distance from the origin. Tensor de Casteljau subdivision at each parameter midpoint produces child patches with exact inherited domains. Branch-and-bound retains every patch whose lower bound can equal the best evaluated upper bound and subdivides until the patch squared-distance range is within the square of the governing geometric fit tolerance or its parameter interval is indivisible. When no geometric fit tolerance governs the inverse, binary64 arithmetic tolerance supplies this threshold. Safeguarded refinement remains inside the candidate patch; failed refinement retains the evaluated patch midpoint as its upper-bound witness. The closest solution is selected over the complete bounded knot domain to the governing tolerance, and each point after the first uses the preceding solution only to select between equal-distance solutions. A finite non-sentinel serialized point at the same ordinal is the preferred inverse seed. The seeds are the serialized points of the lane, then those of the opposite lane read as parameters of this support. After a completion wave in which the opposite lane completes, its point at the same ordinal, stated as serialized parameters of its own support, takes the place of an absent serialized opposite point. OFFSET_SURF preserves its support's parameterization. Inversion uses the support inverse before an offset-surface domain grid and refines against the offset surface; refinement terminates as soon as the mapped point lies within `chordal_error` of the CHART_s point. The complete derived lane atomically replaces an absent or sentinel-bearing lane only when forward evaluation reproduces every chart point within `chordal_error`. Each periodic model parameter of a derived lane point takes the representative, by integral periods, nearest the preceding lane point. A periodic B_SURFACE has its active knot-domain span as its period, and OFFSET_SURF inherits the periods of its recursive support. A complete serialized lane that already has a unique support assignment takes precedence.
 
 Before OFFSET_SURF inversion, a positive-weight B_SURFACE support supplies a conservative spatial rejection bound. The rational support lies inside the axis-aligned bounds of its Euclidean control points. Expand those bounds by `chordal_error` plus the sum of the absolute distances of every OFFSET_SURF in the recursive support chain. A CHART_s point outside the expanded bounds has no admissible parameter on the offset carrier and rejects that derived lane point without closest-point subdivision. Nonpositive weights, nonfinite controls, cyclic support chains, and non-B_SURFACE terminal supports do not supply this rejection bound.
 
@@ -1906,13 +1908,15 @@ XMT.
 |   85 | POINT_VALUES | `00 55 [ff], count:u32 BE, xmt, xyz[count]`                                                                                                                |
 |   86 | VECTOR_VALUES | `00 56 [ff], count:u32 BE, xmt, xyz[count]`                                                                                                               |
 |   87 | AXIS_VALUES  | `00 57 [ff], vector_count:u32 BE, xmt, xyz[vector_count]`                                                                                                  |
-|   88 | TAG_VALUES   | `00 58 [ff], count:u32 BE, xmt, value[count]:u32 BE`                                                                                                       |
+|   88 | TAG_VALUES   | `00 58 [ff], count:u32 BE, xmt, value[count]:reference`                                                                                                    |
 |   89 | DIRECTION_VALUES | `00 59 [ff], count:u32 BE, xmt, xyz[count]`                                                                                                            |
 |   98 | UNICODE_VALUES | `00 62 [ff], count:u32 BE, xmt, code_unit[count]:u16 BE`                                                                                                  |
 |   99 | FIELD_NAMES  | `00 63 [ff], name_count:u32 BE, xmt, name[name_count]`                                                                                                     |
 
 XMT and reference fields use the compact or extended XMT encoding. A reference
-value `1` is the null token.
+value `1` is the null token. A type-88 value is a reference, so the length of its
+record depends on the encoding of each value. A value that names no node of the
+stream keeps its index.
 
 A type-79 record is an independent node. `name` is non-empty printable ASCII,
 and the record carries no other field. A type-84 `CHAR_VALUES` payload may

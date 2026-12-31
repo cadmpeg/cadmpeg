@@ -4,8 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::word::LONG_TAG_WORD;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
     let text = r.cstring()?;

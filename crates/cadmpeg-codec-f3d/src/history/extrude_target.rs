@@ -570,8 +570,15 @@ fn eval_candidate_inner(
                     tolerances,
                 )
             };
-            let ahead =
-                |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));
+            let ahead = |candidates| {
+                let ends = (
+                    (before, before_planes),
+                    caps.as_slice(),
+                    candidate.offset?,
+                    tolerances,
+                );
+                target_ahead(candidates, ends, (start?, sweep), travel)
+            };
             let mut selected = ahead(targets);
             if named.len() < 2 {
                 selected = selected
@@ -921,8 +928,15 @@ fn reconciled(
                     tolerances,
                 )
             };
-            let ahead =
-                |candidates| start.and_then(|start| cap_match(candidates, Some(start), &caps));
+            let ahead = |candidates| {
+                let ends = (
+                    (&*before, &before_planes),
+                    caps.as_slice(),
+                    (*offset)?,
+                    tolerances,
+                );
+                target_ahead(candidates, ends, (start?, sweep), travel)
+            };
             let mut selected = ahead(targets);
             if named.len() < 2 {
                 selected = selected
@@ -1280,7 +1294,61 @@ pub(super) fn exact_plane(
     super::topology_rows::plane_of_face(topology, slot)
 }
 
+/// The only target that `along` finds ahead of the travel. A one-sided travel
+/// to a face also goes against `sweep`, because the target plane gives its
+/// direction.
+pub(super) fn sole_target_ahead<T>(
+    sweep: Vector3,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    along: impl Fn(Vector3) -> Vec<T>,
+) -> Option<T> {
+    let mut ahead = along(sweep);
+    if ahead.is_empty() && matches!(travel.sides, TravelSides::One(_)) {
+        ahead = along(sweep.scale(-1.0));
+    }
+    sole(ahead.into_iter())
+}
+
+/// The target that lies ahead of the start along the travel.
+fn target_ahead(
+    referenced: &BTreeSet<i64>,
+    (before, caps, offset, tolerances): (
+        (&AsmHistoricalTopology, &FacePlanes<'_>),
+        &[&AsmHistoricalPlane],
+        f64,
+        (f64, f64),
+    ),
+    (start, sweep): (Point3, Vector3),
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+) -> Option<i64> {
+    sole_target_ahead(sweep, travel, |sweep| {
+        passing_targets(
+            referenced,
+            before,
+            caps,
+            Some(start),
+            sweep,
+            offset,
+            tolerances,
+        )
+    })
+}
+
 fn select_target(
+    referenced: &BTreeSet<i64>,
+    before: (&AsmHistoricalTopology, &FacePlanes<'_>),
+    caps: &[&AsmHistoricalPlane],
+    start: Option<Point3>,
+    sweep: Vector3,
+    offset: f64,
+    tolerances: (f64, f64),
+) -> Option<i64> {
+    sole(passing_targets(referenced, before, caps, start, sweep, offset, tolerances).into_iter())
+}
+
+/// The referenced faces whose plane, moved by `offset`, holds a cap and lies
+/// ahead of `start` along `sweep`.
+fn passing_targets(
     referenced: &BTreeSet<i64>,
     (before, before_planes): (&AsmHistoricalTopology, &FacePlanes<'_>),
     caps: &[&AsmHistoricalPlane],
@@ -1288,14 +1356,14 @@ fn select_target(
     sweep: Vector3,
     offset: f64,
     tolerances: (f64, f64),
-) -> Option<i64> {
+) -> Vec<i64> {
     let (linear, angular) = tolerances;
     let length = sweep.norm();
     if !length.is_finite() || length <= 0.0 {
-        return None;
+        return Vec::new();
     }
     let sweep = sweep.scale(length.recip());
-    let mut matching = referenced.iter().copied().filter(|slot| {
+    let matching = referenced.iter().copied().filter(|slot| {
         let Some(target) = before_planes.plane(*slot) else {
             return false;
         };
@@ -1310,8 +1378,7 @@ fn select_target(
                     && cap.origin.vector_from(end).dot(sweep).abs() <= linear
             })
     });
-    let selected = matching.next()?;
-    matching.next().is_none().then_some(selected)
+    matching.collect()
 }
 
 pub(crate) mod opposed_normal;

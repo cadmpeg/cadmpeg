@@ -68,21 +68,8 @@ fn unreferenced_types(text: &str) -> std::collections::BTreeMap<String, usize> {
             .unwrap_or_default()
             .to_owned();
         instances.push((name.to_owned(), entity));
-        let mut quoted = false;
-        let mut digits = None::<String>;
-        for character in body.chars().chain(std::iter::once(' ')) {
-            if let Some(name) = digits.as_mut() {
-                if character.is_ascii_digit() {
-                    name.push(character);
-                    continue;
-                }
-                referenced.insert(digits.take().unwrap_or_default());
-            }
-            match character {
-                '\'' => quoted = !quoted,
-                '#' if !quoted => digits = Some(String::new()),
-                _ => {}
-            }
+        for (_, target) in crate::writer::instance_tokens(body) {
+            referenced.insert((target + 1).to_string());
         }
     }
     let mut out = std::collections::BTreeMap::new();
