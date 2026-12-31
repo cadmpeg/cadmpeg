@@ -47,7 +47,7 @@ use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::owner_closure::{counted_face_references, surface_carrier};
 use crate::families::consolidated::plane_record::plane_record;
 use crate::families::knot_lane::{
-    limit_ordinals, surface_limits_resolve, HeaderWidth, KnotLane, SplineAxis,
+    limit_ordinals, surface_limits_resolve, swept_limits, HeaderWidth, KnotLane, SplineAxis,
 };
 use crate::families::offset_record::{OffsetRecord, OffsetScalars};
 use crate::families::revolution_record::{is_turn, RevolutionRecord, SpatialCircle};
@@ -2126,19 +2126,14 @@ impl<'a> CarrierResolver<'a> {
                 .and_then(|payload| KnotLane::read_curve(&payload, class)),
             _ => None,
         };
-        let limits = match &lane {
-            Some(lane) => lane
-                .limits(ordinals, offsets)
-                .map(|limits| extended(chart, 0, limits, Some(lane))),
-            None if ordinals == [1, 1] => IncreasingParameterInterval::new(offsets).map(|limits| {
-                let [lower, upper] = limits.endpoints();
-                let limits = stated.map_or([lower, upper], |[start, end]: [f64; 2]| {
-                    [lower.min(start), upper.max(end)]
-                });
-                extended(chart, 0, limits, None)
-            }),
-            None => None,
-        };
+        let limits = swept_limits(lane.as_ref(), ordinals, offsets).map(|[lower, upper]| {
+            // A curve without knots covers the limits and the wrapper range.
+            let limits = match (&lane, stated) {
+                (None, Some([start, end])) => [lower.min(start), upper.max(end)],
+                _ => [lower, upper],
+            };
+            extended(chart, 0, limits, lane.as_ref())
+        });
         let range = limits.or(stated);
         if range.is_none() && !wrapped {
             return Ok(None);

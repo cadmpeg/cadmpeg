@@ -328,6 +328,11 @@ where
                 let profile_idx = (self.resolve)(support, profile_ref)?;
                 let profile_rec = self.records.get(profile_idx)?;
                 if profile_rec.family() == Family::B && profile_rec.class() == 0x0f {
+                    if chart.prof_ordinals != [1, 1] {
+                        refusal.push_profile_limit_ordinals_unread(
+                            self.records.get(support)?.byte_offset(),
+                        );
+                    }
                     let arc =
                         RevolvedArc::from_arc_profile(&chart, payload(self.bytes, profile_rec)?)?;
                     return Some(Carrier::RevolvedArc(arc));

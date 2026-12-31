@@ -313,6 +313,16 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_profile_limit_ordinals_unread(&mut self, source_offset: usize) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryProfileLimitOrdinalsUnread
+                .note(format!(
+                    "The surface of revolution at source offset {source_offset} sweeps a circle and states profile limit ordinals other than 1, 1; a circle has no knots, so the surface is not transferred."
+                ))
+                .about(source_offset),
+        );
+    }
+
     pub(crate) fn push_referenced_rolling_construction(&mut self, source_offset: usize) {
         self.push_note(crate::loss::CatiaLossCode::GeometryRollingConstructionReadingInferred, format!(
                 "At source offset {source_offset}, inferred a rolling chart from the eight resolved construction references; construction controls and reference roles remain unassigned."

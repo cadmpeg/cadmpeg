@@ -22,6 +22,7 @@ use crate::analytic::ChartMap;
 use crate::families::a5a8::records::A5FreeformCurve;
 use crate::families::b2::records::{b2_sphere_geometry, b2_torus_geometry};
 use crate::families::consolidated::plane_record::plane_record;
+use crate::families::knot_lane::swept_limits;
 use crate::families::offset_record::OffsetRecord;
 use crate::families::revolution_record::{is_turn, RevolutionRecord, SpatialCircle};
 use crate::wire::bytes::AllocationReference;
@@ -554,9 +555,11 @@ impl RevolvedArc {
     }
 
     pub(super) fn read_revolution(bytes: &[u8]) -> Option<(AllocationReference, RevolutionChart)> {
-        let record = RevolutionRecord::read(bytes)?;
+        let mut at = 0;
+        let profile = allocation_reference(bytes, &mut at)?;
+        let record = RevolutionRecord::read(bytes, at)?;
         is_turn(record.angular_bounds, record.angular_scale).then_some((
-            record.profile,
+            profile,
             RevolutionChart {
                 origin: record.origin,
                 axis: UnitVector3::from(record.axis),
@@ -570,12 +573,8 @@ impl RevolvedArc {
 
     pub(super) fn from_arc_profile(chart: &RevolutionChart, profile_bytes: &[u8]) -> Option<Self> {
         const AXIS_ALIGN_TOL: f64 = 1.0e-6;
-        // A circle has no knots: its limits are arc lengths from the first ordinal.
-        let [first, last] = chart.prof_ordinals;
-        if first != 1 || last == 0 {
-            return None;
-        }
-        IncreasingParameterInterval::new(chart.prof_bounds)?;
+        // A circle has no knots: its limits are arc lengths.
+        swept_limits(None, chart.prof_ordinals, chart.prof_bounds)?;
         let circle = SpatialCircle::read(profile_bytes)?;
         let radius = PositiveLength::new(circle.radius)?;
         let [x, y] = [circle.x, circle.y].map(|direction| *UnitVector3::from(direction).as_raw());

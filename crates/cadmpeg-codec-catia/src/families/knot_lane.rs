@@ -57,6 +57,23 @@ pub(in crate::families) fn arc_local(
     value.is_finite().then_some(value)
 }
 
+/// The limits of a swept profile, from its limit ordinals and offsets. A
+/// profile without knots has one span with origin zero, so its offsets are its
+/// limits and both ordinals are 1.
+pub(in crate::families) fn swept_limits(
+    lane: Option<&KnotLane>,
+    ordinals: [u32; 2],
+    offsets: [f64; 2],
+) -> Option<[f64; 2]> {
+    match lane {
+        Some(lane) => lane.limits(ordinals, offsets),
+        None if ordinals == [1, 1] => {
+            IncreasingParameterInterval::new(offsets).map(IncreasingParameterInterval::endpoints)
+        }
+        None => None,
+    }
+}
+
 impl KnotLane {
     pub(in crate::families) fn limits(
         &self,

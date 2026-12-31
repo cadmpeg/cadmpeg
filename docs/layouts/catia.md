@@ -1918,29 +1918,6 @@ Parsed by:
 | 127 | 24 | `v_selector` | `f64[3]` | little | spec | the V selector is `11 82 (0,-1,0)` |
 | 151 | 67 | `v_expression` | `bytes[67]` | little | spec | each inner expression is the 67-byte string |
 
-## `b5_revolution_carrier_tail`
-
-Spec §6.7 · layout: byte offsets · size: 171 B
-
-Parsed by:
-- `crates/cadmpeg-codec-catia/src/families/b5/graph.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 24 | `origin` | `f64[3]` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 24 | 24 | `reference_x` | `f64[3]` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 48 | 24 | `reference_y` | `f64[3]` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 72 | 24 | `axis` | `f64[3]` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 96 | 16 | `angular_range` | `f64[2]` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 112 | 16 | `profile_range` | `f64[2]` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 128 | 2 | `controls` | `bytes[2]` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 130 | 8 | `angular_scale` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 138 | 8 | `one0` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 146 | 8 | `one1` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 154 | 8 | `zero` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 162 | 1 | `terminal` | `u8` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-| 163 | 8 | `angular_middle` | `f64` | little | spec | the payload has exactly 171 bytes after that variable-width reference |
-
 ## `container_property_header`
 
 Spec §3.1 · layout: byte offsets · size: 12 B

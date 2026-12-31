@@ -55,10 +55,11 @@ use crate::families::knot_lane::{arc_start, limit_ordinals, KnotLane};
 use crate::families::object_frames::{
     insert_frame, object_stream_frames, object_stream_run_ranges, ObjectFrame,
 };
-use crate::families::reference_chain::chain_end;
+use crate::families::reference_chain::{chain_end, chain_fold};
+use crate::families::revolution_record::{is_turn, RevolutionRecord, COMPACT_REVOLUTION_LEN};
 use crate::layout::{
     b5_arc_profile, b5_ellipse_pcurve_tail, b5_line_profile, b5_loop_numeric_terminal,
-    b5_plane_payload, b5_revolution_carrier_tail, b5_wide_fillet_tail,
+    b5_plane_payload, b5_wide_fillet_tail,
 };
 use crate::solve::closed_walk::closes;
 use crate::wire;
@@ -3107,93 +3108,25 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
         0x2d => {
             let mut position = 1;
             let profile_curve = wire::tokens::object_ref(&record.payload, &mut position)?;
-            (record.payload.len() == position.checked_add(b5_revolution_carrier_tail::LEN)?
+            (record.payload.len() == position.checked_add(COMPACT_REVOLUTION_LEN)?
                 && record.payload.first() == Some(&0x81))
             .then_some(())?;
-            let angular_range = [
-                f64_le(
-                    &record.payload,
-                    position.checked_add(b5_revolution_carrier_tail::ANGULAR_RANGE)?,
-                )?
-                .get(),
-                f64_le(
-                    &record.payload,
-                    position.checked_add(
-                        b5_revolution_carrier_tail::ANGULAR_RANGE
-                            .checked_add(std::mem::size_of::<f64>())?,
-                    )?,
-                )?
-                .get(),
-            ];
-            let profile_range = [
-                f64_le(
-                    &record.payload,
-                    position.checked_add(b5_revolution_carrier_tail::PROFILE_RANGE)?,
-                )?
-                .get(),
-                f64_le(
-                    &record.payload,
-                    position.checked_add(
-                        b5_revolution_carrier_tail::PROFILE_RANGE
-                            .checked_add(std::mem::size_of::<f64>())?,
-                    )?,
-                )?
-                .get(),
-            ];
-            let controls_start = position.checked_add(b5_revolution_carrier_tail::CONTROLS)?;
-            let angular_scale_at =
-                position.checked_add(b5_revolution_carrier_tail::ANGULAR_SCALE)?;
-            let one0_at = position.checked_add(b5_revolution_carrier_tail::ONE0)?;
-            let one1_at = position.checked_add(b5_revolution_carrier_tail::ONE1)?;
-            let zero_at = position.checked_add(b5_revolution_carrier_tail::ZERO)?;
-            let terminal_at = position.checked_add(b5_revolution_carrier_tail::TERMINAL)?;
-            let angular_scale =
-                PositiveReal::new(f64_le(&record.payload, angular_scale_at)?.get())?;
-            let reference_x = read_f64_array::<3>(
-                &record.payload,
-                position.checked_add(b5_revolution_carrier_tail::REFERENCE_X)?,
-            )?
-            .map(FiniteReal::get);
-            let reference_y = read_f64_array::<3>(
-                &record.payload,
-                position.checked_add(b5_revolution_carrier_tail::REFERENCE_Y)?,
-            )?
-            .map(FiniteReal::get);
-            let axis_direction = read_f64_array::<3>(
-                &record.payload,
-                position.checked_add(b5_revolution_carrier_tail::AXIS)?,
-            )?
-            .map(FiniteReal::get);
-            (record.payload.get(controls_start..angular_scale_at) == Some(&[0x05, 0x05]))
-                .then_some(())?;
-            let frame = OrthonormalFrame3::right_handed_euclidean_1e12(
-                UnitVector3::new(Vector3::from(axis_direction))?,
-                ExactUnitVector3::new(reference_x)?.into(),
-                ExactUnitVector3::new(reference_y)?.into(),
-            )?;
-            let angular_range = IncreasingParameterInterval::new(angular_range)?;
-            let profile_range = IncreasingParameterInterval::new(profile_range)?;
-            let [lower, upper] = angular_range.endpoints();
-            (upper / angular_scale.get() - lower / angular_scale.get()
-                <= std::f64::consts::TAU + REVOLUTION_SPAN_TOLERANCE
-                && f64_le(&record.payload, one0_at)?.get() == 1.0
-                && f64_le(&record.payload, one1_at)?.get() == 1.0
-                && f64_le(&record.payload, zero_at)?.get() == 0.0
-                && record.payload.get(terminal_at) == Some(&0x01))
-            .then_some(B5Surface::Revolution {
+            // This layout is the compact one with both profile ordinals equal to 1.
+            let revolution = RevolutionRecord::read(&record.payload, position)
+                .filter(|revolution| revolution.ordinals == [1, 1])?;
+            is_turn(revolution.angular_bounds, revolution.angular_scale).then_some(())?;
+            Some(B5Surface::Revolution {
                 profile_curve,
-                axis_origin: f64_point(&record.payload, position)?,
-                axis_direction: *frame.axis(),
-                profile_range,
-                angular_range,
-                angular_scale,
+                axis_origin: FinitePoint3::new(revolution.origin)?,
+                axis_direction: revolution.axis.into(),
+                profile_range: IncreasingParameterInterval::new(revolution.profile_bounds)?,
+                angular_range: IncreasingParameterInterval::new(revolution.angular_bounds)?,
+                angular_scale: PositiveReal::new(revolution.angular_scale)?,
             })
         }
         _ => None,
     }
 }
-
-const REVOLUTION_SPAN_TOLERANCE: f64 = 1.0e-6;
 
 fn surface_node(
     record: &B5Record,
@@ -3431,37 +3364,26 @@ fn offset_support_root(
     records: &HashMap<u32, &B5Record>,
     resolved: &mut HashMap<u32, Option<(u32, FiniteReal)>>,
 ) -> Option<(u32, FiniteReal)> {
-    let mut passed = Vec::<(u32, Option<f64>)>::new();
-    let mut current = surface;
-    let base = loop {
-        match resolved.entry(current) {
-            Entry::Occupied(known) => break *known.get(),
-            Entry::Vacant(place) => place.insert(None),
-        };
-        let record = records.get(&current);
-        if let Some(target) = record.and_then(|record| surface_alias_target(record)) {
-            passed.push((current, None));
-            current = target;
-        } else if let Some(layer) = record.and_then(|record| parse_offset_surface_fields(record)) {
-            passed.push((current, Some(layer.distance.get())));
-            current = layer.source_surface;
-        } else {
-            passed.push((current, None));
-            break FiniteReal::new(0.0).map(|zero| (current, zero));
-        }
-    };
-    if let Some((root, mut total)) = base {
-        for (id, step) in passed.into_iter().rev() {
-            if let Some(step) = step {
-                let Some(next) = FiniteReal::new(step + total.get()) else {
-                    break;
-                };
-                total = next;
+    chain_fold(
+        surface,
+        resolved,
+        |current| {
+            let record = records.get(&current);
+            if let Some(target) = record.and_then(|record| surface_alias_target(record)) {
+                ControlFlow::Continue((target, None))
+            } else if let Some(layer) =
+                record.and_then(|record| parse_offset_surface_fields(record))
+            {
+                ControlFlow::Continue((layer.source_surface, Some(layer.distance.get())))
+            } else {
+                ControlFlow::Break(FiniteReal::new(0.0).map(|zero| (current, zero)))
             }
-            resolved.insert(id, Some((root, total)));
-        }
-    }
-    resolved.get(&surface).copied().flatten()
+        },
+        |distance, (root, total)| match distance {
+            Some(distance) => Some((root, FiniteReal::new(distance + total.get())?)),
+            None => Some((root, total)),
+        },
+    )
 }
 
 fn cone_offset_construction_agrees(

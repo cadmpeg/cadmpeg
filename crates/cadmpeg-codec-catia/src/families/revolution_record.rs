@@ -10,7 +10,7 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use crate::checked::{ExactDeviation, ExactUnitVector3, SquaredLength, UnitFrame3};
 use crate::families::knot_lane::limit_ordinals;
-use crate::wire::bytes::{allocation_reference, read_f64_array, AllocationReference};
+use crate::wire::bytes::read_f64_array;
 
 /// The smallest span of a turn that sweeps a surface.
 const MIN_TURN_SPAN_RAD: f64 = 1.0e-9;
@@ -24,9 +24,12 @@ pub(in crate::families) fn is_turn(bounds: [f64; 2], angular_scale: f64) -> bool
     span > MIN_TURN_SPAN_RAD && span <= std::f64::consts::TAU + FULL_TURN_TOLERANCE_RAD
 }
 
-/// A class-`2d` record in its compact or wide layout.
+/// The bytes that follow the profile reference of the compact layout.
+pub(in crate::families) const COMPACT_REVOLUTION_LEN: usize = 171;
+
+/// A class-`2d` record in its compact or wide layout, after the profile
+/// reference, which each family writes in its own reference encoding.
 pub(in crate::families) struct RevolutionRecord {
-    pub(in crate::families) profile: AllocationReference,
     pub(in crate::families) origin: Point3,
     pub(in crate::families) frame: UnitFrame3<ExactDeviation, SquaredLength>,
     pub(in crate::families) axis: ExactUnitVector3,
@@ -41,9 +44,9 @@ pub(in crate::families) struct RevolutionRecord {
 }
 
 impl RevolutionRecord {
-    pub(in crate::families) fn read(payload: &[u8]) -> Option<Self> {
-        let mut at = 0;
-        let profile = allocation_reference(payload, &mut at)?;
+    /// Reads the record from the byte `at`, which follows the profile
+    /// reference.
+    pub(in crate::families) fn read(payload: &[u8], at: usize) -> Option<Self> {
         let values = read_f64_array::<16>(payload, at)?.map(cadmpeg_ir::scalar::FiniteReal::get);
         let mut view = View::over_retained(payload.get(at.checked_add(128)?..)?);
         let [ox, oy, oz, xx, xy, xz, yx, yy, yz, ax, ay, az, lo, hi, first, last] = values;
@@ -75,7 +78,6 @@ impl RevolutionRecord {
             && angular_scale > 0.0
             && mean_angle.is_finite())
         .then_some(Self {
-            profile,
             origin: Point3::new(ox, oy, oz),
             frame,
             axis,
@@ -95,6 +97,7 @@ pub(in crate::families) struct SpatialCircle {
     pub(in crate::families) y: ExactUnitVector3,
     pub(in crate::families) radius: f64,
     pub(in crate::families) range: [f64; 2],
+    pub(in crate::families) shift: cadmpeg_ir::scalar::FiniteReal,
 }
 
 impl SpatialCircle {
@@ -102,8 +105,10 @@ impl SpatialCircle {
         if payload.len() != 112 {
             return None;
         }
-        let [cx, cy, cz, xx, xy, xz, yx, yy, yz, radius, lo, hi, scale, _shift] =
-            read_f64_array::<14>(payload, 0)?.map(cadmpeg_ir::scalar::FiniteReal::get);
+        let values = read_f64_array::<14>(payload, 0)?;
+        let shift = values[13];
+        let [cx, cy, cz, xx, xy, xz, yx, yy, yz, radius, lo, hi, scale, _] =
+            values.map(cadmpeg_ir::scalar::FiniteReal::get);
         if scale.to_bits() != 1.0_f64.to_bits() || radius <= 0.0 {
             return None;
         }
@@ -113,6 +118,7 @@ impl SpatialCircle {
             y: ExactUnitVector3::new([yx, yy, yz])?,
             radius,
             range: IncreasingParameterInterval::new([lo, hi])?.endpoints(),
+            shift,
         })
     }
 }

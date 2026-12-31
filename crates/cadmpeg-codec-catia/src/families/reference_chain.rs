@@ -9,23 +9,50 @@ pub(in crate::families) fn chain_end(
     resolved: &mut HashMap<u32, Option<u32>>,
     step: impl Fn(u32) -> ControlFlow<Option<u32>, u32>,
 ) -> Option<u32> {
+    chain_fold(
+        start,
+        resolved,
+        |record| match step(record) {
+            ControlFlow::Continue(next) => ControlFlow::Continue((next, ())),
+            ControlFlow::Break(end) => ControlFlow::Break(end),
+        },
+        |(), end| Some(end),
+    )
+}
+
+/// [`chain_end`] for a chain whose links carry a weight: `fold` adds the weight
+/// of a link to the value of the record that it names.
+pub(in crate::families) fn chain_fold<V: Copy, W>(
+    start: u32,
+    resolved: &mut HashMap<u32, Option<V>>,
+    step: impl Fn(u32) -> ControlFlow<Option<V>, (u32, W)>,
+    fold: impl Fn(W, V) -> Option<V>,
+) -> Option<V> {
     let mut passed = Vec::new();
     let mut current = start;
-    let end = loop {
+    let mut value = loop {
         match resolved.entry(current) {
             Entry::Occupied(known) => break *known.get(),
             Entry::Vacant(place) => place.insert(None),
         };
-        passed.push(current);
         match step(current) {
-            ControlFlow::Continue(next) => current = next,
-            ControlFlow::Break(end) => break end,
+            ControlFlow::Continue((next, weight)) => {
+                passed.push((current, Some(weight)));
+                current = next;
+            }
+            ControlFlow::Break(end) => {
+                passed.push((current, None));
+                break end;
+            }
         }
     };
-    for record in passed {
-        resolved.insert(record, end);
+    for (record, weight) in passed.into_iter().rev() {
+        if let Some(weight) = weight {
+            value = value.and_then(|value| fold(weight, value));
+        }
+        resolved.insert(record, value);
     }
-    end
+    resolved.get(&start).copied().flatten()
 }
 
 #[cfg(test)]

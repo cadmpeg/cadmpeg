@@ -30,7 +30,7 @@ use crate::families::chart_curve::LineRecord;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::offset_record::OffsetRecord;
 use crate::families::owner_numeric_tail::CatiaOwnerNumericTail;
-use crate::families::revolution_record::RevolutionRecord;
+use crate::families::revolution_record::{RevolutionRecord, SpatialCircle};
 use crate::solve::closed_walk::is_simple_cycle;
 use crate::wire::bytes::persistent_ref;
 use crate::wire::bytes::{
@@ -2003,23 +2003,11 @@ pub(in crate::families) fn b2_spatial_circles_from_records<'a>(
 }
 
 fn parse_b2_spatial_circle(data: &[u8], frame: ConsolidatedFrame) -> Option<B2SpatialCircle> {
-    let values = read_f64_array::<14>(data, frame.payload)?;
-    if frame.end.checked_sub(frame.payload)? != 14_usize.checked_mul(size_of::<f64>())? {
-        return None;
-    }
-    let center = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
-    let chart_shift_value = values[13];
-    let values = values.map(FiniteReal::get);
-    let radius = values[9];
-    let range = [values[10], values[11]];
-    if values[12].to_bits() != 1.0f64.to_bits() {
-        return None;
-    }
-    let reference = ExactNormUnitVector3::new([values[3], values[4], values[5]])?;
-    let transverse = ExactHypotUnitVector3::new([values[6], values[7], values[8]])?;
-    let circle_frame = OrthonormalFrame3::completing(reference.into(), transverse.into())?;
-    let radius = PositiveLength::new(radius)?;
-    let range = IncreasingParameterInterval::new(range)?;
+    let circle = SpatialCircle::read(data.get(frame.payload..frame.end)?)?;
+    let center = FinitePoint3::new(circle.center)?;
+    let circle_frame = OrthonormalFrame3::completing(circle.x.into(), circle.y.into())?;
+    let radius = PositiveLength::new(circle.radius)?;
+    let range = IncreasingParameterInterval::new(circle.range)?;
     Some(B2SpatialCircle {
         pos: frame.pos,
         header_token: frame.header_token,
@@ -2027,7 +2015,7 @@ fn parse_b2_spatial_circle(data: &[u8], frame: ConsolidatedFrame) -> Option<B2Sp
         frame: circle_frame,
         radius,
         range,
-        chart_shift: chart_shift_value,
+        chart_shift: circle.shift,
     })
 }
 
@@ -2169,13 +2157,15 @@ pub(in crate::families) fn b2_revolutions_with_refusals(
                 return None;
             }
             let parse = || -> Option<B2Revolution> {
-                let record = RevolutionRecord::read(payload)?;
+                let mut at = 0;
+                let profile = allocation_reference(payload, &mut at)?;
+                let record = RevolutionRecord::read(payload, at)?;
                 let reference_token =
                     crate::families::b2::records::CatiaRevolutionReferenceToken::try_from(
                         *payload.first()?,
                     )
                     .ok()?;
-                let profile_reference = u16::try_from(record.profile.value).ok()?;
+                let profile_reference = u16::try_from(profile.value).ok()?;
                 let origin = FinitePoint3::new(record.origin)?;
                 let bounds = record.angular_bounds;
                 let angular_range = IncreasingParameterInterval::new(bounds)?;

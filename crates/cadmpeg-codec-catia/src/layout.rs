@@ -1210,36 +1210,6 @@ pub(crate) mod b5_reflected_great_circle_pcurve_tail {
     pub(crate) const V_EXPRESSION: usize = 151;
 }
 
-/// Byte offsets for the `b5_revolution_carrier_tail` record.
-///
-/// Spec §6.7. Record length 171 B.
-pub(crate) mod b5_revolution_carrier_tail {
-    /// Record length in bytes. Spec §6.7.
-    pub(crate) const LEN: usize = 171;
-    /// Offset of `reference_x` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const REFERENCE_X: usize = 24;
-    /// Offset of `reference_y` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const REFERENCE_Y: usize = 48;
-    /// Offset of `axis` (`f64[3]`, little-endian). Spec §6.7.
-    pub(crate) const AXIS: usize = 72;
-    /// Offset of `angular_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const ANGULAR_RANGE: usize = 96;
-    /// Offset of `profile_range` (`f64[2]`, little-endian). Spec §6.7.
-    pub(crate) const PROFILE_RANGE: usize = 112;
-    /// Offset of `controls` (`bytes[2]`). Spec §6.7.
-    pub(crate) const CONTROLS: usize = 128;
-    /// Offset of `angular_scale` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const ANGULAR_SCALE: usize = 130;
-    /// Offset of `one0` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const ONE0: usize = 138;
-    /// Offset of `one1` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const ONE1: usize = 146;
-    /// Offset of `zero` (`f64`, little-endian). Spec §6.7.
-    pub(crate) const ZERO: usize = 154;
-    /// Offset of `terminal` (`u8`). Spec §6.7.
-    pub(crate) const TERMINAL: usize = 162;
-}
-
 /// Byte offsets for the `container_property_header` record.
 ///
 /// Spec §3.1. Record length 12 B.

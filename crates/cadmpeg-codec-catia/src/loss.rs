@@ -119,6 +119,8 @@ pub(crate) enum CatiaLossCode {
     GeometryA5ChartUnread,
     /// An offset record's parameter box does not select one spline support.
     GeometryOffsetSupportUnbound,
+    /// A circle profile has no knots and states limit ordinals other than 1, 1.
+    GeometryProfileLimitOrdinalsUnread,
     GeometryRevolutionWindingPcurvesDropped,
     GeometryLineProfileNotTransferred,
     /// A `0x60` spline support row stores discriminator `ff ff` and is read as the `00 00` form.
@@ -607,6 +609,7 @@ impl CatiaLossCode {
             Self::GeometryRevolutionProfileUnbound => "geometry.revolution-profile-unbound",
             Self::GeometryA5ChartUnread => "geometry.a5-chart-unread",
             Self::GeometryOffsetSupportUnbound => "geometry.offset-support-unbound",
+            Self::GeometryProfileLimitOrdinalsUnread => "geometry.profile-limit-ordinals-unread",
             Self::GeometryRevolutionWindingPcurvesDropped => {
                 "geometry.revolution-winding-pcurves-dropped"
             }
@@ -940,6 +943,7 @@ impl CatiaLossCode {
             | Self::GeometryRevolutionProfileUnbound
             | Self::GeometryA5ChartUnread
             | Self::GeometryOffsetSupportUnbound
+            | Self::GeometryProfileLimitOrdinalsUnread
             | Self::GeometrySurfaceCopyUnresolved
             | Self::TopologyFaceRosterUnresolved
             | Self::GeometryRevolutionWindingPcurvesDropped
@@ -1169,6 +1173,7 @@ mod tests {
                 "geometry.revolution-profile-unbound",
                 "geometry.a5-chart-unread",
                 "geometry.offset-support-unbound",
+                "geometry.profile-limit-ordinals-unread",
                 "geometry.revolution-winding-pcurves-dropped",
                 "geometry.line-profile-not-transferred",
                 "topology.curve-support-spline-form-assumed",
