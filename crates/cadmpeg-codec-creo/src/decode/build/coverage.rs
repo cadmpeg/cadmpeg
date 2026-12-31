@@ -257,7 +257,7 @@ pub(super) fn collect_feature_coverage(
     let [sweeps, _, surface_operations, other_constructions, recognized, _, unresolved] =
         FEATURE_LOSSES.map(|(code, text, keys)| {
             let names = tally.names(keys);
-            losses.extend(code.notes_naming(text, &names));
+            losses.extend(code.notes_about(text, &names));
             names.len()
         });
     let typed = records

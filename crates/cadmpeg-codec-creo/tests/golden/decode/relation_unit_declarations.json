@@ -968,6 +968,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:depdb:curve_expression_feature#7-102",
         "message": "Features retain only source-native semantics: creo:depdb:curve_expression_feature#7-102",
         "severity": "warning"
       }

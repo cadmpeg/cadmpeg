@@ -1979,12 +1979,20 @@ fn walked_end(
                     at,
                     entity,
                     foreign,
-                } => Termination::ToVertex {
-                    foreign: foreign.clone(),
-                    reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
-                    point: stored_vertex_point(payload, *at, walked.end),
-                    entity: entity.clone(),
-                },
+                } => {
+                    // The vertex of the second direction stands between this one and the end.
+                    let next = targets.clone().flatten().find_map(|target| match target {
+                        WalkedEndTarget::Vertex { at: next, .. } => Some(*next),
+                        _ => None,
+                    });
+                    let stop = next.map_or(walked.end, |next| next.min(walked.end));
+                    Termination::ToVertex {
+                        foreign: foreign.clone(),
+                        reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
+                        point: stored_vertex_point(payload, *at, stop),
+                        entity: entity.clone(),
+                    }
+                }
                 _ => return None,
             },
             end_code::TO_SURFACE | end_code::OFFSET_FROM_SURFACE | end_code::TO_BODY => {

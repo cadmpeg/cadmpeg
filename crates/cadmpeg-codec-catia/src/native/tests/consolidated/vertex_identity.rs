@@ -131,8 +131,8 @@ fn native_namespace_merges_shared_consolidated_vertex_identity() {
     assert_eq!(
         shared.incident_edge_nodes,
         [
-            "catia:consolidated:edge-node#0",
-            "catia:consolidated:edge-node#1"
+            "catia:consolidated:edge-node#0000000395",
+            "catia:consolidated:edge-node#0000000803"
         ]
     );
     assert_eq!(
@@ -388,8 +388,8 @@ fn chamfer_followed_by_spanning_parameter_point_terminates() {
         &bytes,
         [[0..split, split..bytes.len()]],
     );
-    let faces = crate::test_support::with_service_context(|_ctx| {
-        crate::native::chamfer::consolidated_chamfers(&bytes, &records, &[])
+    let faces = crate::test_support::with_service_context(|ctx| {
+        crate::native::chamfer::consolidated_chamfers(ctx, &bytes, &records, &[])
             .expect("valid consolidated chamfer scan")
     });
     assert_eq!(faces.len(), 1);

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::DrawingDefinition;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -181,12 +182,9 @@ fn turns(ir: &CadIr) -> BTreeMap<&DrawingId, Option<f64>> {
         };
         for placed in &sheet.items {
             let turn = placed.rotation.map_or(0.0, Angle::get);
-            turns
-                .entry(&placed.drawing)
-                .and_modify(|known: &mut Option<f64>| {
-                    *known = known.filter(|known| (known - turn).abs() <= AGREEMENT);
-                })
-                .or_insert(Some(turn));
+            insert_agreeing(&mut turns, &placed.drawing, turn, |known, turn| {
+                (known - turn).abs() <= AGREEMENT
+            });
         }
     }
     turns

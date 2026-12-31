@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
+use cadmpeg_core::collections::insert_agreeing;
 
 use crate::feature::definitions::VariableType;
 use crate::linear_system::{uniquely_solved_variables, LinearRow, RowReduction};
@@ -915,14 +916,9 @@ pub(super) fn section_equal_length_coordinate_values(
         let [value] = roots.as_slice() else {
             continue;
         };
-        candidates
-            .entry(missing)
-            .and_modify(|candidate| {
-                if candidate.is_some_and(|candidate| !approximately_equal(candidate, *value)) {
-                    *candidate = None;
-                }
-            })
-            .or_insert(Some(*value));
+        insert_agreeing(&mut candidates, missing, *value, |&held, &next| {
+            approximately_equal(held, next)
+        });
     }
     candidates
 }

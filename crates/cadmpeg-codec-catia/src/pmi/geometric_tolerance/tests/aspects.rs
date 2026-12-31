@@ -154,6 +154,7 @@ fn parameter_key_rejects_ambiguous_dual_15_and_11_byte_suffix() {
         .iter()
         .find(|entity| entity.entity_id == id)
         .expect("parameter");
+    let entities: Vec<_> = native.entity_records.iter().collect();
     let graph = super::super::Graph {
         root: native
             .object_graphs
@@ -161,7 +162,7 @@ fn parameter_key_rejects_ambiguous_dual_15_and_11_byte_suffix() {
             .find(|graph| graph.id == parameter.object_graph)
             .expect("graph"),
         catalog: native.catalogs.first().expect("catalog"),
-        entities: native.entity_records.iter().collect(),
+        entities: &entities,
         source: View::over_retained(&bytes),
         targets: &SelectedTargets::default(),
     };

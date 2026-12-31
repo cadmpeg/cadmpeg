@@ -701,10 +701,6 @@ impl InventoryScan {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         bytes: &[u8],
     ) -> Result<Self, cadmpeg_core::CodecError> {
-        let catalog::CatalogScan {
-            mut catalogs,
-            bounded_candidates,
-        } = catalog::parse(bytes);
         let entity_table::EntityRuns {
             runs,
             unread: unread_entity_tables,
@@ -721,6 +717,10 @@ impl InventoryScan {
             .map(|(root, run)| (*root, run.len()))
             .collect::<HashMap<_, _>>();
         let mut value_blocks = value_block::parse(bytes);
+        let catalog::CatalogScan {
+            mut catalogs,
+            bounded_candidates,
+        } = catalog::parse(bytes, &value_blocks);
         let Scan {
             mut graphs,
             bounded_candidates: bounded_graphs,
@@ -858,8 +858,8 @@ pub(crate) struct Scan {
 }
 
 pub(crate) fn scan(data: &[u8], paired_roots: &std::collections::HashMap<usize, usize>) -> Scan {
-    let catalogs = catalog::parse(data).catalogs;
     let value_blocks = value_block::parse(data);
+    let catalogs = catalog::parse(data, &value_blocks).catalogs;
     scan_with_inventory(data, paired_roots, &catalogs, &value_blocks)
 }
 

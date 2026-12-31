@@ -341,7 +341,7 @@ impl UnitHeapConflict {
             self.name,
             self.name_mm,
             self.scale_metres,
-            self.scale_metres * 1000.0
+            self.scale_metres * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get()
         )
     }
 }
@@ -2987,7 +2987,7 @@ pub(crate) fn scan_bytes<'a>(
         .and_then(crate::double_xar::DoubleXarSlot::value)
         .filter(|metres| metres.is_finite() && *metres > 0.0);
     let unit_heap_scale_mm = unit_heap_scale_metres
-        .map(|metres| metres * 1000.0)
+        .map(|metres| metres * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get())
         .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0);
     let mut heap_conflict = None;
     let unit_heap_scale = match (unit_heap_name_mm, unit_heap_scale_mm) {
@@ -2997,7 +2997,9 @@ pub(crate) fn scan_bytes<'a>(
                 heap_conflict = Some(UnitHeapConflict {
                     name: unit_heap_name.unwrap_or_default(),
                     name_mm,
-                    scale_metres: unit_heap_scale_metres.unwrap_or(scale_mm / 1000.0),
+                    scale_metres: unit_heap_scale_metres.unwrap_or(
+                        scale_mm / cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
+                    ),
                 });
             }
             Some(scale_mm)

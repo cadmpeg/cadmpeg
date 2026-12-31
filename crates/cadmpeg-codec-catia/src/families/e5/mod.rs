@@ -36,7 +36,7 @@ fn read_lane<'a, T>(
     Some(values)
 }
 
-fn expand_knots<T: Copy + PartialOrd>(
+pub(crate) fn expand_knots<T: Copy + PartialOrd>(
     degree: u32,
     knots: &[T],
     multiplicities: &[u32],

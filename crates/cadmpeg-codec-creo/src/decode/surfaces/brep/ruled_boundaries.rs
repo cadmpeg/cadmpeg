@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_agreeing_option;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
@@ -140,18 +141,9 @@ fn state(
     key: (u32, u32),
     found: Option<RuledBoundary>,
 ) {
-    boundaries
-        .entry(key)
-        .and_modify(|previous| {
-            if !previous
-                .as_ref()
-                .zip(found.as_ref())
-                .is_some_and(|(first, next)| first.same_edge(next) && first.path == next.path)
-            {
-                *previous = None;
-            }
-        })
-        .or_insert(found);
+    insert_agreeing_option(boundaries, key, found, |first, next| {
+        first.same_edge(next) && first.path == next.path
+    });
 }
 
 fn boundary(

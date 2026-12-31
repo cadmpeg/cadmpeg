@@ -243,14 +243,12 @@ pub(in crate::families) struct E5Record {
 
 impl E5Record {
     pub(in crate::families) fn read<'a>(&self, data: &'a [u8]) -> Option<(u32, &'a [u8])> {
-        let id_at = self.pos.checked_add(9_usize)?;
-        let start = self.payload_start()?;
-        let end = start.checked_add(self.size)?;
-        Some((View::u32_le_at(data, id_at)?, data.get(start..end)?))
+        let head = crate::container::e5_head(data.get(self.pos..self.end()?)?)?;
+        Some((head.record_id, head.payload))
     }
 
     fn payload_start(&self) -> Option<usize> {
-        self.pos.checked_add(13_usize)
+        self.pos.checked_add(crate::layout::e5_record_frame::LEN)
     }
 
     fn end(&self) -> Option<usize> {
@@ -282,12 +280,12 @@ pub(in crate::families) fn e5_frames(data: &[u8]) -> impl Iterator<Item = E5Reco
 }
 
 fn e5_record(data: &[u8], pos: usize) -> Option<E5Record> {
-    let class_at = pos.checked_add(3_usize)?;
-    let size_at = pos.checked_add(5_usize)?;
+    use crate::layout::e5_record_frame as header;
+    let frame = data.get(pos..)?;
     Some(E5Record {
         pos,
-        class: *data.get(class_at)?,
-        size: View::u16_le_at(data, size_at).map(usize::from)?,
+        class: *frame.get(header::CLASS)?,
+        size: View::u16_le_at(frame, header::PAYLOAD_SIZE).map(usize::from)?,
     })
 }
 
@@ -599,7 +597,7 @@ fn parse_e5_rolling_ball_jet(
         }
         Some(E5RollingBallJet {
             pos: record.pos,
-            record_id: View::u32_le_at(data, record.pos.checked_add(9_usize)?)?,
+            record_id: record.read(data)?.0,
             stations,
             sense,
             radius: PositiveReal::new(radius)?,
@@ -822,12 +820,12 @@ pub(super) fn nurbs_surface_arc_starts(payload: &[u8], arcs: [u32; 2]) -> Option
     Some(starts)
 }
 
-pub(super) struct NurbsAxis {
-    pub(super) degree: u32,
+pub(crate) struct NurbsAxis {
+    pub(crate) degree: u32,
     pub(super) word: u32,
     first_arc: i32,
-    pub(super) knots: Vec<f64>,
-    pub(super) multiplicities: Vec<u32>,
+    pub(crate) knots: Vec<f64>,
+    pub(crate) multiplicities: Vec<u32>,
 }
 
 pub(crate) fn nurbs_axis_header(view: &mut View<'_>) -> Option<(u32, u32, usize, i32)> {
@@ -845,7 +843,7 @@ pub(crate) fn nurbs_axis_header(view: &mut View<'_>) -> Option<(u32, u32, usize,
     Some((degree, word, knot_count, first_arc))
 }
 
-pub(super) fn read_nurbs_axis(view: &mut View<'_>) -> Option<NurbsAxis> {
+pub(crate) fn read_nurbs_axis(view: &mut View<'_>) -> Option<NurbsAxis> {
     let (degree, word, knot_count, first_arc) = nurbs_axis_header(view)?;
 
     let knots = read_lane(view, knot_count, 8, |view| Some(finite_f64_le(view)?.get()))?;
@@ -1055,7 +1053,7 @@ mod tests {
     fn e5_cylinder_admits_a_non_finite_trailing_scalar() {
         use crate::layout::e5_cylinder_payload as chart;
         let mut bytes = cylinder_record(true, [0.0, 1.0], [1.0, 0.0, 0.0]);
-        let at = 13 + chart::LEN;
+        let at = crate::layout::e5_record_frame::LEN + chart::LEN;
         bytes[at..at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
         let record = e5_records(&bytes).next().expect("one record");
         let (_geometry, scale) =

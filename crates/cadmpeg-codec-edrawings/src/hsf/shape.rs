@@ -20,7 +20,8 @@ use super::mesh_decode::{decode_faces, decode_normals, decode_points, transform_
 use super::tree::{Object, SegmentTree};
 use super::walk::Shell;
 
-pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
+pub(super) const MILLIMETRES_PER_METRE: f64 =
+    cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 // resource-cap: MAX_INSTANCE_CHAIN = 4
 const MAX_INSTANCE_CHAIN: usize = 8;
 
@@ -94,15 +95,6 @@ pub(super) fn apply(matrix: &[f32; 12], point: [f64; 3]) -> [f64; 3] {
 pub(super) fn determinant(matrix: &[f32; 12]) -> f64 {
     let [r0, r1, r2, r3, r4, r5, r6, r7, r8, _, _, _] = matrix.map(f64::from);
     r0 * (r4 * r8 - r5 * r7) - r1 * (r3 * r8 - r5 * r6) + r2 * (r3 * r7 - r4 * r6)
-}
-
-/// The triangles of one strip, counter-clockwise.
-pub(super) fn strip_triangles(strip: &[u32], out: &mut Vec<[u32; 3]>) {
-    for (i, window) in strip.windows(3).enumerate() {
-        if let [a, b, c] = *window {
-            out.push(if i % 2 == 0 { [a, b, c] } else { [b, a, c] });
-        }
-    }
 }
 
 struct ResolvedShell<'a> {

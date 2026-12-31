@@ -42,7 +42,9 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{
+    is_full_turn, Angle, FiniteReal, Length, NonNegativeLength, PositiveLength,
+};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
@@ -1020,7 +1022,7 @@ fn revolve(
         );
         (Span::symmetric(total, SymmetricMeasure::Total), None)
     } else {
-        let full_turn = is(angle, std::f64::consts::TAU);
+        let full_turn = is_full_turn(angle, EPS_FULL_TURN);
         let (towards, assumed) = towards_normal(&axis, profile, full_turn)?;
         let sign = if against { -towards } else { towards };
         let turn = Dimension::Literal(
@@ -1042,7 +1044,7 @@ fn revolve(
         span: Some(span),
         ..Revolve::new(selection, output(run.cut))
     }));
-    if is(kind, KIND_FULL_TURN) && !is(angle, std::f64::consts::TAU) {
+    if is(kind, KIND_FULL_TURN) && !is_full_turn(angle, EPS_FULL_TURN) {
         losses.push(SolidEdgeLossCode::FeatureRevolveAngleAssumed.note(format!(
             "feature object {:#x}: extent kind 17 is a full turn, but the stored sweep angle is smaller; the stored angle is assumed to be the extent",
             object.id

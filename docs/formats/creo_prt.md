@@ -8648,13 +8648,24 @@ Equal identifiers do not select one bounded face instance when that reference
 has several contour-defined outer boundaries. A missing namespace match does
 not permit an ordinal or nearest-identifier face assignment.
 
+On a face of a solid, the first index slot selects the color of the side
+outside the material. The direction of the carrier surface normal does not
+change this. A defined first index with an undefined second slot therefore
+selects the outside color of that face. The meaning of a second index that
+differs from the first, and the slot order on a face of an open surface or
+quilt, are not known (TP-13).
+
 The decoder binds equal defined side indices to the only face with that
-native face-reference identifier. Split faces and a surface identifier alone
-leave the owner unread. The assumed part reference binds to the product
-definition. Assembly
-part references, conflicting duplicate element rows, unequal side indices,
-single-sided surface colors, missing indices, and unmatched model-item
-identifiers charge `appearance.element-unresolved` and get no binding.
+native face-reference identifier. It binds a defined first index with an
+undefined second slot in the same way when the decoded body of that face is a
+solid. A solid whose decoded body is not closed does not meet this condition.
+Split faces and a surface identifier alone leave the owner unread. The
+assumed part reference binds to the product definition. Assembly
+part references, conflicting duplicate element rows, unequal defined side
+indices, an undefined first index with a defined second index, a single
+defined index on a face whose decoded body is not a solid, missing color
+rows, and unmatched model-item identifiers charge
+`appearance.element-unresolved` and get no binding.
 One note per reason lists the elements.
 Two undefined slots select no color.
 

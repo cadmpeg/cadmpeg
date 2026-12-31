@@ -1095,6 +1095,7 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
 
 mod point_fix;
 mod projected;
+mod projected_dimensions;
 mod projected_links;
 mod shorter_projected;
 mod shorter_records;
@@ -1193,7 +1194,7 @@ fn projected_edge_proxy_projects_keypoint_and_linear_dim_with_witness() {
     put_u32(&mut dim, 148 + 38 + 26, 0);
     put_f64(&mut dim, 144 + 20 + 76, 0.02);
 
-    // Mismatched distance (25 mm instead of 20 mm) must stay unread.
+    // A distance of 25 mm instead of 20 mm disagrees with the projected line.
     let mut bad_dim = dim.clone();
     put_f64(&mut bad_dim, 144 + 20 + 76, 0.025);
 
@@ -1247,10 +1248,8 @@ fn projected_edge_proxy_projects_keypoint_and_linear_dim_with_witness() {
         })
         .count();
     assert_eq!(dists, 1);
-    assert_eq!(
-        messages(&result, "sketch.relations-unread"),
-        vec!["1 profile member(s) of class CLSID_JDim are not read: proxy operand"]
-    );
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
+    assert_eq!(messages(&result, "sketch.relation-disagrees").len(), 1);
 }
 
 fn make_g2d_proxy(
