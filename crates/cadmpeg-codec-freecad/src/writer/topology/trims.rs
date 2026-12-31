@@ -276,18 +276,7 @@ impl Chart<'_> {
     /// The second parameter of the pole on the side of larger values, or on the
     /// other side.
     fn pole(&self, upper: bool) -> Option<f64> {
-        let form = self.form()?;
-        match form.profile {
-            RevolvedProfile::Circular { offset: 0.0, .. } => {
-                Some(if upper { FRAC_PI_2 } else { -FRAC_PI_2 })
-            }
-            RevolvedProfile::Ruled { radius, slope, .. }
-                if slope != 0.0 && (slope < 0.0) == upper =>
-            {
-                Some(-radius / slope)
-            }
-            _ => None,
-        }
+        self.form()?.profile.poles()[usize::from(upper)]
     }
 }
 

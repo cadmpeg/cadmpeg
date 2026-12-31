@@ -574,7 +574,8 @@ fn scale_topology(
         let mut param_scale = None;
         match &mut curve.geometry {
             CurveGeometry::Solved(solved) => {
-                param_scale = curve_parameter_scale(ctx, solved, scale)?;
+                param_scale =
+                    matches!(solved.unplaced(), SolvedCurveGeometry::Line(_)).then_some(scale);
                 let owned =
                     std::mem::replace(solved, SolvedCurveGeometry::Unknown { record: None });
                 match owned.scaled_owned(ctx, scale)? {
@@ -584,7 +585,8 @@ fn scale_topology(
             }
             CurveGeometry::Procedural { cache, .. } => {
                 if let Some(solved) = cache {
-                    param_scale = curve_parameter_scale(ctx, solved, scale)?;
+                    param_scale =
+                        matches!(solved.unplaced(), SolvedCurveGeometry::Line(_)).then_some(scale);
                     let owned =
                         std::mem::replace(solved, SolvedCurveGeometry::Unknown { record: None });
                     match owned.scaled_owned(ctx, scale)? {
@@ -903,21 +905,6 @@ fn surface_parameter_scales(
         SolvedSurfaceGeometry::Nurbs { .. }
         | SolvedSurfaceGeometry::Polygonal(_)
         | SolvedSurfaceGeometry::Unknown { .. } => [1.0, 1.0],
-    })
-}
-
-fn curve_parameter_scale(
-    ctx: &DecodeContext<'_>,
-    geometry: &SolvedCurveGeometry,
-    scale: PositiveReal,
-) -> Result<Option<PositiveReal>, CodecError> {
-    Ok(match geometry {
-        SolvedCurveGeometry::Line(_) => Some(scale),
-        SolvedCurveGeometry::Transformed(placed) => {
-            let _depth = ctx.enter_nested("vwx curve parameter scale nesting")?;
-            curve_parameter_scale(ctx, placed.basis(), scale)?
-        }
-        _ => None,
     })
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The form that the analytic surfaces of revolution share.
 
+use std::f64::consts::FRAC_PI_2;
+
 use super::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
 use super::nurbs::arc::{ArcPole, RationalArc};
 use super::nurbs::{
@@ -52,6 +54,28 @@ pub enum RevolvedProfile {
         /// The signed radius of the profile.
         radius: f64,
     },
+}
+
+/// The height at which a ruled profile of `radius` and `slope` meets the axis.
+#[must_use]
+pub fn apex_height(radius: f64, slope: f64) -> Option<f64> {
+    (slope != 0.0).then(|| -radius / slope)
+}
+
+impl RevolvedProfile {
+    /// The second parameter of the pole on the side of smaller values and of
+    /// the pole on the side of larger values.
+    #[must_use]
+    pub fn poles(&self) -> [Option<f64>; 2] {
+        match *self {
+            Self::Circular { offset: 0.0, .. } => [Some(-FRAC_PI_2), Some(FRAC_PI_2)],
+            Self::Ruled { radius, slope, .. } => match apex_height(radius, slope) {
+                Some(apex) if slope < 0.0 => [None, Some(apex)],
+                apex => [apex, None],
+            },
+            Self::Circular { .. } => [None, None],
+        }
+    }
 }
 
 impl RevolvedForm {

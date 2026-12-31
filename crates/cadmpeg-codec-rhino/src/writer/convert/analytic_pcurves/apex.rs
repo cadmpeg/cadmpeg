@@ -7,6 +7,7 @@ use std::f64::consts::TAU;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::geometry::revolved::RevolvedProfile;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::index::StandardIndex;
@@ -66,9 +67,9 @@ pub(super) fn trim(
     let RevolvedProfile::Ruled { radius, slope, .. } = form.profile else {
         return Ok(None);
     };
-    if slope == 0.0 {
+    let Some(height) = apex_height(radius, slope) else {
         return Ok(None);
-    }
+    };
     let stated = face.loops.stated().collect::<Vec<_>>();
     let ([coedges], [loop_id]) = (face_loops, stated.as_slice()) else {
         return Ok(None);
@@ -84,7 +85,6 @@ pub(super) fn trim(
         }
     }
     let tolerance = stated_write_tolerance(None, index.ir());
-    let height = -radius / slope;
     let apex = Point3::new(
         form.origin.x + form.z.x * height,
         form.origin.y + form.z.y * height,

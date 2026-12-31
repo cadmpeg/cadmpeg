@@ -255,7 +255,11 @@ pub(super) fn face_sides(
     let mut band_assumed = false;
     for (axis, (lowers, uppers)) in sides.into_iter().enumerate() {
         let periodic = axis == 0 || v_periodic(form);
-        let poles = if periodic { Vec::new() } else { poles(form) };
+        let poles: Vec<f64> = if periodic {
+            Vec::new()
+        } else {
+            poles(form).collect()
+        };
         match (lowers.as_slice(), uppers.as_slice()) {
             ([], []) => {}
             ([lower], [upper]) => {
@@ -321,12 +325,8 @@ pub(super) fn winding(travel: f64) -> i32 {
     }
 }
 
-fn poles(form: &RevolvedForm) -> Vec<f64> {
-    match form.profile {
-        RevolvedProfile::Ruled { radius, slope, .. } if slope != 0.0 => vec![-radius / slope],
-        RevolvedProfile::Circular { offset: 0.0, .. } => vec![-FRAC_PI_2, FRAC_PI_2],
-        RevolvedProfile::Ruled { .. } | RevolvedProfile::Circular { .. } => Vec::new(),
-    }
+fn poles(form: &RevolvedForm) -> impl Iterator<Item = f64> {
+    form.profile.poles().into_iter().flatten()
 }
 
 /// One closed loop of a face in the parameter plane of a revolved support:
@@ -757,7 +757,7 @@ fn exact_image(
     let past = |pole: f64| {
         corners[0].v < pole - ANGULAR_TOLERANCE && corners[1].v > pole + ANGULAR_TOLERANCE
     };
-    if !v_periodic(form) && poles(form).into_iter().any(past) {
+    if !v_periodic(form) && poles(form).any(past) {
         return Some(Err(format!(
             "parameter curve {id} has poles on both sides of a pole of its support"
         )));

@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
@@ -373,8 +374,7 @@ impl<'a> ModelTables<'a> {
         let radius = cone.radius().get();
         let pad = 0.25 * (high - low) + 1.0e-3 * radius;
         let mut heights = [below.min(low - pad), above.max(high + pad)];
-        if slope != 0.0 {
-            let apex = -radius / slope;
+        if let Some(apex) = apex_height(radius, slope) {
             if apex > high + APEX_HEIGHT_ROUNDING {
                 heights[1] = heights[1].min(high + 0.5 * (apex - high));
             } else if apex < low - APEX_HEIGHT_ROUNDING {
