@@ -168,7 +168,7 @@ impl Serialize for Points<'_> {
             }
         }
         let mut root = serializer.serialize_struct("Root", 2)?;
-        root.serialize_field("ir_version", "12")?;
+        root.serialize_field("ir_version", "11")?;
         root.serialize_field("geometry", &Geometry(self))?;
         root.end()
     }

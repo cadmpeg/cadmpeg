@@ -249,7 +249,7 @@ mod tests {
         for text in [
             r#"{"format":"solidcraft-drawing/3","sheets":[]}"#,
             r#"{"format":"solidcraft/0","features":[]}"#,
-            r#"{"ir_version":"12","geometry":{}}"#,
+            r#"{"ir_version":"11","geometry":{}}"#,
             r#"{"features":[]}"#,
             "[1,2]",
             "",
