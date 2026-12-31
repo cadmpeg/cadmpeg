@@ -442,7 +442,7 @@ impl F3dIncrementalDecoder {
             }
             return HotUnitOutcome::IncompleteTable;
         };
-        let input = step_input(changes, source);
+        let input = Self::step_input(changes, source);
         let before = asm.checkpoint();
         let applied = if forced_fail {
             Err(AsmStepError::Codec(CodecError::malformed(
@@ -569,7 +569,7 @@ impl F3dIncrementalDecoder {
         };
         let inputs: Vec<WaveStepInput<'_>> = wave_changes
             .iter()
-            .map(|changes| step_input(changes.to_vec(), source))
+            .map(|changes| Self::step_input(changes.to_vec(), source))
             .collect();
         let wave_arena = DecodeArena::new();
         let wave_ctx = ctx.checkpoint().resume(&wave_arena);
@@ -592,7 +592,7 @@ impl F3dIncrementalDecoder {
     ) -> Result<WaveExecutionOutput, AsmStepError> {
         let inputs: Vec<WaveStepInput<'_>> = wave_changes
             .iter()
-            .map(|changes| step_input(changes.to_vec(), source))
+            .map(|changes| Self::step_input(changes.to_vec(), source))
             .collect();
         let wave_arena = DecodeArena::new();
         let wave_ctx = ctx_checkpoint.resume(&wave_arena);

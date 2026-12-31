@@ -327,7 +327,7 @@ fn parse_top_level_body<'a>(
         let _legacy_generation = cursor.u32("top-level manifest legacy generation")?;
     }
     parse_capability_registry(
-        cursor,
+        &mut cursor,
         "top-level manifest registry count",
         "top-level manifest registry",
         "top-level manifest registry",
@@ -717,7 +717,12 @@ fn parse_revision_zero_design_asset(cursor: &mut Cursor<'_>) -> Result<(), Codec
 }
 
 fn parse_revision_ten_design_asset(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
-    parse_capability_registry(cursor)?;
+    parse_capability_registry(
+        cursor,
+        "Fusion asset manifest capability count",
+        "Fusion asset manifest capabilities",
+        "Fusion asset manifest capability",
+    )?;
     cursor.expect_ascii("revision-10 Fusion asset kind", "Neutron3DAssetType")?;
     cursor.expect_u8("revision-10 Fusion asset subtype mode", 0)?;
     let mut link_count = 0_usize;

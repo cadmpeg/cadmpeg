@@ -1271,7 +1271,7 @@ fn decode_locus_pairs(
             .or_insert_with(|| NullLocus::of_stream(inputs.scan, owned.entry_name));
         let Some(mut pair) = find_dimension_locus_pair_with_offsets(
             owned.bytes,
-            Some(owned.offsets),
+            owned.offsets,
             (owned.start, owned.end),
             owned.companion_record_index,
             owned.geometry_indices,
@@ -2667,7 +2667,7 @@ pub(crate) fn decode_dimension_locus_groups(
         let sketch_entities = entities.get(owned.scope).unwrap_or(&no_indices);
         let candidates = find_dimension_locus_groups_with_offsets(
             owned.bytes,
-            Some(owned.offsets),
+            owned.offsets,
             owned.start,
             owned.end,
             owned.companion_record_index,

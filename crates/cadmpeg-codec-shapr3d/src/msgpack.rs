@@ -36,12 +36,6 @@ pub(crate) mod test_encode {
         buf.extend_from_slice(value.as_bytes());
     }
 
-    pub(crate) fn write_bin(buf: &mut Vec<u8>, value: &[u8]) {
-        buf.push(0xc4);
-        buf.push(u8::try_from(value.len()).unwrap());
-        buf.extend_from_slice(value);
-    }
-
     pub(crate) fn write_array_len(buf: &mut Vec<u8>, len: usize) {
         let n = u8::try_from(len).unwrap();
         if n < 16 {
@@ -50,18 +44,5 @@ pub(crate) mod test_encode {
             buf.push(0xdc);
             buf.extend_from_slice(&u16::from(n).to_be_bytes());
         }
-    }
-
-    pub(crate) fn write_map_len(buf: &mut Vec<u8>, len: usize) {
-        let n = u8::try_from(len).unwrap();
-        assert!(n < 16);
-        buf.push(0x80 | n);
-    }
-
-    pub(crate) fn write_ext(buf: &mut Vec<u8>, tag: i8, data: &[u8]) {
-        buf.push(0xc7);
-        buf.push(u8::try_from(data.len()).unwrap());
-        buf.extend_from_slice(&tag.to_be_bytes());
-        buf.extend_from_slice(data);
     }
 }

@@ -14,9 +14,9 @@ const MAX_MSGPACK_ITEMS: usize = 1 << 20;
 /// Owned decoded `MessagePack` value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MsgPackValue {
-    /// MessagePack nil (`0xc0`).
+    /// `MessagePack` nil (`0xc0`).
     Nil,
-    /// MessagePack boolean (`0xc2` / `0xc3`).
+    /// `MessagePack` boolean (`0xc2` / `0xc3`).
     Bool(bool),
     /// Signed integer (`0xd0..=0xd3`, `0xe0..=0xff`).
     Int(i64),
