@@ -1437,6 +1437,63 @@ still refuses the carrier. Synthetic coverage admits an equal-radius
 skew-cylinder intersection and an endpoint-only chart mismatch, and refuses an
 interior mismatch.
 
+## Datum steps and stored placements
+
+A datum feature row without a stored name or operation is a design step when a
+`FeatDefsDtm` row of its class or an `ActEntity` group head names its feature
+(§8.13). A row whose feature and class have no such record is not a step.
+A datum plane that only its definition row places does not count as unplaced.
+
+Datum definition rows (§8.13) supply principal-plane, signed-offset, and
+signed two-plane alignment inputs. Repeated frames, all axes, and the
+projected origin are checked before the inputs transfer. Other instruction
+combinations retain their stored placement with a named loss. Hidden-plane
+and outline placement rules are separate.
+
+A read class-926 datum definition supplies an axis step instead of a section
+step. The stored z column gives its direction. Plane-incidence and cylinder
+axis inputs transfer only after checks against their parent carriers. A
+class-926 row without a section or a unique axis definition reports the
+missing definition and direction.
+
+Class-931 features transfer stored point positions from definition transforms
+or a complete owned `ActEntity` group. Unchecked supports, dimensions, and
+support parameters have an explicit unread construction and loss.
+
+A class-949 datum curve that is the only user of its one section is a sketch
+step of that section and keeps its row's parents and settings on the sketch.
+A class-949 row without a section, with more than one section, or with a
+section that another step uses stays native. Only native datum curves report
+missing component ownership, parameterization, and end constraints. Synthetic
+checks cover each of these cases.
+
+Class-979 coordinate-system steps take a unique complete `ActEntity` frame,
+named or positional, without a required display name. Asymmetric axis matrices
+carry an explicit axis-order assumption. Duplicate, incomplete, nonorthogonal,
+or left-handed frames remain unresolved. Translation and rotation constraints
+remain unread with a named loss.
+
+Datum records retain independent row bounds when a preceding frame or header
+is unread. The frame scalar reader accepts bounded repeats and the four-byte
+`eb` image. Each unread record has `feature.datum-record-unread`.
+Group admission checks the first entity type: points, lines, coordinate systems,
+and composite curves establish their own datum class. Other types admit no
+datum feature. An instruction boundary inferred through unread picks has
+`feature.datum-record-boundary-assumed`; that construction keeps unread inputs.
+Construction-geometry placements take precedence over disagreeing definition
+frames with `feature.datum-sources-differ`. Projection updates operations in
+place and retains the stored history order.
+
+Synthetic datum checks cover visible and hidden plane conflicts, shared parent
+identifiers, parent feature kinds, consistent axis output identifiers, complete
+class tokens at instruction boundaries, and coordinate-system groups beyond
+4096 records. Refused cases retain unread inputs or no placed value. Coverage
+and loss checks use the final datum operation, including native rows that
+become placed or unplaced datums. Datum-only files charge the millimetre-scale
+assumption only when a placed value uses it. An existing definition frame stays
+placed when an entity frame is absent or unread; duplicate entity frames remain
+refused.
+
 ### Bounded rotation carriers and cap charts
 
 The reader shares the complete rotation-frame gate across named parameters,

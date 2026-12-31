@@ -2220,6 +2220,33 @@ fn feature_row_has_model_identity(
         })
 }
 
+/// The features that a datum definition row or an active-entity group names,
+/// each with the schema class of its feature row.
+fn datum_feature_owners(
+    sections: &[ScannedSection<'_>],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> BTreeSet<(u32, crate::feature::schema::SchemaClass)> {
+    use crate::feature::schema::SchemaClass;
+    let regions = |name: &'static str| {
+        sections
+            .iter()
+            .filter(move |section| section.section.name() == name)
+            .map(|section| section.region)
+    };
+    let mut owners = BTreeSet::new();
+    for region in regions("FeatDefsDtm") {
+        for (feature, class) in datum::definitions::owners(region, losses) {
+            owners.insert((feature, SchemaClass::from(class)));
+        }
+    }
+    for group in regions("ActEntity").flat_map(datum::entities::groups) {
+        for class in group.classes() {
+            owners.insert((group.feature, SchemaClass::from(*class)));
+        }
+    }
+    owners
+}
+
 fn feature_entity_tables(
     sections: &[ScannedSection<'_>],
     feature_ids: &[u32],
@@ -3505,6 +3532,7 @@ pub(crate) fn scan_bytes<'a>(
     let feature_reference_names = feature_reference_names(sections);
     let structural_feature_ids =
         structural_feature_ids(sections, &surface_rows, &curve_topology_rows)?;
+    let datum_feature_owners = datum_feature_owners(sections, &mut local_work_cap_losses);
     let candidate_feature_ids = candidate_feature_ids(
         &structural_feature_ids,
         feature_operations
@@ -3514,6 +3542,11 @@ pub(crate) fn scan_bytes<'a>(
                 feature_reference_names
                     .iter()
                     .map(|reference| reference.feature_id),
+            )
+            .chain(
+                datum_feature_owners
+                    .iter()
+                    .map(|(feature_id, _)| *feature_id),
             ),
     );
     let unlisted_feature_rows = rows_of_streams(
@@ -3523,12 +3556,14 @@ pub(crate) fn scan_bytes<'a>(
     );
     let mut feature_rows = feature_rows(sections, &candidate_feature_ids);
     feature_rows.retain(|row| {
-        feature_row_has_model_identity(
-            row,
-            &structural_feature_ids,
-            &feature_operations,
-            &feature_reference_names,
-        )
+        row.root_schema_class
+            .is_some_and(|class| datum_feature_owners.contains(&(row.feature_id, class)))
+            || feature_row_has_model_identity(
+                row,
+                &structural_feature_ids,
+                &feature_operations,
+                &feature_reference_names,
+            )
     });
     let feature_ids = complete_feature_ids(
         structural_feature_ids,
