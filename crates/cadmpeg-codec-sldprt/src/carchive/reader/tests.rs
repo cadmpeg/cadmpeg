@@ -598,3 +598,29 @@ fn an_edge_record_inside_a_bend_child_belongs_to_the_flange() {
     assert_eq!(owners("moEdgeFlange_c"), ["Child1"]);
     assert!(owners("moExtrusion_c").is_empty());
 }
+
+#[test]
+fn a_flat_pattern_fixes_the_first_of_two_faces() {
+    let face = |list: &[u32]| WalkedEntity::Face(list.to_vec());
+    let fixed = |list: &[u32], differs| {
+        Some(FixedFace {
+            list: list.to_vec(),
+            differs,
+        })
+    };
+    let one = face(&[1, 2]);
+    assert_eq!(
+        FixedFace::of(Some(one.clone()), Some(&one)),
+        fixed(&[1, 2], false)
+    );
+    assert_eq!(
+        FixedFace::of(Some(one.clone()), None),
+        fixed(&[1, 2], false)
+    );
+    assert_eq!(
+        FixedFace::of(Some(one.clone()), Some(&face(&[3]))),
+        fixed(&[1, 2], true)
+    );
+    assert_eq!(FixedFace::of(None, Some(&one)), None);
+    assert_eq!(FixedFace::of(Some(WalkedEntity::Curve(1)), None), None);
+}

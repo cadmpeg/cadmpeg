@@ -9,7 +9,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::geom_math::{
-    bridge_holes_2d, cross, cross_2d, dot, ear_clip_2d, fallback_x_for_z, normalize,
+    cross, cross_2d, dot, ear_clip_2d, ear_clip_holed, fallback_x_for_z, normalize,
     orthonormal_xy_from_z, signed_area_2d, strip_closing_duplicate_2d, sub, RawMesh, Vec2, Vec3,
 };
 
@@ -35,6 +35,7 @@ pub(crate) fn clip_mesh_by_half_space(
     mesh: &RawMesh,
     plane_pt: Vec3,
     keep_normal: Vec3,
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<RawMesh, &'static str> {
     let mut out_verts: Vec<Vec3> = Vec::new();
     let mut out_tris: Vec<[u32; 3]> = Vec::new();
@@ -159,7 +160,15 @@ pub(crate) fn clip_mesh_by_half_space(
         let loops = extract_closed_loops(&mut adj);
         if !loops.is_empty() {
             let (u_ax, v_ax) = orthonormal_xy_from_z(cap_normal, fallback_x_for_z(cap_normal));
-            append_cap_loops(&out_verts, &loops, plane_pt, u_ax, v_ax, &mut out_tris);
+            append_cap_loops(
+                &out_verts,
+                &loops,
+                plane_pt,
+                u_ax,
+                v_ax,
+                &mut out_tris,
+                off_outline,
+            );
         }
     }
 
@@ -254,6 +263,7 @@ fn append_cap_loops(
     u_ax: Vec3,
     v_ax: Vec3,
     out_tris: &mut Vec<[u32; 3]>,
+    off_outline: &std::cell::Cell<usize>,
 ) {
     let mut outers: Vec<(Vec<Vec2>, Vec<usize>, f64)> = Vec::new();
     let mut holes: Vec<(Vec<Vec2>, Vec<usize>)> = Vec::new();
@@ -304,16 +314,21 @@ fn append_cap_loops(
     }
 
     for ((outer_pts, outer_ids, _), outer_holes) in outers.into_iter().zip(holes_by_outer) {
-        let (merged_2d, merged_ids) = if outer_holes.is_empty() {
-            (outer_pts, outer_ids)
-        } else {
-            bridge_holes_2d(outer_pts, outer_ids, outer_holes)
-        };
-        for [a, b, c] in ear_clip_2d(&merged_2d) {
+        let mut points = outer_pts;
+        let mut ids = outer_ids;
+        let outer_ring = (0..points.len()).collect();
+        let mut hole_rings = Vec::with_capacity(outer_holes.len());
+        for (hole_pts, hole_ids) in outer_holes {
+            let base = points.len();
+            points.extend(hole_pts);
+            ids.extend(hole_ids);
+            hole_rings.push((base..points.len()).collect());
+        }
+        for [a, b, c] in ear_clip_holed(&points, outer_ring, hole_rings, off_outline) {
             let (Ok(ia), Ok(ib), Ok(ic)) = (
-                u32::try_from(merged_ids[a]),
-                u32::try_from(merged_ids[b]),
-                u32::try_from(merged_ids[c]),
+                u32::try_from(ids[a]),
+                u32::try_from(ids[b]),
+                u32::try_from(ids[c]),
             ) else {
                 continue;
             };
@@ -356,10 +371,9 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
     mesh: &RawMesh,
     plane_pt: Vec3,
     keep_normal: Vec3,
-    prism_origin: Vec3,
-    prism_x: Vec3,
-    prism_y: Vec3,
+    [prism_origin, prism_x, prism_y]: [Vec3; 3],
     raw_poly: &[Vec2],
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<RawMesh, &'static str> {
     let mut poly = raw_poly.to_vec();
     strip_closing_duplicate_2d(&mut poly);
@@ -389,11 +403,11 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
         point_in_polygon_2d(p2, &poly) || point_on_polygon_edge_2d(p2, &poly)
     });
     if all_inside {
-        return clip_mesh_by_half_space(mesh, plane_pt, keep_normal);
+        return clip_mesh_by_half_space(mesh, plane_pt, keep_normal, off_outline);
     }
 
     // Decompose the simple CCW polygon into convex triangles.
-    let tri_indices = ear_clip_2d(&poly);
+    let tri_indices = ear_clip_2d(&poly, off_outline);
     if tri_indices.is_empty() {
         return Err("PolygonalBoundary triangulation failed");
     }
@@ -481,7 +495,8 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
         plane_pt[1] + SLICE_OFFSET_EPS * keep_normal[1],
         plane_pt[2] + SLICE_OFFSET_EPS * keep_normal[2],
     ];
-    let base_slice_tris = slice_mesh_into_filled_triangles(mesh, keep_probe_pt, cap_normal);
+    let base_slice_tris =
+        slice_mesh_into_filled_triangles(mesh, keep_probe_pt, cap_normal, off_outline);
     for mut tri3 in base_slice_tris {
         // Snap onto exact BaseSurface plane.
         for pt in &mut tri3 {
@@ -544,7 +559,7 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
             wall_origin[1] - SLICE_OFFSET_EPS * n_in[1],
             wall_origin[2] - SLICE_OFFSET_EPS * n_in[2],
         ];
-        let wall_tris = slice_mesh_into_filled_triangles(mesh, wall_probe, n_in);
+        let wall_tris = slice_mesh_into_filled_triangles(mesh, wall_probe, n_in, off_outline);
         let end_pt = [
             wall_origin[0] + edge_len * t_dir[0],
             wall_origin[1] + edge_len * t_dir[1],
@@ -721,6 +736,7 @@ fn slice_mesh_into_filled_triangles(
     mesh: &RawMesh,
     plane_pt: Vec3,
     out_normal: Vec3,
+    off_outline: &std::cell::Cell<usize>,
 ) -> Vec<[Vec3; 3]> {
     let mut verts: Vec<Vec3> = Vec::new();
     let mut vmap: BTreeMap<QKey, u32> = BTreeMap::new();
@@ -805,7 +821,15 @@ fn slice_mesh_into_filled_triangles(
     }
     let (u_ax, v_ax) = orthonormal_xy_from_z(out_normal, fallback_x_for_z(out_normal));
     let mut cap_tris_idx: Vec<[u32; 3]> = Vec::new();
-    append_cap_loops(&verts, &loops, plane_pt, u_ax, v_ax, &mut cap_tris_idx);
+    append_cap_loops(
+        &verts,
+        &loops,
+        plane_pt,
+        u_ax,
+        v_ax,
+        &mut cap_tris_idx,
+        off_outline,
+    );
     cap_tris_idx
         .into_iter()
         .filter_map(|[a, b, c]| {

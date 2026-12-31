@@ -9,9 +9,9 @@ use super::streams_fixture::{
 use super::timeline_fixture::{append_timeline_of, TIMELINE_TYPE};
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{indexed_header, lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 const BASE_GUID: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-const PAIRED_GUID: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 
 pub(crate) struct RecordArchive {
     bulk: Vec<u8>,
@@ -79,7 +79,7 @@ impl RecordArchive {
         tail: &[u8],
     ) {
         self.append_unpaired(class, record, body);
-        let paired_tag = self.class(PAIRED_GUID, 0, &[]);
+        let paired_tag = self.class(DATA_MODEL_BASE_TYPE_GUID, 0, &[]);
         self.secondary.push((u64::from(record), self.offset()));
         indexed_header(&mut self.bulk, paired_tag, record);
         self.bulk.extend_from_slice(tail);

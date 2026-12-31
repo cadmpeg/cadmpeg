@@ -7481,6 +7481,26 @@ Unstated regions:
 
 - `100..186` (86 B): Undecoded bytes between the translation and the closing bytes.
 
+## `stored_face_head`
+
+Spec §2.3 · layout: byte offsets · size: 50 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/brep/stored_face.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `minus_one` | `bytes[4]` | little | spec | It is an i32 LE `-1` · value `[255, 255, 255, 255]` |
+| 4 | 8 | `first_sign` | `f64` | little | spec | the four f64 LE `-1`, `1`, `1`, `-1` · value `-1.0` |
+| 12 | 8 | `first_unit` | `f64` | little | spec | the four f64 LE `-1`, `1`, `1`, `-1` · value `1.0` |
+| 20 | 8 | `second_unit` | `f64` | little | spec | the four f64 LE `-1`, `1`, `1`, `-1` · value `1.0` |
+| 28 | 8 | `second_sign` | `f64` | little | spec | the four f64 LE `-1`, `1`, `1`, `-1` · value `-1.0` |
+| 36 | 4 | `one` | `u32` | little | spec | a u32 LE `1`, a zero byte · value `1` |
+| 40 | 1 | `first_zero` | `u8` | little | spec | a u32 LE `1`, a zero byte · value `0` |
+| 41 | 4 | `outer_length` | `u32` | little | spec | a u32 LE length, a zero byte |
+| 45 | 1 | `second_zero` | `u8` | little | spec | a u32 LE length, a zero byte · value `0` |
+| 46 | 4 | `inner_length` | `u32` | little | spec | a u32 LE length that is the first one minus 5 |
+
 ## `held_point`
 
 Spec §Structural members · layout: byte offsets · size: 60 B

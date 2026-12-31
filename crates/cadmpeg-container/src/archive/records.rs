@@ -117,8 +117,10 @@ pub(crate) struct MemberExtent {
 }
 
 impl CentralHeader {
+    pub(crate) const SIGNATURE: [u8; 4] = *b"PK\x01\x02";
+
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let record = signed(bytes, *b"PK\x01\x02", central_header::LEN)?;
+        let record = signed(bytes, Self::SIGNATURE, central_header::LEN)?;
         let member = MemberHeader::read(&record[2..], central_header::LEN)?;
         let comment_length = View::u16_le_at(record, central_header::COMMENT_LENGTH)?;
         let record_len = member.extra_end.checked_add(usize::from(comment_length))?;

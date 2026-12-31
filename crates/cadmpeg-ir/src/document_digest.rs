@@ -137,14 +137,13 @@ fn render(
 /// The CADIR file of a document: its canonical JSON (§2.5) and the newline
 /// that ends the file, in the storage of a caller's [`Spool`].
 ///
-/// A decode with a spool returns the rendering of its document
-/// ([`crate::DecodeResult::take_rendering`]), and
-/// [`crate::codec::write::CadirEncoder::plan_rendered`] writes it without
-/// rendering the document again.
+/// A decode with a spool keeps the rendering of its document
+/// ([`crate::codec::Unchanged`]) for the CADIR export of it.
 #[derive(Debug)]
-pub struct Rendering {
+pub(crate) struct Rendering {
     payload: SpooledPayload,
-    content_digest: Sha256Digest,
+    /// The SHA-256 of the canonical JSON: the document's `content_digest`.
+    pub(crate) content_digest: Sha256Digest,
 }
 
 impl Rendering {
@@ -160,12 +159,6 @@ impl Rendering {
         let mut sink = SpoolSink::new(spool);
         sink.write_shared(std::sync::Arc::new(json));
         Self::finish(sink)
-    }
-
-    /// The SHA-256 of the canonical JSON: the document's `content_digest`.
-    #[must_use]
-    pub const fn content_digest(&self) -> &Sha256Digest {
-        &self.content_digest
     }
 
     pub(crate) fn into_payload(self) -> SpooledPayload {
@@ -1667,7 +1660,7 @@ mod tests {
         drop(rendered);
         let rendering = Rendering::finish(sink);
         assert_eq!(
-            rendering.content_digest(),
+            &rendering.content_digest,
             &super::Sha256Digest::digest(&expected)
         );
         let mut got = Vec::new();

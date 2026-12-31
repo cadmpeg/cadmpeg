@@ -124,7 +124,7 @@ fn read_note(
         {
             losses.push(CreoLossCode::PmiNoteTextAssumed.note(format!(
                 "Note {key} uses the Notes row by assumption from its text prefix and dimension references."
-            )));
+            )).with_entity(super::pmi_record(key)));
         }
         return Some(Reading {
             text: Some(row.text.clone()),
@@ -221,6 +221,7 @@ pub(super) fn transfer(
         }
     }
     let mut stored = BTreeMap::new();
+    let mut repeated = Vec::new();
     for attribute in attributes
         .iter()
         .flatten()
@@ -239,10 +240,8 @@ pub(super) fn transfer(
                 entry.insert(attribute);
             }
             std::collections::btree_map::Entry::Occupied(_) => {
-                losses.push(CreoLossCode::PmiFirstAttributeAssumed.note(format!(
-                    "Note or symbol {}:{} uses its first text attribute by assumption.",
-                    owner.1, owner.0
-                )));
+                let record = super::pmi_record(format_args!("{}:{}", owner.1, owner.0));
+                repeated.push((record, String::new()));
             }
         }
     }
@@ -385,6 +384,12 @@ pub(super) fn transfer(
         )?;
         ir.model.pmi.push(annotation);
     }
+    losses.extend(super::annotation_notes(
+        ir,
+        CreoLossCode::PmiFirstAttributeAssumed,
+        "The note or symbol uses its first text attribute by assumption",
+        &repeated,
+    ));
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     Ok(())
 }
@@ -419,9 +424,13 @@ fn note_target(
             let (face, note) = super::targets::attached_face(&index, id, || format!("Note {key}"));
             losses.extend(note);
             if face.is_some() {
-                losses.push(CreoLossCode::PmiNoteTargetInferred.note(format!(
-                    "Note {key} uses the unique face of surface {id} by assumption."
-                )));
+                losses.push(
+                    CreoLossCode::PmiNoteTargetInferred
+                        .note(format!(
+                            "Note {key} uses the unique face of surface {id} by assumption."
+                        ))
+                        .with_entity(super::pmi_record(key)),
+                );
             }
             face.into_iter().collect()
         }

@@ -698,7 +698,7 @@ fn transfer_placed_planes(
             ctx,
             ir,
             annotations,
-            id,
+            id.clone(),
             carrier,
             CarrierRecord {
                 section: section_name,
@@ -710,15 +710,19 @@ fn transfer_placed_planes(
             continue;
         }
         if outline_assumed {
-            losses.push(CreoLossCode::PlaneOutlineAssumed.note(format!(
+            losses.push(
+                CreoLossCode::PlaneOutlineAssumed
+                    .note(format!(
                 "Plane {surface_id} has a prototype frame that places another plane than its \
                  outline at byte {offset}; the outline is used"
-            )));
+            ))
+                    .with_entity(id.as_str()),
+            );
         }
         if envelope_assumed {
             losses.push(crate::loss::CreoLossCode::ConstructionPlaneEnvelopeAssumed.note(format!(
                 "NovisGeom plane {surface_id} at byte {offset} assumes the held outline coordinate defines its plane; the stored frame was not admitted"
-            )));
+            )).with_entity(id.as_str()));
         }
     }
     Ok(())

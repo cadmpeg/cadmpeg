@@ -105,7 +105,7 @@ pub(crate) fn measure_edge<'a, 'ir>(
         match (body, edge.carrier.curve()) {
             (Err(missing), _) => Err(missing.failure()),
             (Ok(_), Some(curve)) => match owners.curve(curve.as_str()) {
-                Some(record) => CurveChart::new(record, placement).map(Arc::new),
+                Some(record) => CurveChart::new(&owners.index, record, placement).map(Arc::new),
                 None => Err(missing(
                     UnavailableReason::CarrierUnresolved,
                     id,

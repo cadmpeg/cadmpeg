@@ -158,6 +158,9 @@ pub(crate) struct Reads<'a> {
     /// The history that each scope of an archive binds, in its root document
     /// and in its members.
     pub(crate) member_scope_histories: Option<&'a ScopeHistories>,
+    /// The Design assets of the documents in the container, in lowercase,
+    /// where each one is known.
+    pub(crate) held_assets: Option<&'a BTreeSet<String>>,
     pub(crate) removed_occurrences:
         Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
     pub(crate) history_facts: records::HistoryFacts,
@@ -270,6 +273,7 @@ pub(crate) fn project(
         walk,
         retain_member_scopes,
         member_scope_histories,
+        held_assets,
         removed_occurrences,
         history_facts,
         root_body_tails,
@@ -710,6 +714,7 @@ pub(crate) fn project(
     };
     index.body_tails = [body_tails.as_slice(), member_body_tails].concat();
     let inserted = merged_document.then(|| combine_tools::Inserted {
+        assets: held_assets,
         references: &records.xref_references,
         visibilities: &records.body_visibilities,
         definitions: &ir.model.product_definitions,
@@ -836,6 +841,7 @@ pub(crate) fn project(
             },
         );
         read.tolerances = ir.tolerances;
+        read.held_assets = held_assets;
         read.order = Some(read::FeatureOrder::new(&projected.containers));
         read.unordered_sketches.extend(
             scope_sketches
@@ -1326,8 +1332,7 @@ pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>)
                 missing
                     .iter()
                     .map(BodyId::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             )));
         }
     }
@@ -1571,7 +1576,7 @@ fn unread_scope(
     if !later.is_empty() {
         losses.push(F3dLossCode::HistoryStateUnread.note(format!(
             "scope {definition}: the states after features {} are not stated: they lie in a timeline after the first of the scope.",
-            later.into_iter().collect::<Vec<_>>().join(", ")
+            later.into_iter().collect::<crate::loss::named_records::NamedRecords>()
         )));
     }
 }
@@ -1826,7 +1831,7 @@ fn settle_components(
         for (owner, features) in withheld {
             losses.push(F3dLossCode::HistoryMemberComponentUnstated.note(format!(
                 "scope {definition}: features {} retain component None; their model owner is {owner}",
-                features.join(", ")
+                features.iter().collect::<crate::loss::named_records::NamedRecords>()
             )));
         }
     }

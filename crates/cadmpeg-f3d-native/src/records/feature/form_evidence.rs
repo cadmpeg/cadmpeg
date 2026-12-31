@@ -20,8 +20,6 @@ pub struct DesignFormEvidence {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub direct_references: Vec<NativeId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reference_runs: Vec<Vec<NativeId>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lists: Vec<DesignFormList>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub positions: Vec<DesignFormPosition>,
@@ -109,7 +107,6 @@ impl DesignFormEvidence {
                         .iter()
                         .all(|member| member.ordinal < list.declared_count)
             })
-            && self.reference_runs.iter().all(|run| !run.is_empty())
             && self
                 .observations
                 .iter()

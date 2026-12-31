@@ -504,7 +504,7 @@ impl ZlibFrame {
     }
 }
 
-fn inflate_kernel_frame(
+pub(crate) fn inflate_kernel_frame(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     frame: &ZlibFrame,
