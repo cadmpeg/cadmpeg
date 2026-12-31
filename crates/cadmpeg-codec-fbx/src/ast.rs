@@ -39,6 +39,8 @@ pub(crate) enum FbxProperty {
     String(String),
     /// Byte length of an opaque binary `R` property (payload omitted from retained AST).
     RawLen(usize),
+    /// Retained binary `R` payload bytes (e.g. embedded `Video` `Content` PNG/JPEG).
+    RawBytes(Vec<u8>),
     BoolArray(Vec<bool>),
     I32Array(Vec<i32>),
     I64Array(Vec<i64>),
@@ -59,10 +61,19 @@ impl FbxProperty {
         }
     }
 
-    /// Returns the byte length for opaque binary `R` properties.
+    /// Returns the byte length for opaque or retained binary `R` properties.
     pub(crate) fn raw_len(&self) -> Option<usize> {
-        match *self {
-            Self::RawLen(len) => Some(len),
+        match self {
+            Self::RawLen(len) => Some(*len),
+            Self::RawBytes(bytes) => Some(bytes.len()),
+            _ => None,
+        }
+    }
+
+    /// Returns retained raw bytes for binary `R` properties, when kept.
+    pub(crate) fn as_raw_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::RawBytes(bytes) => Some(bytes.as_slice()),
             _ => None,
         }
     }
