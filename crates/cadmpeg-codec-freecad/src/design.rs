@@ -1222,7 +1222,6 @@ fn cell_address(address: &str) -> Option<(u32, u32)> {
 fn append_operation_parameters(
     reads: &mut Vec<StoredParameter>,
     losses: &mut Vec<LossNote>,
-    losses: &mut Vec<LossNote>,
     reads_start: usize,
     object: &ObjectRecord,
     properties: &[&PropertyRecord],

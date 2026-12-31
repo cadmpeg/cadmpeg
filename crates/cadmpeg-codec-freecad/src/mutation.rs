@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked semantic mutations of retained persistence records.
 
-#[cfg(test)]
 use crate::native::sole_named_property;
+#[cfg(test)]
 use crate::native::EntryRecord;
 use crate::native::{native_id, ObjectRecord, PropertyFamily, PropertyRecord};
 use cadmpeg_core::CodecError;

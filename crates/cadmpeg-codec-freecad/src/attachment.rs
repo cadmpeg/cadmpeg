@@ -46,7 +46,8 @@ pub(crate) fn transfer(
             .and_then(crate::placement::placement_matrix_unreported);
         let supports = readable_property(losses, support, support_links)?;
         let stored_mode = readable_property(losses, mode, map_mode_value)?;
-        let map_mode = if attached {
+        let map_mode = if takes_attachment(&object.type_name, &|name| stored_property(owned, name))
+        {
             match effective_map_mode_value(|name| stored_property(owned, name)) {
                 Some(Ok(FLAT_FACE)) => Some(FLAT_FACE),
                 _ => stored_mode,
@@ -94,10 +95,17 @@ pub(crate) fn attachment_support<'a>(
     type_name: &str,
     get: impl Fn(&str) -> Option<&'a PropertyRecord>,
 ) -> Option<ChosenSupport<'a>> {
-    let attached = get("MapMode").is_some()
-        || crate::type_names::is_sketch(type_name)
-        || get(SUPPORT_NAMES[0]).is_some();
+    let attached = takes_attachment(type_name, &get);
     support_property(get).filter(|_| attached)
+}
+
+fn takes_attachment<'a>(
+    type_name: &str,
+    get: &impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> bool {
+    get("MapMode").is_some()
+        || crate::type_names::is_sketch(type_name)
+        || get(SUPPORT_NAMES[0]).is_some()
 }
 
 /// Whether the support names an object, or cannot be read and so may name one.
