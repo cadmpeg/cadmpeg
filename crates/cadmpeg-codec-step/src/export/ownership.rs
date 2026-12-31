@@ -2,9 +2,8 @@
 //! Carriers that the written geometry stands without.
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::{
-    geometry::SolvedCurveGeometry, identity_hash::FastBuildHasher, schema::EntitySchema, CadIr,
-};
+use cadmpeg_ir::queries::body_reach::composite_segments;
+use cadmpeg_ir::{identity_hash::FastBuildHasher, schema::EntitySchema, CadIr};
 
 use super::{FastMap, FastSet};
 
@@ -38,9 +37,7 @@ impl<'a> ConstructionOnly<'a> {
             pcurve.visit_references(ctx, &mut name)?;
         }
         for curve in &ir.geometry.curves {
-            if let Some(SolvedCurveGeometry::Composite { segments, .. }) =
-                curve.geometry.solved().map(SolvedCurveGeometry::unplaced)
-            {
+            if let Some(segments) = composite_segments(&curve.geometry) {
                 for segment in segments {
                     name(segment.curve.as_str())?;
                 }

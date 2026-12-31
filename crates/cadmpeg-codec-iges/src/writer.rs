@@ -45,6 +45,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::body_reach::composite_cycles;
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
@@ -810,6 +811,14 @@ fn written_part(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<WrittenPart, Unwritten> {
+    // The walks of composite curves below rely on this.
+    if let Some(cycle) = composite_cycles(&ir.geometry.curves).first() {
+        return Err(CodecError::malformed(format_args!(
+            "IGES composite curve graph contains a cycle at {}",
+            cycle[0]
+        ))
+        .into());
+    }
     let mut metadata_losses = Vec::new();
     for pcurve in &ir.geometry.pcurves {
         let fields = [
@@ -2735,289 +2744,34 @@ fn brep_entities(
                 })
                 .collect::<Result<Vec<_>, _>>()?;
 
-            let mut body_edge_ids = std::collections::BTreeSet::new();
-            let mut body_vertex_ids = std::collections::BTreeSet::new();
-            let mut body_loop_ids = Vec::new();
-            let mut body_face_ids = Vec::new();
-            for shell in &shells {
-                for face in faces_by_shell
-                    .get(shell.id.as_str())
-                    .map_or(&[][..], Vec::as_slice)
-                {
-                    body_face_ids.push(face.id.clone());
-                    for loop_id in face_boundary(face)? {
-                        let loop_ = required(
-                            |id| topology.loops.get(id).copied(),
-                            "loop",
-                            loop_id,
-                            format_args!("face {}", face.id),
-                        )?;
-                        body_loop_ids.push(loop_.id.clone());
-                        for coedge_id in loop_.coedges() {
-                            let coedge = required(
-                                |id| topology.coedges.get(id).copied(),
-                                "coedge",
-                                coedge_id,
-                                format_args!("loop {loop_id}"),
-                            )?;
-                            let edge = coedge_edge(index, coedge)?;
-                            body_edge_ids.insert(coedge.edge.as_str().to_owned());
-                            body_vertex_ids.extend(edge.vertices());
-                        }
-                        body_vertex_ids.extend(loop_.vertices());
-                    }
-                }
-            }
-
-            let vertex_indices = body_vertex_ids
-                .iter()
-                .enumerate()
-                .map(|(index, vertex)| (vertex.as_str(), index))
-                .collect::<BTreeMap<_, _>>();
-            let mut parameters = body_vertex_ids.len().to_string();
-            for vertex_id in &body_vertex_ids {
-                let vertex = required(
-                    |id| index.records.vertices(id),
-                    "vertex",
-                    *vertex_id,
-                    "B-rep",
-                )?;
-                for value in point_position(index, &vertex.point)?.coordinates() {
-                    parameters.push(',');
-                    parameters.push_str(&number(value));
-                }
-            }
-            parameters.push(';');
-            let vertex_list_index = entities.len();
-            entities.push(Entity {
-                type_code: 502,
-                form: 1,
-                label: "VERTICES",
-                status: EntityStatus::PhysicallyDependent,
-                parameter_body: parameters.into_bytes(),
-                transform: None,
-                restates: body_vertex_ids
-                    .iter()
-                    .map(|vertex| vertex.as_str().to_owned())
-                    .collect(),
-                spline_claims: None,
-            });
-
-            let mut edge_ids = body_edge_ids.into_iter().collect::<Vec<_>>();
-            edge_ids.sort_by(Ord::cmp);
-            let mut edge_indices = BTreeMap::new();
-            for (index, edge_id) in edge_ids.iter().enumerate() {
-                edge_indices.insert(edge_id.clone(), index);
-            }
-            let edge_list_index = if edge_ids.is_empty() {
-                None
-            } else {
-                let mut parameters = edge_ids.len().to_string();
-                for edge_id in &edge_ids {
-                    let edge = index.records.edges(edge_id.as_str()).ok_or_else(|| {
-                        CodecError::malformed(format_args!("IGES B-rep edge {edge_id} is missing"))
-                    })?;
-                    let curve_index = edge_curve_indices[edge_id];
-                    let ends = required_edge_ends("IGES", edge)?;
-                    let start_index = vertex_indices[ends.start.as_str()];
-                    let end_index = vertex_indices[ends.end.as_str()];
-                    write!(
-                        parameters,
-                        ",{},{},{},{},{}",
-                        reference_marker(curve_index),
-                        reference_marker(vertex_list_index),
-                        start_index + 1,
-                        reference_marker(vertex_list_index),
-                        end_index + 1
-                    )
-                    .map_err(CodecError::malformed)?;
-                }
-                parameters.push(';');
-                let index = entities.len();
-                entities.push(Entity {
-                    type_code: 504,
-                    form: 1,
-                    label: "EDGES",
-                    status: EntityStatus::PhysicallyDependentEdgeList,
-                    parameter_body: parameters.into_bytes(),
-                    transform: None,
-                    restates: edge_ids.clone(),
-                    spline_claims: None,
-                });
-                Some(index)
-            };
+            let records = body_records(topology, &shells, &faces_by_shell)?;
+            let lists = append_body_lists(index, &records, &edge_curve_indices, &mut entities)?;
 
             let mut loop_indices = BTreeMap::new();
-            for loop_id in &body_loop_ids {
-                let loop_ = required(
-                    |id| topology.loops.get(id).copied(),
-                    "loop",
-                    loop_id,
-                    format_args!("body {body_id}"),
+            for loop_id in &records.loops {
+                let place = append_loop(
+                    ctx,
+                    topology,
+                    (&body_id, loop_id),
+                    &lists,
+                    (&written_pcurves, &pcurve_indices),
+                    &mut entities,
                 )?;
-                let face = required(
-                    |id| index.records.faces(id),
-                    "face",
-                    &loop_.face,
-                    format_args!("B-rep loop {loop_id}"),
-                )?;
-                let use_count = loop_
-                    .coedges()
-                    .len()
-                    .checked_add(loop_.vertices().count())
-                    .ok_or_else(|| CodecError::Malformed("IGES loop use count overflows".into()))?;
-                let mut parameters = use_count.to_string();
-                let ring = loop_.coedges();
-                for position in face_order(0..ring.len(), face.sense) {
-                    let coedge_id = &ring[position];
-                    let coedge = required(
-                        |id| topology.coedges.get(id).copied(),
-                        "coedge",
-                        coedge_id,
-                        format_args!("loop {loop_id}"),
-                    )?;
-                    let edge_index = edge_indices[coedge.edge.as_str()];
-                    let edge_list_index = edge_list_index.ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "IGES loop {} has a coedge but no edge list",
-                            loop_.id
-                        ))
-                    })?;
-                    let sense = brep_sense(edge_use_sense(coedge.sense, face.sense));
-                    let written = written_pcurves.get(coedge.id.as_str()).ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "IGES topology emission references unplanned coedge {}",
-                            coedge.id
-                        ))
-                    })?;
-                    let pcurve_entities =
-                        pcurve_use_entities(ctx, index, written, &pcurve_indices, &mut entities)?;
-                    write!(
-                        parameters,
-                        ",0,{},{},{},{}",
-                        reference_marker(edge_list_index),
-                        edge_index + 1,
-                        sense,
-                        coedge.pcurves.len()
-                    )
-                    .map_err(CodecError::malformed)?;
-                    for (pcurve_use, pcurve_index) in pcurve_entities {
-                        write!(
-                            parameters,
-                            ",{},{}",
-                            isoparametric_flag(pcurve_use, index),
-                            reference_marker(pcurve_index)
-                        )
-                        .map_err(CodecError::malformed)?;
-                    }
-                    let anchor = match face.sense {
-                        Sense::Forward => &coedge.id,
-                        Sense::Reversed => &ring[(position + ring.len() - 1) % ring.len()],
-                    };
-                    let mut following = loop_
-                        .anchored_vertex_uses()
-                        .iter()
-                        .filter(|vertex_use| vertex_use.after == *anchor)
-                        .collect::<Vec<_>>();
-                    if face.sense == Sense::Reversed {
-                        following.reverse();
-                    }
-                    for vertex_use in following {
-                        let vertex_index = vertex_indices[vertex_use.vertex.as_str()];
-                        write!(
-                            parameters,
-                            ",1,{},{},{},{}",
-                            reference_marker(vertex_list_index),
-                            vertex_index + 1,
-                            0,
-                            vertex_use.pcurves.len()
-                        )
-                        .map_err(CodecError::malformed)?;
-                        write_pole_uses(
-                            ctx,
-                            &mut parameters,
-                            index,
-                            &vertex_use.pcurves,
-                            face.sense,
-                            &pcurve_indices,
-                            &mut entities,
-                        )?;
-                    }
-                }
-                if let Some((vertex, pcurves)) = loop_.singular_vertex() {
-                    let vertex_index = vertex_indices[vertex.as_str()];
-                    write!(
-                        parameters,
-                        ",1,{},{},{},{}",
-                        reference_marker(vertex_list_index),
-                        vertex_index + 1,
-                        0,
-                        pcurves.len()
-                    )
-                    .map_err(CodecError::malformed)?;
-                    write_pole_uses(
-                        ctx,
-                        &mut parameters,
-                        index,
-                        pcurves,
-                        face.sense,
-                        &pcurve_indices,
-                        &mut entities,
-                    )?;
-                }
-                parameters.push(';');
-                let index = entities.len();
-                entities.push(Entity {
-                    type_code: 508,
-                    form: 1,
-                    label: "LOOP",
-                    status: EntityStatus::PhysicallyDependent,
-                    parameter_body: parameters.into_bytes(),
-                    transform: None,
-                    restates: vec![loop_id.as_str().to_owned()],
-                    spline_claims: None,
-                });
-                loop_indices.insert(loop_id.as_str().to_owned(), index);
+                loop_indices.insert(loop_id.as_str().to_owned(), place);
             }
 
             let mut face_indices = BTreeMap::new();
-            for face_id in &body_face_ids {
+            for face_id in &records.faces {
                 let face = index.records.faces(face_id.as_str()).ok_or_else(|| {
                     CodecError::malformed(format_args!("IGES B-rep face {face_id} is missing"))
                 })?;
-                let loops = face_loop_order(index, face)?;
-                let has_outer = face_outer_loop(face, &loops).is_some();
-                let mut parameters = format!(
-                    "{},{},{}",
-                    reference_marker(surface_indices[face.surface.as_str()]),
-                    loops.len(),
-                    i32::from(has_outer)
-                );
-                for loop_ in loops {
-                    write!(
-                        parameters,
-                        ",{}",
-                        reference_marker(loop_indices[loop_.id.as_str()])
-                    )
-                    .map_err(CodecError::malformed)?;
-                }
-                parameters.push(';');
-                let index = entities.len();
-                entities.push(Entity {
-                    type_code: 510,
-                    form: 1,
-                    label: "FACE",
-                    status: EntityStatus::PhysicallyDependent,
-                    parameter_body: parameters.into_bytes(),
-                    transform: None,
-                    restates: vec![face_id.as_str().to_owned()],
-                    spline_claims: None,
-                });
+                let place =
+                    append_face(index, face, &surface_indices, &loop_indices, &mut entities)?;
                 presentations.insert(
-                    index,
+                    place,
                     presentation(token, ir, &display, PresentationOwner::Face(face)),
                 );
-                face_indices.insert(face_id.as_str().to_owned(), index);
+                face_indices.insert(face_id.as_str().to_owned(), place);
             }
 
             let parts: Vec<Vec<_>> = if body.kind == BodyKind::Solid {
@@ -3036,7 +2790,8 @@ fn brep_entities(
                             "IGES {} does not define emitted entity Type 514 Form 2",
                             version.name()
                         )),
-                        body_face_ids
+                        records
+                            .faces
                             .iter()
                             .map(|face| face.as_str().to_owned())
                             .collect(),
@@ -3048,93 +2803,24 @@ fn brep_entities(
                 }
                 groups
             };
+            let solid = body.kind == BodyKind::Solid;
             let mut shell_indices = BTreeMap::new();
             for part in parts {
-                let mut parameters = part.len().to_string();
-                let mut restated = Vec::<&ShellId>::new();
-                for face in part {
-                    write!(
-                        parameters,
-                        ",{},{}",
-                        reference_marker(face_indices[face.id.as_str()]),
-                        brep_sense(face.sense)
-                    )
-                    .map_err(CodecError::malformed)?;
-                    if !restated.contains(&&face.shell) {
-                        restated.push(&face.shell);
-                    }
-                }
-                parameters.push(';');
-                let index = entities.len();
-                entities.push(Entity {
-                    type_code: 514,
-                    form: if body.kind == BodyKind::Solid { 1 } else { 2 },
-                    label: "SHELL",
-                    status: if body.kind == BodyKind::Solid {
-                        EntityStatus::PhysicallyDependent
-                    } else {
-                        EntityStatus::Independent
-                    },
-                    parameter_body: parameters.into_bytes(),
-                    transform: None,
-                    restates: restated
-                        .iter()
-                        .map(|shell| shell.as_str().to_owned())
-                        .collect(),
-                    spline_claims: None,
-                });
+                let (place, restated) = append_shell(part, solid, &face_indices, &mut entities)?;
                 if body.kind == BodyKind::Sheet {
                     presentations.insert(
-                        index,
+                        place,
                         presentation(token, ir, &display, PresentationOwner::Body(body)),
                     );
                 }
                 for shell in restated {
-                    shell_indices.insert(shell.as_str(), index);
+                    shell_indices.insert(shell.as_str(), place);
                 }
             }
-            if body.kind == BodyKind::Solid {
-                let (exterior_shell, void_shells) =
-                    solid_shell_roles(region, complete_shells(index, region)?)?;
-                let mut parameters = format!(
-                    "{},1,{}",
-                    reference_marker(shell_indices[exterior_shell.as_str()]),
-                    void_shells.len()
-                );
-                for void_shell in void_shells {
-                    write!(
-                        parameters,
-                        ",{},1",
-                        reference_marker(shell_indices[void_shell.as_str()])
-                    )
-                    .map_err(CodecError::malformed)?;
-                }
-                parameters.push(';');
-                let index = entities.len();
-                let transform = body
-                    .transform
-                    .filter(|transform| *transform != cadmpeg_ir::transform::Transform::identity())
-                    .map(|transform| {
-                        rigid_placement(transform).ok_or_else(|| {
-                            CodecError::NotImplemented(format!(
-                                "IGES Type 124 states only a rigid body transform ({})",
-                                body.id
-                            ))
-                        })
-                    })
-                    .transpose()?;
-                entities.push(Entity {
-                    type_code: 186,
-                    form: 0,
-                    label: "SOLID",
-                    status: EntityStatus::Independent,
-                    parameter_body: parameters.into_bytes(),
-                    transform,
-                    restates: vec![body.id.as_str().to_owned()],
-                    spline_claims: None,
-                });
+            if solid {
+                let place = append_solid(index, body, region, &shell_indices, &mut entities)?;
                 presentations.insert(
-                    index,
+                    place,
                     presentation(token, ir, &display, PresentationOwner::Body(body)),
                 );
             }
@@ -3143,6 +2829,430 @@ fn brep_entities(
     }
     free.append_points(&mut entities, &topology_point_ids, losses);
     Ok(entities)
+}
+
+/// The records that the faces of one body use.
+#[derive(Default)]
+struct BodyRecords<'a> {
+    faces: Vec<FaceId>,
+    loops: Vec<LoopId>,
+    edges: BTreeSet<String>,
+    vertices: BTreeSet<&'a VertexId>,
+}
+
+/// The vertex list and the edge list of one body, and the place of each record
+/// in them.
+struct BodyLists<'a> {
+    vertex_list: usize,
+    vertices: BTreeMap<&'a str, usize>,
+    edge_list: Option<usize>,
+    edges: BTreeMap<String, usize>,
+}
+
+fn body_records<'a>(
+    topology: &ValidatedTopology<'a>,
+    shells: &[&Shell],
+    faces_by_shell: &BTreeMap<&str, Vec<&cadmpeg_ir::topology::Face>>,
+) -> Result<BodyRecords<'a>, CodecError> {
+    let index = topology.index;
+    let mut records = BodyRecords::default();
+    for shell in shells {
+        for face in faces_by_shell
+            .get(shell.id.as_str())
+            .map_or(&[][..], Vec::as_slice)
+        {
+            records.faces.push(face.id.clone());
+            for loop_id in face_boundary(face)? {
+                let loop_ = required(
+                    |id| topology.loops.get(id).copied(),
+                    "loop",
+                    loop_id,
+                    format_args!("face {}", face.id),
+                )?;
+                records.loops.push(loop_.id.clone());
+                for coedge_id in loop_.coedges() {
+                    let coedge = required(
+                        |id| topology.coedges.get(id).copied(),
+                        "coedge",
+                        coedge_id,
+                        format_args!("loop {loop_id}"),
+                    )?;
+                    let edge = coedge_edge(index, coedge)?;
+                    records.edges.insert(coedge.edge.as_str().to_owned());
+                    records.vertices.extend(edge.vertices());
+                }
+                records.vertices.extend(loop_.vertices());
+            }
+        }
+    }
+    Ok(records)
+}
+
+fn append_body_lists<'a>(
+    index: &TopologyIndex<'_>,
+    records: &BodyRecords<'a>,
+    edge_curve_indices: &BTreeMap<String, usize>,
+    entities: &mut Vec<Entity>,
+) -> Result<BodyLists<'a>, CodecError> {
+    let vertex_indices = records
+        .vertices
+        .iter()
+        .enumerate()
+        .map(|(index, vertex)| (vertex.as_str(), index))
+        .collect::<BTreeMap<_, _>>();
+    let mut parameters = records.vertices.len().to_string();
+    for vertex_id in &records.vertices {
+        let vertex = required(
+            |id| index.records.vertices(id),
+            "vertex",
+            *vertex_id,
+            "B-rep",
+        )?;
+        for value in point_position(index, &vertex.point)?.coordinates() {
+            parameters.push(',');
+            parameters.push_str(&number(value));
+        }
+    }
+    parameters.push(';');
+    let vertex_list_index = entities.len();
+    entities.push(Entity {
+        type_code: 502,
+        form: 1,
+        label: "VERTICES",
+        status: EntityStatus::PhysicallyDependent,
+        parameter_body: parameters.into_bytes(),
+        transform: None,
+        restates: records
+            .vertices
+            .iter()
+            .map(|vertex| vertex.as_str().to_owned())
+            .collect(),
+        spline_claims: None,
+    });
+
+    let edge_ids = records.edges.iter().cloned().collect::<Vec<_>>();
+    let mut edge_indices = BTreeMap::new();
+    for (index, edge_id) in edge_ids.iter().enumerate() {
+        edge_indices.insert(edge_id.clone(), index);
+    }
+    let edge_list_index = if edge_ids.is_empty() {
+        None
+    } else {
+        let mut parameters = edge_ids.len().to_string();
+        for edge_id in &edge_ids {
+            let edge = index.records.edges(edge_id.as_str()).ok_or_else(|| {
+                CodecError::malformed(format_args!("IGES B-rep edge {edge_id} is missing"))
+            })?;
+            let curve_index = edge_curve_indices[edge_id];
+            let ends = required_edge_ends("IGES", edge)?;
+            let start_index = vertex_indices[ends.start.as_str()];
+            let end_index = vertex_indices[ends.end.as_str()];
+            write!(
+                parameters,
+                ",{},{},{},{},{}",
+                reference_marker(curve_index),
+                reference_marker(vertex_list_index),
+                start_index + 1,
+                reference_marker(vertex_list_index),
+                end_index + 1
+            )
+            .map_err(CodecError::malformed)?;
+        }
+        parameters.push(';');
+        let index = entities.len();
+        entities.push(Entity {
+            type_code: 504,
+            form: 1,
+            label: "EDGES",
+            status: EntityStatus::PhysicallyDependentEdgeList,
+            parameter_body: parameters.into_bytes(),
+            transform: None,
+            restates: edge_ids.clone(),
+            spline_claims: None,
+        });
+        Some(index)
+    };
+    Ok(BodyLists {
+        vertex_list: vertex_list_index,
+        vertices: vertex_indices,
+        edge_list: edge_list_index,
+        edges: edge_indices,
+    })
+}
+
+/// Appends the Type 508 entity of one loop of the body `body_id`.
+fn append_loop(
+    ctx: &DecodeContext<'_>,
+    topology: &ValidatedTopology<'_>,
+    (body_id, loop_id): (&str, &LoopId),
+    lists: &BodyLists<'_>,
+    (written_pcurves, pcurve_indices): (
+        &BTreeMap<&str, Vec<WrittenPcurveUse<'_>>>,
+        &BTreeMap<String, usize>,
+    ),
+    entities: &mut Vec<Entity>,
+) -> Result<usize, CodecError> {
+    let index = topology.index;
+    let loop_ = required(
+        |id| topology.loops.get(id).copied(),
+        "loop",
+        loop_id,
+        format_args!("body {body_id}"),
+    )?;
+    let face = required(
+        |id| index.records.faces(id),
+        "face",
+        &loop_.face,
+        format_args!("B-rep loop {loop_id}"),
+    )?;
+    let use_count = loop_
+        .coedges()
+        .len()
+        .checked_add(loop_.vertices().count())
+        .ok_or_else(|| CodecError::Malformed("IGES loop use count overflows".into()))?;
+    let mut parameters = use_count.to_string();
+    let ring = loop_.coedges();
+    for position in face_order(0..ring.len(), face.sense) {
+        let coedge_id = &ring[position];
+        let coedge = required(
+            |id| topology.coedges.get(id).copied(),
+            "coedge",
+            coedge_id,
+            format_args!("loop {loop_id}"),
+        )?;
+        let edge_index = lists.edges[coedge.edge.as_str()];
+        let edge_list_index = lists.edge_list.ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "IGES loop {} has a coedge but no edge list",
+                loop_.id
+            ))
+        })?;
+        let sense = brep_sense(edge_use_sense(coedge.sense, face.sense));
+        let written = written_pcurves.get(coedge.id.as_str()).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "IGES topology emission references unplanned coedge {}",
+                coedge.id
+            ))
+        })?;
+        let pcurve_entities = pcurve_use_entities(ctx, index, written, pcurve_indices, entities)?;
+        write!(
+            parameters,
+            ",0,{},{},{},{}",
+            reference_marker(edge_list_index),
+            edge_index + 1,
+            sense,
+            coedge.pcurves.len()
+        )
+        .map_err(CodecError::malformed)?;
+        for (pcurve_use, pcurve_index) in pcurve_entities {
+            write!(
+                parameters,
+                ",{},{}",
+                isoparametric_flag(pcurve_use, index),
+                reference_marker(pcurve_index)
+            )
+            .map_err(CodecError::malformed)?;
+        }
+        let anchor = match face.sense {
+            Sense::Forward => &coedge.id,
+            Sense::Reversed => &ring[(position + ring.len() - 1) % ring.len()],
+        };
+        let mut following = loop_
+            .anchored_vertex_uses()
+            .iter()
+            .filter(|vertex_use| vertex_use.after == *anchor)
+            .collect::<Vec<_>>();
+        if face.sense == Sense::Reversed {
+            following.reverse();
+        }
+        for vertex_use in following {
+            let vertex_index = lists.vertices[vertex_use.vertex.as_str()];
+            write!(
+                parameters,
+                ",1,{},{},{},{}",
+                reference_marker(lists.vertex_list),
+                vertex_index + 1,
+                0,
+                vertex_use.pcurves.len()
+            )
+            .map_err(CodecError::malformed)?;
+            write_pole_uses(
+                ctx,
+                &mut parameters,
+                index,
+                &vertex_use.pcurves,
+                face.sense,
+                pcurve_indices,
+                entities,
+            )?;
+        }
+    }
+    if let Some((vertex, pcurves)) = loop_.singular_vertex() {
+        let vertex_index = lists.vertices[vertex.as_str()];
+        write!(
+            parameters,
+            ",1,{},{},{},{}",
+            reference_marker(lists.vertex_list),
+            vertex_index + 1,
+            0,
+            pcurves.len()
+        )
+        .map_err(CodecError::malformed)?;
+        write_pole_uses(
+            ctx,
+            &mut parameters,
+            index,
+            pcurves,
+            face.sense,
+            pcurve_indices,
+            entities,
+        )?;
+    }
+    parameters.push(';');
+    let place = entities.len();
+    entities.push(Entity {
+        type_code: 508,
+        form: 1,
+        label: "LOOP",
+        status: EntityStatus::PhysicallyDependent,
+        parameter_body: parameters.into_bytes(),
+        transform: None,
+        restates: vec![loop_id.as_str().to_owned()],
+        spline_claims: None,
+    });
+    Ok(place)
+}
+
+/// Appends the Type 510 entity of one face.
+fn append_face(
+    index: &TopologyIndex<'_>,
+    face: &cadmpeg_ir::topology::Face,
+    surface_indices: &BTreeMap<String, usize>,
+    loop_indices: &BTreeMap<String, usize>,
+    entities: &mut Vec<Entity>,
+) -> Result<usize, CodecError> {
+    let loops = face_loop_order(index, face)?;
+    let has_outer = face_outer_loop(face, &loops).is_some();
+    let mut parameters = format!(
+        "{},{},{}",
+        reference_marker(surface_indices[face.surface.as_str()]),
+        loops.len(),
+        i32::from(has_outer)
+    );
+    for loop_ in loops {
+        write!(
+            parameters,
+            ",{}",
+            reference_marker(loop_indices[loop_.id.as_str()])
+        )
+        .map_err(CodecError::malformed)?;
+    }
+    parameters.push(';');
+    let place = entities.len();
+    entities.push(Entity {
+        type_code: 510,
+        form: 1,
+        label: "FACE",
+        status: EntityStatus::PhysicallyDependent,
+        parameter_body: parameters.into_bytes(),
+        transform: None,
+        restates: vec![face.id.as_str().to_owned()],
+        spline_claims: None,
+    });
+    Ok(place)
+}
+
+/// Appends the Type 514 entity of one shell of a `solid` or open body, and
+/// gives the source shells that it states.
+fn append_shell<'a>(
+    part: Vec<&'a cadmpeg_ir::topology::Face>,
+    solid: bool,
+    face_indices: &BTreeMap<String, usize>,
+    entities: &mut Vec<Entity>,
+) -> Result<(usize, Vec<&'a ShellId>), CodecError> {
+    let mut parameters = part.len().to_string();
+    let mut restated = Vec::<&ShellId>::new();
+    for face in part {
+        write!(
+            parameters,
+            ",{},{}",
+            reference_marker(face_indices[face.id.as_str()]),
+            brep_sense(face.sense)
+        )
+        .map_err(CodecError::malformed)?;
+        if !restated.contains(&&face.shell) {
+            restated.push(&face.shell);
+        }
+    }
+    parameters.push(';');
+    let place = entities.len();
+    entities.push(Entity {
+        type_code: 514,
+        form: if solid { 1 } else { 2 },
+        label: "SHELL",
+        status: if solid {
+            EntityStatus::PhysicallyDependent
+        } else {
+            EntityStatus::Independent
+        },
+        parameter_body: parameters.into_bytes(),
+        transform: None,
+        restates: restated
+            .iter()
+            .map(|shell| shell.as_str().to_owned())
+            .collect(),
+        spline_claims: None,
+    });
+    Ok((place, restated))
+}
+
+/// Appends the Type 186 entity of one solid body.
+fn append_solid(
+    index: &TopologyIndex<'_>,
+    body: &cadmpeg_ir::topology::Body,
+    region: &Region,
+    shell_indices: &BTreeMap<&str, usize>,
+    entities: &mut Vec<Entity>,
+) -> Result<usize, CodecError> {
+    let (exterior_shell, void_shells) = solid_shell_roles(region, complete_shells(index, region)?)?;
+    let mut parameters = format!(
+        "{},1,{}",
+        reference_marker(shell_indices[exterior_shell.as_str()]),
+        void_shells.len()
+    );
+    for void_shell in void_shells {
+        write!(
+            parameters,
+            ",{},1",
+            reference_marker(shell_indices[void_shell.as_str()])
+        )
+        .map_err(CodecError::malformed)?;
+    }
+    parameters.push(';');
+    let place = entities.len();
+    let transform = body
+        .transform
+        .filter(|transform| *transform != cadmpeg_ir::transform::Transform::identity())
+        .map(|transform| {
+            rigid_placement(transform).ok_or_else(|| {
+                CodecError::NotImplemented(format!(
+                    "IGES Type 124 states only a rigid body transform ({})",
+                    body.id
+                ))
+            })
+        })
+        .transpose()?;
+    entities.push(Entity {
+        type_code: 186,
+        form: 0,
+        label: "SOLID",
+        status: EntityStatus::Independent,
+        parameter_body: parameters.into_bytes(),
+        transform,
+        restates: vec![body.id.as_str().to_owned()],
+        spline_claims: None,
+    });
+    Ok(place)
 }
 
 /// The Type 508 edge-use orientation of a coedge. A Type 508 loop keeps its
@@ -4636,9 +4746,8 @@ fn flatten_composite_children(
     children: &[usize],
 ) -> Result<Vec<usize>, CodecError> {
     let mut flattened = Vec::new();
-    let mut active = BTreeSet::new();
     for child in children {
-        flatten_composite_child(entities, *child, &mut active, &mut flattened)?;
+        flatten_composite_child(entities, *child, &mut flattened)?;
     }
     Ok(flattened)
 }
@@ -4646,7 +4755,6 @@ fn flatten_composite_children(
 fn flatten_composite_child(
     entities: &[Entity],
     index: usize,
-    active: &mut BTreeSet<usize>,
     flattened: &mut Vec<usize>,
 ) -> Result<(), CodecError> {
     let entity = entities.get(index).ok_or_else(|| {
@@ -4656,16 +4764,10 @@ fn flatten_composite_child(
         flattened.push(index);
         return Ok(());
     }
-    if !active.insert(index) {
-        return Err(CodecError::Malformed(
-            "IGES emitted composite curve graph contains a cycle".into(),
-        ));
-    }
     let references = composite_entity_references(entity)?;
     for child in references {
-        flatten_composite_child(entities, child, active, flattened)?;
+        flatten_composite_child(entities, child, flattened)?;
     }
-    active.remove(&index);
     Ok(())
 }
 
@@ -6878,7 +6980,6 @@ fn append_curve_entity(
         entities,
         ir,
         lookup: request.lookup,
-        active: BTreeSet::new(),
         version: request.version,
         reference_offset: request.reference_offset,
     };
@@ -6906,7 +7007,6 @@ fn append_curve_constituents(
         entities,
         ir,
         lookup: request.lookup,
-        active: BTreeSet::from([request.curve_id.clone()]),
         version: request.version,
         reference_offset: request.reference_offset,
     };
@@ -6918,7 +7018,6 @@ struct CurveEntityEmitter<'a> {
     entities: &'a mut Vec<Entity>,
     ir: &'a CadIr,
     lookup: &'a CurveLookup<'a>,
-    active: BTreeSet<CurveId>,
     version: crate::IgesVersion,
     reference_offset: usize,
 }
@@ -6932,11 +7031,6 @@ impl CurveEntityEmitter<'_> {
         sense: Sense,
         status: EntityStatus,
     ) -> Result<usize, CodecError> {
-        if !self.active.insert(curve_id.clone()) {
-            return Err(CodecError::malformed(format_args!(
-                "IGES composite curve graph contains a cycle at {curve_id}"
-            )));
-        }
         let start = self.entities.len();
         let result = match geometry {
             CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => {
@@ -6988,7 +7082,6 @@ impl CurveEntityEmitter<'_> {
                 Ok(index)
             }
         };
-        self.active.remove(curve_id);
         if result.is_ok() {
             restate(&mut self.entities[start..], curve_id.as_str());
         }
@@ -7024,23 +7117,14 @@ impl CurveEntityEmitter<'_> {
                 segments: nested, ..
             }) = &child_geometry
             {
-                if !self.active.insert(segment.curve.clone()) {
-                    return Err(CodecError::malformed(format_args!(
-                        "IGES composite curve graph contains a cycle at {}",
-                        segment.curve
-                    )));
-                }
-                let nested_children = self.append_composite_constituents(nested, child_sense);
-                self.active.remove(&segment.curve);
-                children.extend(nested_children?);
+                children.extend(self.append_composite_constituents(nested, child_sense)?);
             } else {
-                let child_span = curve_reference_span_inner(
+                let child_span = curve_reference_span(
                     self.ctx,
                     self.ir,
                     self.lookup,
                     &segment.curve,
                     &child_geometry,
-                    &mut self.active,
                 )?;
                 children.push(self.append(
                     &segment.curve,
@@ -7067,24 +7151,8 @@ fn curve_reference_span(
     curve_id: &CurveId,
     geometry: &CurveGeometry,
 ) -> Result<CurveSpan, CodecError> {
-    curve_reference_span_inner(ctx, ir, lookup, curve_id, geometry, &mut BTreeSet::new())
-}
-
-fn curve_reference_span_inner(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    lookup: &CurveLookup<'_>,
-    curve_id: &CurveId,
-    geometry: &CurveGeometry,
-    active: &mut BTreeSet<CurveId>,
-) -> Result<CurveSpan, CodecError> {
-    if !active.insert(curve_id.clone()) {
-        return Err(CodecError::malformed(format_args!(
-            "IGES composite curve graph contains a cycle at {curve_id}"
-        )));
-    }
     let _nested = ctx.enter_nested(NESTED_COMPOSITE)?;
-    let result = match geometry {
+    match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => {
             let mut child_spans = Vec::new();
             let mut total = 0.0;
@@ -7096,14 +7164,8 @@ fn curve_reference_span_inner(
                     ))
                 })?;
                 let child_geometry = flatten_curve(solved_curve(child)?)?;
-                let child_span = curve_reference_span_inner(
-                    ctx,
-                    ir,
-                    lookup,
-                    &segment.curve,
-                    &child_geometry,
-                    active,
-                )?;
+                let child_span =
+                    curve_reference_span(ctx, ir, lookup, &segment.curve, &child_geometry)?;
                 let width = child_span.range[1] - child_span.range[0];
                 if !width.is_finite() || width <= 0.0 {
                     return Err(CodecError::malformed(format_args!(
@@ -7264,9 +7326,7 @@ fn curve_reference_span_inner(
                 }
             }
         }
-    };
-    active.remove(curve_id);
-    result
+    }
 }
 
 struct ConstructionCurveIndex<'ir> {
@@ -7650,18 +7710,8 @@ fn mark_curve_descendants(
     curve_id: &CurveId,
     consumed: &mut BTreeSet<String>,
 ) -> Result<(), CodecError> {
-    let mut active = BTreeSet::new();
-    let mut pending = vec![(curve_id, true)];
-    while let Some((curve_id, enters)) = pending.pop() {
-        if !enters {
-            active.remove(curve_id);
-            continue;
-        }
-        if active.contains(curve_id) {
-            return Err(CodecError::malformed(format_args!(
-                "IGES composite curve graph contains a cycle at {curve_id}"
-            )));
-        }
+    let mut pending = vec![curve_id];
+    while let Some(curve_id) = pending.pop() {
         if !consumed.insert(curve_id.as_str().to_owned()) {
             continue;
         }
@@ -7671,9 +7721,7 @@ fn mark_curve_descendants(
             ))
         })?;
         if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
-            active.insert(curve_id);
-            pending.push((curve_id, false));
-            pending.extend(segments.iter().rev().map(|segment| (&segment.curve, true)));
+            pending.extend(segments.iter().rev().map(|segment| &segment.curve));
         }
     }
     Ok(())

@@ -4312,12 +4312,7 @@ fn implicit_face_plane(
     for point in loops.iter().flatten().copied() {
         points.push(point);
     }
-    points.sort_by(|left, right| {
-        left.x
-            .total_cmp(&right.x)
-            .then_with(|| left.y.total_cmp(&right.y))
-            .then_with(|| left.z.total_cmp(&right.z))
-    });
+    points.sort_by(Point3::total_cmp);
     let point_count = cadmpeg_core::convert::f64_from_index(points.len())?;
     let origin = Point3::new(
         points.iter().map(|point| point.x).sum::<f64>() / point_count,

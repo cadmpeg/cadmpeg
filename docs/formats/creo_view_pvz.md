@@ -716,7 +716,7 @@ The stream has no vertex records and no shell records. A vertex is the common po
 
 A stream can also store a model edge as one edge record per coedge use. The two records of such an edge are not shared: each has one coedge use, and the two faces meet along their coincident curves. The two curves have the same ends and the same point set. Such a pair joins the two faces as a shared edge does. When an edge record coincides with more than one other record, the stream does not state which two belong together. The decoder joins the two with the smallest distance and reports the edges in `pvz/exact.edge-partner-assumed`.
 
-A shell is a set of face regions connected through shared edges and coincident edge pairs. A shell is closed when it has at least one edge and each non-singular edge in it has exactly two coedge uses, counting both records of a coincident pair as one edge; otherwise it is open.
+A shell is a set of face regions connected through shared edges and coincident edge pairs. A shell is closed when it has at least one edge and each non-singular edge in it has as many coedge uses in one direction as in the other, counting both records of a coincident pair as one edge; otherwise it is open.
 
 A closed shell that lies inside another closed shell bounds a void of the solid when an odd number of closed shells is around it. It belongs to the region of the next shell around it, and its faces turn into the void. The stream does not state this, so the decoder reports each such shell in `pvz/exact.shell-void-assumed`. With an even number of closed shells around it, the shell bounds a solid of its own.
 

@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 
 use crate::brep::Topology;
@@ -311,11 +312,26 @@ impl<'a> BodyIndex<'a> {
     }
 }
 
-pub(crate) fn composite_segments(geometry: &CurveGeometry) -> Option<&CompositeCurveSegments> {
+/// The segments of the composite that `geometry` solves to, read without its
+/// placement: the curves that it names, not where they lie.
+#[must_use]
+pub fn composite_segments(geometry: &CurveGeometry) -> Option<&CompositeCurveSegments> {
     match geometry.solved()?.unplaced() {
         SolvedCurveGeometry::Composite { segments, .. } => Some(segments),
         _ => None,
     }
+}
+
+/// The sets of composite curves among `curves` whose segments lead back to
+/// them.
+#[must_use]
+pub fn composite_cycles(curves: &[Curve]) -> Vec<Vec<&str>> {
+    let composites = curves.iter().filter_map(|curve| {
+        let segments = composite_segments(&curve.geometry)?;
+        let joined = segments.iter().map(|segment| segment.curve.as_str());
+        Some((curve.id.as_str(), joined))
+    });
+    keyed_cycles(composites).sets
 }
 
 /// The support surface stated by a parameter curve, if any.

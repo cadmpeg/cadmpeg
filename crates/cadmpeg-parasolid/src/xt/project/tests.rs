@@ -698,6 +698,27 @@ fn an_arc_range_rounded_below_zero_starts_at_zero() {
 }
 
 #[test]
+fn a_pole_edge_of_one_use_leaves_a_solid_closed() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example builds");
+    let mut pole = ir.geometry.edges[0].clone();
+    pole.id = cadmpeg_ir::ids::EdgeId::mint("t:s0:edge#pole").expect("identity");
+    pole.carrier = cadmpeg_ir::topology::EdgeCarrier::Free;
+    let ends = pole.ends.as_mut().expect("a cube edge has ends");
+    ends.end = ends.start.clone();
+    let mut coedge = ir.geometry.coedges[0].clone();
+    coedge.id = cadmpeg_ir::ids::CoedgeId::mint("t:s0:coedge#pole").expect("identity");
+    coedge.edge = pole.id.clone();
+    ir.geometry.edges.push(pole);
+    ir.geometry.coedges.push(coedge);
+
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+}
+
+#[test]
 fn a_body_of_loopless_faces_on_closed_surfaces_is_a_solid() {
     let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
     let mut ir = crate::test_support::mesh::mesh_body(vertices.clone(), triangles);

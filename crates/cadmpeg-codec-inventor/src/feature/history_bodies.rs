@@ -686,7 +686,7 @@ fn closed(
             || (count < 2 && matches!(edge.carrier, EdgeCarrier::Free))
             || (count == 1
                 && self_partnered.contains(edge.id.as_str())
-                && edge.is_point(|curve| records.curves(curve.as_str())))
+                && records.is_point_edge(edge))
     });
     if sound {
         Ok(())

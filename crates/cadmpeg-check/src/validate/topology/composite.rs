@@ -1,23 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Composite carrier dependency cycles.
 
-use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::queries::body_reach::composite_cycles;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
 pub(super) fn check(ir: &CadIr, findings: &mut Vec<Finding>) {
-    let composites = ir.geometry.curves.iter().filter_map(|curve| {
-        let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
-            &curve.geometry
-        else {
-            return None;
-        };
-        let joined = segments.iter().map(|segment| segment.curve.as_str());
-        Some((curve.id.as_str(), joined))
-    });
-    for cycle in keyed_cycles(composites).sets {
+    for cycle in composite_cycles(&ir.geometry.curves) {
         crate::validate::record_related_finding(
             findings,
             Check::ReferentialIntegrity,

@@ -14,6 +14,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, VertexId};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::body_reach::composite_segments;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
@@ -380,13 +381,11 @@ fn collect_constituents<'ir>(
 
 /// The curves that `curve` lists as a composite.
 pub(super) fn listed(curve: &Curve) -> Vec<CurveId> {
-    match curve.geometry.solved().map(SolvedCurveGeometry::unplaced) {
-        Some(SolvedCurveGeometry::Composite { segments, .. }) => segments
-            .iter()
-            .map(|segment| segment.curve.clone())
-            .collect(),
-        _ => Vec::new(),
-    }
+    composite_segments(&curve.geometry)
+        .into_iter()
+        .flat_map(|segments| segments.iter())
+        .map(|segment| segment.curve.clone())
+        .collect()
 }
 
 /// An id for a copy of the record `stated`: the same one where `held` has none

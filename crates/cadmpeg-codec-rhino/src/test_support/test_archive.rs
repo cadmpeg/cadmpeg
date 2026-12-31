@@ -287,10 +287,7 @@ pub(crate) fn mesh_payload(major: u8, minor: u8, unread_vertices: bool, mapping:
 }
 
 pub(crate) fn packed_array(records: &[Vec<u8>]) -> Vec<u8> {
-    let mut body = vec![0x10];
-    body.extend((i32::try_from(records.len()).expect("fixture value fits i32")).to_le_bytes());
-    body.extend(records.concat());
-    test_dump::crc_chunk(CHUNKS, 0x4000_8000, &body)
+    crate::writer::raw_array(records).expect("fixture array")
 }
 
 fn indexes(values: &[i32]) -> Vec<u8> {

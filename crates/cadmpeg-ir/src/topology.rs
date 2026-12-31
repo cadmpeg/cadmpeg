@@ -139,6 +139,17 @@ pub enum Sense {
     Reversed,
 }
 
+impl Sense {
+    /// One forward, minus one reversed: the weight of one use in a balance.
+    #[must_use]
+    pub const fn sign(self) -> i8 {
+        match self {
+            Self::Forward => 1,
+            Self::Reversed => -1,
+        }
+    }
+}
+
 /// A top-level solid, sheet, wire, or general body.
 #[derive(
     Debug,
@@ -2431,6 +2442,7 @@ cadmpeg_core::named_optional_field!(
 );
 
 pub mod band_seam;
+pub mod dangling;
 pub mod edge_balance;
 pub mod loop_order;
 pub mod owners;

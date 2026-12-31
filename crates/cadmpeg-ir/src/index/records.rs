@@ -59,6 +59,12 @@ impl<'a> TopologyRecords<'a> {
         (self.children).get_or_init(|| self.geometry.child_lists())
     }
 
+    /// Whether `edge` is one point, by [`Edge::is_point`] over these curves.
+    #[must_use]
+    pub fn is_point_edge(&self, edge: &Edge) -> bool {
+        edge.is_point(|curve| self.curves(curve.as_str()))
+    }
+
     /// The surface of the face that `coedge` bounds.
     #[must_use]
     pub fn coedge_surface(&self, coedge: &Coedge) -> Option<&'a Surface> {

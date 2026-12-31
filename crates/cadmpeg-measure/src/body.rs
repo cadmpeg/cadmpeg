@@ -8,7 +8,8 @@ use crate::FastMap;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Body, Sense, Shell};
+use cadmpeg_ir::topology::edge_balance::SenseUses;
+use cadmpeg_ir::topology::{Body, Shell};
 
 use crate::cached_values::Placement;
 use crate::failure::Outcome;
@@ -46,8 +47,7 @@ pub(crate) fn shell_closed<'ir>(
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
     shell: &'ir Shell,
 ) -> bool {
-    !owners.stated_shell_faces(&shell.id).is_empty()
-        && closure(owners, faces, edges, shell).closed()
+    closure(owners, faces, edges, shell).closed()
 }
 
 pub(crate) fn body_shells_open<'ir>(
@@ -376,11 +376,11 @@ impl<'a> BodyInput<'a, '_> {
                     continue;
                 };
                 let shell_closure = closure(self.owners, self.faces, self.edges, shell);
-                let closed =
-                    !self.owners.stated_shell_faces(&shell.id).is_empty() && shell_closure.closed();
+                let closed = shell_closure.closed();
                 let Closure {
                     open,
                     natural_edge_faces,
+                    ..
                 } = shell_closure;
                 rows.push(ShellMeasures {
                     shell: shell_id.as_str().to_owned(),
@@ -419,13 +419,15 @@ fn handedness<E>(placement: Option<&Result<Placement, E>>) -> f64 {
 }
 
 pub(crate) struct Closure<'ir> {
+    /// The shell states no face.
+    faceless: bool,
     pub(crate) open: Vec<&'ir str>,
     pub(crate) natural_edge_faces: Vec<String>,
 }
 
 impl Closure<'_> {
     pub(crate) fn closed(&self) -> bool {
-        self.open.is_empty() && self.natural_edge_faces.is_empty()
+        !self.faceless && self.open.is_empty() && self.natural_edge_faces.is_empty()
     }
 }
 
@@ -435,9 +437,10 @@ pub(crate) fn closure<'ir>(
     edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
     shell: &Shell,
 ) -> Closure<'ir> {
-    let mut uses: BTreeMap<&'ir str, (usize, usize)> = BTreeMap::new();
+    let mut uses: BTreeMap<&'ir str, SenseUses> = BTreeMap::new();
     let mut natural_edge_faces = Vec::new();
-    for face in owners.stated_shell_faces(&shell.id) {
+    let stated = owners.stated_shell_faces(&shell.id);
+    for face in stated {
         if faces
             .get(face.id.as_str())
             .is_some_and(|result| result.natural)
@@ -452,11 +455,9 @@ pub(crate) fn closure<'ir>(
                 let Some(coedge) = owners.coedge(coedge.as_str()) else {
                     continue;
                 };
-                let entry = uses.entry(coedge.edge.as_str()).or_insert((0, 0));
-                match coedge.sense {
-                    Sense::Forward => entry.0 += 1,
-                    Sense::Reversed => entry.1 += 1,
-                }
+                uses.entry(coedge.edge.as_str())
+                    .or_default()
+                    .add(coedge.sense);
             }
         }
     }
@@ -464,11 +465,12 @@ pub(crate) fn closure<'ir>(
         .iter()
         .filter(|(edge, count)| {
             let degenerate = edges.get(*edge).is_some_and(|geometry| geometry.degenerate);
-            !degenerate && **count != (1, 1)
+            !degenerate && !count.once_each_way()
         })
         .map(|(edge, _)| *edge)
         .collect();
     Closure {
+        faceless: stated.is_empty(),
         open,
         natural_edge_faces,
     }

@@ -53,7 +53,6 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
-use std::cmp::Ordering;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -235,13 +234,6 @@ fn coordinate_quantum(global: &ProjectedGlobal, points: impl Iterator<Item = Poi
     }
 }
 
-fn point_order(left: Point3, right: Point3) -> Ordering {
-    left.x
-        .total_cmp(&right.x)
-        .then_with(|| left.y.total_cmp(&right.y))
-        .then_with(|| left.z.total_cmp(&right.z))
-}
-
 fn cluster_boundary_positions(
     positions: &[FinitePoint3],
     tolerance: cadmpeg_ir::scalar::PositiveReal,
@@ -278,7 +270,9 @@ fn cluster_boundary_positions(
             .iter()
             .copied()
             .min_by(|left, right| {
-                point_order(positions[*left].get(), positions[*right].get())
+                positions[*left]
+                    .get()
+                    .total_cmp(&positions[*right].get())
                     .then_with(|| left.cmp(right))
             })
             .map(|index| positions[index])
@@ -471,26 +465,24 @@ struct AxisMap {
 }
 
 impl AxisMap {
-    fn scaled(scale: f64) -> Self {
-        Self {
-            unit: 1.0,
-            scale,
-            offset: 0.0,
-        }
-    }
+    const IDENTITY: Self = Self {
+        unit: 1.0,
+        scale: 1.0,
+        offset: 0.0,
+    };
 
     fn value(self, value: f64) -> f64 {
         (value / self.unit).mul_add(self.scale, self.offset)
     }
 
+    /// The image of an interval: the images of its ends, widened outward.
     fn interval(self, value: DeclaredInterval) -> Option<DeclaredInterval> {
-        let factor = self.scale / self.unit;
-        let mapped = if factor == 1.0 && self.offset == 0.0 {
+        let mapped = if self.unit == 1.0 && self.scale == 1.0 && self.offset == 0.0 {
             value
         } else {
-            value
-                .scale(factor)
-                .add(DeclaredInterval::around(self.offset, 0.0))
+            let start = self.value(value.lower_bound());
+            let end = self.value(value.upper_bound());
+            DeclaredInterval::outward(start.min(end), start.max(end))
         };
         mapped.is_finite().then_some(mapped)
     }
@@ -500,8 +492,11 @@ fn pcurve_parameter_map(
     source_map: ProceduralSourceParameterMap,
     support: &PcurveSupport<'_>,
 ) -> Option<[AxisMap; 2]> {
-    let unscaled = AxisMap::scaled(1.0);
-    let per_unit = AxisMap::scaled(1.0 / support.factor);
+    let unscaled = AxisMap::IDENTITY;
+    let per_unit = AxisMap {
+        unit: support.factor,
+        ..AxisMap::IDENTITY
+    };
     match source_map {
         ProceduralSourceParameterMap::Mapped(axes) => {
             let unit = support.factor;
@@ -1463,6 +1458,33 @@ pub(super) enum PcurveBounds {
     Outside,
     /// Restricting its Bézier spans would exceed [`MAX_BEZIER_BLENDS`].
     Unchecked,
+}
+
+impl PcurveBounds {
+    /// The reading of two curves of one boundary: one outside outweighs one
+    /// unchecked, which outweighs one within.
+    pub(super) fn worse(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Outside, _) | (_, Self::Outside) => Self::Outside,
+            (Self::Unchecked, _) | (_, Self::Unchecked) => Self::Unchecked,
+            (Self::Within, Self::Within) => Self::Within,
+        }
+    }
+
+    /// Notes `use_kind` as the first use outside or unchecked.
+    pub(super) fn note(
+        self,
+        use_kind: &'static str,
+        outside: &mut Option<&'static str>,
+        unchecked: &mut Option<&'static str>,
+    ) {
+        let slot = match self {
+            Self::Within => return,
+            Self::Outside => outside,
+            Self::Unchecked => unchecked,
+        };
+        slot.get_or_insert(use_kind);
+    }
 }
 
 type SharedPcurveGeometry = Result<Option<Vec<((PcurveGeometry, [f64; 2]), CurveId)>>, String>;

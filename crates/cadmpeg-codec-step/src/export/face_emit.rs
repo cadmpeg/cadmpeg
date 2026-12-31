@@ -28,6 +28,7 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::DirectionAboveEpsilon;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
@@ -138,6 +139,8 @@ pub(crate) struct ModelTables<'a> {
     pub(super) bodies: ArenaMap<'a, Body>,
     pub(super) shells: ArenaMap<'a, Shell>,
     pub(super) children: ChildLists<'a>,
+    /// The records that a record of the topology names.
+    pub(super) used: BodyIndex<'a>,
     pub(super) faces: ArenaMap<'a, Face>,
     pub(super) loops: ArenaMap<'a, Loop>,
     pub(super) vertices: ArenaMap<'a, Vertex>,

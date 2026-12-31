@@ -2885,7 +2885,7 @@ fn polymorphic_array<'a>(
     crc_chunk_with_direct(0x4000_8000, &body, &direct)
 }
 
-fn raw_array(records: &[Vec<u8>]) -> Result<Vec<u8>, CodecError> {
+pub(crate) fn raw_array(records: &[Vec<u8>]) -> Result<Vec<u8>, CodecError> {
     let mut body = vec![0x10];
     body.extend(checked_i32_len(records.len())?.to_le_bytes());
     body.extend(records.concat());

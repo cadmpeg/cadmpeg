@@ -676,88 +676,31 @@ pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<I
     .flatten()
 }
 
+/// The faces that reach a missing record through their loops, coedges, edges or
+/// vertices, each with the record that is missing.
 fn dangling_references(geometry: &cadmpeg_ir::brep::Topology) -> Vec<(&str, String)> {
-    use std::collections::HashSet;
-    let surfaces = geometry
-        .surfaces
-        .iter()
-        .map(|row| row.id.as_str())
-        .collect::<HashSet<_>>();
-    let curves = geometry
-        .curves
-        .iter()
-        .map(|row| row.id.as_str())
-        .collect::<HashSet<_>>();
-    let points = geometry
-        .points
-        .iter()
-        .map(|row| row.id.as_str())
-        .collect::<HashSet<_>>();
-    let coedges = geometry
-        .coedges
-        .iter()
-        .map(|row| row.id.as_str())
-        .collect::<HashSet<_>>();
     let records = TopologyRecords::new(geometry);
-    let loop_faces = geometry
-        .faces
-        .iter()
-        .flat_map(|face| {
-            face.loops
-                .stated()
-                .map(move |loop_| (loop_.as_str(), face.id.as_str()))
-        })
-        .collect::<HashMap<_, _>>();
     let mut dangling = Vec::new();
     for face in &geometry.faces {
-        if !surfaces.contains(face.surface.as_str()) {
-            dangling.push((
-                face.id.as_str(),
-                format!("missing surface {}", face.surface.as_str()),
-            ));
-        }
-        for loop_ in face.loops.stated() {
-            match records.loops(loop_.as_str()) {
-                None => {
-                    dangling.push((face.id.as_str(), format!("missing loop {}", loop_.as_str())));
-                }
-                Some(row) => {
-                    for coedge in row.coedges() {
-                        if !coedges.contains(coedge.as_str()) {
-                            dangling.push((
-                                face.id.as_str(),
-                                format!("missing coedge {}", coedge.as_str()),
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    for coedge in &geometry.coedges {
-        let Some(&face) = loop_faces.get(coedge.owner_loop.as_str()) else {
-            continue;
+        let id = face.id.as_str();
+        let mut found = |role: &str, target: &str| {
+            dangling.push((id, format!("missing {role} {target}")));
         };
-        let Some(edge) = records.edges(coedge.edge.as_str()) else {
-            dangling.push((face, format!("missing edge {}", coedge.edge.as_str())));
-            continue;
-        };
-        if let Some(curve) = edge
-            .curve()
-            .filter(|curve| !curves.contains(curve.as_str()))
-        {
-            dangling.push((face, format!("missing curve {}", curve.as_str())));
-        }
-        for vertex in edge.vertices() {
-            match records
-                .vertices(vertex.as_str())
-                .map(|row| row.point.as_str())
-            {
-                None => dangling.push((face, format!("missing vertex {}", vertex.as_str()))),
-                Some(point) if !points.contains(point) => {
-                    dangling.push((face, format!("missing point {point}")));
+        face.missing_links(&records, &mut found);
+        for loop_ in (face.loops.stated()).filter_map(|loop_| records.loops(loop_.as_str())) {
+            loop_.missing_links(&records, &mut found);
+            for coedge in loop_.coedges() {
+                let Some(coedge) = records.coedges(coedge.as_str()) else {
+                    continue;
+                };
+                coedge.missing_links(&records, &mut found);
+                let Some(edge) = records.edges(coedge.edge.as_str()) else {
+                    continue;
+                };
+                edge.missing_links(&records, &mut found);
+                for vertex in edge.vertices().filter_map(|v| records.vertices(v.as_str())) {
+                    vertex.missing_links(&records, &mut found);
                 }
-                Some(_) => {}
             }
         }
     }

@@ -19,6 +19,7 @@ use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSur
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, SurfaceId, VertexId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::edge_balance::body_kind;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceBoundary, Loop, Point, Region, Sense,
     Shell, ShellMember, Unstated, Vertex,
@@ -830,10 +831,7 @@ impl BodyKindAcc {
         sense: Sense,
         add: bool,
     ) -> Result<(), CodecError> {
-        let delta: i64 = match (sense, add) {
-            (Sense::Forward, true) | (Sense::Reversed, false) => 1,
-            (Sense::Reversed, true) | (Sense::Forward, false) => -1,
-        };
+        let sign = i64::from(sense.sign());
         let Some((old_uses, old_bal)) = self
             .edge_balance
             .get(&edge_slot)
@@ -873,9 +871,12 @@ impl BodyKindAcc {
                     .checked_sub(1)
                     .ok_or_else(|| CodecError::malformed("ASM edge use count underflow"))?
             };
-            let new_bal: i64 = old_bal
-                .checked_add(delta)
-                .ok_or_else(|| CodecError::malformed("ASM edge balance overflow"))?;
+            let new_bal: i64 = if add {
+                old_bal.checked_add(sign)
+            } else {
+                old_bal.checked_sub(sign)
+            }
+            .ok_or_else(|| CodecError::malformed("ASM edge balance overflow"))?;
             let final_unbalanced: u64 = if new_bal != 0 {
                 next_unbalanced_edges.checked_add(1).ok_or_else(|| {
                     CodecError::malformed("ASM body unbalanced edge count overflow")
@@ -892,22 +893,12 @@ impl BodyKindAcc {
 
     #[inline]
     fn kind(&self) -> BodyKind {
-        match (self.face_count > 0, self.wire_member_shells > 0) {
-            (false, _) => BodyKind::Wire,
-            (true, true) => BodyKind::General,
-            (true, false) => {
-                let closes = if self.active_edges > 0 {
-                    self.unbalanced_edges == 0
-                } else {
-                    self.open_face_count == 0
-                };
-                if closes {
-                    BodyKind::Solid
-                } else {
-                    BodyKind::Sheet
-                }
-            }
-        }
+        let closes = if self.active_edges > 0 {
+            self.unbalanced_edges == 0
+        } else {
+            self.open_face_count == 0
+        };
+        body_kind(self.face_count > 0, self.wire_member_shells > 0, closes)
     }
 }
 

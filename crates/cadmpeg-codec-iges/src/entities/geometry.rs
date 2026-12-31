@@ -796,7 +796,7 @@ pub(super) struct DeclaredInterval {
 }
 
 impl DeclaredInterval {
-    fn outward(lower: f64, upper: f64) -> Self {
+    pub(super) fn outward(lower: f64, upper: f64) -> Self {
         Self {
             lower: lower.next_down(),
             upper: upper.next_up(),

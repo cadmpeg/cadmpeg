@@ -16,7 +16,6 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::topology::Sense;
-use std::cmp::Ordering;
 
 use super::track::point_segment_distance;
 use super::EDGE_SAMPLES;
@@ -86,7 +85,7 @@ impl RingedFace<'_> {
             let by_length = one.length.total_cmp(&other.length);
             (one.at_ring.cmp(&other.at_ring))
                 .then(by_length)
-                .then_with(|| by_coordinates(one.middle, other.middle))
+                .then_with(|| one.middle.total_cmp(&other.middle))
         });
         Ok(longest.map(|walk| walk.middle))
     }
@@ -232,10 +231,4 @@ fn domain_about(surface: &SolvedSurfaceGeometry, place: Point2) -> [[f64; 2]; 2]
         }
         _ => [all, all],
     }
-}
-
-fn by_coordinates(one: Point3, other: Point3) -> Ordering {
-    (one.x.total_cmp(&other.x))
-        .then(one.y.total_cmp(&other.y))
-        .then(one.z.total_cmp(&other.z))
 }

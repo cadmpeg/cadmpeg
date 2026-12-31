@@ -489,7 +489,7 @@ fn split_edges_at_shared_vertices(
     let mut split_points: Vec<Point3> = ws.points.values().map(|p| p.position().get()).collect();
     split_points.extend(collect_c0_kink_points(ws, carrier_index, ctx)?);
 
-    split_points.sort_by(|a, b| super::point_order(*a, *b));
+    split_points.sort_by(Point3::total_cmp);
     let mut dedup_points = Vec::<Point3>::with_capacity(split_points.len());
     for pt in split_points {
         let low = dedup_points.partition_point(|e| e.x < pt.x - EPS_POINT_DEDUP_MM);

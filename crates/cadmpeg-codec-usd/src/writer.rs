@@ -57,6 +57,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::products::{
     InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
+use cadmpeg_ir::queries::body_reach::composite_segments;
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::queries::DisplayQueries;
@@ -3676,10 +3677,7 @@ fn count_supports(
     loose: &LooseCarriers<'_>,
 ) -> usize {
     let pieces: std::collections::HashSet<_> = (geometry.curves.iter())
-        .filter_map(|curve| match curve.geometry.solved()?.unplaced() {
-            SolvedCurveGeometry::Composite { segments, .. } => Some(segments),
-            _ => None,
-        })
+        .filter_map(|curve| composite_segments(&curve.geometry))
         .flat_map(|segments| segments.iter().map(|segment| &segment.curve))
         .collect();
     CarrierRef::all(geometry)

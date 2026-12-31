@@ -33,6 +33,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, LoopId, PcurveId, PointId,
     ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval};
@@ -5155,6 +5156,7 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
         })
         .map(|face| &face.id)
         .collect();
+    let records = TopologyRecords::new(geometry);
     let kinds = Boundaries {
         bodies: &geometry.bodies,
         regions: &geometry.regions,
@@ -5163,7 +5165,10 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
         loops: &geometry.loops,
         coedges: &geometry.coedges,
     }
-    .kinds(|face| open_carriers.contains(face), |_| false);
+    .kinds(
+        |face| open_carriers.contains(face),
+        |edge| (records.edges(edge.as_str())).is_some_and(|edge| records.is_point_edge(edge)),
+    );
     for (body, kind) in geometry.bodies.iter_mut().zip(kinds) {
         body.kind = kind;
     }

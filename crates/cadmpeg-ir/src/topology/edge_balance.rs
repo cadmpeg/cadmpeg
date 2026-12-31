@@ -28,10 +28,7 @@ impl<K: Eq + Hash> EdgeBalance<K> {
     /// Adds one use of `edge` in the direction `sense`. The caller leaves out
     /// the uses of an edge that collapses to a point, which bounds no area.
     pub fn add(&mut self, edge: K, sense: Sense) {
-        *self.edges.entry(edge).or_default() += match sense {
-            Sense::Forward => 1,
-            Sense::Reversed => -1,
-        };
+        *self.edges.entry(edge).or_default() += i64::from(sense.sign());
     }
 
     /// Whether the faces close at every edge: each edge is used as often
@@ -41,6 +38,53 @@ impl<K: Eq + Hash> EdgeBalance<K> {
     #[must_use]
     pub fn closes(&self) -> Option<bool> {
         (!self.edges.is_empty()).then(|| self.edges.values().all(|balance| *balance == 0))
+    }
+}
+
+/// The uses of one edge in each direction, for a closed shell that uses each
+/// edge once forward and once reversed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SenseUses {
+    forward: usize,
+    reversed: usize,
+}
+
+impl SenseUses {
+    /// Adds one use in the direction `sense`.
+    pub fn add(&mut self, sense: Sense) {
+        match sense {
+            Sense::Forward => self.forward += 1,
+            Sense::Reversed => self.reversed += 1,
+        }
+    }
+
+    /// Whether the edge has one use in each direction and no other.
+    #[must_use]
+    pub fn once_each_way(self) -> bool {
+        self.forward == 1 && self.reversed == 1
+    }
+}
+
+impl FromIterator<Sense> for SenseUses {
+    fn from_iter<I: IntoIterator<Item = Sense>>(senses: I) -> Self {
+        let mut uses = Self::default();
+        for sense in senses {
+            uses.add(sense);
+        }
+        uses
+    }
+}
+
+/// The kind of a body: without a face it is a wire, with faces and wire edges
+/// or free vertices it is general, with faces that close it is a solid, and
+/// otherwise it is a sheet.
+#[must_use]
+pub const fn body_kind(faces: bool, wires: bool, closes: bool) -> BodyKind {
+    match (faces, wires, closes) {
+        (false, _, _) => BodyKind::Wire,
+        (true, true, _) => BodyKind::General,
+        (true, false, true) => BodyKind::Solid,
+        (true, false, false) => BodyKind::Sheet,
     }
 }
 
@@ -73,12 +117,8 @@ struct Boundary<'a> {
 
 impl Boundary<'_> {
     fn kind(&self) -> BodyKind {
-        match (self.faces, self.wires) {
-            (false, _) => BodyKind::Wire,
-            (true, true) => BodyKind::General,
-            (true, false) if self.uses.closes().unwrap_or(!self.open_faces) => BodyKind::Solid,
-            (true, false) => BodyKind::Sheet,
-        }
+        let closes = self.uses.closes().unwrap_or(!self.open_faces);
+        body_kind(self.faces, self.wires, closes)
     }
 }
 

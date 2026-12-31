@@ -94,6 +94,15 @@ impl Point3 {
         self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
     }
 
+    /// The order by x, then y, then z, each as [`f64::total_cmp`] has it.
+    #[inline]
+    #[must_use]
+    pub fn total_cmp(&self, other: &Point3) -> std::cmp::Ordering {
+        (self.x.total_cmp(&other.x))
+            .then_with(|| self.y.total_cmp(&other.y))
+            .then_with(|| self.z.total_cmp(&other.z))
+    }
+
     /// Euclidean distance to another point.
     #[inline]
     pub fn distance(self, other: Point3) -> f64 {

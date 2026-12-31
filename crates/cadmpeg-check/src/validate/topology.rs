@@ -20,7 +20,9 @@ pub(super) mod graphs;
 pub(super) mod nested;
 pub(super) mod procedural_owners;
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::topology::dangling::Links;
 
 fn ref_error(
     findings: &mut Vec<Finding>,
@@ -181,224 +183,17 @@ pub(super) fn check_references_with<'ir>(
     doc_records: &std::sync::OnceLock<cadmpeg_ir::document::design_records::DesignRecords<'ir>>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    for l in &ir.geometry.regions {
-        if ids
-            .bodies(l.body.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, l.id.as_str(), "body", l.body.as_str());
-        }
-        for s in l.stated_shells() {
-            if ids
-                .shells(s.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, l.id.as_str(), "shell", s.as_str());
+    let records = TopologyRecords::new(&ir.geometry);
+    macro_rules! links {
+        ($($arena:ident)*) => {$(
+            for record in &ir.geometry.$arena {
+                record.missing_links(&records, &mut |role, target| {
+                    ref_error(findings, record.id.as_str(), role, target);
+                });
             }
-        }
+        )*};
     }
-    for s in &ir.geometry.shells {
-        if ids
-            .regions(s.region.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, s.id.as_str(), "region", s.region.as_str());
-        }
-        for e in s.wire_edges() {
-            if ids
-                .edges(e.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, s.id.as_str(), "wire edge", e.as_str());
-            }
-        }
-        for v in s.free_vertices() {
-            if ids
-                .vertices(v.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, s.id.as_str(), "free vertex", v.as_str());
-            }
-        }
-        for c in s.subds() {
-            if ids
-                .subds(c.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, s.id.as_str(), "subdivision cage", c.as_str());
-            }
-        }
-    }
-    for f in &ir.geometry.faces {
-        if ids
-            .shells(f.shell.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, f.id.as_str(), "shell", f.shell.as_str());
-        }
-        if ids
-            .surfaces(f.surface.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, f.id.as_str(), "surface", f.surface.as_str());
-        }
-        for lp in f.loops.stated() {
-            if ids
-                .loops(lp.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, f.id.as_str(), "loop", lp.as_str());
-            }
-        }
-    }
-    for lp in &ir.geometry.loops {
-        if ids
-            .faces(lp.face.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, lp.id.as_str(), "face", lp.face.as_str());
-        }
-        match &lp.boundary {
-            cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, pcurves } => {
-                if ids
-                    .vertices(vertex.as_str(), cadmpeg_ir::index::StandardIndex)
-                    .is_none()
-                {
-                    ref_error(findings, lp.id.as_str(), "vertex", vertex.as_str());
-                }
-                for pcurve in pcurves {
-                    if ids
-                        .pcurves(pcurve.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
-                        .is_none()
-                    {
-                        ref_error(
-                            findings,
-                            lp.id.as_str(),
-                            "pcurve(vertex use)",
-                            pcurve.pcurve.as_str(),
-                        );
-                    }
-                }
-            }
-            cadmpeg_ir::topology::LoopBoundary::Ring(ring) => {
-                for ce in ring.coedges() {
-                    if ids
-                        .coedges(ce.as_str(), cadmpeg_ir::index::StandardIndex)
-                        .is_none()
-                    {
-                        ref_error(findings, lp.id.as_str(), "coedge", ce.as_str());
-                    }
-                }
-                for use_ in ring.vertex_uses() {
-                    if ids
-                        .vertices(use_.vertex.as_str(), cadmpeg_ir::index::StandardIndex)
-                        .is_none()
-                    {
-                        ref_error(findings, lp.id.as_str(), "vertex", use_.vertex.as_str());
-                    }
-                    let after = &use_.after;
-                    if ids
-                        .coedges(after.as_str(), cadmpeg_ir::index::StandardIndex)
-                        .is_none()
-                    {
-                        ref_error(
-                            findings,
-                            lp.id.as_str(),
-                            "coedge(vertex-use after)",
-                            after.as_str(),
-                        );
-                    }
-                    for pcurve in &use_.pcurves {
-                        if ids
-                            .pcurves(pcurve.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
-                            .is_none()
-                        {
-                            ref_error(
-                                findings,
-                                lp.id.as_str(),
-                                "pcurve(vertex use)",
-                                pcurve.pcurve.as_str(),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-    for ce in &ir.geometry.coedges {
-        if ids
-            .loops(ce.owner_loop.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, ce.id.as_str(), "loop", ce.owner_loop.as_str());
-        }
-        if ids
-            .edges(ce.edge.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, ce.id.as_str(), "edge", ce.edge.as_str());
-        }
-        if ids
-            .coedges(ce.radial_next.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(
-                findings,
-                ce.id.as_str(),
-                "coedge(radial_next)",
-                ce.radial_next.as_str(),
-            );
-        }
-        for use_ in &ce.pcurves {
-            if ids
-                .pcurves(use_.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, ce.id.as_str(), "pcurve", use_.pcurve.as_str());
-            }
-        }
-        if let Some(curve) = &ce.use_curve {
-            if ids
-                .curves(curve.curve.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(
-                    findings,
-                    ce.id.as_str(),
-                    "coedge use curve",
-                    curve.curve.as_str(),
-                );
-            }
-        }
-    }
-    for e in &ir.geometry.edges {
-        if let Some(c) = e.curve() {
-            if ids
-                .curves(c.as_str(), cadmpeg_ir::index::StandardIndex)
-                .is_none()
-            {
-                ref_error(findings, e.id.as_str(), "curve", c.as_str());
-            }
-        }
-        if let Some(ends) = &e.ends {
-            for (role, vertex) in [("vertex(start)", &ends.start), ("vertex(end)", &ends.end)] {
-                if ids
-                    .vertices(vertex.as_str(), cadmpeg_ir::index::StandardIndex)
-                    .is_none()
-                {
-                    ref_error(findings, e.id.as_str(), role, vertex.as_str());
-                }
-            }
-        }
-    }
-    for v in &ir.geometry.vertices {
-        if ids
-            .points(v.point.as_str(), cadmpeg_ir::index::StandardIndex)
-            .is_none()
-        {
-            ref_error(findings, v.id.as_str(), "point", v.point.as_str());
-        }
-    }
+    links!(regions shells faces loops coedges edges vertices);
     let mut triangle_groups: HashMap<
         &str,
         HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher>,

@@ -63,3 +63,27 @@ fn a_chain_of_composites_past_the_depth_limit_is_refused_as_a_resource() {
         .expect("the marks of a long chain");
     assert_eq!(consumed.len(), depth + 1);
 }
+
+#[test]
+fn composites_that_list_each_other_are_refused() {
+    let mut ir = chain(2);
+    let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
+        ir.geometry.curves[0].geometry.clone()
+    else {
+        panic!("the first curve of the chain is a composite")
+    };
+    let mut back = segments[0].clone();
+    back.curve = curve_id(0);
+    ir.geometry.curves[1].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        segments: vec![back].try_into().expect("one segment"),
+        self_intersect: None,
+    });
+    let Err(unwritten) = super::synthesize(&ir, IgesVersion::V5_3) else {
+        panic!("a cycle of composites was written")
+    };
+    assert!(
+        matches!(unwritten.error, CodecError::Malformed(_)),
+        "{}",
+        unwritten.error
+    );
+}

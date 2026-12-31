@@ -1118,7 +1118,7 @@ pub(super) fn derived_body_kinds(
     .kinds(double_sided, |edge| {
         records
             .edges(edge.as_str())
-            .is_some_and(|edge| edge.is_point(|curve| records.curves(curve.as_str())))
+            .is_some_and(|edge| records.is_point_edge(edge))
     })
 }
 

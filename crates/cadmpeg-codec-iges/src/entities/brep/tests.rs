@@ -1072,6 +1072,68 @@ fn type508_reversed_edge_use_admits_pcurve_in_edge_curve_direction_and_refuses_f
 }
 
 #[test]
+fn explicit_loop_reports_a_support_check_over_the_blend_limit_as_unchecked() {
+    use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
+
+    let last = 255 + 1025 - 1;
+    let pcurve = planar_nurbs_parameters(255, 1025, false, |index| {
+        if index == 0 {
+            [2.0, 0.0]
+        } else if index == last {
+            [0.0, 0.0]
+        } else {
+            [1.0, 5.0]
+        }
+    });
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(502, 1, "VERTS", "00010000", "502,3,0,0,0,2,0,0,0,2,0;"),
+        OwnedTestEntity::new(110, 0, "E1", "00010000", "110,2,0,0,0,0,0;"),
+        OwnedTestEntity::new(110, 0, "E2", "00010000", "110,2,0,0,0,2,0;"),
+        OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,2,0,0,0,0;"),
+        OwnedTestEntity::new(
+            504,
+            1,
+            "EDGES",
+            "00010000",
+            "504,3,3,1,2,1,1,5,1,2,1,3,7,1,3,1,1;",
+        ),
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURF",
+            "00010000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,2,2,0,0,2,2,1,1,1,1,0,0,0,2,0,0,0,2,0,2,2,0,0,2,0,2;",
+        ),
+        OwnedTestEntity::new(126, 0, "PC1", "00010500", pcurve.as_str()),
+        OwnedTestEntity::new(110, 0, "PC2", "00010500", "110,2,0,0,0,2,0;"),
+        OwnedTestEntity::new(110, 0, "PC3", "00010500", "110,0,2,0,0,0,0;"),
+        OwnedTestEntity::new(
+            508,
+            1,
+            "LOOP",
+            "00010000",
+            "508,3,0,9,1,0,1,0,13,0,9,2,1,1,0,15,0,9,3,1,1,0,17;",
+        ),
+        OwnedTestEntity::new(510, 1, "FACE", "00010000", "510,11,1,1,19;"),
+        OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,21,1;"),
+    ]));
+    let losses = &result.report().losses;
+    assert_eq!(result.ir().geometry.faces.len(), 1, "{losses:#?}");
+    assert!(
+        code_count(result.report(), IgesLossCode::GeometryNotProjected) > 0,
+        "{losses:#?}"
+    );
+    assert_eq!(
+        code_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0,
+        "{losses:#?}"
+    );
+}
+
+#[test]
 fn explicit_loop_keeps_pcurve_with_zero_use_flag_and_charges_noncanonical() {
     let build =
         |pcurve_status: &'static str, pcurve_params: &'static str| {
@@ -1150,13 +1212,11 @@ fn explicit_solid_with_missing_edge_curve_keeps_readable_faces() {
     );
 }
 
-#[test]
-fn discarded_face_rolls_back_vertex_gaps_and_pcurve_domain_loss() {
-    // Two-face open shell sharing vertex 1 (0,0,0):
-    // - F1 (dropped) uses E1 with gap 1.5 > edge reach 1.0 on V1, an out-of-domain
-    //   pcurve on E1, and E3 referencing a missing curve D99.
-    // - F2 (kept) uses clean edges E4, E5, E6 between V1, V2, V3.
-    let result = decode(owned_test_file(&[
+/// The entities up to D21 of the two loops: L1 (D19) names a missing edge curve
+/// after an edge with a vertex gap and a pcurve outside its support, and L2
+/// (D21) is a clean triangle. `rest` follows them.
+fn two_loop_file<const N: usize>(rest: [OwnedTestEntity; N]) -> Vec<u8> {
+    let mut entities = vec![
         // D1: Vertex list V1(0,0,0), V2(1,0,0), V3(0,1,0), V4(2,0,0), V5(2,1,0)
         OwnedTestEntity::new(
             502,
@@ -1215,6 +1275,18 @@ fn discarded_face_rolls_back_vertex_gaps_and_pcurve_domain_loss() {
             "00010000",
             "508,3,0,13,4,1,0,0,13,5,1,0,0,13,6,1,0;",
         ),
+    ];
+    entities.extend(rest);
+    owned_test_file(&entities)
+}
+
+#[test]
+fn discarded_face_rolls_back_vertex_gaps_and_pcurve_domain_loss() {
+    // Two-face open shell sharing vertex 1 (0,0,0):
+    // - F1 (dropped) uses E1 with gap 1.5 > edge reach 1.0 on V1, an out-of-domain
+    //   pcurve on E1, and E3 referencing a missing curve D99.
+    // - F2 (kept) uses clean edges E4, E5, E6 between V1, V2, V3.
+    let result = decode(two_loop_file([
         // D23: Face F1 (dropped)
         OwnedTestEntity::new(510, 1, "F1", "00010000", "510,15,1,1,19;"),
         // D25: Face F2 (kept)
@@ -1247,6 +1319,33 @@ fn discarded_face_rolls_back_vertex_gaps_and_pcurve_domain_loss() {
         "discarded face pcurve domain loss must be rolled back, losses={:#?}",
         result.report().losses
     );
+}
+
+#[test]
+fn a_face_keeps_its_outer_loop_when_an_inner_loop_is_not_read() {
+    // The inner loop names a missing edge curve, or the face names a loop that
+    // the file does not hold. Both give up that loop alone.
+    for face in ["510,15,2,1,21,19;", "510,15,2,1,21,99;"] {
+        let result = decode(two_loop_file([
+            OwnedTestEntity::new(510, 1, "F1", "00010000", face),
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,23,1;"),
+        ]));
+        let losses = &result.report().losses;
+        let faces = &result.ir().geometry.faces;
+        assert_eq!(faces.len(), 1, "{face} {losses:#?}");
+        assert!(faces[0].loops.is_partial(), "{face}");
+        assert_eq!(faces[0].loops.stated().count(), 1, "{face}");
+        assert!(!losses.is_empty(), "{face} {losses:#?}");
+        assert!(vertex_tolerances(result.ir()).is_empty(), "{face}");
+        assert_eq!(
+            code_count(
+                result.report(),
+                IgesLossCode::BoundaryPcurveOutsideSupportDomain
+            ),
+            0,
+            "{face} {losses:#?}"
+        );
+    }
 }
 
 #[test]
