@@ -145,6 +145,11 @@ pub(crate) fn measure(
             eprintln!("{note}");
         }
         let selection = command.selection.resolve(&loaded.ir)?;
+        if selection.instances || selection.occurrence.is_some() {
+            if let Some(warning) = history::unresolved_warning(&loaded.ir) {
+                eprintln!("{warning}");
+            }
+        }
         let geometry_transferred = loaded
             .decode_report()
             .is_none_or(DecodeReport::geometry_transferred);

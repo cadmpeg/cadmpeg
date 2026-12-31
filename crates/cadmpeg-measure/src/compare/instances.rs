@@ -1,18 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The world instances of a document's bodies and their comparison.
 //!
-//! An instance is a path of occurrences from a root definition. Its
-//! placement is `T(o₁) ∘ … ∘ T(oₙ)`. `T(oⱼ)` is the transform of `oⱼ`, the
-//! identity where it states none, replaced by the transform a nested
-//! override of an occurrence above it states for the path from that
-//! occurrence to `oⱼ`; where two occurrences above it state one, the outer
-//! one holds (`docs/cadir-v11.md` §8.1). Suppression resolves the same way,
-//! and a suppressed instance, or one of a definition whose `active` is
-//! `Some(false)`, places nothing. An instance shows the
-//! bodies of its prototype, or the bodies that a definition above it lists
-//! for its path in `instance_bodies`, the outermost such definition first. A
-//! root definition's bodies, and a body that no definition lists, are placed
-//! once at the identity.
+//! The instances are those of the current state of the document
+//! ([`cadmpeg_ir::queries::placed`]). One without a stated placement compares
+//! at the origin of the occurrence's owner, as `measure` places it.
 
 use std::collections::BTreeMap;
 
@@ -33,7 +24,7 @@ pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform
         placed
             .entry(instance.body.as_str())
             .or_default()
-            .push(instance.placement);
+            .push(instance.placement.or_from_origins());
     }
     Some(placed)
 }
