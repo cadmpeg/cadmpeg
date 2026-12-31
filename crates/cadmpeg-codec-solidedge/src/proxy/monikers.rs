@@ -3,6 +3,7 @@
 //! objects (`docs/formats/solidedge.md` §7.6).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::text::{guid_bytes, swap_guid_fields};
 
@@ -215,11 +216,11 @@ fn walk_node<'a>(
         let after_tag = pos.checked_add(4)?;
         if kind == 0x07 && sub == 0x20 && sub2 == 0x00 {
             let (name, name_end) = crate::counted_span(bytes, after_tag, 1)?;
-            let next = name_end.checked_add(2)?;
+            let mut next = name_end;
+            let flags = take_at(bytes, &mut next, 2)?;
             if next > limit {
                 return None;
             }
-            let flags = bytes.get(name_end..next)?;
             selector = if selector.is_none() && flags == SELECTOR_WRAPPER_FLAGS {
                 Some(name)
             } else {

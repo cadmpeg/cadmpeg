@@ -225,11 +225,14 @@ impl<'de> Deserialize<'de> for PolygonalSurface {
     where
         D: serde::Deserializer<'de>,
     {
-        let wire = PolygonalSurfaceWire::deserialize(deserializer)?;
-        Self::build(wire.vertices, wire.triangles, admit_finite_vertices, || {
-            admit_stated_deflection(wire.chordal_deflection)
-        })
-        .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: PolygonalSurfaceWire| {
+                Self::build(wire.vertices, wire.triangles, admit_finite_vertices, || {
+                    admit_stated_deflection(wire.chordal_deflection)
+                })
+            },
+        )
     }
 }
 
