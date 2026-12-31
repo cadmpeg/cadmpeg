@@ -11,6 +11,7 @@ use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
 use crate::stored::ScaleCenter;
 use crate::word::{self, short_class_index, tag_at, word_at, Word, LONG_TAG_WORD, TAG_LEN};
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::scalar::Angle;
 use std::collections::{BTreeMap, HashMap};
@@ -453,8 +454,7 @@ impl GlyphOutline {
                 if count < 2 {
                     return None;
                 }
-                let end = point.checked_add(count)?;
-                let points = self.points.get(point..end)?;
+                let points = take_at(&self.points, &mut point, count)?;
                 if points.iter().flatten().any(|value| !value.is_finite()) {
                     return None;
                 }
@@ -464,7 +464,6 @@ impl GlyphOutline {
                 }
                 first.get_or_insert(start);
                 previous = points.last().copied();
-                point = end;
                 segment = segment.checked_add(1_usize)?;
             }
             closed = closed.checked_add(usize::from(connected && first == previous))?;

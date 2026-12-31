@@ -671,6 +671,17 @@ fn sketchextref_circle_and_mate(
     Ok(None)
 }
 
+/// Where the name of a silhouette vertex stands when it follows the version at `version` and ten
+/// zero bytes.
+pub(super) fn silhouette_vertex_name(reader: &Reader<'_>, version: usize) -> Option<usize> {
+    let zeros = version.checked_add(4)?;
+    let name = zeros.checked_add(SILHOUETTE_NAME_ZEROS)?;
+    (isver(reader, version)
+        && reader.zeros(zeros, SILHOUETTE_NAME_ZEROS)
+        && reader.eq(name, &STRING_MARKER))
+    .then_some(name)
+}
+
 fn sketchextref_silhouette(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -719,6 +730,17 @@ fn sketchextref_silhouette(
         {
             // Two i32 `-12345` in place of three.
             reader.skip(12);
+            if let Some(name) = silhouette_vertex_name(reader, reader.p) {
+                // The version, ten zero bytes and the name, with no backed-up point.
+                reader.p = name;
+                let nm = V::Str(reader.cstring()?);
+                return Ok(Some(V::List(vec![
+                    V::from(entry.clone()),
+                    V::List(first),
+                    V::None,
+                    nm,
+                ])));
+            }
             version_tail(reader)?;
         } else {
             handle_run(reader)?;
@@ -1124,6 +1146,27 @@ fn sketchextref_vertex(
     Ok(None)
 }
 
+/// Whether the box of a face's handle block starts at `box_at`: four f64, the first `-1`, u32 `0`
+/// and two u32, then the next object after no bytes, u16 `0`, or u16 `0` and a third u32.
+pub(super) fn face_box_at(reader: &Reader<'_>, box_at: usize) -> bool {
+    let object = |delta: usize| off(box_at, delta).is_some_and(|p| objat(reader, p));
+    let body = || {
+        off(box_at, FACE_BOX_TAIL).is_some_and(|p| {
+            matches!(
+                reader.back_ref_class(p),
+                Some("moSolidRef_w" | "moConstSurfRef_w")
+            )
+        })
+    };
+    // An object after those bytes and two more has its tag where the third u32 would stand.
+    let third_word = || object(FACE_BOX_TAIL + 4) && !object(FACE_BOX_TAIL + 2);
+    reader.pf64(box_at).is_ok_and(|v| v == -1.0)
+        && off(box_at, 32).is_some_and(|p| reader.zeros(p, 4))
+        && (object(FACE_BOX_TAIL - 2)
+            || (off(box_at, FACE_BOX_TAIL - 2).is_some_and(|p| reader.zeros(p, 2))
+                && (object(FACE_BOX_TAIL) || body() || third_word())))
+}
+
 fn sketchextref_face_and_body(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -1160,21 +1203,7 @@ fn sketchextref_face_and_body(
         ])));
     }
     if eclass == Some("moCompFace_c") {
-        let boxed = |box_at: usize| {
-            reader.pf64(box_at).is_ok_and(|v| v == -1.0)
-                && off(box_at, 32).is_some_and(|p| reader.zeros(p, 4))
-                && ((off(box_at, 44).is_some_and(|p| reader.zeros(p, 2))
-                    && off(box_at, FACE_BOX_TAIL).is_some_and(|p| {
-                        objat(reader, p)
-                            || matches!(
-                                reader.back_ref_class(p),
-                                Some("moSolidRef_w" | "moConstSurfRef_w")
-                            )
-                    }))
-                    || off(box_at, FACE_BOX_TAIL - 2).is_some_and(|p| objat(reader, p))
-                    || (off(box_at, 44).is_some_and(|p| reader.zeros(p, 2))
-                        && off(box_at, FACE_BOX_TAIL + 4).is_some_and(|p| objat(reader, p))))
-        };
+        let boxed = |box_at: usize| face_box_at(reader, box_at);
         let reach = at_off(at, FACE_HANDLE_REACH, "face handle reach")?;
         let three = reader
             .find(&M12345, at, reach)

@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_agreeing;
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use cadmpeg_core::CodecError;
@@ -222,14 +223,12 @@ where
             let Some((vertex, point)) = patch.recovery.paired_station_vertex else {
                 continue;
             };
-            paired_stations
-                .entry((patch.body, vertex))
-                .and_modify(|prior| {
-                    if prior.is_some_and(|prior| prior.distance(point) > GAP_MM) {
-                        *prior = None;
-                    }
-                })
-                .or_insert(Some(point));
+            insert_agreeing(
+                &mut paired_stations,
+                (patch.body, vertex),
+                point,
+                |prior, next| prior.distance(*next) <= GAP_MM,
+            );
         }
         for ((body, vertex), point) in paired_stations {
             if let Some(point) = point {
@@ -375,14 +374,9 @@ pub(super) fn keep_agreeing_point(
     id: usize,
     point: Point3,
 ) {
-    sites
-        .entry(id)
-        .and_modify(|prior| {
-            if prior.is_some_and(|p| p.distance(point) > ANCHOR_AGREEMENT_MM) {
-                *prior = None;
-            }
-        })
-        .or_insert(Some(point));
+    insert_agreeing(sites, id, point, |prior, next| {
+        prior.distance(*next) <= ANCHOR_AGREEMENT_MM
+    });
 }
 
 /// The vertices whose sites agree.

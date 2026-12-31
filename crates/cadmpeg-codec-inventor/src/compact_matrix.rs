@@ -158,13 +158,13 @@ pub(crate) mod assembly_wire {
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<CompactMatrix, D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        CompactMatrix::try_from_rows(
-            wire.transform_encoding[0],
-            wire.transform_encoding[1],
-            wire.transform,
-        )
-        .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            CompactMatrix::try_from_rows(
+                wire.transform_encoding[0],
+                wire.transform_encoding[1],
+                wire.transform,
+            )
+        })
     }
 }
 

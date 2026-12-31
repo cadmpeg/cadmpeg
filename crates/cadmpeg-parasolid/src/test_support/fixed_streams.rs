@@ -4,6 +4,7 @@
 
 #![allow(missing_docs)]
 
+use crate::xt::carrier::intersection::ChartPointLayout;
 use cadmpeg_core::bytes::find;
 
 use super::encoded_xmt;
@@ -487,23 +488,26 @@ pub fn charted_intersection_with_edge_endpoint_witnesses_stream() -> Vec<u8> {
 
 /// Replace the chart and both count1 LIMIT rows with the same complete ext11 states.
 pub fn replace_intersection_hvec_storage(stream: &mut Vec<u8>, chart: usize, entries: Vec<u8>) {
-    assert_eq!(entries.len(), 2 * 88);
+    let row = ChartPointLayout::Ext11.row_width();
+    let xyz = ChartPointLayout::Xyz3.row_width();
+    assert_eq!(entries.len(), 2 * row);
     for (xmt, index) in [(22_u8, 1_usize), (21, 0)] {
         let term = find(stream, &[0, 41, 0, 0, 0, 1, 0, xmt]).expect("LIMIT row");
         stream.splice(
-            term + 10..term + 34,
-            entries[index * 88..(index + 1) * 88].iter().copied(),
+            term + 10..term + 10 + xyz,
+            entries[index * row..(index + 1) * row].iter().copied(),
         );
     }
-    stream.splice(chart + 60..chart + 108, entries);
+    stream.splice(chart + 60..chart + 60 + 2 * xyz, entries);
 }
 
 pub fn ext11_charted_intersection_curve_stream() -> Vec<u8> {
     let mut stream = charted_intersection_curve_topology_partition_stream();
     let chart = find(&stream, &[0, 40, 0, 0, 0, 2, 0, 20]).expect("chart record");
-    let mut entries = [0u8; 2 * 11 * 8].to_vec();
+    let row = ChartPointLayout::Ext11.row_width();
+    let mut entries = vec![0u8; 2 * row];
     for (index, point) in [[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]].into_iter().enumerate() {
-        let at = index * 88;
+        let at = index * row;
         put_vec3(&mut entries, at, point);
         put_vec3(&mut entries, at + 56, [1.0, 0.0, 0.0]);
         put_f64(&mut entries, at + 80, [2.0, 5.0][index]);

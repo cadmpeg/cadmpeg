@@ -3,6 +3,7 @@
 //! its own principal-plane component records name, else the compact
 //! `moCompRefPlane_c` record of `docs/formats/sldprt.md`.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::HashMap;
 
 use crate::carchive::reader::SketchPlanePointer;
@@ -64,14 +65,7 @@ pub(crate) fn sketch_supports(
             let Some(plane) = plane else {
                 continue;
             };
-            candidates
-                .entry(sketch.id.as_str())
-                .and_modify(|found| {
-                    if *found != Some(plane) {
-                        *found = None;
-                    }
-                })
-                .or_insert(Some(plane));
+            insert_consistent(&mut candidates, sketch.id.as_str(), plane);
         }
     }
     candidates
