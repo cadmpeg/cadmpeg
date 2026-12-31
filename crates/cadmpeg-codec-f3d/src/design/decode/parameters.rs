@@ -50,6 +50,7 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+// resource-cap: MAX_PARAMETER_TEXT = 1
 const MAX_PARAMETER_TEXT: usize = 256;
 
 /// A text field of a parameter frame and the offset of its length prefix.
