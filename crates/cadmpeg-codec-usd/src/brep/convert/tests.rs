@@ -1282,3 +1282,39 @@ fn an_edge_is_on_a_surface_under_a_pcurve_whose_knot_width_overflows() {
     };
     assert!(on_edge(&surface, &pcurve, &curve, [0.0, 1.0], EXACT, None));
 }
+
+#[test]
+fn a_pcurve_that_leaves_the_edge_is_refused_where_its_knot_width_overflows() {
+    let surface = NurbsSurfaceRecord {
+        u_order: 2,
+        v_order: 2,
+        u_count: 2,
+        v_count: 2,
+        u_form: Form::Open,
+        v_form: Form::Open,
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ],
+        weights: vec![1.0; 4],
+        u_knots: vec![0.0, 0.0, 1.0, 1.0],
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+    };
+    // Both ends lie on the edge and the middle does not.
+    let pcurve = NurbsCurveRecord {
+        points: vec![[0.0, 0.0], [0.5, 0.5], [1.0, 0.0]],
+        weights: vec![1.0; 3],
+        knots: vec![-1.0e308, -1.0e308, 0.0, 1.0e308, 1.0e308],
+        ..line_pcurve([0.0, 0.0], [1.0, 0.0])
+    };
+    let curve = NurbsCurveRecord {
+        order: 2,
+        points: vec![[0.0; 3], [1.0, 0.0, 0.0]],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    assert!(!on_edge(&surface, &pcurve, &curve, [0.0, 1.0], EXACT, None));
+}
