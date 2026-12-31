@@ -45,7 +45,8 @@ fn historical_edge_samples_with_mode(
         let Some(curve) = edge.curve().and_then(|curve| curves.get(curve.as_str())) else {
             continue;
         };
-        let Some([start, end]) = cadmpeg_ir::eval::edge_sample::edge_interval(edge, curve) else {
+        let Some([start, end]) = cadmpeg_ir::eval::edge_sample::edge_interval(edge, curve, None)
+        else {
             continue;
         };
         let Some(edge_ref) = super::body_closures::stable_ref(edge.id.as_str()) else {

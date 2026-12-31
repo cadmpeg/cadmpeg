@@ -8,7 +8,9 @@
 //! sweep is the sweep of the offset directrix by the same motion.
 
 use super::admission::EvaluationAdmission;
-use super::edge_range::{closed_turn, model_curve_interval, model_curve_period};
+use super::edge_range::{
+    closed_turn, model_curve_interval, model_curve_period, parameter_geometry, whole_range,
+};
 use super::{model_curve_point_by_id, model_surface_point_by_id, EvaluationFailure};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
@@ -145,7 +147,10 @@ fn construction_periods(
         }
         ProceduralSurfaceDefinition::Blend(blend) => {
             let spine = index.curves(blend.spine().as_ref()?.as_str(), StandardIndex)?;
-            let turn = closed_turn(EvaluationAdmission::Standard, spine.geometry.solved()?);
+            let turn = closed_turn(
+                EvaluationAdmission::Standard,
+                parameter_geometry(index, &spine.id)?,
+            );
             Some([Some(width(turn.ok()??)), None])
         }
         _ => None,
@@ -330,9 +335,7 @@ impl<'ir> SweptSurface<'ir> {
         index: &ModelIndex<'_>,
         target: Point3,
     ) -> Result<Vec<f64>, EvaluationFailure<Point3>> {
-        let solved = index
-            .curves(self.directrix.as_str(), StandardIndex)
-            .and_then(|curve| curve.geometry.solved());
+        let solved = parameter_geometry(index, self.directrix);
         if matches!(solved, Some(SolvedCurveGeometry::Line(_))) {
             let at = |along| {
                 present(model_curve_point_by_id(
@@ -353,7 +356,10 @@ impl<'ir> SweptSurface<'ir> {
         }
         let Some(interval) = model_curve_interval(index, self.directrix)
             .map(|(interval, _)| interval)
-            .or_else(|| solved?.closed_traversal_range())
+            .or_else(|| {
+                let curve = index.curves(self.directrix.as_str(), StandardIndex)?;
+                crate::scalar::IncreasingParameterInterval::new(whole_range(index, curve)?)
+            })
         else {
             return Ok(Vec::new());
         };

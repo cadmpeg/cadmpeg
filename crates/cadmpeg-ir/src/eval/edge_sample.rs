@@ -5,23 +5,33 @@ use cadmpeg_core::decode::ResourceLimit;
 
 use super::admission::EvaluationAdmission;
 use super::decode::curve_point;
-use super::edge_range::bounded_domain;
+use super::edge_range::stated_interval;
 use super::{curve_derivative, finite_or_refusal};
-use crate::geometry::{Curve, SolvedCurveGeometry};
+use crate::geometry::{Curve, ProceduralCurve, SolvedCurveGeometry};
 use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::topology::Edge;
 
 /// The parameters at the two ends of `edge` on `curve`: those that the edge
 /// states, else the domain over which an edge without a range runs, else the
-/// ends of the closed curve for an edge that closes.
+/// ends of the closed curve for an edge that closes. `construction` is the
+/// construction that owns the curve.
 #[must_use]
-pub fn edge_interval(edge: &Edge, curve: &Curve) -> Option<[f64; 2]> {
+pub fn edge_interval(
+    edge: &Edge,
+    curve: &Curve,
+    construction: Option<&ProceduralCurve>,
+) -> Option<[f64; 2]> {
     let closes = edge.ends.as_ref().is_none_or(|ends| ends.start == ends.end);
     edge.param_range()
         .map(crate::scalar::FiniteVector::get)
-        .or_else(|| bounded_domain(curve))
         .or_else(|| {
-            let range = curve.geometry.solved()?.closed_traversal_range()?;
+            stated_interval(curve, construction, false)
+                .map(crate::scalar::IncreasingParameterInterval::endpoints)
+        })
+        .or_else(|| {
+            let range = curve
+                .parameter_geometry(construction)?
+                .closed_traversal_range()?;
             closes.then(|| range.endpoints())
         })
 }

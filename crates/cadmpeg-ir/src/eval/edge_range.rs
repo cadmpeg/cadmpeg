@@ -16,7 +16,7 @@ use super::{decode, finite_or_refusal, model_curve_parameter_near_point_in_index
 use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::surface_curves::SurfaceCurveFamily;
-use crate::geometry::{Curve, SolvedCurveGeometry};
+use crate::geometry::{Curve, ProceduralCurve, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
@@ -316,12 +316,49 @@ fn curve_parameter_interval(
 ) -> Option<IncreasingParameterInterval> {
     index
         .and_then(|index| trim_interval(index, &curve.id))
-        .or(curve.parameter_range)
         .or_else(|| {
-            let solved = curve.geometry.solved()?;
+            let construction = index.and_then(|index| construction_of(index, curve));
+            stated_interval(curve, construction, allow_periodic)
+        })
+}
+
+/// The interval that `curve` or its parameterization states, else the closed
+/// traversal of its [parameter geometry](Curve::parameter_geometry).
+pub(super) fn stated_interval(
+    curve: &Curve,
+    construction: Option<&ProceduralCurve>,
+    allow_periodic: bool,
+) -> Option<IncreasingParameterInterval> {
+    curve
+        .parameter_range
+        .or_else(|| {
+            let parameterization = construction?.definition().intersection_parameterization()?;
+            Some(parameterization.parameter_range())
+        })
+        .or_else(|| {
+            let solved = curve.parameter_geometry(construction)?;
             (allow_periodic || solved.period().is_none())
                 .then(|| solved.closed_traversal_range())?
         })
+}
+
+/// The construction that owns `curve` in the model.
+pub(super) fn construction_of<'a>(
+    index: &ModelIndex<'a>,
+    curve: &Curve,
+) -> Option<&'a ProceduralCurve> {
+    let construction = curve.geometry.procedural_construction()?;
+    index.procedural_curves(construction.as_str(), StandardIndex)
+}
+
+/// The [parameter geometry](Curve::parameter_geometry) of the curve `curve` of
+/// the model.
+pub(super) fn parameter_geometry<'a>(
+    index: &ModelIndex<'a>,
+    curve: &CurveId,
+) -> Option<&'a SolvedCurveGeometry> {
+    let curve = index.curves(curve.as_str(), StandardIndex)?;
+    curve.parameter_geometry(construction_of(index, curve))
 }
 
 pub fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
@@ -350,11 +387,7 @@ pub fn model_curve_period(
     if trim_interval(index, curve).is_some() {
         return None;
     }
-    index
-        .curves(curve.as_str(), StandardIndex)?
-        .geometry
-        .solved()?
-        .period()
+    parameter_geometry(index, curve)?.period()
 }
 
 /// The parameters of one turn of a `curve` that closes: its

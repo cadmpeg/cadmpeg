@@ -1063,6 +1063,26 @@ pub struct Curve {
     pub source_object: Option<SourceObjectAssociation>,
 }
 
+impl Curve {
+    /// The solved geometry whose parameters are those of the curve: its own, or
+    /// the cache of `construction`, the construction that owns it. `None` for
+    /// a parameterized tolerant intersection, whose cache has parameters of its
+    /// own.
+    #[must_use]
+    pub fn parameter_geometry(
+        &self,
+        construction: Option<&ProceduralCurve>,
+    ) -> Option<&SolvedCurveGeometry> {
+        let supported = construction.is_some_and(|construction| {
+            construction
+                .definition()
+                .intersection_parameterization()
+                .is_some()
+        });
+        self.geometry.solved().filter(|_| !supported)
+    }
+}
+
 entity_schema!(Curve, Curve);
 
 /// Four optional finite parameter bounds retained from one native surface

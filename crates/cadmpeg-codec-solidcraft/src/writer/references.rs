@@ -107,7 +107,13 @@ pub(super) fn edge_resolver<'a>(
                     let ends = edge.ends.as_ref().and_then(|ends| {
                         Some([vertex_point(&ends.start)?, vertex_point(&ends.end)?])
                     });
-                    Witness::of_edge(edge, Some(curve), ends)?.point.map(point)
+                    let construction = curve
+                        .geometry
+                        .procedural_construction()
+                        .and_then(|id| records.procedural_curves(id.as_str()));
+                    Witness::of_edge(edge, Some(curve), construction, ends)?
+                        .point
+                        .map(point)
                 }
                 None => None,
             },

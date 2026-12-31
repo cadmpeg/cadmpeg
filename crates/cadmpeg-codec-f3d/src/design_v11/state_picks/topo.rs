@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::{
-    Curve, InlineCurve, InlineSurface, SolvedSurfaceGeometry, SurfaceGeometry,
+    Curve, InlineCurve, InlineSurface, ProceduralCurve, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
@@ -43,6 +43,7 @@ pub(super) struct TopoLayer<'a> {
     points: FastMap<&'a str, &'a Point>,
     vertices: FastMap<&'a str, &'a Vertex>,
     curves: FastMap<&'a str, &'a Curve>,
+    procedural_curves: FastMap<&'a str, &'a ProceduralCurve>,
     surfaces: FastMap<&'a str, &'a SurfaceGeometry>,
     edges: FastMap<&'a str, &'a Edge>,
     coedges: FastMap<&'a str, &'a Coedge>,
@@ -58,6 +59,12 @@ impl<'a> TopoLayer<'a> {
             .extend(topology.vertices.iter().map(|row| (row.id.as_str(), row)));
         self.curves
             .extend(topology.curves.iter().map(|row| (row.id.as_str(), row)));
+        self.procedural_curves.extend(
+            topology
+                .procedural_curves
+                .iter()
+                .map(|row| (row.id.as_str(), row)),
+        );
         self.surfaces.extend(
             topology
                 .surfaces
@@ -78,6 +85,7 @@ impl<'a> TopoLayer<'a> {
         self.points.extend(later.points);
         self.vertices.extend(later.vertices);
         self.curves.extend(later.curves);
+        self.procedural_curves.extend(later.procedural_curves);
         self.surfaces.extend(later.surfaces);
         self.edges.extend(later.edges);
         self.coedges.extend(later.coedges);
@@ -164,8 +172,16 @@ impl<'a> TopoIndex<'a> {
             .and_then(|id| self.row(|layer| &layer.curves, id.as_str()))
             .copied();
         let endpoints = self.edge_endpoints(edge, forward);
-        let mut witness =
-            cadmpeg_ir::design::selection::Witness::of_edge(edge_row, curve, endpoints).ok()?;
+        let mut witness = cadmpeg_ir::design::selection::Witness::of_edge(
+            edge_row,
+            curve,
+            curve
+                .and_then(|curve| curve.geometry.procedural_construction())
+                .and_then(|id| self.row(|layer| &layer.procedural_curves, id.as_str()))
+                .copied(),
+            endpoints,
+        )
+        .ok()?;
         if !forward {
             witness.direction = witness.direction.map(UnitVector3::reversed);
         }

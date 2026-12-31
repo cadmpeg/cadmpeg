@@ -6,7 +6,8 @@ use cadmpeg_core::decode::ResourceLimit;
 use crate::design::selection::Witness;
 use crate::eval::edge_sample::{edge_interval, middle};
 use crate::geometry::{
-    Curve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    Curve, InlineSurface, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    SurfaceGeometry,
 };
 use crate::math::Point3;
 use crate::scalar::{FinitePoint3, UnitVector3};
@@ -21,13 +22,16 @@ impl Witness {
     pub fn of_edge(
         edge: &Edge,
         curve: Option<&Curve>,
+        construction: Option<&ProceduralCurve>,
         endpoints: Option<[FinitePoint3; 2]>,
     ) -> Result<Self, ResourceLimit> {
         let mut sample = None;
         if let Some((curve, carrier)) =
-            curve.and_then(|curve| Some((curve, curve.geometry.solved()?)))
+            curve.and_then(|curve| Some((curve, curve.parameter_geometry(construction)?)))
         {
-            if let Some(interval) = edge_interval(edge, curve).filter(|[start, end]| start < end) {
+            if let Some(interval) =
+                edge_interval(edge, curve, construction).filter(|[start, end]| start < end)
+            {
                 sample = middle(carrier, interval)?;
             }
             if let (None, Some(ends)) = (&sample, endpoints) {

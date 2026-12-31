@@ -419,6 +419,13 @@ pub(crate) fn collect_pick_witnesses(
             .rev()
             .map(|(i, item)| (item.id.as_str(), i))
             .collect(),
+        procedural_curves: topology
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .rev()
+            .map(|(i, item)| (item.id.as_str(), i))
+            .collect(),
         surfaces: topology
             .surfaces
             .iter()
@@ -739,6 +746,7 @@ struct WitnessIndex<'a> {
     points: HashMap<&'a str, usize>,
     edges: HashMap<&'a str, usize>,
     curves: HashMap<&'a str, usize>,
+    procedural_curves: HashMap<&'a str, usize>,
     surfaces: HashMap<&'a str, usize>,
     faces: HashMap<&'a str, usize>,
 }
@@ -765,7 +773,11 @@ fn edge_witness(
             .get(id.as_str())
             .map(|&at| &topology.curves[at])
     });
-    let witness = Witness::of_edge(edge, curve, endpoints)?;
+    let construction = curve
+        .and_then(|curve| curve.geometry.procedural_construction())
+        .and_then(|id| lookup.procedural_curves.get(id.as_str()))
+        .map(|&at| &topology.procedural_curves[at]);
+    let witness = Witness::of_edge(edge, curve, construction, endpoints)?;
     Ok((witness != Witness::default()).then_some(witness))
 }
 

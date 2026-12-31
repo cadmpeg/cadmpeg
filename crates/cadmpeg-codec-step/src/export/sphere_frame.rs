@@ -423,8 +423,9 @@ impl Rim {
                 .curve()
                 .and_then(|curve| tables.curves.get(curve.as_str()))
                 .ok_or(NO_POINTS)?;
-            let solved = curve.geometry.solved().ok_or(NO_POINTS)?;
-            let [start, end] = edge_interval(edge, curve).ok_or(NO_POINTS)?;
+            let construction = tables.procedural_curves.get(curve.id.as_str()).copied();
+            let solved = curve.parameter_geometry(construction).ok_or(NO_POINTS)?;
+            let [start, end] = edge_interval(edge, curve, construction).ok_or(NO_POINTS)?;
             let direction = |parameter: f64| {
                 finite_or_refusal(curve_point(admission, solved, parameter))?
                     .and_then(|point| unit(point.get().vector_from(center)))

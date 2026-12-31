@@ -319,7 +319,10 @@ impl<'a> Records<'a> {
         let curve = edge
             .curve()
             .and_then(|id| self.topology.curves(id.as_str()));
-        let mut witness = Witness::of_edge(edge, curve, endpoints)?;
+        let construction = curve
+            .and_then(|curve| curve.geometry.procedural_construction())
+            .and_then(|id| self.topology.procedural_curves(id.as_str()));
+        let mut witness = Witness::of_edge(edge, curve, construction, endpoints)?;
         witness.curves = curve
             .and_then(|curve| curve.geometry.solved())
             .and_then(InlineCurve::from_solved)

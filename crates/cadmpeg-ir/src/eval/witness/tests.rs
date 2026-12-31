@@ -64,7 +64,7 @@ fn assert_witness(witness: &Witness, point: [f64; 3], direction: [f64; 3]) {
 #[test]
 fn an_arc_is_described_by_its_own_middle() {
     let range = Some([FRAC_PI_2, PI]);
-    let witness = Witness::of_edge(&edge(range, OPEN), Some(&curve(circle())), None).unwrap();
+    let witness = Witness::of_edge(&edge(range, OPEN), Some(&curve(circle())), None, None).unwrap();
     let half = FRAC_PI_4.sin();
     assert_witness(
         &witness,
@@ -86,13 +86,14 @@ fn an_arc_of_an_ellipse_is_described_by_a_point_of_the_ellipse() {
         .unwrap(),
     );
     let range = Some([0.0, PI]);
-    let witness = Witness::of_edge(&edge(range, OPEN), Some(&curve(ellipse)), None).unwrap();
+    let witness = Witness::of_edge(&edge(range, OPEN), Some(&curve(ellipse)), None, None).unwrap();
     assert_witness(&witness, [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]);
 }
 
 #[test]
 fn a_closed_edge_without_an_interval_runs_once_around_its_curve() {
-    let witness = Witness::of_edge(&edge(None, CLOSED), Some(&curve(circle())), None).unwrap();
+    let witness =
+        Witness::of_edge(&edge(None, CLOSED), Some(&curve(circle())), None, None).unwrap();
     assert_witness(&witness, [-1.0, 2.0, 3.0], [0.0, -1.0, 0.0]);
 }
 
@@ -100,7 +101,8 @@ fn a_closed_edge_without_an_interval_runs_once_around_its_curve() {
 fn an_open_edge_without_an_interval_has_a_middle_only_on_a_line() {
     let ends = [Point3::new(0.0, 5.0, 0.0), Point3::new(0.0, 1.0, 0.0)]
         .map(|end| FinitePoint3::new(end).unwrap());
-    let arc = Witness::of_edge(&edge(None, OPEN), Some(&curve(circle())), Some(ends)).unwrap();
+    let arc =
+        Witness::of_edge(&edge(None, OPEN), Some(&curve(circle())), None, Some(ends)).unwrap();
     assert_eq!((arc.point, arc.direction), (None, None));
     assert_eq!(arc.endpoints, Some(ends));
 
@@ -118,7 +120,7 @@ fn an_open_edge_without_an_interval_has_a_middle_only_on_a_line() {
     )
     .unwrap();
     let line = curve(SolvedCurveGeometry::Transformed(turned));
-    let witness = Witness::of_edge(&edge(None, OPEN), Some(&line), Some(ends)).unwrap();
+    let witness = Witness::of_edge(&edge(None, OPEN), Some(&line), None, Some(ends)).unwrap();
     assert_witness(&witness, [0.0, 3.0, 0.0], [0.0, 1.0, 0.0]);
 }
 

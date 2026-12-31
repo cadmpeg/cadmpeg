@@ -11,7 +11,6 @@ use cadmpeg_ir::eval::decode::{curve_point, curve_tangent};
 use cadmpeg_ir::eval::edge_range::closes_within_rounding;
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_curve_point_by_id;
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -108,26 +107,12 @@ impl<'ir> CurveChart<'ir> {
     pub(crate) fn new(index: &ModelIndex<'_>, curve: &'ir Curve, body: Placement) -> Measure<Self> {
         // A parameterized tolerant intersection is evaluated on its supports,
         // cache or not.
-        let uncached = match &curve.geometry {
-            CurveGeometry::Procedural {
-                construction,
-                cache,
-            } => {
-                cache.is_none()
-                    || index
-                        .procedural_curves(construction.as_str(), StandardIndex)
-                        .is_some_and(|procedural| {
-                            matches!(
-                                procedural.definition(),
-                                ProceduralCurveDefinition::TolerantIntersection {
-                                    parameterization: Some(_),
-                                    ..
-                                }
-                            )
-                        })
-            }
-            CurveGeometry::Solved(_) => false,
-        };
+        let construction = curve
+            .geometry
+            .procedural_construction()
+            .and_then(|id| index.procedural_curves(id.as_str(), StandardIndex));
+        let uncached = matches!(curve.geometry, CurveGeometry::Procedural { .. })
+            && curve.parameter_geometry(construction).is_none();
         let (kind, placement, shape, nurbs) = match &curve.geometry {
             CurveGeometry::Procedural {
                 cache: Some(cache), ..

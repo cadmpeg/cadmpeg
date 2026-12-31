@@ -121,6 +121,21 @@ impl CompoundCurveConstruction {
 }
 
 impl ProceduralCurveDefinition {
+    /// The parameterization of a tolerant intersection that states one. Its
+    /// supports then give the points and parameters of the curve, and a cache
+    /// does not.
+    #[must_use]
+    pub const fn intersection_parameterization(
+        &self,
+    ) -> Option<&crate::geometry::intersection_curves::TolerantIntersectionParameterization> {
+        match self {
+            Self::TolerantIntersection {
+                parameterization, ..
+            } => parameterization.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The offset to the side of a normal by a constant distance that this
     /// construction states, if it states one.
     #[must_use]
