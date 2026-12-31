@@ -279,3 +279,46 @@ fn exact_coefficients_keep_exact_roots() {
     let roots = real_polynomial_roots(&[6.0, -5.0, 1.0]).expect("finite coefficients");
     assert_eq!(roots, [2.0, 3.0]);
 }
+
+#[test]
+fn a_ball_center_beside_an_elliptic_cone_takes_the_perpendicular_contact() {
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
+    let solved = cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            4.0,
+            0.5,
+            0.3,
+        )
+        .unwrap(),
+    );
+    let surface = cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#cone").unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(solved.clone()),
+    ));
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let center = Point3::new(3.0, 5.0, 2.0);
+    let foot = solved.nearest_point(center).unwrap().get();
+    let expected = cadmpeg_ir::eval::analytic_surface_parameters_solved(&solved, foot).unwrap();
+    crate::test_support::with_decode_context(|ctx| {
+        let budget = crate::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+            ctx,
+            crate::xt::carrier::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
+        );
+        let found = super::super::projected_contact_parameters_with_index_and_budget(
+            &index, &surface, center, 1.0, 0, &budget,
+        )
+        .unwrap()
+        .expect("contact parameters");
+        assert!(
+            (found.u - expected.get().u).abs() < 1e-9 && (found.v - expected.get().v).abs() < 1e-9,
+            "{found:?} {:?}",
+            expected.get()
+        );
+    });
+}

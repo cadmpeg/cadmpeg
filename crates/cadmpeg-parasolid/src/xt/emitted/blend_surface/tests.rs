@@ -692,3 +692,31 @@ fn seed_ranges_returns_empty_for_degenerate_extent_without_dividing_by_zero() {
     };
     assert!(solver.seed_ranges([0.0, 0.0]).is_empty());
 }
+
+#[test]
+fn a_ball_touches_a_placed_cylinder() {
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .unwrap(),
+    );
+    let shift = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    let placed = SolvedSurfaceGeometry::Transformed(
+        cadmpeg_ir::geometry::PlacedSurface::try_new(Box::new(cylinder), shift).unwrap(),
+    );
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let (contact, _) = super::foot(&ctx, &placed, [13.0, 0.0, 1.0], None, &mut None)
+        .expect("admitted")
+        .expect("a contact");
+    assert!((contact[0] - 12.0).abs() < 1e-12, "{contact:?}");
+}

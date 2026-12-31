@@ -484,3 +484,78 @@ fn hoisted_elliptic_cone_keeps_latched_nappe_past_apex() {
         "obtuse fallback Cone arm must keep the latched Positive nappe: got {foot_obtuse:?}"
     );
 }
+
+fn axis_frame() -> (cadmpeg_ir::math::Vector3, cadmpeg_ir::math::Vector3) {
+    (
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+    )
+}
+
+#[test]
+fn a_placed_analytic_surface_has_a_foot() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry};
+    let (axis, reference) = axis_frame();
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), axis, reference, 2.0).unwrap(),
+    );
+    let shift = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    let placed = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+        PlacedSurface::try_new(Box::new(cylinder), shift).unwrap(),
+    ));
+    let (foot, normal) = super::analytic_surface_foot(&placed, Point3::new(13.0, 0.0, 1.0))
+        .expect("a rigid placement keeps the foot");
+    assert!(foot.distance(Point3::new(12.0, 0.0, 1.0)) < 1e-12);
+    assert!((normal.x - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn a_foot_on_a_spindle_torus_is_on_the_nearer_sheet() {
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let (axis, reference) = axis_frame();
+    let solved = SolvedSurfaceGeometry::Torus(
+        TorusSurface::try_new(Point3::new(0.0, 0.0, 0.0), axis, reference, 1.0, 2.0).unwrap(),
+    );
+    let surface = SurfaceGeometry::Solved(solved.clone());
+    for point in [
+        Point3::new(0.2, 0.0, 1.5),
+        Point3::new(0.5, 0.0, 0.3),
+        Point3::new(-0.1, 0.2, -1.0),
+    ] {
+        let nearest = solved.nearest_point(point).expect("nearest").get();
+        let (foot, _) = super::analytic_surface_foot(&surface, point).expect("foot");
+        assert!(
+            (foot.distance(point) - nearest.distance(point)).abs() < 1e-9,
+            "{point:?}: {foot:?} {nearest:?}"
+        );
+    }
+}
+
+#[test]
+fn a_point_within_rounding_of_an_axis_or_center_has_no_foot() {
+    use cadmpeg_ir::geometry::analytic::{CylinderSurface, SphereSurface};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let (axis, reference) = axis_frame();
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(origin, axis, reference, 5.0).unwrap(),
+    ));
+    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(Point3::new(10.0, 0.0, 0.0), axis, reference, 5.0).unwrap(),
+    ));
+    assert_eq!(
+        super::analytic_surface_foot(&cylinder, Point3::new(1.0e-15, 0.0, 1.0)),
+        None
+    );
+    assert_eq!(
+        super::analytic_surface_foot(&sphere, Point3::new(10.0, 1.0e-15, 0.0)),
+        None
+    );
+}
