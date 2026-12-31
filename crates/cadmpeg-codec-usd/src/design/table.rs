@@ -902,7 +902,7 @@ pub(crate) fn put_stations(
                 Dimension::Literal(Fraction::new(*station)?),
                 Some(Dimension::Literal(NonNegativeLength::new(*radius)?)),
             );
-            serde_json::to_value(station).ok()
+            cadmpeg_core::serde_erase::json::to_value(station).ok()
         })
         .collect::<Option<Vec<_>>>()
     else {
