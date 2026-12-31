@@ -14,8 +14,8 @@ use super::super::feature_history::dimensions::{
 };
 use super::axis::SectionAxis;
 use super::equations_coordinate::{
-    approximately_equal, solve_section_coordinate_equations, SectionCoordinateEquation,
-    SectionCoordinateVariable,
+    approximately_equal, solve_section_coordinate_components, solve_section_coordinate_equations,
+    SectionCoordinateEquation, SectionCoordinateVariable,
 };
 use super::equations_scalar::next_connected_component;
 use super::radii::section_relation_length_dimension;
@@ -260,7 +260,7 @@ fn append_reference_line_evidence(
 /// The equations that are already there have priority. A direction or a
 /// reference line that disagrees with the fixed coordinate of its line, and an
 /// equation that disagrees with stored coordinates or that belongs to a group of
-/// coordinates that loses a solved value, is left out with a loss.
+/// coordinates that such equations make contradictory, is left out with a loss.
 pub(super) fn append_line_evidence(
     ctx: &DecodeContext<'_>,
     definition: &FeatureDefinition,
@@ -291,8 +291,11 @@ pub(super) fn append_line_evidence(
     Ok(())
 }
 
-/// Append the equations of `evidence` that take no value from the solution of
-/// `equations`, and return the other ones.
+/// Append the equations of `evidence` that bring no contradiction into the
+/// connected groups of `equations`, and return the other ones.
+///
+/// A group whose equations contradict each other loses its solved values, also
+/// the values that a later constraint would solve.
 fn append_consistent_equations(
     ctx: &DecodeContext<'_>,
     evidence: Vec<SectionCoordinateEquation>,
@@ -305,22 +308,16 @@ fn append_consistent_equations(
     let (mut withdrawn, evidence): (Vec<_>, Vec<_>) = evidence
         .into_iter()
         .partition(|equation| contradicts_stored(equation, stored_coordinates));
-    let solved = solve_section_coordinate_equations(ctx, equations, stored_coordinates)?;
+    let before = solve_section_coordinate_components(ctx, equations, stored_coordinates)?;
     let established = equations.len();
     equations.extend(evidence.iter().cloned());
-    let extended = solve_section_coordinate_equations(ctx, equations, stored_coordinates)?;
-    let mut lost = BTreeSet::new();
-    for (&point, coordinates) in &solved {
-        for (axis, value) in SectionAxis::ALL.into_iter().zip(coordinates) {
-            let kept = extended
-                .get(&point)
-                .and_then(|coordinates| coordinates[axis.index()]);
-            if value.is_some() && kept.is_none() {
-                lost.insert((point, axis));
-            }
-        }
-    }
-    if !lost.is_empty() {
+    let after = solve_section_coordinate_components(ctx, equations, stored_coordinates)?;
+    let mut added = after
+        .contradicted
+        .difference(&before.contradicted)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    if !added.is_empty() {
         let mut adjacency = BTreeMap::<SectionCoordinateVariable, BTreeSet<_>>::new();
         for equation in equations.iter() {
             for &variable in equation.terms.keys() {
@@ -331,7 +328,7 @@ fn append_consistent_equations(
             }
         }
         let mut contradicted = BTreeSet::new();
-        while let Some(component) = next_connected_component(&mut lost, |variable| {
+        while let Some(component) = next_connected_component(&mut added, |variable| {
             adjacency.get(variable).into_iter().flatten().copied()
         }) {
             contradicted.extend(component);

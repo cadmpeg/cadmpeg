@@ -6,9 +6,15 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::axis::SectionAxis;
 use super::super::coordinates::resolved_section_coordinates_with_losses;
+use super::super::equations_coordinate::{
+    solve_section_coordinate_equations, SectionCoordinateEquation,
+};
 use super::super::radii::resolved_section_radii;
 use super::super::skamp::section_segment_rows;
-use super::{line_evidence, section_line_direction, stated_differences, LineDirection};
+use super::{
+    append_consistent_equations, line_evidence, section_line_direction, stated_differences,
+    LineDirection,
+};
 use crate::feature::definitions::test_support::{replace_points, with_points};
 use crate::feature::definitions::{
     FeatureCircleSegment, FeatureDefinition, FeatureRelation, FeatureRelationTable,
@@ -547,6 +553,65 @@ fn a_reference_line_does_not_remove_a_coordinate_that_a_relation_gives() {
             vec![&CreoLossCode::SectionLineEvidenceContradiction.kind(); usize::from(contradicted)]
         );
     }
+}
+
+#[test]
+fn reference_lines_that_disagree_with_each_other_give_no_coordinate() {
+    for (second, expected) in [(2.0, [Some(2.0), None]), (3.0, [None; 2])] {
+        let mut definition = referenced_line(
+            [Some(0), Some(1), Some(0)],
+            SectionReferenceSegment::ExternalId(7),
+            [[2.0, -100.0], [2.0, 100.0]],
+        );
+        let section = definition.section_3d.as_mut().expect("placement");
+        let ReferencePlanes::Positional(rows) = &mut section.reference_planes else {
+            panic!("positional reference rows");
+        };
+        let row = FeatureSectionReferencePlane {
+            line: Some(FeatureSectionReferenceLine {
+                segment: SectionReferenceSegment::ExternalId(7),
+                ends: [[second, -100.0], [second, 100.0]],
+            }),
+            ..rows[0].clone()
+        };
+        rows.push(row);
+        let (point, losses) = second_point(&definition);
+        assert_eq!(point, expected);
+        assert_line_losses(&losses, expected == [None; 2]);
+    }
+}
+
+#[test]
+fn withdrawn_line_evidence_leaves_its_group_open_for_other_constraints() {
+    let value = |point, value| SectionCoordinateEquation::point_value(point, SectionAxis::U, value);
+    let equal = |first, second| {
+        SectionCoordinateEquation::point_difference(first, second, SectionAxis::U, 0.0)
+    };
+    let stored = BTreeMap::new();
+    crate::decode::with_service_context(|ctx| {
+        let mut equations = vec![equal(1, 2)];
+        let evidence = vec![value(1, 2.0), value(2, 3.0), value(3, 4.0)];
+        let withdrawn = append_consistent_equations(ctx, evidence, &stored, &mut equations)
+            .expect("section solve");
+        assert_eq!((withdrawn.len(), equations.len()), (2, 2));
+        equations.push(value(1, 5.0));
+        let solved =
+            solve_section_coordinate_equations(ctx, &equations, &stored).expect("section solve");
+        assert_eq!(
+            solved,
+            BTreeMap::from([
+                (1, [Some(5.0), None]),
+                (2, [Some(5.0), None]),
+                (3, [Some(4.0), None]),
+            ])
+        );
+
+        let mut equations = vec![value(1, 1.0), value(1, 2.0)];
+        let withdrawn =
+            append_consistent_equations(ctx, vec![equal(1, 3)], &stored, &mut equations)
+                .expect("section solve");
+        assert_eq!((withdrawn.len(), equations.len()), (1, 2));
+    });
 }
 
 #[test]

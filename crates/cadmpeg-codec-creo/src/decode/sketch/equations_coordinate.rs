@@ -1001,6 +1001,23 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
     equations: &[SectionCoordinateEquation],
     stored_coordinates: &BTreeMap<SectionCoordinateVariable, f64>,
 ) -> Result<BTreeMap<u32, [Option<f64>; 2]>, CodecError> {
+    solve_section_coordinate_components(ctx, equations, stored_coordinates)
+        .map(|solution| solution.points)
+}
+
+/// The solution of a set of section coordinate equations.
+pub(super) struct SectionCoordinateSolution {
+    pub(super) points: BTreeMap<u32, [Option<f64>; 2]>,
+    /// Each coordinate of each connected group whose equations contradict each
+    /// other. Only its stored value, if any, is in `points`.
+    pub(super) contradicted: BTreeSet<SectionCoordinateVariable>,
+}
+
+pub(super) fn solve_section_coordinate_components(
+    ctx: &DecodeContext<'_>,
+    equations: &[SectionCoordinateEquation],
+    stored_coordinates: &BTreeMap<SectionCoordinateVariable, f64>,
+) -> Result<SectionCoordinateSolution, CodecError> {
     let (variables, indices) = admitted_coordinate_variables(
         equations
             .iter()
@@ -1033,6 +1050,7 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
         }
     }
     let mut solved = BTreeMap::<SectionCoordinateVariable, f64>::new();
+    let mut contradicted = BTreeSet::new();
     let mut remaining = section_remaining_variables(variables.len());
     while let Some(component) = next_connected_component(&mut remaining, |variable| {
         adjacency[*variable].iter().copied()
@@ -1069,6 +1087,7 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
         else {
             for global in columns {
                 let variable = variables[global];
+                contradicted.insert(variable);
                 if let Some(value) = stored_coordinates.get(&variable) {
                     insert_solved_coordinate(&mut solved, variable, *value);
                 }
@@ -1087,7 +1106,10 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
         };
         values[coordinate.index()] = Some(value);
     }
-    Ok(points)
+    Ok(SectionCoordinateSolution {
+        points,
+        contradicted,
+    })
 }
 
 #[cfg(test)]

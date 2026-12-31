@@ -4894,7 +4894,8 @@ the Euclidean distance between the joined loci. A type-zero relation with sign
 zero states an equality, with every operand-vector form. It has no distance and
 no dimension: its `dimtab_ptr` selector is zero or `f6`, and a selector of zero
 does not name the first dimension. When it replays no orientation incidence as
-stated below, it stays native without a dimensional parameter. A nonempty incidence without
+stated below, it stays native without a dimensional parameter. Of the relations
+that state a distance, a nonempty incidence without
 exactly two resolved loci remains an entity-level distance. A non-linear or
 schema-defined selected dimension does not define a neutral distance. The more
 specific operand-vector and `verhor` forms below refine that distance to
@@ -4958,8 +4959,9 @@ states the axis: `[0,0,0,0]` selects section `u` and `[1,1,0,1]` selects section
 `f6` states `second-first=-value`, where `value` is the value of the selected
 dimension. Sign zero states `second-first=0`; its dimension selector selects no
 distance, as in every type-zero relation with sign zero. The form
-`c=[15,16,15,24]` with sign zero and no dimension states the same equality. A row of a dimension table that misses a declared
-dimension supplies no value. Rows that state different differences for the same
+`c=[15,16,15,24]` with sign zero and no dimension states the same equality.
+A row of a dimension table that misses a declared dimension supplies no value.
+Rows that state different differences for the same
 point pair and axis define no solved coordinate. A row that names one point two
 times states no difference.
 
@@ -8055,6 +8057,8 @@ direction to the decoder.
 The other section rows have priority over a line direction and over the saved
 line of a section reference. A direction or a saved line that contradicts them
 supplies no coordinate and charges `section.line-evidence-contradiction`.
+Directions and saved lines that contradict each other supply no coordinate
+either and charge the same loss.
 When `verhor` or an orientation incidence fixes a coordinate of the line, a
 direction that fixes the other coordinate, or that is oblique, is a
 contradiction. A direction that fixes the same coordinate adds nothing. A saved
