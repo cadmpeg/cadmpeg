@@ -138,6 +138,7 @@ struct Counters {
     non_rigid_text_matrices: usize,
     non_rigid_picture_matrices: usize,
     extra_matrices: usize,
+    palette_drops: usize,
     undecoded_texts: usize,
     other_config_dim_texts: usize,
     other_config_node_texts: usize,
@@ -909,6 +910,11 @@ impl Projector<'_, '_> {
             collected.assumed_encoding,
             "assumed encoding count overflow",
         )?;
+        bump_by(
+            &mut self.counters.palette_drops,
+            collected.palette_drops,
+            "annotation palette drop count overflow",
+        )?;
         let plane_normal = collected.r_normal.or(normal_opt);
         let text_lines: Vec<String> = collected
             .texts
@@ -1646,6 +1652,12 @@ impl Projector<'_, '_> {
                 c.assumed_encoding
             )));
         }
+        if c.palette_drops > 0 {
+            losses.push(EdrawingsLossCode::AnnotationColourUnresolved.note(format!(
+                "{} indexed annotation text colour records referenced a missing or out-of-range colour map and were dropped",
+                c.palette_drops
+            )));
+        }
         if c.unattached_node_properties > 0 {
             losses.push(EdrawingsLossCode::PropertyNotTransferred.note(format!(
                 "{} node metadata properties had no emitted occurrence and were not attached to the root product",
@@ -2053,22 +2065,23 @@ fn apply_dim_style(
     unit_scale: f64,
     state: &mut DimInherit,
     text_font: &mut DecodedFont,
-) -> bool {
+    palette_drops: &mut usize,
+) -> Result<bool, CodecError> {
     let mut dummy_line_rgb = None;
     match kind {
         RecordKind::TextFont(span) => {
             if let Some(Record::TextFont(font)) = tree.parse_record(span) {
                 apply_text_font(&font, version, unit_scale, text_font);
             }
-            true
+            Ok(true)
         }
         RecordKind::TextAlignment(byte) => {
             state.text_align = decode_alignment(byte);
-            true
+            Ok(true)
         }
         RecordKind::Colour { mask, rgb } => {
             apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb);
-            true
+            Ok(true)
         }
         RecordKind::ColourMap(span) => {
             if let Some(Record::ColourMap {
@@ -2081,17 +2094,23 @@ fn apply_dim_style(
                     state.colour_map = Some(Rc::from(table));
                 }
             }
-            true
+            Ok(true)
         }
         RecordKind::ColourByIndex { mask, index } => {
-            if let Some(table) = state.colour_map.as_deref() {
-                if let Some(&rgb) = table.get(usize::from(index)) {
-                    apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb);
+            match state
+                .colour_map
+                .as_deref()
+                .and_then(|table| table.get(usize::from(index)))
+            {
+                Some(&rgb) => apply_colour(mask, rgb, &mut dummy_line_rgb, &mut state.text_rgb),
+                None if super::drawings::colour_targets(mask).1 => {
+                    bump(palette_drops, "annotation palette drop count overflow")?;
                 }
+                None => {}
             }
-            true
+            Ok(true)
         }
-        _ => false,
+        _ => Ok(false),
     }
 }
 
@@ -2147,7 +2166,8 @@ fn collect_dim_subtree(
                 unit_scale,
                 &mut state,
                 &mut out.text_font,
-            )
+                &mut out.palette_drops,
+            )?
         {
             continue;
         }
@@ -2618,6 +2638,7 @@ struct DimCollect {
     undecoded_texts: usize,
     non_rigid_matrices: usize,
     extra_matrices: usize,
+    palette_drops: usize,
 }
 
 impl DimCollect {

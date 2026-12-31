@@ -165,9 +165,7 @@ fn named_integer(mut view: View<'_>, header: &[u8]) -> Option<Integer> {
             .checked_add(offset)?
             .checked_add(header.len())?,
     )?;
-    if view.unread().first() == Some(&0xf1) {
-        view.skip(1)?;
-    }
+    crate::psb::consume_if(&mut view, 0xf1)?;
     integer(&mut view)
 }
 
@@ -176,9 +174,7 @@ fn named_attribute_count(mut view: View<'_>) -> Option<usize> {
     let hits = find_iter(view.window(), LABEL);
     let offset = cadmpeg_core::decode::exactly_one(hits)?;
     view.seek(view.start().checked_add(offset)?.checked_add(LABEL.len())?)?;
-    if view.unread().first() == Some(&0xf1) {
-        view.skip(1)?;
-    }
+    crate::psb::consume_if(&mut view, 0xf1)?;
     expect(&mut view, b"\xf8")?;
     let count = integer(&mut view)?.value()?;
     Some(view.counted(u64::from(count), 1)?.get())

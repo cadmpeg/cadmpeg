@@ -31,20 +31,14 @@ pub(crate) fn parameters(payload: &[u8], owner: u32) -> Option<Vec<(String, Valu
         .map_or(payload.len(), |(start, _, _)| *start);
     let mut view = View::over_retained(payload.get(..end)?);
     view.seek(*start)?;
-    if view.unread().first() == Some(&0xf7) {
-        view.skip(1)?;
-        psb::complete_compact(&mut view)?;
-    }
+    psb::skip_class_ref(&mut view, psb::complete_compact)?;
     let header = psb::array_header(&mut view, psb::complete_compact).ok()?;
     let mut parameters = Vec::<(String, Value)>::new();
     while parameters.len() < header.count.get() {
         let relative = view.unread().iter().position(|byte| *byte == 0xe3)?;
         view.skip(relative.checked_add(1)?)?;
         let mut row = view;
-        if row.unread().first() == Some(&0xf7) {
-            row.skip(1)?;
-            psb::complete_compact(&mut row)?;
-        }
+        psb::skip_class_ref(&mut row, psb::complete_compact)?;
         let Some(length) = row.unread().iter().take(256).position(|byte| *byte == 0) else {
             continue;
         };
@@ -84,9 +78,8 @@ fn value(view: &mut View<'_>) -> Option<Value> {
     };
     if view.unread().starts_with(label) {
         view.skip(label.len())?;
-    } else if view.unread().first() == Some(&0xf7) {
-        view.skip(1)?;
-        psb::complete_compact(view)?;
+    } else {
+        psb::skip_class_ref(view, psb::complete_compact)?;
     }
     let head = view.u8()?;
     if class == 0x35 {
