@@ -14,7 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 pub(super) mod construction_records;
-use construction_records::unique_offset_data_block_id;
+use construction_records::{input_store_data_block_id, unique_offset_data_block_id};
 
 pub(super) mod delete;
 pub(super) mod draft;
@@ -5619,11 +5619,9 @@ pub(super) fn feature_datum_csys_constructions(
             let Some(field) = field.relocate(entry_offset) else {
                 return Ok(None);
             };
-            let Some(frame) = field.resolve(|index| {
-                let data_block = unique_offset_data_block_id(&indexed, index)?;
-                (crate::container::OffsetBlockId::store(&data_block) == Some(input_prefix))
-                    .then_some(data_block)
-            }) else {
+            let Some(frame) =
+                field.resolve(|index| input_store_data_block_id(&indexed, input_prefix, index))
+            else {
                 return Ok(None);
             };
             Ok(Some(FeatureDatumCsysConstruction {
@@ -7207,15 +7205,14 @@ pub(super) fn offset_store_named_points(
             let first_source = crate::om::checked_relocate(entry_offset, first_record.offset)
                 .ok_or_else(|| CodecError::malformed("NX named point source offset overflows"))?;
             let value_source_offset = |payload_offset: usize| {
-                let mut relative = payload_offset;
-                for record in records {
-                    if relative < record.bytes.len() {
-                        return crate::om::checked_relocate(entry_offset, record.offset)
-                            .and_then(|base| crate::om::checked_relocate(base, relative));
-                    }
-                    relative = relative.checked_sub(record.bytes.len())?;
-                }
-                None
+                let (index, delta) = joined_payload::fragment_position(
+                    records
+                        .iter()
+                        .map(|record| cadmpeg_core::decode::u64_from_index(record.bytes.len())),
+                    cadmpeg_core::decode::u64_from_index(payload_offset),
+                )?;
+                crate::om::checked_relocate(entry_offset, records.get(index)?.offset)?
+                    .checked_add(delta)
             };
             let [Some(first), Some(second)] = point.values.map(|value| {
                 value_source_offset(value.offset).map(|source_offset| FeatureBinary64ScalarToken {
@@ -7387,29 +7384,30 @@ pub(super) fn feature_sketch_point_uses(
     named_points: &[OffsetStoreNamedPoint],
     block_uses: &[FeatureSketchNamedPointBlockUse],
 ) -> Vec<FeatureSketchPointUse> {
+    let points_by_id = super::attach::index_last_by_id(named_points, |point| point.id.as_str());
+    let groups_by_operation = surface_allocation::group_by_operation(point_groups, |group| {
+        group.operation_label.as_str()
+    });
+    let mut uses_by_point = group_pairs(block_uses.iter().map(|block_use| {
+        (
+            (
+                block_use.operation_label.as_str(),
+                block_use.named_point.as_str(),
+            ),
+            block_use,
+        )
+    }));
     let mut uses = Vec::new();
-    for (block_use_index, block_use) in block_uses.iter().enumerate() {
-        if block_uses[..block_use_index].iter().any(|earlier| {
-            earlier.operation_label == block_use.operation_label
-                && earlier.named_point == block_use.named_point
-        }) {
-            continue;
-        }
-
-        let Some(named_point) = named_points
-            .iter()
-            .rev()
-            .find(|point| point.id == block_use.named_point)
-        else {
+    for block_use in block_uses {
+        let Some(mut point_block_uses) = uses_by_point.remove(&(
+            block_use.operation_label.as_str(),
+            block_use.named_point.as_str(),
+        )) else {
             continue;
         };
-        let mut point_block_uses = block_uses
-            .iter()
-            .filter(|candidate| {
-                candidate.operation_label == block_use.operation_label
-                    && candidate.named_point == block_use.named_point
-            })
-            .collect::<Vec<_>>();
+        let Some(named_point) = points_by_id.get(block_use.named_point.as_str()) else {
+            continue;
+        };
         point_block_uses.sort_by(|left, right| {
             (left.reference_ordinal, left.source_offset, left.id.as_str()).cmp(&(
                 right.reference_ordinal,
@@ -7417,9 +7415,14 @@ pub(super) fn feature_sketch_point_uses(
                 right.id.as_str(),
             ))
         });
-        let Some(point_group) = crate::om::unique_candidate(point_groups.iter().filter(|group| {
-            group.operation_label == block_use.operation_label && group.name == named_point.name
-        })) else {
+        let Some(point_group) = crate::om::unique_candidate(
+            groups_by_operation
+                .get(block_use.operation_label.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|group| group.name == named_point.name),
+        ) else {
             continue;
         };
         if point_group

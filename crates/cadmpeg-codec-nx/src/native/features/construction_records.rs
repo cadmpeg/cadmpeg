@@ -1512,6 +1512,20 @@ pub(super) fn unique_offset_data_block_id(
         .map(|section_ordinal| format_offset_data_block_id(section_ordinal, object_index))
 }
 
+/// The block that `object_index` names, when it lies in the operation's input store.
+pub(super) fn input_store_data_block_id(
+    indexed: &[(
+        crate::container::entry_ref::EntryRef<'_>,
+        crate::om::IndexedSection<'_>,
+    )],
+    input_prefix: &str,
+    object_index: u32,
+) -> Option<String> {
+    unique_offset_data_block_id(indexed, object_index).filter(|data_block| {
+        crate::container::OffsetBlockId::store(data_block) == Some(input_prefix)
+    })
+}
+
 pub(super) fn format_offset_data_block_id(section_ordinal: usize, object_index: u32) -> String {
     crate::container::OffsetBlockId::mint(
         section_ordinal,

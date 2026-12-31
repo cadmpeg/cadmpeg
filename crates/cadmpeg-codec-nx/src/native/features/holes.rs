@@ -998,6 +998,8 @@ pub(in crate::native) fn feature_simple_hole_construction_groups(
         )>,
     >::new();
     let mut ambiguous_groups = BTreeSet::<([&str; 2], [&str; 2])>::new();
+    let lanes_by_operation =
+        super::surface_allocation::group_by_operation(lanes, |lane| lane.operation_label.as_str());
     for reference in references {
         let key = (
             reference
@@ -1011,16 +1013,16 @@ pub(in crate::native) fn feature_simple_hole_construction_groups(
                 .each_ref()
                 .map(|reference| reference.data_block.as_str()),
         );
-        let mut matching_lanes = lanes
-            .iter()
-            .filter(|lane| lane.operation_label == reference.operation_label);
-        let lane = match (matching_lanes.next(), matching_lanes.next()) {
-            (Some(lane), None) => lane,
-            (Some(_), Some(_)) => {
+        let lane = match lanes_by_operation
+            .get(reference.operation_label.as_str())
+            .map(Vec::as_slice)
+        {
+            Some([lane]) => *lane,
+            Some(_) => {
                 ambiguous_groups.insert(key);
                 continue;
             }
-            _ => continue,
+            None => continue,
         };
         grouped.entry(key).or_default().push((reference, lane));
     }

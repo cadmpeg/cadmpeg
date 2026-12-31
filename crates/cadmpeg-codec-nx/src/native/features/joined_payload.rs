@@ -42,15 +42,6 @@ impl JoinedPayload {
         &self.bytes
     }
 
-    fn source_spans(&self) -> impl Iterator<Item = (u64, u64, u64)> + '_ {
-        // `from_source` checks that cumulative span lengths fit in `u64`.
-        self.sources.iter().scan(0_u64, |at, span| {
-            let start = *at;
-            *at = (*at).checked_add(span.byte_len)?;
-            Some((start, span.byte_len, span.source_offset))
-        })
-    }
-
     pub(super) fn source_offset_at(&self, index: usize) -> Option<u64> {
         self.source_offset(u64_from_index(index))
     }
@@ -71,15 +62,24 @@ impl JoinedPayload {
     }
 
     pub(super) fn source_offset(&self, relative: u64) -> Option<u64> {
-        self.source_spans().find_map(|(start, length, source)| {
-            let delta = relative.checked_sub(start)?;
-            if delta < length {
-                source.checked_add(delta)
-            } else {
-                None
-            }
-        })
+        let (index, delta) =
+            fragment_position(self.sources.iter().map(|span| span.byte_len), relative)?;
+        self.sources.get(index)?.source_offset.checked_add(delta)
     }
+}
+
+/// The fragment that holds position `relative` of the joined bytes, and the position in it.
+pub(super) fn fragment_position(
+    lengths: impl IntoIterator<Item = u64>,
+    mut relative: u64,
+) -> Option<(usize, u64)> {
+    for (index, length) in lengths.into_iter().enumerate() {
+        if relative < length {
+            return Some((index, relative));
+        }
+        relative = relative.checked_sub(length)?;
+    }
+    None
 }
 
 #[cfg(test)]

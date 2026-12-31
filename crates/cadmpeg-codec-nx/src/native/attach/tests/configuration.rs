@@ -308,7 +308,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             (None, None),
             &SketchSources {
                 point_uses: &[&point_use],
-                point_groups: std::slice::from_ref(&group),
+                point_groups: &[&group],
                 points: &[],
                 payload_scalars: &[],
                 fixed_points: &[],
@@ -334,7 +334,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             (None, None),
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
-                point_groups: std::slice::from_ref(&group),
+                point_groups: &[&group],
                 points: &[],
                 payload_scalars: &[],
                 fixed_points: &[],
@@ -384,7 +384,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             (None, None),
             &SketchSources {
                 point_uses: &[&point_use],
-                point_groups: std::slice::from_ref(&group),
+                point_groups: &[&group],
                 points: &[],
                 payload_scalars: &[],
                 fixed_points: &[&fixed_a, &fixed_a, &fixed_b],
@@ -461,7 +461,7 @@ fn attach_sketch_graph_duplicate_point_use_preserves_other_group() {
         (None, None),
         &SketchSources {
             point_uses: &[&use_a, &use_a, &use_b],
-            point_groups: &[group_a, group_b],
+            point_groups: &[&group_a, &group_b],
             points: &[],
             payload_scalars: &[],
             fixed_points: &[],

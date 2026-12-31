@@ -1452,6 +1452,11 @@ fn attach_feature_operations(
             .iter()
             .map(|pair| (pair.operation_label.as_str(), pair)),
     );
+    let sketch_point_groups_by_operation = group_pairs(
+        sketch_point_groups
+            .iter()
+            .map(|group| (group.operation_label.as_str(), group)),
+    );
     let sketch_fixed_points_by_operation = group_pairs(
         sketch_fixed_points
             .iter()
@@ -2215,7 +2220,9 @@ fn attach_feature_operations(
                         point_uses: sketch_point_uses_by_operation
                             .get(label.id.as_str())
                             .map_or([].as_slice(), Vec::as_slice),
-                        point_groups: sketch_point_groups,
+                        point_groups: sketch_point_groups_by_operation
+                            .get(label.id.as_str())
+                            .map_or([].as_slice(), Vec::as_slice),
                         points: sketch_points,
                         payload_scalars: sketch_payload_scalars,
                         fixed_points: sketch_fixed_points_by_operation
@@ -2901,31 +2908,10 @@ fn attach_sketch_graph(
     stream: &cadmpeg_ir::annotations::StreamHandle,
     losses: &mut Vec<LossNote>,
 ) -> Option<SketchRecord> {
-    let mut operation_groups = Vec::new();
-    for group in sources
-        .point_groups
-        .iter()
-        .filter(|group| group.operation_label == label.id)
-    {
-        operation_groups.push(group);
-    }
-    let mut operation_fixed_points = Vec::new();
-    for &point in sources
-        .fixed_points
-        .iter()
-        .filter(|point| point.operation_label == label.id)
-    {
-        operation_fixed_points.push(point);
-    }
+    let operation_groups = sources.point_groups;
+    let operation_fixed_points = sources.fixed_points;
     if operation_groups.is_empty() {
-        let mut coordinate_pairs = Vec::new();
-        for &pair in sources
-            .coordinate_pairs
-            .iter()
-            .filter(|pair| pair.operation_label == label.id)
-        {
-            coordinate_pairs.push(pair);
-        }
+        let coordinate_pairs = sources.coordinate_pairs;
         if coordinate_pairs.is_empty() && operation_fixed_points.is_empty() {
             return None;
         }
@@ -2934,7 +2920,7 @@ fn attach_sketch_graph(
         let mut pair_ids = BTreeSet::new();
         let mut pair_entity_keys = BTreeSet::new();
         let mut pair_ordinals = BTreeSet::new();
-        for pair in coordinate_pairs {
+        for &pair in coordinate_pairs {
             if !pair_ids.insert(pair.id.as_str())
                 || !pair_ordinals.insert((pair.payload.id(), pair.ordinal))
             {
@@ -2964,7 +2950,7 @@ fn attach_sketch_graph(
                 source_offset: pair.source_offset,
             });
         }
-        let (fixed, fixed_contradictions) = fixed_point_entities(label, &operation_fixed_points)?;
+        let (fixed, fixed_contradictions) = fixed_point_entities(label, operation_fixed_points)?;
         contradictions = contradictions.checked_add(fixed_contradictions)?;
         entities.extend(fixed);
         if contradictions != 0 {
@@ -2988,7 +2974,7 @@ fn attach_sketch_graph(
     }
     let mut groups_by_id =
         BTreeMap::<&str, Option<&crate::native::features::FeatureSketchPointGroup>>::new();
-    for &group in &operation_groups {
+    for &group in operation_groups {
         cadmpeg_core::decode::insert_unique(&mut groups_by_id, group.id.as_str(), group);
     }
     let mut point_uses_by_group =
@@ -3021,7 +3007,7 @@ fn attach_sketch_graph(
         cadmpeg_core::decode::insert_unique(&mut scalars_by_id, scalar.id.as_str(), scalar);
     }
     let mut entities = Vec::new();
-    for group in operation_groups {
+    for &group in operation_groups {
         if groups_by_id
             .get(group.id.as_str())
             .copied()
@@ -3068,7 +3054,7 @@ fn attach_sketch_graph(
             source_offset,
         });
     }
-    let (fixed, fixed_contradictions) = fixed_point_entities(label, &operation_fixed_points)?;
+    let (fixed, fixed_contradictions) = fixed_point_entities(label, operation_fixed_points)?;
     contradictions = contradictions.checked_add(fixed_contradictions)?;
     entities.extend(fixed);
     if contradictions != 0 {
@@ -3137,7 +3123,7 @@ fn note_sketch(
 
 struct SketchSources<'a> {
     point_uses: &'a [&'a crate::native::features::FeatureSketchPointUse],
-    point_groups: &'a [crate::native::features::FeatureSketchPointGroup],
+    point_groups: &'a [&'a crate::native::features::FeatureSketchPointGroup],
     points: &'a [crate::native::features::FeatureSketchPoint],
     payload_scalars: &'a [crate::native::features::FeaturePayloadScalar],
     fixed_points: &'a [&'a crate::native::features::FeatureSketchFixedPoint],

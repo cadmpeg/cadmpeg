@@ -4,7 +4,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
-    collect_operation_records, unique_offset_data_block_id, DatumPlaneBlockLane, OperationStores,
+    collect_operation_records, input_store_data_block_id, DatumPlaneBlockLane, OperationStores,
 };
 use crate::container::Container;
 use crate::om::compact::CompactIndexAtom;
@@ -97,11 +97,7 @@ pub(in crate::native) fn feature_datum_plane_headers(
             };
             let branch = branch.map(|branch| {
                 let resolved = stores.unique(&operation_label).and_then(|input_prefix| {
-                    branch.resolve(|index| {
-                        unique_offset_data_block_id(&indexed, index).filter(|data_block| {
-                            crate::container::OffsetBlockId::store(data_block) == Some(input_prefix)
-                        })
-                    })
+                    branch.resolve(|index| input_store_data_block_id(&indexed, input_prefix, index))
                 });
                 resolved.map_or_else(|| Construction::Unresolved(branch), Construction::Resolved)
             });
