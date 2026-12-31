@@ -15,6 +15,7 @@ use super::{
     FeatureScalarPayload, FeatureSketchConstructionInputs, FeatureSketchPayloadScalarLane,
     FeatureSketchPointUse, OffsetStoreNamedPoint,
 };
+use crate::om::compact::CompactIndexAtom;
 use crate::om::reference_index::PayloadIndexToken;
 use crate::om::scalar_run::{FramedScalarRun, ScalarFrame};
 use cadmpeg_core::iter_wire::IterWire;
@@ -76,25 +77,36 @@ where
     wire.serialize_entry(key, &IterWire(items.iter().map(map)))
 }
 
-pub(in crate::native) fn serialize_token_pair<M: SerializeMap>(
+pub(in crate::native) fn serialize_token_pair<M: SerializeMap, V: Serialize>(
     wire: &mut M,
     value_key: &str,
     raw_key: &str,
-    value: u32,
+    value: V,
     raw: &[u8],
 ) -> Result<(), M::Error> {
     wire.serialize_entry(value_key, &value)?;
     wire.serialize_entry(raw_key, &NativeBytes::from(raw))
 }
 
-pub(in crate::native) fn serialize_located_tokens<'a, M, I, R>(
+/// The value and raw bytes of one compact index.
+pub(in crate::native) fn serialize_compact_index<M: SerializeMap>(
+    wire: &mut M,
+    value_key: &str,
+    raw_key: &str,
+    atom: CompactIndexAtom,
+) -> Result<(), M::Error> {
+    serialize_token_pair(wire, value_key, raw_key, atom.value(), atom.raw())
+}
+
+pub(in crate::native) fn serialize_located_tokens<'a, M, I, V, R>(
     wire: &mut M,
     (values_key, raw_key, blocks_key, offsets_key): (&str, &str, Option<&str>, Option<&str>),
     entries: I,
 ) -> Result<(), M::Error>
 where
     M: SerializeMap,
-    I: Iterator<Item = (u32, R, Option<&'a str>, u64)> + Clone,
+    I: Iterator<Item = (V, R, Option<&'a str>, u64)> + Clone,
+    V: Serialize,
     R: Serialize,
 {
     wire.serialize_entry(values_key, &IterWire(entries.clone().map(|(v, _, _, _)| v)))?;
@@ -106,6 +118,16 @@ where
         wire.serialize_entry(key, &IterWire(entries.map(|(_, _, _, o)| o)))?;
     }
     Ok(())
+}
+
+/// The header, owning payload and ordinal of one payload scalar record.
+pub(super) fn serialize_payload_owner<M: SerializeMap>(
+    wire: &mut M,
+    (id, operation_label, payload_key, payload_id, ordinal): (&str, &str, &str, &str, u32),
+) -> Result<(), M::Error> {
+    serialize_feature_header(wire, id, operation_label)?;
+    wire.serialize_entry(payload_key, payload_id)?;
+    wire.serialize_entry("ordinal", &ordinal)
 }
 
 pub(super) fn serialize_payload_scalar_lane<M, F, V, R>(
@@ -122,9 +144,10 @@ where
     V: Serialize,
     R: Serialize,
 {
-    serialize_feature_header(wire, id, operation_label)?;
-    wire.serialize_entry(payload_key, payload_id)?;
-    wire.serialize_entry("ordinal", &ordinal)?;
+    serialize_payload_owner(
+        wire,
+        (id, operation_label, payload_key, payload_id, ordinal),
+    )?;
     extra(wire)?;
     serialize_scalar_lane(wire, lane, source_offset, value, raw)
 }
@@ -459,9 +482,16 @@ impl Serialize for FeatureSketchConstructionInputs {
 impl Serialize for FeatureSketchPayloadScalarLane {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        serialize_feature_header(&mut wire, &self.id, &self.operation_label)?;
-        wire.serialize_entry("construction_payload", &self.construction_payload)?;
-        wire.serialize_entry("ordinal", &self.ordinal)?;
+        serialize_payload_owner(
+            &mut wire,
+            (
+                &self.id,
+                &self.operation_label,
+                "construction_payload",
+                &self.construction_payload,
+                self.ordinal,
+            ),
+        )?;
         wire.serialize_entry(
             "discriminator",
             &NativeBytes::from(self.lane.form().discriminator()),

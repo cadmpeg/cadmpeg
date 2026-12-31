@@ -318,17 +318,17 @@ fn native_catalog_emits_bounded_operation_state_statuses_and_slot_lanes() {
     })
     .unwrap();
     assert_eq!(statuses.len(), 2);
-    assert_eq!(statuses[0].body().status_code.value(), 0x41);
-    assert_eq!(statuses[0].body().object_index.value(), 0x20);
-    assert_eq!(statuses[0].body().status_code.raw(), [0x41]);
+    assert_eq!(statuses[0].frame.body().status_code.value(), 0x41);
+    assert_eq!(statuses[0].frame.body().object_index.value(), 0x20);
+    assert_eq!(statuses[0].frame.body().status_code.raw(), [0x41]);
     assert!(matches!(
-        statuses[0].body().payload,
+        statuses[0].frame.body().payload,
         StateStatusPayload::Plain
     ));
-    assert_eq!(statuses[1].body().status_code.value(), 0x44);
-    assert_eq!(statuses[1].body().object_index.value(), 0x21);
+    assert_eq!(statuses[1].frame.body().status_code.value(), 0x44);
+    assert_eq!(statuses[1].frame.body().object_index.value(), 0x21);
     assert!(matches!(
-        statuses[1].body().payload,
+        statuses[1].frame.body().payload,
         StateStatusPayload::Linked {
             link_code,
             object_index,

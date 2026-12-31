@@ -38,14 +38,15 @@ impl Serialize for FeatureExtrudePayload32Branch {
         )?;
         serialize_located_tokens(
             &mut wire,
-            ("first_indices", "raw_first_indices", None, None),
+            (
+                "first_indices",
+                "raw_first_indices",
+                None,
+                Some("first_index_source_offsets"),
+            ),
             frame
                 .first_indices()
                 .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
-        )?;
-        wire.serialize_entry(
-            "first_index_source_offsets",
-            &IterWire(frame.first_indices().map(|(_, _, offset)| offset)),
         )?;
         wire.serialize_entry(
             "first_data_blocks",
@@ -57,14 +58,15 @@ impl Serialize for FeatureExtrudePayload32Branch {
         )?;
         serialize_located_tokens(
             &mut wire,
-            ("second_indices", "raw_second_indices", None, None),
+            (
+                "second_indices",
+                "raw_second_indices",
+                None,
+                Some("second_index_source_offsets"),
+            ),
             frame
                 .second_indices()
                 .map(|(token, _, offset)| (token.value(), RawCompactIndex(token), None, offset)),
-        )?;
-        wire.serialize_entry(
-            "second_index_source_offsets",
-            &IterWire(frame.second_indices().map(|(_, _, offset)| offset)),
         )?;
         wire.serialize_entry(
             "second_data_blocks",

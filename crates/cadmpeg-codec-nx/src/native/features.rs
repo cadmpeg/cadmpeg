@@ -1358,9 +1358,16 @@ impl Serialize for FeaturePayloadScalarPair {
                 ),
             };
         let mut record = serializer.serialize_map(None)?;
-        borrowed_wires::serialize_feature_header(&mut record, &self.id, &self.operation_label)?;
-        record.serialize_entry(payload_key, payload_id)?;
-        record.serialize_entry("ordinal", &self.ordinal)?;
+        borrowed_wires::serialize_payload_owner(
+            &mut record,
+            (
+                &self.id,
+                &self.operation_label,
+                payload_key,
+                payload_id,
+                self.ordinal,
+            ),
+        )?;
         borrowed_wires::serialize_scalar_columns(
             &mut record,
             atoms.map(|atom| atom.value().get()),
@@ -5330,18 +5337,9 @@ fn column_slots_by_block<'a>(
         let items = super::om::column_row::wire::target_and_index_blocks(
             &row.frame.target_index(),
             &row.frame.indices(),
-            |block| block,
+            |index| (index.target, index.offset),
         );
-        let offsets = [
-            row.frame.target_index().offset,
-            row.frame.indices()[0].offset,
-            row.frame.indices()[1].offset,
-            row.frame.indices()[2].offset,
-        ];
-        for (slot, (target, offset)) in ColumnRowSlot::ALL
-            .into_iter()
-            .zip(items.into_iter().zip(offsets))
-        {
+        for (slot, (target, offset)) in ColumnRowSlot::ALL.into_iter().zip(items) {
             push(
                 target,
                 &row.id,
@@ -5355,18 +5353,9 @@ fn column_slots_by_block<'a>(
         let items = super::om::column_row::wire::target_and_index_blocks(
             &row.frame.target_index(),
             &row.frame.indices(),
-            |block| block,
+            |index| (index.target, index.offset),
         );
-        let offsets = [
-            row.frame.target_index().offset,
-            row.frame.indices()[0].offset,
-            row.frame.indices()[1].offset,
-            row.frame.indices()[2].offset,
-        ];
-        for (slot, (target, offset)) in ColumnRowSlot::ALL
-            .into_iter()
-            .zip(items.into_iter().zip(offsets))
-        {
+        for (slot, (target, offset)) in ColumnRowSlot::ALL.into_iter().zip(items) {
             push(
                 target,
                 &row.id,
@@ -5376,6 +5365,7 @@ fn column_slots_by_block<'a>(
             );
         }
     }
+
     slots
 }
 

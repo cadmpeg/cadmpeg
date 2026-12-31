@@ -605,22 +605,21 @@ pub(super) fn operation_state_status_rows(
                         continue;
                     }
                     let body = row.into_owned()?;
-                    let Some(record) = OmOperationStateStatus::new(
-                        om_padded_state_id(
+                    let Some(frame) = state_status::StatusFrame::new(source_offset, body) else {
+                        continue;
+                    };
+
+                    statuses.push(OmOperationStateStatus {
+                        id: om_padded_state_id(
                             "nx:feature-history:operation-state-status#",
                             section_ordinal,
                             ordinal,
                         ),
-                        link.id.clone(),
+                        section_link: link.id.clone(),
                         ordinal,
-                        body,
-                        entry.name.clone(),
-                        source_offset,
-                    ) else {
-                        continue;
-                    };
-
-                    statuses.push(record);
+                        frame,
+                        source_entry: entry.name.clone(),
+                    });
                 }
                 StateTableEntry::Slots(slots) => {
                     let Some(ordinal) = lane_ordinals.next().and_then(|n| u32::try_from(n).ok())

@@ -21,6 +21,24 @@ pub(crate) enum StateStatusPayload<S, B> {
     },
 }
 
+impl<S, B> StateStatusPayload<S, B> {
+    /// The payload with its opaque bytes in another carrier.
+    pub(crate) fn map_raw<C>(self, map: impl FnOnce(B) -> C) -> StateStatusPayload<S, C> {
+        match self {
+            Self::Plain => StateStatusPayload::Plain,
+            Self::Linked {
+                link_code,
+                object_index,
+            } => StateStatusPayload::Linked {
+                link_code,
+                object_index,
+            },
+            Self::Diagnostic(message) => StateStatusPayload::Diagnostic(message),
+            Self::Opaque { raw } => StateStatusPayload::Opaque { raw: map(raw) },
+        }
+    }
+}
+
 impl<S: cadmpeg_core::printable::ImmutableText, B: AsRef<[u8]>> StateStatusPayload<S, B> {
     fn byte_len(&self) -> usize {
         match self {

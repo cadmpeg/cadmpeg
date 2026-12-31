@@ -50,7 +50,7 @@ struct FeatureSymbolicThreadTextFrameWire {
     id: String,
     symbolic_thread: String,
     ordinal: u32,
-    marker: u8,
+    marker: crate::native::ConstU8<3>,
     value: crate::payload_text::PayloadText<String>,
     source_offset: u64,
 }
@@ -62,7 +62,7 @@ impl From<FeatureSymbolicThreadTextFrame> for FeatureSymbolicThreadTextFrameWire
             id: frame.id,
             symbolic_thread: frame.symbolic_thread,
             ordinal: frame.ordinal,
-            marker: 3,
+            marker: crate::native::ConstU8,
             value: frame.value,
             source_offset: frame.source_offset,
         }
@@ -73,9 +73,6 @@ impl TryFrom<FeatureSymbolicThreadTextFrameWire> for FeatureSymbolicThreadTextFr
     type Error = String;
 
     fn try_from(wire: FeatureSymbolicThreadTextFrameWire) -> Result<Self, Self::Error> {
-        if wire.marker != 3 {
-            return Err("marker must be 3 for a symbolic-thread text frame".to_owned());
-        }
         Ok(Self {
             id: wire.id,
             symbolic_thread: wire.symbolic_thread,

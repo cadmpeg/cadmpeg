@@ -71,27 +71,22 @@ impl Serialize for FeatureDeleteReferenceField {
             &self.operation_label,
         )?;
         wire.serialize_entry("control", &self.references.control())?;
-        wire.serialize_entry(
-            "object_indices",
-            &Sequence(
-                slots
-                    .iter()
-                    .map(|slot| slot.as_ref().map(|target| target.0.value())),
+        super::borrowed_wires::serialize_located_tokens(
+            &mut wire,
+            (
+                "object_indices",
+                "raw_object_indices",
+                Some("data_blocks"),
+                None,
             ),
-        )?;
-        wire.serialize_entry(
-            "raw_object_indices",
-            &Sequence(slots.iter().map(|slot| {
-                NativeBytes::from(slot.as_ref().map_or(NULL_TOKEN, |target| target.0.raw()))
-            })),
-        )?;
-        wire.serialize_entry(
-            "data_blocks",
-            &Sequence(
-                slots
-                    .iter()
-                    .map(|slot| slot.as_ref().and_then(|target| target.1.as_deref())),
-            ),
+            slots.iter().map(|slot| {
+                (
+                    slot.as_ref().map(|target| target.0.value()),
+                    NativeBytes::from(slot.as_ref().map_or(NULL_TOKEN, |target| target.0.raw())),
+                    slot.as_ref().and_then(|target| target.1.as_deref()),
+                    0,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.references.offset())?;
         wire.serialize_entry(

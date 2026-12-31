@@ -5,99 +5,37 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::{OmOperationStateRecord, StateFrameWire};
 use crate::om::state_index::StateIndexToken;
 use crate::om::state_message::StateMessage;
 use crate::om::state_status::{StateStatus, StateStatusPayload};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "Wire")]
-pub(in crate::native) struct OmOperationStateStatus {
-    pub(in crate::native) id: String,
-    section_link: String,
-    ordinal: u32,
+pub(in crate::native) type OmOperationStateStatus = OmOperationStateRecord<StatusFrame>;
+
+/// One status row at its file position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::native) struct StatusFrame {
+    offset: u64,
+    end_offset: u64,
     body: StateStatus<String, NativeBytes>,
-    source_entry: String,
-    source_offset: u64,
-    end_offset: u64,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Wire<S = String, B = NativeBytes<Vec<u8>>, P = PayloadWire> {
-    id: S,
-    section_link: S,
-    ordinal: u32,
-    status_code: u32,
-    raw_status_code: B,
-    object_index: u32,
-    raw_object_index: B,
-    payload: P,
-    source_entry: S,
-    source_offset: u64,
-    end_offset: u64,
-}
-
-impl Serialize for OmOperationStateStatus {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        Wire {
-            id: self.id.as_str(),
-            section_link: self.section_link.as_str(),
-            ordinal: self.ordinal,
-            status_code: self.body.status_code.value(),
-            raw_status_code: NativeBytes::<&[u8]>::from(self.body.status_code.raw()),
-            object_index: self.body.object_index.value(),
-            raw_object_index: NativeBytes::<&[u8]>::from(self.body.object_index.raw()),
-            payload: PayloadView::from(&self.body.payload),
-            source_entry: self.source_entry.as_str(),
-            source_offset: self.source_offset,
-            end_offset: self.end_offset(),
-        }
-        .serialize(serializer)
-    }
-}
-
-impl OmOperationStateStatus {
-    pub(super) fn new(
-        id: String,
-        section_link: String,
-        ordinal: u32,
-        body: StateStatus<String, Vec<u8>>,
-        source_entry: String,
-        source_offset: u64,
-    ) -> Option<Self> {
-        let end_offset = crate::om::checked_relocate(source_offset, body.byte_len())?;
-        let payload = match body.payload {
-            StateStatusPayload::Plain => StateStatusPayload::Plain,
-            StateStatusPayload::Linked {
-                link_code,
-                object_index,
-            } => StateStatusPayload::Linked {
-                link_code,
-                object_index,
-            },
-            StateStatusPayload::Diagnostic(message) => StateStatusPayload::Diagnostic(message),
-            StateStatusPayload::Opaque { raw } => StateStatusPayload::Opaque { raw: raw.into() },
-        };
-        let body = StateStatus {
-            status_code: body.status_code,
-            object_index: body.object_index,
-            payload,
-        };
+impl StatusFrame {
+    pub(super) fn new(offset: u64, body: StateStatus<String, Vec<u8>>) -> Option<Self> {
+        let end_offset = crate::om::checked_relocate(offset, body.byte_len())?;
         Some(Self {
-            id,
-            section_link,
-            ordinal,
-            body,
-            source_entry,
-            source_offset,
+            offset,
             end_offset,
+            body: StateStatus {
+                status_code: body.status_code,
+                object_index: body.object_index,
+                payload: body.payload.map_raw(Into::into),
+            },
         })
     }
-    pub(in crate::native) fn source_offset(&self) -> u64 {
-        self.source_offset
-    }
-    fn end_offset(&self) -> u64 {
-        self.end_offset
+    pub(in crate::native) fn offset(&self) -> u64 {
+        self.offset
     }
     #[cfg(test)]
     pub(super) fn body(&self) -> &StateStatus<String, NativeBytes> {
@@ -105,29 +43,59 @@ impl OmOperationStateStatus {
     }
 }
 
-impl TryFrom<Wire> for OmOperationStateStatus {
-    type Error = String;
-    fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+#[derive(Serialize, Deserialize)]
+pub(crate) struct StatusFieldsWire<B, P> {
+    status_code: u32,
+    raw_status_code: B,
+    object_index: u32,
+    raw_object_index: B,
+    payload: P,
+}
+
+impl StateFrameWire for StatusFrame {
+    type Ref<'a> = StatusFieldsWire<NativeBytes<&'a [u8]>, PayloadView<'a>>;
+    type Wire = StatusFieldsWire<NativeBytes<Vec<u8>>, StateStatusPayload<String, Vec<u8>>>;
+    const END_OFFSET_ERR: &'static str = "end_offset: disagrees with status-row payload";
+
+    fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    fn end_offset(&self) -> u64 {
+        self.end_offset
+    }
+
+    fn as_ref_wire(&self) -> Self::Ref<'_> {
+        StatusFieldsWire {
+            status_code: self.body.status_code.value(),
+            raw_status_code: self.body.status_code.raw().into(),
+            object_index: self.body.object_index.value(),
+            raw_object_index: self.body.object_index.raw().into(),
+            payload: PayloadView::from(&self.body.payload),
+        }
+    }
+
+    #[cfg(test)]
+    fn into_wire(self) -> Self::Wire {
+        StatusFieldsWire {
+            status_code: self.body.status_code.value(),
+            raw_status_code: self.body.status_code.raw().to_vec().into(),
+            object_index: self.body.object_index.value(),
+            raw_object_index: self.body.object_index.raw().to_vec().into(),
+            payload: self.body.payload.map_raw(NativeBytes::into_inner),
+        }
+    }
+
+    fn from_wire(source_offset: u64, wire: Self::Wire) -> Result<Self, String> {
         let body = StateStatus {
             status_code: StateIndexToken::from_wire(wire.status_code, &wire.raw_status_code)
                 .map_err(|error| format!("status_code/raw_status_code: {error}"))?,
             object_index: StateIndexToken::from_wire(wire.object_index, &wire.raw_object_index)
                 .map_err(|error| format!("object_index/raw_object_index: {error}"))?,
-            payload: wire.payload.try_into()?,
+            payload: wire.payload,
         };
-        let value = Self::new(
-            wire.id,
-            wire.section_link,
-            wire.ordinal,
-            body,
-            wire.source_entry,
-            wire.source_offset,
-        )
-        .ok_or("source_offset: status-row extent overflows")?;
-        if wire.end_offset != value.end_offset() {
-            return Err("end_offset: disagrees with status-row payload".into());
-        }
-        Ok(value)
+        Self::new(source_offset, body)
+            .ok_or_else(|| "source_offset: status-row extent overflows".to_owned())
     }
 }
 
@@ -146,7 +114,7 @@ enum PayloadWire {
 }
 
 #[derive(Serialize)]
-enum PayloadView<'a> {
+pub(crate) enum PayloadView<'a> {
     Plain,
     Linked {
         link_code: crate::om::state_link::StateLinkCode,

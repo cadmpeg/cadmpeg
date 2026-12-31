@@ -44,10 +44,10 @@ fn resolve_target_and_indices<R, F>(
     resolve: impl FnOnce(R, u64, &mut dyn FnMut(CompactIndexAtom) -> Option<String>) -> Option<F>,
 ) -> Option<(usize, F)> {
     let row_offset = offset(&row);
-    let target = control_index_data_block(section, block_count, target_index(&row).atom.value());
-    let [a, b, c] = indices(&row)
-        .map(|index| control_index_data_block(section, block_count, index.atom.value()));
-    let mut targets = [target, a, b, c].into_iter();
+    let mut targets = wire::target_and_index_blocks(&target_index(&row), &indices(&row), |index| {
+        control_index_data_block(section, block_count, index.atom.value())
+    })
+    .into_iter();
     let frame = resolve(row, source_base, &mut |_| targets.next().flatten())?;
     Some((row_offset, frame))
 }

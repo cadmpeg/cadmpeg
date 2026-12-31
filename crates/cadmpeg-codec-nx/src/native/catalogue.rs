@@ -314,7 +314,7 @@ impl_container_noted!(
     OmOperationStateJournalGroup => |s| s.frame.offset(),
     OmOperationStateCounter => |s| s.frame.offset(),
     OmRollForwardStateGroup => |s| s.frame.offset(),
-    OmOperationStateStatus => |s| s.source_offset(),
+    OmOperationStateStatus => |s| s.frame.offset(),
     OmOperationStateSlotLane => |s| s.frame.offset(),
     FeatureOperationRecord => |s| s.span.source_offset(),
     FeatureUnlabeledOperationRecord => |s| s.source_offset(),

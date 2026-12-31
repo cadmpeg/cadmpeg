@@ -21,17 +21,13 @@ pub(in crate::native::om) fn index_columns<T, R, const N: usize>(
     )
 }
 
-pub(in crate::native) fn target_and_index_blocks<'a, T, U>(
-    target: &PositionedIndex<'a, T, u64>,
-    indices: &[PositionedIndex<'a, T, u64>; 3],
-    map: impl Fn(&'a T) -> U,
+pub(in crate::native) fn target_and_index_blocks<'a, T, O, U>(
+    target: &PositionedIndex<'a, T, O>,
+    indices: &[PositionedIndex<'a, T, O>; 3],
+    map: impl FnMut(&PositionedIndex<'a, T, O>) -> U,
 ) -> [U; 4] {
-    [
-        map(target.target),
-        map(indices[0].target),
-        map(indices[1].target),
-        map(indices[2].target),
-    ]
+    let [a, b, c] = indices;
+    [target, a, b, c].map(map)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +41,7 @@ pub(in crate::native::om) struct TargetFieldsWire<R> {
 }
 
 impl TargetFieldsWire<RawCompactIndex> {
-    fn from_borrowed<T>(
+    pub(in crate::native::om) fn from_borrowed<T>(
         target: &PositionedIndex<'_, T, u64>,
         indices: &[PositionedIndex<'_, T, u64>; 3],
     ) -> Self {
@@ -327,7 +323,7 @@ impl TargetAndIndicesWire {
                 target: TargetFieldsWire::from_owned(target, indices),
                 mode,
             },
-            data_blocks: target_and_index_blocks(target, indices, Clone::clone),
+            data_blocks: target_and_index_blocks(target, indices, |index| index.target.clone()),
         }
     }
 }

@@ -26,12 +26,11 @@ impl Serialize for DataBlockCountedIndexLane {
         wire.serialize_entry("data_block", &self.data_block)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
         wire.serialize_entry("declared_count", &self.frame.declared_count())?;
-        crate::native::features::borrowed_wires::serialize_token_pair(
+        crate::native::features::borrowed_wires::serialize_compact_index(
             &mut wire,
             "anchor_index",
             "raw_anchor_index",
-            anchor.atom.value(),
-            anchor.atom.raw(),
+            anchor.atom,
         )?;
         wire.serialize_entry("anchor_data_block", anchor.target)?;
         crate::native::features::borrowed_wires::serialize_located_tokens(
@@ -67,30 +66,23 @@ impl Serialize for DataBlockAbrReferenceLane {
         wire.serialize_entry("id", &self.id)?;
         wire.serialize_entry("section_ordinal", &self.section_ordinal)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
-        wire.serialize_entry(
-            "slot_indices",
-            &self
-                .frame
-                .slots()
-                .map(|slot| slot.atom.map(|index| index.atom.value())),
-        )?;
-        wire.serialize_entry(
-            "raw_slot_indices",
-            &self
-                .frame
-                .slots()
-                .map(|slot| RawNullableIndex(slot.atom.map(|index| index.atom))),
-        )?;
-        wire.serialize_entry(
-            "slot_data_blocks",
-            &self
-                .frame
-                .slots()
-                .map(|slot| slot.atom.map(|index| index.target.as_str())),
-        )?;
-        wire.serialize_entry(
-            "slot_source_offsets",
-            &self.frame.slots().map(|slot| slot.offset),
+        let slots = self.frame.slots();
+        crate::native::features::borrowed_wires::serialize_located_tokens(
+            &mut wire,
+            (
+                "slot_indices",
+                "raw_slot_indices",
+                Some("slot_data_blocks"),
+                Some("slot_source_offsets"),
+            ),
+            slots.iter().map(|slot| {
+                (
+                    slot.atom.map(|index| index.atom.value()),
+                    RawNullableIndex(slot.atom.map(|index| index.atom)),
+                    slot.atom.map(|index| index.target.as_str()),
+                    slot.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_entry", &self.source_entry)?;
         wire.serialize_entry("source_offset", &self.frame.offset())?;

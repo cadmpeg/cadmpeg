@@ -60,12 +60,11 @@ impl Serialize for RmCreationDisplayDataRelation {
             RmCreationDisplayDataEncoding::Target { .. } => None,
         };
         if let Some(first) = first {
-            crate::native::features::borrowed_wires::serialize_token_pair(
+            crate::native::features::borrowed_wires::serialize_compact_index(
                 &mut wire,
                 "first_index",
                 "raw_first_index",
-                first.atom.value(),
-                first.atom.raw(),
+                first.atom,
             )?;
             wire.serialize_entry("first_index_source_offset", &first.offset)?;
         }

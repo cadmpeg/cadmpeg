@@ -125,10 +125,12 @@ fn serialize_frame_suffix<M: SerializeMap>(
         suffix.local_ordinal(),
         suffix.raw_local_ordinal(),
     )?;
-    wire.serialize_entry("object_index", &suffix.object_index())?;
-    wire.serialize_entry(
+    super::borrowed_wires::serialize_token_pair(
+        wire,
+        "object_index",
         "raw_object_index",
-        &NativeBytes::from(suffix.raw_object_index()),
+        suffix.object_index(),
+        suffix.raw_object_index(),
     )?;
     if let Some(value) = suffix.target().and_then(Option::as_deref) {
         wire.serialize_entry("data_block", value)?;

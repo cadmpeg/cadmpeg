@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed serialization of resolved column rows.
 
+use super::wire::{index_columns, TargetFieldsWire};
 use super::DataBlockColumnRow;
+use crate::native::features::borrowed_wires::serialize_compact_index;
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
-use crate::om::compact::{CompactIndexAtom, PositionedIndex};
+use crate::om::compact::{PositionedIndex, RawCompactIndex};
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -13,49 +15,19 @@ trait ColumnRowFrameWire {
     fn serialize_offsets<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error>;
 }
 
-fn serialize_compact_index<M: SerializeMap>(
-    wire: &mut M,
-    field: &str,
-    raw_field: &str,
-    atom: CompactIndexAtom,
-) -> Result<(), M::Error> {
-    crate::native::features::borrowed_wires::serialize_token_pair(
-        wire,
-        field,
-        raw_field,
-        atom.value(),
-        atom.raw(),
-    )
-}
-
-fn serialize_indices<M: SerializeMap, const N: usize>(
-    wire: &mut M,
-    indices: &[PositionedIndex<'_, String, u64>; N],
-) -> Result<(), M::Error> {
-    crate::native::features::borrowed_wires::serialize_located_tokens(
-        wire,
-        ("indices", "raw_indices", None, None),
-        indices.iter().map(|index| {
-            (
-                index.atom.value(),
-                crate::om::compact::RawCompactIndex(index.atom),
-                None,
-                index.offset,
-            )
-        }),
-    )
-}
-
 fn serialize_target_and_indices<M: SerializeMap>(
     wire: &mut M,
     target: &PositionedIndex<'_, String, u64>,
     indices: &[PositionedIndex<'_, String, u64>; 3],
 ) -> Result<(), M::Error> {
-    serialize_compact_index(wire, "target_index", "raw_target_index", target.atom)?;
-    serialize_indices(wire, indices)?;
+    let fields = TargetFieldsWire::from_borrowed(target, indices);
+    wire.serialize_entry("target_index", &fields.target_index)?;
+    wire.serialize_entry("raw_target_index", &fields.raw_target_index)?;
+    wire.serialize_entry("indices", &fields.indices)?;
+    wire.serialize_entry("raw_indices", &fields.raw_indices)?;
     wire.serialize_entry(
         "data_blocks",
-        &super::wire::target_and_index_blocks(target, indices, String::as_str),
+        &super::wire::target_and_index_blocks(target, indices, |index| index.target.as_str()),
     )
 }
 
@@ -72,7 +44,9 @@ impl ColumnRowFrameWire for IndexRow<String, u64> {
             self.first_index().atom,
         )?;
         wire.serialize_entry("flag", &u8::from(self.flag()))?;
-        serialize_indices(wire, &indices)?;
+        let (values, raw_values, _) = index_columns(&indices, RawCompactIndex);
+        wire.serialize_entry("indices", &values)?;
+        wire.serialize_entry("raw_indices", &raw_values)?;
         wire.serialize_entry(
             "data_blocks",
             &indices.each_ref().map(|index| index.target.as_str()),
@@ -80,23 +54,22 @@ impl ColumnRowFrameWire for IndexRow<String, u64> {
     }
     fn serialize_offsets<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error> {
         wire.serialize_entry("first_index_source_offset", &self.first_index().offset)?;
-        wire.serialize_entry(
-            "index_source_offsets",
-            &self.indices().map(|index| index.offset),
-        )
+        let (_, _, offsets) = index_columns(&self.indices(), RawCompactIndex);
+        wire.serialize_entry("index_source_offsets", &offsets)
     }
 }
 
 fn serialize_target_offsets<M: SerializeMap>(
     wire: &mut M,
-    target: &crate::om::compact::PositionedIndex<'_, String, u64>,
-    indices: &[crate::om::compact::PositionedIndex<'_, String, u64>; 3],
+    target: &PositionedIndex<'_, String, u64>,
+    indices: &[PositionedIndex<'_, String, u64>; 3],
 ) -> Result<(), M::Error> {
-    wire.serialize_entry("target_index_source_offset", &target.offset)?;
+    let fields = TargetFieldsWire::from_borrowed(target, indices);
     wire.serialize_entry(
-        "index_source_offsets",
-        &indices.each_ref().map(|index| index.offset),
-    )
+        "target_index_source_offset",
+        &fields.target_index_source_offset,
+    )?;
+    wire.serialize_entry("index_source_offsets", &fields.index_source_offsets)
 }
 
 impl ColumnRowFrameWire for LinkedRow<String, u64> {
