@@ -287,8 +287,7 @@ fn item_name(row: &mut View<'_>) -> Option<()> {
 
 fn positional_value_strings<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
     if row.unread().first() == Some(&ARRAY_OPEN) {
-        row.skip(1)?;
-        let count = compact(row)?;
+        let count = crate::psb::array_count(row, compact)?;
         let count = row.counted(u64::from(count), 1)?.get();
         let first = value_text(row)?;
         for _ in 1..count {
@@ -425,8 +424,7 @@ fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
     };
     if named {
         expect(&mut view, b"\xe0\x02coord\0")?;
-        expect(&mut view, &[ARRAY_OPEN])?;
-        (compact(&mut view)? == 3).then_some(())?;
+        (crate::psb::array_count(&mut view, compact)? == 3).then_some(())?;
     }
     let after_coordinates = point(view);
     let attachment = after_coordinates.and_then(|mut tail| {

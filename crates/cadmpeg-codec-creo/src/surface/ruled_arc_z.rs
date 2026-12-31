@@ -276,35 +276,29 @@ fn direction_slot_scalar(
 }
 
 fn decode_height(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Option<(f64, usize)> {
-    if body.get(offset) == Some(&0x18)
-        && (matches!(
-            body.get(offset.checked_add(1)?).copied(),
+    if let Some(next) = psb::zero_prefix(body, offset, |next| {
+        matches!(
+            body.get(next).copied(),
             Some(psb::token::COMPOUND_CLOSE | 0xf6 | psb::token::ENTITY_REF)
-        ) || body
-            .get(offset.checked_add(1)?)
-            .and_then(|_| {
-                let next = offset.checked_add(1)?;
-                let (_, end) = psb::compact_int(body, next)?;
-                (body.get(end) == Some(&0xe2)
-                    || psb::compact_int(body, end).map(|(kind, _)| kind) == Some(15))
-                .then_some(())
-            })
-            .is_some())
-    {
-        return Some((0.0, offset.checked_add(1)?));
+        ) || psb::compact_int(body, next).is_some_and(|(_, end)| {
+            body.get(end) == Some(&0xe2)
+                || psb::compact_int(body, end).map(|(kind, _)| kind) == Some(15)
+        })
+    }) {
+        return Some((0.0, next));
     }
     coord_or_zero(body, offset, cache)
 }
 
 fn coord_or_zero(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Option<(f64, usize)> {
-    if body.get(offset) == Some(&0x18)
-        && (offset.checked_add(1)? == body.len()
+    if let Some(next) = psb::zero_prefix(body, offset, |next| {
+        next == body.len()
             || matches!(
-                body.get(offset.checked_add(1)?),
+                body.get(next),
                 Some(0x18 | 0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf6..=0xf8)
-            ))
-    {
-        return Some((0.0, offset.checked_add(1)?));
+            )
+    }) {
+        return Some((0.0, next));
     }
     crate::reference::arc_z_coordinate(body, offset, cache)
 }

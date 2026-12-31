@@ -418,6 +418,12 @@ pub(crate) fn compact_repeat_count(data: &[u8], offset: usize) -> Option<(usize,
     Some((usize::try_from(count).ok()?, end))
 }
 
+/// The `e7` count as a packed compact integer, and the offset after it.
+pub(crate) fn packed_repeat_count(data: &[u8], offset: usize) -> Option<(usize, usize)> {
+    let (count, end) = packed_compact_int(data, offset)?;
+    Some((usize::try_from(count).ok()?, end))
+}
+
 /// The `e7` count as a reference id, and the offset after it.
 pub(crate) fn reference_repeat_count(data: &[u8], offset: usize) -> Option<(usize, usize)> {
     let (count, end) = reference_id(data, offset).ok()?;

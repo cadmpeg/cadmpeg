@@ -74,7 +74,7 @@ fn envelope(view: &mut View<'_>) -> Option<()> {
         let count = match head {
             0xe4..=0xe6 => {
                 (slots > 0).then_some(())?;
-                usize::from(head.checked_sub(0xe3)?)
+                crate::psb::repeat_run(&[head], 0, |_, _| None)?.0
             }
             0x0d | 0x0e | 0x11..=0x16 => 1,
             head @ 0x00..=0x02 => {

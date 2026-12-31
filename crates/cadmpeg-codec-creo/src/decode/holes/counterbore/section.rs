@@ -37,8 +37,7 @@ fn dimension_ids(section: &FeatureDefinition) -> Option<Vec<u32>> {
     (view.u8()? == 0xf7).then_some(())?;
     psb::complete_compact(&mut view)?;
     psb::consume_if(&mut view, 0)?;
-    (view.u8()? == 0xf8).then_some(())?;
-    let declared = psb::complete_compact(&mut view)?;
+    let declared = psb::array_count(&mut view, psb::complete_compact)?;
     let count = view.counted(u64::from(declared), 1)?.get();
     let mut ids = Vec::new();
     for _ in 0..count {

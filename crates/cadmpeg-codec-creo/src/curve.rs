@@ -7186,10 +7186,12 @@ fn curve_scalar_lane(
                 continue;
             }
         }
-        if body[cursor] == 0x18
-            && next_cursor == body.len()
-            && matches!(type_byte, 0x00 | 0x01 | 0x06 | 0x08)
-            && scalars.len() < 8
+        if psb::zero_prefix(body, cursor, |next| {
+            next == body.len()
+                && matches!(type_byte, 0x00 | 0x01 | 0x06 | 0x08)
+                && scalars.len() < 8
+        })
+        .is_some()
         {
             let raw = body[cursor..=cursor].to_vec();
             scalars.push(CurveParameterScalar {

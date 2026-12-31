@@ -274,8 +274,8 @@ fn prototype_fields(view: &mut View<'_>) -> Option<(ModelDimension, Layout)> {
     };
     expect(view, b"\xe0\x01attr_arr\x00")?;
     framing(view)?;
-    expect(view, &[0xf8])?;
-    let attributes = view.counted(u64::from(complete_compact(view)?), 1)?.get();
+    let attributes = crate::psb::array_count(view, complete_compact)?;
+    let attributes = view.counted(u64::from(attributes), 1)?.get();
     attribute_values(view, attributes)?;
     expect(view, b"\xe0\x00dim_dat_ptr\x00")?;
     labeled_byte(view, COMPOUND_OPEN)?;

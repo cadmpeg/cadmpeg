@@ -7651,14 +7651,12 @@ fn named_spline_scalar_slot(
 ) -> Option<(Option<f64>, usize)> {
     let head = *body.get(offset)?;
     let next_offset = offset.checked_add(1_usize)?;
-    if head == 0x18 && next_offset == body.len() {
-        return Some((Some(0.0), next_offset));
-    }
-    if matches!(name, "u_params" | "v_params")
-        && head == 0x18
-        && body
-            .get(next_offset)
-            .is_some_and(|next| matches!(next, 0x5b..=0xa3))
+    if psb::zero_prefix(body, offset, |next| {
+        next == body.len()
+            || matches!(name, "u_params" | "v_params")
+                && matches!(body.get(next), Some(0x5b..=0xa3))
+    })
+    .is_some()
     {
         return Some((Some(0.0), next_offset));
     }
@@ -7966,12 +7964,9 @@ fn surface_row_token(
     cursor: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
-    let next = cursor.checked_add(1_usize)?;
-    if body[cursor] == 0x18 && next == body.len() {
-        Some((0.0, next))
-    } else {
-        scalar::decode_in_surface_row_lane(body, cursor, cache)
-    }
+    psb::zero_prefix(body, cursor, |next| next == body.len())
+        .map(|next| (0.0, next))
+        .or_else(|| scalar::decode_in_surface_row_lane(body, cursor, cache))
 }
 
 fn token_slots(

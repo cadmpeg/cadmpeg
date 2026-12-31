@@ -1202,7 +1202,7 @@ fn replay_extent(
 ) -> Option<(u32, ReplayExtentSource, usize)> {
     let cursor = skip_replay_field_label(run, cursor, field_name)?;
     if run.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, after) = psb::compact_int(run, cursor.checked_add(1)?)?;
+        let (count, after) = psb::array_count_at(run, cursor)?;
         Some((count, ReplayExtentSource::Explicit, after))
     } else {
         inherited.map(|count| (count, ReplayExtentSource::Inherited, cursor))
@@ -1700,13 +1700,8 @@ pub(crate) fn loop_history_entries(
         let Some(array_offset) = label_offset.checked_add(LABEL.len()) else {
             continue;
         };
-        if row.body.get(array_offset) != Some(&psb::token::ARRAY_OPEN) {
-            continue;
-        }
-        let Some(count_offset) = array_offset.checked_add(1) else {
-            continue;
-        };
-        let Some((RECORD_WIDTH, roster_offset)) = psb::compact_int(&row.body, count_offset) else {
+        let Some((RECORD_WIDTH, roster_offset)) = psb::array_count_at(&row.body, array_offset)
+        else {
             continue;
         };
         let Ok(count) = usize::try_from(table.count) else {

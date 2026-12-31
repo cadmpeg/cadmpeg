@@ -377,9 +377,13 @@ pub(crate) fn decode_in_lane(
     match *data.get(offset)? {
         0x18 => {
             let next_offset = offset.checked_add(1)?;
-            let next = *data.get(next_offset)?;
-            if GENERIC_LANE_OPENERS.contains(&next)
-                || matches!(next, 0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf7 | 0xf8)
+            if crate::psb::zero_prefix(data, offset, |at| {
+                data.get(at).is_some_and(|next| {
+                    GENERIC_LANE_OPENERS.contains(next)
+                        || matches!(next, 0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf7 | 0xf8)
+                })
+            })
+            .is_some()
             {
                 return Some((0.0, next_offset));
             }
@@ -410,7 +414,7 @@ pub(crate) fn decode_in_row_lane(
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
     let next = offset.checked_add(1)?;
-    if data.get(offset) == Some(&0x18) && data.get(next) == Some(&0x0e) {
+    if crate::psb::zero_prefix(data, offset, |next| data.get(next) == Some(&0x0e)).is_some() {
         return Some((0.0, next));
     }
     if data.get(offset) == Some(&0x0e) {
@@ -436,8 +440,10 @@ pub(crate) fn decode_in_surface_row_lane(
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
     let next = offset.checked_add(1)?;
-    if data.get(offset) == Some(&0x18)
-        && matches!(data.get(next), Some(0x73 | 0x92 | 0xa0 | 0xbb | 0xda))
+    if crate::psb::zero_prefix(data, offset, |next| {
+        matches!(data.get(next), Some(0x73 | 0x92 | 0xa0 | 0xbb | 0xda))
+    })
+    .is_some()
     {
         return Some((0.0, next));
     }

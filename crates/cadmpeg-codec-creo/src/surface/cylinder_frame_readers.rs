@@ -1080,13 +1080,10 @@ fn decode_referenced_planar_envelope_cylinder_frame(
     );
     let length = cursor.scalar()?;
     let first_radial = cursor.scalar()?;
-    let first_axial = if body.get(cursor.offset) == Some(&0x18)
-        && cursor
-            .offset
-            .checked_add(1_usize)
-            .is_some_and(|next| matches!(body.get(next), Some(0x19 | 0x32)))
-    {
-        cursor.offset = cursor.offset.checked_add(1_usize)?;
+    let first_axial = if let Some(next) = psb::zero_prefix(body, cursor.offset, |next| {
+        matches!(body.get(next), Some(0x19 | 0x32))
+    }) {
+        cursor.offset = next;
         0.0
     } else {
         cursor.scalar()?
@@ -1604,12 +1601,10 @@ fn decode_signed_radial_envelope_cylinder_frame(
     let mut values = [0.0; 7];
     let mut terminal_zero = false;
     for (index, value) in values.iter_mut().enumerate() {
-        if index == 6
-            && body.get(cursor) == Some(&0x18)
-            && cursor.checked_add(1_usize) == Some(body.len())
+        if let Some(next) = psb::zero_prefix(body, cursor, |next| index == 6 && next == body.len())
         {
             *value = 0.0;
-            cursor = cursor.checked_add(1_usize)?;
+            cursor = next;
             terminal_zero = true;
             continue;
         }
@@ -1939,9 +1934,9 @@ fn decode_positional_cylinder_origin(
     let mut cursor = start;
     let mut origin = [0.0; 3];
     for (index, value) in origin.iter_mut().enumerate() {
-        if body.get(cursor) == Some(&0x18) && cursor.checked_add(1_usize) == Some(end) {
+        if let Some(next) = psb::zero_prefix(body, cursor, |next| next == end) {
             *value = 0.0;
-            cursor = cursor.checked_add(1_usize)?;
+            cursor = next;
             continue;
         }
         let row = scalar::decode_in_row_lane(body, cursor, cache);

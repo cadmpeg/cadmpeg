@@ -109,8 +109,7 @@ fn row_fields(mut view: View<'_>) -> Option<(View<'_>, u32)> {
     let kind = compact(&mut view)?;
     label(&mut view)?;
     if view.unread().first() == Some(&0xf8) {
-        view.skip(1)?;
-        (compact(&mut view)? == 3).then_some(())?;
+        (crate::psb::array_count(&mut view, compact)? == 3).then_some(())?;
     }
     for _ in 0..3 {
         match view.unread().first()? {

@@ -1256,17 +1256,15 @@ fn decode_variable_guess(
     cache: &scalar::ScalarCache,
     variable_type: VariableType,
 ) -> (ScalarLane, usize) {
-    if payload.get(offset) == Some(&0x18) {
-        if let Some(after_tag) = offset.checked_add(1) {
-            let suffix = (0..3).try_fold(after_tag, |at, _| {
-                let (_, next) = psb::compact_int(payload, at).filter(|_| at < end)?;
-                Some(next)
-            });
-            let ends = |at| at == end || matches!(payload.get(at), Some(0xe0..=0xe3 | 0xf1..=0xf3));
-            if suffix.is_some_and(ends) {
-                return (ScalarLane::Value(0.0), after_tag);
-            }
-        }
+    if let Some(after_tag) = psb::zero_prefix(payload, offset, |after_tag| {
+        let suffix = (0..3).try_fold(after_tag, |at, _| {
+            let (_, next) = psb::compact_int(payload, at).filter(|_| at < end)?;
+            Some(next)
+        });
+        let ends = |at| at == end || matches!(payload.get(at), Some(0xe0..=0xe3 | 0xf1..=0xf3));
+        suffix.is_some_and(ends)
+    }) {
+        return (ScalarLane::Value(0.0), after_tag);
     }
     let decoded = decode_typed_variable_field(payload, offset, end, cache, variable_type);
     // A full-width opener owns exactly nine bytes. A short image cannot use
@@ -2011,9 +2009,9 @@ fn segment_row_trailer(view: &mut View<'_>) -> Option<()> {
         match *view.unread().first()? {
             psb::token::COMPOUND_CLOSE => break,
             0xf0 | 0xf1 => view.skip(1)?,
-            psb::token::ENTITY_REF | psb::token::ARRAY_OPEN => {
-                view.skip(1)?;
-                psb::compact(view)?;
+            psb::token::ENTITY_REF => psb::skip_class_ref(view, psb::compact)?,
+            psb::token::ARRAY_OPEN => {
+                psb::array_count(view, psb::compact)?;
             }
             psb::token::NAMED_RECORD => {
                 view.skip(2)?;
@@ -2835,13 +2833,7 @@ fn named_trim_vertex_prototype_complete(
     let Some(array) = entity_ids.checked_add(b"ent_ids\0".len()) else {
         return false;
     };
-    if payload.get(array) != Some(&psb::token::ARRAY_OPEN) {
-        return false;
-    }
-    let Some(count_start) = array.checked_add(1) else {
-        return false;
-    };
-    let Some((count @ 2.., mut cursor)) = psb::compact_int(payload, count_start) else {
+    let Some((count @ 2.., mut cursor)) = psb::array_count_at(payload, array) else {
         return false;
     };
     for _ in 0..count {
@@ -5538,7 +5530,8 @@ fn saved_repeat(
         }
     }
     match payload.get(cursor..cursor.checked_add(2)?)? {
-        [0x18, next] if copies(*next).is_some() => Some((Some(0.0), 1, 1)),
+        [_, next] => psb::zero_prefix(payload, cursor, |_| copies(*next).is_some())
+            .map(|_| (Some(0.0), 1, 1)),
         _ => None,
     }
 }
@@ -6113,14 +6106,10 @@ fn saved_spline_parameter(
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
     let prefix = *payload.get(offset)?;
-    if prefix == 0x18 {
-        let after_prefix = offset.checked_add(1)?;
-        if payload
-            .get(after_prefix)
-            .is_some_and(|next| matches!(next, 0x2d | 0x6d | 0x85 | 0x93 | 0x9e))
-        {
-            return Some((0.0, after_prefix));
-        }
+    if let Some(next) = psb::zero_prefix(payload, offset, |next| {
+        matches!(payload.get(next), Some(0x2d | 0x6d | 0x85 | 0x93 | 0x9e))
+    }) {
+        return Some((0.0, next));
     }
     if matches!(prefix, 0x6d | 0x85 | 0x93 | 0x9e) {
         return scalar::ieee7_dict(payload, offset, scalar::positive_dict_head(prefix)?);
