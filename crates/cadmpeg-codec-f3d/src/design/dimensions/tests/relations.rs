@@ -1761,7 +1761,7 @@ fn a_point_within_the_tolerance_of_a_curve_of_a_group_lies_on_it() {
     );
     let point = sketch_entity(
         "generated:test:point#0",
-        SketchGeometry::point(Point2::new(5.0, 1.0e-7)).unwrap(),
+        SketchGeometry::point(Point2::new(5.0, 5.0e-6)).unwrap(),
     );
     let definition =
         crate::design::dimensions::state_zero_group_relation(&[&point, &line], 0, 1.0e-5);
