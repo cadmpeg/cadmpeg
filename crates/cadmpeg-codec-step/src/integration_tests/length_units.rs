@@ -275,6 +275,34 @@ fn step_reader_exposes_chained_conversion_unit_and_conflicting_contexts() {
 }
 
 #[test]
+fn a_mixed_unresolved_and_inch_document_does_not_report_unscaled_coordinates() {
+    let mixed = "\
+         #1=(LENGTH_UNIT() NAMED_UNIT(*));\n\
+         #2=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#7);\n\
+         #7=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #3=(CONVERSION_BASED_UNIT('inch',#2) LENGTH_UNIT() NAMED_UNIT(*));\n\
+         #4=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+         #5=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#4)) REPRESENTATION_CONTEXT('unread','3D'));\n\
+         #6=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#3,#4)) REPRESENTATION_CONTEXT('inch','3D'));\n\
+         #10=CARTESIAN_POINT('unread',(10.,0.,0.));\n\
+         #11=CARTESIAN_POINT('inch',(1.,0.,0.));\n\
+         #12=SHAPE_REPRESENTATION('unread rep',(#10),#5);\n\
+         #13=SHAPE_REPRESENTATION('inch rep',(#11),#6);";
+    let result = decode_exchange(mixed);
+    let inch = result
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .find(|point| point.id.as_str() == "step:data:point#11")
+        .expect("inch point #11");
+    assert!((inch.position().get().x - 25.4).abs() < 1.0e-12);
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == StepLossCode::DocumentLengthUnitUnresolved.kind()
+        && !loss.message.contains("coordinates are unscaled")));
+}
+
+#[test]
 fn step_writer_marks_si_millimetre_length_units_regenerated_and_drops_others() {
     let mm_step = wrap_point_with_product(
         "GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2))",

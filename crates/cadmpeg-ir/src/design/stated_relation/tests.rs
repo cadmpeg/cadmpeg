@@ -487,6 +487,8 @@ fn angle_between_rejects_non_line_operands() {
         crate::scalar::Angle::new(std::f64::consts::FRAC_PI_4).expect("angle"),
     ));
     assert_eq!(stated.typed(&mut sketch, Some(&value), false), None);
+    let to_axis = StatedRelation::<Planar>::AngleToAxis((&circle, None), PrincipalEntity::XAxis);
+    assert_eq!(to_axis.typed(&mut sketch, Some(&value), false), None);
 }
 
 #[test]

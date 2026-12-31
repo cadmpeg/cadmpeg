@@ -1006,3 +1006,23 @@ fn an_edited_document_that_construction_does_not_hold_keeps_its_bodies_and_featu
         );
     }
 }
+
+/// A container that a scope lists and the design does not hold loses itself
+/// (cadir-v11.md §3.4): the rest of the document is written.
+#[test]
+fn a_scope_that_lists_a_missing_container_is_written_with_the_loss() {
+    let mut ir = box_without_a_shape().ir().clone();
+    ir.design.scopes[0].roots.push(
+        cadmpeg_ir::design::ids::ContainerId::mint("fcstd:design:container#missing")
+            .expect("container id"),
+    );
+    let mut bytes = Vec::new();
+    let report = Encoder::plan(&FcstdCodec, EncodeInput::new(&ir, None))
+        .expect("plan")
+        .write_to(&mut bytes)
+        .expect("write");
+    assert!(!bytes.is_empty());
+    assert!(export_losses(&report)
+        .iter()
+        .any(|(code, _)| *code == "record.invalid"));
+}

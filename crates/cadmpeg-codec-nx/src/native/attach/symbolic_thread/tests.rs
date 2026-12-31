@@ -121,6 +121,9 @@ fn symbolic_thread_nominal_designation_is_independent_of_brep_diameter() {
         ("M3_X_0.5", 3., 0.5),
         ("1/2-13_UNC", 1.0 / 2.0 * 25.4, 25.4 / 13.0),
         ("3/8-16_UNC", 3.0 / 8.0 * 25.4, 25.4 / 16.0),
+        ("10-24_UNC", (0.060 + 0.013 * 10.0) * 25.4, 25.4 / 24.0),
+        ("1-64_UNC", (0.060 + 0.013 * 1.0) * 25.4, 25.4 / 64.0),
+        ("1-8_UNC", 25.4, 25.4 / 8.0),
     ] {
         let size = nominal(text).unwrap();
         assert_eq!(

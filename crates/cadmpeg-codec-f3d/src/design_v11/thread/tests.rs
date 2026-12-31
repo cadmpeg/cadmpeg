@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::design::scope_histories::ScopeHistories;
-use crate::design_v11::body::tests::{group, referring, scope, scope_at, Document, Stated, STREAM};
+use crate::design_v11::body::tests::{
+    face_at, face_operand, group, referring, scope, scope_at, state, Document, Stated, STREAM,
+};
 use crate::design_v11::records::Records;
 use crate::design_v11::StateTailsIndex;
 use cadmpeg_core::serde_erase::json;
@@ -664,7 +666,12 @@ fn scalar_disagreeing_with_parameter_value_is_not_silently_bound() {
 }
 
 /// A body with one face on a helical surface of the pitch and the radius of [`construction`].
-fn add_helical_body(ir: &mut cadmpeg_ir::CadIr, key: &str, hand: Hand) -> cadmpeg_ir::ids::BodyId {
+fn add_helical_body(
+    ir: &mut cadmpeg_ir::CadIr,
+    key: &str,
+    hand: Hand,
+    x: f64,
+) -> cadmpeg_ir::ids::BodyId {
     use cadmpeg_ir::geometry::helix::{
         HelixFrame, HelixLineProfile, HelixPathConstruction, HelixSurfaceConstruction,
         HelixSurfaceProfile,
@@ -683,7 +690,7 @@ fn add_helical_body(ir: &mut cadmpeg_ir::CadIr, key: &str, hand: Hand) -> cadmpe
     let path = HelixPathConstruction::try_new(
         [0.0, 1.0],
         HelixFrame {
-            center: Point3::new(0.0, 0.0, 0.0),
+            center: Point3::new(x, 0.0, 0.0),
             major: Vector3::new(4.2, 0.0, 0.0),
             minor: Vector3::new(0.0, 4.2, 0.0),
             pitch: Vector3::new(0.0, 0.0, rise),
@@ -759,7 +766,7 @@ fn a_hand_read_from_the_helical_faces_is_inferred() {
             .any(|mark| mark.exactness == Exactness::Inferred && mark.field.ends_with(field))
     };
     let mut alone = document(&unstated_hand());
-    add_helical_body(&mut alone.ir, "only", Hand::Left);
+    add_helical_body(&mut alone.ir, "only", Hand::Left, 0.0);
     let stated = alone.stated();
     assert_eq!(stated_thread(&stated).spec.hand, Some(Hand::Left));
     assert!(inferred(&stated, "value.spec.hand"), "{:?}", stated.marks);
@@ -774,7 +781,7 @@ fn a_hand_read_from_the_helical_faces_is_inferred() {
         scope(DesignFeatureKind::Hole),
         scope_at(DesignScopePayload::Thread(Some(stored)), 40),
     ]);
-    add_helical_body(&mut tapped.ir, "only", Hand::Left);
+    add_helical_body(&mut tapped.ir, "only", Hand::Left, 0.0);
     let stated = tapped.stated();
     let FeatureOperation::Hole(hole) = &stated.operation else {
         panic!("expected a hole")
@@ -789,9 +796,41 @@ fn a_hand_read_from_the_helical_faces_is_inferred() {
 #[test]
 fn a_thread_takes_its_hand_from_the_faces_of_its_own_bodies() {
     let mut document = document(&unstated_hand());
-    let own = add_helical_body(&mut document.ir, "own", Hand::Left);
-    add_helical_body(&mut document.ir, "other", Hand::Right);
+    let own = add_helical_body(&mut document.ir, "own", Hand::Left, 0.0);
+    add_helical_body(&mut document.ir, "other", Hand::Right, 0.0);
     document.records.design_parameter_scopes[0].output_bodies = vec![own];
+    assert_eq!(
+        stated_thread(&document.stated()).spec.hand,
+        Some(Hand::Left)
+    );
+}
+
+#[test]
+fn a_thread_takes_its_hand_from_the_helices_about_the_axis_of_its_face() {
+    use cadmpeg_ir::geometry::{analytic::CylinderSurface, InlineSurface};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let mut document = document(&unstated_hand());
+    add_helical_body(&mut document.ir, "own", Hand::Left, 0.0);
+    add_helical_body(&mut document.ir, "other", Hand::Right, 100.0);
+    let cylinder = CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 7.0),
+        Vector3::new(0.0, 0.0, -1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+    )
+    .unwrap();
+    let mut face = face_at(7, 0.0);
+    face.witness.surface = Some(InlineSurface::Cylinder(cylinder));
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope.input_states = vec![state(4, vec![face])];
+    document.records.design_face_operands = vec![face_operand(101, 7)];
     assert_eq!(
         stated_thread(&document.stated()).spec.hand,
         Some(Hand::Left)

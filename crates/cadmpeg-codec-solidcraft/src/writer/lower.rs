@@ -1102,6 +1102,16 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_container_of_a_scope_loses_itself_and_keeps_the_features() {
+        let mut ir = ir();
+        let lowered = lower(&ir).unwrap().features.len();
+        ir.design.scopes[0]
+            .roots
+            .push("test:lower:container#missing".try_into().unwrap());
+        assert_eq!(lower(&ir).unwrap().features.len(), lowered);
+    }
+
+    #[test]
     fn refuses_features_and_parameters_in_a_non_root_scope() {
         let mut with_feature = ir();
         let definition: ProductDefinitionId = "test:lower:product-definition#2".try_into().unwrap();

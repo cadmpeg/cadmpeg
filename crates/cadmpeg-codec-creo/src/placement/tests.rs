@@ -1139,3 +1139,46 @@ fn zero_offset_standard_section_plane_equation_rejects_mixed_nonzero_offset_row(
         .is_none());
     }
 }
+
+#[test]
+fn the_box_of_a_face_with_a_matrix_column_frame_holds_no_plane() {
+    let envelope = crate::surface::PlaneEnvelopeRecord {
+        surface_id: 18,
+        body: Vec::new(),
+        envelope: crate::surface::PlaneEnvelope::Standard {
+            bounds_2d: [[None; 2]; 2],
+            corners_3d: [
+                [Some(-2.0), Some(8.0), Some(-3.0)],
+                [Some(2.0), Some(8.0), Some(3.0)],
+            ],
+        },
+        corner_coordinate_equal: [Some(false), Some(true), Some(false)],
+        scalar_tokens: Vec::new(),
+        row_offset: 10,
+        offset: 11,
+    };
+    let oblique = PlaneLocalSystem {
+        surface_id: 18,
+        body: Vec::new(),
+        slots: [0.6, 0.0, 0.8, 0.0, 1.0, 0.0, -0.8, 0.0, 0.6, 3.0, 4.0, 8.0].map(Some),
+        layout: Some(crate::scalar::PlaneSupportFrameLayout::RotationColumns),
+        classification: crate::surface::LocalSystemClassification::Unclassified,
+        row_offset: 10,
+        offset: 11,
+    };
+    assert!(crate::surface::uses_matrix_column_frame(&oblique));
+    let datums = [datum(18, crate::axis::Axis::Y, 8.0)];
+    let envelopes = [envelope];
+    let boxed = PlacementSources {
+        plane_envelopes: &envelopes,
+        ..NO_SOURCES
+    };
+    assert_eq!(super::surface_plane_equations(18, &boxed).len(), 1);
+    let models = [oblique];
+    let framed = PlacementSources {
+        datums: &datums,
+        model_planes: &models,
+        ..boxed
+    };
+    assert!(super::surface_plane_equations(18, &framed).is_empty());
+}

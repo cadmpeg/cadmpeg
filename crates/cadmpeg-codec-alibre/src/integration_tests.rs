@@ -875,6 +875,23 @@ fn a_stream_without_the_acis_magic_is_inspected_as_unknown_and_refused() {
     );
 }
 
+#[test]
+fn a_stream_with_a_damaged_acis_header_gives_up_the_body_and_keeps_the_design() {
+    let magic = b"ACIS BinaryFile";
+    let at = BOX
+        .windows(magic.len())
+        .position(|window| window == magic)
+        .unwrap();
+    let header = at + magic.len() + 16;
+    let mut patched = BOX.to_vec();
+    patched[header..header + 32].fill(0xff);
+    let decoded = AlibreCodec
+        .decode(&mut Cursor::new(&patched), &DecodeOptions::default())
+        .unwrap();
+    assert!(!decoded.ir().design.features.is_empty());
+    assert!(decoded.ir().model.bodies.is_empty());
+}
+
 const FREE_SECTOR: u32 = 0xffff_ffff;
 
 struct SabSectors {

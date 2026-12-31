@@ -104,3 +104,28 @@ fn nested_object_close_does_not_end_row_early() {
     expected.push(0xe3);
     assert_eq!(parsed.records[0].body, expected);
 }
+
+#[test]
+fn a_nested_close_does_not_end_a_row_without_an_object_body() {
+    let body = [
+        0x10, 0xe2, 0x11, 0xe3, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+    ];
+    let parsed = scan(&loop_array_frame(2, &row(1, &body)));
+    assert_eq!(parsed.records.len(), 1);
+    assert_eq!(parsed.records[0].body, [&body[..], &[0xe3]].concat());
+}
+
+#[test]
+fn an_overfull_loop_table_reports_the_rows_that_it_holds() {
+    let rows = [
+        row(1, &[0xe2, 0x10]).as_slice(),
+        row(8, &[0xe2, 0x11]).as_slice(),
+        row(9, &[0xe2, 0x12]).as_slice(),
+    ]
+    .concat();
+    let data = build_prt("c", &[("VisibGeom", loop_array_frame(1, &rows))]);
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == crate::loss::CreoLossCode::LoopArrayOverfull.kind()
+        && loss.message.contains("holds 3 rows")));
+}
