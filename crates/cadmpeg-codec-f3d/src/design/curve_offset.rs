@@ -170,7 +170,7 @@ pub(super) fn parallel_line_offset(
     result: &SketchGeometry,
 ) -> Option<f64> {
     let (source, result) = (source.straight()?, result.straight()?);
-    separation(Shape::Line(source), Shape::Line(result))?;
+    separation(Shape::Line(source), Shape::Line(result), 0.0)?;
     let offset = |point: Vector3| {
         let delta = Vector3::new(
             point.x - source.through.x,

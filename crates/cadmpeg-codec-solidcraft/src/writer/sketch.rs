@@ -20,6 +20,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::sketch_measure::{Straight, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
@@ -438,6 +439,19 @@ const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
 
 const PARALLEL_LINE_SIN_TOLERANCE: f64 = 1.0e-6;
 
+/// How exact the lines of a distance between two lines are.
+struct LineAgreement;
+
+impl Tolerance for LineAgreement {
+    fn length(&self, _: f64) -> f64 {
+        DISTANCE_GAP_AGREEMENT_MM
+    }
+
+    fn angle(&self, _: f64) -> f64 {
+        PARALLEL_LINE_SIN_TOLERANCE
+    }
+}
+
 struct Carrier {
     center: [f64; 2],
     radius: f64,
@@ -782,16 +796,6 @@ fn lines_already_parallel(
         .any(|&third| third != left && third != right)
 }
 
-fn unit_direction(from: [f64; 2], to: [f64; 2]) -> Option<[f64; 2]> {
-    let du = to[0] - from[0];
-    let dv = to[1] - from[1];
-    let len = du.hypot(dv);
-    if !len.is_finite() || len == 0.0 {
-        return None;
-    }
-    Some([du / len, dv / len])
-}
-
 fn line_line_distance(
     source: &SketchSource<'_>,
     lineage: &super::lower::Lineage,
@@ -837,16 +841,16 @@ fn line_line_distance(
     if first == second || left == right {
         return Err(refuse("distance has unsupported operands"));
     }
-    let (Some(u1), Some(u2)) = (
-        unit_direction(from, to),
-        unit_direction(other_from, other_to),
-    ) else {
+    let segment = |from: [f64; 2], to: [f64; 2]| {
+        let point = |[u, v]: [f64; 2]| Vector3::new(u, v, 0.0);
+        Straight::segment(point(from), point(to))
+    };
+    let Some([least, most]) = segment(from, to)
+        .zip(segment(other_from, other_to))
+        .and_then(|(first, second)| first.apart(second, &LineAgreement))
+    else {
         return Err(refuse("distance has unsupported operands"));
     };
-    let sine = (u1[0] * u2[1] - u1[1] * u2[0]).abs();
-    if !sine.is_finite() || sine > PARALLEL_LINE_SIN_TOLERANCE {
-        return Err(refuse("distance has unsupported operands"));
-    }
     let (number, binding) = scalar(
         source,
         lineage,
@@ -854,14 +858,6 @@ fn line_line_distance(
         cadmpeg_ir::scalar::Length::get,
         " mm",
     )?;
-    let gaps = [
-        line_to_center(other_from, other_to, from),
-        line_to_center(other_from, other_to, to),
-        line_to_center(from, to, other_from),
-        line_to_center(from, to, other_to),
-    ];
-    let least = gaps.iter().flatten().copied().fold(f64::INFINITY, f64::min);
-    let most = gaps.iter().flatten().copied().fold(0.0, f64::max);
     if most.max(number) <= DISTANCE_GAP_AGREEMENT_MM
         || !gap_matches(number, number.clamp(least, most.max(least)))
     {

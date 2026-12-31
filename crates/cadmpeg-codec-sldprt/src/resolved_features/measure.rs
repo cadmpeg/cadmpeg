@@ -38,8 +38,13 @@ pub(super) fn line(entity: &SketchEntity) -> Option<Straight> {
     }
 }
 
+/// The distance between two parallel lines, where each end of each is that far
+/// from the other.
 pub(super) fn line_distance(first: Straight, second: Straight) -> Option<f64> {
-    (first.sine(second) <= SKETCH_POINT_TOLERANCE).then(|| first.distance(second.through))
+    let distance = first.distance(second.through);
+    (first.sine(second) <= SKETCH_POINT_TOLERANCE
+        && first.stays_apart(second, distance, SKETCH_POINT_TOLERANCE))
+    .then_some(distance)
 }
 
 pub(super) fn shape(entity: &SketchEntity, point: Option<CurvePoint>) -> Option<Shape> {

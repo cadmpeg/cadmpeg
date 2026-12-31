@@ -13,7 +13,7 @@ fn line(start: [f64; 2], end: [f64; 2]) -> Straight {
 #[test]
 fn only_parallel_lines_are_apart() {
     let first = line([0.0, 0.0], [10.0, 0.0]);
-    let apart = |second| separation(Shape::Line(first), Shape::Line(second));
+    let apart = |second| separation(Shape::Line(first), Shape::Line(second), 1.0e-6);
     assert_eq!(apart(line([3.0, 2.0], [-1.0, 2.0])), Some(2.0));
     assert_eq!(apart(line([0.0, 0.0], [10.0, 10.0])), None);
     assert_eq!(apart(line([0.0, 2.0], [1.0e-13, 2.0])), None);

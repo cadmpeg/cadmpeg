@@ -465,13 +465,7 @@ fn project_linear(
         return Ok(MemberOutcome::Unread("operand not in sketch"));
     };
     if let (Some(l0), Some(l1)) = (saved_line(c0), saved_line(c1)) {
-        let at_distance = |from: Straight, line: Straight| {
-            line.end()
-                .into_iter()
-                .chain([line.through])
-                .all(|point| (from.distance(point) - v_mm).abs() <= EPS_DIM_MM)
-        };
-        if l0.sine(l1) <= EPS_PARALLEL && at_distance(l0, l1) && at_distance(l1, l0) {
+        if l0.sine(l1) <= EPS_PARALLEL && l0.stays_apart(l1, v_mm, EPS_DIM_MM) {
             let relation = SketchRelation::Distance {
                 a: Operand::Entity(id0.clone()),
                 b: Operand::Entity(id1.clone()),

@@ -222,26 +222,46 @@ impl Straight {
         first.min(second).max(0.0) <= first.max(second).min(length) + gap
     }
 
-    fn apart(self, other: Self, tolerance: &impl Tolerance) -> Option<[f64; 2]> {
+    /// Each end of each of the two segments, with the other line. An unbounded
+    /// line has an end only where both lines are unbounded: its point.
+    fn ends_across(self, other: Self) -> impl Iterator<Item = (Vector3, Self)> {
+        let unbounded = self.length.is_none() && other.length.is_none();
+        [(self, other), (other, self)]
+            .into_iter()
+            .filter(move |(ends, _)| unbounded || ends.length.is_some())
+            .flat_map(|(ends, line)| {
+                std::iter::once(ends.through)
+                    .chain(ends.end())
+                    .map(move |end| (end, line))
+            })
+    }
+
+    /// The least and the greatest distance between two parallel lines, `None`
+    /// where they are not parallel. The line of a segment is known beyond its
+    /// ends only within what `tolerance` leaves of its direction.
+    #[must_use]
+    pub fn apart(self, other: Self, tolerance: &impl Tolerance) -> Option<[f64; 2]> {
         if !self.parallel(other, tolerance).holds {
             return None;
         }
-        let unbounded = self.length.is_none() && other.length.is_none();
         let mut range = [f64::INFINITY, f64::NEG_INFINITY];
-        for (ends, line) in [(self, other), (other, self)] {
-            if ends.length.is_none() && !unbounded {
-                continue;
-            }
-            for end in std::iter::once(ends.through).chain(ends.end()) {
-                let distance = line.distance(end);
-                let slack = tolerance.length(distance) * line.spread() * line.beyond(end);
-                range = [
-                    range[0].min(distance - slack),
-                    range[1].max(distance + slack),
-                ];
-            }
+        for (end, line) in self.ends_across(other) {
+            let distance = line.distance(end);
+            let slack = tolerance.length(distance) * line.spread() * line.beyond(end);
+            range = [
+                range[0].min(distance - slack),
+                range[1].max(distance + slack),
+            ];
         }
         Some(range)
+    }
+
+    /// Whether each end of each segment is `distance` from the other line,
+    /// `within` a length. The directions of the lines are not compared.
+    #[must_use]
+    pub fn stays_apart(self, other: Self, distance: f64, within: f64) -> bool {
+        self.ends_across(other)
+            .all(|(end, line)| (line.distance(end) - distance).abs() <= within)
     }
 
     fn parallel(self, other: Self, tolerance: &impl Tolerance) -> Residual {

@@ -59,7 +59,7 @@ use std::sync::Arc;
 pub(super) mod measure;
 
 use measure::{
-    angle_matches, angle_tolerance, linear_measurement_matches, separated_by, separation,
+    angle_matches, angle_tolerance, linear_measurement_matches, parallel, separated_by, separation,
 };
 
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
@@ -2772,7 +2772,7 @@ fn tangent_side(
     let (near, far) = match (shape(first)?, shape(second)?) {
         (Shape::Line(line), Shape::Circle { center, radius, .. })
         | (Shape::Circle { center, radius, .. }, Shape::Line(line)) => {
-            let to_center = separation(Shape::Line(line), Shape::Point(center))?;
+            let to_center = separation(Shape::Line(line), Shape::Point(center), linear_tolerance)?;
             ((to_center - radius).abs(), vec![to_center + radius])
         }
         (
@@ -3048,11 +3048,7 @@ fn parallel_group_axis_angle_definition(
     };
     if parameter.dimension_kind().as_str() != ANGULAR_DIMENSION_KIND
         || !design_dimension_unit(parameter)
-        || separation(
-            Shape::Line(first.geometry.straight()?),
-            Shape::Line(second.geometry.straight()?),
-        )
-        .is_none()
+        || !parallel(first.geometry.straight()?, second.geometry.straight()?)
     {
         return None;
     }
@@ -6507,7 +6503,7 @@ fn linear_diameter(
     let shapes = [first, second].map(|entity| entity.geometry.point_or_line());
     let distance = match shapes {
         [Some(Shape::Point(_)), Some(Shape::Point(_))] => return None,
-        [Some(first), Some(second)] => separation(first, second)?,
+        [Some(first), Some(second)] => separation(first, second, linear_tolerance)?,
         _ => return None,
     };
     linear_measurement_matches(2.0 * distance, expected_mm, linear_tolerance).then(|| {

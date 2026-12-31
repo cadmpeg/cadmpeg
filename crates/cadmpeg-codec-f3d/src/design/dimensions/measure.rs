@@ -34,7 +34,17 @@ pub(super) fn linear_measurement_matches(
     (measured - expected).abs() <= length_tolerance(measured.max(expected), linear_tolerance)
 }
 
-pub(in crate::design) fn separation(first: Shape, second: Shape) -> Option<f64> {
+pub(super) fn parallel(first: Straight, second: Straight) -> bool {
+    first.sine(second) <= EPS_PARALLEL_LINES
+}
+
+/// The distance between two operands. Two lines have one where they are
+/// parallel and each end of each is that far from the other.
+pub(in crate::design) fn separation(
+    first: Shape,
+    second: Shape,
+    linear_tolerance: f64,
+) -> Option<f64> {
     let has_direction = |shape| match shape {
         Shape::Line(line) => line.length.is_none_or(|length| length > EPS_LINE_LENGTH),
         _ => true,
@@ -44,7 +54,10 @@ pub(in crate::design) fn separation(first: Shape, second: Shape) -> Option<f64> 
     }
     match (first, second) {
         (Shape::Line(first), Shape::Line(second)) => {
-            (first.sine(second) <= EPS_PARALLEL_LINES).then(|| first.distance(second.through))
+            let distance = first.distance(second.through);
+            let within = length_tolerance(distance, linear_tolerance);
+            (parallel(first, second) && first.stays_apart(second, distance, within))
+                .then_some(distance)
         }
         _ => first.distance(second),
     }
@@ -56,8 +69,17 @@ pub(super) fn separated_by(
     expected: f64,
     linear_tolerance: f64,
 ) -> bool {
-    separation(first, second)
-        .is_some_and(|measured| linear_measurement_matches(measured, expected, linear_tolerance))
+    let Some(measured) = separation(first, second, linear_tolerance) else {
+        return false;
+    };
+    linear_measurement_matches(measured, expected, linear_tolerance)
+        && match (first, second) {
+            (Shape::Line(first), Shape::Line(second)) => {
+                let within = length_tolerance(measured.max(expected.abs()), linear_tolerance);
+                first.stays_apart(second, expected.abs(), within)
+            }
+            _ => true,
+        }
 }
 
 pub(super) fn angle_matches(
@@ -189,7 +211,8 @@ pub(super) fn only_point_and_line<T: Copy + PartialEq>(
         .iter()
         .flat_map(|point| lines.iter().map(move |line| (point, line)))
         .filter(|(point, line)| {
-            separation(Shape::Point(point.1), Shape::Line(line.1)).is_some_and(&fits)
+            separation(Shape::Point(point.1), Shape::Line(line.1), linear_tolerance)
+                .is_some_and(&fits)
         });
     let (point, line) = found.next()?;
     found
@@ -239,8 +262,9 @@ pub(super) fn only_line_carrier_pair<T: Copy>(
     linear_tolerance: f64,
     fits: impl Fn(f64) -> bool,
 ) -> Option<[Vec<T>; 2]> {
-    let apart =
-        |first: Straight, second: Straight| separation(Shape::Line(first), Shape::Line(second));
+    let apart = |first: Straight, second: Straight| {
+        separation(Shape::Line(first), Shape::Line(second), linear_tolerance)
+    };
     let mut carriers = Vec::<Vec<(T, Straight)>>::new();
     for &line in lines {
         let matches = carriers

@@ -244,7 +244,7 @@ fn only_line_match<K: Copy + PartialEq>(
 ) -> Option<([K; 2], bool)> {
     let same_line = |a: Straight, b: Straight| {
         a.sine(b) <= EPS_RELATION_LOCI_SAME_DIMENSION_ANGLE_E9
-            && same_relation_dimension_length(a.distance(b.through), 0.0)
+            && a.stays_apart(b, 0.0, DimensionRounding.length(0.0))
     };
     let fits = &fits;
     let mut matches = first.iter().flat_map(|&(a, left)| {
