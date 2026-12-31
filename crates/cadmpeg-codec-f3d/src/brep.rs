@@ -290,6 +290,45 @@ pub(crate) fn decode_history_topology(
     )?)
 }
 
+#[cfg(test)]
+pub(crate) struct Inject {
+    pub(crate) offset: std::sync::atomic::AtomicUsize,
+    pub(crate) fatal: std::sync::atomic::AtomicBool,
+    pub(crate) hits: std::sync::atomic::AtomicUsize,
+    pub(crate) seen: std::sync::Mutex<Vec<usize>>,
+}
+
+#[cfg(test)]
+pub(crate) static INJECT: Inject = Inject {
+    offset: std::sync::atomic::AtomicUsize::new(usize::MAX),
+    fatal: std::sync::atomic::AtomicBool::new(false),
+    hits: std::sync::atomic::AtomicUsize::new(0),
+    seen: std::sync::Mutex::new(Vec::new()),
+};
+
+#[cfg(test)]
+impl Inject {
+    fn check(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        records: &[&Record],
+    ) -> Result<(), CodecError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        if let Some(last) = records.last() {
+            self.seen.lock().unwrap().push(last.offset);
+        }
+        let at = self.offset.load(SeqCst);
+        if records.iter().any(|record| record.offset == at) {
+            self.hits.fetch_add(1, SeqCst);
+            if self.fatal.load(SeqCst) {
+                ctx.charge_entities(1 << 62, "injected refusal")?;
+            }
+            return Err(CodecError::malformed("injected damage"));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn decode_history_with_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[&Record],
@@ -297,6 +336,8 @@ pub(crate) fn decode_history_with_subtypes(
     header: Option<&cadmpeg_asm::kernel_header::KernelHeader>,
     subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,
 ) -> Result<Brep, CodecError> {
+    #[cfg(test)]
+    INJECT.check(ctx, records)?;
     Brep::from_asm(cadmpeg_asm::brep::decode_history_with_header_and_subtypes(
         ctx,
         records,

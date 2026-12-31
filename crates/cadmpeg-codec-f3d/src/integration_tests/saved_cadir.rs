@@ -597,3 +597,72 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
         .unwrap()
         .is_ok());
 }
+
+#[test]
+fn verify_probe_displaced_writes() {
+    let hist = |smbh: &[u8]| f3d_with_smbh_and_manifest_version(smbh, "3-3-0-0");
+    for (name, source) in [
+        ("region", off_catalog_source()),
+        ("geometry only", hist(&synthetic_geometry_smbh())),
+        (
+            "history",
+            hist(
+                &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
+            ),
+        ),
+        (
+            "good history",
+            hist(&crate::test_support::history_stream::one_edge_update_smbh(
+                |_| {},
+            )),
+        ),
+    ] {
+        let decoded = decode(&source);
+        let read = saved(decoded.ir());
+        let mut without = decoded.source_fidelity().clone();
+        without
+            .remove_retained_record(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID)
+            .expect("a retained archive");
+        for (state, fidelity) in [
+            ("intact", decoded.source_fidelity().clone()),
+            ("undecodable", undecodable(&decoded)),
+            ("absent", without),
+        ] {
+            let (bytes, report) = write_to(&read, &fidelity, TargetRequest::Explicit(CATALOG_ROW));
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let image = EncodeInput::new(&read, Some(&fidelity))
+                .kept_image(cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID);
+            let restored = crate::test_support::with_decode_context(|ctx| {
+                crate::writer::target::with_source_native(
+                    ctx,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                    &read,
+                    image
+                        .map(|image| crate::writer::KeptArchive::new(image, &arena))
+                        .as_ref(),
+                    &mut Vec::new(),
+                )
+            })
+            .expect("restore");
+            let native =
+                crate::test_support::native_fixture::f3d_native(restored.as_ref().unwrap_or(&read));
+            eprintln!(
+                "PROBE {name} / {state}: {} bytes, links {}, timestamps {}, histories {}",
+                bytes.len(),
+                native.sketch_curve_links.len(),
+                native.creation_timestamps.len(),
+                native.asm_histories.len(),
+            );
+            for loss in report
+                .losses
+                .iter()
+                .filter(|loss| loss.code.to_string().contains("source-records"))
+            {
+                eprintln!(
+                    "PROBE     {} {:?} {}",
+                    loss.code, loss.severity, loss.message
+                );
+            }
+        }
+    }
+}

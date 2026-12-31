@@ -420,6 +420,12 @@ pub(super) fn bind_with_views(
     )
 }
 
+#[cfg(test)]
+pub(crate) static PROBE: [std::sync::atomic::AtomicUsize; 2] = [
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+];
+
 fn bind_with_source(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     states: &mut [AsmDeltaState],
@@ -474,7 +480,13 @@ fn bind_with_source(
                 work.exhaust();
                 Some(std::mem::take(&mut stats))
             }
-            planned => try_bind_parallel(ctx, states, &env, planned),
+            planned => {
+                let bound = try_bind_parallel(ctx, states, &env, planned);
+                #[cfg(test)]
+                PROBE[usize::from(bound.is_some())]
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                bound
+            }
         };
         if let Some(stats) = bound {
             return Ok(stats);

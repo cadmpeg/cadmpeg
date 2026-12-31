@@ -875,6 +875,95 @@ mod tests {
     }
 
     #[test]
+    fn verify_probe_parallel_binding_against_the_serial_walk() {
+        use crate::brep::INJECT;
+        use crate::history::binding::PROBE;
+        use std::sync::atomic::Ordering::SeqCst;
+        let stream = DesignScale {
+            states: 60,
+            bodies: 240,
+            faces_per_body: 4,
+            updates_per_state: 6,
+        }
+        .history_smbh();
+        let archive = f3d_with_breps_and_design(&[("BREP.first.smbh", &stream)], &[], &[]);
+        let run = |serial: bool| {
+            with_scan(&archive, |scan| {
+                with_decode_context(|ctx| {
+                    let budget = HistoryBudget {
+                        work: MAX_HISTORY_BINDING_WORK,
+                        retained: u64::MAX,
+                    };
+                    let work =
+                        || decode_histories(ctx, scan, budget, if serial { 1 } else { 8 }, &[]);
+                    let result = if serial {
+                        cadmpeg_core::parallelism::serially(work)
+                    } else {
+                        work()
+                    };
+                    let result = match result {
+                        Ok(run) => {
+                            let bound = run.decoded[0]
+                                .states()
+                                .iter()
+                                .filter(|state| state.transition.is_some())
+                                .count();
+                            Ok((
+                                bound,
+                                run.topology_unread.count(),
+                                run.unbound.count(),
+                                run.given_up.len(),
+                                run.decoded,
+                            ))
+                        }
+                        Err(error) => Err((error.is_fatal(), format!("{error:?}"))),
+                    };
+                    (result, format!("{:?}", ctx.resource_refusal()))
+                })
+            })
+        };
+        assert!(run(true).0.is_ok());
+        let seen = std::mem::take(&mut *INJECT.seen.lock().unwrap());
+        eprintln!("PROBE {} serial step decodes", seen.len());
+        let mut differ = false;
+        for fatal in [true, false] {
+            for at in [0, seen.len() / 3, seen.len() / 2, seen.len() - 1] {
+                INJECT.offset.store(seen[at], SeqCst);
+                INJECT.fatal.store(fatal, SeqCst);
+                let count = || {
+                    [
+                        INJECT.hits.load(SeqCst),
+                        PROBE[0].load(SeqCst),
+                        PROBE[1].load(SeqCst),
+                    ]
+                };
+                let start = count();
+                let parallel = run(false);
+                let middle = count();
+                let serial = run(true);
+                let end = count();
+                differ |= parallel != serial;
+                eprintln!(
+                    "PROBE fatal {fatal} step {at}: same {}, hits parallel {} serial {}, parallel binding dropped {} kept {}; {}",
+                    parallel == serial,
+                    middle[0] - start[0],
+                    end[0] - middle[0],
+                    middle[1] - start[1],
+                    middle[2] - start[2],
+                    match &parallel.0 {
+                        Ok(run) => format!(
+                            "Ok bound {} unread {} unbound {} given up {}; refusal {}",
+                            run.0, run.1, run.2, run.3, parallel.1
+                        ),
+                        Err(error) => format!("Err {error:?}"),
+                    }
+                );
+            }
+        }
+        assert!(!differ);
+    }
+
+    #[test]
     fn history_runs_preserve_order_and_retry_at_the_serial_limits() {
         let stream = DesignScale {
             states: 12,
