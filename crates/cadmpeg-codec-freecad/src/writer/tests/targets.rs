@@ -12,9 +12,11 @@ use crate::test_support::test_archive::{
 };
 use crate::writer::target::UNCARRIED_DIGEST;
 use crate::FcstdCodec;
-use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput};
 use cadmpeg_ir::codec::write::{EncodeError, Encoder};
+use cadmpeg_ir::codec::ContentDigest;
+use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 use std::io::Cursor;
 use std::sync::LazyLock;
@@ -817,31 +819,28 @@ fn a_full_document_without_its_digest_is_patched_and_reported_unverified() {
 #[test]
 fn an_unedited_design_decode_is_patched_without_its_digest() {
     let (expected, unedited) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
-    let mut stripped = CORE_DESIGN.source_fidelity().clone();
-    assert!(stripped.codec_digests.remove(UNCARRIED_DIGEST).is_some());
-    let plan = |ir: &CadIr| {
-        Encoder::plan(
-            &FcstdCodec,
-            EncodeInput::new(ir, Some(&stripped)).unedited(),
-        )
-        .expect("the retained document patches")
+    let policy = DecodePolicy::default();
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(CORE_DESIGN_PRODUCT, &arena, &policy).expect("root");
+    let mut decoded = FcstdCodec
+        .decode_with_context(&ctx, root, &Strictness::default(), ContentDigest::Omit)
+        .expect("decode source");
+    assert_eq!(recorded_digest(&decoded), None);
+    let write = |decoded: &cadmpeg_ir::DecodeResult| {
+        let mut bytes = Vec::new();
+        let report = FcstdCodec
+            .plan(EncodeInput::of_decode(decoded))
+            .and_then(|plan| plan.write_to(&mut bytes))
+            .expect("the retained document patches");
+        (report, bytes)
     };
-    let mut bytes = Vec::new();
-    let report = plan(CORE_DESIGN.ir())
-        .write_to(&mut bytes)
-        .expect("the patch writes");
+    let (report, bytes) = write(&decoded);
     assert_eq!(bytes, unedited);
     assert_eq!(export_losses(&report), export_losses(&expected));
 
-    let mut foreign = CORE_DESIGN.ir().clone();
-    foreign.source = Some(cadmpeg_ir::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("step:ap242"),
-        )),
-        std::collections::BTreeMap::new(),
-    ));
-    let report = plan(&foreign).write_to(&mut Vec::new()).expect("write");
-    assert!(export_losses(&report)
+    let _ = decoded.ir_mut();
+    assert!(export_losses(&write(&decoded).0)
         .contains(&("edit.unverified", cadmpeg_ir::report::Severity::Warning)));
 }
 
