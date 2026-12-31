@@ -6,6 +6,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjects;
+use super::stream_votes::StreamVotes;
 use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::declaration::declaration_at;
 use crate::layout::feature_object_block_tail as block_tail;
@@ -227,6 +228,7 @@ fn merge_prefixes<'a>(
 pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
     losses: &mut Vec<LossNote>,
 ) {
     let splits = histories
@@ -238,20 +240,27 @@ pub(crate) fn enrich(
         return;
     }
     let mut readings = Vec::new();
+    let mut active = std::collections::BTreeSet::new();
     for lane in lanes {
         let objects = FeatureObjects::new(histories, lane);
         for split in &splits {
             let Some(object) = objects.span(split) else {
                 continue;
             };
-            readings.push((
-                split.id.clone(),
-                read_prefix(&lane.native_payload, object.start, object.end, |at| {
-                    surface_class(lane, at)
-                }),
-            ));
+            if votes.is_active(lane) {
+                active.insert(split.id.clone());
+            }
+            let prefix = read_prefix(&lane.native_payload, object.start, object.end, |at| {
+                surface_class(lane, at)
+            });
+            readings.push((split.id.clone(), lane, prefix));
         }
     }
+    // The active lane's object decides alone.
+    let readings = readings
+        .into_iter()
+        .filter(|(id, lane, _)| votes.is_active(lane) || !active.contains(id))
+        .map(|(id, _, prefix)| (id, prefix));
     let (values, conflicting) = merge_prefixes(readings);
     for id in &conflicting {
         losses.push(SldprtLossCode::FeatureSplitSurfacePrefixConflict.note(format!(

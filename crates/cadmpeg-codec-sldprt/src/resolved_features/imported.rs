@@ -110,6 +110,7 @@ pub(crate) fn recover(
     lanes: &[crate::records::FeatureInputLane],
     bodies: &mut Vec<BaseBody>,
     version: impl Fn(&crate::records::FeatureInputLane) -> Option<u32>,
+    votes: &super::stream_votes::StreamVotes,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use super::scalars::FeatureObjects;
@@ -127,10 +128,12 @@ pub(crate) fn recover(
             *count = next;
         }
     }
-    let lane_objects = lanes
+    let mut lane_objects = lanes
         .iter()
         .map(|lane| (lane, FeatureObjects::new(histories, lane)))
         .collect::<Vec<_>>();
+    // `enrich` keeps the first reading of a body: that of the active lane.
+    lane_objects.sort_by_key(|(lane, _)| !votes.is_active(lane));
     for feature in &features {
         let base = feature.input_class.as_deref() == Some("moBaseBody_c");
         if !(base

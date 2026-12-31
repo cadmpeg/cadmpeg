@@ -10,6 +10,7 @@ use crate::classification::FeatureInputClassRole;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::WalkedClasses;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
+use crate::sole::unanimous;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;

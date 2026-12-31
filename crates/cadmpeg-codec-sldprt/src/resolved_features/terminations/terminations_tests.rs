@@ -228,7 +228,7 @@ fn a_combine_takes_the_bodies_that_its_lanes_agree_on() {
             combine_lane("lane#35", 100, [1, 2, 3]),
             combine_lane("lane#36", 140, bodies),
         ];
-        super::combine_selections(&histories, &lanes)
+        super::combine_selections(&histories, &lanes, &Default::default())
             .0
             .remove("combine")
     };
@@ -267,7 +267,7 @@ fn enrich_combine_uses_outermost_body_paths() {
         ..feature_lane("lane#35", payload)
     }];
 
-    enrich_history_combine_selections(&mut histories, &lanes).unwrap();
+    enrich_history_combine_selections(&mut histories, &lanes, &Default::default()).unwrap();
 
     let properties = &histories[0].features[0].properties;
     assert_eq!(

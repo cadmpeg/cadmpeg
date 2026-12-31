@@ -73,7 +73,7 @@ pub(super) const RELATION_PARAMETER_ROLE_REFERENCE: &str = "reference";
 pub(super) const RELATION_PARAMETER_ROLE_DRIVING: &str = "driving";
 pub(super) const RELATION_DISPLAY_SCALAR_ID_PROPERTY: &str = "sldprt_display_scalar_id";
 
-fn fitted_place(fit: &[MarkerTransform], native: GridPoint) -> Option<Point2> {
+pub(super) fn fitted_place(fit: &[MarkerTransform], native: GridPoint) -> Option<Point2> {
     unanimous(fit.iter().filter_map(|transform| transform.apply(native))).and_then(located)
 }
 
@@ -177,13 +177,13 @@ impl<'a> MarkerPlacement<'a> {
 }
 
 /// The parameter that each dimensional relation owns.
-struct RelationValues<'a> {
+pub(super) struct RelationValues<'a> {
     owned: HashMap<String, Option<ParameterId>>,
     parameters_by_id: HashMap<&'a ParameterId, &'a Parameter>,
 }
 
 impl<'a> RelationValues<'a> {
-    fn new(
+    pub(super) fn new(
         cache: Option<&super::lane_cache::LaneScanCache<'_>>,
         nodes: &[Node],
         parameters: &'a [Parameter],
@@ -198,7 +198,10 @@ impl<'a> RelationValues<'a> {
         }
     }
 
-    fn parameter(&self, relation: &FeatureInputRelationInstance) -> Option<&'a Parameter> {
+    pub(super) fn parameter(
+        &self,
+        relation: &FeatureInputRelationInstance,
+    ) -> Option<&'a Parameter> {
         let id = self.owned.get(&relation.id)?.as_ref()?;
         self.parameters_by_id.get(id).copied()
     }
@@ -223,6 +226,19 @@ pub(crate) fn is_reference_relation_parameter(
         .get(RELATION_PARAMETER_ROLE_PROPERTY)
         .map(String::as_str)
         == Some(RELATION_PARAMETER_ROLE_REFERENCE)
+}
+
+/// The stored operands of a relation that no typed constraint states.
+fn native_operands(relation: &FeatureInputRelationInstance) -> Vec<SketchNativeOperand> {
+    relation
+        .operands
+        .iter()
+        .map(|operand| SketchNativeOperand {
+            native_kind: operand_kind_name(operand.kind),
+            object_index: Some(u32::from(operand.entity_index)),
+            native_ref: operand.entity_ref.as_deref().map(str::to_owned),
+        })
+        .collect()
 }
 
 fn relation_native_kind(family: FeatureInputRelationFamily) -> cadmpeg_core::text::NonBlankString {
@@ -438,15 +454,7 @@ pub(crate) fn project_spatial_relation_bindings(
                     parameter: parameter_id.clone(),
                 }
             } else {
-                let mut operands = Vec::new();
-                for operand in &relation.operands {
-                    let native_ref = operand.entity_ref.as_deref().map(str::to_owned);
-                    operands.push(SketchNativeOperand {
-                        native_kind: operand_kind_name(operand.kind),
-                        object_index: Some(u32::from(operand.entity_index)),
-                        native_ref,
-                    });
-                }
+                let operands = native_operands(relation);
                 SpatialSketchConstraintDefinitionInput::Native {
                     native_kind,
                     parameter: parameter.map(|parameter| parameter.id.clone()),
@@ -2379,15 +2387,7 @@ pub(crate) fn project_relation_bindings_with_cache(
             let definition = if let Some(definition) = typed_definition {
                 definition
             } else {
-                let mut operands = Vec::new();
-                for operand in &relation.operands {
-                    let native_ref = operand.entity_ref.as_deref().map(str::to_owned);
-                    operands.push(SketchNativeOperand {
-                        native_kind: operand_kind_name(operand.kind),
-                        object_index: Some(u32::from(operand.entity_index)),
-                        native_ref,
-                    });
-                }
+                let operands = native_operands(relation);
                 SketchConstraintDefinitionInput::Native {
                     native_kind,
                     native_flags: None,

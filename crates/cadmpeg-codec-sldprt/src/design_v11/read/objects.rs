@@ -210,7 +210,7 @@ impl<'a> Objects<'a> {
             hole_makers,
             hole_targets,
             body_moves: move_body_translations(histories, lanes, votes),
-            combines: combine_selections(histories, lanes).0,
+            combines: combine_selections(histories, lanes, votes).0,
             drafts: draft_operands_of(histories, lanes, votes),
             face_moves: move_face_directions(histories, lanes, part_version, votes),
             hole_positions,
@@ -238,7 +238,7 @@ impl<'a> Objects<'a> {
             sweeps,
             sweep_twists,
             lofts: loft_operands,
-            sweep_paths: sweep_reference_paths(histories, lanes),
+            sweep_paths: sweep_reference_paths(histories, lanes, votes),
             joined_sweeps,
         })
     }

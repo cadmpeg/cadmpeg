@@ -15,6 +15,7 @@ use super::selections::{
     component_profile_source_at, component_reference_curve_path_at, component_vector_at,
     component_vector_markers, is_component_vector_selector, is_component_vector_selector_for_role,
 };
+use super::stream_votes::{Reading, StreamVotes};
 use super::sweeps::section;
 use crate::carchive::reader::{
     ForeignEntity, ForeignVertex, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
@@ -1306,8 +1307,9 @@ impl CombineVote {
 pub(crate) fn enrich_history_combine_selections(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let (selections, ambiguous) = combine_selections(histories, lanes);
+    let (selections, ambiguous) = combine_selections(histories, lanes, votes);
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
@@ -1332,9 +1334,10 @@ pub(crate) fn enrich_history_combine_selections(
 pub(crate) fn combine_selections(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> (HashMap<String, CombineSelection>, usize) {
     let mut ambiguous_features = HashSet::new();
-    let mut selections = HashMap::<String, Vec<Option<CombineVote>>>::new();
+    let mut selections = HashMap::<String, Vec<Reading<'_, CombineVote>>>::new();
     for lane in lanes {
         let objects = FeatureObjects::new(histories, lane);
         for feature in histories.iter().flat_map(|history| &history.features) {
@@ -1384,18 +1387,14 @@ pub(crate) fn combine_selections(
             selections
                 .entry(feature.id.clone())
                 .or_default()
-                .push(selection);
+                .push((lane, selection));
         }
     }
     let selections = selections
         .into_iter()
-        .filter_map(|(feature, votes)| {
-            let agree =
-                |left: &Option<CombineVote>, right: &Option<CombineVote>| match (left, right) {
-                    (Some(left), Some(right)) => left.names_the_bodies_of(right),
-                    (left, right) => left.is_none() && right.is_none(),
-                };
-            Some((feature, unanimous_by(votes, agree).flatten()?.selection))
+        .filter_map(|(feature, readings)| {
+            let vote = votes.decided_by(&readings, CombineVote::names_the_bodies_of)?;
+            Some((feature, vote.selection.clone()))
         })
         .collect();
     (selections, ambiguous_features.len())
@@ -1411,6 +1410,7 @@ fn is_sweep(feature: &crate::records::Feature) -> bool {
 pub(crate) fn enrich_history_sweep_profiles(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let named = named_lanes(lanes);
     let mut profiles = Vec::new();
@@ -1420,37 +1420,46 @@ pub(crate) fn enrich_history_sweep_profiles(
         }
         let mut identified = false;
         let mut preferred = false;
-        let votes = named
+        let readings = named
             .iter()
             .filter(|(_, names)| names.has_candidate(feature))
             .map(|(lane, names)| {
-                let section =
-                    section::section(lane, section::reference_span(feature, lane, names)?)?;
-                preferred |= section.preferred;
-                identified |= section.source.is_some_and(|source| source.identified);
-                let producer = section
-                    .source
-                    .and_then(|source| sweep_source_feature(source.feature, feature, histories));
-                let text = producer.map_or_else(
-                    || {
-                        let lane_key = lane.key();
-                        let offset = section.offset;
-                        format!("sldprt:feature-input:general-curve-ref:{lane_key}:{offset}")
-                    },
-                    |producer| producer.id.clone(),
-                );
-                Some((text, producer.is_some(), section.source.map(|s| s.feature)))
-            });
-        let agree =
-            |other: &Option<(String, bool, Option<u32>)>,
-             first: &Option<(String, bool, Option<u32>)>| match (other, first) {
-                (Some((ot, true, _)), Some((ft, true, _))) => ot == ft,
-                (Some((_, false, Some(os))), Some((_, false, Some(fs)))) => os == fs,
-                (Some((ot, false, None)), Some((ft, false, None))) => ot == ft,
-                _ => false,
-            };
-        if let Some(Some((profile, _, _))) = unanimous_by(votes, agree) {
-            profiles.push((key, profile, identified, preferred));
+                let read = || {
+                    let section =
+                        section::section(lane, section::reference_span(feature, lane, names)?)?;
+                    preferred |= section.preferred;
+                    identified |= section.source.is_some_and(|source| source.identified);
+                    let producer = section.source.and_then(|source| {
+                        sweep_source_feature(source.feature, feature, histories)
+                    });
+                    let text = producer.map_or_else(
+                        || {
+                            let lane_key = lane.key();
+                            let offset = section.offset;
+                            format!("sldprt:feature-input:general-curve-ref:{lane_key}:{offset}")
+                        },
+                        |producer| producer.id.clone(),
+                    );
+                    Some((
+                        text,
+                        producer.is_some(),
+                        section.source.map(|source| source.feature),
+                    ))
+                };
+                (*lane, read())
+            })
+            .collect::<Vec<_>>();
+        // A reference without a source has no identity but its offset, which each lane places
+        // for itself.
+        let same = |other: &(String, bool, Option<u32>), first: &(String, bool, Option<u32>)| match (
+            other, first,
+        ) {
+            ((other, true, _), (first, true, _)) => other == first,
+            ((_, false, other), (_, false, first)) => other == first,
+            _ => false,
+        };
+        if let Some((profile, _, _)) = votes.decided_by(&readings, same) {
+            profiles.push((key, profile.clone(), identified, preferred));
         }
     }
     let mut notes = Vec::new();
@@ -1593,6 +1602,7 @@ impl ReferenceCurveClass {
 pub(crate) fn sweep_reference_paths(
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> HashMap<String, SweepReferencePath> {
     let history_features = histories
         .iter()
@@ -1611,25 +1621,24 @@ pub(crate) fn sweep_reference_paths(
         if !is_sweep(feature) {
             continue;
         }
-        let votes = read
+        let readings = read
             .iter()
             .filter(|(_, names, _)| names.has_candidate(feature))
             .map(|(lane, names, class)| {
-                let object = section::reference_span(feature, lane, names)?;
-                reference_path(lane, object, class.as_ref()?, feature, histories, &features)
-            });
-        let same = |other: &Option<SweepReferencePath>, first: &Option<SweepReferencePath>| {
-            other
-                .as_ref()
-                .zip(first.as_ref())
-                .is_some_and(|(other, first)| {
-                    !first.records.is_empty()
-                        && other.records == first.records
-                        && other.curves == first.curves
-                })
+                let path = || {
+                    let object = section::reference_span(feature, lane, names)?;
+                    reference_path(lane, object, class.as_ref()?, feature, histories, &features)
+                };
+                (*lane, path())
+            })
+            .collect::<Vec<_>>();
+        let same = |other: &SweepReferencePath, first: &SweepReferencePath| {
+            !first.records.is_empty()
+                && other.records == first.records
+                && other.curves == first.curves
         };
-        if let Some(Some(path)) = unanimous_by(votes, same) {
-            paths.insert(feature.id.clone(), path);
+        if let Some(path) = votes.decided_by(&readings, same) {
+            paths.insert(feature.id.clone(), path.clone());
         }
     }
     paths

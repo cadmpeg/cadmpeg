@@ -3,12 +3,14 @@
 use crate::sole::sole_in;
 
 use super::scalars::named_lanes;
+use super::stream_votes::StreamVotes;
 use crate::records::{FeatureHistory, FeatureInputLane};
 
 pub(crate) fn bind(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
     exact: &super::profiles::ExactProfiles,
+    votes: &StreamVotes,
 ) {
     let unique_names = cadmpeg_core::decode::unique_keys(
         histories
@@ -28,39 +30,19 @@ pub(crate) fn bind(
             {
                 continue;
             }
-            let mut profile = None;
-            let mut valid = true;
-            for &(lane, ref object_names) in &named {
-                if object_names.of(owner).is_none() {
-                    continue;
-                }
-                if lane
-                    .names
-                    .iter()
-                    .filter(|name| name.value == owner.name)
-                    .count()
-                    != 1
-                {
-                    valid = false;
-                    break;
-                }
-                let read = exact.walks.get(&lane.id).and_then(|walk| {
-                    crate::sole::sole_in(&walk.profile_inputs, |(name, _)| *name == owner.name)
-                });
-                let Some((_, name)) = read else {
-                    valid = false;
-                    break;
-                };
-                if profile.is_some_and(|previous| previous != name) {
-                    valid = false;
-                    break;
-                }
-                profile = Some(name);
-            }
-            if !valid {
-                continue;
-            }
-            let Some(name) = profile else {
+            let readings = named
+                .iter()
+                .filter(|(_, object_names)| object_names.of(owner).is_some())
+                .map(|&(lane, _)| {
+                    let names = lane.names.iter().filter(|name| name.value == owner.name);
+                    let read = exact.walks.get(&lane.id).and_then(|walk| {
+                        sole_in(&walk.profile_inputs, |(name, _)| *name == owner.name)
+                    });
+                    let profile = (names.count() == 1).then_some(read).flatten();
+                    (lane, profile.map(|(_, name)| name))
+                })
+                .collect::<Vec<_>>();
+            let Some(&name) = votes.decided(&readings) else {
                 continue;
             };
             if !unique_names.contains(name) {
