@@ -3,57 +3,26 @@
 //! occurrence
 //! ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::Occurrence;
 
 use cadmpeg_f3d_native::records::xref::XrefReference;
 
+/// Hide the occurrences whose component-occurrence record `reference` lists.
+/// `carriers` gives the record index of each of the member's native records.
 pub(super) fn hide_contained(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    native: &cadmpeg_ir::Native,
+    carriers: &BTreeMap<String, u32>,
     reference: &XrefReference,
     occurrences: &mut [Occurrence],
-) -> Result<(), CodecError> {
-    if reference.hidden_contained.is_empty() {
-        return Ok(());
-    }
-    let Some(namespace) = native.own(token) else {
-        return Ok(());
-    };
-    let own = occurrences
-        .iter()
-        .filter_map(|occurrence| {
-            occurrence
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-        })
-        .collect::<BTreeSet<_>>();
-    let mut hidden = BTreeSet::new();
-    for carrier in cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace) {
-        let carrier = carrier?;
-        if own.contains(carrier.id.as_str())
-            && reference
-                .hidden_contained
-                .contains(&u64::from(carrier.record_index))
-        {
-            hidden.insert(carrier.id.as_str().to_owned());
-        }
-    }
+) {
     for occurrence in occurrences {
-        if occurrence
+        let record = occurrence
             .native_ref
             .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .is_some_and(|native| hidden.contains(native))
-        {
+            .and_then(|native| carriers.get(native.as_str()));
+        if record.is_some_and(|record| reference.hidden_contained.contains(&u64::from(*record))) {
             occurrence.visible = Some(false);
         }
     }
-    Ok(())
 }

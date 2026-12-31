@@ -208,6 +208,9 @@ struct MemberDefinition {
     occurrences: Vec<cadmpeg_ir::products::Occurrence>,
     joints: Vec<ScopeJoint>,
     table: XrefTable,
+    /// The record index of each component-occurrence record of the member, by
+    /// its native identity in this scope.
+    carriers: std::collections::BTreeMap<String, u32>,
 }
 
 struct MemberNames<'n> {
@@ -424,13 +427,7 @@ impl MergeSession<'_, '_> {
             }
             let (mut instance, joints) =
                 member.instantiate(self.ctx, &occurrence, &placement.parent)?;
-            hidden::hide_contained(
-                self.ctx,
-                self.session.token,
-                &parent_ir.native,
-                reference,
-                &mut instance.occurrences,
-            )?;
+            hidden::hide_contained(&member.carriers, reference, &mut instance.occurrences);
             self.joints.extend(joints);
             let child_placements = member_placements(&instance, &member.table, Some(&occurrence));
             let first = format!("f3d:{}@", member.scope);
@@ -705,6 +702,17 @@ impl MergeSession<'_, '_> {
                 }
             }
         }
+        let mut carriers = std::collections::BTreeMap::new();
+        if let Some(namespace) = component_ir.native.own(self.session.token) {
+            for carrier in
+                cadmpeg_f3d_native::native::iter_component_occurrences(self.ctx, namespace)
+            {
+                let carrier = carrier?;
+                let id = rescope(carrier.id.as_str(), occurrence)
+                    .ok_or_else(|| CodecError::malformed("invalid F3Z carrier identity"))?;
+                carriers.insert(id, carrier.record_index);
+            }
+        }
         let native_text = TextReplacements::build(targets.iter())?;
         let map_id = |id: &str| rescope(id, occurrence);
         let mut scope = MemberRewrite {
@@ -745,6 +753,7 @@ impl MergeSession<'_, '_> {
                 }
                 child_table
             },
+            carriers,
         };
         let (fidelity, extended) = cadmpeg_f3d_native::scoped::join(
             true,

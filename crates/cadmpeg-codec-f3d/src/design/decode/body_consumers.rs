@@ -11,7 +11,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::body_reference_tails::{for_each_selection, is_selection_type};
+use super::body_reference_tails::{body_node, for_each_selection, is_selection_type};
 use super::component_items::CreatingItems;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID;
@@ -261,7 +261,7 @@ fn consumed_nodes(
                 extrude,
                 record: node,
                 entity: references.entity,
-                node: browser_node(node, references.entity, references.creating_scope),
+                node: body_node(node, references.entity, references.creating_scope),
                 item: item_of(scope),
                 assumed: false,
             });
@@ -292,7 +292,7 @@ fn consumed_nodes(
                         extrude: joins.contains(&scope),
                         record: *node,
                         entity: references.entity,
-                        node: browser_node(*node, references.entity, references.creating_scope),
+                        node: body_node(*node, references.entity, references.creating_scope),
                         item: item_of(scope),
                         assumed: false,
                     },
@@ -681,18 +681,6 @@ fn reference_run_before(
     }
     run.reverse();
     Some((run, count_at))
-}
-
-fn browser_node(
-    record_index: u64,
-    entity: u64,
-    creating_scope: Option<u64>,
-) -> Option<DesignCombineBodyNode> {
-    Some(DesignCombineBodyNode {
-        record_index: u32::try_from(record_index).ok()?,
-        body_entity_suffix: u32::try_from(entity).ok()?,
-        creating_scope_record_index: u32::try_from(creating_scope?).ok()?,
-    })
 }
 
 fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {

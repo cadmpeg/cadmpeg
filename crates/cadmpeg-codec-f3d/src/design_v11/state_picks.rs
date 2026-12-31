@@ -2887,7 +2887,7 @@ impl<'a> ScopeStates<'a> {
         brep_source: Option<&'s str>,
         kind: EntityKind,
         slot: i64,
-    ) -> impl Iterator<Item = usize> + 's {
+    ) -> impl Iterator<Item = usize> + 's + use<'s, 'a> {
         self.pool
             .slot_candidates(kind, slot)
             .into_iter()

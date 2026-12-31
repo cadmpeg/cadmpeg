@@ -2,8 +2,8 @@
 //! The geometry of the solved model and of the stored states of one scope, by
 //! entity id, and the entities that each body reaches.
 
-use std::cell::OnceCell;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::{
@@ -95,7 +95,7 @@ pub(super) struct TopoIndex<'a> {
     pub(super) stored: Vec<&'a Topology>,
     /// The owners that the records of `stored` state together, indexed at the
     /// first question.
-    stored_owners: OnceCell<EntityOwners<'a>>,
+    stored_owners: OnceLock<EntityOwners<'a>>,
 }
 
 impl<'a> TopoIndex<'a> {
@@ -104,7 +104,7 @@ impl<'a> TopoIndex<'a> {
             base,
             changed: TopoLayer::default(),
             stored: Vec::new(),
-            stored_owners: OnceCell::new(),
+            stored_owners: OnceLock::new(),
         }
     }
 

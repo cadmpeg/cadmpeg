@@ -171,10 +171,7 @@ pub(crate) fn parse_browser_node_from_guid(
     bytes: &[u8],
     guid_at: usize,
 ) -> Option<BrowserNodePayload> {
-    let (guid, after_guid) = lp_utf16_bounded(bytes, guid_at, GUID_LEN..=GUID_LEN)?;
-    if !is_guid_prefix(&guid) {
-        return None;
-    }
+    let (guid, after_guid) = guid_prefix_field(bytes, guid_at)?;
     let mut cursor = after_guid.checked_add(2)?;
     let &[hidden @ (0 | 1), 0 | 1] = bytes.get(after_guid..cursor)? else {
         return None;
@@ -204,15 +201,30 @@ pub(crate) fn parse_browser_node_from_guid(
     })
 }
 
-/// Parses a framed Fusion browser-node primary record payload, verifying the
-/// ten-zero prefix before offset 21 and decoding the GUID, flags, and local
-/// references through [`parse_browser_node_from_guid`].
-pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePayload> {
+/// The LP-UTF16 GUID at `at` and the offset after it.
+fn guid_prefix_field(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    lp_utf16_bounded(bytes, at, GUID_LEN..=GUID_LEN).filter(|(guid, _)| is_guid_prefix(guid))
+}
+
+/// The LP-UTF16 GUID that a browser-node record stores after its ten zero
+/// bytes, and the offset after it.
+fn browser_node_guid(record: &[u8]) -> Option<(String, usize)> {
     use crate::layout::combine_body_node_prefix as node_prefix;
     if record.get(node_prefix::ZERO_RUN_10..node_prefix::GUID_CODE_UNIT_COUNT) != Some(&[0; 10]) {
         return None;
     }
-    parse_browser_node_from_guid(record, node_prefix::GUID_CODE_UNIT_COUNT)
+    guid_prefix_field(record, node_prefix::GUID_CODE_UNIT_COUNT)
+}
+
+/// Parses a framed Fusion browser-node primary record payload: the GUID of
+/// [`browser_node_guid`], then the flags and local references of
+/// [`parse_browser_node_from_guid`].
+pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePayload> {
+    browser_node_guid(record)?;
+    parse_browser_node_from_guid(
+        record,
+        crate::layout::combine_body_node_prefix::GUID_CODE_UNIT_COUNT,
+    )
 }
 
 fn browser_node(
@@ -264,12 +276,6 @@ fn browser_node(
         )?),
         hidden: payload.hidden,
     })
-}
-
-/// The LP-UTF16 GUID that a browser-node record stores after its ten zero
-/// bytes, and the offset after it.
-fn browser_node_guid(record: &[u8]) -> Option<(String, usize)> {
-    lp_utf16_bounded(record, 21, GUID_LEN..=GUID_LEN)
 }
 
 pub(super) fn scan_presentation_scene_node_guids(

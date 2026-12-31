@@ -949,15 +949,14 @@ fn browser_node(
     };
     let record = bytes.get(*node_at..*node_end)?;
     let payload = super::super::presentation::parse_browser_node_payload(record)?;
-    let creating_scope = payload.creating_scope?;
     if payload.end_offset != record.len() {
         return None;
     }
-    Some(DesignCombineBodyNode {
-        record_index,
-        body_entity_suffix: u32::try_from(payload.entity_suffix).ok()?,
-        creating_scope_record_index: u32::try_from(creating_scope).ok()?,
-    })
+    super::super::body_reference_tails::body_node(
+        u64::from(record_index),
+        payload.entity_suffix,
+        payload.creating_scope,
+    )
 }
 
 fn take_marked_records(bytes: &[u8], cursor: &mut usize, limit: usize) -> Option<Vec<u32>> {

@@ -3,10 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::frame_fixtures::{
-    annotation_frame, class_tag, companion, owner, placement, OWNER, PARAMETER, SKETCH_ENTITY,
-    STREAM,
-};
+use super::frame_fixtures::{annotation_frame, companion, owner, placement, SKETCH_ENTITY, STREAM};
 use super::{project_dimension_constraints, sketch_entity};
 use crate::design::dimensions::{
     angles_of_assumed_quadrant, angles_without_sector, angular_frame_sweep,

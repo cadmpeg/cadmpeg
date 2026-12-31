@@ -124,7 +124,7 @@ fn find_unique_recipe<'a>(
     allow_any_kind: bool,
 ) -> Option<&'a ConstructionRecipe> {
     if recipes.len() < 16 {
-        return sole_in_stream(
+        return cadmpeg_f3d_native::ids::sole_in_stream(
             stream,
             recipes,
             |recipe| &recipe.id,

@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, PointCondition, PointSection, Section, Spine,
 };
 use cadmpeg_ir::design::options::SectionCondition;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, PositiveReal};
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};

@@ -244,6 +244,20 @@ pub(crate) struct SelectionNodes {
     pub(crate) flag: bool,
 }
 
+/// The body node that browser-node record `record_index` states. A node without
+/// a creating scope, or a reference past `u32`, states none.
+pub(super) fn body_node(
+    record_index: u64,
+    entity: u64,
+    creating_scope: Option<u64>,
+) -> Option<DesignCombineBodyNode> {
+    Some(DesignCombineBodyNode {
+        record_index: u32::try_from(record_index).ok()?,
+        body_entity_suffix: u32::try_from(entity).ok()?,
+        creating_scope_record_index: u32::try_from(creating_scope?).ok()?,
+    })
+}
+
 fn resolve_body_nodes(
     bytes: &[u8],
     targets: &[u64],
@@ -258,12 +272,7 @@ fn resolve_body_nodes(
             }
             let node_frame = by_entity.get(target).copied()?;
             let node = super::body_consumers::node_references(bytes, node_frame)?;
-            let (body, creator) = (node.entity, node.creating_scope?);
-            Some(DesignCombineBodyNode {
-                record_index: u32::try_from(*target).ok()?,
-                body_entity_suffix: u32::try_from(body).ok()?,
-                creating_scope_record_index: u32::try_from(creator).ok()?,
-            })
+            body_node(*target, node.entity, node.creating_scope)
         })
         .collect()
 }

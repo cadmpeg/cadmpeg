@@ -92,6 +92,7 @@ fn archive(
         occurrences,
         joints: group,
         table: crate::xref::XrefTable::default(),
+        carriers: Default::default(),
     };
 
     let mut ir = CadIr::empty();

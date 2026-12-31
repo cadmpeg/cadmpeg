@@ -679,6 +679,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             .rewrite(member_joint)
             .unwrap()],
             table: crate::xref::XrefTable::default(),
+            carriers: Default::default(),
         };
         let mut native = Native::default();
         native
