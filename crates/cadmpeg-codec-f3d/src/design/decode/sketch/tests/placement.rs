@@ -669,6 +669,18 @@ fn sketch_member_run_backfills_relation_free_owners() {
     );
 }
 
+#[test]
+fn a_record_number_that_two_sketch_records_hold_is_reported() {
+    let mut points = [sketch_graph_point(20), sketch_graph_point(20)];
+    let mut losses = Vec::new();
+    bind_sketch_graph(&[], &mut points, &mut [], &mut [], &mut [], &mut losses).unwrap();
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::F3dLossCode::SketchRecordNumberRepeated.kind()
+    );
+}
+
 fn typed_sketch_reference(bytes: &mut Vec<u8>, target: u32) {
     typed_local_reference(
         bytes,
