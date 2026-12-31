@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Topology assembly from normalized PRC body input into CADIR arenas.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -68,12 +68,27 @@ pub(crate) fn assemble_body(
     let mut local_proc_curves = Vec::new();
     let mut local_pcurves = Vec::new();
 
-    let surface_uv_maps: Vec<_> = input
-        .surfaces
-        .iter()
-        .map(|surface| carrier_uv_map(surface, scale))
+    let surface_uv_maps: Vec<_> = (0..input.surfaces.len())
+        .map(|index| carrier_uv_map(&input.surfaces, &input.curves, index, scale))
         .collect();
     let rectangles = bounds::frame(&mut input, &surface_uv_maps);
+    let unmapped: BTreeSet<usize> = input
+        .faces
+        .iter()
+        .filter(|face| {
+            face.loops
+                .iter()
+                .flat_map(|boundary| &boundary.coedges)
+                .any(|coedge| coedge.pcurve.is_some())
+        })
+        .filter_map(|face| face.surface)
+        .filter(|&si| matches!(surface_uv_maps.get(si), Some(None)))
+        .collect();
+    for si in unmapped {
+        losses.push(BodyLoss::PcurveUnsupported(format!(
+            "{prefix}: surface #{si} is ruled between curves of different parameters; its parameter curves are left out"
+        )));
+    }
     let mut surface_losses = Vec::new();
     let mut curve_losses = Vec::new();
     let mut surf_lowerer = SurfaceLowerer {
@@ -182,12 +197,14 @@ pub(crate) fn assemble_body(
     let stated_edges = input.edges.len();
     let tolerance = build.tolerance_mm().unwrap_or(0.0);
     let mut closed_faces = HashSet::new();
+    let mut thin_faces = HashSet::new();
     for rectangle in &rectangles {
         let support = resolved_surfaces
             .get(rectangle.surface)
             .and_then(Option::as_ref)
             .and_then(boundary_support);
-        let (Some(support), Some(&map)) = (support, surface_uv_maps.get(rectangle.surface)) else {
+        let map = surface_uv_maps.get(rectangle.surface).copied().flatten();
+        let (Some(support), Some(map)) = (support, map) else {
             continue;
         };
         // A face states its own tolerance where its body is inexact.
@@ -209,8 +226,14 @@ pub(crate) fn assemble_body(
             scale,
             face_tolerance.map_or(tolerance, |stated| tolerance.max(stated * scale)),
         )?;
-        if matches!(bound, bounds::Bound::Closed) {
-            closed_faces.insert(rectangle.face);
+        match bound {
+            bounds::Bound::Closed => {
+                closed_faces.insert(rectangle.face);
+            }
+            bounds::Bound::Thin => {
+                thin_faces.insert(rectangle.face);
+            }
+            bounds::Bound::Sides | bounds::Bound::Unknown => {}
         }
     }
 
@@ -308,13 +331,17 @@ pub(crate) fn assemble_body(
             Some(ci) => curve_lowerer.lower_curve(ctx, ci, 0)?,
             None => None,
         };
-        let mut range = stated.and_then(|c| carrier_range(c, edge.trim, scale));
-        let mut reversed = stated.is_some_and(carrier_is_reversed);
+        let mut range = edge
+            .curve
+            .and_then(|ci| carrier_range(&input.curves, ci, edge.trim, scale));
+        let mut reversed = edge
+            .curve
+            .is_some_and(|ci| carrier_is_reversed(&input.curves, ci));
         if edge.curve.is_none() {
             let uses = lift_uses.get(ei).map_or(&[][..], Vec::as_slice);
             let mut best: Option<(u8, Lifted, SurfaceId, PcurveGeometry, bool)> = None;
             for &(si, pc_use, along) in uses {
-                let (Some(Some(sid)), Some(map)) =
+                let (Some(Some(sid)), Some(Some(map))) =
                     (resolved_surfaces.get(si), surface_uv_maps.get(si))
                 else {
                     continue;
@@ -507,8 +534,9 @@ pub(crate) fn assemble_body(
             )));
             continue;
         }
-        let stated = we.curve.and_then(|ci| input.curves.get(ci));
-        let range = stated.and_then(|c| carrier_range(c, we.trim, scale));
+        let range = we
+            .curve
+            .and_then(|ci| carrier_range(&input.curves, ci, we.trim, scale));
         let sv = we
             .start_vertex
             .and_then(|vi| vertex_ids.get(vi))
@@ -517,7 +545,10 @@ pub(crate) fn assemble_body(
             .end_vertex
             .and_then(|vi| vertex_ids.get(vi))
             .and_then(Clone::clone);
-        let (sv, ev) = if stated.is_some_and(carrier_is_reversed) {
+        let (sv, ev) = if we
+            .curve
+            .is_some_and(|ci| carrier_is_reversed(&input.curves, ci))
+        {
             (ev, sv)
         } else {
             (sv, ev)
@@ -632,8 +663,9 @@ pub(crate) fn assemble_body(
     let mut shell_id_by_idx: BTreeMap<usize, ShellId> = BTreeMap::new();
     let mut next_coedge_idx: usize = 0;
 
-    // Faces whose boundary is not stated in full.
+    // Faces whose boundary is not stated in full, and whether a face is left out.
     let mut open_faces = HashSet::new();
+    let mut left_out = false;
 
     // Pre-assign shell IDs grouped by connex (region).
     for &sh_idx in shell_indices.keys() {
@@ -729,13 +761,16 @@ pub(crate) fn assemble_body(
     let mut shell_face_rings: BTreeMap<ShellId, Vec<Vec<Vec<Point3>>>> = BTreeMap::new();
     for (fi, face) in input.faces.iter().enumerate() {
         let Some(surf_id) = &face_surface_ids[fi] else {
+            left_out = true;
             continue;
         };
         let Some(shell_id) = shell_id_by_idx.get(&face.shell_index).cloned() else {
             continue;
         };
         let fid = crate::ids::face_id(s_idx, fs_idx, c_idx, b_idx, fi)?;
-        let uv_map = face.surface.and_then(|si| surface_uv_maps.get(si).copied());
+        let uv_map = face
+            .surface
+            .and_then(|si| surface_uv_maps.get(si).copied().flatten());
 
         let mut loop_ids = Vec::with_capacity(face.loops.len());
         let mut face_rings_pts = Vec::new();
@@ -885,7 +920,9 @@ pub(crate) fn assemble_body(
         // that is not shown to do so has a boundary that is not known.
         let unknown = loop_ids.is_empty() && !closed_faces.contains(&fi);
         if unknown {
-            losses.push(BodyLoss::FaceIncomplete(if face.lists_loops {
+            losses.push(BodyLoss::FaceIncomplete(if thin_faces.contains(&fi) {
+                format!("{prefix}: face #{fi} is thinner than its tolerance")
+            } else if face.lists_loops {
                 format!("{prefix}: face #{fi} has no loop that can be read")
             } else {
                 format!("{prefix}: face #{fi} states no loop, and no boundary is built for its part of the surface")
@@ -1010,7 +1047,12 @@ pub(crate) fn assemble_body(
                 |fid| open_faces.contains(fid),
                 |eid| collapsed_ids.contains(eid),
             );
-            kinds.first().copied().unwrap_or(BodyKind::Sheet)
+            match kinds.first() {
+                // A body with a face that is left out, or whose boundary is not
+                // known, encloses nothing for certain.
+                Some(BodyKind::Solid) if left_out || !open_faces.is_empty() => BodyKind::Sheet,
+                kind => kind.copied().unwrap_or(BodyKind::Sheet),
+            }
         }
     };
 

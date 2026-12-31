@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Affine transform, frame, and parameterization helpers for PRC body lowering.
 
+use std::f64::consts::FRAC_PI_2;
+
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::transform::{Transform, Transform2};
 
+use super::curves::MAX_CARRIER_DEPTH;
 use super::input::{
-    Affine2, Affine3, BallRadius, CurveParam, SurfaceInput, SurfaceInputKind, UvParam,
+    Affine2, Affine3, BallRadius, CurveInput, CurveInputKind, CurveParam, SurfaceInput,
+    SurfaceInputKind, UvParam,
 };
+use super::surfaces::MAX_SURFACE_DEPTH;
 use cadmpeg_core::CodecError;
 
 /// Distance from the sentinel at which a domain bound still reads as open.
@@ -153,6 +158,19 @@ pub(crate) fn compose_affine2(outer: Affine2, inner: Affine2) -> Affine2 {
     [row(outer[0]), row(outer[1])]
 }
 
+/// The point that `affine` takes to `point`. `affine` scales, moves and exchanges
+/// the axes.
+#[must_use]
+pub(crate) fn invert_affine2(affine: Affine2, point: [f64; 2]) -> [f64; 2] {
+    let [first, second] = affine;
+    let det = first[0] * second[1] - first[1] * second[0];
+    let moved = [point[0] - first[2], point[1] - second[2]];
+    [
+        (second[1] * moved[0] - first[1] * moved[1]) / det,
+        (first[0] * moved[1] - second[0] * moved[0]) / det,
+    ]
+}
+
 /// Applies `affine` to a 2D point.
 #[must_use]
 pub(crate) fn apply_affine2(affine: Affine2, p: [f64; 2]) -> Point2 {
@@ -162,8 +180,9 @@ pub(crate) fn apply_affine2(affine: Affine2, p: [f64; 2]) -> Point2 {
     )
 }
 
-/// The map from a surface's declared PRC parameters to its implicit ones: the
-/// axis exchange first, then `a * p + b` on each axis.
+/// The map from a surface's declared PRC parameters to its implicit ones:
+/// `a * p + b` on each declared value, the first by the `u` pair and the second
+/// by the `v` pair, then the axis exchange.
 #[must_use]
 pub(crate) fn implicit_uv_map(uv_param: Option<UvParam>) -> Affine2 {
     let Some(uv) = uv_param else {
@@ -177,11 +196,11 @@ pub(crate) fn implicit_uv_map(uv_param: Option<UvParam>) -> Affine2 {
         IDENTITY_AFFINE2
     };
     compose_affine2(
+        exchange,
         [
             [coefficient(uv.u_coeff_a), 0.0, offset(uv.u_coeff_b)],
             [0.0, coefficient(uv.v_coeff_a), offset(uv.v_coeff_b)],
         ],
-        exchange,
     )
 }
 
@@ -196,11 +215,111 @@ pub(crate) fn cone_origin_shift(radius: f64, semi_angle: f64) -> f64 {
     }
 }
 
-/// The map from a surface's declared PRC parameters to the parameters of its
-/// CADIR carrier, whose lengths are millimetres.
+/// The surface that the copies and offsets of a surface are made from.
+pub(crate) struct BaseSurface<'a> {
+    pub(crate) surface: &'a SurfaceInput,
+    /// Takes the declared parameters of the copy to the implicit ones of `surface`.
+    pub(crate) implicit: Affine2,
+    /// The domain that the first surface to state one gives the copy.
+    pub(crate) domain: Option<[[f64; 2]; 2]>,
+}
+
+/// Looks under the copies and offsets of surface `index`. Each of them runs in
+/// the declared parameters of the surface it is made from, after its own map.
 #[must_use]
-pub(crate) fn carrier_uv_map(surface: &SurfaceInput, scale: f64) -> Affine2 {
-    let carrier = match &surface.kind {
+pub(crate) fn base_surface(surfaces: &[SurfaceInput], index: usize) -> Option<BaseSurface<'_>> {
+    let mut surface = surfaces.get(index)?;
+    let mut implicit = IDENTITY_AFFINE2;
+    let mut domain = None;
+    for _ in 0..=MAX_SURFACE_DEPTH {
+        implicit = compose_affine2(implicit_uv_map(surface.uv_param), implicit);
+        domain = domain.or(surface.uv_param.map(|uv| uv.domain));
+        let under = match &surface.kind {
+            SurfaceInputKind::Offset { base, .. }
+            | SurfaceInputKind::Transformed {
+                base,
+                nonlinear: false,
+                ..
+            } => surfaces.get(*base),
+            _ => None,
+        };
+        let Some(under) = under else {
+            break;
+        };
+        surface = under;
+    }
+    Some(BaseSurface {
+        surface,
+        implicit,
+        domain,
+    })
+}
+
+/// The declared PRC parameter `t` of curve `index` as a parameter of its CADIR
+/// carrier, with the curve that the copies and offsets of `index` are made
+/// from. Each of them runs in the declared parameter of the curve it is made
+/// from, after its own map.
+#[must_use]
+pub(crate) fn on_carrier(
+    curves: &[CurveInput],
+    index: usize,
+    t: f64,
+    scale: f64,
+) -> Option<(f64, &CurveInput)> {
+    let mut curve = curves.get(index)?;
+    let mut t = t;
+    for _ in 0..=MAX_CARRIER_DEPTH {
+        t = map_curve_param(curve.param, t);
+        let under = match &curve.kind {
+            CurveInputKind::Offset { base, .. }
+            | CurveInputKind::Transformed {
+                base,
+                nonlinear: false,
+                ..
+            } => curves.get(*base),
+            _ => None,
+        };
+        let Some(under) = under else {
+            break;
+        };
+        curve = under;
+    }
+    let t = match &curve.kind {
+        // A CADIR line runs in millimetres.
+        CurveInputKind::Line => t * scale,
+        // A CADIR ellipse starts on its major axis.
+        CurveInputKind::Ellipse { rx, ry } if rx.abs() < ry.abs() => t - FRAC_PI_2,
+        _ => t,
+    };
+    Some((t, curve))
+}
+
+/// The map `t -> a * t + b` of [`on_carrier`], as `[a, b]`.
+fn curve_carrier_map(curves: &[CurveInput], index: usize, scale: f64) -> [f64; 2] {
+    let at = |t| on_carrier(curves, index, t, scale).map(|(carrier, _)| carrier);
+    match (at(0.0), at(1.0)) {
+        (Some(zero), Some(one)) => [one - zero, zero],
+        _ => [1.0, 0.0],
+    }
+}
+
+/// The map from the declared PRC parameters of surface `index` to the
+/// parameters of its CADIR carrier, whose lengths are millimetres. A surface
+/// swept from curves runs in the parameters of their carriers. `None` for a
+/// ruled surface whose two curves run in different carrier parameters, so that
+/// no one map takes its parameters to both.
+#[must_use]
+pub(crate) fn carrier_uv_map(
+    surfaces: &[SurfaceInput],
+    curves: &[CurveInput],
+    index: usize,
+    scale: f64,
+) -> Option<Affine2> {
+    let Some(base) = base_surface(surfaces, index) else {
+        return Some(IDENTITY_AFFINE2);
+    };
+    let curve = |index| curve_carrier_map(curves, index, scale);
+    let carrier = match &base.surface.kind {
         SurfaceInputKind::Plane => [[scale, 0.0, 0.0], [0.0, scale, 0.0]],
         SurfaceInputKind::Cylinder { .. } => [[1.0, 0.0, 0.0], [0.0, scale, 0.0]],
         SurfaceInputKind::Cone {
@@ -209,6 +328,26 @@ pub(crate) fn carrier_uv_map(surface: &SurfaceInput, scale: f64) -> Affine2 {
         } => {
             let shift = cone_origin_shift(*radius_at_origin * scale, *semi_angle);
             [[1.0, 0.0, 0.0], [0.0, scale, -shift]]
+        }
+        SurfaceInputKind::Extrusion { base_curve, .. } => {
+            let [a, b] = curve(*base_curve);
+            [[a, 0.0, b], [0.0, 1.0, 0.0]]
+        }
+        SurfaceInputKind::Revolution { base_curve, .. } => {
+            let [a, b] = curve(*base_curve);
+            [[1.0, 0.0, 0.0], [0.0, a, b]]
+        }
+        SurfaceInputKind::Ruled { first, second } => {
+            let [a, b] = curve(*first);
+            let [c, d] = curve(*second);
+            if a.to_bits() != c.to_bits() || b.to_bits() != d.to_bits() {
+                return None;
+            }
+            [[a, 0.0, b], [0.0, 1.0, 0.0]]
+        }
+        SurfaceInputKind::FromCurves { first, second, .. } => {
+            let ([a, b], [c, d]) = (curve(*first), curve(*second));
+            [[a, 0.0, b], [0.0, c, d]]
         }
         SurfaceInputKind::Blend03 { v_span, .. } if v_span.is_finite() && *v_span > 0.0 => {
             [[1.0, 0.0, 0.0], [0.0, v_span.recip(), 0.0]]
@@ -221,7 +360,7 @@ pub(crate) fn carrier_uv_map(surface: &SurfaceInput, scale: f64) -> Affine2 {
         } => [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
         _ => IDENTITY_AFFINE2,
     };
-    compose_affine2(carrier, implicit_uv_map(surface.uv_param))
+    Some(compose_affine2(carrier, base.implicit))
 }
 
 /// Scales a 3D point by `scale`.

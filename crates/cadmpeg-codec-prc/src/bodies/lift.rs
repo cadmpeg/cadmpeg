@@ -39,6 +39,28 @@ pub(crate) enum Support<'a> {
     },
 }
 
+impl Support<'_> {
+    /// The point of the support at the carrier parameters `uv`.
+    pub(crate) fn point(
+        &self,
+        ctx: &DecodeContext<'_>,
+        uv: Point2,
+    ) -> Result<Option<Point3>, CodecError> {
+        let point = match self {
+            Self::Surface(surface) => finite_or_refusal(surface_point(ctx, surface, uv.u, uv.v))?,
+            Self::Jet(jet) => finite_or_refusal(rolling_ball_jet_point(jet, uv.u, uv.v))?,
+            Self::Model { index, surface } => finite_or_refusal(model_surface_point_by_id(
+                ctx.into(),
+                index,
+                surface,
+                uv.u,
+                uv.v,
+            ))?,
+        };
+        Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
+    }
+}
+
 /// The knot domain of `nurbs`.
 pub(crate) fn pcurve_domain(nurbs: &PcurveNurbs) -> Option<[f64; 2]> {
     nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
@@ -99,21 +121,7 @@ pub(crate) fn end_points(
         let Some(uv) = finite_or_refusal(pcurve_uv(ctx, pcurve, t))? else {
             return Ok(None);
         };
-        let uv = uv.get();
-        let point = match support {
-            Support::Surface(surface) => {
-                finite_or_refusal(surface_point(ctx, *surface, uv.u, uv.v))?
-            }
-            Support::Jet(jet) => finite_or_refusal(rolling_ball_jet_point(jet, uv.u, uv.v))?,
-            Support::Model { index, surface } => finite_or_refusal(model_surface_point_by_id(
-                ctx.into(),
-                index,
-                surface,
-                uv.u,
-                uv.v,
-            ))?,
-        };
-        Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
+        support.point(ctx, uv.get())
     };
     Ok(point(domain[0])?
         .zip(point(domain[1])?)

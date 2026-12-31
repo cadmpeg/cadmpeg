@@ -3,8 +3,8 @@
 //! the parameters of its surface.
 //!
 //! The rectangle is the trim domain of the face, else the domain of the
-//! surface. The surface itself tells which opposite sides are one curve and
-//! which sides are one point. Each side that bounds the face is stated as a
+//! surface. The surface itself tells which opposite sides are one curve, which
+//! sides are one point and whether it has an area inside them. Each side that bounds the face is stated as a
 //! parameter curve, from which the edge takes its 3D curve like any other edge
 //! that states no curve of its own.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
@@ -13,10 +13,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::eval::decode::surface_point;
-use cadmpeg_ir::eval::{
-    finite_or_refusal, model_surface_point_by_id, nurbs_surface_isocurve, rolling_ball_jet_point,
-};
+use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap, NaturalBoundary, SIDE_CORNERS};
 use cadmpeg_ir::geometry::nurbs::{
     nurbs_pcurve_parameter_domain, NurbsSurface, SurfaceParameterAxis,
@@ -26,14 +23,22 @@ use cadmpeg_ir::math::{Point2, Point3};
 
 use super::input::{
     Affine2, BodyInput, CoedgeInput, EdgeInput, FaceInput, LoopInput, PcurveInput, PcurveInputKind,
-    PcurveUseInput, SurfaceInput, SurfaceInputKind, VertexInput,
+    PcurveUseInput, SurfaceInputKind, VertexInput,
 };
 use super::lift::Support;
-use super::math::{apply_affine2, implicit_uv_map, is_domain_sentinel, TURN_TOLERANCE};
+use super::math::{
+    apply_affine2, base_surface, invert_affine2, is_domain_sentinel, BaseSurface, TURN_TOLERANCE,
+};
 
 /// Distance in millimetres within which two points of a surface are one, for a
 /// body that states no larger tolerance.
 const MIN_SIDE_TOLERANCE: f64 = 1.0e-6;
+/// The largest distance in millimetres that a body's or face's own tolerance
+/// makes two points of a surface one.
+const SIDE_TOLERANCE_CEILING: f64 = 0.1;
+/// The poles that the sides of the spline faces of one body without loops can
+/// repeat. Each such side is a whole row of its surface.
+const BOUNDARY_POLE_LIMIT: usize = 1 << 23;
 /// Steps in which a side without stored poles is compared along its length.
 const SIDE_STEPS: u32 = 16;
 /// The corner at which each side ends.
@@ -62,9 +67,9 @@ fn knot_interval(knots: &[f64], degree: u32) -> Option<[f64; 2]> {
 }
 
 /// The rectangle of a face without loops on `surface`, in declared parameters.
-fn domain(surface: &SurfaceInput, trim: Option<[[f64; 2]; 2]>) -> Option<[[f64; 2]; 2]> {
-    let stated = trim.or(surface.uv_param.map(|uv| uv.domain));
-    match &surface.kind {
+fn domain(base: &BaseSurface<'_>, trim: Option<[[f64; 2]; 2]>) -> Option<[[f64; 2]; 2]> {
+    let stated = trim.or(base.domain);
+    match &base.surface.kind {
         SurfaceInputKind::Nurbs {
             degree_u,
             degree_v,
@@ -74,11 +79,18 @@ fn domain(surface: &SurfaceInput, trim: Option<[[f64; 2]; 2]>) -> Option<[[f64; 
         } => {
             let u = knot_interval(knots_u, *degree_u)?;
             let v = knot_interval(knots_v, *degree_v)?;
-            let [low, high] = stated.unwrap_or([[u[0], v[0]], [u[1], v[1]]]);
+            // The knots are implicit parameters and the rectangle is declared.
+            let [a, b] =
+                [[u[0], v[0]], [u[1], v[1]]].map(|knot| invert_affine2(base.implicit, knot));
+            let knots = [
+                [a[0].min(b[0]), a[1].min(b[1])],
+                [a[0].max(b[0]), a[1].max(b[1])],
+            ];
+            let [low, high] = stated.unwrap_or(knots);
             // A spline surface ends at its knots.
             Some([
-                [low[0].max(u[0]), low[1].max(v[0])],
-                [high[0].min(u[1]), high[1].min(v[1])],
+                [low[0].max(knots[0][0]), low[1].max(knots[0][1])],
+                [high[0].min(knots[1][0]), high[1].min(knots[1][1])],
             ])
         }
         SurfaceInputKind::Sphere { .. } => {
@@ -91,12 +103,12 @@ fn domain(surface: &SurfaceInput, trim: Option<[[f64; 2]; 2]>) -> Option<[[f64; 
 
 /// Whether the rectangle passes over a pole of a sphere or the apex of a cone,
 /// where the surface folds and the rectangle bounds no face.
-fn folds(surface: &SurfaceInput, low: [f64; 2], high: [f64; 2]) -> bool {
-    let map = implicit_uv_map(surface.uv_param);
+fn folds(base: &BaseSurface<'_>, low: [f64; 2], high: [f64; 2]) -> bool {
+    let map = base.implicit;
     let v = [low, high].map(|corner| apply_affine2(map, corner).v);
     let u = apply_affine2(map, [high[0], low[1]]).v;
     let (min, max) = (v[0].min(v[1]).min(u), v[0].max(v[1]).max(u));
-    match surface.kind {
+    match base.surface.kind {
         SurfaceInputKind::Sphere { .. } => {
             min < -FRAC_PI_2 - TURN_TOLERANCE || max > FRAC_PI_2 + TURN_TOLERANCE
         }
@@ -115,26 +127,50 @@ fn folds(surface: &SurfaceInput, low: [f64; 2], high: [f64; 2]) -> bool {
 /// Adds the parameter curves of every face that lists no loop and has a
 /// bounded rectangle. `maps` take the declared parameters of each surface to
 /// those of its carrier.
-pub(super) fn frame(input: &mut BodyInput, maps: &[Affine2]) -> Vec<Rectangle> {
+pub(super) fn frame(input: &mut BodyInput, maps: &[Option<Affine2>]) -> Vec<Rectangle> {
     let mut rectangles = Vec::new();
+    let mut poles_left = BOUNDARY_POLE_LIMIT;
     for (fi, face) in input.faces.iter().enumerate() {
         if face.lists_loops || !face.loops.is_empty() {
             continue;
         }
-        let Some((si, surface, map)) = face
+        let Some((si, base, map)) = face
             .surface
-            .and_then(|si| Some((si, input.surfaces.get(si)?, *maps.get(si)?)))
+            .and_then(|si| Some((si, base_surface(&input.surfaces, si)?, (*maps.get(si)?)?)))
         else {
             continue;
         };
-        let Some([low, mut high]) = domain(surface, face.trim) else {
+        let Some([low, mut high]) = domain(&base, face.trim) else {
             continue;
         };
         if low.iter().chain(&high).any(|&x| is_domain_sentinel(x))
             || !(low[0] < high[0] && low[1] < high[1])
-            || folds(surface, low, high)
+            || folds(&base, low, high)
         {
             continue;
+        }
+        if let SurfaceInputKind::Nurbs {
+            degree_u,
+            degree_v,
+            knots_u,
+            knots_v,
+            ..
+        } = &base.surface.kind
+        {
+            let poles = |knots: &[f64], degree: u32| {
+                knots
+                    .len()
+                    .checked_sub(usize::try_from(degree).ok()?.checked_add(1)?)
+            };
+            // Two sides run along each direction.
+            let left = poles(knots_u, *degree_u)
+                .zip(poles(knots_v, *degree_v))
+                .and_then(|(u, v)| u.checked_add(v)?.checked_mul(2))
+                .and_then(|poles| poles_left.checked_sub(poles));
+            let Some(left) = left else {
+                continue;
+            };
+            poles_left = left;
         }
         // An angle covers no more than one turn.
         for axis in 0..2 {
@@ -142,8 +178,9 @@ pub(super) fn frame(input: &mut BodyInput, maps: &[Affine2]) -> Vec<Rectangle> {
             end[axis] = high[axis];
             let (from, to) = (apply_affine2(map, low), apply_affine2(map, end));
             let (du, dv) = ((to.u - from.u).abs(), (to.v - from.v).abs());
-            let angle = match &surface.kind {
+            let angle = match &base.surface.kind {
                 SurfaceInputKind::Cylinder { .. }
+                | SurfaceInputKind::Revolution { .. }
                 | SurfaceInputKind::Cone { .. }
                 | SurfaceInputKind::Sphere { .. } => du >= dv,
                 SurfaceInputKind::Torus { .. } => true,
@@ -179,26 +216,6 @@ pub(super) fn frame(input: &mut BodyInput, maps: &[Affine2]) -> Vec<Rectangle> {
         });
     }
     rectangles
-}
-
-/// The point of `support` at the carrier parameters `uv`.
-fn surface_at(
-    ctx: &DecodeContext<'_>,
-    support: &Support<'_>,
-    uv: Point2,
-) -> Result<Option<Point3>, CodecError> {
-    let point = match support {
-        Support::Surface(surface) => finite_or_refusal(surface_point(ctx, *surface, uv.u, uv.v))?,
-        Support::Jet(jet) => finite_or_refusal(rolling_ball_jet_point(jet, uv.u, uv.v))?,
-        Support::Model { index, surface } => finite_or_refusal(model_surface_point_by_id(
-            ctx.into(),
-            index,
-            surface,
-            uv.u,
-            uv.v,
-        ))?,
-    };
-    Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
 }
 
 /// What the sides of a rectangle are.
@@ -257,6 +274,38 @@ fn pole_sides(
     Ok(Some(sides))
 }
 
+/// Points of the surface along the straight parameter line from `a` to `b`.
+/// `None` where the surface has no point somewhere on the line.
+fn line(
+    ctx: &DecodeContext<'_>,
+    support: &Support<'_>,
+    a: Point2,
+    b: Point2,
+) -> Result<Option<Vec<Point3>>, CodecError> {
+    let mut points = Vec::new();
+    for step in 0..=SIDE_STEPS {
+        let uv = between(a, b, f64::from(step) / f64::from(SIDE_STEPS));
+        let Some(point) = support.point(ctx, uv)? else {
+            return Ok(None);
+        };
+        points.push(point);
+    }
+    Ok(Some(points))
+}
+
+/// The parameters at the fraction `t` of the way from `a` to `b`.
+fn between(a: Point2, b: Point2, t: f64) -> Point2 {
+    Point2::new(a.u + (b.u - a.u) * t, a.v + (b.v - a.v) * t)
+}
+
+/// Whether two lines of points are one curve.
+fn coincide(first: &[Point3], second: &[Point3], tolerance: f64) -> bool {
+    first
+        .iter()
+        .zip(second)
+        .all(|(a, b)| a.distance(*b) <= tolerance)
+}
+
 /// The sides of a rectangle, from points of the surface along them. `None`
 /// where the surface has no point somewhere on a side.
 fn sampled_sides(
@@ -267,15 +316,10 @@ fn sampled_sides(
 ) -> Result<Option<Sides>, CodecError> {
     let mut points: [Vec<Point3>; 4] = Default::default();
     for ([from, to], side) in SIDE_CORNERS.into_iter().zip(&mut points) {
-        let (a, b) = (corners[from], corners[to]);
-        for step in 0..=SIDE_STEPS {
-            let t = f64::from(step) / f64::from(SIDE_STEPS);
-            let uv = Point2::new(a.u + (b.u - a.u) * t, a.v + (b.v - a.v) * t);
-            let Some(point) = surface_at(ctx, support, uv)? else {
-                return Ok(None);
-            };
-            side.push(point);
-        }
+        let Some(found) = line(ctx, support, corners[from], corners[to])? else {
+            return Ok(None);
+        };
+        *side = found;
     }
     let mut sides = Sides::default();
     for (collapsed, side) in sides.collapsed.iter_mut().zip(&points) {
@@ -283,13 +327,45 @@ fn sampled_sides(
     }
     for (same, [low, high]) in sides.same.iter_mut().zip(OPPOSITE) {
         if let (Some(first), Some(second)) = (points.get(low), points.get(high)) {
-            *same = first
-                .iter()
-                .zip(second)
-                .all(|(a, b)| a.distance(*b) <= tolerance);
+            *same = coincide(first, second, tolerance);
         }
     }
     Ok(Some(sides))
+}
+
+/// Whether the surface inside a rectangle has an area. It has none where the
+/// lines that run across it, in one of the two directions, are all the curve
+/// of the side they run beside. `None` where the surface has no point
+/// somewhere inside.
+fn has_area(
+    ctx: &DecodeContext<'_>,
+    support: &Support<'_>,
+    corners: [Point2; 4],
+    tolerance: f64,
+) -> Result<Option<bool>, CodecError> {
+    for [side, opposite] in OPPOSITE {
+        let ([from, to], [end_from, end_to]) = (SIDE_CORNERS[side], SIDE_CORNERS[opposite]);
+        let Some(beside) = line(ctx, support, corners[from], corners[to])? else {
+            return Ok(None);
+        };
+        let mut leaves = false;
+        for step in 1..SIDE_STEPS {
+            let t = f64::from(step) / f64::from(SIDE_STEPS);
+            let a = between(corners[from], corners[end_from], t);
+            let b = between(corners[to], corners[end_to], t);
+            let Some(inside) = line(ctx, support, a, b)? else {
+                return Ok(None);
+            };
+            if !coincide(&beside, &inside, tolerance) {
+                leaves = true;
+                break;
+            }
+        }
+        if !leaves {
+            return Ok(Some(false));
+        }
+    }
+    Ok(Some(true))
 }
 
 /// The arenas of a body that a boundary adds to.
@@ -305,6 +381,8 @@ pub(super) enum Bound {
     Closed,
     /// The face has its loops.
     Sides,
+    /// The sides leave no boundary and the surface has no area between them.
+    Thin,
     /// The surface cannot be evaluated along the sides.
     Unknown,
 }
@@ -321,11 +399,11 @@ pub(super) fn bound(
     scale: f64,
     tolerance: f64,
 ) -> Result<Bound, CodecError> {
-    let tolerance = tolerance.max(MIN_SIDE_TOLERANCE);
+    let tolerance = tolerance.clamp(MIN_SIDE_TOLERANCE, SIDE_TOLERANCE_CEILING);
     let corners = rectangle.corners.map(|corner| apply_affine2(map, corner));
     let mut at = [Point3::new(0.0, 0.0, 0.0); 4];
     for (point, uv) in at.iter_mut().zip(corners) {
-        let Some(found) = surface_at(ctx, support, uv)? else {
+        let Some(found) = support.point(ctx, uv)? else {
             return Ok(Bound::Unknown);
         };
         *point = found;
@@ -349,7 +427,11 @@ pub(super) fn bound(
     };
     let boundary = NaturalBoundary::new(collapsed, same, !rectangle.reversed);
     if boundary.is_closed() {
-        return Ok(Bound::Closed);
+        return Ok(match has_area(ctx, support, corners, tolerance)? {
+            Some(true) => Bound::Closed,
+            Some(false) => Bound::Thin,
+            None => Bound::Unknown,
+        });
     }
 
     let mut vertex_of = [None; 4];
