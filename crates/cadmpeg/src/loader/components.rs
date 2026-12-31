@@ -25,12 +25,11 @@ use cadmpeg_ir::codec::{DecodeBody, DecodeOptions, Decoded};
 use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::ids::{component, is_valid_identity, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
-use cadmpeg_ir::provenance::{ExternalDocument, SourceMeta};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::source_fidelity::Moved;
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, ExternalDocument, SourceMeta};
 use cadmpeg_registry::InputCatalog;
 
 use super::DigestReaders;
