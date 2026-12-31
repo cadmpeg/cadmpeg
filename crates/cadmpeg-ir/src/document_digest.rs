@@ -6,6 +6,7 @@
 use crate::hash::digest::Sha256Digest;
 use crate::hash::finite_json::admission::CanonicalAdmission;
 use crate::hash::finite_json::CanonicalJsonError;
+use crate::hash::spooled::{SpoolSink, SpooledPayload};
 use crate::native::pretty::PrettyRecords;
 use std::collections::BTreeMap;
 
@@ -13,7 +14,7 @@ use cadmpeg_core::decode::{DecodeContext, Spool};
 use cadmpeg_core::CodecError;
 
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+use sha2::Digest;
 
 use crate::brep::SortedTopology;
 use crate::document::{CadIr, SortedDesign, SortedModel, SortedProcess};
@@ -51,21 +52,31 @@ pub fn content_digest(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Sha256Diges
     })
 }
 
-/// Returns the [`Rendering`] of [`content_digest`], and the records of `ir`
-/// past a bound of §2.5, found in the same walk. The walk restarts `spool`
-/// and appends the canonical JSON to it. A refused walk returns what it
-/// found before the refusal.
+/// Returns [`content_digest`] of `ir`, its [`Rendering`] where the caller
+/// gives a spool, and the records of `ir` past a bound of §2.5, found in the
+/// same walk. A refused walk returns what it found before the refusal.
 pub(crate) fn measured_content_digest(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     spool: Option<&dyn Spool>,
-) -> (Result<Rendering, DigestError>, crate::past_bounds::Measured) {
-    let (rendering, measured) = measured_rendering(
-        CanonicalAdmission::limited(ctx, "walk document digest"),
-        ir,
-        spool,
-    );
-    (rendering.map_err(DigestError::from), measured)
+) -> (
+    Result<(Sha256Digest, Option<Rendering>), DigestError>,
+    crate::past_bounds::Measured,
+) {
+    let admission = CanonicalAdmission::limited(ctx, "walk document digest");
+    let (digest, measured) = if let Some(spool) = spool {
+        let (rendering, measured) = measured_rendering(admission, ir, spool);
+        (
+            rendering.map(|rendering| (rendering.content_digest.clone(), Some(rendering))),
+            measured,
+        )
+    } else {
+        let mut sha = cadmpeg_core::digest_stream::Sha256Stream::new();
+        let (written, measured) = render(admission, ir, Output::Digest(&mut sha));
+        let digest = Sha256Digest::from_bytes(sha.finalize().finalize().into());
+        (written.map(|()| (digest, None)), measured)
+    };
+    (digest.map_err(DigestError::from), measured)
 }
 
 pub(crate) fn measured_bounds(
@@ -81,32 +92,35 @@ pub(crate) fn measured_bounds(
     (walked.map_err(DigestError::from), measured)
 }
 
+/// The [`Rendering`] of `ir` in `spool`, with each record it holds past a
+/// bound of §2.5. The walk admits every depth.
 pub(crate) fn spooled_canonical_json(
     ir: &CadIr,
     spool: &dyn Spool,
 ) -> Result<(Rendering, crate::past_bounds::Measured), CanonicalJsonError> {
-    let (rendering, measured) =
-        measured_rendering(CanonicalAdmission::unlimited(), ir, Some(spool));
+    let (rendering, measured) = measured_rendering(CanonicalAdmission::unlimited(), ir, spool);
     Ok((rendering?, measured))
 }
 
 fn measured_rendering(
     admission: CanonicalAdmission<'_, '_>,
     ir: &CadIr,
-    spool: Option<&dyn Spool>,
+    spool: &dyn Spool,
 ) -> (
     Result<Rendering, CanonicalJsonError>,
     crate::past_bounds::Measured,
 ) {
-    if let Some(spool) = spool {
-        spool.restart();
-    }
-    let mut rendered = Rendered {
-        sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
-        spool,
-        batch: Vec::new(),
-        in_flight: std::collections::VecDeque::new(),
-    };
+    let mut sink = SpoolSink::new(spool);
+    let (written, measured) = render(admission, ir, Output::Spool(&mut sink));
+    (written.map(|()| Rendering::finish(sink)), measured)
+}
+
+fn render(
+    admission: CanonicalAdmission<'_, '_>,
+    ir: &CadIr,
+    output: Output<'_>,
+) -> (Result<(), CanonicalJsonError>, crate::past_bounds::Measured) {
+    let mut rendered = Rendered::new(output);
     let mut measure = crate::past_bounds::Measure::new(&mut rendered);
     let written = crate::hash::finite_json::write_json_erased(
         admission,
@@ -117,54 +131,45 @@ fn measured_rendering(
     );
     let measured = measure.finish();
     rendered.flush();
-    (
-        written.map(|()| Rendering(rendered.sha.finalize())),
-        measured,
-    )
+    (written, measured)
 }
 
-/// The SHA-256 state after the canonical JSON of a document (§2.5).
+/// The CADIR file of a document: its canonical JSON (§2.5) and the newline
+/// that ends the file, in the storage of a caller's [`Spool`].
 ///
-/// A decode with a [`Spool`] returns the rendering it left in the spool
-/// ([`crate::DecodeResult::rendering`]); a CADIR plan given both writes the
-/// spooled bytes and does not render the document again.
-#[derive(Clone)]
-pub struct Rendering(Sha256);
+/// A decode with a spool returns the rendering of its document
+/// ([`crate::DecodeResult::take_rendering`]), and
+/// [`crate::codec::write::CadirEncoder::plan_rendered`] writes it without
+/// rendering the document again.
+#[derive(Debug)]
+pub struct Rendering {
+    payload: SpooledPayload,
+    content_digest: Sha256Digest,
+}
 
 impl Rendering {
-    pub(crate) fn spooled(bytes: &[u8], spool: &dyn Spool) -> Self {
-        spool.restart();
-        spool.append(bytes);
-        Self(Sha256::new_with_prefix(bytes))
+    fn finish(sink: SpoolSink) -> Self {
+        let (content_digest, payload) = sink.finish_with(b"\n");
+        Self {
+            payload,
+            content_digest,
+        }
+    }
+
+    pub(crate) fn of_canonical_json(json: Vec<u8>, spool: &dyn Spool) -> Self {
+        let mut sink = SpoolSink::new(spool);
+        sink.write_shared(std::sync::Arc::new(json));
+        Self::finish(sink)
     }
 
     /// The SHA-256 of the canonical JSON: the document's `content_digest`.
     #[must_use]
-    pub fn content_digest(&self) -> Sha256Digest {
-        Sha256Digest::from_bytes(self.0.clone().finalize().into())
+    pub const fn content_digest(&self) -> &Sha256Digest {
+        &self.content_digest
     }
 
-    /// The SHA-256 of the canonical JSON and the newline that ends a CADIR
-    /// file.
-    #[must_use]
-    pub fn payload_digest(&self) -> Sha256Digest {
-        let mut sha = self.0.clone();
-        sha.update(b"\n");
-        Sha256Digest::from_bytes(sha.finalize().into())
-    }
-}
-
-impl PartialEq for Rendering {
-    fn eq(&self, other: &Self) -> bool {
-        self.content_digest() == other.content_digest()
-    }
-}
-
-impl std::fmt::Debug for Rendering {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Rendering")
-            .field(&self.content_digest())
-            .finish()
+    pub(crate) fn into_payload(self) -> SpooledPayload {
+        self.payload
     }
 }
 
@@ -178,14 +183,26 @@ const ZERO_COPY_PASS_THROUGH_BYTES: usize = 512 << 10;
 /// both the digest thread and spool writer release their references.
 const RENDERED_POOL_CHUNKS: usize = 8;
 
+enum Output<'s> {
+    Digest(&'s mut cadmpeg_core::digest_stream::Sha256Stream),
+    Spool(&'s mut SpoolSink),
+}
+
 struct Rendered<'s> {
-    sha: cadmpeg_core::digest_stream::Sha256Stream,
-    spool: Option<&'s dyn Spool>,
+    output: Output<'s>,
     batch: Vec<u8>,
     in_flight: std::collections::VecDeque<std::sync::Arc<Vec<u8>>>,
 }
 
-impl Rendered<'_> {
+impl<'s> Rendered<'s> {
+    fn new(output: Output<'s>) -> Self {
+        Self {
+            output,
+            batch: Vec::new(),
+            in_flight: std::collections::VecDeque::new(),
+        }
+    }
+
     fn pop_recycled(&mut self, min_cap: usize) -> Option<Vec<u8>> {
         let pos = self
             .in_flight
@@ -197,38 +214,38 @@ impl Rendered<'_> {
         Some(buf)
     }
 
-    fn emit_shared(&mut self, spool: &dyn Spool, buf: Vec<u8>) {
+    fn emit_shared(&mut self, buf: Vec<u8>) {
         if buf.is_empty() {
             return;
         }
         let poolable =
             buf.capacity() >= ZERO_COPY_PASS_THROUGH_BYTES && buf.capacity() <= SHARED_BATCH_BYTES;
         let shared = std::sync::Arc::new(buf);
-        self.sha.update_shared(std::sync::Arc::clone(&shared));
         if poolable {
             if self.in_flight.len() >= RENDERED_POOL_CHUNKS {
                 self.in_flight.pop_front();
             }
             self.in_flight.push_back(std::sync::Arc::clone(&shared));
         }
-        spool.append_shared(shared);
+        match &mut self.output {
+            Output::Digest(sha) => sha.update_shared(shared),
+            Output::Spool(sink) => sink.write_shared(shared),
+        }
     }
 
     fn flush(&mut self) {
-        if let Some(spool) = self.spool {
-            let full = std::mem::take(&mut self.batch);
-            self.emit_shared(spool, full);
-        }
+        let full = std::mem::take(&mut self.batch);
+        self.emit_shared(full);
         self.in_flight.clear();
     }
 }
 
 impl crate::past_bounds::Sink for Rendered<'_> {
     fn take(&mut self, mut bytes: &[u8]) {
-        let Some(spool) = self.spool else {
-            self.sha.update(bytes);
+        if let Output::Digest(sha) = &mut self.output {
+            sha.update(bytes);
             return;
-        };
+        }
         if bytes.is_empty() {
             return;
         }
@@ -245,7 +262,7 @@ impl crate::past_bounds::Sink for Rendered<'_> {
             } else {
                 bytes.to_vec()
             };
-            self.emit_shared(spool, buf);
+            self.emit_shared(buf);
             return;
         }
         while !bytes.is_empty() {
@@ -256,7 +273,7 @@ impl crate::past_bounds::Sink for Rendered<'_> {
             }
             let Some(space) = SHARED_BATCH_BYTES.checked_sub(self.batch.len()) else {
                 let full = std::mem::take(&mut self.batch);
-                self.emit_shared(spool, full);
+                self.emit_shared(full);
                 continue;
             };
             let take = bytes.len().min(space);
@@ -264,7 +281,7 @@ impl crate::past_bounds::Sink for Rendered<'_> {
             bytes = &bytes[take..];
             if self.batch.len() == SHARED_BATCH_BYTES {
                 let full = std::mem::take(&mut self.batch);
-                self.emit_shared(spool, full);
+                self.emit_shared(full);
             }
         }
     }
@@ -1356,10 +1373,7 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let (digest, measured) = crate::document_digest::measured_content_digest(&ctx, &ir, None);
         assert_eq!(
-            digest
-                .expect("the walk admits the document")
-                .content_digest()
-                .to_string(),
+            digest.expect("the walk admits the document").0.to_string(),
             sha256_hex(&parsed)
         );
         assert_eq!(measured.records, parsed_measured.records);
@@ -1512,18 +1526,7 @@ mod tests {
     fn chunked_canonical_json_and_sidecar_byte_identical_to_serial() {
         use crate::annotations::AnnotationBuilder;
         use crate::source_fidelity::{DecodeSidecar, RetainedSourceRecord, SourceFidelity};
-        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, Spool};
-
-        #[derive(Debug, Default)]
-        struct Buffer(std::sync::Mutex<Vec<u8>>);
-        impl Spool for Buffer {
-            fn restart(&self) {
-                self.0.lock().unwrap().clear();
-            }
-            fn append(&self, bytes: &[u8]) {
-                self.0.lock().unwrap().extend_from_slice(bytes);
-            }
-        }
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, MemorySpool};
 
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
@@ -1572,12 +1575,16 @@ mod tests {
         let serial_digest =
             crate::hash::digest::Sha256Digest::from_bytes(crate::hash::sha256(&serial_bytes));
 
-        let spool = Buffer::default();
         let (res, measured) =
-            crate::document_digest::measured_content_digest(&ctx, &ir, Some(&spool));
-        let rendering = res.unwrap();
-        let content_digest = rendering.content_digest();
-        assert_eq!(spool.0.lock().unwrap().as_slice(), serial_bytes.as_slice());
+            crate::document_digest::measured_content_digest(&ctx, &ir, Some(&MemorySpool));
+        let (content_digest, rendering) = res.unwrap();
+        let mut spooled = Vec::new();
+        rendering
+            .unwrap()
+            .into_payload()
+            .write_to(&mut spooled)
+            .unwrap();
+        assert_eq!(spooled.strip_suffix(b"\n"), Some(serial_bytes.as_slice()));
         assert_eq!(content_digest, serial_digest);
         assert!(measured.records.is_empty());
 
@@ -1641,31 +1648,14 @@ mod tests {
 
     #[test]
     fn rendered_buffer_pool_recycles_and_preserves_digest() {
-        use super::{Rendered, SHARED_BATCH_BYTES};
+        use super::{Output, Rendered, Rendering, SHARED_BATCH_BYTES};
+        use crate::hash::spooled::SpoolSink;
         use crate::past_bounds::Sink;
-        use std::sync::{Arc, Mutex};
+        use cadmpeg_core::decode::MemorySpool;
+        use std::sync::Arc;
 
-        #[derive(Default, Debug)]
-        struct CollectSpool(Mutex<Vec<u8>>);
-        impl cadmpeg_core::decode::Spool for CollectSpool {
-            fn restart(&self) {
-                self.0.lock().unwrap().clear();
-            }
-            fn append(&self, bytes: &[u8]) {
-                self.0.lock().unwrap().extend_from_slice(bytes);
-            }
-            fn append_shared(&self, chunk: Arc<Vec<u8>>) {
-                self.0.lock().unwrap().extend_from_slice(&chunk);
-            }
-        }
-
-        let spool = CollectSpool::default();
-        let mut rendered = Rendered {
-            sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
-            spool: Some(&spool),
-            batch: Vec::new(),
-            in_flight: std::collections::VecDeque::new(),
-        };
+        let mut sink = SpoolSink::new(&MemorySpool);
+        let mut rendered = Rendered::new(Output::Spool(&mut sink));
         let mut expected = Vec::new();
         let payload = vec![b'x'; 1 << 20];
         for _ in 0..10 {
@@ -1674,18 +1664,19 @@ mod tests {
         }
         assert!(rendered.in_flight.len() <= super::RENDERED_POOL_CHUNKS);
         rendered.flush();
-        let digest = super::Rendering(rendered.sha.finalize()).content_digest();
-        let got = spool.0.into_inner().unwrap();
+        drop(rendered);
+        let rendering = Rendering::finish(sink);
+        assert_eq!(
+            rendering.content_digest(),
+            &super::Sha256Digest::digest(&expected)
+        );
+        let mut got = Vec::new();
+        rendering.into_payload().write_to(&mut got).unwrap();
+        expected.push(b'\n');
         assert_eq!(got, expected);
-        assert_eq!(digest, super::Sha256Digest::digest(&expected));
         // Direct reuse check when a sole-owner buffer is in the pool.
-        let dummy_spool = CollectSpool::default();
-        let mut pool_check = Rendered {
-            sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
-            spool: Some(&dummy_spool),
-            batch: Vec::new(),
-            in_flight: std::collections::VecDeque::new(),
-        };
+        let mut unused = SpoolSink::new(&MemorySpool);
+        let mut pool_check = Rendered::new(Output::Spool(&mut unused));
         let buf = Vec::with_capacity(SHARED_BATCH_BYTES);
         let ptr = buf.as_ptr();
         pool_check.in_flight.push_back(Arc::new(buf));

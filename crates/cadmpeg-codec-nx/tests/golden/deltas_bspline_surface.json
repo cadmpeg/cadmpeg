@@ -395,18 +395,6 @@
             "entity": "derived",
             "fields": {},
             "kind": "entity"
-          },
-          "nx:s0:nurbs-crv#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
-          },
-          "nx:s0:nurbs-surf#0": {
-            "fields": {
-              "geometry": "derived"
-            },
-            "kind": "fields"
           }
         },
         "provenance": {

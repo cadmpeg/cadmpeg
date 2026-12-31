@@ -1232,33 +1232,9 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "sldprt:brep:pt#0": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "sldprt:brep:pt#1": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "sldprt:brep:pt#2": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
         "sldprt:brep:region#3": {
           "fields": {
             "body": "derived"
-          },
-          "kind": "fields"
-        },
-        "sldprt:brep:surf#0": {
-          "fields": {
-            "geometry": "derived"
           },
           "kind": "fields"
         },

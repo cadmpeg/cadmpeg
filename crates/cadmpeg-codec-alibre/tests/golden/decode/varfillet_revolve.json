@@ -6881,7 +6881,7 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "alibre:brep:entity#104": {
+        "alibre:brep:entity#100": {
           "fields": {
             "carrier.param_range": "derived"
           },
@@ -6893,6 +6893,12 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#109": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#113": {
           "fields": {
             "geometry.value.normal": "derived",
@@ -6900,9 +6906,27 @@
           },
           "kind": "fields"
         },
+        "alibre:brep:entity#116": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "alibre:brep:entity#120": {
           "fields": {
             "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#123": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#128": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -6929,12 +6953,6 @@
           "fields": {
             "geometry.value.axis": "derived",
             "geometry.value.ref_direction": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#141": {
-          "fields": {
-            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },
@@ -6984,13 +7002,7 @@
           },
           "kind": "fields"
         },
-        "alibre:brep:entity#56": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#58": {
+        "alibre:brep:entity#73": {
           "fields": {
             "carrier.param_range": "derived"
           },
@@ -7000,6 +7012,12 @@
           "fields": {
             "geometry.value.normal": "derived",
             "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:brep:entity#87": {
+          "fields": {
+            "carrier.param_range": "derived"
           },
           "kind": "fields"
         },

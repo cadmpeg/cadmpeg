@@ -60,3 +60,44 @@ fn a_matrix_whose_trailing_scale_is_not_one_is_no_plane_frame() {
     );
     assert_eq!(stored(1.0), Err(()));
 }
+
+fn matrix_body(origin: [f64; 3]) -> [u8; matrix_plane::LEN] {
+    let mut body = [0_u8; matrix_plane::LEN];
+    body[matrix_plane::FRAME_MARKER] = 1;
+    let mut put = |at: usize, values: &[f64]| {
+        for (index, value) in values.iter().enumerate() {
+            body[at + index * 8..at + index * 8 + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    };
+    put(matrix_plane::ORIGIN, &origin);
+    put(matrix_plane::NORMAL, &[0.0, -1.0, 0.0]);
+    let rows = [0.0, 1.0, 0.0, 0.0, 0.0, -1.0, -1.0, 0.0, 0.0];
+    put(matrix_plane::BASIS_MATRIX, &rows);
+    body
+}
+
+#[test]
+fn an_absolute_plane_object_states_its_frame_where_other_bytes_read_as_another_frame() {
+    let mut payload = vec![0_u8; 8];
+    payload.extend(0x81c1_u16.to_le_bytes());
+    payload.extend(matrix_body([0.0; 3]));
+    // The translation and the scale of the transform that follow the matrix.
+    for value in [0.0_f64, 0.0, 0.0, 1.0] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend(matrix_body([1.0, 0.0, 0.0]));
+    assert!(super::explicit_reference_plane_frame(&payload).is_err());
+    let tags = std::collections::HashMap::from([(0x01c1, "moAbsoluteRefPlnData_c".to_owned())]);
+    let read = |classes| super::profile_absolute_plane_frame(&payload, [0, payload.len()], classes);
+    let walked = super::WalkedClasses {
+        tags: Some(&tags),
+        stop: None,
+    };
+    let frame = (
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, -1.0, 0.0),
+        Vector3::new(0.0, 0.0, -1.0),
+    );
+    assert_eq!(read(walked), Some(frame));
+    assert_eq!(read(super::WalkedClasses::default()), None);
+}

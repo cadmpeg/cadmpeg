@@ -992,6 +992,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#40",
         "message": "Extrusion travel directions are unread; source feature records remain native: creo:model:feature#40",
         "severity": "warning"
       },
@@ -1004,6 +1005,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#40",
         "message": "Extrusion start relative to the profile is unread; source feature records remain native: creo:model:feature#40",
         "severity": "warning"
       },
@@ -1016,6 +1018,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#40",
         "message": "Extrusion termination is unread; source choices and dimensions remain native: creo:model:feature#40",
         "severity": "warning"
       }

@@ -9,9 +9,7 @@ use cadmpeg_parasolid::xt::identity::{
     XtAnnotationProfile, XtAnnotationSite, XtIdScope, XtIdentityKind, XtIdentityProfile,
     XtProfiles, XtScopeRole,
 };
-use cadmpeg_parasolid::xt::policy::{
-    EmittedProjectionHost, XtExactness, XtKeySources, XtProjectionSite,
-};
+use cadmpeg_parasolid::xt::policy::{EmittedProjectionHost, XtKeySources, XtProjectionSite};
 
 pub(super) struct SldprtIdentityProfile;
 
@@ -210,44 +208,6 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
             _ => site
                 .annotation_site()
                 .map(|ann| SLDPRT_ANNOTATION.label(ann)),
-        }
-    }
-
-    fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
-        match site {
-            XtProjectionSite::Surface
-            | XtProjectionSite::NurbsSurface
-            | XtProjectionSite::BlendSurface
-            | XtProjectionSite::OffsetSurface
-            | XtProjectionSite::SweptSurface
-            | XtProjectionSite::SpunSurface
-            | XtProjectionSite::Curve
-            | XtProjectionSite::NurbsCurve
-            | XtProjectionSite::IntersectionCurve => Some(XtExactness::ByteExact),
-            XtProjectionSite::UnresolvedSurface | XtProjectionSite::UnresolvedCurve => {
-                Some(XtExactness::Unknown)
-            }
-            XtProjectionSite::ClosedEdgePoint
-            | XtProjectionSite::ClosedEdgeVertex
-            | XtProjectionSite::EdgeParametricCurve
-            | XtProjectionSite::EdgeParametricConstruction
-            | XtProjectionSite::ShellComponent
-            | XtProjectionSite::SyntheticGrouping => Some(XtExactness::Derived),
-            XtProjectionSite::RetainedStream => Some(XtExactness::ByteExact),
-            _ => None,
-        }
-    }
-
-    fn annotation_fields(&self, site: XtProjectionSite) -> &'static [(&'static str, XtExactness)] {
-        match site {
-            XtProjectionSite::Surface | XtProjectionSite::NurbsSurface => &[
-                ("geometry.u_axis", XtExactness::Derived),
-                ("geometry.ref_direction", XtExactness::Derived),
-                ("geometry.axis", XtExactness::Derived),
-            ],
-            XtProjectionSite::Edge => &[("carrier.param_range", XtExactness::Derived)],
-            XtProjectionSite::BlendSurface => &[("geometry.cache", XtExactness::Derived)],
-            _ => &[],
         }
     }
 }

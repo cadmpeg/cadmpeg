@@ -471,6 +471,12 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
+        "f3d:brep:entity#21": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
         "f3d:brep:entity#26": {
           "fields": {
             "geometry.value.direction": "derived"

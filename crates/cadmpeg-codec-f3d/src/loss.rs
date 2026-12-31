@@ -301,6 +301,7 @@ pub(crate) enum F3dLossCode {
     DrawingDocumentOmitted => ("drawing.document-omitted", Warning, MetadataNotTransferred),
     HistoryBindingBudgetExceeded => ("history.binding-budget-exceeded", Error, FeatureHistoryRetained),
     HistoryBindingWorkExceeded => ("history.binding-work-exceeded", Error, FeatureHistoryRetained),
+    HistoryTopologyUnread => ("history.topology-unread", Error, FeatureHistoryRetained),
     RecipeSideSearchBudgetExceeded => ("feature.recipe-search-budget-exceeded", Error, FeatureHistoryRetained),
     FaceRecipeMatchWorkExceeded => ("feature.face-recipe-work-exceeded", Error, FeatureHistoryRetained),
     FeatureFaceRecipePriorFeatureAssumed => ("feature.face-recipe-prior-feature-assumed", Warning, FeatureHistoryRetained),
@@ -1107,6 +1108,7 @@ pub(crate) enum F3dLossCode {
     ScopeTableUnread => ("design.scope-table-unread", Warning, AttributesNotTransferred),
     WriterIntegerAsReal => ("writer.integer-as-real", Info, ParametricRecordOmitted),
     WriterDesignRecordOmitted => ("writer.design-record-omitted", Warning, ParametricRecordOmitted),
+    WriterSourceRecordsUnread => ("writer.source-records-unread", Warning, PassthroughRecordOmitted),
 }
 }
 
@@ -1439,6 +1441,7 @@ mod tests {
                 "drawing.document-omitted",
                 "history.binding-budget-exceeded",
                 "history.binding-work-exceeded",
+                "history.topology-unread",
                 "feature.recipe-search-budget-exceeded",
                 "feature.face-recipe-work-exceeded",
                 "feature.face-recipe-prior-feature-assumed",
@@ -2141,6 +2144,7 @@ mod tests {
                 "design.scope-table-unread",
                 "writer.integer-as-real",
                 "writer.design-record-omitted",
+                "writer.source-records-unread",
             ]
         );
     }

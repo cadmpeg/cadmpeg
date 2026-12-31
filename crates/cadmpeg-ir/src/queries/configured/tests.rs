@@ -206,6 +206,27 @@ fn occurrences(document: &CadIr, key: u32) -> BTreeMap<OccurrenceId, ConfiguredO
 }
 
 #[test]
+fn a_suppression_bound_to_an_uncached_expression_has_the_value_of_that_expression() {
+    let mut document = assembly();
+    document.design.parameters.push(DesignParameter {
+        value: None,
+        ..parameter(9, ValueKind::Boolean, "true", ParameterValue::Boolean(true))
+    });
+    document.design.features[0].suppressed = Some(Dimension::Parameter(parameter_id(9)));
+    document.design.configurations = vec![derived(1, None, Overrides::default())];
+    let id = document.design.features[0].id.clone();
+
+    let features = document
+        .configured_feature_states(&scope(), &configuration(1))
+        .unwrap();
+    assert_eq!(features[&id].suppressed, Some(true));
+    assert_eq!(
+        document.is_stateless(&id, Some(&configuration(1))),
+        Ok(true)
+    );
+}
+
+#[test]
 fn an_empty_configuration_resolves_to_the_base() {
     let mut document = assembly();
     document.design.configurations = vec![derived(1, None, Overrides::default())];

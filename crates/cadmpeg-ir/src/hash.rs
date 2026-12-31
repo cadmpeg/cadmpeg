@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 pub mod digest;
 #[doc(hidden)]
 pub mod finite_json;
+pub mod spooled;
 
 use finite_json::CanonicalJsonError;
 

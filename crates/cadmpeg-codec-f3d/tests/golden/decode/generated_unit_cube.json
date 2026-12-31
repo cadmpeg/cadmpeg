@@ -1758,6 +1758,78 @@
             "geometry.value.direction": "derived"
           },
           "kind": "fields"
+        },
+        "f3d:brep:entity#58": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#59": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#60": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#61": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#62": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#63": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#64": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#65": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#66": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#67": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#68": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "f3d:brep:entity#69": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
         }
       },
       "provenance": {

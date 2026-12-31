@@ -462,24 +462,6 @@
           "fields": {},
           "kind": "entity"
         },
-        "sldprt:brep:pt#0@block@12": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "sldprt:brep:pt#1@block@12": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "sldprt:brep:pt#2@block@12": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
         "sldprt:brep:region#0@block@12": {
           "entity": "derived",
           "fields": {},
@@ -489,12 +471,6 @@
           "entity": "derived",
           "fields": {},
           "kind": "entity"
-        },
-        "sldprt:brep:surf#0@block@12": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
         }
       },
       "provenance": {
