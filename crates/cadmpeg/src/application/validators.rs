@@ -5,7 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolic
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::ValidationReport;
 use cadmpeg_measure::WorkProfile;
-use cadmpeg_registry::{GeometryFindings, InputCatalog};
+use cadmpeg_registry::{Checked, GeometryFindings, InputCatalog};
 
 use super::document::LoadedDocument;
 use super::refusal::{ApplicationError, RefusalStage};
@@ -17,7 +17,7 @@ pub(crate) fn validate_loaded(
     work: WorkProfile,
     geometry: GeometryFindings,
 ) -> Result<ValidationReport, ApplicationError> {
-    validate_loaded_with_demand(
+    check_loaded(
         inputs,
         document,
         policy,
@@ -25,16 +25,18 @@ pub(crate) fn validate_loaded(
         geometry,
         DecodeDemand::everything(),
     )
+    .map(Checked::into_report)
 }
 
-pub(crate) fn validate_loaded_with_demand(
+/// Checks `document`, and returns it with the report for one export.
+pub(crate) fn check_loaded<'a>(
     inputs: &InputCatalog,
-    document: &LoadedDocument,
+    document: &'a LoadedDocument,
     policy: &DecodePolicy,
     work: WorkProfile,
     geometry: GeometryFindings,
     demand: DecodeDemand,
-) -> Result<ValidationReport, ApplicationError> {
+) -> Result<Checked<'a>, ApplicationError> {
     let arena = DecodeArena::new();
     let result = (|| {
         let ctx = DecodeContext::for_loaded_input_with_demand(
@@ -43,16 +45,9 @@ pub(crate) fn validate_loaded_with_demand(
             document.input_bytes,
             demand,
         )?;
-        let report = cadmpeg_registry::check_with_context(
-            &ctx,
-            inputs,
-            &document.ir,
-            document.fidelity(),
-            work,
-            geometry,
-        )?;
+        let checked = Checked::check(&ctx, inputs, document.encode_input(), work, geometry)?;
         ctx.finish_session()?;
-        Ok::<_, CodecError>(report)
+        Ok::<_, CodecError>(checked)
     })();
     result.map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Check))
 }
@@ -97,7 +92,7 @@ mod tests {
         use cadmpeg_core::decode::{DecodeDemand, NativeDemand};
         let inputs = InputCatalog::with_builtins();
         let validate = |ir: CadIr, native| {
-            super::validate_loaded_with_demand(
+            super::check_loaded(
                 &inputs,
                 &super::LoadedDocument::neutral(ir, 0),
                 &DecodePolicy::service(),
@@ -105,6 +100,7 @@ mod tests {
                 super::GeometryFindings::Declared,
                 DecodeDemand::everything().with_native(native),
             )
+            .map(super::Checked::into_report)
             .unwrap()
         };
         let mut ir = CadIr::empty();

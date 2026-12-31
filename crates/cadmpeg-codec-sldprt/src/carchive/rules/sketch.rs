@@ -5479,22 +5479,25 @@ pub(crate) fn oblist(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::List(out))
 }
 
-/// Whether a cut list body's selector stands at `at`: its first word is
-/// i32 `-1`, or a non-zero identifier with two zero words and an end,
-/// object, or zero-padded handle block after it.
+/// Whether a cut list body's selector stands at `at`: the first of its three words is i32 `-1`;
+/// or no identifier is zero, and either the second word repeats the first identifier, or the
+/// second and third words are zero and an end, an object or a zero-padded handle block follows.
 pub(crate) fn body_selector_at(r: &Reader<'_>, at: usize) -> bool {
-    super::feature::body_selector_len(r, at)
-        .and_then(|len| at.checked_add(len))
-        .is_some_and(|end| {
-            let Some(word_at) = end.checked_sub(12) else {
-                return false;
-            };
-            let Some(zeros_at) = end.checked_sub(8) else {
-                return false;
-            };
-            r.ffs(word_at, 4)
-                || (r.zeros(zeros_at, 8) && (end == r.len() || objat(r, end) || r.zeros(end, 2)))
-        })
+    let words = super::feature::body_selector_len(r, at).and_then(|len| {
+        let end = at.checked_add(len).filter(|&end| end <= r.len())?;
+        Some((end.checked_sub(12)?, end.checked_sub(8)?, end))
+    });
+    let Some((word_at, second_at, end)) = words else {
+        return false;
+    };
+    let word = |at: Option<usize>| at.and_then(|at| r.pu32(at).ok());
+    let first = at.checked_add(4);
+    r.ffs(word_at, 4)
+        || (first.is_some_and(|ids| {
+            let mut ids = (ids..word_at).step_by(4);
+            ids.all(|id| word(Some(id)).is_some_and(|id| id != 0))
+        }) && (word(Some(second_at)) == word(first)
+            || (r.zeros(second_at, 8) && (end == r.len() || objat(r, end) || r.zeros(end, 2)))))
 }
 
 enum CompRefHead {

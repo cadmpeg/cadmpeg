@@ -221,6 +221,8 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathRosterAssumed => ("feature.sweep-path-roster-assumed", Warning, FeatureHistoryRetained),
     FeatureSweepPathHeaderAssumed => ("feature.sweep-path-header-assumed", Warning, FeatureHistoryRetained),
     FeatureSweepPathOrientationAssumed => ("feature.sweep-path-orientation-assumed", Warning, FeatureHistoryRetained),
+    /// The path of a sweep is the one of two chains of its sketch that ends on the section plane.
+    FeatureSweepPathPieceAssumed => ("feature.sweep-path-piece-assumed", Warning, FeatureHistoryRetained),
     /// A sweep path in a spatial sketch reads the endpoint indices of a curve
     /// record of a curve list as point-record positions, the basis that the
     /// curve lists of a planar sketch establish. No stored result tests that
@@ -434,6 +436,11 @@ pub(crate) enum SldprtLossCode {
     /// faces from the ends of the edge in the final body. The stored extent
     /// option, a width from a corner or two offsets, is not read.
     DesignSheetFlangeExtentAssumed => ("design.sheet-flange-extent-assumed", Info, ParametricRecordOmitted),
+    /// The extent of a flange along the edges that its records name is not read.
+    DesignSheetFlangeExtentUnread => ("design.sheet-flange-extent-unread", Info, ParametricRecordOmitted),
+    /// A flange whose outer sharp lies at its edge has an angle other than 90°, for which no bend
+    /// position states that rule.
+    DesignSheetFlangePositionUnstated => ("design.sheet-flange-position-unstated", Info, ParametricRecordOmitted),
     /// A record without a class between the wall and the flange is read as one
     /// that does not change the sheet.
     DesignSheetFlangeSheetAssumed => ("design.sheet-flange-sheet-assumed", Info, ParametricRecordOmitted),
@@ -526,6 +533,10 @@ pub(crate) enum SldprtLossCode {
     DesignDeformationNative => ("design.deformation-native", Warning, DecodeDiagnostic),
     /// A structural member keeps its profile placement, segment words and trims as native options.
     DesignMemberLayoutNative => ("design.member-layout-native", Warning, DecodeDiagnostic),
+    /// A weld bead keeps its face sets, sizes and side words as native options.
+    DesignWeldBeadNative => ("design.weld-bead-native", Warning, DecodeDiagnostic),
+    /// A gusset keeps the dimensions of its shape as native options.
+    DesignGussetShapeNative => ("design.gusset-shape-native", Warning, DecodeDiagnostic),
 
     DesignExtrudeProfileUnresolved => ("design.extrude-profile-unresolved", Warning, DecodeDiagnostic),
     DesignOperandNative => ("design.operand-native", Warning, DecodeDiagnostic),
@@ -539,6 +550,8 @@ pub(crate) enum SldprtLossCode {
     DesignFlexTrimNative => ("design.flex-trim-native", Warning, DecodeDiagnostic),
     DesignInContextConfigurationAssumed => ("design.in-context-configuration-assumed", Warning, DecodeDiagnostic),
     DesignSplitPiecesAssumed => ("design.split-pieces-assumed", Warning, DecodeDiagnostic),
+    /// The own dimension of a projected split line is kept as a native option.
+    DesignSplitLineLengthRetained => ("design.split-line-length-retained", Warning, DecodeDiagnostic),
     /// The angles of a body move do not make its stored transform.
     DesignBodyMoveAnglesDiffer => ("design.body-move-angles-differ", Warning, DecodeDiagnostic),
     /// The closing words and the boxes of a surface feature are read by their agreement with the
@@ -869,6 +882,7 @@ mod tests {
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-path-orientation-assumed",
+                "feature.sweep-path-piece-assumed",
                 "feature.sweep-path-point-basis-assumed",
                 "feature.sweep-merge-assumed",
                 "feature.sweep-section-source-assumed",
@@ -1040,6 +1054,8 @@ mod tests {
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
                 "design.sheet-flange-extent-assumed",
+                "design.sheet-flange-extent-unread",
+                "design.sheet-flange-position-unstated",
                 "design.sheet-flange-sheet-assumed",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
@@ -1100,6 +1116,8 @@ mod tests {
                 "design.pattern-layout-native",
                 "design.deformation-native",
                 "design.member-layout-native",
+                "design.weld-bead-native",
+                "design.gusset-shape-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",
@@ -1109,6 +1127,7 @@ mod tests {
                 "design.flex-trim-native",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
+                "design.split-line-length-retained",
                 "design.body-move-angles-differ",
                 "design.surface-words-assumed",
                 "design.offset-side-assumed",

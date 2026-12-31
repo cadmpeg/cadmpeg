@@ -140,6 +140,20 @@ impl<'a> Read<'a> {
             .collect()
     }
 
+    /// Whether the dimension `name` of `owner` is that of a sketch that the feature consumes: such a
+    /// sketch states the same text under that name.
+    pub(super) fn shows_sketch_dimension(&self, owner: &records::Feature, name: &str) -> bool {
+        let Some(text) = owner.parameters.get(name) else {
+            return false;
+        };
+        let mut sketches = self.children(owner);
+        if sketches.is_empty() {
+            sketches.extend(self.profile(owner).and_then(|id| self.record_of_id(id)));
+        }
+        let mut sketches = sketches.iter();
+        sketches.any(|sketch| sketch.parameters.get(name) == Some(text))
+    }
+
     pub(super) fn profile(&self, owner: &records::Feature) -> Option<&str> {
         if owner.properties.contains_key("Profile") {
             let profile = self.property_record(owner, "Profile")?;

@@ -36,7 +36,39 @@ Fixed offsets relative to the start of the TCB element:
 | `1248` | VAX D-float (`8` bytes) | Global origin `Y` in UORs |
 | `1256` | VAX D-float (`8` bytes) | Global origin `Z` in UORs |
 
-When both `sub_per_master` and `uor_per_sub` are non-zero, dividing the global origin UORs by `sub_per_master * uor_per_sub` yields master units.
+When both `sub_per_master` and `uor_per_sub` are non-zero, dividing the global origin UORs by `sub_per_master * uor_per_sub` yields master units. Standard master-unit labels (`MM`, `CM`, `M`, `KM`, `UM`, `IN`, `FT`, `YD`, `MI`, case-insensitive) convert master units to millimeters; unrecognized labels or zero working-unit products fall back to `1.0` with a diagnostic loss. Point coordinates convert from UORs via `(uor - global_origin_uor) * mm_per_uor`; distances and radii scale by `mm_per_uor`.
+
+### Common Graphic Display Header
+
+Every graphic element and color table begins with a 36-byte (18-word) display header:
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| `0x00` | `u16` LE | `w0` (deleted bit 15, element type bits 14..8, complex bit 7, level bits 5..0) |
+| `0x02` | `u16` LE | `words_to_follow` (`wtf`) |
+| `0x04` | `6 ×` middle-endian `i32` | Range box (`xlow`, `ylow`, `zlow`, `xhigh`, `yhigh`, `zhigh`) |
+| `0x1C` | `u16` LE | `graphic_group` |
+| `0x1E` | `u16` LE | `index_to_attrib` |
+| `0x20` | `u16` LE | `properties` |
+| `0x22` | `u16` LE | `symbology` (`style` bits 2..0, `weight` bits 7..3, `color` bits 15..8) |
+
+### Decoded V7 Graphic Elements & Color Table
+
+- **Type `5` Color Table:** `screen_flag` (`u16` at `0x24`), background RGB triple (`0x26..0x29`), and RGB triples for palette indices (standard 806-byte form stores index `255` as background at `0x26` and indices `0..=254` at `0x29..0x326`; extended 809-byte form stores a separate background triple followed by indices `0..=255`).
+- **Type `3` Line:** 2 endpoints (2D or 3D middle-endian `i32` UORs) lowered to exact `LineCurve` wire bodies.
+- **Type `4` Line String & Type `6` Shape:** `u16` vertex count at `0x24` followed by 2D or 3D middle-endian `i32` UOR vertices. Line strings lower to `PolylineCurve` wire bodies; planar non-self-intersecting shapes lower to `BodyKind::Sheet` faces on `PlaneSurface`, falling back to closed wire rings otherwise.
+- **Type `15` Ellipse & Type `16` Arc:** VAX D-float `primary_axis`, `secondary_axis`, 2D rotation angle (middle-endian `i32` in `1/360000` deg) or 3D quaternion (`4 ×` middle-endian `i32` scaled by `2^31 - 1`), and VAX D-float origin. Arcs prepend `start_angle` and signed `sweep_angle` (middle-endian `i32` in `1/360000` deg, supporting two's-complement and sign-bit `0x80000000` magnitudes). Equal axes lower to `CircleCurve`; distinct axes lower to `EllipseCurve`.
+- **Type `17` Text & Type `7` Text Node:** Font, justification, length/height multipliers, 2D angle or 3D quaternion, middle-endian `i32` origin, and ASCII text bytes lowered to `PmiAnnotation` (`PmiDefinition::Note`). Text nodes group child Type `17` strings separated by LF.
+- **Type `12` Complex Chain & Type `14` Complex Shape:** `totlength` (`u16`) and `numelems` (`u16`) followed by complex-flagged child elements lowered into compound wire bodies.
+- **Type `2` Cell Header:** `totlength` (`u16`), two RAD50 `u16` name words (up to 6 ASCII characters), class, level mask, range box, 2D `2×2` or 3D `3×3` middle-endian `i32` transformation matrix (scaled by `2^31`), and UOR origin, followed by complex-flagged child elements grouped into a named `ProductDefinition` + `Occurrence`.
+- **Type `27` B-Spline Curve Header + Type `21` Poles + Type `26` Knots + Type `28` Weights:** `desc_words`, `flags` (order offset `flags & 0x0F` giving `order = (flags & 0x0F) + 2`, rational `0x40`, closed `0x80`), pole/knot counts, poles (middle-endian `i32` UORs), optional normalized knots (or uniform clamped default when absent), and optional positive weights (scaled by `2^31 - 1`) lowered to exact `NurbsCurve` wire bodies.
+- **Type `11` Parametric Curve (Overhauser / Catmull-Rom):** `u16` vertex count `n` (`n >= 4`) at `0x24` followed by 2D or 3D middle-endian `i32` UOR vertices. First and last vertices act as tangent guides; the `n - 3` spans interpolating `P[1]..P[n-2]` convert identically to a connected chain of degree-3 clamped Bézier `NurbsCurve` wire edges.
+- **Type `22` Point String:** `u16` point count `n` at `0x24` followed by 2D or 3D middle-endian `i32` UOR points (optionally followed by per-point 2D rotation angles or 3D quaternions bounded by element size), lowered to `PointCloud` records with layer and color appearance bindings.
+- **Type `23` Truncated Cone:** `u16` cone type/flags at `0x24` (bit `0x8000` selects open `BodyKind::Sheet`; otherwise closed `BodyKind::Solid`), 3D quaternion (`4 ×` middle-endian `i32` scaled by `2^31 - 1` at `0x26..0x36`), VAX D-float `radius1` (`0x36`) and `radius2` (`0x3E`), and VAX D-float centers `center1` (`0x46..0x5E`) and `center2` (`0x5E..0x76`). Equal radii lower to exact analytic `CylinderSurface` faces; distinct radii (including pointed cones with one radius equal to `0`) lower to exact analytic `ConeSurface` faces with planar circular end caps when closed.
+- **Type `24` B-Spline Surface Header + Type `21` Poles + Type `26` Knots + Type `28` Weights (+ optional Type `25` Boundary):** `desc_words` (`0x24`), `flags_u` / `flags_v` (orders `(flags & 0x0F) + 2`, rational `0x40`, closed `0x80`), pole/knot/boundary counts (`0x2A..0x34`), pole grid (`u` varying fastest in ISFF, transposed to `rows[u][v]`), optional U/V knot vectors (split across two Type `26` records or one combined record, defaulting to uniform clamped knots when omitted), and optional positive weights lowered to exact `NurbsSurface` `BodyKind::Sheet` faces with boundary iso-curves and UV pcurves. When Type `25` trim boundaries are declared or attached, the untrimmed surface is lowered and `dgn/elements.decode-pending` records the unapplied trim.
+- **Type `18` 3D Surface Header & Type `19` 3D Solid Header:** `totlength` (`0x24`), `numelems` (`0x26`), `subtype` (`0x28`), `bound_elems` (`0x29`), and complex-flagged child profile elements. Projection (`subtype == 0`) lowers matching planar polygons to exact `PlaneSurface` prisms, matching circular ellipses to exact `CylinderSurface` bodies, and general profiles to shaded `Tessellation` meshes. Revolution (`subtype == 8`, optional sweep angle at `0x2A`) and ruled/cross-section lofts (`subtype` `1`, `2`, `4`, `9`) lower to shaded `Tessellation` meshes; unsupported subtypes or unlowerable child profiles emit `dgn/elements.decode-pending`.
+
+Used element levels (`0..=63`) map to `PresentationLayer` records; resolved RGB colors deduplicate into `Appearance` records bound to lowered bodies, point clouds, and tessellations.
 
 ### VAX D-float Conversion
 

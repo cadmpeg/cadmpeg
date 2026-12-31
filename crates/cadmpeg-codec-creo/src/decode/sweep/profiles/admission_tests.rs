@@ -134,3 +134,39 @@ fn profile_entity_rejects_overflowed_circle_and_arc_endpoints() {
         );
     }
 }
+
+#[test]
+fn line_arc_intersect_treats_both_sides_of_tangent_as_touch() {
+    let arc = ([0.0, 0.0], 1.0, 0.0, std::f64::consts::PI);
+    for y in [1.0 + 1.0e-12, 1.0 - 1.0e-12] {
+        assert!(
+            super::line_arc_intersect([[-2.0, y], [2.0, y]], arc, 1.0e-9, [None, None]),
+            "expected tangent hit at y={y}"
+        );
+        assert!(
+            !super::line_arc_intersect(
+                [[-2.0, y], [2.0, y]],
+                arc,
+                1.0e-9,
+                [Some([0.0, 1.0]), None]
+            ),
+            "expected permitted tangent endpoint to be ignored at y={y}"
+        );
+    }
+}
+
+#[test]
+fn arcs_intersect_treats_both_sides_of_tangent_as_touch() {
+    let first = ([0.0, 0.0], 1.0, -0.5, 1.0);
+    for center_x in [2.0 + 1.0e-12, 2.0 - 1.0e-12] {
+        let second = ([center_x, 0.0], 1.0, std::f64::consts::PI - 0.5, 1.0);
+        assert!(
+            super::arcs_intersect(first, second, 1.0e-9, [None, None]),
+            "expected tangent hit at center_x={center_x}"
+        );
+        assert!(
+            !super::arcs_intersect(first, second, 1.0e-9, [Some([1.0, 0.0]), None]),
+            "expected permitted tangent contact to be ignored at center_x={center_x}"
+        );
+    }
+}

@@ -15,7 +15,7 @@ use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 
-const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-6;
+pub(crate) const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-6;
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
 const SAME_KNOT_TOLERANCE: f64 = 1.0e-12;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4

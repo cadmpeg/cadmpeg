@@ -1222,6 +1222,8 @@ pub(crate) enum PlaneRelation {
     Tangent,
     /// At this angle, in radians.
     Angle(f64),
+    /// At the angle that the dimension of the plane holds.
+    DimensionAngle,
     /// Midway between this reference and another one.
     Midway,
 }
@@ -1233,6 +1235,8 @@ pub(crate) struct WalkedPlaneReference {
     pub(crate) relation: Option<PlaneRelation>,
     /// What the reference names, where it names one entity.
     pub(crate) entity: Option<WalkedEntity>,
+    /// The sketch line that the reference names, where it names one.
+    pub(crate) line: Option<WalkedLine>,
 }
 
 /// The references of a plane that constraints place (`moConstraintRefplaneInterfaceData_c`).
@@ -1466,6 +1470,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) threads: Vec<WalkedThread>,
     /// The fixed face of each flat pattern object read, with its name, in stream order.
     pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    /// The edge of each edge record of an edge flange, with the name of the flange, in stream order.
+    pub(crate) flange_edges: Vec<(String, Option<WalkedEntity>)>,
     pub(crate) lines: Vec<WalkedLine>,
     /// The parts of structural members, each with the place of its object, in stream order.
     pub(crate) member_parts: Vec<(usize, MemberPart)>,
@@ -1784,6 +1790,7 @@ snapshot_fields! {
         edge_sides,
         threads,
         flat_faces,
+        flange_edges,
         lines,
         thread_values,
         thin_walls,
@@ -1886,6 +1893,7 @@ impl<'b> Reader<'b> {
             edge_sides: Vec::new(),
             threads: Vec::new(),
             flat_faces: Vec::new(),
+            flange_edges: Vec::new(),
             lines: Vec::new(),
             member_parts: Vec::new(),
             member_next: None,
@@ -3615,6 +3623,25 @@ impl<'b> Reader<'b> {
         match self.entity_reads.get(first..last)? {
             [(_, entity)] => entity.clone(),
             _ => None,
+        }
+    }
+
+    /// Keeps the edge that the bytes of `span` name for the edge flange that is being read. The
+    /// flange is the innermost named object.
+    pub(crate) fn note_flange_edge(&mut self, span: std::ops::Range<usize>) {
+        let named = self.open.iter().rev().filter_map(|(class, at)| {
+            let name = self.names.get(at)?;
+            Some((&**class, name))
+        });
+        // A bend child is written inside its flange and can hold the edge record.
+        let mut owners = named.skip_while(|(class, _)| *class == crate::sheet_classes::BEND_CLASS);
+        let owner = owners
+            .next()
+            .filter(|(class, _)| *class == crate::sheet_classes::EDGE_FLANGE_CLASS)
+            .map(|(_, name)| name.clone());
+        if let Some(flange) = owner {
+            let edge = self.entity_in(span);
+            self.flange_edges.push((flange, edge));
         }
     }
 

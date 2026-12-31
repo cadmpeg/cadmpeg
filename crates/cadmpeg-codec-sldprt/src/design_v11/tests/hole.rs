@@ -544,6 +544,28 @@ fn a_hole_states_its_explicit_recess_and_drill_point() {
 }
 
 #[test]
+fn a_drill_point_of_a_half_turn_is_a_flat_bottom() {
+    use cadmpeg_ir::design::ops::dressup::HoleBottom;
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Hole Name="Drill" id="9"><Dimension Name="Diameter">4mm</Dimension><Dimension Name="DrillPointAngle">180deg</Dimension></Hole></Keywords>"#,
+        &[("moHoleWzd_c", "Drill", 9)],
+    );
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Drill"))
+        .unwrap();
+    let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole")
+    };
+    let HoleShape::Bore(bore) = &hole.shape else {
+        panic!("bore")
+    };
+    assert_eq!(bore.bottom, Some(HoleBottom::Flat));
+}
+
+#[test]
 fn a_hole_states_its_explicit_thread() {
     use cadmpeg_ir::design::ops::dressup::ThreadLength;
     let ir = part_with_history(
