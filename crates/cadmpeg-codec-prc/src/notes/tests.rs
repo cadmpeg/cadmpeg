@@ -338,15 +338,7 @@ fn a_view_shows_a_markup_as_the_graphics_of_its_linked_item_state() {
         };
         let id = crate::ids::saved_view_id(0, 0, "part", 0, 0).expect("view id");
         let mut ir = CadIr::empty();
-        ir.model.saved_views.push(SavedView {
-            id: id.clone(),
-            definition: None,
-            name: None,
-            home: false,
-            camera: None,
-            section: None,
-            native_ref: None,
-        });
+        ir.model.saved_views.push(SavedView::new(id.clone(), false));
 
         let (ir, _) = lower_views_into(ir, data, vec![view], vec![drawing(&["N"])]);
 

@@ -926,6 +926,7 @@ pub(crate) fn assemble_body(
                 regions: &local_regions,
                 shells: &local_shells,
                 faces: &local_faces,
+                surfaces: &local_surfaces,
                 loops: &local_loops,
                 coedges: &local_coedges,
             }
