@@ -652,11 +652,11 @@ fn range_pole_uses(ir: &mut CadIr) {
     if !geometry.coedges.iter().any(is_open) {
         return;
     }
-    let coedges = geometry
+    let coedge_positions = geometry
         .coedges
         .iter()
         .enumerate()
-        .map(|(position, coedge)| (coedge.id.as_str(), (position, coedge)))
+        .map(|(position, coedge)| (coedge.id.as_str(), position))
         .collect::<HashMap<_, _>>();
     let mut ranges = Vec::new();
     for loop_ in &geometry.loops {
@@ -669,7 +669,7 @@ fn range_pole_uses(ir: &mut CadIr) {
             .and_then(RevolvedForm::of);
         let ring = loop_.coedges();
         let ends = |at: usize| {
-            let (_, coedge) = coedges.get(ring[at % ring.len()].as_str())?;
+            let coedge = records.coedges(ring[at % ring.len()].as_str())?;
             let range = records
                 .edges(coedge.edge.as_str())
                 .and_then(Edge::param_range)
@@ -684,7 +684,10 @@ fn range_pole_uses(ir: &mut CadIr) {
             }
         };
         for (at, id) in ring.iter().enumerate() {
-            let Some(&(position, coedge)) = coedges.get(id.as_str()) else {
+            let (Some(&position), Some(coedge)) = (
+                coedge_positions.get(id.as_str()),
+                records.coedges(id.as_str()),
+            ) else {
                 continue;
             };
             if !is_open(coedge) {
@@ -1182,7 +1185,14 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> (Vec<(Unjoin, String)>, BTreeMap<Stri
             [] | [_] => continue,
             [first, second] => {
                 let (one, other) = (&geometry.coedges[first], &geometry.coedges[second]);
-                if one.radial_next != other.id || other.radial_next != one.id {
+                if cadmpeg_ir::topology::radial_rings::ring(first, 2, |at| {
+                    let next = &geometry.coedges[at].radial_next;
+                    (next == &one.id)
+                        .then_some(first)
+                        .or_else(|| (next == &other.id).then_some(second))
+                })
+                .is_none()
+                {
                     Unjoin::UnpairedRing
                 } else if one.sense == other.sense {
                     Unjoin::EqualSenses
@@ -1223,56 +1233,57 @@ fn unjoin_unpaired_uses(ir: &mut CadIr) -> (Vec<(Unjoin, String)>, BTreeMap<Stri
 }
 
 fn unshare_carriers(ir: &mut CadIr) -> HashMap<String, String> {
-    let geometry = &mut ir.geometry;
     let mut origins = HashMap::new();
-    let sources = geometry
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface))
-        .collect::<HashMap<_, _>>();
-    let mut seen = BTreeSet::new();
-    let mut ids = CopyIds::new(sources.keys().copied());
+    let mut surface_updates = Vec::new();
     let mut surfaces = Vec::new();
-    for face in &mut geometry.faces {
-        if seen.insert(face.surface.as_str().to_owned()) {
-            continue;
+    let mut curve_updates = Vec::new();
+    let mut curves = Vec::new();
+    {
+        let records = TopologyRecords::new(&ir.geometry);
+        let mut seen = BTreeSet::new();
+        let mut ids = CopyIds::new(ir.geometry.surfaces.iter().map(|s| s.id.as_str()));
+        for (face_index, face) in ir.geometry.faces.iter().enumerate() {
+            if seen.insert(face.surface.as_str().to_owned()) {
+                continue;
+            }
+            let copy = ids
+                .of::<SurfaceId>(face.surface.as_str(), face.id.as_str())
+                .zip(records.surfaces(face.surface.as_str()));
+            if let Some((id, source)) = copy {
+                let mut copy = source.clone();
+                copy.id = id.clone();
+                origins.insert(id.as_str().to_owned(), face.surface.as_str().to_owned());
+                surfaces.push(copy);
+                surface_updates.push((face_index, id));
+            }
         }
-        let copy = ids
-            .of::<SurfaceId>(face.surface.as_str(), face.id.as_str())
-            .zip(sources.get(face.surface.as_str()).copied());
-        if let Some((id, source)) = copy {
-            let mut copy = source.clone();
-            copy.id = id.clone();
-            origins.insert(id.as_str().to_owned(), face.surface.as_str().to_owned());
-            surfaces.push(copy);
-            face.surface = id;
+        seen.clear();
+        let mut ids = CopyIds::new(ir.geometry.curves.iter().map(|c| c.id.as_str()));
+        for (edge_index, edge) in ir.geometry.edges.iter().enumerate() {
+            let Some(curve) = edge.curve() else {
+                continue;
+            };
+            if seen.insert(curve.as_str().to_owned()) {
+                continue;
+            }
+            let copy = ids
+                .of::<CurveId>(curve.as_str(), edge.id.as_str())
+                .zip(records.curves(curve.as_str()));
+            if let Some((id, source)) = copy {
+                let mut copy = source.clone();
+                copy.id = id.clone();
+                curve_updates.push((edge_index, id, copy));
+            }
         }
     }
+    let geometry = &mut ir.geometry;
+    for (face_index, id) in surface_updates {
+        geometry.faces[face_index].surface = id;
+    }
     geometry.surfaces.extend(surfaces);
-    seen.clear();
-    let sources = geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve))
-        .collect::<HashMap<_, _>>();
-    let mut ids = CopyIds::new(sources.keys().copied());
-    let mut curves = Vec::new();
-    for edge in &mut geometry.edges {
-        let Some(curve) = edge.curve().cloned() else {
-            continue;
-        };
-        if seen.insert(curve.as_str().to_owned()) {
-            continue;
-        }
-        let copy = ids
-            .of::<CurveId>(curve.as_str(), edge.id.as_str())
-            .zip(sources.get(curve.as_str()).copied());
-        if let Some((id, source)) = copy {
-            let mut copy = source.clone();
-            copy.id = id.clone();
-            if edge.set_curve(Some(id)).is_ok() {
-                curves.push(copy);
-            }
+    for (edge_index, id, copy) in curve_updates {
+        if geometry.edges[edge_index].set_curve(Some(id)).is_ok() {
+            curves.push(copy);
         }
     }
     geometry.curves.extend(curves);

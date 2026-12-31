@@ -14,8 +14,8 @@ use super::selections::{
 };
 use super::{is_class_token, CLASS_MARKER};
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::history::literals::parse_point3_mm;
+use crate::history::literals::EPS_STORED_DISPLAY;
 use crate::history::literals::{
     parse_dimension_display_length, parse_dimension_display_length_in, valid_direction,
     valid_plane_frame, DisplayNumber,
@@ -28,6 +28,7 @@ use crate::records::{
 };
 use crate::resolved_features::scalars::NamedLane;
 use cadmpeg_core::decode::{unique_index, View};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::section::plane_plane;
@@ -440,8 +441,7 @@ fn stored_offset_distance(
 fn display_shows(text: &str, distance: Length, unit: Option<UnitSymbol>) -> bool {
     let Some(shown) = DisplayNumber::of(text) else {
         return parse_dimension_display_length(text).is_some_and(|shown| {
-            (shown.get() - distance.get()).abs()
-                <= DISPLAY_LITERAL_TOLERANCE * shown.get().abs().max(1.0)
+            (shown.get() - distance.get()).abs() <= EPS_STORED_DISPLAY * shown.get().abs().max(1.0)
         });
     };
     let units = match unit {
@@ -2488,9 +2488,6 @@ const COMPACT_REFERENCE_PLANE_FRAME_LEN: usize = 82;
 const COMPACT_FRAME_PREFILTER_MARGIN: f64 = 1.0e-6;
 const ANGLED_REFERENCE_PLANE_FRAME_LEN: usize = 121;
 const REFERENCE_PLANE_FRAME_TOLERANCE: f64 = 1.0e-9;
-
-/// Relative tolerance within which a length literal shows a stored distance.
-const DISPLAY_LITERAL_TOLERANCE: f64 = 1.0e-9;
 
 const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [
     UnitSymbol::Mm,

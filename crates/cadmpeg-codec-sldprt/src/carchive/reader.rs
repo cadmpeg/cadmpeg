@@ -24,9 +24,9 @@ use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::declaration_at;
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Stop {

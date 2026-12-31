@@ -391,6 +391,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-mechanism",
+ "roxmltree",
 ]
 
 [[package]]
@@ -678,6 +679,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-mechanism",
+ "roxmltree",
 ]
 
 [[package]]
