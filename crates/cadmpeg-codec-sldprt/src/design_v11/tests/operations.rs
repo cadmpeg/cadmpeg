@@ -1179,7 +1179,7 @@ fn a_stored_scale_center_is_read_as_the_centroid_or_the_origin_and_assumed() {
     ));
     assert!(!unread.contains("the center of a scale"), "{unread}");
     assert!(
-        unread.contains("store center word 1, which is read as the model origin"),
+        unread.contains("stores center word 1, which is read as the model origin"),
         "{unread}"
     );
     let (step, unread) = scaled_about(Some("2,2,2"), Some("Other"));
