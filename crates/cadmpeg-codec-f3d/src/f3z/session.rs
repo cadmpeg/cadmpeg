@@ -456,9 +456,7 @@ impl<'a> F3zSession<'a> {
         {
             return *bytes;
         }
-        size_bytes
-            .and_then(|size| size.checked_mul(8))
-            .unwrap_or(fallback)
+        archive::estimate_working_bytes(size_bytes, fallback)
     }
 
     fn reachable_members(&self) -> Vec<(&str, u64)> {
@@ -623,30 +621,58 @@ impl<'a> F3zSession<'a> {
                     let mut identity_changed = false;
                     for definition in &mut decoded.ir.model.product_definitions {
                         use cadmpeg_ir::products::Storage;
-                        let (document, identity) = match &mut definition.storage {
+                        let (document, identity, is_external) = match &mut definition.storage {
                             Storage::File {
                                 document,
                                 source: None,
-                            } => (document, self.identities.get(id)),
+                            } => (document, self.identities.get(id), false),
                             Storage::External(document) => {
                                 let identity = document
                                     .path
                                     .as_ref()
                                     .and_then(|path| self.identities.get(path.as_str()));
-                                (document, identity)
+                                (document, identity, true)
                             }
                             Storage::File { .. } | Storage::Embedded => continue,
                         };
                         if let Some(identity) = identity {
-                            identity_changed |= (document.document_id.is_none()
-                                && identity.document_id.is_some())
-                                || (document.version.is_none() && identity.version.is_some());
-                            document.document_id = document
-                                .document_id
-                                .take()
-                                .or_else(|| identity.document_id.clone());
-                            document.version =
-                                document.version.take().or_else(|| identity.version.clone());
+                            let had = (document.document_id.is_some(), document.version.is_some());
+                            let mut conflicts = Vec::new();
+                            for (field, stored, incoming) in [
+                                (
+                                    "document_id",
+                                    &mut document.document_id,
+                                    identity.document_id.clone(),
+                                ),
+                                ("version", &mut document.version, identity.version.clone()),
+                            ] {
+                                if let Err((kept, other)) =
+                                    crate::xref::merge_identity_value(stored, incoming)
+                                {
+                                    conflicts.push((field, kept, other));
+                                }
+                            }
+                            if !conflicts.is_empty() {
+                                let label = if is_external {
+                                    document.path.as_ref().map_or(id, |path| path.as_str())
+                                } else {
+                                    id
+                                };
+                                let name = crate::xref::message_name(
+                                    label,
+                                    self.archive.members.keys().map(String::as_str),
+                                );
+                                for (field, kept, other) in conflicts {
+                                    decoded.body.losses.push(
+                                        crate::loss::F3dLossCode::XrefArchiveIdentityDisagrees
+                                            .note(format!(
+                                                "{name}: conflicting {field} identities {kept:?} and {other:?}; the member supplies its own {field}"
+                                            )),
+                                    );
+                                }
+                            }
+                            identity_changed |= (!had.0 && document.document_id.is_some())
+                                || (!had.1 && document.version.is_some());
                         }
                     }
                     if id == self.model_root {
