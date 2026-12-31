@@ -39,6 +39,25 @@ fn the_trailer_count_gives_the_face_groups_of_a_standard_thread() {
 }
 
 #[test]
+fn a_counted_trailer_can_omit_the_zero_block_and_start_with_two_zeros() {
+    let [first, _, second, _] = PAIRS;
+    for (marker, zeros, form) in [
+        (LEGACY, 3, DesignThreadForm::StandardLegacy),
+        (COMPACT, 3, DesignThreadForm::StandardCompact),
+        (COMPACT, 2, DesignThreadForm::StandardCompact),
+    ] {
+        let mut bytes = scope_bytes_to_trailer(marker);
+        bytes.extend(std::iter::repeat_n(0, zeros));
+        bytes.push(1);
+        bytes.extend(2_u32.to_le_bytes());
+        for group in [first, second] {
+            typed_local_reference(&mut bytes, u64::from(group), OPERAND_GROUP_TYPE_GUID);
+        }
+        assert_eq!(read_bytes(&bytes, &PAIRS), Ok((form, vec![first, second])));
+    }
+}
+
+#[test]
 fn owners_after_the_counted_pairs_are_no_face_group() {
     let [first, first_member, second, second_member] = PAIRS;
     let bytes = counted_bytes(COMPACT, 1, &[(first, true)]);
