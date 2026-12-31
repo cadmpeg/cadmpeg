@@ -1349,5 +1349,11 @@ fn a_driven_parameter_keeps_a_name_that_only_another_owner_holds() {
     let [minted] = out.parameters.as_slice() else {
         panic!("one parameter: {:#?}", out.parameters);
     };
-    assert_eq!(minted.name.as_deref(), Some("gap"));
+    assert_eq!(
+        minted
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("gap")
+    );
 }
