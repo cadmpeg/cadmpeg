@@ -116,6 +116,7 @@ fn saved_edge_loss_counts_final_archive_ownership_once() {
             joints: Vec::new(),
             histories: std::collections::BTreeMap::new(),
             linear_tolerances: std::collections::HashMap::new(),
+            replaced: std::collections::BTreeMap::new(),
         }
         .merge(
             &mut ir,
@@ -742,6 +743,7 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
             joints: vec![root_joint],
             histories: std::collections::BTreeMap::new(),
             linear_tolerances: std::collections::HashMap::new(),
+            replaced: std::collections::BTreeMap::new(),
         };
         let merged = merger
             .merge(
