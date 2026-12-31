@@ -111,8 +111,7 @@ pub(crate) fn release_parts<'a, 'h>(
         }
         for (_, key, _) in &*members {
             if order.leaders.remove(key).is_some() {
-                // discarded-value: a linked scope with an item has a position.
-                let _ = order.positions.remove(key);
+                order.released.extend(order.positions.remove_entry(key));
             }
         }
     }

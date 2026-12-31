@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use cadmpeg_ir::ids::BodyId;
 
-use super::stored_results::Producer;
+use super::stored_results::StoredResults;
 
 #[cfg(test)]
 mod tests;
@@ -64,12 +64,13 @@ pub(crate) struct MadeBodies(HashMap<String, Made>);
 
 impl MadeBodies {
     /// What the records name, for a decode that reads no body history.
-    pub(crate) fn named(producers: Vec<Producer<'_>>) -> Self {
-        producers
+    pub(crate) fn named(stored: StoredResults<'_>) -> Self {
+        stored
+            .producers
             .into_iter()
-            .filter_map(|producer| {
-                Some((producer.scope.id.clone(), Made::Named(producer.results?)))
-            })
+            .filter_map(|producer| Some((producer.scope.id.as_str(), producer.results?)))
+            .chain(stored.released)
+            .map(|(scope, bodies)| (scope.to_owned(), Made::Named(bodies)))
             .collect()
     }
 

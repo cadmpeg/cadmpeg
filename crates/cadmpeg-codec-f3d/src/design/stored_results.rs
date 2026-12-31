@@ -30,33 +30,50 @@ pub(crate) struct Producer<'a> {
     pub(crate) history_bindings: Option<Vec<&'a DesignBodyBinding>>,
 }
 
+/// The bodies that the records of the scopes of a timeline name.
+#[derive(Debug)]
+pub(crate) struct StoredResults<'a> {
+    /// The scopes that are features. A body history can also give their bodies.
+    pub(crate) producers: Vec<Producer<'a>>,
+    /// The linked scopes that released their position, by scope id. They are
+    /// parts of the feature of their item, and only their records give bodies.
+    pub(crate) released: Vec<(&'a str, Vec<BodyId>)>,
+}
+
 pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
     ordinals: &ScopeOrder<'_>,
     rows: &BodyRows<'a>,
-) -> Vec<Producer<'a>> {
+) -> StoredResults<'a> {
     let items = timeline_items(timelines);
-    scopes
-        .iter()
-        .filter(|scope| {
-            native_stream(&scope.id).is_some_and(|stream| {
-                ordinals
-                    .positions
-                    .contains_key(&(stream, scope.record_index))
-            })
-        })
-        .map(|scope| {
+    let authored = ordinals.authored_positions();
+    let mut producers = Vec::new();
+    let mut released = Vec::new();
+    for scope in scopes {
+        let Some(stream) = native_stream(&scope.id) else {
+            continue;
+        };
+        let key = (stream, scope.record_index);
+        if ordinals.positions.contains_key(&key) {
             let group = projected_derived_base_group(scope, scopes, &ordinals.positions, &items);
-            Producer {
+            producers.push(Producer {
                 scope,
                 id: neutral_feature_id(scope),
                 results: results(scope, group.as_deref(), rows),
                 history_bindings: history_bindings(scope, rows),
                 group,
-            }
-        })
-        .collect()
+            });
+        } else if ordinals.released.contains_key(&key) {
+            let group = projected_derived_base_group(scope, scopes, &authored, &items);
+            let named = results(scope, group.as_deref(), rows);
+            released.extend(named.map(|bodies| (scope.id.as_str(), bodies)));
+        }
+    }
+    StoredResults {
+        producers,
+        released,
+    }
 }
 
 fn results(

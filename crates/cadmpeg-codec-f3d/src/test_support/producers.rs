@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
 use crate::design::made::{self, MadeBodies};
-use crate::design::stored_results::Producer;
+use crate::design::stored_results::{Producer, StoredResults};
 use crate::history::feature_outputs::SourceOutputs;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -116,6 +116,7 @@ pub(crate) fn made_bodies(native: &cadmpeg_f3d_native::native::F3dNative) -> Mad
             &native.design_body_bindings,
         ),
     )
+    .producers
     .into_iter()
     .filter_map(|producer| {
         let made = match (producer.results, producer.history_bindings) {
@@ -136,9 +137,12 @@ pub(crate) fn bind_feature_outputs(
     scope_histories: &ScopeHistories,
     primary_brep: Option<&str>,
 ) -> Result<SourceOutputs, cadmpeg_core::CodecError> {
-    let producers = producers(features, scopes);
+    let stored = StoredResults {
+        producers: producers(features, scopes),
+        released: Vec::new(),
+    };
     let bound = crate::history::feature_outputs::bind_source_outputs(
-        &producers,
+        &stored,
         histories,
         active_bodies,
         scope_histories,
@@ -146,7 +150,11 @@ pub(crate) fn bind_feature_outputs(
         &[],
     )?;
     for feature in features.iter_mut() {
-        let Some(producer) = producers.iter().find(|producer| producer.id == feature.id) else {
+        let Some(producer) = stored
+            .producers
+            .iter()
+            .find(|producer| producer.id == feature.id)
+        else {
             continue;
         };
         let made = bound.made.of(&producer.scope.id);

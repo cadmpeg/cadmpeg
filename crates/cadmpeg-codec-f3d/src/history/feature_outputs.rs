@@ -6,7 +6,7 @@
 use super::brep_source::historical_brep_source;
 use crate::design::made::{Made, MadeBodies};
 use crate::design::scope_histories::ScopeHistories;
-use crate::design::stored_results::Producer;
+use crate::design::stored_results::{Producer, StoredResults};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::body_index::{inserted_bodies_kind, CompleteBodyIndex};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -120,7 +120,10 @@ pub(crate) struct SourceOutputs {
 }
 
 pub(crate) fn bind_source_outputs(
-    producers: &[Producer<'_>],
+    StoredResults {
+        producers,
+        released,
+    }: &StoredResults<'_>,
     histories: &mut [AsmHistory],
     active_bodies: &[cadmpeg_ir::topology::Body],
     scope_histories: &ScopeHistories,
@@ -316,6 +319,9 @@ pub(crate) fn bind_source_outputs(
         };
         made.push((producer.scope.id.clone(), bodies));
     }
+    let released = released
+        .iter()
+        .map(|(scope, bodies)| ((*scope).to_owned(), Made::Named(bodies.clone())));
     let intervals = output_chains
         .iter()
         .map(|chain| {
@@ -354,7 +360,7 @@ pub(crate) fn bind_source_outputs(
         losses,
         placements,
         intervals,
-        made: made.into_iter().collect(),
+        made: made.into_iter().chain(released).collect(),
     })
 }
 

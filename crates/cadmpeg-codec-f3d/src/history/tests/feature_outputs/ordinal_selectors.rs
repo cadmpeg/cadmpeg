@@ -50,13 +50,16 @@ fn a_history_only_binding_of_an_ordinal_body_map_selects_by_ordinal() {
     for ordinal in [false, true] {
         let binding = history_only_binding(0, ordinal);
         let bound = crate::history::feature_outputs::bind_source_outputs(
-            &[crate::design::stored_results::Producer {
-                scope: &scope,
-                id: crate::record_ids::neutral_feature_id(&scope),
-                group: None,
-                results: None,
-                history_bindings: Some(vec![&binding]),
-            }],
+            &crate::design::stored_results::StoredResults {
+                producers: vec![crate::design::stored_results::Producer {
+                    scope: &scope,
+                    id: crate::record_ids::neutral_feature_id(&scope),
+                    group: None,
+                    results: None,
+                    history_bindings: Some(vec![&binding]),
+                }],
+                released: Vec::new(),
+            },
             &mut [],
             &bodies,
             &Default::default(),

@@ -42,13 +42,13 @@ fn a_record_names_the_bodies_that_a_decode_without_history_reads() {
     let scopes = [paste_scope(&[], &[20])];
     let timelines = synthetic_feature_timelines(&scopes);
     let made = |bindings: &[_]| {
-        let producers = stored_results::read(
+        let stored = stored_results::read(
             &scopes,
             &timelines,
             &ordinals(&scopes, &timelines),
             &BodyRows::new(bindings),
         );
-        MadeBodies::named(producers).of(&scopes[0].id).clone()
+        MadeBodies::named(stored).of(&scopes[0].id).clone()
     };
     let binding = component_body(20, "f3d:model:body#1", 3);
     assert_eq!(made(&[binding]), Made::Named(vec![body(1)]));

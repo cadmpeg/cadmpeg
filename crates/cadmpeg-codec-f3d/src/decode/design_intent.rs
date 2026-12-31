@@ -1018,15 +1018,15 @@ pub(super) fn settle_features<'a>(
     crate::design::feature_project::linked_items::release_parts(&mut ordinals, scopes, |scope| {
         history_draft.of(scope)
     });
-    let producers = crate::design::stored_results::read(
+    let stored = crate::design::stored_results::read(
         scopes,
         timelines,
         &ordinals,
         &BodyRows::new(body_bindings),
     );
-    let scope_histories = history_draft.settle(&producers);
+    let scope_histories = history_draft.settle(&stored.producers);
     let outputs = crate::history::feature_outputs::bind_source_outputs(
-        &producers,
+        &stored,
         histories,
         geometry.bodies,
         &scope_histories,
@@ -1035,7 +1035,7 @@ pub(super) fn settle_features<'a>(
     )?;
     Ok(SettledFeatures {
         ordinals,
-        producers,
+        producers: stored.producers,
         scope_histories,
         outputs,
     })
