@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteVector;
-use cadmpeg_ir::topology::PcurveUse;
+use cadmpeg_ir::topology::{PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
@@ -167,13 +167,15 @@ fn a_curve_on_a_sum_surface_keeps_the_parameter_of_its_edge() {
         for step in 0..=16 {
             let share = f64::from(step) / 16.0;
             let parameter = (end - start).mul_add(share, start);
-            let uv = pcurve_uv(
-                Standard,
-                &pcurve.geometry,
-                (until - from).mul_add(share, from),
-            )
-            .expect("a pcurve point")
-            .get();
+            // The curve of a reversed coedge runs against its edge.
+            let drawn = match coedge.sense {
+                Sense::Forward => share,
+                Sense::Reversed => 1.0 - share,
+            };
+            let at = (until - from).mul_add(drawn, from);
+            let uv = pcurve_uv(Standard, &pcurve.geometry, at)
+                .expect("a pcurve point")
+                .get();
             let on_surface = surface_point(Standard, surface, uv.u, uv.v)
                 .expect("a surface point")
                 .get();
