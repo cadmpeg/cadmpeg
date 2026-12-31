@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::eval::bspline_span_at;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
 
@@ -116,10 +117,7 @@ impl<'a> Plain<'a> {
         if !(self.knots[degree]..=self.knots[last]).contains(&t) {
             return None;
         }
-        let first = self
-            .knots
-            .get(degree.checked_add(1)?..last)?
-            .partition_point(|knot| *knot <= t);
+        let first = bspline_span_at(self.knots, degree, last, t)?.checked_sub(degree)?;
         let mut poles = [[0.0; 3]; PLAIN_DEGREE + 1];
         let pole_end = first.checked_add(degree)?;
         poles

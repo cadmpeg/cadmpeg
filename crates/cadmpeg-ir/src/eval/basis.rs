@@ -36,6 +36,15 @@ impl SpanBasis {
         })
     }
 
+    /// Writes each value to its place in `row`, which has one place for each
+    /// pole.
+    pub fn write_to(&self, row: &mut [f64]) -> Option<()> {
+        for (index, value) in self.values() {
+            *row.get_mut(index)? = value;
+        }
+        Some(())
+    }
+
     /// Each row that has a value here, with the value.
     pub fn values(&self) -> impl Iterator<Item = (usize, f64)> + '_ {
         (self.first..).zip(self.values.iter().copied())
@@ -154,6 +163,14 @@ fn bspline_span_with<E>(
         }
     }
     Ok(Some(lo))
+}
+
+/// The span of `count` poles that holds `t`: the last span that starts at or
+/// before `t`, and the first or last span that is not empty outside the domain.
+/// `None` where `knots` does not support `count` poles of `degree`.
+#[must_use]
+pub fn bspline_span_at(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<usize> {
+    bspline_span_search(knots, degree, count, t, None, None)
 }
 
 /// Non-zero basis function values at `t` for the given span (Cox–de Boor).

@@ -19,7 +19,7 @@ use cadmpeg_ir::topology::{PcurveUse, Sense};
 use crate::geom_math::{cartesian_point_2d, direction_2d, dot, sub, Vec2, Vec3};
 use crate::nurbs_eval::{
     bspline_basis, decode_ifc_nurbs_curve, eval_nurbs_curve_3d, eval_nurbs_surface_3d,
-    find_knot_span, nurbs_curve_domain, CurveMeta,
+    nurbs_curve_domain, CurveMeta,
 };
 use crate::parse::{EntityGraph, EntityRecord};
 
@@ -834,14 +834,7 @@ fn fit_interpolating_pcurve_nurbs(pts: &[Vec2]) -> Option<PcurveNurbs> {
         mat.push(row);
     }
     for (row_idx, &t) in params.iter().enumerate() {
-        let span = find_knot_span(&knots, degree, n, t)?;
-        let basis = bspline_basis(&knots, degree, span, t)?;
-        for (j, &nj) in basis.iter().take(degree.checked_add(1)?).enumerate() {
-            let col = span.checked_sub(degree)?.checked_add(j)?;
-            if col < n {
-                mat[row_idx][col] = nj;
-            }
-        }
+        bspline_basis(&knots, degree, n, t)?.write_to(&mut mat[row_idx])?;
     }
 
     let mut rhs_u: Vec<f64> = pts.iter().map(|p| p[0]).collect();
@@ -928,15 +921,13 @@ fn eval_pcurve_2d(geom: &PcurveGeometry, s: f64) -> Option<Vec2> {
             let poles = nurbs.pole_rows();
             let count = poles.count();
             let knots = nurbs.knots().as_slice();
-            let span = find_knot_span(knots, degree, count, s)?;
-            let basis = bspline_basis(knots, degree, span, s)?;
+            let basis = bspline_basis(knots, degree, count, s)?;
             let weights = poles.weights();
             let pts = poles.raw_points();
             let mut nu = 0.0;
             let mut nv = 0.0;
             let mut den = 0.0;
-            for (j, &nj) in basis.iter().take(degree.checked_add(1)?).enumerate() {
-                let idx = span.checked_sub(degree)?.checked_add(j)?;
+            for (idx, nj) in basis.values() {
                 let p = pts.get(idx)?;
                 let w = weights
                     .as_ref()

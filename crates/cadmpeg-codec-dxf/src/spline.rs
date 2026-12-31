@@ -3,7 +3,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::eval::SpanBasis;
+use cadmpeg_ir::geometry::nurbs::{nurbs_domain_knots, NurbsCurve};
 use cadmpeg_ir::math::Point3;
 
 /// Minimum distance between consecutive fit points (mm) to avoid duplicates.
@@ -13,24 +14,22 @@ const PIVOT_TOL: f64 = 1.0e-18;
 /// Minimum denominator for quadratic three-point interpolation.
 const QUAD_PARAM_TOL: f64 = 1.0e-12;
 
-/// Evaluates a rational or non-rational B-spline curve at parameter `u` using
-/// Cox-de Boor recursion (used to place exact edge start/end vertices).
+/// Evaluates a rational or non-rational B-spline curve at a parameter `u` of
+/// its domain (used to place exact edge start/end vertices).
 pub(crate) fn evaluate_nurbs_point(curve: &NurbsCurve, u: f64) -> Option<[f64; 3]> {
     let degree = usize::try_from(curve.degree()).ok()?;
     let knots = curve.knots().as_slice();
     let poles = curve.pole_rows().raw_points();
     let weights = curve.pole_rows().weights();
     let n = poles.len();
-    if n == 0 {
+    let [low, high] = nurbs_domain_knots(curve.degree(), knots, n)?;
+    if !(low..=high).contains(&u) || degree >= n {
         return None;
     }
     let mut num = [0.0_f64; 3];
     let mut den = 0.0_f64;
-    for (i, pole) in poles.iter().enumerate() {
-        let basis = bspline_basis(i, degree, u, knots);
-        if basis == 0.0 {
-            continue;
-        }
+    for (i, basis) in SpanBasis::at(knots, n, u)?.values() {
+        let pole = poles.get(i)?;
         let w = weights
             .as_ref()
             .and_then(|ws| ws.get(i).copied())
@@ -137,10 +136,14 @@ pub(crate) fn interpolate_fit_points(fit_points: &[[f64; 3]]) -> Option<NurbsCur
 
     for (row_offset, &u) in params.iter().enumerate().take(last_pt).skip(1) {
         let row = row_offset.checked_add(1)?;
-        let c2 = row_offset.checked_add(2)?;
-        rows[row][0] = bspline_basis(row_offset, degree, u, &knots);
-        rows[row][1] = bspline_basis(row, degree, u, &knots);
-        rows[row][2] = bspline_basis(c2, degree, u, &knots);
+        for (pole, value) in SpanBasis::at(&knots, m, u)?.values() {
+            if let Some(slot) = pole
+                .checked_sub(row_offset)
+                .and_then(|column| rows[row].get_mut(column))
+            {
+                *slot = value;
+            }
+        }
     }
 
     let m_minus_2 = m.checked_sub(2)?;
@@ -218,46 +221,6 @@ fn chord_params(pts: &[[f64; 3]]) -> Option<Vec<f64>> {
         *last = 1.0;
     }
     Some(acc)
-}
-
-fn bspline_basis(i: usize, p: usize, u: f64, knots: &[f64]) -> f64 {
-    let Some(i1) = i.checked_add(1) else {
-        return 0.0;
-    };
-    if p == 0 {
-        let last = knots.last().copied().unwrap_or(0.0);
-        let (Some(&k0), Some(&k1)) = (knots.get(i), knots.get(i1)) else {
-            return 0.0;
-        };
-        if k0 <= u && u < k1 {
-            return 1.0;
-        }
-        if u == last && k0 < k1 && k1 == last {
-            return 1.0;
-        }
-        return 0.0;
-    }
-    let (Some(ip), Some(pm1)) = (i.checked_add(p), p.checked_sub(1)) else {
-        return 0.0;
-    };
-    let Some(ip1) = ip.checked_add(1) else {
-        return 0.0;
-    };
-    let (Some(&ki), Some(&kip), Some(&ki1), Some(&kip1)) =
-        (knots.get(i), knots.get(ip), knots.get(i1), knots.get(ip1))
-    else {
-        return 0.0;
-    };
-    let mut val = 0.0;
-    let d1 = kip - ki;
-    if d1 != 0.0 {
-        val += ((u - ki) / d1) * bspline_basis(i, pm1, u, knots);
-    }
-    let d2 = kip1 - ki1;
-    if d2 != 0.0 {
-        val += ((kip1 - u) / d2) * bspline_basis(i1, pm1, u, knots);
-    }
-    val
 }
 
 type TridiagFactors = (Vec<f64>, Vec<[f64; 3]>, Vec<bool>);

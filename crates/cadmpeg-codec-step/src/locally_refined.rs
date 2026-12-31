@@ -12,6 +12,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
@@ -1066,47 +1067,16 @@ fn extract_tensor_axis(axis: &LocallyRefinedAxis) -> Option<(u32, KnotVector, Ve
 }
 
 fn eval_bspline_basis_vector(degree: usize, knots: &[f64], n: usize, u: f64) -> Option<Vec<f64>> {
-    let n_plus_deg = n.checked_add(degree)?;
-    let expected_knots = n_plus_deg.checked_add(1_usize)?;
+    let expected_knots = n.checked_add(degree)?.checked_add(1_usize)?;
     if n <= degree || knots.len() != expected_knots {
         return None;
     }
-    let dom_lo = knots[degree];
-    let dom_hi = knots[n];
-    if !u.is_finite() || u < dom_lo || u > dom_hi {
+    if !u.is_finite() || u < knots[degree] || u > knots[n] {
         return None;
     }
-    let mut vals = Vec::with_capacity(n_plus_deg);
-    for pair in knots.windows(2) {
-        let [a, b] = [pair[0], pair[1]];
-        let val = if a < b && ((a <= u && u < b) || (u == dom_hi && b == dom_hi)) {
-            1.0
-        } else {
-            0.0
-        };
-        vals.push(val);
-    }
-    for k in 1..=degree {
-        let len = n_plus_deg.checked_sub(k)?;
-        let mut next = Vec::with_capacity(len);
-        for j in 0..len {
-            let jk = j.checked_add(k)?;
-            let j1 = j.checked_add(1_usize)?;
-            let jk1 = jk.checked_add(1_usize)?;
-            let d1 = knots[jk] - knots[j];
-            let d2 = knots[jk1] - knots[j1];
-            let mut sum = 0.0;
-            if d1 > 0.0 {
-                sum += ((u - knots[j]) / d1) * vals[j];
-            }
-            if d2 > 0.0 {
-                sum += ((knots[jk1] - u) / d2) * vals[j1];
-            }
-            next.push(sum);
-        }
-        vals = next;
-    }
-    Some(vals)
+    let mut row = vec![0.0; n];
+    SpanBasis::at(knots, n, u)?.write_to(&mut row)?;
+    Some(row)
 }
 
 fn eval_nurbs_curve_local(curve: &NurbsCurve, u: f64) -> Option<[f64; 3]> {

@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::portable::Portable;
@@ -91,47 +92,6 @@ pub(crate) fn bulge_arc_to_wcs_mm(
         start_wcs,
         end_wcs,
     })
-}
-
-/// Evaluates a single B-spline basis function `N_{i, p}(u)` over knot vector `knots`.
-fn bspline_basis(i: usize, p: usize, u: f64, knots: &[f64]) -> f64 {
-    let Some(i1) = i.checked_add(1) else {
-        return 0.0;
-    };
-    if p == 0 {
-        let last = knots.last().copied().unwrap_or(0.0);
-        let (Some(&k0), Some(&k1)) = (knots.get(i), knots.get(i1)) else {
-            return 0.0;
-        };
-        if k0 <= u && u < k1 {
-            return 1.0;
-        }
-        if u == last && k0 < k1 && k1 == last {
-            return 1.0;
-        }
-        return 0.0;
-    }
-    let (Some(ip), Some(pm1)) = (i.checked_add(p), p.checked_sub(1)) else {
-        return 0.0;
-    };
-    let Some(ip1) = ip.checked_add(1) else {
-        return 0.0;
-    };
-    let (Some(&ki), Some(&kip), Some(&ki1), Some(&kip1)) =
-        (knots.get(i), knots.get(ip), knots.get(i1), knots.get(ip1))
-    else {
-        return 0.0;
-    };
-    let mut val = 0.0;
-    let d1 = kip - ki;
-    if d1 != 0.0 {
-        val += ((u - ki) / d1) * bspline_basis(i, pm1, u, knots);
-    }
-    let d2 = kip1 - ki1;
-    if d2 != 0.0 {
-        val += ((kip1 - u) / d2) * bspline_basis(i1, pm1, u, knots);
-    }
-    val
 }
 
 /// Factorizes a tridiagonal matrix `(sub, diag, sup)` using banded LU with
@@ -354,10 +314,14 @@ pub(crate) fn interpolate_fit_spline(
 
     for (row_offset, &u) in params.iter().enumerate().take(last_pt).skip(1) {
         let row = row_offset.checked_add(1)?;
-        let c2 = row_offset.checked_add(2)?;
-        tri_rows[row][0] = bspline_basis(row_offset, 3, u, &knots);
-        tri_rows[row][1] = bspline_basis(row, 3, u, &knots);
-        tri_rows[row][2] = bspline_basis(c2, 3, u, &knots);
+        for (pole, value) in SpanBasis::at(&knots, m, u)?.values() {
+            if let Some(slot) = pole
+                .checked_sub(row_offset)
+                .and_then(|column| tri_rows[row].get_mut(column))
+            {
+                *slot = value;
+            }
+        }
     }
 
     let m_minus_2 = m.checked_sub(2)?;
@@ -440,6 +404,7 @@ pub(crate) fn ocs_spline_to_wcs_mm(spec: OcsSplineSpec<'_>) -> Option<NurbsCurve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadmpeg_ir::eval::SpanBasis;
 
     #[test]
     fn bulge_semicircle_positive_and_negative_are_exact() {
@@ -506,8 +471,11 @@ mod tests {
         let mid_idx = n / 2;
         let u = nurbs.knots()[mid_idx + 3];
         let mut sy = 0.0;
-        for (c, pole) in poles.iter().enumerate().take(mid_idx + 3).skip(mid_idx) {
-            sy += bspline_basis(c, 3, u, nurbs.knots()) * pole.y;
+        for (c, value) in SpanBasis::at(nurbs.knots(), poles.len(), u)
+            .expect("basis")
+            .values()
+        {
+            sy += value * poles[c].y;
         }
         assert!((sy - pts[mid_idx][1]).abs() < 1e-6);
     }
@@ -538,8 +506,11 @@ mod tests {
         }
         for (idx, &u) in params.iter().enumerate() {
             let mut eval = [0.0_f64; 3];
-            for (c, pole) in poles.iter().enumerate() {
-                let w = bspline_basis(c, 3, u, knots);
+            for (c, w) in SpanBasis::at(knots, poles.len(), u)
+                .expect("basis")
+                .values()
+            {
+                let pole = poles[c];
                 eval[0] += w * pole.x;
                 eval[1] += w * pole.y;
                 eval[2] += w * pole.z;

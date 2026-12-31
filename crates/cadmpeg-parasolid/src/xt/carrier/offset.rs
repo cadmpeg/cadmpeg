@@ -11,6 +11,7 @@ use cadmpeg_core::decode::insert_unique;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationRefusal;
+use cadmpeg_ir::eval::bspline_span_at;
 use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
@@ -615,14 +616,8 @@ fn active_spline_controls(
     if !parameter.is_finite() || parameter < lower || parameter > upper || lower >= upper {
         return None;
     }
-    let span = if parameter == upper {
-        count.checked_sub(1)?
-    } else {
-        knots
-            .partition_point(|knot| *knot <= parameter)
-            .checked_sub(1)?
-    };
-    (span >= degree && span < count).then_some(span - degree..=span)
+    let span = bspline_span_at(knots, degree, count, parameter)?;
+    Some(span.checked_sub(degree)?..=span)
 }
 
 /// Certify a curved offset-cache fit within the geometry budget.

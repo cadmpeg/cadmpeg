@@ -14,6 +14,7 @@ use crate::nurbs::proc_curve::{take_bounded_base_curve, BaseCurve};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
 use crate::units::LEN_TO_MM;
+use cadmpeg_ir::eval::bspline_span_at;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -186,7 +187,7 @@ fn eval_nurbs_pos_der(curve: &NurbsCurve, t: f64) -> Option<(Vector3, Vector3)> 
     if degree == 0 || degree > 20 || n <= degree || knots.len() != n + degree + 1 {
         return None;
     }
-    let span = find_knot_span(knots, n, degree, t);
+    let span = bspline_span_at(knots, degree, n, t)?;
     let points = curve.control_points();
     let weights = curve.weights();
 
@@ -245,28 +246,6 @@ fn eval_nurbs_pos_der(curve: &NurbsCurve, t: f64) -> Option<(Vector3, Vector3)> 
         return None;
     }
     Some((pos, der))
-}
-
-fn find_knot_span(knots: &[f64], n: usize, degree: usize, t: f64) -> usize {
-    if t >= knots[n] {
-        return n - 1;
-    }
-    if t <= knots[degree] {
-        return degree;
-    }
-    let mut lo = degree;
-    let mut hi = n;
-    while lo < hi {
-        let mid = usize::midpoint(lo, hi);
-        if knots[mid + 1] <= t {
-            lo = mid + 1;
-        } else if t < knots[mid] {
-            hi = mid;
-        } else {
-            return mid;
-        }
-    }
-    lo
 }
 
 struct PipeFrame {
@@ -349,7 +328,7 @@ fn pipe_poles_and_der(
 fn eval_u_arc(u: f64, u_knots: &[f64], u_weights: &[f64], poles: &[Vector3]) -> Option<Vector3> {
     let n = poles.len();
     let deg = 2;
-    let span = find_knot_span(u_knots, n, deg, u);
+    let span = bspline_span_at(u_knots, deg, n, u)?;
     let mut work = [[0.0_f64; 4]; 3];
     for (j, slot) in work.iter_mut().enumerate().take(deg + 1) {
         let idx = span - deg + j;

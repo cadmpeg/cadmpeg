@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
 use cadmpeg_ir::geometry::{
@@ -726,52 +727,9 @@ fn fit_clamped_cubic_bspline(params: &[f64], samples: &[Point3]) -> Option<Nurbs
 }
 
 fn eval_basis_row(knots: &[f64], n: usize, degree: usize, u: f64) -> Option<Vec<f64>> {
-    let last = n.checked_sub(1)?;
-    let mut row = Vec::with_capacity(n);
-    row.resize(n, 0.0_f64);
-    if u <= knots[degree] {
-        row[0] = 1.0;
-        return Some(row);
-    }
-    if u >= knots[n] {
-        row[last] = 1.0;
-        return Some(row);
-    }
-    let mut span = last;
-    for s in degree..n {
-        if u >= knots[s] && u < knots[s.checked_add(1)?] {
-            span = s;
-            break;
-        }
-    }
-    let order = degree.checked_add(1)?;
-    let mut basis = Vec::with_capacity(order);
-    basis.resize(order, 0.0_f64);
-    let mut left = Vec::with_capacity(order);
-    left.resize(order, 0.0_f64);
-    let mut right = Vec::with_capacity(order);
-    right.resize(order, 0.0_f64);
-    basis[0] = 1.0;
-    for j in 1..=degree {
-        left[j] = u - knots[span.checked_add(1)?.checked_sub(j)?];
-        right[j] = knots[span.checked_add(j)?] - u;
-        let mut saved = 0.0_f64;
-        for r in 0..j {
-            let denom = right[r.checked_add(1)?] + left[j.checked_sub(r)?];
-            let temp = if denom.abs() <= 1e-30 {
-                0.0
-            } else {
-                basis[r] / denom
-            };
-            basis[r] = saved + right[r.checked_add(1)?] * temp;
-            saved = left[j.checked_sub(r)?] * temp;
-        }
-        basis[j] = saved;
-    }
-    let start = span.checked_sub(degree)?;
-    for j in 0..=degree {
-        row[start.checked_add(j)?] = basis[j];
-    }
+    let u = u.clamp(*knots.get(degree)?, *knots.get(n)?);
+    let mut row = vec![0.0; n];
+    SpanBasis::at(knots, n, u)?.write_to(&mut row)?;
     Some(row)
 }
 

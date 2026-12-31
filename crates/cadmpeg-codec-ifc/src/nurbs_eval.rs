@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::nurbs::{nurbs_domain_knots, KnotVector, NurbsCurve, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -146,66 +147,21 @@ pub(crate) fn nurbs_curve_domain(curve: &NurbsCurve) -> Option<[f64; 2]> {
     )
 }
 
-pub(crate) fn find_knot_span(
-    knots: &[f64],
-    degree: usize,
-    pole_count: usize,
-    t: f64,
-) -> Option<usize> {
-    if pole_count <= degree || knots.len() < pole_count.checked_add(degree)?.checked_add(1)? {
-        return None;
-    }
-    let last = pole_count.checked_sub(1)?;
-    if t >= knots[pole_count] {
-        return Some(last);
-    }
-    if t <= knots[degree] {
-        return Some(degree);
-    }
-    let mut lo = degree;
-    let mut hi = pole_count;
-    while lo.checked_add(1)? < hi {
-        let mid = lo.checked_add(hi)?.checked_div(2)?;
-        if t < knots[mid] {
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-    Some(lo)
-}
-
+/// The basis over `count` poles of `degree` at `t`, for a degree that IFC
+/// admits.
 pub(crate) fn bspline_basis(
     knots: &[f64],
     degree: usize,
-    span: usize,
+    count: usize,
     t: f64,
-) -> Option<[f64; MAX_BSPLINE_DEGREE + 1]> {
-    if degree > MAX_BSPLINE_DEGREE {
+) -> Option<SpanBasis> {
+    if degree > MAX_BSPLINE_DEGREE
+        || count <= degree
+        || knots.len() != count.checked_add(degree)?.checked_add(1)?
+    {
         return None;
     }
-    let mut basis = [0.0; MAX_BSPLINE_DEGREE + 1];
-    basis[0] = 1.0;
-    let mut left = [0.0; MAX_BSPLINE_DEGREE + 1];
-    let mut right = [0.0; MAX_BSPLINE_DEGREE + 1];
-    for j in 1..=degree {
-        left[j] = t - knots[span.checked_add(1)?.checked_sub(j)?];
-        right[j] = knots[span.checked_add(j)?] - t;
-        let mut saved = 0.0;
-        for r in 0..j {
-            let r_next = r.checked_add(1)?;
-            let denom = right[r_next] + left[j.checked_sub(r)?];
-            let temp = if denom.abs() > MIN_BASIS_DENOM {
-                basis[r] / denom
-            } else {
-                0.0
-            };
-            basis[r] = saved + right[r_next] * temp;
-            saved = left[j.checked_sub(r)?] * temp;
-        }
-        basis[j] = saved;
-    }
-    Some(basis)
+    SpanBasis::at(knots, count, t)
 }
 
 pub(crate) fn eval_nurbs_curve_3d(curve: &NurbsCurve, t: f64) -> Option<Vec3> {
@@ -213,14 +169,12 @@ pub(crate) fn eval_nurbs_curve_3d(curve: &NurbsCurve, t: f64) -> Option<Vec3> {
     let poles = curve.pole_rows();
     let count = poles.count();
     let knots = curve.knots().as_slice();
-    let span = find_knot_span(knots, degree, count, t)?;
-    let basis = bspline_basis(knots, degree, span, t)?;
+    let basis = bspline_basis(knots, degree, count, t)?;
     let weights = poles.weights();
     let pole_pts = poles.raw_points();
     let mut num = [0.0, 0.0, 0.0];
     let mut den = 0.0;
-    for (j, &nj) in basis.iter().take(degree.checked_add(1)?).enumerate() {
-        let idx = span.checked_sub(degree)?.checked_add(j)?;
+    for (idx, nj) in basis.values() {
         let pt = pole_pts.get(idx)?;
         let w = weights
             .as_ref()
@@ -248,17 +202,13 @@ pub(crate) fn eval_nurbs_surface_3d(surface: &NurbsSurface, u: f64, v: f64) -> O
     let nv = grid.v_count();
     let u_knots = surface.u_knots().as_slice();
     let v_knots = surface.v_knots().as_slice();
-    let us = find_knot_span(u_knots, du, nu, u)?;
-    let vs = find_knot_span(v_knots, dv, nv, v)?;
-    let bu = bspline_basis(u_knots, du, us, u)?;
-    let bv = bspline_basis(v_knots, dv, vs, v)?;
+    let bu = bspline_basis(u_knots, du, nu, u)?;
+    let bv = bspline_basis(v_knots, dv, nv, v)?;
     let weights = surface.pole_weights();
     let mut num = [0.0, 0.0, 0.0];
     let mut den = 0.0;
-    for (i, &ui) in bu.iter().take(du.checked_add(1)?).enumerate() {
-        let pi = us.checked_sub(du)?.checked_add(i)?;
-        for (j, &vj) in bv.iter().take(dv.checked_add(1)?).enumerate() {
-            let pj = vs.checked_sub(dv)?.checked_add(j)?;
+    for (pi, ui) in bu.values() {
+        for (pj, vj) in bv.values() {
             let pt = surface.pole(pi, pj)?.get();
             let w_idx = pi.checked_mul(nv)?.checked_add(pj)?;
             let w = weights

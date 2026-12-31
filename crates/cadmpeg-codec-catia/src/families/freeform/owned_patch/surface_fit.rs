@@ -6,7 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_ir::eval::jet_section::RollingBallJetSection;
-use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+use cadmpeg_ir::eval::{self, admission::EvaluationAdmission, fill_bspline_basis_with_partials};
 use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -306,30 +306,21 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
     if degree == 0 || !(lo..=hi).contains(&t) || lo >= hi {
         return None;
     }
-    let mut span = degree.checked_add(
-        knots
-            .get(degree.checked_add(1)?..count)?
-            .partition_point(|&knot| knot <= t),
+    let order = degree.checked_add(1)?;
+    let [mut values, mut slopes] = [vec![0.0; order], vec![0.0; order]];
+    let span = fill_bspline_basis_with_partials::<true>(
+        knots,
+        degree,
+        count,
+        t,
+        &mut values,
+        &mut slopes,
     )?;
-    while *knots.get(span)? >= *knots.get(span.checked_add(1)?)? {
-        span = span.checked_sub(1).filter(|&span| span >= degree)?;
-    }
-    let scale = f64::from(u32::try_from(degree).ok()?);
-    let mut splines = vec![[1.0, 0.0]];
-    for level in 1..=degree {
-        let [mut carried, mut slope] = [0.0; 2];
-        for (index, spline) in splines.iter_mut().enumerate() {
-            let right_index = span.checked_add(1)?.checked_add(index)?;
-            let left_index = right_index.checked_sub(level)?;
-            let (left, right) = (*knots.get(left_index)?, *knots.get(right_index)?);
-            let share = spline[0] / (right - left);
-            *spline = [(right - t).mul_add(share, carried), slope - scale * share];
-            carried = (t - left) * share;
-            slope = scale * share;
-        }
-        splines.push([carried, slope]);
-    }
-    Some((span.checked_sub(degree)?, splines))
+    let rows = values
+        .into_iter()
+        .zip(slopes)
+        .map(|(value, slope)| [value, slope]);
+    Some((span.checked_sub(degree)?, rows.collect()))
 }
 
 pub(in crate::families::freeform) fn rolling(
