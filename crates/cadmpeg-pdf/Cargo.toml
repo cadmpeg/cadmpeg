@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-pdf"
+description = "Shared bounded PDF (ISO 32000) parser, decryptor, filter decoder, 3D content extractor, and attachment reader."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["pdf", "3d-pdf", "iso-32000", "prc", "u3d"]
+categories = ["encoding", "parser-implementations"]
+
+[dependencies]
+cadmpeg-container.workspace = true
+cadmpeg-core.workspace = true
+cadmpeg-ir.workspace = true
+memchr.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+cadmpeg-core = { workspace = true, features = ["test-support"] }
+cadmpeg-ir = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true
