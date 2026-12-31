@@ -927,7 +927,7 @@ pub(super) fn from_rings(
     let Some(held) = HeldCurves::of(&stored, &selection.paths, curves) else {
         return Ok(None);
     };
-    if let Some(profile) = beside_held_pieces(&stored, &held, resolution)? {
+    if let Some(profile) = beside_held_pieces(&stored, &held, resolution, Coincident::Assumed)? {
         return Ok(Some(profile));
     }
     let work = resolution.profile_work.with_isolated_flags();
@@ -944,7 +944,15 @@ pub(super) fn from_rings(
     if profile.is_some() && work.assumed().holds(ProfileNotes::COINCIDENT) {
         resolution.profile_work.note(ProfileNotes::COINCIDENT);
     }
-    Ok(profile)
+    if profile.is_some() {
+        return Ok(profile);
+    }
+    beside_held_pieces(
+        &stored,
+        &held,
+        resolution,
+        Coincident::AssumedWithChangedCurves,
+    )
 }
 
 /// The profile of the stored rings of the only profile group of a Revolve that
@@ -968,7 +976,7 @@ pub(super) fn from_revolve_rings(
         return Ok(None);
     };
     match HeldCurves::of(&stored, path, curves) {
-        Some(held) => beside_held_pieces(&stored, &held, resolution),
+        Some(held) => beside_held_pieces(&stored, &held, resolution, Coincident::Assumed),
         None => Ok(None),
     }
 }
@@ -977,15 +985,20 @@ pub(super) fn from_revolve_rings(
 /// listed pieces of the other curves close each ring by themselves, so each
 /// absent curve is taken to have run along them. `None` when a ring does not
 /// close, when it has no other curve, or when no curve is absent.
+///
+/// An absent curve can have cut another one. With `coincident` for changed
+/// curves, a curve that has another number of pieces now than its entries count
+/// bounds its ring with pieces of today.
 fn beside_held_pieces(
     stored: &StoredProfile<'_>,
     held: &HeldCurves<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<StaleProfile>, CodecError> {
     let mut absent = BTreeSet::new();
     let mut areas = Vec::new();
     for region in &stored.regions {
-        let Some(area) = area_beside(region, held, resolution)? else {
+        let Some(area) = area_beside(region, held, resolution, coincident)? else {
             return Ok(None);
         };
         absent.extend(held.lost_in(region));
@@ -997,9 +1010,14 @@ fn beside_held_pieces(
         return Ok(None);
     }
     let profile = PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok();
+    let others = if coincident.changed_curves() {
+        "the other curves close each ring when those with another number of pieces now than the rings count bound it with pieces of today"
+    } else {
+        "the listed pieces of the other curves close each ring"
+    };
     Ok(profile.map(|selected| StaleProfile {
         selected,
-        reading: format!("without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them (DR-4294)"),
+        reading: format!("without the curves {absent:?}, which its Sketch does not hold; {others}, and each of these curves is assumed to have run along them (DR-4294)"),
     }))
 }
 
@@ -1009,6 +1027,7 @@ fn area_beside(
     region: &StoredRegion,
     held: &HeldCurves<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
+    coincident: Coincident,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
     if !region.is_composed() || !one_sided_curves(region, held).is_empty() {
         return Ok(None);
@@ -1034,7 +1053,7 @@ fn area_beside(
             .collect::<Option<Vec<_>>>()
     });
     match current {
-        Some(rings) => own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed),
+        Some(rings) => own_rings::region(&rings, held.sketch, resolution, coincident),
         None => Ok(None),
     }
 }

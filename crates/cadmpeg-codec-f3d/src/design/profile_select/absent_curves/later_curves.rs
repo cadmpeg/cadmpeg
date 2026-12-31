@@ -125,7 +125,7 @@ pub(super) fn profile(
     let mut absent = BTreeSet::new();
     let mut areas = Vec::new();
     for region in &stored.regions {
-        let area = if let Some(area) = area_beside(region, held, resolution)? {
+        let area = if let Some(area) = area_beside(region, held, resolution, Coincident::Assumed)? {
             area
         } else {
             let Some((area, read)) = area_with(region, &later, held, resolution)? else {
