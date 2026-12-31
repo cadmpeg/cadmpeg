@@ -1508,4 +1508,85 @@ mod tests {
         };
         assert_eq!(owner.as_deref(), Some("feat-5"));
     }
+
+    /// Reads `record` 5 over two streams, the second one of the active configuration.
+    fn with_active_second<T>(
+        exact: &ExactProfiles,
+        read: impl FnOnce(&crate::design_v11::read::Read<'_>, &records::Feature) -> T,
+    ) -> T {
+        let lanes = [("a", "0"), ("b", "1")].map(|(id, slot)| records::FeatureInputLane {
+            configuration: Some(slot.to_owned()),
+            ..crate::test_support::history::bare_lane(id)
+        });
+        let histories = [crate::test_support::history::history(vec![
+            crate::test_support::history::classed_feature("before", 2, None),
+            crate::test_support::history::classed_feature("record", 5, None),
+        ])];
+        let patterns = Default::default();
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let objects = crate::design_v11::read::objects::Objects::read(
+            &ctx,
+            &[],
+            &histories,
+            &lanes,
+            (None, None, None),
+            crate::design_v11::Witnessed {
+                patterns: &patterns,
+                exact_profiles: exact,
+            },
+            &mut StreamVotes::default(),
+        )
+        .expect("the objects");
+        let datums = Default::default();
+        let hops = Hops {
+            active: Some(1),
+            ..Hops::default()
+        };
+        let reading = crate::design_v11::read::Read::new(
+            &histories,
+            &lanes,
+            &datums,
+            &datums,
+            hops,
+            objects,
+            Default::default(),
+        );
+        read(&reading, &histories[0].features[1])
+    }
+
+    #[test]
+    fn the_stream_of_the_active_configuration_gives_the_children_of_a_feature() {
+        let mut exact = ExactProfiles::default();
+        for (lane, child) in [("a", 1), ("b", 2)] {
+            crate::test_support::carchive::walk_of(&mut exact, lane).feature_children =
+                vec![(5, vec![child])];
+        }
+        with_active_second(&exact, |read, record| {
+            assert_eq!(read.walked_children(record), [2]);
+        });
+    }
+
+    #[test]
+    fn the_stream_of_the_active_configuration_gives_the_measured_points() {
+        let mut exact = ExactProfiles::default();
+        for (lane, value) in [("a", 1.0), ("b", 2.0)] {
+            exact.set_measured_lengths(
+                lane,
+                vec![crate::resolved_features::setbacks::MeasuredLength {
+                    name: "D1".to_owned(),
+                    object: 3,
+                    start: [0.0; 3],
+                    end: [value, 0.0, 0.0],
+                    value,
+                }],
+            );
+        }
+        with_active_second(&exact, |read, record| {
+            let values = read.measured(record, "D1");
+            assert_eq!(
+                values.iter().map(|length| length.value).collect::<Vec<_>>(),
+                [2.0]
+            );
+        });
+    }
 }

@@ -4,10 +4,14 @@
 use cadmpeg_ir::design::ops::assembly::{MirrorOrientation, MirrorReversal};
 use cadmpeg_ir::transform::Transform;
 
-use super::{is_mirror_copy, only_plane, pattern_component, plane_at, record};
+use super::{
+    is_mirror_copy, only_plane, pattern_component, plane_at, project, record, ListedMirror,
+    RootInstance, Streams,
+};
 use crate::test_support::mirror::{
     configuration, plane_bytes, resolved_features, x_plane, StoredPlane,
 };
+use crate::test_support::put_cstring;
 
 fn copied(reversed: MirrorReversal) -> MirrorOrientation {
     MirrorOrientation::SeedAxes {
@@ -212,4 +216,85 @@ fn named_object_rejects_unpaired_surrogates_and_encoded_string_handles_wide() {
     assert_eq!(super::named_object(&unpaired, 0), None);
     let wide: Vec<u16> = vec![u16::from(b'A'); 255];
     assert!(cadmpeg_core::mfc_string::encode_units(&wide).is_some());
+}
+
+/// A later object of a declared class writes a class tag in place of the declaration.
+#[test]
+fn a_second_mirror_is_read_from_its_tagged_objects() {
+    let mut features = resolved_features(25, x_plane(0.0), 1, &[578]);
+    features.extend(0x8010_u16.to_le_bytes());
+    features.extend(0x8005_u16.to_le_bytes());
+    put_cstring(&mut features, "MirrorComponent2");
+    features.extend(
+        [0_u32, 0x4000_0000, 30]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+    );
+    features.extend(0x8012_u16.to_le_bytes());
+    features.extend([0; 12]);
+    features.extend(plane_bytes(x_plane(0.0)));
+    features.extend([0; 12]);
+    features.extend(0x8014_u16.to_le_bytes());
+    features.extend(200_u16.to_le_bytes());
+    features.extend(2_u16.to_le_bytes());
+    features.extend([0; 40]);
+    features.extend(0x8016_u16.to_le_bytes());
+    features.extend(1_u16.to_le_bytes());
+    features.extend(579_u32.to_le_bytes());
+    features.extend([0; 4]);
+
+    let mut components = configuration(26, 25, 25);
+    components.extend(0x8020_u16.to_le_bytes());
+    components.extend(0x8005_u16.to_le_bytes());
+    put_cstring(&mut components, "Pin-4");
+    components.extend(
+        [0_u32, 0x4000_0000, 28]
+            .into_iter()
+            .flat_map(u32::to_le_bytes),
+    );
+    components.extend([0; 20]);
+    put_cstring(&mut components, "Pin-4");
+    components.extend(17_u16.to_le_bytes());
+    components.extend(30_u32.to_le_bytes());
+    components.extend([0; 20]);
+    components.extend([0xff; 8]);
+    components.extend(30_u32.to_le_bytes());
+    components.extend(0x8022_u16.to_le_bytes());
+    components.extend([0; 20]);
+
+    let instance = |component, stamp, key: &str, model: &str| RootInstance {
+        component: Some(component),
+        stamp: Some(stamp),
+        occurrence: format!("sldprt:assembly:occurrence#{key}")
+            .try_into()
+            .expect("an occurrence id"),
+        model: model.into(),
+        transform: seed(),
+    };
+    let instances = [
+        instance(1, 578, "1", "a"),
+        instance(26, 700, "2", "b"),
+        instance(2, 579, "3", "c"),
+        instance(28, 701, "4", "d"),
+    ];
+    let listed = [25, 30].map(|id| ListedMirror {
+        id,
+        name: format!("mirror {id}"),
+        suppressed: false,
+    });
+    let projected = project(
+        &listed,
+        Streams {
+            resolved_features: Some(&features),
+            configuration: Some(&components),
+        },
+        &instances,
+    );
+    assert_eq!(
+        projected
+            .iter()
+            .map(|mirror| mirror.untyped)
+            .collect::<Vec<_>>(),
+        [None, None]
+    );
 }

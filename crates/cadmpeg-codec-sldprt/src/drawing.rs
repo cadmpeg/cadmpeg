@@ -702,6 +702,20 @@ mod tests {
         out
     }
 
+    #[test]
+    fn a_declaration_with_the_reserved_schema_is_not_a_view() {
+        let name = VIEW_CLASS_NAMES[0];
+        let mut bytes = vec![0xff; 4];
+        bytes.extend_from_slice(
+            &u16::try_from(name.len())
+                .expect("name length")
+                .to_le_bytes(),
+        );
+        bytes.extend_from_slice(name.as_bytes());
+
+        assert_eq!(count_view_declarations(&bytes), 0);
+    }
+
     fn minimal_png() -> Vec<u8> {
         let mut out = PNG_MAGIC.to_vec();
         out.extend_from_slice(&13_u32.to_be_bytes());

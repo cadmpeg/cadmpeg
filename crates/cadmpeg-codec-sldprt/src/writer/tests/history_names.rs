@@ -468,3 +468,18 @@ fn a_refused_history_keeps_the_stored_blocks_of_its_member_for_every_history_of_
                 && feature.properties.len() == WIDE_FEATURE_ATTRIBUTES)
     );
 }
+
+#[test]
+fn a_renamed_object_name_is_cut_to_the_length_the_decoder_reads() {
+    let mut renames = vec![crate::writer::patch::FeatureInputRename {
+        lane: "lane".into(),
+        name_index: 0,
+        value: NonBlankString::new("n".repeat(129)).unwrap(),
+    }];
+    let mut cut = Vec::new();
+
+    super::super::fit_feature_input_renames(&mut renames, &mut cut);
+
+    assert_eq!(renames[0].value.as_str().len(), 128);
+    assert_eq!(cut.len(), 1, "{cut:?}");
+}

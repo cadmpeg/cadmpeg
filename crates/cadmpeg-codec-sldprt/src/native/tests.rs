@@ -959,6 +959,26 @@ fn native_load_refuses_an_object_name_offset_the_payload_does_not_state() {
     }
 }
 
+#[test]
+fn native_load_refuses_a_repeated_owner_id() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(document_with_named_scalars()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let original = json::to_value(decoded.ir().native.namespace_any("sldprt").unwrap()).unwrap();
+
+    for arena in ["feature_histories", "feature_input_lanes", "features"] {
+        let mut edit = original.clone();
+        let records = edit[arena].as_array_mut().expect("an arena is a list");
+        records.push(records[0].clone());
+        let namespace: cadmpeg_ir::NativeNamespace = json::from_value(edit).unwrap();
+        let error = load_error(&namespace);
+        assert!(error.contains("duplicate"), "{arena}: {error}");
+    }
+}
+
 mod typed_load_limits;
 
 #[test]

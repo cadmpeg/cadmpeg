@@ -184,6 +184,15 @@ impl ExactProfiles {
         self.draft_points.get(lane).map_or(&[], Vec::as_slice)
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_measured_lengths(
+        &mut self,
+        lane: &str,
+        lengths: Vec<super::setbacks::MeasuredLength>,
+    ) {
+        self.measured_lengths.insert(lane.to_owned(), lengths);
+    }
+
     pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
         self.measured_lengths.get(lane).map_or(&[], Vec::as_slice)
     }
