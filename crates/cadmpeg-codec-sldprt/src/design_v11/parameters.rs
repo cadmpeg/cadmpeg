@@ -980,7 +980,10 @@ impl<'a> Entries<'a> {
         for entry in &self.list {
             let unvalued_user = entry.owner.is_none() && !entry.text.trim().is_empty();
             if !unvalued.contains(&entry.id)
-                || (!unvalued_user && named_parameters(entry, entry.text, &names).is_empty())
+                // A bare number has its own note.
+                || (!unvalued_user
+                    && named_parameters(entry, entry.text, &names).is_empty()
+                    && (entry.text.trim().is_empty() || DisplayNumber::of(entry.text).is_some()))
             {
                 continue;
             }
