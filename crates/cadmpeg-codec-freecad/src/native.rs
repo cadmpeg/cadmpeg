@@ -155,6 +155,67 @@ pub(crate) fn sole_named_property<'a>(
     Ok(first)
 }
 
+pub(crate) const SUPPORT_NAMES: [&str; 2] = ["AttachmentSupport", "Support"];
+
+pub(crate) struct ChosenSupport<'a> {
+    pub(crate) property: &'a PropertyRecord,
+    pub(crate) replaced: Option<&'a PropertyRecord>,
+}
+
+pub(crate) fn legacy_support<'a>(
+    get: &impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> Option<&'a PropertyRecord> {
+    get(SUPPORT_NAMES[1]).filter(|property| {
+        property.dynamic().is_none()
+            && matches!(
+                property.type_name.as_str(),
+                "App::PropertyLinkSub" | "App::PropertyLinkSubList"
+            )
+    })
+}
+
+pub(crate) fn has_link(property: &PropertyRecord) -> bool {
+    property
+        .links()
+        .iter()
+        .any(|link| link.as_ref().is_some_and(|link| link.object().is_some()))
+}
+
+/// The attachment support restored from `AttachmentSupport` and legacy
+/// `Support`, matching `PropertyContainer::Restore` and
+/// `AttachExtension::extensionHandleChangedPropertyName`:
+/// properties apply in file order (`PropertyRecord.order`); a dynamic `Support`
+/// is a user property and is ignored; a legacy `Support` of type
+/// `PropertyLinkSub` or `PropertyLinkSubList` overwrites `AttachmentSupport`
+/// only when it is non-empty.
+pub(crate) fn support_property<'a>(
+    get: impl Fn(&str) -> Option<&'a PropertyRecord>,
+) -> Option<ChosenSupport<'a>> {
+    let current = get(SUPPORT_NAMES[0]);
+    let former = legacy_support(&get);
+    match (current, former) {
+        (Some(current), Some(former)) => {
+            let former_non_empty = has_link(former);
+            let former_wins = former_non_empty && former.order > current.order;
+            let (chosen, other) = if former_wins {
+                (former, current)
+            } else {
+                (current, former)
+            };
+            let differs = (former_wins || former_non_empty) && current.links() != former.links();
+            Some(ChosenSupport {
+                property: chosen,
+                replaced: differs.then_some(other),
+            })
+        }
+        (Some(property), None) | (None, Some(property)) => Some(ChosenSupport {
+            property,
+            replaced: None,
+        }),
+        (None, None) => None,
+    }
+}
+
 pub(crate) fn body_membership_property<'a>(
     properties: &[&'a PropertyRecord],
 ) -> Option<&'a PropertyRecord> {

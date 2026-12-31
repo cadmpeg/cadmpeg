@@ -40,6 +40,13 @@ impl GeometryError {
         }
     }
 
+    pub(crate) fn unless_limit(self) -> Result<Self, CodecError> {
+        match self {
+            Self::Codec(error @ CodecError::ResourceLimit(_)) => Err(error),
+            other => Ok(other),
+        }
+    }
+
     pub(crate) const fn cause(&self) -> cadmpeg_ir::unknown::part::Cause {
         match self {
             Self::UnsupportedVersion { .. } => cadmpeg_ir::unknown::part::Cause::Undecoded,

@@ -26,7 +26,7 @@ use cadmpeg_ir::design::names::{CodecName, NameTable};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
-    FilletSize, Hole, HoleHead, HolePositions, HoleShape, StationAt, Stations, ValueStation,
+    FilletSize, Hole, HoleHead, HolePositions, HoleShape, Stations,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
@@ -37,8 +37,8 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::{
     CornerTransition, Correspondence, CouplingMode, Extrude, ExtrudeDirection, ExtrudeOrigin, Loft,
-    LoftShape, LoftStyle, PathExtent, Revolve, ScalingLaw, Section, SectionForm, SpineLimits,
-    Sweep, SweepControls, SweepOrientation, SweepSection, Twist,
+    LoftShape, LoftStyle, PathExtent, Revolve, ScalingLaw, Section, SpineLimits, Sweep,
+    SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, NativeOptions, SectionCondition, SolidOutput,
@@ -178,7 +178,7 @@ impl StoredShapes {
         for (at, feature) in history.features.iter().enumerate() {
             match &feature.operation {
                 Operation::Loft { sections, .. } => {
-                    let sketch = |section: usize| match &history.features[section].operation {
+                    let sketch = |section: usize| match &history.features.get(section)?.operation {
                         Operation::Sketch(sketch) => Some(&**sketch),
                         _ => None,
                     };
@@ -350,6 +350,7 @@ struct Projection<'a> {
     selections: Option<Selections>,
     stored: StoredShapes,
     radii: BTreeMap<usize, Result<Radius, &'static str>>,
+    unread_sections: std::cell::Cell<usize>,
 }
 
 impl Projection<'_> {
@@ -400,19 +401,39 @@ impl Projection<'_> {
                 style = Some(LoftStyle::Native(native("alibre:not-straight")?));
             }
         }
+        let mut loft_sections = Vec::with_capacity(sections.len());
+        let mut readable = false;
+        let mut unread = 0_usize;
+        for (index, sketch) in sections.iter().enumerate() {
+            let selection = match self.sketch_pick(*sketch) {
+                Ok(selection) => {
+                    readable = true;
+                    selection
+                }
+                Err(_) => {
+                    if let Some(next) = unread.checked_add(1) {
+                        unread = next;
+                    }
+                    Selection::new(Anchor::Input, Picks::Unread)
+                }
+            };
+            loft_sections.push(Section {
+                condition: shape
+                    .and_then(|shape| shape.ends.get(index))
+                    .and_then(|end| section_condition(*end)),
+                ..Section::of(selection)
+            });
+        }
+        if !readable {
+            return Err(invalid("a loft names no sketch that reads"));
+        }
+        if unread > 0 {
+            if let Some(total) = self.unread_sections.get().checked_add(unread) {
+                self.unread_sections.set(total);
+            }
+        }
         Ok(Loft {
-            sections: sections
-                .iter()
-                .enumerate()
-                .map(|(index, sketch)| {
-                    Ok(Section {
-                        condition: shape
-                            .and_then(|shape| shape.ends.get(index))
-                            .and_then(|end| section_condition(*end)),
-                        ..Section::new(SectionForm::Profile(self.sketch_pick(*sketch)?))
-                    })
-                })
-                .collect::<Result<Vec<_>, CodecError>>()?,
+            sections: loft_sections,
             correspondence,
             native_options,
             ..Loft::new(
@@ -462,13 +483,31 @@ impl Projection<'_> {
             .and_then(|selections| selections.face(signature, Some(frame), at))
     }
 
-    fn edge_picks(&self, signatures: &[String], at: usize) -> Option<Vec<Picked>> {
+    fn edge_picks(&self, signatures: &[String], at: usize) -> Option<(Vec<Picked>, bool)> {
         let selections = self.selections.as_ref()?;
-        let picks = signatures
-            .iter()
-            .map(|signature| selections.edge(signature, at))
-            .collect::<Option<Vec<_>>>()?;
-        (!picks.is_empty()).then_some(picks)
+        let mut picks = Vec::with_capacity(signatures.len());
+        let mut any_read = false;
+        let mut any_unread = false;
+        for signature in signatures {
+            match selections.edge(signature, at) {
+                Some(pick) => {
+                    any_read = true;
+                    picks.push(pick);
+                }
+                None => {
+                    any_unread = true;
+                    let mut pick = Picked::new(PickTarget::Native { within: None });
+                    pick.native = NonBlankString::new(signature_text(signature)).map(|value| {
+                        cadmpeg_ir::design::names::NativeName {
+                            codec: cadmpeg_ir::codec_id!("alibre"),
+                            value: cadmpeg_ir::design::names::NativeNameValue::Text(value),
+                        }
+                    });
+                    picks.push(pick);
+                }
+            }
+        }
+        any_read.then_some((picks, any_unread))
     }
 
     fn fillet_start(&self, at: usize, signatures: &[String]) -> Option<Picked> {
@@ -874,53 +913,37 @@ impl Projection<'_> {
                 radius,
                 end_radius,
                 edge_signatures,
-            } => FeatureOperation::Fillet(Box::new(Fillet {
-                sets: vec![FilletSet::Edges {
-                    edges: {
-                        let native = edge_signatures
-                            .iter()
-                            .map(|text| signature_text(text))
-                            .collect();
-                        match self.edge_picks(edge_signatures, at) {
-                            Some(picks) => picks_of(picks, native)?,
-                            None => unread(native)?,
-                        }
-                    },
-                    section: FilletSection {
-                        size: Some(match end_radius {
-                            None => FilletSize::Radius(self.dimension(*radius)),
-                            Some(end) => FilletSize::Variable(Stations {
-                                points: [(0.0, *radius), (1.0, *end)]
-                                    .into_iter()
-                                    .map(|(at, parameter)| {
-                                        Ok(ValueStation {
-                                            value: Some(self.dimension(parameter)),
-                                            ..ValueStation::new(StationAt::Parameter {
-                                                along: Along::Chain {},
-                                                fraction: Some(Dimension::Literal(
-                                                    Fraction::new(at).ok_or_else(|| {
-                                                        invalid("a station lies outside the chain")
-                                                    })?,
-                                                )),
-                                            })
-                                        })
-                                    })
-                                    .collect::<Result<_, CodecError>>()?,
-                                law: self.proven(at).map(|radius| radius.law.clone()),
-                                chain_start: self
-                                    .fillet_start(at, edge_signatures)
-                                    .map(|pick| picks_of(vec![pick], Vec::new()))
-                                    .transpose()?,
-                                ..Stations::new()
-                            }),
+            } => FeatureOperation::Fillet(Box::new(Fillet::single_set(FilletSet::Edges {
+                edges: {
+                    let native = edge_signatures
+                        .iter()
+                        .map(|text| signature_text(text))
+                        .collect();
+                    match self.edge_picks(edge_signatures, at) {
+                        Some((picks, _)) => picks_of(picks, native)?,
+                        None => unread(native)?,
+                    }
+                },
+                section: FilletSection {
+                    size: Some(match end_radius {
+                        None => FilletSize::Radius(self.dimension(*radius)),
+                        Some(end) => FilletSize::Variable(Stations {
+                            law: self.proven(at).map(|radius| radius.law.clone()),
+                            chain_start: self
+                                .fillet_start(at, edge_signatures)
+                                .map(|pick| picks_of(vec![pick], Vec::new()))
+                                .transpose()?,
+                            ..Stations::between(
+                                Along::Chain {},
+                                [Some(self.dimension(*radius)), Some(self.dimension(*end))],
+                            )
                         }),
-                        ..FilletSection::new()
-                    },
-                    spine: None,
-                    hold: [None, None],
-                }],
-                ..Fillet::new(BlendControls::new())
-            })),
+                    }),
+                    ..FilletSection::new()
+                },
+                spine: None,
+                hold: [None, None],
+            }))),
             Operation::Chamfer {
                 first,
                 second,
@@ -933,7 +956,7 @@ impl Projection<'_> {
                     .map(|text| signature_text(text))
                     .collect();
                 let edges = match self.edge_picks(edge_signatures, at) {
-                    Some(picks) => picks_of(picks, native)?,
+                    Some((picks, _)) => picks_of(picks, native)?,
                     None => unread(native)?,
                 };
                 let size = match (second, angle) {
@@ -1429,6 +1452,7 @@ pub(crate) fn project(
         sketches: BTreeMap::new(),
         scope: definition.clone(),
         selections: None,
+        unread_sections: std::cell::Cell::new(0),
         stored,
         radii: BTreeMap::new(),
     };
@@ -1465,7 +1489,10 @@ pub(crate) fn project(
             }
             | Operation::Chamfer {
                 edge_signatures, ..
-            } if projection.edge_picks(edge_signatures, at).is_none() => {
+            } if projection
+                .edge_picks(edge_signatures, at)
+                .is_none_or(|(_, any_unread)| any_unread) =>
+            {
                 notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
                     "state {} selects its edges by topology signature, which names no edge between two faces of the body",
                     feature.name
@@ -1559,9 +1586,18 @@ pub(crate) fn project(
                 let curve = match curve {
                     crate::history::SpatialCurve::Point(at) => SpatialCurve::Point(point3(*at)?),
                     crate::history::SpatialCurve::Line { start, end } => {
-                        BoundedCurve::segment(point3(*start)?, point3(*end)?)
-                            .map(SpatialCurve::Bounded)
-                            .ok_or_else(|| invalid("a spatial sketch line has no length"))?
+                        let start = point3(*start)?;
+                        match BoundedCurve::segment(start, point3(*end)?) {
+                            Some(segment) => SpatialCurve::Bounded(segment),
+                            None => {
+                                notes.push(AlibreLossCode::HistorySpatialGeometryUnmapped.note(
+                                    format!(
+                                        "Alibre spatial sketch line #{record} has no length and is stated as a point"
+                                    ),
+                                ));
+                                SpatialCurve::Point(start)
+                            }
+                        }
                     }
                 };
                 spatial_entities.push(SketchEntity::<Spatial>::new(
@@ -1624,6 +1660,12 @@ pub(crate) fn project(
         {
             product.units = Some(system);
         }
+    }
+    if projection.unread_sections.get() > 0 {
+        notes.push(AlibreLossCode::HistoryOperationUnmapped.note(format!(
+            "{} loft section(s) named a state without a sketch and were kept as unread",
+            projection.unread_sections.get()
+        )));
     }
     losses.append(&mut notes);
     if let Some(kind) = history.document_kind() {

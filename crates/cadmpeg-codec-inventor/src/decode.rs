@@ -18,7 +18,10 @@ use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKi
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
-use cadmpeg_container::property_set::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
+use cadmpeg_container::property_set::{
+    DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CATEGORY, PID_REVISION_NUMBER,
+    PID_THUMBNAIL, PID_TITLE, SUMMARY_INFORMATION,
+};
 use cadmpeg_core::decode::{index_from_u32, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
@@ -4120,21 +4123,21 @@ impl MetadataProjection {
         }
         // A property without a slot of its own stays a named attribute too.
         let (slot, key_name, named) = match (fmtid, property.id) {
-            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 2) => {
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_TITLE) => {
                 (&mut self.title, "title", false)
             }
-            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 4) => {
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_AUTHOR) => {
                 (&mut self.author, "author", false)
             }
-            (&FMTID_DOCUMENT_SUMMARY | &DOCUMENT_SUMMARY_INFORMATION, 2) => {
+            (&FMTID_DOCUMENT_SUMMARY | &DOCUMENT_SUMMARY_INFORMATION, PID_CATEGORY) => {
                 (&mut self.category, "category", false)
             }
             (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, "part_number", false),
             (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, "description", false),
-            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 9) => {
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_REVISION_NUMBER) => {
                 (&mut self.revision, "revision", true)
             }
-            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 18) => {
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_APP_NAME) => {
                 (&mut self.creating_application, "creating_application", true)
             }
             (&FMTID_DESIGN_TRACKING, 7) => (&mut self.project, "project", true),
@@ -4438,7 +4441,7 @@ fn property_value_kind(value: &PropertyValue<'_>) -> PropertyValueKind {
 }
 
 fn is_preview(fmtid: &[u8; 16], property_id: u32, name: Option<&str>) -> bool {
-    if fmtid == &SUMMARY_INFORMATION && property_id == 17 {
+    if fmtid == &SUMMARY_INFORMATION && property_id == PID_THUMBNAIL {
         return true;
     }
     name.is_some_and(|name| {

@@ -499,7 +499,11 @@ fn build_preview_block(base_abs_offset: u32, png: bool) -> Vec<u8> {
     let img_bytes: &[u8] = if png {
         b"\x89PNG\r\n\x1a\nFAKEPNG"
     } else {
-        b"\x28\x00\x00\x00FAKEBMPHEADER"
+        // Minimal valid 40-byte BITMAPINFOHEADER (1x1, 24-bpp BI_RGB) + 4-byte padded row.
+        &[
+            0x28, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ]
     };
     let code: u8 = if png { 6 } else { 2 };
     let img_start = base_abs_offset + 16 + 4 + 1 + 9;

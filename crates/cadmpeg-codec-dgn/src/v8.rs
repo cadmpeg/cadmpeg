@@ -12,13 +12,15 @@ use cadmpeg_container::compression::{inflate_zlib_exact_owned, ExactZlibError};
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16};
 use cadmpeg_container::property_set::{
-    DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, SUMMARY_INFORMATION,
+    DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE, PID_COMMENTS,
+    PID_COMPANY, PID_KEYWORDS, PID_LAST_AUTHOR, PID_REVISION_NUMBER, PID_SUBJECT, PID_THUMBNAIL,
+    PID_TITLE, SUMMARY_INFORMATION,
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, utf16le_checked, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary};
@@ -49,16 +51,6 @@ const MODEL_FIELD_DESCRIPTION: u32 = 2;
 const MODEL_FIELD_MASTER_UNIT: u32 = 19;
 const MODEL_FIELD_SUB_UNIT: u32 = 20;
 
-const PID_TITLE: u32 = 2;
-const PID_SUBJECT: u32 = 3;
-const PID_AUTHOR: u32 = 4;
-const PID_KEYWORDS: u32 = 5;
-const PID_COMMENTS: u32 = 6;
-const PID_LAST_SAVED_BY: u32 = 8;
-const PID_REVISION: u32 = 9;
-const PID_THUMBNAIL: u32 = 17;
-const PID_CREATING_APP: u32 = 18;
-const PID_COMPANY: u32 = 15;
 const CF_BUILTIN_FORMAT: u32 = 0xFFFF_FFFF;
 const CF_DIB: u32 = 8;
 
@@ -629,21 +621,21 @@ fn read_one_property_set(
                         text,
                     );
                 }
-                (true, PID_LAST_SAVED_BY, Value::Text(text)) => {
+                (true, PID_LAST_AUTHOR, Value::Text(text)) => {
                     insert_text(
                         attributes,
                         cadmpeg_core::nonblank_const!("dgn.summary.last_saved_by"),
                         text,
                     );
                 }
-                (true, PID_REVISION, Value::Text(text)) => {
+                (true, PID_REVISION_NUMBER, Value::Text(text)) => {
                     insert_text(
                         attributes,
                         cadmpeg_core::nonblank_const!("dgn.summary.revision"),
                         text,
                     );
                 }
-                (true, PID_CREATING_APP, Value::Text(text)) => {
+                (true, PID_APP_NAME, Value::Text(text)) => {
                     insert_text(
                         attributes,
                         cadmpeg_core::nonblank_const!("dgn.summary.creating_app"),
@@ -706,52 +698,7 @@ fn extract_dib_as_bmp(format: u32, payload: &[u8]) -> Result<Vec<u8>, String> {
         ));
     }
     let dib = &payload[4..];
-    let Some(header_size) = View::u32_le_at(dib, 0).and_then(|v| usize::try_from(v).ok()) else {
-        return Err("OLE CF_DIB thumbnail is shorter than BITMAPINFOHEADER".to_owned());
-    };
-    if header_size < 40 || header_size > dib.len() {
-        return Err(format!(
-            "OLE CF_DIB thumbnail declares invalid BITMAPINFOHEADER size ({header_size})"
-        ));
-    }
-    let Some(bpp) = View::u16_le_at(dib, 14) else {
-        return Err("OLE CF_DIB thumbnail omits bit depth".to_owned());
-    };
-    let clr_used = View::u32_le_at(dib, 32).unwrap_or(0);
-    let palette_entries = if clr_used != 0 {
-        usize::try_from(clr_used).map_err(|_| "CF_DIB palette count overflow".to_owned())?
-    } else if bpp <= 8 {
-        1_usize << bpp
-    } else {
-        0
-    };
-    let palette_bytes = palette_entries
-        .checked_mul(4)
-        .ok_or_else(|| "CF_DIB palette byte length overflow".to_owned())?;
-    let pixel_offset = 14_usize
-        .checked_add(header_size)
-        .and_then(|v| v.checked_add(palette_bytes))
-        .ok_or_else(|| "BMP pixel offset overflow".to_owned())?;
-    let total_size = 14_usize
-        .checked_add(dib.len())
-        .ok_or_else(|| "BMP file size overflow".to_owned())?;
-    if pixel_offset > total_size || total_size > MAX_PREVIEW_BYTES {
-        return Err(format!(
-            "BMP preview size ({total_size} bytes) exceeds bounds or pixel offset ({pixel_offset})"
-        ));
-    }
-    let total_u32 =
-        u32::try_from(total_size).map_err(|_| "BMP file size exceeds u32".to_owned())?;
-    let offset_u32 =
-        u32::try_from(pixel_offset).map_err(|_| "BMP pixel offset exceeds u32".to_owned())?;
-
-    let mut bmp = Vec::with_capacity(total_size);
-    bmp.extend_from_slice(b"BM");
-    bmp.extend_from_slice(&total_u32.to_le_bytes());
-    bmp.extend_from_slice(&0_u32.to_le_bytes());
-    bmp.extend_from_slice(&offset_u32.to_le_bytes());
-    bmp.extend_from_slice(dib);
-    Ok(bmp)
+    cadmpeg_ir::assets::wrap_dib_as_bmp(dib, MAX_PREVIEW_BYTES).map_err(str::to_owned)
 }
 
 fn attach_preview_asset(
@@ -768,17 +715,13 @@ fn attach_preview_asset(
         )));
         return Ok(false);
     }
-    let data = AssetData::new(bmp.to_vec())
-        .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?;
-    let asset = Asset::try_new(
+    let asset = cadmpeg_ir::assets::bmp_preview_asset(
         AssetId::compose(
             &cadmpeg_ir::identity_namespace!("dgn", "document", "asset"),
             cadmpeg_ir::identity_key!("preview"),
         ),
-        Some("document preview".into()),
-        Some("image/bmp".into()),
-        AssetContent::Embedded { data },
-        None,
+        "document preview",
+        bmp.to_vec(),
     )
     .map_err(CodecError::Malformed)?;
     ir.model.assets.push(asset);

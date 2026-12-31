@@ -1436,6 +1436,37 @@ pub(super) mod synthetic {
             .iter()
             .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
     }
+
+    #[test]
+    fn a_spatial_line_without_length_is_a_point_and_keeps_the_design() {
+        use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
+        let text = b"HEADER; FILE_SCHEMA(('ALIBRE_SCHEMA')); ENDSEC; DATA;
+#1=DESIGNPARTSTATECONTEXT((#2),#2);
+#2=DESIGNSTATE('spatial',1,#3,.T.,$,$,$,$,$);
+#3=DEFINESKETCHXYZOPERATION((),#4);
+#4=DESIGNSKETCHXYZ('path',#5,0);
+#5=SKETCHXYZ('',(#6),(),(),#7);
+#6=FIGUREPRIMITIVEXYZ((),(),#10,$,0,$,.F.);
+#7=CONSTRAINTCONTEXTXYZ((),());
+#10=LINEXYZ($,#11,#13);
+#11=CARTESIAN_POINT($,(1.,2.,3.));
+#13=VECTOR($,#14,0.);
+#14=DIRECTION($,(0.,0.,1.)); ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let history = crate::history::read(&part).unwrap().unwrap();
+        let (ir, losses) = project_of(&history);
+        assert_eq!(ir.design.features.len(), 1, "{losses:?}");
+        assert!(matches!(
+            &ir.design.spatial_sketch_entities[0].definition,
+            EntityDefinition::Free(SpatialCurve::Point(at)) if at.get().x == 10.0 && at.get().z == 30.0
+        ));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == AlibreLossCode::HistorySpatialGeometryUnmapped.kind()));
+    }
 }
 
 #[test]

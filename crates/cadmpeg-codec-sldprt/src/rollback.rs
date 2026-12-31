@@ -460,17 +460,8 @@ fn mark_records(stream: &[u8], index: u32) -> Vec<MarkRecord> {
     let Some(body) = stream.get(RESOLVED_FEATURES_HEAD..) else {
         return Vec::new();
     };
-    let finder = memchr::memmem::Finder::new(tag.as_slice());
     let mut out = Vec::new();
-    let mut cursor = 0_usize;
-    while let Some(rel) = body.get(cursor..).and_then(|rest| finder.find(rest)) {
-        let Some(offset) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = offset.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for offset in crate::word::matching_offsets(body, tag.as_slice(), 0..body.len(), |_| true) {
         let Some(at) = RESOLVED_FEATURES_HEAD
             .checked_add(offset)
             .and_then(|start| start.checked_add(tag.len()))

@@ -53,15 +53,16 @@ use crate::feature_list::{
     CONSTRUCTION_CLASS, GROUP_CLASS, PLANE_CLASS,
 };
 use crate::layout::{
-    arc_2d, dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots,
-    fast_pattern_seed_list, line_2d, mirror_group, pattern_group, pattern_group_older,
-    pattern_result_group, smart_pattern_driver,
+    dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots, fast_pattern_seed_list,
+    line_2d, mirror_group, pattern_group, pattern_group_older, pattern_result_group,
+    smart_pattern_driver,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::part_groups::mirror_group as mirror_group_of;
 use crate::proxy::{counted_name_end, edge_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
+use crate::sketches::arc_record::ArcLayout;
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
 use crate::slots::{double_object, named, real_at, MARK_REF};
 use crate::units::MM_PER_M;
@@ -584,8 +585,15 @@ fn read_profile_pattern(
 ) -> Result<ReadPattern, String> {
     let (frame, object) = pattern_2d_of_profile(cluster, types, profile)?;
     let base = parameter_base(types, &object)?;
-    let (layout, arc_direction) =
-        sketch_layout_with_direction(cluster, types, &frame, &object, base)?;
+    let SketchLayout {
+        layout,
+        arc_direction,
+        arc_field_assumed,
+        arc_unread,
+    } = sketch_layout_with_arc(cluster, types, &frame, &object, base)?;
+    if arc_unread {
+        return Err("the pattern arc has an unknown record length".to_owned());
+    }
     let counts = occurrences::parameter_counts(&object, base)?;
     if stated.is_some_and(|stated| {
         stated.counts()[0].checked_mul(stated.counts()[1]) != counts[0].checked_mul(counts[1])
@@ -638,6 +646,12 @@ fn read_profile_pattern(
                 "the occurrence table of pattern {group:#x} is uncertain: {reason}"
             )),
         );
+    }
+    if arc_field_assumed {
+        losses.push(SolidEdgeLossCode::SketchArcFieldAssumed.note(format!(
+            "the arc of pattern {group:#x} has a value other than zero between the radius and the \
+             direction; the value is assumed not to change the pattern"
+        )));
     }
     let mut operation = pattern(seeds, layout);
     if let FeatureOperation::Pattern(pat) = &mut operation {
@@ -956,8 +970,22 @@ fn parameter_base(types: &TypeTable, object: &Object<'_>) -> Result<usize, Strin
     Ok(older.unwrap_or(after))
 }
 
+/// The layout that a pattern-2d object states (§8.1).
+struct SketchLayout {
+    layout: PatternLayout,
+    /// The direction byte of the arc of a circular pattern.
+    arc_direction: Option<u8>,
+    /// Whether the arc of a circular pattern stores a value in the field of
+    /// unknown meaning (§5.2).
+    arc_field_assumed: bool,
+    /// Whether the arc of a circular pattern has a record length without a
+    /// known layout. The circular layout then states no axis.
+    arc_unread: bool,
+}
+
 /// The layout of the pattern-2d object `object` in the profile frame `frame`,
-/// whose parameters stand at the offset `base` (§8.1).
+/// whose parameters stand at the offset `base` (§8.1). A circular layout states
+/// no axis when its arc has a record length without a known layout.
 pub(crate) fn sketch_layout(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -965,16 +993,16 @@ pub(crate) fn sketch_layout(
     object: &Object<'_>,
     base: usize,
 ) -> Result<PatternLayout, String> {
-    sketch_layout_with_direction(cluster, types, frame, object, base).map(|(layout, _)| layout)
+    sketch_layout_with_arc(cluster, types, frame, object, base).map(|read| read.layout)
 }
 
-fn sketch_layout_with_direction(
+fn sketch_layout_with_arc(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     frame: &FrameValue,
     object: &Object<'_>,
     base: usize,
-) -> Result<(PatternLayout, Option<u8>), String> {
+) -> Result<SketchLayout, String> {
     let after = |offset: usize| {
         base.checked_add(offset)
             .ok_or_else(|| "an offset overflows".to_owned())
@@ -1012,24 +1040,32 @@ fn sketch_layout_with_direction(
                     "first",
                 )?)
             });
-            Ok((layout, None))
+            Ok(SketchLayout {
+                layout,
+                arc_direction: None,
+                arc_field_assumed: false,
+                arc_unread: false,
+            })
         }
         KIND_CIRCULAR => {
             let arcs = referenced(cluster, types, object, ARC_CLASS);
             let Some(arc) = arcs.first() else {
                 return Err("a circular pattern references no arc".to_owned());
             };
-            let arc_direction = arc
-                .bytes
-                .get(arc_2d::DIRECTION)
-                .copied()
+            let fields = ArcLayout::of(arc.bytes);
+            let arc_direction = fields
+                .and_then(|fields| fields.direction(arc.bytes))
                 .filter(|&dir| dir == 0 || dir == 1);
-            let [u, v] = pair(arc, arc_2d::CENTER_X, "pattern arc")?;
-            let centre = model_point(frame, u * MM_PER_M, v * MM_PER_M);
-            let axis = AxisValue {
-                origin: finite_point(centre)?,
-                direction: frame.z_axis,
-            };
+            let axis = fields
+                .map(|fields| {
+                    let [u, v] = pair(arc, fields.center_x, "pattern arc")?;
+                    let centre = model_point(frame, u * MM_PER_M, v * MM_PER_M);
+                    Ok::<_, String>(AxisValue {
+                        origin: finite_point(centre)?,
+                        direction: frame.z_axis,
+                    })
+                })
+                .transpose()?;
             let instances = count(first_count, "first")?;
             if first_step == 0.0 {
                 return Err("the angle between instances is zero".to_owned());
@@ -1038,12 +1074,18 @@ fn sketch_layout_with_direction(
                 .ok_or_else(|| "the angle between instances is not finite".to_owned())?;
             let layout = PatternLayout::Circular(CircularLayout::new(
                 Construction::<kinds::Axis> {
-                    resolved: Some(axis),
+                    resolved: axis,
                     ..Construction::default()
                 },
                 run(instances, Dimension::Literal(step)),
             ));
-            Ok((layout, arc_direction))
+            Ok(SketchLayout {
+                layout,
+                arc_direction,
+                arc_field_assumed: fields
+                    .is_some_and(|fields| fields.unidentified_value(arc.bytes)),
+                arc_unread: fields.is_none(),
+            })
         }
         other => Err(format!("the pattern kind {other} is not 1 or 2")),
     }

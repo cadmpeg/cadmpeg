@@ -449,9 +449,9 @@ fn distance_property(
         return Ok(None);
     };
     let factor = match *unit {
-        0x2016 => 25.4,
+        0x2016 => cadmpeg_ir::design::units::UnitSymbol::In.canonical().0,
         0x200e => 1.0,
-        0x200d => 10.0,
+        0x200d => cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0,
         unit => return Err(DistanceError::UnknownUnit(unit)),
     };
     Length::new(value.get() * factor)

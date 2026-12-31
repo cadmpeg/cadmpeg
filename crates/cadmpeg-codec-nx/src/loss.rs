@@ -38,6 +38,7 @@ cadmpeg_ir::loss_codes! {
     PrimaryEdgeUnresolved => ("topology.primary-edge-unresolved", Warning, TopologyNotTransferred),
     PrimaryNodeUnresolved => ("topology.primary-node-unresolved", Warning, TopologyNotTransferred),
     PrimaryFamilyUnread => ("topology.primary-family-unread", Warning, TopologyNotTransferred),
+    PrimaryUserFieldsUnread => ("topology.primary-user-fields-unread", Warning, GeometryNotTransferred),
     FinPcurveIncidenceAssumed => ("topology.fin-pcurve-incidence-assumed", Warning, TopologyNotTransferred),
     FinPcurveRejected => ("topology.fin-pcurve-rejected", Warning, PcurveOmitted),
     EdgeIntervalReanchored => ("topology.edge-interval-reanchored", Warning, TopologyNotTransferred),
@@ -213,6 +214,7 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         }
         XtLoss::PrimaryNodeUnresolved { .. } => NxLossCode::PrimaryNodeUnresolved,
         XtLoss::PrimaryFamilyUnread { .. } => NxLossCode::PrimaryFamilyUnread,
+        XtLoss::PrimaryUserFieldsUnread { .. } => NxLossCode::PrimaryUserFieldsUnread,
         XtLoss::IntersectionRecordUnresolved { .. } => NxLossCode::IntersectionRecordUnresolved,
         XtLoss::IntersectionIdentityDuplicated { .. } => NxLossCode::IntersectionIdentityDuplicated,
         XtLoss::BodyResolutionInvalid { .. } => NxLossCode::BodyResolutionInvalid,
@@ -339,6 +341,7 @@ mod tests {
                 "topology.primary-edge-unresolved",
                 "topology.primary-node-unresolved",
                 "topology.primary-family-unread",
+                "topology.primary-user-fields-unread",
                 "topology.fin-pcurve-incidence-assumed",
                 "topology.fin-pcurve-rejected",
                 "topology.edge-interval-reanchored",
@@ -472,6 +475,13 @@ mod tests {
                     count: 2,
                 },
                 NxLossCode::PrimaryFamilyUnread,
+            ),
+            (
+                XtLoss::PrimaryUserFieldsUnread {
+                    stream: 1,
+                    words: 2,
+                },
+                NxLossCode::PrimaryUserFieldsUnread,
             ),
             (
                 XtLoss::FinPcurveIncidenceAssumed {

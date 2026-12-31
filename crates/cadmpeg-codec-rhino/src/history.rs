@@ -233,10 +233,15 @@ fn uuid_list(
     end: usize,
     archive: ArchiveVersion,
 ) -> Result<(Vec<Uuid>, usize), FramingError> {
-    let (mut reader, next, _) = anonymous(bytes, offset, end, archive)?;
-    let values = array(&mut reader, 16, uuid)?;
-    reader.skip_remaining()?;
-    Ok((values, next))
+    let mut reader = BoundedReader::new(bytes, offset, end)?;
+    let (chunk, mut payload, count) =
+        crate::wire::open_uuid_list(&mut reader, archive, "UUID list", VALUE_CAP)?;
+    let mut values = Vec::new();
+    for _ in 0..count {
+        values.push(uuid(&mut payload)?);
+    }
+    payload.skip_remaining()?;
+    Ok((values, chunk.next_offset()))
 }
 
 fn array<'a, T>(

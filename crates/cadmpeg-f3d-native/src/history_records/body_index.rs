@@ -333,19 +333,22 @@ impl<'a> CompleteBodyIndex<'a> {
     }
 }
 
-/// The one kind of the bodies with faces that `after` has and `before` lacks.
+/// The one form of the bodies with faces that `after` has and `before` lacks.
 pub fn inserted_bodies_kind(
     before: &AsmHistoricalTopology,
     after: &AsmHistoricalTopology,
-) -> Option<BodyKind> {
+) -> Option<cadmpeg_ir::design::options::BodyForm> {
     let bodies = CompleteBodyIndex::new(after);
-    let mut kinds = after
+    let kinds = after
         .bodies
         .iter()
         .filter(|body| !before.bodies.contains(body) && !bodies.is_faceless(**body))
-        .map(|body| bodies.complete_solid_kind(*body));
-    let kind = kinds.next()??;
-    kinds.all(|other| other == Some(kind)).then_some(kind)
+        .map(|body| {
+            bodies
+                .complete_solid_kind(*body)
+                .unwrap_or(BodyKind::General)
+        });
+    cadmpeg_ir::design::options::BodyForm::of_kinds(kinds)
 }
 
 #[cfg(test)]

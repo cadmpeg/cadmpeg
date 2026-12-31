@@ -127,19 +127,25 @@ fn versioned_list<T>(
 }
 
 fn captive_ids(
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<Uuid>, GeometryError> {
-    versioned_list(
-        data,
-        reader,
-        archive,
-        ("captive UUID list", "captive UUID-list"),
-        16,
-        MAX_CAPTIVES,
-        |ids| Ok(uuid(ids)?),
-    )
+    let (chunk, mut payload, count) =
+        crate::wire::open_uuid_list(reader, archive, "captive UUID list", MAX_CAPTIVES).map_err(
+            |error| match error {
+                crate::chunks::FramingError::Unsupported { offset, message } => {
+                    GeometryError::UnsupportedVersion { offset, message }
+                }
+                other => GeometryError::from(other),
+            },
+        )?;
+    let mut values = Vec::new();
+    for _ in 0..count {
+        values.push(uuid(&mut payload)?);
+    }
+    payload.skip_remaining()?;
+    reader.advance_past(&chunk)?;
+    Ok(values)
 }
 
 fn scale_point(
@@ -312,7 +318,7 @@ pub(crate) fn decode(
     }
     if major == 1 {
         let end = cage_at(expand, &mut outer, scale, archive)?;
-        let captive_ids = captive_ids(data, &mut outer, archive)?;
+        let captive_ids = captive_ids(&mut outer, archive)?;
         let start_transform = scaled_transform(&mut outer, scale)?;
         outer.skip_remaining()?;
         return Ok(Morph {
@@ -367,7 +373,7 @@ pub(crate) fn decode(
             ))
         }
     };
-    let captive_ids = captive_ids(data, &mut outer, archive)?;
+    let captive_ids = captive_ids(&mut outer, archive)?;
 
     let localizers = localizers(data, &mut outer, scale, archive)?;
     let settings = if minor >= 1 {

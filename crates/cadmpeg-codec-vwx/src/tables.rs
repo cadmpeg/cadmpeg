@@ -14,7 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::loss::VwxLossCode;
 use crate::records::{kind, Record, RecordHeaderLayout, RecordTree};
 
-const INCH_IN_METRES: f64 = 0.0254;
+const INCH_IN_METRES: f64 = UnitSymbol::In.canonical().0 / UnitSymbol::M.canonical().0;
 const UNIT_MATCH_REL_TOL: f64 = 1.0e-6;
 const SECONDARY_UNIT_STRIDE: usize = 0x5c6;
 const DOC_HEADER_LEN_V146: usize = 0x858;
@@ -101,22 +101,24 @@ impl UnitSystemInfo {
     /// Maps the unit system to a canonical CADIR length symbol when the scale
     /// matches a standard unit factor.
     pub(crate) fn to_length_symbol(&self) -> Option<UnitSymbol> {
-        const CANDIDATES: &[(f64, UnitSymbol)] = &[
-            (25_400_000.0, UnitSymbol::Nm),
-            (25_400.0, UnitSymbol::Um),
-            (25.4, UnitSymbol::Mm),
-            (2.54, UnitSymbol::Cm),
-            (0.0254, UnitSymbol::M),
-            (0.000_025_4, UnitSymbol::Km),
-            (1.0, UnitSymbol::In),
-            (1.0 / 12.0, UnitSymbol::Ft),
-            (1.0 / 36.0, UnitSymbol::Yd),
-            (1.0 / 63_360.0, UnitSymbol::Mi),
+        const CANDIDATES: &[UnitSymbol] = &[
+            UnitSymbol::Nm,
+            UnitSymbol::Um,
+            UnitSymbol::Mm,
+            UnitSymbol::Cm,
+            UnitSymbol::M,
+            UnitSymbol::Km,
+            UnitSymbol::In,
+            UnitSymbol::Ft,
+            UnitSymbol::Yd,
+            UnitSymbol::Mi,
         ];
         if !self.units_per_inch.is_finite() || self.units_per_inch <= 0.0 {
             return None;
         }
-        for &(upi, sym) in CANDIDATES {
+        let inch_mm = UnitSymbol::In.canonical().0;
+        for &sym in CANDIDATES {
+            let upi = inch_mm / sym.canonical().0;
             if (self.units_per_inch - upi).abs() <= upi * UNIT_MATCH_REL_TOL {
                 return Some(sym);
             }

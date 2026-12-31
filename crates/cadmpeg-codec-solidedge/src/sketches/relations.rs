@@ -26,14 +26,17 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use super::current_members::curve_ends;
 use super::KEYPOINT_CLASS;
 use crate::feature_list::ListedIndex;
-use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
+use crate::layout::intersect_2d;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axis;
 
 mod dimensions;
 mod geometric;
+mod operands;
 mod origin_proxy;
+
+use operands::{Form, PointPair};
 
 const POINT_ON_CLASS: &str = "CLSID_JPointOn2d";
 const ALIGN_HZ_CLASS: &str = "CLSID_JAlignHz2d";
@@ -46,22 +49,33 @@ pub(super) const SEL_END: u32 = 0x2;
 pub(super) const SEL_CENTER: u32 = 0x4;
 pub(super) const SEL_MIDPOINT: u32 = 0x20;
 
+/// The reason for a shorter record whose relation the saved geometry does not
+/// decide.
+const UNDECIDED: &str = "saved geometry does not decide the relation";
+
 const EPS_DIR: f64 = 1e-6;
 const EPS_POINT_FIT_MM: f64 = 1e-2;
 
-/// The keypoint selector that a stored point number names on `curve` (§5.5).
+/// The keypoint selector of point `number` of a line, an arc or a circle, in
+/// stored curve coordinates (§5.5).
+pub(super) fn point_selector(curve: &PlanarCurve, number: u32) -> Option<u32> {
+    match (curve, number) {
+        (PlanarCurve::Line { .. }, 0) | (PlanarCurve::Arc { .. }, 1) => Some(SEL_START),
+        (PlanarCurve::Line { .. }, 1) | (PlanarCurve::Arc { .. }, 2) => Some(SEL_END),
+        (PlanarCurve::Line { .. }, 2) => Some(SEL_MIDPOINT),
+        (PlanarCurve::Arc { .. } | PlanarCurve::Circle { .. }, 0) => Some(SEL_CENTER),
+        _ => None,
+    }
+}
+
+/// [`point_selector`], and the ends of a spline and a hole or sketch point.
 pub(super) fn point_number_selector(curve: &PlanarCurve, number: u32) -> Option<u32> {
-    Some(match (curve, number) {
-        (PlanarCurve::Line { .. } | PlanarCurve::Nurbs(_), 0) => SEL_START,
-        (PlanarCurve::Line { .. } | PlanarCurve::Nurbs(_), 1) => SEL_END,
-        (PlanarCurve::Line { .. }, 2) => SEL_MIDPOINT,
-        (PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Point(_), 0) => {
-            SEL_CENTER
-        }
-        (PlanarCurve::Arc { .. }, 1) => SEL_START,
-        (PlanarCurve::Arc { .. }, 2) => SEL_END,
-        _ => return None,
-    })
+    match (curve, number) {
+        (PlanarCurve::Nurbs(_), 0) => Some(SEL_START),
+        (PlanarCurve::Nurbs(_), 1) => Some(SEL_END),
+        (PlanarCurve::Point(_), 0) => Some(SEL_CENTER),
+        _ => point_selector(curve, number),
+    }
 }
 
 pub(super) enum MemberOutcome {
@@ -371,8 +385,10 @@ pub(super) fn project(
         derived: BTreeMap::new(),
         unread: BTreeMap::new(),
         disagrees: BTreeMap::new(),
-        assumed_dimensions: 0,
         assumed_fixed_points: 0,
+        assumed_states: 0,
+        assumed_points: 0,
+        projections_with_other_ends: BTreeSet::new(),
     };
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
@@ -413,15 +429,21 @@ pub(super) fn project(
             }
         }
     }
+    out.projections_with_other_ends
+        .retain(|id| !out.derived.contains_key(id));
     out.entities.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }
 
 pub(super) struct ProjectedRelations {
-    pub(super) assumed_dimensions: usize,
     /// Fix relations whose point number is read by an assumption (§5.5).
     pub(super) assumed_fixed_points: usize,
+    pub(super) assumed_states: usize,
+    pub(super) assumed_points: usize,
+    /// Sketch curves without a derivation that lie on a projected curve with
+    /// other ends.
+    pub(super) projections_with_other_ends: BTreeSet<SketchEntityId>,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,
@@ -473,25 +495,18 @@ fn project_keypoint(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
 ) -> Result<MemberOutcome, CodecError> {
-    let b = object.bytes;
-    if b.len() != keypoint_2d::LEN {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
-    let (Some(first), Some(second), Some(sel_a), Some(sel_b)) = (
-        View::u32_le_at(b, keypoint_2d::FIRST),
-        View::u32_le_at(b, keypoint_2d::SECOND),
-        View::u32_le_at(b, keypoint_2d::FIRST_SELECTOR),
-        View::u32_le_at(b, keypoint_2d::SECOND_SELECTOR),
-    ) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
+    let pair = match operands::keypoint(rctx, object.bytes) {
+        Ok(pair) => pair,
+        Err(reason) => return Ok(MemberOutcome::Unread(reason)),
     };
+    let [(first, _), (second, _)] = pair.points;
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing keypoint"));
     }
     project_points(
         rctx,
         object,
-        [(first, sel_a), (second, sel_b)],
+        &pair,
         "project Solid Edge sketch keypoint constraint",
         PointRelationKind::Coincident,
     )
@@ -505,13 +520,30 @@ fn points_fit(kind: PointRelationKind, (u, v): (f64, f64)) -> bool {
     }
 }
 
-/// Whether the saved point is off the line or the circle of `curve`. Another
+/// Whether the saved point is on the line or the circle of `curve`. Another
 /// curve does not decide it.
-fn misses_curve(point: Option<(f64, f64)>, curve: &PlanarCurve) -> bool {
+fn meets_curve(point: Option<(f64, f64)>, curve: &PlanarCurve) -> Option<bool> {
     point
         .zip(Shape::of_planar(curve))
         .and_then(|((u, v), curve)| Shape::point([u, v]).meets(curve, &dimensions::SavedGeometry))
-        .is_some_and(|residual| !residual.holds() && residual.off() > EPS_POINT_FIT_MM)
+        .filter(|residual| !residual.off().is_nan())
+        .map(|residual| residual.holds() || residual.off() <= EPS_POINT_FIT_MM)
+}
+
+fn misses_curve(point: Option<(f64, f64)>, curve: &PlanarCurve) -> bool {
+    meets_curve(point, curve) == Some(false)
+}
+
+/// [`meets_curve`], and for another curve whether the point is on it. An
+/// elliptical arc counts with its whole ellipse, as an arc does with its circle.
+fn lies_on_curve(point: Option<(f64, f64)>, curve: &PlanarCurve) -> bool {
+    meets_curve(point, curve).unwrap_or_else(|| {
+        let mut whole = curve.clone();
+        if let PlanarCurve::Ellipse { range, .. } = &mut whole {
+            *range = None;
+        }
+        point.is_some_and(|(u, v)| whole.passes_through(Point2 { u, v }, EPS_POINT_FIT_MM))
+    })
 }
 
 fn build_point_relation(
@@ -529,10 +561,11 @@ fn build_point_relation(
 fn project_points(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
-    [(first, sel_a), (second, sel_b)]: [(u32, u32); 2],
+    pair: &PointPair,
     operation: &'static str,
     kind: PointRelationKind,
 ) -> Result<MemberOutcome, CodecError> {
+    let [(first, sel_a), (second, sel_b)] = pair.points;
     let has_first = rctx.sketch.curves.contains_key(&first);
     let has_second = rctx.sketch.curves.contains_key(&second);
     if has_first && has_second {
@@ -551,6 +584,8 @@ fn project_points(
                     "the saved points do not have the relation",
                 ));
             }
+        } else if pair.form == Form::Short {
+            return Ok(MemberOutcome::Unread(UNDECIDED));
         }
         let a = rctx.keypoints.realize(rctx.ctx, plan_a, rctx.out)?;
         let b = rctx.keypoints.realize(rctx.ctx, plan_b, rctx.out)?;
@@ -616,16 +651,14 @@ fn project_point_on(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
 ) -> Result<MemberOutcome, CodecError> {
-    let b = object.bytes;
-    if b.len() != point_on_2d::LEN {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
-    let (Some(owner), Some(curve), Some(sel)) = (
-        View::u32_le_at(b, point_on_2d::POINT_OWNER),
-        View::u32_le_at(b, point_on_2d::CURVE),
-        View::u32_le_at(b, point_on_2d::POINT_SELECTOR),
-    ) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
+    let operands::PointOnCurve {
+        owner,
+        selector: sel,
+        curve,
+        form,
+    } = match operands::point_on(rctx, object.bytes) {
+        Ok(operands) => operands,
+        Err(reason) => return Ok(MemberOutcome::Unread(reason)),
     };
     let Some(plan_a) = rctx.keypoints.plan(rctx.sketch, owner, sel) else {
         if !rctx.sketch.curves.contains_key(&owner) {
@@ -637,7 +670,12 @@ fn project_point_on(
     };
     if let Some((curve_id, saved)) = rctx.sketch.curves.get(&curve) {
         let curve_id = curve_id.clone();
-        if misses_curve(rctx.keypoints.coords(&plan_a), saved) {
+        let coords = rctx.keypoints.coords(&plan_a);
+        let misses = match form {
+            Form::Full => misses_curve(coords, saved),
+            Form::Short => !lies_on_curve(coords, saved),
+        };
+        if misses {
             return Ok(MemberOutcome::Disagrees(
                 "the saved point is not on the curve",
             ));
@@ -688,31 +726,14 @@ fn project_align(
     object: &Object<'_>,
     vertical: bool,
 ) -> Result<MemberOutcome, CodecError> {
-    let b = object.bytes;
-    if b.len() != align_2d::LEN {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
-    let (Some(ref_word), Some(first), Some(second), Some(sel_a), Some(sel_b), Some(dx), Some(dy)) = (
-        View::u32_le_at(b, align_2d::REF_WORD),
-        View::u32_le_at(b, align_2d::FIRST),
-        View::u32_le_at(b, align_2d::SECOND),
-        View::u32_le_at(b, align_2d::FIRST_SELECTOR),
-        View::u32_le_at(b, align_2d::SECOND_SELECTOR),
-        View::f64_le_at(b, align_2d::DIR_X),
-        View::f64_le_at(b, align_2d::DIR_Y),
-    ) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
+    let pair = match operands::align(rctx, object.bytes) {
+        Ok(pair) => pair,
+        Err(reason) => return Ok(MemberOutcome::Unread(reason)),
     };
-    if ref_word != 0 {
-        return Ok(MemberOutcome::Unread("non-zero reference word"));
-    }
-    if !aligned_to_x(dx, dy) {
-        return Ok(MemberOutcome::Unread("rotated reference direction"));
-    }
     project_points(
         rctx,
         object,
-        [(first, sel_a), (second, sel_b)],
+        &pair,
         "project Solid Edge sketch alignment constraint",
         if vertical {
             PointRelationKind::Vertical

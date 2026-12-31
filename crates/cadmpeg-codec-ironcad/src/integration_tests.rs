@@ -896,7 +896,9 @@ fn parasolid_records_rewrite_into_framed_neutral_transmits() {
             .iter()
             .filter(|record| record.kernel == crate::tree::Kernel::Parasolid)
         {
-            let neutral = cadmpeg_parasolid::native::to_neutral(record.bytes.window()).unwrap();
+            let native = cadmpeg_parasolid::native::read(record.bytes.window()).unwrap();
+            assert_eq!(native.stop, None, "{name}");
+            let neutral = native.binary;
             let framed = cadmpeg_parasolid::records::PrimaryRecords::read(&neutral)
                 .unwrap()
                 .unwrap();

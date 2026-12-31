@@ -35,6 +35,11 @@ use cadmpeg_ir::{CadIr, ExternalDocument};
 
 use crate::v7::V7WorkingUnits;
 use crate::v7_elements::{V7ColorTable, V7Element, V7GraphicHeader};
+use crate::v7_solid_lower::lower_surface_or_solid;
+use crate::v7_surface_lower::{
+    lower_bspline_surface, lower_parametric_curve, lower_point_string, lower_truncated_cone,
+    SurfaceLowerEnv, SurfaceLowerOutcome,
+};
 
 const DEGENERATE_LEN_TOL: f64 = 1e-9;
 const CIRCLE_RATIO_TOL: f64 = 1e-9;
@@ -47,12 +52,15 @@ const SEGMENT_ON_TOL: f64 = 1e-9;
 const SEGMENT_ORIENT_TOL: f64 = 1e-12;
 
 /// Summary returned after lowering parsed V7 graphic elements into `CadIr`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct V7LowerSummary {
     pub(crate) lowered_bodies: usize,
+    pub(crate) lowered_point_clouds: usize,
+    pub(crate) lowered_tessellations: usize,
     pub(crate) lowered_annotations: usize,
     pub(crate) lowered_occurrences: usize,
     pub(crate) lower_failures: usize,
+    pub(crate) pending_notes: Vec<String>,
 }
 
 struct CellSpec<'a> {
@@ -673,7 +681,170 @@ impl Lowerer<'_, '_> {
                     self.push_wire_body(def_id, header, "BSPLINE", vec![eid])?;
                 }
             }
+            V7Element::ParametricCurve {
+                header,
+                vertices_uor,
+            } => {
+                let outcome = self.with_surface_env(header, xform, |env| {
+                    lower_parametric_curve(env, header, vertices_uor)
+                })?;
+                self.record_surface_outcome(def_id, header, outcome)?;
+            }
+            V7Element::PointString { header, points_uor } => {
+                let outcome = self.with_surface_env(header, xform, |env| {
+                    lower_point_string(env, def_id, points_uor)
+                })?;
+                self.record_surface_outcome(def_id, header, outcome)?;
+            }
+            V7Element::TruncatedCone { header, data } => {
+                let outcome =
+                    self.with_surface_env(header, xform, |env| lower_truncated_cone(env, data))?;
+                self.record_surface_outcome(def_id, header, outcome)?;
+            }
+            V7Element::BSplineSurface { header, data } => {
+                let outcome =
+                    self.with_surface_env(header, xform, |env| lower_bspline_surface(env, data))?;
+                self.record_surface_outcome(def_id, header, outcome)?;
+            }
+            V7Element::SurfaceOrSolid {
+                header,
+                is_solid,
+                subtype,
+                sweep_rad,
+                children,
+                ..
+            } => {
+                let outcome = self.with_surface_env(header, xform, |env| {
+                    lower_surface_or_solid(env, def_id, *is_solid, *subtype, *sweep_rad, children)
+                })?;
+                self.record_surface_outcome(def_id, header, outcome)?;
+            }
         }
+        Ok(())
+    }
+
+    fn with_surface_env<F>(
+        &mut self,
+        header: &V7GraphicHeader,
+        xform: &LocalTransform,
+        run: F,
+    ) -> Result<SurfaceLowerOutcome, CodecError>
+    where
+        F: FnOnce(&mut SurfaceLowerEnv<'_, '_, '_>) -> Result<SurfaceLowerOutcome, CodecError>,
+    {
+        let rgb = self.color_table.rgb(header.color_index);
+        let units = self.units;
+        let xform_copy = *xform;
+        let linear_scale = xform_copy.is_uniform_orthonormal().unwrap_or(1.0);
+        let mut next_id = self.next_id;
+        let mut alloc_seq = || -> Result<u64, CodecError> {
+            let id = next_id;
+            next_id = next_id
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("DGN V7 entity id overflow".to_owned()))?;
+            Ok(id)
+        };
+        let point_mm = |uor: [f64; 3]| xform_copy.point_to_local(units.point_uor_to_mm(uor));
+        let vec_to_local = |v: [f64; 3]| xform_copy.vec_to_local(v);
+        let length_mm = |uor: f64| units.length_uor_to_mm(uor) * linear_scale;
+        let mut env = SurfaceLowerEnv {
+            ctx: self.ctx,
+            ir: self.ir,
+            alloc_seq: &mut alloc_seq,
+            point_mm: &point_mm,
+            vec_to_local: &vec_to_local,
+            length_mm: &length_mm,
+            rgb,
+        };
+        let res = run(&mut env);
+        self.next_id = next_id;
+        res
+    }
+
+    fn record_surface_outcome(
+        &mut self,
+        def_id: &ProductDefinitionId,
+        header: &V7GraphicHeader,
+        outcome: SurfaceLowerOutcome,
+    ) -> Result<(), CodecError> {
+        let rgb = self.color_table.rgb(header.color_index);
+        for body_id in outcome.body_ids {
+            self.bind_body_appearance(&body_id, rgb)?;
+            if let Some(&def_idx) = self.def_indices.get(def_id) {
+                self.ir.model.product_definitions[def_idx]
+                    .bodies
+                    .push(body_id.clone());
+            }
+            self.assign_layer(header.level, PresentationItem::Body { body: body_id })?;
+        }
+        for pc_id in outcome.point_cloud_ids {
+            let app_id = self.ensure_appearance(rgb)?;
+            let seq = self.alloc_seq()?;
+            let binding_id = AppearanceBindingId::mint(format!(
+                "dgn:model:appearance-binding#{seq}"
+            ))
+            .map_err(|e| CodecError::Malformed(format!("invalid appearance binding id: {e}")))?;
+            if let Some(arena) = cadmpeg_core::text::NonBlankString::new("point_clouds") {
+                self.ir
+                    .model
+                    .appearance_bindings
+                    .push(AppearanceBinding::new(
+                        binding_id,
+                        AppearanceTarget::Record {
+                            arena,
+                            id: pc_id.clone().into(),
+                        },
+                        app_id,
+                    ));
+            }
+            self.assign_layer(
+                header.level,
+                PresentationItem::PointCloud { point_cloud: pc_id },
+            )?;
+        }
+        for tess_id in outcome.tessellation_ids {
+            let app_id = self.ensure_appearance(rgb)?;
+            let seq = self.alloc_seq()?;
+            let binding_id = AppearanceBindingId::mint(format!(
+                "dgn:model:appearance-binding#{seq}"
+            ))
+            .map_err(|e| CodecError::Malformed(format!("invalid appearance binding id: {e}")))?;
+            self.ir
+                .model
+                .appearance_bindings
+                .push(AppearanceBinding::new(
+                    binding_id,
+                    AppearanceTarget::Tessellation(tess_id.clone()),
+                    app_id,
+                ));
+            self.assign_layer(
+                header.level,
+                PresentationItem::Tessellation {
+                    tessellation: tess_id,
+                },
+            )?;
+        }
+        if let Some(next) = self.summary.lowered_bodies.checked_add(outcome.bodies) {
+            self.summary.lowered_bodies = next;
+        }
+        if let Some(next) = self
+            .summary
+            .lowered_point_clouds
+            .checked_add(outcome.point_clouds)
+        {
+            self.summary.lowered_point_clouds = next;
+        }
+        if let Some(next) = self
+            .summary
+            .lowered_tessellations
+            .checked_add(outcome.tessellations)
+        {
+            self.summary.lowered_tessellations = next;
+        }
+        if let Some(next) = self.summary.lower_failures.checked_add(outcome.failures) {
+            self.summary.lower_failures = next;
+        }
+        self.summary.pending_notes.extend(outcome.pending_notes);
         Ok(())
     }
 

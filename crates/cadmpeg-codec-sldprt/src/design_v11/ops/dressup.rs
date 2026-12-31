@@ -530,19 +530,15 @@ fn value_station(
     station: &RadiusStation,
 ) -> Option<ValueStation<NonNegativeLength>> {
     let radius = NonNegativeLength::from(station.radius);
-    Some(ValueStation {
-        value: match &station.dimension {
-            Some(dimension) => reader.bind(dimension, &LENGTH, Some(radius)),
-            None => {
-                reader.unread("the dimensions of variable fillet edges whose ends name none");
-                Some(Dimension::Literal(radius))
-            }
-        },
-        ..ValueStation::new(StationAt::Parameter {
-            along: Along::Chain {},
-            fraction: Some(Dimension::Literal(Fraction::new(station.position)?)),
-        })
-    })
+    let value = match &station.dimension {
+        Some(dimension) => reader.bind(dimension, &LENGTH, Some(radius)),
+        None => {
+            reader.unread("the dimensions of variable fillet edges whose ends name none");
+            Some(Dimension::Literal(radius))
+        }
+    };
+    let fraction = Dimension::Literal(Fraction::new(station.position)?);
+    Some(ValueStation::at_fraction(Along::Chain {}, fraction, value))
 }
 
 /// The faces that the scan of the lane reads for `operand`. The scan does not read the list

@@ -9,6 +9,7 @@ use cadmpeg_ir::design::weld::{
     GrooveShape, Weld, WeldContour, WeldCorner, WeldEnd, WeldExamination, WeldKind, WeldOperand,
     WeldPenetration, WeldProcedure, WeldRoot, WeldSide, WeldSize,
 };
+use cadmpeg_ir::physics::CUBIC_MM_PER_CUBIC_M;
 use serde_json::{Map, Value};
 
 use super::records::{own_name, restore, Left, Record, Written};
@@ -17,7 +18,6 @@ use crate::spelling::{self, Names};
 
 /// The members of a weld record that are no settings.
 const BESIDE_SETTINGS: &[&str] = &["symbol", "symbol_place", "symbol_deleted"];
-const KG_PER_M3_PER_KG_PER_MM3: f64 = 1.0e9;
 
 /// The names that each setting admits.
 const ADMITTED: &[(&str, &[&str])] = &[
@@ -380,7 +380,7 @@ fn procedure(stated: &WeldProcedure, settings: &mut Value) {
         }
     }
     if let Some(density) = stated.density {
-        settings["density"] = json!(density.get() * KG_PER_M3_PER_KG_PER_MM3);
+        settings["density"] = json!(density.get() * CUBIC_MM_PER_CUBIC_M);
     }
     let mut treatment = Map::new();
     for (key, text) in [("preheat", &stated.preheat), ("pwht", &stated.post_heat)] {

@@ -1650,7 +1650,13 @@ fn mass_properties(
     })
 }
 
-fn unit_losses(scene: units::SceneUnits, losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
+fn unit_losses(scene: Option<units::SceneUnits>, losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
+    let Some(scene) = scene else {
+        losses.push(IronCadLossCode::UnitsUnrecognized.note(format!(
+            "`{DOCUMENT_DATA}`: the stream holds no unit entry; the units are not stated"
+        )));
+        return None;
+    };
     for note in scene.unrecognized {
         losses.push(IronCadLossCode::UnitsUnrecognized.note(format!("`{DOCUMENT_DATA}`: {note}")));
     }
