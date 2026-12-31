@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::f64::consts::{PI, TAU};
 
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
@@ -30,7 +31,6 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use super::{distance, polar, LoopCurve, LoopRegion, ProfileIndex, EPS_PROFILE_WIRE_POINT_MM};
 use crate::sketch::read::{CurveUse, ReadEntity, ReadSketch};
 
-const SPLIT_LOOP_LIMIT: usize = 128;
 const EPS_PARALLEL_SINE: f64 = 1.0e-12;
 
 enum SplitCurve {
@@ -388,11 +388,14 @@ impl ProfileIndex<'_> {
         nested: &[(usize, Vec<usize>)],
         incomplete: &[Option<LoopCurve>],
     ) -> Option<Vec<LoopRegion>> {
-        let count = table.len();
         let selected_loops = selected.iter().copied().collect::<HashSet<_>>();
-        if count > SPLIT_LOOP_LIMIT {
-            self.split_limit_hits
-                .set(self.split_limit_hits.get().checked_add(1)?);
+        // Each curve is compared with each other one. A refused charge stays
+        // with the decode context, which refuses the decode.
+        let curve_count = table.iter().map(Vec::len).fold(0, usize::saturating_add);
+        let pairs = u64_from_index(curve_count)
+            .saturating_mul(u64_from_index(curve_count.saturating_sub(1)))
+            / 2;
+        if self.charge.is_some_and(|charge| !charge(pairs)) {
             return None;
         }
         let curves = table
