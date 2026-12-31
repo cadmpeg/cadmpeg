@@ -392,7 +392,7 @@ impl ProfileGeometryWork {
         }
         self.join_envelope_features
             .borrow_mut()
-            .append(&work.join_envelope_features);
+            .append(&mut work.join_envelope_features.clone());
         let mut paid_builds = self.paid_builds.borrow_mut();
         let repeated: usize = work
             .paid_builds
@@ -413,7 +413,7 @@ impl ProfileGeometryWork {
         self.add_counts(work.counts);
         let mut counted_features = self.counted_features.borrow_mut();
         for (features, add) in counted_features.iter_mut().zip(&work.counted_features) {
-            features.append(add);
+            features.append(&mut add.clone());
         }
     }
 

@@ -152,9 +152,10 @@ impl Brep {
 
     pub(crate) fn append(&mut self, mut other: Self) {
         self.sketch_region_bodies_omitted
-            .append(&other.sketch_region_bodies_omitted);
+            .append(&mut other.sketch_region_bodies_omitted);
         self.ordinal_blobs.append(&mut other.ordinal_blobs);
-        self.contested_selectors.append(&other.contested_selectors);
+        self.contested_selectors
+            .append(&mut other.contested_selectors);
         self.framing_losses.append(&mut other.framing_losses);
         self.asm.append(other.asm);
         macro_rules! append_derived {

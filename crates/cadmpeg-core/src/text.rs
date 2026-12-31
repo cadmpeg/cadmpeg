@@ -84,7 +84,7 @@ pub fn write_separated<I: IntoIterator>(
 /// The names of the records that one message covers. The message writes the
 /// first of them and counts the rest, so a damaged file does not make it
 /// longer. The names past the bound are not formatted.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedCount {
     shown: usize,
     count: usize,

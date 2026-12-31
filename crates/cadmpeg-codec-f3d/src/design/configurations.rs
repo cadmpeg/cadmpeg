@@ -63,7 +63,7 @@ pub(crate) fn decode_configurations(
     }
     let roots = crate::design::decode::configuration_root::decode_configuration_roots(scan)?;
     let mut unbound_roots = roots.unparsed;
-    unbound_roots.append(&attach_roots(&mut documents, roots.rows)?);
+    unbound_roots.append(&mut attach_roots(&mut documents, roots.rows)?);
     Ok(DecodedConfigurations {
         documents,
         unbound_roots,
