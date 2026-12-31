@@ -7,12 +7,10 @@ use crate::arenas::RepeatedId;
 
 macro_rules! declare_home_nodes {
     ($home:ident, {$($field:ident),* $(,)?}) => {
-        impl $crate::nodes::Nodes for $home {
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                let Self { $($field,)* } = self;
-                $(crate::nodes::Nodes::nodes($field, visit);)*
-            }
-        }
+        walks!([] $home, this, visit => {
+            let Self { $($field,)* } = this;
+            $(step!(visit, stringify!($field), $field);)*
+        });
     };
 }
 pub(crate) use declare_home_nodes;

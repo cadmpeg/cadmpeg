@@ -14,6 +14,7 @@
 //! document does not establish what `None` reaches, the target keeps its
 //! `state`, and validation reports neither spelling.
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -28,12 +29,10 @@ use crate::design::ids::ContainerId;
 use crate::design::refs::{Evaluated, InState, Member, Position, StateRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Design, Model, Process};
-use crate::ids::ProductDefinitionId;
-use crate::physics::solver::SolverValue;
-use crate::presentation::{PresentationItem, PresentationLayer};
+use crate::ids::{Identity, IdentityError, ProductDefinitionId};
+use crate::nodes::{Entity, Look, Nodes, RecordLook, Visit};
 use crate::process::state::ProcessBase;
 use crate::queries::effective::PathResolver;
-use crate::references::InstanceTarget;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::tessellation::Tessellation;
 
@@ -45,174 +44,192 @@ pub struct States {
     arrangements_resolve: bool,
 }
 
-/// Visits every instance target of the model-class records (§8): the
-/// targets of appearance bindings, attributes, PMI, presentation layers,
-/// physics and solver records, and what a view or a projection group shows.
-/// `$visit` takes the id of the record that holds the target and the target,
-/// borrowed with `$mutability`; `$targets` names the `PmiDefinition` accessor,
-/// and `$layer_items` visits the items of a layer, with the same borrow.
-macro_rules! instance_targets {
-    ($model:expr, $visit:ident, $targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
-        let model = $model;
-        for record in & $($mutability)? model.appearance_bindings {
-            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
-        }
-        for record in & $($mutability)? model.attributes {
-            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
-        }
-        for annotation in & $($mutability)? model.pmi {
-            let owner = annotation.id.as_str();
-            for target in & $($mutability)? annotation.targets {
-                $visit.visit(owner, target);
-            }
-            for target in annotation.definition.$targets() {
-                $visit.visit(owner, target);
-            }
-        }
-        for layer in & $($mutability)? model.presentation_layers {
-            $layer_items(layer, |owner, item| $visit.visit(owner, item));
-        }
-        for record in & $($mutability)? model.mass_properties {
-            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
-        }
-        for record in & $($mutability)? model.rigid_bodies {
-            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
-        }
-        for record in & $($mutability)? model.colliders {
-            $visit.visit(record.id.as_str(), & $($mutability)? record.target);
-        }
-        for record in & $($mutability)? model.articulations {
-            $visit.visit(record.id.as_str(), & $($mutability)? record.root);
-        }
-        for settings in & $($mutability)? model.solver_settings {
-            let owner = settings.id.as_str();
-            $visit.visit(owner, & $($mutability)? settings.target);
-            for (_, value) in & $($mutability)? settings.values {
-                if let SolverValue::Targets { targets } = value {
-                    for target in targets {
-                        $visit.visit(owner, target);
-                    }
-                }
-            }
-        }
-        for drawing in & $($mutability)? model.drawings {
-            let owner = drawing.id.as_str();
-            match & $($mutability)? drawing.definition {
-                crate::drawings::DrawingDefinition::View(view) => {
-                    for target in & $($mutability)? view.shows {
-                        $visit.visit(owner, target);
-                    }
-                }
-                crate::drawings::DrawingDefinition::ProjectionGroup(group) => {
-                    for target in & $($mutability)? group.shows {
-                        $visit.visit(owner, target);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }};
+/// The path of an instance target and, in `state`, its state, as the walk
+/// hands them over.
+fn path_and_state<'t>(
+    path: &'t dyn Any,
+    state: &'t dyn Any,
+) -> Option<(Option<&'t OccurrencePath>, &'t Option<StateRef>)> {
+    Some((
+        path.downcast_ref::<Option<OccurrencePath>>()?.as_ref(),
+        state.downcast_ref::<Option<StateRef>>()?,
+    ))
 }
 
+/// The instance targets of the records of a model (§8), found by their type.
+struct ReadTargets<'o, F> {
+    owner: &'o str,
+    visit: F,
+}
+
+impl<F> Look for ReadTargets<'_, F>
+where
+    F: FnMut(&str, Option<(&str, &str)>, Option<&OccurrencePath>, &Option<StateRef>),
+{
+    fn target<E: Entity, P: Nodes, S: Nodes>(
+        &mut self,
+        entity: &E,
+        path: &Option<P>,
+        state: &Option<S>,
+    ) -> bool {
+        if let Some((path, state)) = path_and_state(path, state) {
+            (self.visit)(self.owner, entity.topology(), path, state);
+        }
+        false
+    }
+}
+
+struct OwnedTargets<F>(F);
+
+impl<F> RecordLook for OwnedTargets<F>
+where
+    F: FnMut(&str, Option<(&str, &str)>, Option<&OccurrencePath>, &Option<StateRef>),
+{
+    fn record<T: Nodes>(&mut self, id: &str, record: &T) {
+        record.look(&mut ReadTargets {
+            owner: id,
+            visit: &mut self.0,
+        });
+    }
+}
+
+/// Visits every instance target of the model-class records (§8) with the id
+/// of the record that holds it, its path, and its state.
 pub fn each_target(
     model: &Model,
-    visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
+    mut visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
 ) {
-    let mut visit = TargetReader(visit);
-    instance_targets!(model, visit, instance_targets, layer_items);
+    model.each_record(&mut OwnedTargets(
+        |owner: &str,
+         _: Option<(&str, &str)>,
+         path: Option<&OccurrencePath>,
+         state: &Option<StateRef>| visit(owner, path, state),
+    ));
 }
 
-pub(crate) fn each_target_state_mut(
-    model: &mut Model,
-    visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
-) {
-    let mut visit = TargetWriter(visit);
-    instance_targets!(model, visit, instance_targets_mut, layer_items_mut, mut);
-}
-
-struct TargetReader<F>(F);
-impl<F: FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>)> TargetReader<F> {
-    fn visit<E>(&mut self, owner: &str, target: &InstanceTarget<E>) {
-        (self.0)(owner, target.path.as_ref(), &target.state);
-    }
-}
-
-struct TargetWriter<F>(F);
-impl<F: FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>)> TargetWriter<F> {
-    fn visit<E>(&mut self, owner: &str, target: &mut InstanceTarget<E>) {
-        (self.0)(owner, target.path.as_ref(), &mut target.state);
-    }
-}
-
-struct TargetEntityReader<F> {
-    visit: F,
-    error: Option<serde_json::Error>,
-}
-impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>)>
-    TargetEntityReader<F>
-{
-    fn visit<E: serde::Serialize>(&mut self, owner: &str, target: &InstanceTarget<E>) {
-        if self.error.is_some() || target.state.is_none() {
-            return;
-        }
-        match crate::hash::finite_json::to_json_value(&target.entity) {
-            Ok(entity) => (self.visit)(owner, &entity, target.path.as_ref(), &target.state),
-            Err(error) => self.error = Some(error),
-        }
-    }
-}
-
+/// [`each_target`] with the arena and the id of the topology or geometry
+/// record that the target names, where it names one.
 pub fn each_target_entity(
     model: &Model,
-    visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>),
-) -> Result<(), serde_json::Error> {
-    let mut visit = TargetEntityReader { visit, error: None };
-    instance_targets!(model, visit, instance_targets, layer_items);
-    match visit.error {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
+    visit: impl FnMut(&str, Option<(&str, &str)>, Option<&OccurrencePath>, &Option<StateRef>),
+) {
+    model.each_record(&mut OwnedTargets(visit));
 }
 
-struct TargetPlacer<'c, F> {
-    ctx: &'c DecodeContext<'c>,
-    held: F,
-    result: Result<(), CodecError>,
-}
+struct WriteTargets<F>(F);
 
-impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> TargetPlacer<'_, F> {
-    fn visit<E: RewriteIdentities + Clone>(&mut self, _: &str, target: &mut InstanceTarget<E>) {
-        if self.result.is_ok() && target.state.is_none() {
-            self.result = self.place(target);
+impl<F: FnMut(Option<&OccurrencePath>, &mut Option<StateRef>)> Visit for WriteTargets<F> {
+    const KEYS: bool = true;
+
+    fn target<E: Entity, P: Nodes, S: Nodes>(
+        &mut self,
+        _: &mut E,
+        path: &mut Option<P>,
+        state: &mut Option<S>,
+    ) -> bool {
+        let path = (path as &dyn Any).downcast_ref::<Option<OccurrencePath>>();
+        let state = (state as &mut dyn Any).downcast_mut::<Option<StateRef>>();
+        if let (Some(path), Some(state)) = (path, state) {
+            (self.0)(path.as_ref(), state);
         }
+        false
     }
+}
 
-    fn place<E: RewriteIdentities + Clone>(
-        &self,
-        target: &mut InstanceTarget<E>,
-    ) -> Result<(), CodecError> {
-        let path = target.path.as_ref();
-        let mut state = None;
-        let mut alike = true;
-        let mut renamed = false;
-        target
-            .entity
-            .visit_identity_references(self.ctx, &mut |id| {
-                let held = (self.held)(path, id);
-                renamed |= held.is_some_and(|held| held.id.is_some());
-                let held = held.map(|held| held.state);
-                alike &= held.is_some() && (state.is_none() || state == held);
-                state = held;
-                Ok(())
-            })?;
-        let Some(state) = state.filter(|_| alike) else {
-            return Ok(());
+/// [`each_target`], in the same order, to change the states.
+pub(crate) fn each_target_state_mut(
+    model: &mut Model,
+    visit: impl FnMut(Option<&OccurrencePath>, &mut Option<StateRef>),
+) {
+    model.nodes(&mut WriteTargets(visit));
+}
+
+/// The state that holds every record an entity names, where there is one.
+struct Holding<'h, 's, F> {
+    held: &'h F,
+    path: Option<&'h OccurrencePath>,
+    state: Option<&'s StateRef>,
+    alike: bool,
+    renamed: bool,
+}
+
+impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Look for Holding<'_, 's, F> {
+    fn identity(&mut self, identity: &Identity) {
+        let held = (self.held)(self.path, identity.as_str());
+        self.renamed |= held.is_some_and(|held| held.id.is_some());
+        let held = held.map(|held| held.state);
+        self.alike &= held.is_some() && (self.state.is_none() || self.state == held);
+        self.state = held;
+    }
+}
+
+/// Gives each identity of an entity the id it has in its state.
+struct Rename<'h, F> {
+    held: &'h F,
+    path: Option<&'h OccurrencePath>,
+    result: Result<(), IdentityError>,
+}
+
+impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Visit for Rename<'_, F> {
+    const KEYS: bool = true;
+
+    fn identity(&mut self, identity: &mut Identity) {
+        let renamed = (self.held)(self.path, identity.as_str()).and_then(|held| held.id);
+        let Some(renamed) = renamed else {
+            return;
         };
-        if renamed {
-            target.entity = rename(self.ctx, target.entity.clone(), |id| (self.held)(path, id))?;
+        match Identity::new(renamed) {
+            Ok(renamed) => *identity = renamed,
+            Err(error) => self.result = Err(error),
         }
-        target.state = Some(state.clone());
-        Ok(())
+    }
+}
+
+struct TargetPlacer<F> {
+    held: F,
+    result: Result<(), IdentityError>,
+}
+
+impl<'s, F: Fn(Option<&OccurrencePath>, &str) -> Option<InState<'s>>> Visit for TargetPlacer<F> {
+    const KEYS: bool = true;
+
+    fn target<E: Entity, P: Nodes, S: Nodes>(
+        &mut self,
+        entity: &mut E,
+        path: &mut Option<P>,
+        state: &mut Option<S>,
+    ) -> bool {
+        let path = (path as &dyn Any).downcast_ref::<Option<OccurrencePath>>();
+        let state = (state as &mut dyn Any).downcast_mut::<Option<StateRef>>();
+        let (Some(path), Some(state)) = (path, state) else {
+            return false;
+        };
+        if state.is_some() || self.result.is_err() {
+            return false;
+        }
+        let path = path.as_ref();
+        let mut holding = Holding {
+            held: &self.held,
+            path,
+            state: None,
+            alike: true,
+            renamed: false,
+        };
+        entity.look(&mut holding);
+        let Some(held) = holding.state.filter(|_| holding.alike) else {
+            return false;
+        };
+        if holding.renamed {
+            let mut rename = Rename {
+                held: &self.held,
+                path,
+                result: Ok(()),
+            };
+            entity.nodes(&mut rename);
+            self.result = rename.result;
+        }
+        *state = Some(held.clone());
+        false
     }
 }
 
@@ -262,7 +279,6 @@ pub(crate) fn place_in_states<'s>(
         .map(place)
         .collect::<Result<_, CodecError>>()?;
     let mut visit = TargetPlacer {
-        ctx: &ctx,
         held: |path: Option<&OccurrencePath>, id: &str| {
             held(path, id).or_else(|| match path {
                 None => meshes.get(id).copied(),
@@ -271,8 +287,8 @@ pub(crate) fn place_in_states<'s>(
         },
         result: Ok(()),
     };
-    instance_targets!(model, visit, instance_targets_mut, layer_items_mut, mut);
-    visit.result
+    model.nodes(&mut visit);
+    visit.result.map_err(CodecError::malformed)
 }
 
 impl CadIr {
@@ -294,23 +310,6 @@ impl CadIr {
             Some(_) => None,
         })
     }
-}
-
-fn layer_items(
-    layer: &PresentationLayer,
-    mut visit: impl FnMut(&str, &InstanceTarget<PresentationItem>),
-) {
-    for item in &layer.items {
-        visit(layer.id.as_str(), item);
-    }
-}
-
-fn layer_items_mut(
-    layer: &mut PresentationLayer,
-    mut visit: impl FnMut(&str, &mut InstanceTarget<PresentationItem>),
-) {
-    let owner = layer.id.clone();
-    layer.each_item_mut(|item| visit(owner.as_str(), item));
 }
 
 pub struct Reach<'a> {
@@ -532,7 +531,7 @@ impl States {
         if self.rollbacks.is_empty() && self.current.is_empty() {
             return;
         }
-        each_target_state_mut(&mut ir.model, |_, _, state| {
+        each_target_state_mut(&mut ir.model, |_, state| {
             if let Some(state) = state {
                 self.state_ref(state);
             }
@@ -560,7 +559,7 @@ impl States {
             reached
         };
         let mut reached = reached.into_iter();
-        each_target_state_mut(&mut ir.model, |_, _, state| {
+        each_target_state_mut(&mut ir.model, |_, state| {
             if reached.next() == Some(true) {
                 *state = None;
             }

@@ -15,7 +15,7 @@ use crate::design::ids::ConfigurationId;
 use crate::design::ops::body::Transformation;
 use crate::design::refs::{Position, StateRef};
 use crate::design::selection::{Anchor, PickResolution, PickTarget, Picked};
-use crate::nodes::{Nodes, Visit};
+use crate::nodes::{Entity, Nodes, Visit};
 use crate::queries::{malformed, EditError};
 use crate::tessellation::Tessellation;
 
@@ -487,7 +487,12 @@ struct Targets(Vec<Target>);
 impl Visit for Targets {
     const KEYS: bool = true;
 
-    fn target<E: Nodes, S: Nodes>(&mut self, entity: &mut E, state: &mut Option<S>) -> bool {
+    fn target<E: Entity, P: Nodes, S: Nodes>(
+        &mut self,
+        entity: &mut E,
+        _: &mut Option<P>,
+        state: &mut Option<S>,
+    ) -> bool {
         let state = as_a::<Option<StateRef>>(state).and_then(|state| state.clone());
         self.0.push(Target {
             ids: ids_of(entity),
@@ -554,10 +559,16 @@ impl Visit for Names<'_> {
         self.found |= self.gone.contains(id) || (!self.elsewhere && self.lost.contains(id));
     }
 
-    fn target<E: Nodes, S: Nodes>(&mut self, entity: &mut E, state: &mut Option<S>) -> bool {
+    fn target<E: Entity, P: Nodes, S: Nodes>(
+        &mut self,
+        entity: &mut E,
+        path: &mut Option<P>,
+        state: &mut Option<S>,
+    ) -> bool {
         let outer = self.elsewhere;
         self.elsewhere |= state.is_some();
         entity.nodes(self);
+        path.nodes(self);
         state.nodes(self);
         self.elsewhere = outer;
         false

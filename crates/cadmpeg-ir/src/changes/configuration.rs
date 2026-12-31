@@ -389,7 +389,7 @@ impl CadIr {
             }));
         });
         let mut reached = reached.into_iter();
-        each_target_state_mut(&mut self.model, |_, _, state| {
+        each_target_state_mut(&mut self.model, |_, state| {
             if reached.next() == Some(true) {
                 *state = None;
             }

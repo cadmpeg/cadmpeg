@@ -891,24 +891,29 @@ rewrite_scalar!(IdentityKey);
 
 macro_rules! opaque_ids {
     ($($type:ty),*) => {$(
-        impl crate::nodes::Nodes for $type {
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
-        }
+        walks!([] $type, this, visit => {});
     )*};
 }
 opaque_ids!(IdentityKey);
 
 impl crate::nodes::Nodes for Identity {
     fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        visit.id(self.as_str());
+        visit.identity(self);
+    }
+
+    fn look_fields<Looker: crate::nodes::Look>(&self, look: &mut Looker) {
+        look.identity(self);
+    }
+
+    fn key(&self) -> Option<&str> {
+        Some(self.as_str())
     }
 }
 
-impl crate::nodes::Nodes for NativeId {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        visit.id(self.0.as_str());
-    }
-}
+walks!([] NativeId, this, visit => {
+    let Self(identity) = this;
+    identity.go(visit);
+});
 
 impl IdentityKey {
     fn from_u64_inline(value: u64) -> Self {
@@ -1748,7 +1753,15 @@ macro_rules! id_wrapper_common {
     ($name:ident) => {
         impl $crate::nodes::Nodes for $name {
             fn fields<Visitor: $crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                visit.id(self.as_str());
+                visit.identity(&mut self.0);
+            }
+
+            fn look_fields<Looker: $crate::nodes::Look>(&self, look: &mut Looker) {
+                look.identity(&self.0);
+            }
+
+            fn key(&self) -> Option<&str> {
+                Some(self.as_str())
             }
         }
 

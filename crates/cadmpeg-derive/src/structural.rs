@@ -490,32 +490,54 @@ fn expand_nodes(item: &Item, trait_name: &str) -> String {
         clause,
         body,
     } = item;
-    let arm = |path: &str, fields: &Fields| {
+    let arm = |path: &str, variant: Option<&str>, fields: &Fields, read: bool| {
         let (pat, bindings) = pattern(path, fields, "__value_");
+        let names = match fields {
+            Fields::Named(names) => names.iter().flatten().cloned().collect(),
+            _ if bindings.len() > 1 => (0..bindings.len()).map(|at| at.to_string()).collect(),
+            _ => Vec::new(),
+        };
         let mut calls = String::new();
-        for binding in bindings {
-            calls.push_str(trait_name);
-            calls.push_str("::nodes(");
-            calls.push_str(&binding);
-            calls.push_str(", __visit);");
+        let enter = |name: &str| format!("::cadmpeg_ir::nodes::Look::enter(__visit, &{name:?});");
+        let leave = "::cadmpeg_ir::nodes::Look::leave(__visit);";
+        if let (true, Some(variant)) = (read, variant) {
+            calls.push_str(&enter(variant));
+        }
+        for (at, binding) in bindings.iter().enumerate() {
+            let name = names.get(at).filter(|_| read);
+            if let Some(name) = name {
+                calls.push_str(&enter(name.trim_start_matches("r#")));
+            }
+            let method = if read { "look" } else { "nodes" };
+            calls.push_str(&format!("{trait_name}::{method}({binding}, __visit);"));
+            if name.is_some() {
+                calls.push_str(leave);
+            }
+        }
+        if read && variant.is_some() {
+            calls.push_str(leave);
         }
         format!("{pat} => {{ {calls} }},")
     };
-    let (subject, arms) = match body {
-        Body::Struct(fields) => ("self", arm("Self", fields)),
+    let arms = |read: bool| match body {
+        Body::Struct(fields) => ("self", arm("Self", None, fields, read)),
         Body::Enum(variants) if variants.is_empty() => ("*self", String::new()),
         Body::Enum(variants) => (
             "self",
             variants
                 .iter()
-                .map(|(variant, fields)| arm(&format!("Self::{variant}"), fields))
+                .map(|(variant, fields)| {
+                    arm(&format!("Self::{variant}"), Some(variant), fields, read)
+                })
                 .collect(),
         ),
     };
+    let (subject, changing) = arms(false);
+    let (_, reading) = arms(true);
     let clause = if clause.is_empty() {
         String::new()
     } else {
         format!("where {clause}")
     };
-    format!("#[automatically_derived] impl{declared} {trait_name} for {name}{arguments} {clause} {{ fn fields<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ match {subject} {{ {arms} }} }} fn nodes<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ if ::cadmpeg_ir::nodes::Visit::node(__visit, self) {{ {trait_name}::fields(self, __visit) }} }} }}")
+    format!("#[automatically_derived] impl{declared} {trait_name} for {name}{arguments} {clause} {{ fn fields<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ match {subject} {{ {changing} }} }} fn look_fields<__L: ::cadmpeg_ir::nodes::Look>(&self, __visit: &mut __L) {{ match {subject} {{ {reading} }} }} fn nodes<__V: ::cadmpeg_ir::nodes::Visit>(&mut self, __visit: &mut __V) {{ if ::cadmpeg_ir::nodes::Visit::node(__visit, self) {{ {trait_name}::fields(self, __visit) }} }} fn look<__L: ::cadmpeg_ir::nodes::Look>(&self, __visit: &mut __L) {{ if ::cadmpeg_ir::nodes::Look::node(__visit, self) {{ {trait_name}::look_fields(self, __visit) }} }} }}")
 }

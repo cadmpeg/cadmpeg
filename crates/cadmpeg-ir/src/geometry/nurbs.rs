@@ -1281,6 +1281,13 @@ impl crate::nodes::Nodes for NurbsSurface {
             crate::nodes::Nodes::nodes(&mut inner.cache_fit_tolerance, visit);
         }
     }
+
+    fn look_fields<Looker: crate::nodes::Look>(&self, look: &mut Looker) {
+        crate::nodes::Nodes::look(&self.inner.u_knots, look);
+        crate::nodes::Nodes::look(&self.inner.v_knots, look);
+        crate::nodes::Nodes::look(&self.inner.poles, look);
+        crate::nodes::Nodes::look(&self.inner.cache_fit_tolerance, look);
+    }
 }
 
 /// Polynomial tensor-product B-spline surface with a rectangular control grid.
@@ -2154,11 +2161,10 @@ impl std::fmt::Debug for NurbsCurve {
     }
 }
 
-impl crate::nodes::Nodes for NurbsCurve {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.0, visit);
-    }
-}
+walks!([] NurbsCurve, this, visit => {
+    let Self(value) = this;
+    value.go(visit);
+});
 
 #[cfg(feature = "schema")]
 impl JsonSchema for NurbsCurve {
@@ -2330,6 +2336,11 @@ impl<P: CurvePole + crate::nodes::Nodes> crate::nodes::Nodes for SplineCurve<P> 
             crate::nodes::Nodes::nodes(&mut inner.knots, visit);
             crate::nodes::Nodes::nodes(&mut inner.poles, visit);
         }
+    }
+
+    fn look_fields<Looker: crate::nodes::Look>(&self, look: &mut Looker) {
+        crate::nodes::Nodes::look(&self.inner.knots, look);
+        crate::nodes::Nodes::look(&self.inner.poles, look);
     }
 }
 

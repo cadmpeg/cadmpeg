@@ -5,7 +5,7 @@
 use super::construction::{
     kinds, AnyConstruction, Construction, ConstructionInput, InputReference,
 };
-use super::dimension::Dimension;
+use super::dimension::{Dimension, DimensionStructName};
 use super::expr::{Expression, ExpressionToken, Neutral, Node};
 use super::names::CodecId;
 use super::options::NativeOption;
@@ -17,6 +17,7 @@ use super::selection::{
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use serde::Serialize;
 
 impl<T: Ord + RewriteIdentities> RewriteIdentities for std::collections::BTreeSet<T> {
     fn visit_identity_references(
@@ -267,221 +268,288 @@ impl RewriteIdentities for Expression {
     }
 }
 
-impl<T: crate::nodes::Nodes, P: crate::nodes::Nodes> crate::nodes::Nodes for Dimension<T, P> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        match self {
-            Self::Literal(value) => crate::nodes::Nodes::nodes(value, visit),
-            Self::Parameter(value) | Self::Negated(value) => {
-                crate::nodes::Nodes::nodes(value, visit);
+/// The values below one that a walk takes up, in the form of the walk.
+trait Below {
+    type Value;
+    fn below(self) -> Vec<Self::Value>;
+    fn unbox(self) -> Self::Value;
+}
+
+impl<'a, R> Below for &'a mut Node<R> {
+    type Value = Self;
+    fn below(self) -> Vec<Self> {
+        self.operands_mut().into_iter().collect()
+    }
+    fn unbox(self) -> Self {
+        self
+    }
+}
+
+impl<'a, R> Below for &'a Node<R> {
+    type Value = Self;
+    fn below(self) -> Vec<Self> {
+        self.operands().into_iter().collect()
+    }
+    fn unbox(self) -> Self {
+        self
+    }
+}
+
+impl<'a, T> Below for &'a mut Box<T> {
+    type Value = &'a mut T;
+    fn below(self) -> Vec<&'a mut T> {
+        vec![self]
+    }
+    fn unbox(self) -> &'a mut T {
+        self
+    }
+}
+
+impl<'a, T> Below for &'a Box<T> {
+    type Value = &'a T;
+    fn below(self) -> Vec<&'a T> {
+        vec![self]
+    }
+    fn unbox(self) -> &'a T {
+        self
+    }
+}
+
+walks!(
+    [T: crate::nodes::Nodes + Serialize + DimensionStructName, P: crate::nodes::Nodes + Serialize]
+    Dimension<T, P>,
+    this,
+    visit => {
+        match this {
+            Dimension::Literal(value) => {
+                visit.dimension(T::DIMENSION_STRUCT, "literal", &|| json(value));
+                value.go(visit);
+            }
+            Dimension::Parameter(value) => {
+                visit.dimension(T::DIMENSION_STRUCT, "parameter", &|| json(value));
+                value.go(visit);
+            }
+            Dimension::Negated(value) => {
+                visit.dimension(T::DIMENSION_STRUCT, "negated", &|| json(value));
+                value.go(visit);
             }
         }
     }
+);
+
+fn json<T: Serialize>(value: &T) -> Option<serde_json::Value> {
+    cadmpeg_core::serde_erase::serialize_to_json_value(&|adapter| value.serialize(adapter)).ok()
 }
 
-impl<R: crate::nodes::Nodes> crate::nodes::Nodes for Neutral<R> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        let mut pending = vec![&mut self.0];
-        while let Some(node) = pending.pop() {
-            match &mut *node {
-                Node::Number { value, unit: _ } => crate::nodes::Nodes::nodes(value, visit),
-                Node::Reference(reference) => crate::nodes::Nodes::nodes(reference, visit),
-                Node::Measure(measure) => crate::nodes::Nodes::nodes(measure, visit),
-                Node::Constant(_)
-                | Node::Boolean(_)
-                | Node::Text(_)
-                | Node::LawParameter
-                | Node::Bend(_)
-                | Node::Unary { .. }
-                | Node::Binary { .. }
-                | Node::Sum { .. }
-                | Node::Product { .. }
-                | Node::All(_)
-                | Node::Any(_)
-                | Node::Call { .. }
-                | Node::If { .. } => {}
+walks!([R: crate::nodes::Nodes] Neutral<R>, this, visit => {
+    let Neutral(root) = this;
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        match node {
+            Node::Number { value, unit: _ } => value.go(visit),
+            Node::Reference(reference) => reference.go(visit),
+            Node::Measure(measure) => measure.go(visit),
+            other @ (Node::Constant(_)
+            | Node::Boolean(_)
+            | Node::Text(_)
+            | Node::LawParameter
+            | Node::Bend(_)
+            | Node::Unary { .. }
+            | Node::Binary { .. }
+            | Node::Sum { .. }
+            | Node::Product { .. }
+            | Node::All(_)
+            | Node::Any(_)
+            | Node::Call { .. }
+            | Node::If { .. }) => pending.extend(other.below()),
+        }
+    }
+});
+
+walks!([R: crate::nodes::Nodes] ExpressionToken<R>, this, visit => {
+    match this {
+        ExpressionToken::Text(value) => value.go(visit),
+        ExpressionToken::Reference(reference) => reference.go(visit),
+    }
+});
+
+walks!([R: crate::nodes::Nodes] Expression<R>, this, visit => {
+    match this {
+        Expression::Neutral(neutral) => neutral.go(visit),
+        Expression::Source {
+            dialect,
+            tokens,
+            unplaced,
+        } => {
+            step!(visit, "dialect", dialect);
+            step!(visit, "tokens", tokens);
+            step!(visit, "unplaced", unplaced);
+        }
+    }
+});
+
+walks!([] Ordered, this, visit => {});
+walks!([] Unordered, this, visit => {});
+
+walks!([] PickResolution, this, visit => {
+    match this {
+        PickResolution::Alias => {}
+        PickResolution::Unresolved(unresolved) => {
+            let UnresolvedPick {
+                reason: _,
+                candidates,
+            } = unresolved;
+            step!(visit, "candidates", candidates);
+        }
+    }
+});
+
+walks!([] Picked, this, visit => {
+    let mut pending = vec![(visit.mark(), this)];
+    while let Some((way, pick)) = pending.pop() {
+        visit.resume(way);
+        if !visit.node(pick) {
+            continue;
+        }
+        let Picked {
+            target,
+            context,
+            native,
+            domain,
+            witness,
+            resolved,
+            resolution,
+        } = pick;
+        step!(visit, "target", target);
+        step!(visit, "context", context);
+        step!(visit, "native", native);
+        step!(visit, "witness", witness);
+        step!(visit, "resolved", resolved);
+        step!(visit, "resolution", resolution);
+        if let Some(domain) = domain {
+            visit.enter(&"domain");
+            match domain {
+                PickDomain::EdgeInterval { start, end } => {
+                    step!(visit, "start", start);
+                    step!(visit, "end", end);
+                }
+                PickDomain::Limits { start, end } => {
+                    for (name, limit) in [("start", start), ("end", end)] {
+                        if let Some(limit) = limit {
+                            visit.enter(&name);
+                            pending.push((visit.mark(), limit.unbox()));
+                            visit.leave();
+                        }
+                    }
+                }
+                PickDomain::Fragment(value) => value.go(visit),
+                PickDomain::Containing(value) => value.go(visit),
             }
-            pending.extend(node.operands_mut());
+            visit.leave();
         }
     }
-}
+});
 
-impl<R: crate::nodes::Nodes> crate::nodes::Nodes for ExpressionToken<R> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        match self {
-            Self::Text(value) => crate::nodes::Nodes::nodes(value, visit),
-            Self::Reference(reference) => crate::nodes::Nodes::nodes(reference, visit),
-        }
-    }
-}
-
-impl<R: crate::nodes::Nodes> crate::nodes::Nodes for Expression<R> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        match self {
-            Self::Neutral(neutral) => crate::nodes::Nodes::nodes(neutral, visit),
-            Self::Source {
-                dialect,
-                tokens,
-                unplaced,
-            } => {
-                crate::nodes::Nodes::nodes(dialect, visit);
-                crate::nodes::Nodes::nodes(tokens, visit);
-                crate::nodes::Nodes::nodes(unplaced, visit);
+walks!([] NativeOption, this, visit => {
+    let mut pending = vec![(visit.mark(), this)];
+    while let Some((way, option)) = pending.pop() {
+        visit.resume(way);
+        match option {
+            NativeOption::Bool(value) => value.go(visit),
+            NativeOption::Integer(value) => value.go(visit),
+            NativeOption::Real(value) => value.go(visit),
+            NativeOption::Length(value) => value.go(visit),
+            NativeOption::Angle(value) => value.go(visit),
+            NativeOption::Area(value) => value.go(visit),
+            NativeOption::Text(value) => value.go(visit),
+            NativeOption::Blank(value) => value.go(visit),
+            NativeOption::Selection(value) => value.go(visit),
+            NativeOption::OrderedSelection(value) => value.go(visit),
+            NativeOption::Point(value) => value.go(visit),
+            NativeOption::Vector(value) => value.go(visit),
+            NativeOption::Frame(value) => value.go(visit),
+            NativeOption::List(values) => {
+                for (index, value) in values.into_iter().enumerate() {
+                    visit.enter(&index);
+                    pending.push((visit.mark(), value));
+                    visit.leave();
+                }
             }
         }
     }
-}
+});
 
-impl crate::nodes::Nodes for Ordered {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
-}
-impl crate::nodes::Nodes for Unordered {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
-}
-
-impl crate::nodes::Nodes for PickResolution {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        match self {
-            Self::Alias => {}
-            Self::Unresolved(unresolved) => unresolved.candidates.nodes(visit),
-        }
-    }
-}
-
-impl crate::nodes::Nodes for Picked {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        let mut pending = vec![self];
-        while let Some(pick) = pending.pop() {
-            if !visit.node(pick) {
-                continue;
-            }
-            let Self {
-                target,
-                context,
-                native,
-                domain,
-                witness,
+/// Walks one construction, and keeps the constructions built inside it.
+macro_rules! construction {
+    ($construction:ident, $pending:ident, $visit:ident) => {
+        if $visit.node($construction) {
+            let Construction {
+                inputs,
+                after,
+                solution,
+                mode,
                 resolved,
-                resolution,
-            } = pick;
-            target.nodes(visit);
-            context.nodes(visit);
-            native.nodes(visit);
-            witness.nodes(visit);
-            resolved.nodes(visit);
-            resolution.nodes(visit);
-            if let Some(domain) = domain {
-                match domain {
-                    PickDomain::EdgeInterval { start, end } => {
-                        start.nodes(visit);
-                        end.nodes(visit);
+                resolved_in,
+            } = $construction;
+            $visit.construction(
+                !inputs.is_empty() || !after.is_empty(),
+                resolved,
+                resolved_in,
+            );
+            for (index, input) in inputs.into_iter().enumerate() {
+                let ConstructionInput {
+                    role,
+                    reference,
+                    value,
+                    reversed,
+                } = input;
+                $visit.enter(&"inputs");
+                $visit.enter(&index);
+                step!($visit, "role", role);
+                step!($visit, "value", value);
+                step!($visit, "reversed", reversed);
+                if let Some(reference) = reference {
+                    $visit.enter(&"reference");
+                    match reference {
+                        InputReference::Picks(selection) => selection.go($visit),
+                        InputReference::Built(nested) => {
+                            $pending.push(($visit.mark(), nested.unbox()));
+                        }
                     }
-                    PickDomain::Limits { start, end } => {
-                        pending.extend(start.iter_mut().map(Box::as_mut));
-                        pending.extend(end.iter_mut().map(Box::as_mut));
-                    }
-                    PickDomain::Fragment(value) => value.nodes(visit),
-                    PickDomain::Containing(value) => value.nodes(visit),
+                    $visit.leave();
                 }
+                $visit.leave();
+                $visit.leave();
             }
+            step!($visit, "after", after);
+            step!($visit, "solution", solution);
+            step!($visit, "mode", mode);
+            step!($visit, "resolved", resolved);
+            step!($visit, "resolved_in", resolved_in);
         }
-    }
+    };
 }
 
-impl crate::nodes::Nodes for NativeOption {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        let mut pending = vec![self];
-        while let Some(option) = pending.pop() {
-            match option {
-                Self::Bool(value) => value.nodes(visit),
-                Self::Integer(value) => value.nodes(visit),
-                Self::Real(value) => value.nodes(visit),
-                Self::Length(value) => value.nodes(visit),
-                Self::Angle(value) => value.nodes(visit),
-                Self::Area(value) => value.nodes(visit),
-                Self::Text(value) => value.nodes(visit),
-                Self::Blank(value) => value.nodes(visit),
-                Self::Selection(value) => value.nodes(visit),
-                Self::OrderedSelection(value) => value.nodes(visit),
-                Self::Point(value) => value.nodes(visit),
-                Self::Vector(value) => value.nodes(visit),
-                Self::Frame(value) => value.nodes(visit),
-                Self::List(values) => pending.extend(values.iter_mut()),
-            }
-        }
-    }
-}
-
-fn construction_nodes<'a, K, Visitor: crate::nodes::Visit>(
-    construction: &'a mut Construction<K>,
-    pending: &mut Vec<&'a mut AnyConstruction>,
-    visit: &mut Visitor,
-) where
-    K: super::construction::ConstructionKind + 'static,
-    K::Value: crate::nodes::Nodes,
-{
-    use crate::nodes::Nodes;
-    if !visit.node(construction) {
-        return;
-    }
-    let Construction {
-        inputs,
-        after,
-        solution,
-        mode,
-        resolved,
-        resolved_in,
-    } = construction;
-    visit.construction(
-        !inputs.is_empty() || !after.is_empty(),
-        resolved,
-        resolved_in,
-    );
-    for input in inputs {
-        let ConstructionInput {
-            role,
-            reference,
-            value,
-            reversed,
-        } = input;
-        role.nodes(visit);
-        value.nodes(visit);
-        reversed.nodes(visit);
-        if let Some(reference) = reference {
-            match reference {
-                InputReference::Picks(selection) => selection.nodes(visit),
-                InputReference::Built(nested) => pending.push(nested.as_mut()),
-            }
-        }
-    }
-    after.nodes(visit);
-    solution.nodes(visit);
-    mode.nodes(visit);
-    resolved.nodes(visit);
-    resolved_in.nodes(visit);
-}
-
-impl<K> crate::nodes::Nodes for Construction<K>
-where
-    K: super::construction::ConstructionKind + 'static,
-    K::Value: crate::nodes::Nodes,
-{
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+walks!(
+    [K: super::construction::ConstructionKind<Value: crate::nodes::Nodes> + 'static]
+    Construction<K>,
+    this,
+    visit => {
         let mut pending = Vec::new();
-        construction_nodes(self, &mut pending, visit);
-        while let Some(nested) = pending.pop() {
+        construction!(this, pending, visit);
+        while let Some((way, nested)) = pending.pop() {
+            visit.resume(way);
             match nested {
-                AnyConstruction::Point(value) => construction_nodes(value, &mut pending, visit),
-                AnyConstruction::Direction(value) => {
-                    construction_nodes(value, &mut pending, visit);
-                }
-                AnyConstruction::Axis(value) => construction_nodes(value, &mut pending, visit),
-                AnyConstruction::Plane(value) => construction_nodes(value, &mut pending, visit),
-                AnyConstruction::Frame(value) => construction_nodes(value, &mut pending, visit),
-                AnyConstruction::Curve(value) => construction_nodes(value, &mut pending, visit),
+                AnyConstruction::Point(value) => construction!(value, pending, visit),
+                AnyConstruction::Direction(value) => construction!(value, pending, visit),
+                AnyConstruction::Axis(value) => construction!(value, pending, visit),
+                AnyConstruction::Plane(value) => construction!(value, pending, visit),
+                AnyConstruction::Frame(value) => construction!(value, pending, visit),
+                AnyConstruction::Curve(value) => construction!(value, pending, visit),
             }
         }
     }
-}
+);
 
 #[cfg(test)]
 mod tests {

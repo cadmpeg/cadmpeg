@@ -42,19 +42,22 @@ pub struct InstanceTarget<E> {
     pub state: Option<StateRef>,
 }
 
-impl<E: crate::nodes::Nodes> crate::nodes::Nodes for InstanceTarget<E> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        if !visit.target(&mut self.entity, &mut self.state) {
-            return;
-        }
-        let Self {
-            entity,
-            path,
-            state,
-        } = self;
-        entity.nodes(visit);
-        path.nodes(visit);
-        state.nodes(visit);
+walks!([E: crate::nodes::Entity] InstanceTarget<E>, this, visit => {
+    let Self {
+        entity,
+        path,
+        state,
+    } = this;
+    if visit.target(entity, path, state) {
+        step!(visit, "entity", entity);
+        step!(visit, "path", path);
+        step!(visit, "state", state);
+    }
+});
+
+impl crate::nodes::Entity for crate::ids::BodyId {
+    fn topology(&self) -> Option<(&str, &str)> {
+        Some(("bodies", self.as_str()))
     }
 }
 

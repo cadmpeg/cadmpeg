@@ -207,6 +207,26 @@ crate::units::named_field!(
     "source_id"
 );
 
+impl crate::nodes::Entity for PresentationItem {
+    fn topology(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Body { body } => Some(("bodies", body.as_str())),
+            Self::Face { face } => Some(("faces", face.as_str())),
+            Self::Edge { edge } => Some(("edges", edge.as_str())),
+            Self::Vertex { vertex } => Some(("vertices", vertex.as_str())),
+            Self::Point { point } => Some(("points", point.as_str())),
+            Self::Curve { curve } => Some(("curves", curve.as_str())),
+            Self::Surface { surface } => Some(("surfaces", surface.as_str())),
+            Self::Product { .. }
+            | Self::Occurrence { .. }
+            | Self::Pmi { .. }
+            | Self::Tessellation { .. }
+            | Self::PointCloud { .. }
+            | Self::Source { .. } => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::PresentationItem;

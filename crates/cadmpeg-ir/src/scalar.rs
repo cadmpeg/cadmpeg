@@ -108,11 +108,10 @@ use serde::{Deserialize, Serialize};
 #[serde(transparent)]
 pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
-impl crate::nodes::Nodes for FiniteBinary32 {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.0, visit);
-    }
-}
+walks!([] FiniteBinary32, this, visit => {
+    let Self(value) = this;
+    value.go(visit);
+});
 
 impl FiniteBinary32 {
     /// Zero in source precision.
@@ -172,11 +171,10 @@ impl From<FiniteBinary32> for FiniteReal {
 #[serde(transparent)]
 pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero")] f32);
 
-impl crate::nodes::Nodes for UnitBinary32 {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.0, visit);
-    }
-}
+walks!([] UnitBinary32, this, visit => {
+    let Self(value) = this;
+    value.go(visit);
+});
 
 impl UnitBinary32 {
     /// Admit a binary32 fraction in the closed unit interval.
@@ -304,11 +302,10 @@ macro_rules! checked_scalar {
         #[serde(transparent)]
         pub struct $name(#[serde(serialize_with = "crate::math::serialize_one_zero")] f64);
         rewrite_scalar!($name);
-        impl crate::nodes::Nodes for $name {
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                crate::nodes::Nodes::nodes(&mut self.0, visit);
-            }
-        }
+        walks!([] $name, this, visit => {
+            let Self(value) = this;
+            value.go(visit);
+        });
 
         impl $name {
             /// Admits a value within the scalar's domain.

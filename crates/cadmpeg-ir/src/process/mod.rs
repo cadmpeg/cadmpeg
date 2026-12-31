@@ -127,14 +127,12 @@ pub struct ProcessConstruction<K: ConstructionKind> {
     pub construction: Construction<K>,
 }
 
-impl<T: crate::nodes::Nodes> crate::nodes::Nodes for Choice<T> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        let Self { value, parameters } = self;
-        visit.choice(value, parameters);
-        value.nodes(visit);
-        parameters.nodes(visit);
-    }
-}
+walks!([T: crate::nodes::Nodes] Choice<T>, this, visit => {
+    let Self { value, parameters } = this;
+    visit.choice(value, parameters);
+    step!(visit, "value", value);
+    step!(visit, "parameters", parameters);
+});
 
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
 cadmpeg_core::named_optional_field!(deserialize_workpiece, u32, "workpiece");

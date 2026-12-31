@@ -164,7 +164,7 @@ pub mod kinds {
             #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
             #[cfg_attr(feature = "schema", derive(JsonSchema))]
             pub struct $name;
-            impl crate::nodes::Nodes for $name { fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {} }
+            walks!([] $name, this, visit => {});
 
             impl super::sealed::Sealed for $name {}
             impl ConstructionKind for $name {

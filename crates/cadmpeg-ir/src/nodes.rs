@@ -7,8 +7,15 @@
 //! the numbers, the identities, or a record of one type.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
 
-/// What a walk takes. Each method takes nothing unless the visitor states it.
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::ids::Identity;
+
+/// What a changing walk takes. Each method takes nothing unless the visitor
+/// states it.
 pub(crate) trait Visit: Sized {
     /// Whether the walk visits the keys of maps and the members of sets, and
     /// so takes each apart and builds it again.
@@ -21,6 +28,11 @@ pub(crate) trait Visit: Sized {
     /// The text of a typed identity.
     fn id(&mut self, _: &str) {}
 
+    /// A typed identity that the visitor can replace.
+    fn identity(&mut self, identity: &mut Identity) {
+        self.id(identity.as_str());
+    }
+
     /// A record, before its fields. `false` where the visitor walked them or
     /// leaves them out.
     fn node<T: Nodes>(&mut self, _: &mut T) -> bool {
@@ -28,7 +40,12 @@ pub(crate) trait Visit: Sized {
     }
 
     /// An instance target, by its parts. `false` as for [`Visit::node`].
-    fn target<E: Nodes, S: Nodes>(&mut self, _: &mut E, _: &mut Option<S>) -> bool {
+    fn target<E: Entity, P: Nodes, S: Nodes>(
+        &mut self,
+        _: &mut E,
+        _: &mut Option<P>,
+        _: &mut Option<S>,
+    ) -> bool {
         true
     }
 
@@ -45,16 +62,115 @@ pub(crate) trait Visit: Sized {
         _: &mut BTreeMap<K, T>,
     ) {
     }
+
+    /// The hooks of [`Look`] that a walk written once for both forms calls.
+    fn dimension(&mut self, _: &'static str, _: &'static str, _: &dyn Fn() -> Option<Value>) {}
+    fn enter(&mut self, _: &dyn Display) {}
+    fn leave(&mut self) {}
+    fn mark(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn resume(&mut self, _: Vec<String>) {}
+}
+
+/// What a reading walk takes: the hooks of [`Visit`] over a borrowed value,
+/// and the way from the record to each value.
+pub(crate) trait Look: Sized {
+    fn id(&mut self, _: &str) {}
+
+    fn identity(&mut self, identity: &Identity) {
+        self.id(identity.as_str());
+    }
+
+    fn node<T: Nodes>(&mut self, _: &T) -> bool {
+        true
+    }
+
+    fn target<E: Entity, P: Nodes, S: Nodes>(
+        &mut self,
+        _: &E,
+        _: &Option<P>,
+        _: &Option<S>,
+    ) -> bool {
+        true
+    }
+
+    fn choice<T: Nodes, P: Nodes + Ord>(&mut self, _: &Option<T>, _: &BTreeSet<P>) {}
+
+    fn construction<K: Nodes + Ord + Clone, T: Nodes>(
+        &mut self,
+        _cached: bool,
+        _: &Option<T>,
+        _: &BTreeMap<K, T>,
+    ) {
+    }
+
+    /// A dimension: what its literal measures, the arm, and the arm's value.
+    fn dimension(&mut self, _: &'static str, _: &'static str, _: &dyn Fn() -> Option<Value>) {}
+
+    /// A field, variant, index, or map key on the way to the next value.
+    fn enter(&mut self, _: &dyn Display) {}
+
+    fn leave(&mut self) {}
+
+    /// The way to the value at hand, for a walk that takes it up again.
+    fn mark(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn resume(&mut self, _: Vec<String>) {}
 }
 
 /// A value of a document.
 pub(crate) trait Nodes: 'static {
-    /// Walks what the value holds.
+    /// Walks what the value holds, to change it.
     fn fields<V: Visit>(&mut self, visit: &mut V);
+
+    /// Walks what the value holds, to read it.
+    fn look_fields<L: Look>(&self, look: &mut L);
 
     /// Shows the value to `visit`, then walks what it holds.
     fn nodes<V: Visit>(&mut self, visit: &mut V) {
         self.fields(visit);
+    }
+
+    /// Shows the value to `look`, then walks what it holds.
+    fn look<L: Look>(&self, look: &mut L) {
+        self.look_fields(look);
+    }
+
+    /// The text of the value as a map key.
+    fn key(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// What a reading walk of the model arenas does with each record.
+pub(crate) trait RecordLook {
+    fn record<T: Nodes>(&mut self, id: &str, record: &T);
+}
+
+/// An entity that an instance target names.
+pub(crate) trait Entity: Nodes + Clone + Serialize {
+    /// The arena and the id of the topology or geometry record that the value
+    /// names.
+    fn topology(&self) -> Option<(&str, &str)>;
+}
+
+/// The step of a walk that is written once: `&mut T` changes, `&T` reads.
+pub(crate) trait Go<V> {
+    fn go(self, visit: &mut V);
+}
+
+impl<T: Nodes + ?Sized, V: Visit> Go<V> for &mut T {
+    fn go(self, visit: &mut V) {
+        self.nodes(visit);
+    }
+}
+
+impl<T: Nodes + ?Sized, L: Look> Go<L> for &T {
+    fn go(self, look: &mut L) {
+        self.look(look);
     }
 }
 
@@ -92,6 +208,7 @@ macro_rules! leaves {
         $(
             impl Nodes for $ty {
                 fn fields<V: Visit>(&mut self, _: &mut V) {}
+                fn look_fields<L: Look>(&self, _: &mut L) {}
             }
         )*
     };
@@ -110,7 +227,6 @@ leaves!(
     i32,
     i64,
     isize,
-    String,
     (),
     std::num::NonZeroU32,
     std::num::NonZeroU64,
@@ -119,40 +235,53 @@ leaves!(
     std::num::NonZeroI64,
     cadmpeg_core::decode::ArenaClass,
     cadmpeg_core::text::CodecId,
-    cadmpeg_core::text::NonBlankString,
 );
+
+impl Nodes for String {
+    fn fields<V: Visit>(&mut self, _: &mut V) {}
+    fn look_fields<L: Look>(&self, _: &mut L) {}
+    fn key(&self) -> Option<&str> {
+        Some(self)
+    }
+}
+
+impl Nodes for cadmpeg_core::text::NonBlankString {
+    fn fields<V: Visit>(&mut self, _: &mut V) {}
+    fn look_fields<L: Look>(&self, _: &mut L) {}
+    fn key(&self) -> Option<&str> {
+        Some(self.as_str())
+    }
+}
 
 impl Nodes for f32 {
     fn fields<V: Visit>(&mut self, visit: &mut V) {
         visit.f32(self);
     }
+    fn look_fields<L: Look>(&self, _: &mut L) {}
 }
 
 impl Nodes for f64 {
     fn fields<V: Visit>(&mut self, visit: &mut V) {
         visit.f64(self);
     }
+    fn look_fields<L: Look>(&self, _: &mut L) {}
 }
 
-impl Nodes for crate::math::Point2 {
-    fn fields<V: Visit>(&mut self, visit: &mut V) {
-        let Self { u, v } = self;
-        u.nodes(visit);
-        v.nodes(visit);
-    }
-}
+walks!([] crate::math::Point2, this, visit => {
+    let Self { u, v } = this;
+    step!(visit, "u", u);
+    step!(visit, "v", v);
+});
 
 macro_rules! spatial {
     ($($ty:ty),* $(,)?) => {
         $(
-            impl Nodes for $ty {
-                fn fields<V: Visit>(&mut self, visit: &mut V) {
-                    let Self { x, y, z } = self;
-                    x.nodes(visit);
-                    y.nodes(visit);
-                    z.nodes(visit);
-                }
-            }
+            walks!([] $ty, this, visit => {
+                let Self { x, y, z } = this;
+                step!(visit, "x", x);
+                step!(visit, "y", y);
+                step!(visit, "z", z);
+            });
         )*
     };
 }
@@ -176,6 +305,18 @@ impl<K: Nodes + Ord, V: Nodes> Nodes for BTreeMap<K, V> {
             }
         }
     }
+
+    fn look_fields<L: Look>(&self, look: &mut L) {
+        for (index, (key, value)) in self.iter().enumerate() {
+            match key.key() {
+                Some(text) => look.enter(&text),
+                None => look.enter(&index),
+            }
+            key.look(look);
+            value.look(look);
+            look.leave();
+        }
+    }
 }
 
 impl<T: Nodes + Ord> Nodes for BTreeSet<T> {
@@ -190,6 +331,12 @@ impl<T: Nodes + Ord> Nodes for BTreeSet<T> {
                 .collect();
         }
     }
+
+    fn look_fields<L: Look>(&self, look: &mut L) {
+        for (index, member) in self.iter().enumerate() {
+            step!(look, index, member);
+        }
+    }
 }
 
 macro_rules! tuples {
@@ -197,6 +344,10 @@ macro_rules! tuples {
         impl<$($type: Nodes),+> Nodes for ($($type,)+) {
             fn fields<V: Visit>(&mut self, visit: &mut V) {
                 $(self.$index.nodes(visit);)+
+            }
+
+            fn look_fields<L: Look>(&self, look: &mut L) {
+                $(step!(look, $index, &self.$index);)+
             }
         }
     };
@@ -206,21 +357,24 @@ tuples!(A: 0, B: 1);
 tuples!(A: 0, B: 1, C: 2);
 tuples!(A: 0, B: 1, C: 2, D: 3);
 
-impl<T: Nodes> Nodes for Option<T> {
-    fn fields<V: Visit>(&mut self, visit: &mut V) {
-        if let Some(value) = self {
-            value.nodes(visit);
-        }
+walks!([T: Nodes] Option<T>, this, visit => {
+    if let Some(value) = this {
+        value.go(visit);
     }
+});
+
+macro_rules! list {
+    ([$($generics:tt)*] $ty:ty) => {
+        walks!([$($generics)*] $ty, this, visit => {
+            for (index, value) in this.into_iter().enumerate() {
+                step!(visit, index, value);
+            }
+        });
+    };
 }
 
-impl<T: Nodes> Nodes for Vec<T> {
-    fn fields<V: Visit>(&mut self, visit: &mut V) {
-        for value in self {
-            value.nodes(visit);
-        }
-    }
-}
+list!([T: Nodes] Vec<T>);
+list!([T: Nodes, const N: usize] [T; N]);
 
 impl<T: Nodes> Nodes for [T] {
     fn fields<V: Visit>(&mut self, visit: &mut V) {
@@ -228,12 +382,10 @@ impl<T: Nodes> Nodes for [T] {
             value.nodes(visit);
         }
     }
-}
 
-impl<T: Nodes, const N: usize> Nodes for [T; N] {
-    fn fields<V: Visit>(&mut self, visit: &mut V) {
-        for value in self {
-            value.nodes(visit);
+    fn look_fields<L: Look>(&self, look: &mut L) {
+        for (index, value) in self.iter().enumerate() {
+            step!(look, index, value);
         }
     }
 }
@@ -241,6 +393,10 @@ impl<T: Nodes, const N: usize> Nodes for [T; N] {
 impl<T: Nodes + ?Sized> Nodes for Box<T> {
     fn fields<V: Visit>(&mut self, visit: &mut V) {
         (**self).nodes(visit);
+    }
+
+    fn look_fields<L: Look>(&self, look: &mut L) {
+        (**self).look(look);
     }
 }
 

@@ -1697,11 +1697,10 @@ impl std::fmt::Debug for PcurveNurbs {
     }
 }
 
-impl crate::nodes::Nodes for PcurveNurbs {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.0, visit);
-    }
-}
+walks!([] PcurveNurbs, this, visit => {
+    let Self(value) = this;
+    value.go(visit);
+});
 
 #[cfg(feature = "schema")]
 impl JsonSchema for PcurveNurbs {

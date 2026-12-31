@@ -125,11 +125,14 @@ fn check_typed_references_impl<'s, 'a: 's>(
         cadmpeg_ir::design::refs::StateRef,
     )> = Vec::new();
     cadmpeg_ir::normalize::states::each_target_entity(&ir.model, |owner, entity, _, state| {
-        if let (Some((kind, arena, id)), Some(state)) = (topology_target(entity), state) {
-            state_targets.push((owner.to_owned(), kind, arena, id.to_owned(), state.clone()));
+        let (Some((arena, id)), Some(state)) = (entity, state) else {
+            return;
+        };
+        if let Some(kind) = topology_kind(arena) {
+            let (owner, id, state) = (owner.to_owned(), id.to_owned(), state.clone());
+            state_targets.push((owner, kind, arena, id, state));
         }
-    })
-    .map_err(cadmpeg_core::CodecError::malformed)?;
+    });
     for mesh in &ir.model.tessellations {
         if let (Some(state), cadmpeg_ir::tessellation::Meshed::Body { body, faces }) =
             (&mesh.state, &mesh.of)
@@ -437,49 +440,26 @@ fn check_arena_threshold<T: EntitySchema + Sync>(
     Ok(())
 }
 
-fn topology_target(entity: &serde_json::Value) -> Option<(EntityKind, &'static str, &str)> {
-    let kind_name = entity.get("kind")?.as_str()?;
-    let target_kind = |name: &str| -> Option<(EntityKind, &'static str)> {
-        match name {
-            "body" | "bodies" => Some((EntityKind::Body, "bodies")),
-            "region" | "regions" => Some((EntityKind::Region, "regions")),
-            "shell" | "shells" => Some((EntityKind::Shell, "shells")),
-            "face" | "faces" => Some((EntityKind::Face, "faces")),
-            "loop" | "loops" => Some((EntityKind::Loop, "loops")),
-            "coedge" | "coedges" => Some((EntityKind::Coedge, "coedges")),
-            "edge" | "edges" => Some((EntityKind::Edge, "edges")),
-            "vertex" | "vertices" => Some((EntityKind::Vertex, "vertices")),
-            "point" | "points" => Some((EntityKind::Point, "points")),
-            "surface" | "surfaces" => Some((EntityKind::Surface, "surfaces")),
-            "curve" | "curves" => Some((EntityKind::Curve, "curves")),
-            "subd" | "subds" => Some((EntityKind::SubdSurface, "subds")),
-            "pcurve" | "pcurves" => Some((EntityKind::Pcurve, "pcurves")),
-            "procedural_surface" | "procedural_surfaces" => {
-                Some((EntityKind::ProceduralSurface, "procedural_surfaces"))
-            }
-            "procedural_curve" | "procedural_curves" => {
-                Some((EntityKind::ProceduralCurve, "procedural_curves"))
-            }
-            _ => None,
-        }
-    };
-    if let Some((kind, arena)) = target_kind(kind_name) {
-        return Some((
-            kind,
-            arena,
-            entity
-                .get("value")
-                .and_then(serde_json::Value::as_str)
-                .or_else(|| entity.get(kind_name).and_then(serde_json::Value::as_str))?,
-        ));
+/// The kind of the records of a topology or geometry arena.
+fn topology_kind(arena: &str) -> Option<EntityKind> {
+    match arena {
+        "bodies" => Some(EntityKind::Body),
+        "regions" => Some(EntityKind::Region),
+        "shells" => Some(EntityKind::Shell),
+        "faces" => Some(EntityKind::Face),
+        "loops" => Some(EntityKind::Loop),
+        "coedges" => Some(EntityKind::Coedge),
+        "edges" => Some(EntityKind::Edge),
+        "vertices" => Some(EntityKind::Vertex),
+        "points" => Some(EntityKind::Point),
+        "surfaces" => Some(EntityKind::Surface),
+        "curves" => Some(EntityKind::Curve),
+        "subds" => Some(EntityKind::SubdSurface),
+        "pcurves" => Some(EntityKind::Pcurve),
+        "procedural_surfaces" => Some(EntityKind::ProceduralSurface),
+        "procedural_curves" => Some(EntityKind::ProceduralCurve),
+        _ => None,
     }
-    if kind_name == "record" {
-        let value = entity.get("value")?;
-        let arena_name = value.get("arena")?.as_str()?;
-        let (kind, arena) = target_kind(arena_name)?;
-        return Some((kind, arena, value.get("id")?.as_str()?));
-    }
-    None
 }
 
 #[cfg(test)]

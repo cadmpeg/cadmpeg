@@ -2,28 +2,49 @@
 //! What a CADIR record states about itself: its arena, and the walks over its
 //! identities and numbers, which `#[derive(Identities)]` fills in.
 
-macro_rules! nodes_wrapper {
-    ($type:ty) => {
-        impl crate::nodes::Nodes for $type {
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                let Self(value) = self;
-                crate::nodes::Nodes::nodes(value, visit);
-            }
+/// Walks one value that the way to it names.
+macro_rules! step {
+    ($visit:ident, $name:expr, $value:expr) => {{
+        $visit.enter(&$name);
+        crate::nodes::Go::go($value, $visit);
+        $visit.leave();
+    }};
+}
+
+/// Both walks of a type from one listing of its fields. `shown` also shows
+/// the value to the visitor.
+macro_rules! walks {
+    (@both $this:ident, $visit:ident => $body:block) => {
+        #[allow(unused_variables)]
+        fn fields<Visitor: crate::nodes::Visit>(&mut self, $visit: &mut Visitor) {
+            #[allow(unused_imports)]
+            use crate::nodes::Visit as _;
+            let $this = self;
+            $body
+        }
+
+        #[allow(unused_variables)]
+        fn look_fields<Looker: crate::nodes::Look>(&self, $visit: &mut Looker) {
+            #[allow(unused_imports)]
+            use crate::nodes::Look as _;
+            let $this = self;
+            $body
+        }
+    };
+    (shown [$($generics:tt)*] $ty:ty, $this:ident, $visit:ident => $body:block) => {
+        impl<$($generics)*> crate::nodes::Nodes for $ty {
+            shown_node!();
+            walks!(@both $this, $visit => $body);
+        }
+    };
+    ([$($generics:tt)*] $ty:ty, $this:ident, $visit:ident => $body:block) => {
+        impl<$($generics)*> crate::nodes::Nodes for $ty {
+            walks!(@both $this, $visit => $body);
         }
     };
 }
 
-macro_rules! nodes_record {
-    ($type:ty; {$($field:ident),* $(,)?}) => {
-        impl crate::nodes::Nodes for $type {
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                let Self { $($field),* } = self;
-                $(crate::nodes::Nodes::nodes($field, visit);)*
-            }
-        }
-    };
-}
-
+/// Shows a record to the visitor before the walk of its fields.
 macro_rules! shown_node {
     () => {
         fn nodes<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
@@ -31,6 +52,30 @@ macro_rules! shown_node {
                 crate::nodes::Nodes::fields(self, visit);
             }
         }
+
+        fn look<Looker: crate::nodes::Look>(&self, look: &mut Looker) {
+            if look.node(self) {
+                crate::nodes::Nodes::look_fields(self, look);
+            }
+        }
+    };
+}
+
+macro_rules! nodes_wrapper {
+    ($type:ty) => {
+        walks!([] $type, this, visit => {
+            let Self(value) = this;
+            value.go(visit);
+        });
+    };
+}
+
+macro_rules! nodes_record {
+    ($type:ty; {$($field:ident),* $(,)?}) => {
+        walks!([] $type, this, visit => {
+            let Self { $($field),* } = this;
+            $(step!(visit, stringify!($field), $field);)*
+        });
     };
 }
 
@@ -257,40 +302,25 @@ macro_rules! rewrite_record_identity {
 
 macro_rules! rewrite_record {
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}; literal {$($literal:ident),* $(,)?}) => {
-        impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
-            shown_node!();
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                // discarded-value: a type without fields leaves `visit` unused.
-                let _ = &visit;
-                let Self {$($field,)* $($literal,)*} = self;
-                $(crate::nodes::Nodes::nodes($field, visit);)*
-                $(crate::nodes::Nodes::nodes($literal, visit);)*
-            }
-        }
+        walks!(shown [$($generic: crate::nodes::Nodes $(+ $bound)?),*] $type, this, visit => {
+                let Self {$($field,)* $($literal,)*} = this;
+                $(step!(visit, stringify!($field), $field);)*
+                $(step!(visit, stringify!($literal), $literal);)*
+        });
         rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; {$($field),*}; literal {$($literal),*});
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {$($field:ident),* $(,)?}) => {
-        impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
-            shown_node!();
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                // discarded-value: a type without fields leaves `visit` unused.
-                let _ = &visit;
-                let Self {$($field),*} = self;
-                $(crate::nodes::Nodes::nodes($field, visit);)*
-            }
-        }
+        walks!(shown [$($generic: crate::nodes::Nodes $(+ $bound)?),*] $type, this, visit => {
+                let Self {$($field),*} = this;
+                $(step!(visit, stringify!($field), $field);)*
+        });
         rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; {$($field),*});
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; ($($field:ident),* $(,)?)) => {
-        impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
-            shown_node!();
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                // discarded-value: a type without fields leaves `visit` unused.
-                let _ = &visit;
-                let Self($($field),*) = self;
-                $(crate::nodes::Nodes::nodes($field, visit);)*
-            }
-        }
+        walks!(shown [$($generic: crate::nodes::Nodes $(+ $bound)?),*] $type, this, visit => {
+                let Self($($field),*) = this;
+                $($field.go(visit);)*
+        });
         rewrite_record_identity!($type, [$($generic $(: $bound)?),*]; ($($field),*));
     };
 }
@@ -341,28 +371,22 @@ macro_rules! rewrite_enum_identity {
 
 macro_rules! rewrite_enum {
     ($type:ty, []; {$($variant:ident),* $(,)?}) => {
-        impl crate::nodes::Nodes for $type {
-            shown_node!();
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) { match self { $(Self::$variant => {},)* } }
-        }
+        walks!(shown [] $type, this, visit => { match this { $(Self::$variant => {},)* } });
         rewrite_enum_identity!($type, []; {$($variant),*});
     };
     ($type:ty, [$($generic:ident $(: $bound:path)?),*]; {
         $($variant:ident $(($($tuple:ident),*))? $({$($field:ident),*})?),* $(,)?
     }) => {
-        impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
-            shown_node!();
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                // discarded-value: a type without fields leaves `visit` unused.
-                let _ = &visit;
-                match self {
-                    $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
-                        $($(crate::nodes::Nodes::nodes($tuple, visit);)*)?
-                        $($(crate::nodes::Nodes::nodes($field, visit);)*)?
-                    },)*
-                }
+        walks!(shown [$($generic: crate::nodes::Nodes $(+ $bound)?),*] $type, this, visit => {
+            match this {
+                $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
+                    visit.enter(&stringify!($variant));
+                    $($($tuple.go(visit);)*)?
+                    $($(step!(visit, stringify!($field), $field);)*)?
+                    visit.leave();
+                },)*
             }
-        }
+        });
         rewrite_enum_identity!($type, [$($generic $(: $bound)?),*]; {
             $($variant $(($($tuple),*))? $({$($field),*})?),*
         });

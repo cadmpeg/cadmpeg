@@ -1080,11 +1080,10 @@ macro_rules! checked_feature_geometry {
         #[serde(transparent)]
         pub struct $name($raw);
         rewrite_scalar!($name);
-        impl crate::nodes::Nodes for $name {
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                crate::nodes::Nodes::nodes(&mut self.0, visit);
-            }
-        }
+        walks!([] $name, this, visit => {
+            let Self(value) = this;
+            value.go(visit);
+        });
 
         impl $name {
             /// Admit a value that satisfies the feature geometry bounds.
@@ -1699,11 +1698,10 @@ impl UnitCosine {
 macro_rules! nodes_tuple {
     ($($name:ty),* $(,)?) => {
         $(
-            impl crate::nodes::Nodes for $name {
-                fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-                    crate::nodes::Nodes::nodes(&mut self.0, visit);
-                }
-            }
+            walks!([] $name, this, visit => {
+                let Self(value) = this;
+                value.go(visit);
+            });
         )*
     };
 }
@@ -1717,17 +1715,15 @@ nodes_tuple!(
     NondegenerateImageBounds
 );
 
-impl<const N: usize> crate::nodes::Nodes for FiniteVector<N> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.0, visit);
-    }
-}
+walks!([const N: usize] FiniteVector<N>, this, visit => {
+    let Self(value) = this;
+    value.go(visit);
+});
 
-impl<const N: usize> crate::nodes::Nodes for NonzeroVector<N> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.0, visit);
-    }
-}
+walks!([const N: usize] NonzeroVector<N>, this, visit => {
+    let Self(value) = this;
+    value.go(visit);
+});
 
 #[cfg(test)]
 mod tests {

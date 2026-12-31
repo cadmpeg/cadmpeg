@@ -422,6 +422,15 @@ macro_rules! declare_model {
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
+            /// Shows each record of each arena, with its id.
+            pub(crate) fn each_record(&self, visit: &mut impl crate::nodes::RecordLook) {
+                $(
+                    for record in &self.$field {
+                        visit.record(crate::schema::ArenaRecord::record_identity(record), record);
+                    }
+                )*
+            }
+
             declare_home_merge!("model");
 
             /// Snapshots the `Model` arenas a design projection can mutate.
@@ -1354,28 +1363,26 @@ pub struct CadIr {
     pub native: Native,
 }
 
-impl crate::nodes::Nodes for CadIr {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        let Self {
-            fragment: _,
-            scope: _,
-            omitted: _,
-            source: _,
-            tolerances,
-            up_axis: _,
-            geometry,
-            model,
-            design,
-            process,
-            native: _,
-        } = self;
-        crate::nodes::Nodes::nodes(tolerances, visit);
-        crate::nodes::Nodes::nodes(geometry, visit);
-        crate::nodes::Nodes::nodes(model, visit);
-        crate::nodes::Nodes::nodes(design, visit);
-        crate::nodes::Nodes::nodes(process, visit);
-    }
-}
+walks!([] CadIr, this, visit => {
+    let Self {
+        fragment: _,
+        scope: _,
+        omitted: _,
+        source: _,
+        tolerances,
+        up_axis: _,
+        geometry,
+        model,
+        design,
+        process,
+        native: _,
+    } = this;
+    step!(visit, "tolerances", tolerances);
+    step!(visit, "geometry", geometry);
+    step!(visit, "model", model);
+    step!(visit, "design", design);
+    step!(visit, "process", process);
+});
 
 /// A breach of the scope rules of §2.1, the detail of a part 10 finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

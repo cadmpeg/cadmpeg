@@ -143,5 +143,20 @@ pub struct SolverSettings {
 
 entity_schema!(SolverSettings, SolverSettings);
 
+impl crate::nodes::Entity for SolverTarget {
+    fn topology(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Body { body } => Some(("bodies", body.as_str())),
+            Self::Scene { .. }
+            | Self::Occurrence { .. }
+            | Self::Definition { .. }
+            | Self::Collider { .. }
+            | Self::Joint { .. }
+            | Self::PhysicalMaterial { .. }
+            | Self::Articulation { .. } => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

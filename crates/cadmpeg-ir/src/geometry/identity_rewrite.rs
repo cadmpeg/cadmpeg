@@ -36,19 +36,19 @@ impl<
     }
 }
 
-impl crate::nodes::Nodes for HelixSurfaceProfile {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        match self {
-            Self::Circle(value) => crate::nodes::Nodes::nodes(value, visit),
-            Self::Line(value) => crate::nodes::Nodes::nodes(value, visit),
-        }
+walks!([] HelixSurfaceProfile, this, visit => {
+    match this {
+        Self::Circle(value) => value.go(visit),
+        Self::Line(value) => value.go(visit),
     }
-}
+});
 
-impl<const N: usize, R: crate::nodes::Nodes, V: crate::nodes::Nodes> crate::nodes::Nodes
-    for super::lofts::CompoundLoftScales<N, R, V>
-{
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.0, visit);
+walks!(
+    [const N: usize, R: crate::nodes::Nodes, V: crate::nodes::Nodes]
+    super::lofts::CompoundLoftScales<N, R, V>,
+    this,
+    visit => {
+        let super::lofts::CompoundLoftScales(value) = this;
+        value.go(visit);
     }
-}
+);

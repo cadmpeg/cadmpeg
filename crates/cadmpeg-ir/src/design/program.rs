@@ -123,28 +123,34 @@ pub enum Statement {
     },
 }
 
-impl crate::nodes::Nodes for Statement {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        let mut pending = vec![self];
-        while let Some(statement) = pending.pop() {
-            match statement {
-                Self::Assign { target, value } => {
-                    target.nodes(visit);
-                    value.nodes(visit);
-                }
-                Self::If {
-                    condition,
-                    then,
-                    otherwise,
-                } => {
-                    condition.nodes(visit);
-                    pending.extend(then.iter_mut());
-                    pending.extend(otherwise.iter_mut());
+walks!([] Statement, this, visit => {
+    let mut pending = vec![(visit.mark(), this)];
+    while let Some((way, statement)) = pending.pop() {
+        visit.resume(way);
+        match statement {
+            Self::Assign { target, value } => {
+                step!(visit, "target", target);
+                step!(visit, "value", value);
+            }
+            Self::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                step!(visit, "condition", condition);
+                for (name, list) in [("then", then), ("otherwise", otherwise)] {
+                    for (index, statement) in list.into_iter().enumerate() {
+                        visit.enter(&name);
+                        visit.enter(&index);
+                        pending.push((visit.mark(), statement));
+                        visit.leave();
+                        visit.leave();
+                    }
                 }
             }
         }
     }
-}
+});
 
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_owner<T>, T, "owner");

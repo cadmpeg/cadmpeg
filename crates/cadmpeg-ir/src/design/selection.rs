@@ -96,11 +96,10 @@ pub struct Members<T, O> {
     order: PhantomData<O>,
 }
 
-impl<T: crate::nodes::Nodes, O: 'static> crate::nodes::Nodes for Members<T, O> {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.items, visit);
-    }
-}
+walks!([T: crate::nodes::Nodes, O: 'static] Members<T, O>, this, visit => {
+    let Self { items, order: _ } = this;
+    items.go(visit);
+});
 
 impl<T, O> Default for Members<T, O> {
     fn default() -> Self {

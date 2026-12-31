@@ -3,8 +3,6 @@
 
 use crate::native::unknown::RawRetainedBytes;
 
-impl crate::nodes::Nodes for RawRetainedBytes {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
-}
+walks!([] RawRetainedBytes, this, visit => {});
 
 rewrite_scalar!(RawRetainedBytes);

@@ -267,9 +267,7 @@ pub trait SketchSpace: sealed::Sealed + PartialEq {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Planar;
-impl crate::nodes::Nodes for Planar {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
-}
+walks!([] Planar, this, visit => {});
 
 impl SketchSpace for Planar {
     type Sketch = SketchId;
@@ -284,9 +282,7 @@ impl SketchSpace for Planar {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub struct Spatial;
-impl crate::nodes::Nodes for Spatial {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
-}
+walks!([] Spatial, this, visit => {});
 
 impl SketchSpace for Spatial {
     type Sketch = SpatialSketchId;

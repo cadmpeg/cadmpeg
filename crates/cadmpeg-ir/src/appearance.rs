@@ -533,6 +533,26 @@ impl AppearanceBinding {
     }
 }
 
+impl crate::nodes::Entity for AppearanceTarget {
+    fn topology(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Body(id) => Some(("bodies", id.as_str())),
+            Self::Face(id) => Some(("faces", id.as_str())),
+            Self::Edge(id) => Some(("edges", id.as_str())),
+            Self::Vertex(id) => Some(("vertices", id.as_str())),
+            Self::Surface(id) => Some(("surfaces", id.as_str())),
+            Self::Curve(id) => Some(("curves", id.as_str())),
+            Self::Point(id) => Some(("points", id.as_str())),
+            Self::Record { arena, id } => Some((arena.as_str(), id.as_str())),
+            Self::Occurrence(_)
+            | Self::Definition(_)
+            | Self::Tessellation(_)
+            | Self::TriangleGroup { .. }
+            | Self::Unresolved => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

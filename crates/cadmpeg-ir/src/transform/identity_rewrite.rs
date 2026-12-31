@@ -3,14 +3,12 @@
 
 use super::{Transform, Transform2};
 
-impl crate::nodes::Nodes for Transform2 {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.rows, visit);
-    }
-}
+walks!([] Transform2, this, visit => {
+    let Self { rows } = this;
+    step!(visit, "rows", rows);
+});
 
-impl crate::nodes::Nodes for Transform {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.rows, visit);
-    }
-}
+walks!([] Transform, this, visit => {
+    let Self { rows } = this;
+    step!(visit, "rows", rows);
+});

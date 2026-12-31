@@ -416,6 +416,15 @@ pub struct PhysicsScene {
 
 entity_schema!(PhysicsScene, PhysicsScene);
 
+impl crate::nodes::Entity for PhysicsTarget {
+    fn topology(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Body { body } => Some(("bodies", body.as_str())),
+            Self::Occurrence { .. } | Self::Definition { .. } => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

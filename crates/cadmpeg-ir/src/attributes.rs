@@ -227,6 +227,35 @@ pub struct SourceAttribute {
 
 entity_schema!(SourceAttribute, SourceAttribute);
 
+impl crate::nodes::Entity for AttributeTarget {
+    fn topology(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::Body(id) => Some(("bodies", id.as_str())),
+            Self::Face(id) => Some(("faces", id.as_str())),
+            Self::Shell(id) => Some(("shells", id.as_str())),
+            Self::Loop(id) => Some(("loops", id.as_str())),
+            Self::Coedge(id) => Some(("coedges", id.as_str())),
+            Self::Edge(id) => Some(("edges", id.as_str())),
+            Self::Vertex(id) => Some(("vertices", id.as_str())),
+            Self::Region(id) => Some(("regions", id.as_str())),
+            Self::Surface(id) => Some(("surfaces", id.as_str())),
+            Self::Curve(id) => Some(("curves", id.as_str())),
+            Self::Point(id) => Some(("points", id.as_str())),
+            Self::Record { arena, id } => Some((arena.as_str(), id.as_str())),
+            Self::Feature(_)
+            | Self::Sketch(_)
+            | Self::Parameter(_)
+            | Self::ProductDefinition(_)
+            | Self::Occurrence(_)
+            | Self::Tessellation(_)
+            | Self::Pmi(_)
+            | Self::Drawing(_)
+            | Self::Configuration(_)
+            | Self::Document => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::AttributeTarget;

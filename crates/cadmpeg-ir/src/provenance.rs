@@ -77,14 +77,12 @@ impl SourceMeta {
     }
 }
 
-impl crate::nodes::Nodes for SourceMeta {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {
-        let Self {
-            identity: _,
-            attributes: _,
-        } = self;
-    }
-}
+walks!([] SourceMeta, this, visit => {
+    let Self {
+        identity: _,
+        attributes: _,
+    } = this;
+});
 
 /// Whether source geometry is a standalone object or a support of another object.
 /// Supports retain their mathematics when their owner cannot be projected; writers

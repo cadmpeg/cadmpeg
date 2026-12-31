@@ -281,12 +281,11 @@ impl TryFrom<LegacyCacheWire> for LegacyCache {
     }
 }
 
-impl crate::nodes::Nodes for LegacyCache {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
-        crate::nodes::Nodes::nodes(&mut self.fit_tolerance, visit);
-        crate::nodes::Nodes::nodes(&mut self.stated_fit_tolerance, visit);
-    }
-}
+walks!([] LegacyCache, this, visit => {
+    let Self { fit_tolerance, stated_fit_tolerance } = this;
+    step!(visit, "fit_tolerance", fit_tolerance);
+    step!(visit, "stated_fit_tolerance", stated_fit_tolerance);
+});
 
 impl LegacyCache {
     /// A legacy cache with this fit tolerance.
