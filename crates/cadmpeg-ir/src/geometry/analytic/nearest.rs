@@ -266,14 +266,20 @@ impl RevolvedForm {
             }
         }
         let foot = self.meridian_foot(height, across, nappe);
-        let center = self.origin.translated(self.z, foot.height);
-        FinitePoint3::new(if across > 0.0 {
-            center.translated(radial, foot.across / across)
+        // The foot is a correction of `point`, so that an origin far from the
+        // point adds no rounding to it.
+        let share = if across > 0.0 {
+            (foot.across - across) / across
         } else if foot.across == 0.0 {
-            center
+            -1.0
         } else {
             return None;
-        })
+        };
+        FinitePoint3::new(
+            point
+                .translated(self.z, foot.height - height)
+                .translated(radial, share),
+        )
     }
 
     fn normal_at(&self, point: Point3) -> Option<UnitVector3> {
@@ -508,6 +514,22 @@ mod tests {
                 "{point:?}: {distance}"
             );
         }
+    }
+
+    #[test]
+    fn a_far_origin_adds_no_rounding_to_a_foot_on_a_cylinder() {
+        let cylinder = SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(-499_999.9995, 123.5, 152.5),
+                Vector3::new(-1.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                7.0,
+            )
+            .expect("cylinder"),
+        );
+        let point = Point3::new(4.898_004_314_708_623, 115.5, 152.5);
+        let foot = cylinder.foot(point, None).unwrap().get();
+        assert!(foot.distance(Point3::new(point.x, 116.5, 152.5)) <= 1.0e-13);
     }
 
     #[test]
