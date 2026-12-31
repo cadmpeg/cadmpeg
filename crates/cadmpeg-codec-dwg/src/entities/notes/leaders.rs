@@ -556,7 +556,6 @@ pub(crate) fn emit_leader(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    ann.name = Some("LEADER".to_owned());
     insert_opt(
         &mut ann.source_settings,
         "dwg:annot_type",
@@ -662,7 +661,6 @@ pub(crate) fn emit_multileader(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    ann.name = Some("MULTILEADER".to_owned());
     if let Some(raw) = raw_text {
         insert_opt(
             &mut ann.native_options,
@@ -897,7 +895,6 @@ pub(crate) fn emit_tolerance(
                 zones,
             ),
         );
-        gtol_ann.name = Some("TOLERANCE".to_owned());
         insert_opt(
             &mut gtol_ann.native_options,
             "dwg:raw_text",
@@ -928,7 +925,6 @@ pub(crate) fn emit_tolerance(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    pres_ann.name = Some("TOLERANCE".to_owned());
     insert_opt(
         &mut pres_ann.native_options,
         "dwg:raw_text",

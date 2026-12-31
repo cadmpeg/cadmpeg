@@ -1207,7 +1207,6 @@ pub(crate) fn emit_text(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    ann.name = Some("TEXT".to_owned());
     insert_opt(
         &mut ann.native_options,
         "dwg:raw_text",
@@ -1331,7 +1330,6 @@ pub(crate) fn emit_mtext(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    ann.name = Some("MTEXT".to_owned());
     insert_opt(
         &mut ann.native_options,
         "dwg:raw_text",
@@ -1485,7 +1483,6 @@ pub(crate) fn emit_rtext(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    ann.name = Some("RTEXT".to_owned());
     insert_opt(
         &mut ann.native_options,
         "dwg:raw_text",
@@ -1537,7 +1534,6 @@ pub(crate) fn emit_arcalignedtext(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    ann.name = Some("ARCALIGNEDTEXT".to_owned());
     insert_opt(
         &mut ann.native_options,
         "dwg:raw_text",

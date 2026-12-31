@@ -32,18 +32,16 @@ pub(crate) struct DimMeasureInput {
 }
 
 /// Maps DXF `DIMENSION` group code `70` low 3 bits to neutral kind, quantity, and label.
-pub(crate) const fn dimension_kind_and_quantity(
-    dim_type: i64,
-) -> (PmiDimensionKind, PmiQuantity, &'static str) {
+pub(crate) const fn dimension_kind_and_quantity(dim_type: i64) -> (PmiDimensionKind, PmiQuantity) {
     match dim_type & 0x07 {
-        0 => (PmiDimensionKind::Linear, PmiQuantity::Length, "LINEAR"),
-        1 => (PmiDimensionKind::Linear, PmiQuantity::Length, "ALIGNED"),
-        2 => (PmiDimensionKind::Angular, PmiQuantity::Angle, "ANG2LN"),
-        3 => (PmiDimensionKind::Diameter, PmiQuantity::Length, "DIAMETER"),
-        4 => (PmiDimensionKind::Radius, PmiQuantity::Length, "RADIUS"),
-        5 => (PmiDimensionKind::Angular, PmiQuantity::Angle, "ANG3PT"),
-        6 => (PmiDimensionKind::Ordinate, PmiQuantity::Length, "ORDINATE"),
-        _ => (PmiDimensionKind::Linear, PmiQuantity::Length, "LINEAR"),
+        0 => (PmiDimensionKind::Linear, PmiQuantity::Length),
+        1 => (PmiDimensionKind::Linear, PmiQuantity::Length),
+        2 => (PmiDimensionKind::Angular, PmiQuantity::Angle),
+        3 => (PmiDimensionKind::Diameter, PmiQuantity::Length),
+        4 => (PmiDimensionKind::Radius, PmiQuantity::Length),
+        5 => (PmiDimensionKind::Angular, PmiQuantity::Angle),
+        6 => (PmiDimensionKind::Ordinate, PmiQuantity::Length),
+        _ => (PmiDimensionKind::Linear, PmiQuantity::Length),
     }
 }
 

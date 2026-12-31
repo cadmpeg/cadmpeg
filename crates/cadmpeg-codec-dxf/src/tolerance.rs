@@ -152,7 +152,6 @@ pub(crate) fn lower_tolerance(
                             identification: NonBlankString::new(d.identifier.clone()),
                         },
                     );
-                    ann.name = Some(format!("DATUM_{}", d.identifier));
                     sink.ctx.charge_entities(1, "DXF tolerance datum")?;
                     sink.ir.model.pmi.push(ann);
                     sink.layer_items.push(PresentationItem::Pmi {
@@ -182,7 +181,6 @@ pub(crate) fn lower_tolerance(
                     references: datum_refs,
                 },
             );
-            ds_ann.name = Some("DATUM_SYSTEM".to_owned());
             sink.ctx.charge_entities(1, "DXF datum system")?;
             sink.ir.model.pmi.push(ds_ann);
             sink.layer_items.push(PresentationItem::Pmi {
@@ -221,7 +219,6 @@ pub(crate) fn lower_tolerance(
                 zones,
             ),
         );
-        gt_ann.name = Some("TOLERANCE".to_owned());
         if let Some(style) = input.dim_style {
             if let Ok(name) = CodecName::try_from("dxf:dimstyle".to_owned()) {
                 gt_ann
@@ -256,7 +253,6 @@ pub(crate) fn lower_tolerance(
             .into()],
             PmiDefinition::Presentation(pres),
         );
-        pres_ann.name = Some("TOLERANCE_FRAME".to_owned());
         sink.ctx.charge_entities(1, "DXF tolerance frame")?;
         sink.ir.model.pmi.push(pres_ann);
         sink.layer_items.push(PresentationItem::Pmi {

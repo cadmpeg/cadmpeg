@@ -319,7 +319,6 @@ pub(crate) fn emit_mleader_note(
         .into()],
         PmiDefinition::Presentation(pres),
     );
-    ann.name = Some("MULTILEADER_TEXT".to_owned());
     if override_flags != 0 {
         insert_opt(
             &mut ann.source_settings,

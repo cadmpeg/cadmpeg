@@ -1176,7 +1176,6 @@ pub(crate) fn emit_dimension(
     let pres_id = ids::pmi_id("dim-pres", rec.key);
 
     let mut dim_ann = PmiAnnotation::new(dim_id.clone(), targets, PmiDefinition::Dimension(dim));
-    dim_ann.name = Some(format!("DIM_{label}"));
     if data.common.block_handle != 0 {
         insert_opt(
             &mut dim_ann.source_settings,
@@ -1304,7 +1303,6 @@ pub(crate) fn emit_dimension(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    pres_ann.name = Some(format!("DIM_{label}"));
     if !data.common.user_text.is_empty() {
         insert_opt(
             &mut pres_ann.native_options,

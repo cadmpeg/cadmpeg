@@ -1026,7 +1026,6 @@ pub(crate) fn emit_table(
         super::owner_targets(rec, nctx),
         PmiDefinition::Presentation(pres),
     );
-    ann.name = Some("ACAD_TABLE".to_owned());
     insert_opt(
         &mut ann.source_settings,
         "dwg:table_rows",

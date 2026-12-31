@@ -758,7 +758,7 @@ fn parses_eed_dstyle_and_revcloud_xdata() {
     let display_only = crate::structure::blocks::display_only_blocks(&db);
     emit_notes(&db, &display_only, &mut ir, &mut losses);
     assert_eq!(ir.model.pmi.len(), 1);
-    assert_eq!(ir.model.pmi[0].name.as_deref(), Some("REVCLOUD"));
+    assert_eq!(ir.model.pmi[0].name, None);
 }
 
 #[test]

@@ -206,12 +206,7 @@ fn lowers_tolerance_single_row_and_composite_gdt_frames() {
         .pmi
         .iter()
         .find_map(|a| match &a.definition {
-            PmiDefinition::Presentation(p)
-                if a.name.as_deref() == Some("TOLERANCE_FRAME")
-                    && p.semantics.contains(&pos_parent.id) =>
-            {
-                Some(p)
-            }
+            PmiDefinition::Presentation(p) if p.semantics.contains(&pos_parent.id) => Some(p),
             _ => None,
         })
         .expect("TOLERANCE should emit frame presentation");
@@ -316,9 +311,7 @@ fn lowers_multileader_mtext_multi_branch_and_block_content() {
         .pmi
         .iter()
         .find_map(|a| match &a.definition {
-            PmiDefinition::Presentation(p) if a.name.as_deref() == Some("MULTILEADER_TEXT") => {
-                p.text.as_deref()
-            }
+            PmiDefinition::Presentation(p) => p.text.as_deref(),
             _ => None,
         })
         .expect("MTEXT callout should be emitted");

@@ -401,7 +401,6 @@ fn check_revcloud_xdata(rec: &ObjectRecord, nctx: &NotesContext<'_>, ir: &mut Ca
                 text: "Revision cloud".to_owned(),
             },
         );
-        ann.name = Some("REVCLOUD".to_owned());
         for (idx, item) in items.iter().enumerate() {
             let opt = match item {
                 EedItem::Int16(v) => Some(NativeOption::Integer(

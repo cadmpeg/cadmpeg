@@ -1607,7 +1607,7 @@ impl Lowerer<'_> {
         common: &EntityCommon,
         spec: &DimensionSpec<'_>,
     ) -> Result<(), CodecError> {
-        let (kind, quantity, label) = dimension_kind_and_quantity(spec.dim_type);
+        let (kind, quantity) = dimension_kind_and_quantity(spec.dim_type);
         let is_angle = matches!(quantity, PmiQuantity::Angle);
         let stored_raw = spec.measurement.filter(|v| v.is_finite() && *v >= 0.0);
         let computed_raw = compute_dimension_measurement(&DimMeasureInput {
@@ -1677,7 +1677,6 @@ impl Lowerer<'_> {
             .into()],
             PmiDefinition::Dimension(dim),
         );
-        dim_ann.name = Some(format!("DIM_{label}"));
         if let Some(style) = spec.dim_style {
             insert_native_opt(
                 &mut dim_ann.source_settings,
@@ -1748,7 +1747,7 @@ impl Lowerer<'_> {
                     ..TextStyle::new()
                 });
             }
-            self.push_pmi(def_id, common, &format!("DIM_{label}_TEXT"), pres)?;
+            self.push_pmi(def_id, common, pres)?;
         }
 
         // Lower referenced anonymous `*D...` display block when present in BLOCKS.
@@ -1891,7 +1890,6 @@ impl Lowerer<'_> {
             .into()],
             PmiDefinition::Presentation(pres),
         );
-        ann.name = Some("LEADER".to_owned());
         insert_native_opt(
             &mut ann.source_settings,
             "dxf:arrowhead_on",
@@ -2729,7 +2727,7 @@ impl Lowerer<'_> {
                 ..TextStyle::new()
             });
         }
-        self.push_pmi(def_id, common, "TEXT", pres)
+        self.push_pmi(def_id, common, pres)
     }
 
     fn lower_mtext(
@@ -2775,14 +2773,13 @@ impl Lowerer<'_> {
                 ..TextStyle::new()
             });
         }
-        self.push_pmi(def_id, common, "MTEXT", pres)
+        self.push_pmi(def_id, common, pres)
     }
 
     fn push_pmi(
         &mut self,
         def_id: &ProductDefinitionId,
         common: &EntityCommon,
-        name: &str,
         pres: Presentation,
     ) -> Result<(), CodecError> {
         let idx = self.next_pmi;
@@ -2800,7 +2797,6 @@ impl Lowerer<'_> {
             .into()],
             PmiDefinition::Presentation(pres),
         );
-        ann.name = Some(name.to_owned());
         self.ctx.charge_entities(1, "DXF text annotation")?;
         self.ir.model.pmi.push(ann);
         self.assign_layer_item(&common.layer, PresentationItem::Pmi { annotation: pid })?;
