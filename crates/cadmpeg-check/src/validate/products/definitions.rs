@@ -211,16 +211,16 @@ fn check_representation_name(
     }
 }
 
-struct ListedContext<'a, 'b> {
-    ids: &'a ModelIndex<'b>,
-    records: &'a DesignRecords<'b>,
-    moved: &'a BTreeSet<&'b str>,
+struct ListedContext<'a, 'i, 'r> {
+    ids: &'a ModelIndex<'i>,
+    records: &'a DesignRecords<'r>,
+    moved: &'a BTreeSet<&'r str>,
     stored: &'a ListedBodies,
-    eval_bodies: &'a BTreeSet<&'b str>,
+    eval_bodies: &'a BTreeSet<&'r str>,
 }
 
 fn check_representations(
-    context: &ListedContext<'_, '_>,
+    context: &ListedContext<'_, '_, '_>,
     definition: &ProductDefinition,
     findings: &mut Vec<Finding>,
 ) {
@@ -255,7 +255,7 @@ fn check_representations(
 /// definition's. With `design` out of scope the scope rule reports the
 /// features (§2.1).
 fn check_listed(
-    context: &ListedContext<'_, '_>,
+    context: &ListedContext<'_, '_, '_>,
     definition: &ProductDefinition,
     name: &str,
     listed: &ListedContent,

@@ -1197,9 +1197,11 @@ mod tests {
         use cadmpeg_ir::assets::AssetId;
         use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
         use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
+        use cadmpeg_ir::document::CadIr;
         use cadmpeg_ir::ids::{
-            AppearanceId, AttributeId, DrawingId, LayerId, OccurrenceId, PmiId, PointCloudId,
-            ProductDefinitionId, RegionId, ShellId, SubdId, TessellationId,
+            AppearanceId, AttributeId, BodyId, CurveId, DrawingId, EdgeId, FaceId, LayerId, LoopId,
+            OccurrenceId, PmiId, PointCloudId, PointId, ProductDefinitionId, RegionId, ShellId,
+            SubdId, SurfaceId, TessellationId, VertexId,
         };
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::pmi::{
@@ -1632,12 +1634,8 @@ mod tests {
             "test:model:asset#missing",
             |ir, id| {
                 let body = ir.geometry.bodies[0].id.clone();
-                let mesh = Tessellation::try_new(
+                let mut mesh = Tessellation::new(
                     TessellationId::mint("test:model:tessellation#1").unwrap(),
-                    Meshed::Body {
-                        body,
-                        faces: Vec::new(),
-                    },
                     TessellationMesh::List {
                         vertices: vec![
                             Point3::new(0.0, 0.0, 0.0),
@@ -1653,6 +1651,10 @@ mod tests {
                     AssetId::mint(id).unwrap(),
                 )])
                 .unwrap();
+                mesh.of = Meshed::Body {
+                    body,
+                    faces: Vec::new(),
+                };
                 ir.model.tessellations.push(mesh);
             },
         );
