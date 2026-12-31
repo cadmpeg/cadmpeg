@@ -1460,6 +1460,7 @@ pub(super) enum PcurveBounds {
     Unchecked,
 }
 
+#[allow(dead_code)]
 impl PcurveBounds {
     /// The reading of two curves of one boundary: one outside outweighs one
     /// unchecked, which outweighs one within.
