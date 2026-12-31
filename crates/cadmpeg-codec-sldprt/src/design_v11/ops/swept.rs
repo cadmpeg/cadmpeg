@@ -3,21 +3,21 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::ops::surface::{ImplicitSection, ImplicitSweep};
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, Rib, RibGrowth, Section, SectionShape, SpineLimits, Sweep,
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets, Thickness,
-    ThinWall, WallSide,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SectionCondition, SolidOutput,
+    Support, Targets, Thickness, ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
@@ -25,15 +25,17 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{
+    Angle, FinitePoint2, FiniteReal, FiniteVector3, Length, PositiveLength, UnitVector3,
+};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::{profile, Contours};
-use super::picks::{named, text};
+use super::picks::{named, text, whole_through};
 use super::sizes::{ANGLE, LENGTH};
 use super::{sketch_chain, Out, Reader};
 use crate::axis_tail::AxisTail;
+use crate::carchive::boundary::{BoundarySection, ContactDirection, CONTACT_FREE};
 use crate::carchive::reader::{MemberPart, WalkedEntity, WalkedSweepCurve};
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
@@ -54,6 +56,9 @@ const RIB_NORMAL: u32 = 0x1;
 const RIB_BOTH_SIDES: u32 = 0x2;
 /// The flag of a rib that grows to the other side of its curves.
 const RIB_FLIPPED: u32 = 0x10;
+
+/// The condition word of a boundary section that the surface meets tangent to a face.
+const CONTACT_TANGENT: u32 = 2;
 
 pub(super) enum SourceBoolean {
     NewBody,
@@ -304,16 +309,34 @@ impl Reader<'_> {
         record: &records::Feature,
         chain: Vec<&str>,
     ) -> Option<OrderedSelection> {
+        let picks = named(self.chain_picks(record, chain)?.into_iter().map(Some))?;
+        Some(self.selection(picks))
+    }
+
+    /// The pick of each curve of the sketch `record`, planar or spatial, that
+    /// the curve records `chain` give, in their order.
+    pub(super) fn chain_picks(
+        &self,
+        record: &records::Feature,
+        chain: Vec<&str>,
+    ) -> Option<Vec<Picked>> {
         let context = self.context;
         let feature = context.features.get(&record.id)?;
         let sketch = self.sketch_of(&record.id);
         let planar = |curve: &str| {
             let mut entities = context.entities.iter();
-            let entity = entities.find(|entity| {
+            let is_curve = |entity: &SketchEntity<Planar>| {
                 Some(&entity.sketch) == sketch.as_ref()
                     && entity.native_ref.as_ref().map(Identity::as_str) == Some(curve)
-            })?;
-            Some(PickTarget::SketchEntity(entity.id.clone()))
+            };
+            let entity = entities.find(|entity| is_curve(entity));
+            // The sketch keeps one entity of two records that state one curve.
+            let mut merged = context.merged.iter();
+            let kept = merged.find(|(dropped, _)| is_curve(dropped));
+            let id = entity
+                .map(|entity| &entity.id)
+                .or(kept.map(|(_, kept)| kept));
+            Some(PickTarget::SketchEntity(id?.clone()))
         };
         let spatial = |curve: &str| {
             let mut sketches = context.spatial.iter();
@@ -327,8 +350,7 @@ impl Reader<'_> {
             let target = planar(curve).or_else(|| spatial(curve))?;
             Some(Picked::new(target))
         });
-        let picks = named(picks)?;
-        Some(self.selection(picks))
+        picks.collect()
     }
 
     /// The whole spatial sketch `record`, where the object of the sweep chooses no
@@ -1026,18 +1048,128 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     Some((sections, guides))
 }
 
+/// The sections of a boundary feature in its first direction, and those in its
+/// second one. One curve in the second direction is a guide.
+fn boundary(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Section>, Vec<Guide>)> {
+    let [first, second] = reader.context.read.boundary_directions(reader.record)?;
+    let first = boundary_sections(reader, first)?;
+    if first.len() < usize::from(MIN_SECTIONS) {
+        return None;
+    }
+    let [only] = second else {
+        let cross = boundary_sections(reader, second)?;
+        note_order(reader, &first);
+        note_order(reader, &cross);
+        return Some((first, cross, Vec::new()));
+    };
+    note_order(reader, &first);
+    let picks = reader.members(only.curve.as_ref()?)?;
+    let picks = named(picks.into_iter().map(Some))?;
+    let guide = Guide {
+        tangency: boundary_condition(reader, only),
+        ..Guide::new(reader.selection(picks))
+    };
+    Some((first, Vec::new(), vec![guide]))
+}
+
+fn boundary_sections(reader: &mut Reader<'_>, walked: &[BoundarySection]) -> Option<Vec<Section>> {
+    let sections = walked.iter().map(|walked| {
+        let picks = reader.members(walked.curve.as_ref()?)?;
+        let picks = named(picks.into_iter().map(Some))?;
+        let mut section = Section::of(reader.selection(picks));
+        section.condition = boundary_condition(reader, walked);
+        Some(section)
+    });
+    sections.collect()
+}
+
+/// How a boundary surface meets the section `walked`. The words of a contact
+/// that no condition is known for stay native.
+fn boundary_condition(
+    reader: &mut Reader<'_>,
+    walked: &BoundarySection,
+) -> Option<SectionCondition> {
+    let Some(condition) = walked.condition else {
+        reader.unread("how a boundary feature meets a section");
+        return None;
+    };
+    let faces = reader
+        .listed(&walked.faces)
+        .filter(|faces| !faces.is_empty());
+    let faces = faces.and_then(|picks| named(picks.into_iter().map(Some)));
+    let faces = faces.map(|picks| Support::Faces(reader.selection(picks)));
+    if !walked.faces.is_empty() && faces.is_none() {
+        reader.unread("the faces that a boundary feature meets");
+    }
+    if let (CONTACT_TANGENT, Some(direction)) = (condition, &walked.direction) {
+        return Some(SectionCondition::Direction {
+            direction: contact_direction(reader, direction),
+            angle: None,
+            weight: None,
+        });
+    }
+    match condition {
+        CONTACT_FREE => Some(SectionCondition::Free { support: faces }),
+        CONTACT_TANGENT => Some(SectionCondition::Tangent {
+            support: Some(faces.unwrap_or(Support::Computed)),
+            weight: None,
+            flip: None,
+        }),
+        _ => {
+            reader.unread("how a boundary feature meets a section");
+            None
+        }
+    }
+}
+
+/// The direction in which a boundary surface leaves a section: a stored vector, or the normal of
+/// the plane that the contact names.
+fn contact_direction(
+    reader: &mut Reader<'_>,
+    walked: &ContactDirection,
+) -> Construction<kinds::Direction> {
+    const DIRECTION: &str = "the direction in which a boundary feature leaves a section";
+    let entity = match walked {
+        ContactDirection::Vector([x, y, z]) => {
+            return match UnitVector3::new(Vector3::new(*x, *y, *z)) {
+                Some(vector) => Construction::new(Vec::new(), Some(vector)),
+                None => reader.unread_construction(DIRECTION),
+            };
+        }
+        ContactDirection::Reference(entity) => entity,
+    };
+    let plane = entity
+        .as_ref()
+        .filter(|entity| matches!(entity, WalkedEntity::Datum(_) | WalkedEntity::Face(_)));
+    let picks = plane.and_then(|plane| named(std::iter::once(reader.entity(plane))));
+    match picks {
+        Some(picks) => whole_through(Relation::Perpendicular, reader.selection(picks)),
+        None => reader.unread_construction(DIRECTION),
+    }
+}
+
 pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
-    let read = walked_loft(&mut reader).or_else(|| stored_loft(&mut reader));
+    let net = reader.record.input_class.as_deref() == Some("moNetBlend_c");
+    let directions = net.then(|| boundary(&mut reader)).flatten();
+    let crossed = directions.is_some();
+    let (read, cross) = match directions {
+        Some((first, second, guides)) => (Some((first, guides)), second),
+        None => (None, Vec::new()),
+    };
+    let read = read
+        .or_else(|| walked_loft(&mut reader))
+        .or_else(|| stored_loft(&mut reader));
     let (sections, guides) = read.unwrap_or_else(|| {
         let unread = Section::of(reader.unread_picks("the sections of a loft"));
         (vec![unread.clone(), unread], Vec::new())
     });
-    if reader.record.input_class.as_deref() == Some("moNetBlend_c") {
+    if net && !crossed {
         reader.unread("the second-direction curves of a boundary feature");
     }
     reader.unread("the spine of a loft");
     FeatureOperation::Loft(Box::new(Loft {
         sections,
+        cross,
         guides,
         ..Loft::new(LoftShape::new(), reader.lofted())
     }))
