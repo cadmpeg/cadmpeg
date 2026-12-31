@@ -260,9 +260,9 @@ fn another_angle_or_another_radius_leaves_the_hem_native() {
 
 /// An edge between the flange's face `first` and another face of the flange
 /// that the final body does not hold.
-fn walked_edge(first: [u32; 6]) -> Option<WalkedEntity> {
+fn walked_edge(first: [u32; 6]) -> WalkedEntity {
     let other = vec![74, FLANGE, STAMP, 0, 9];
-    Some(WalkedEntity::Edge(vec![first.to_vec(), other]))
+    WalkedEntity::Edge(vec![first.to_vec(), other])
 }
 
 fn pick(index: i64) -> Picked {
@@ -276,7 +276,7 @@ fn pick(index: i64) -> Picked {
 
 #[test]
 fn a_hem_picks_every_edge_that_its_walked_chain_names() {
-    let chain = vec![walked_edge(BESIDE), walked_edge(BESIDE)];
+    let chain = vec![Some(walked_edge(BESIDE)), Some(walked_edge(BESIDE))];
     let picks = vec![pick(1), pick(2)];
     let (operation, unstated, notes, _) =
         typed_hem(0.0005, PI, 0.5, Edges::Walked(chain), Some(picks.clone()));
@@ -294,8 +294,11 @@ fn a_hem_picks_every_edge_that_its_walked_chain_names() {
 #[test]
 fn one_edge_without_a_name_leaves_every_edge_of_the_hem_unread() {
     for chain in [
-        vec![walked_edge(BESIDE), None],
-        vec![walked_edge(BESIDE), walked_edge([40, 999, STAMP, 0, 0, 0])],
+        vec![Some(walked_edge(BESIDE)), None],
+        vec![
+            Some(walked_edge(BESIDE)),
+            Some(walked_edge([40, 999, STAMP, 0, 0, 0])),
+        ],
     ] {
         let (operation, unstated, notes, _) =
             typed_hem(0.0005, PI, 0.5, Edges::Walked(chain), None);

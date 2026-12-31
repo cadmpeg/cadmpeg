@@ -12,9 +12,9 @@ const FLANGE: u32 = 33;
 const HEM: u32 = 35;
 const BEND: u32 = 36;
 
-fn walked_edge(producer: u32, locals: [u32; 2]) -> Option<WalkedEntity> {
+fn walked_edge(producer: u32, locals: [u32; 2]) -> WalkedEntity {
     let lists = locals.map(|local| vec![74, producer, 77, 0, local]);
-    Some(WalkedEntity::Edge(lists.to_vec()))
+    WalkedEntity::Edge(lists.to_vec())
 }
 
 /// The picks of the hem whose chain holds `chain`, and the flange before it.
@@ -93,7 +93,9 @@ fn edge_name(flange: &FeatureId, locals: [u32; 2]) -> PickTarget {
 #[test]
 fn every_edge_of_a_walked_chain_is_named_by_its_two_faces() {
     for edges in [vec![[3, 0]], vec![[3, 0], [4, 0]]] {
-        let chain = edges.iter().map(|locals| walked_edge(FLANGE, *locals));
+        let chain = edges
+            .iter()
+            .map(|locals| Some(walked_edge(FLANGE, *locals)));
         let (picks, flange) = hem_picks(chain.collect());
         let targets = picks.unwrap().into_iter().map(|picked| picked.target);
         let expected = edges.iter().map(|locals| edge_name(&flange, *locals));
@@ -105,11 +107,11 @@ fn every_edge_of_a_walked_chain_is_named_by_its_two_faces() {
 fn a_chain_with_an_edge_that_no_earlier_feature_makes_has_no_picks() {
     for unnamed in [
         None,
-        walked_edge(999, [4, 0]),
-        walked_edge(HEM, [4, 0]),
-        walked_edge(BEND, [4, 0]),
+        Some(walked_edge(999, [4, 0])),
+        Some(walked_edge(HEM, [4, 0])),
+        Some(walked_edge(BEND, [4, 0])),
     ] {
-        let (picks, _) = hem_picks(vec![walked_edge(FLANGE, [3, 0]), unnamed]);
+        let (picks, _) = hem_picks(vec![Some(walked_edge(FLANGE, [3, 0])), unnamed]);
         assert_eq!(picks, None);
     }
 }

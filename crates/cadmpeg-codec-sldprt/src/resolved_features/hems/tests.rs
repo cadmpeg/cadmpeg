@@ -189,9 +189,9 @@ fn lanes_that_differ_in_the_edge_do_not_state_it() {
     assert!(hem.fold.is_some());
 }
 
-fn walked_edge(local: u32) -> Option<WalkedEntity> {
+fn walked_edge(local: u32) -> WalkedEntity {
     let lists = [local, 0].map(|local| vec![74, FLANGE, STAMP, 0, local]);
-    Some(WalkedEntity::Edge(lists.to_vec()))
+    WalkedEntity::Edge(lists.to_vec())
 }
 
 /// The walk of the lane `lane`, with `chains` where the hem holds its chain.
@@ -208,7 +208,7 @@ fn walk(chains: Vec<Named>) -> ExactProfiles {
 fn a_walked_chain_states_each_edge_in_order_without_a_class_declaration() {
     let mut lane = lane(2);
     lane.classes.clear();
-    let chain = vec![walked_edge(3), walked_edge(4)];
+    let chain = vec![Some(walked_edge(3)), Some(walked_edge(4))];
     let hem = only_walked(None, &[lane], &walk(vec![chain.clone()]));
     let edges = chain.iter().flatten().collect::<Vec<_>>();
     assert_eq!(hem.edges.walked(), Some(edges));
@@ -217,7 +217,7 @@ fn a_walked_chain_states_each_edge_in_order_without_a_class_declaration() {
 
 #[test]
 fn a_walked_chain_with_an_unread_element_keeps_its_place_and_states_no_edges() {
-    let chain = vec![walked_edge(3), None];
+    let chain = vec![Some(walked_edge(3)), None];
     let hem = only_walked(None, &[lane(2)], &walk(vec![chain.clone()]));
     assert_eq!(hem.edges.walked(), None);
     assert_eq!(hem.edges, Edges::Walked(chain));
@@ -228,7 +228,7 @@ fn a_walked_chain_with_an_unread_element_keeps_its_place_and_states_no_edges() {
 fn the_edge_of_a_walked_chain_of_one_element_keeps_its_compact_reference() {
     let compact = only(None, &[lane(1)]).edges;
     assert!(matches!(compact, Edges::One(_)));
-    for element in [None, walked_edge(3)] {
+    for element in [None, Some(walked_edge(3))] {
         let hem = only_walked(None, &[lane(1)], &walk(vec![vec![element]]));
         assert_eq!(hem.edges, compact);
     }
@@ -238,14 +238,14 @@ fn the_edge_of_a_walked_chain_of_one_element_keeps_its_compact_reference() {
 fn a_walked_chain_of_one_element_states_the_edge_that_has_no_compact_reference() {
     let mut lane = lane(1);
     lane.classes.clear();
-    let chain = vec![walked_edge(3)];
+    let chain = vec![Some(walked_edge(3))];
     let hem = only_walked(None, &[lane], &walk(vec![chain.clone()]));
     assert_eq!(hem.edges, Edges::Walked(chain));
 }
 
 #[test]
 fn two_walked_chains_in_one_hem_state_no_edges() {
-    let chain = vec![walked_edge(3)];
+    let chain = vec![Some(walked_edge(3))];
     let hem = only_walked(None, &[lane(1)], &walk(vec![chain.clone(), chain]));
     assert_eq!(hem.edges, Edges::Unread);
 }
@@ -253,6 +253,6 @@ fn two_walked_chains_in_one_hem_state_no_edges() {
 #[test]
 fn a_chain_outside_the_object_of_the_hem_is_not_its_chain() {
     let mut exact = ExactProfiles::default();
-    walk_of(&mut exact, "lane").hem_chains = vec![(END, vec![walked_edge(3)])];
+    walk_of(&mut exact, "lane").hem_chains = vec![(END, vec![Some(walked_edge(3))])];
     assert_eq!(only_walked(None, &[lane(2)], &exact).edges, Edges::Unread);
 }

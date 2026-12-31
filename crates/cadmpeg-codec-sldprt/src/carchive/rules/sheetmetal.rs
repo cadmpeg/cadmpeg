@@ -715,9 +715,9 @@ mod tests {
         bytes
     }
 
-    fn hem_edge(locals: [u32; 2]) -> Option<WalkedEntity> {
+    fn hem_edge(locals: [u32; 2]) -> WalkedEntity {
         let lists = locals.map(|local| vec![74, 31, 77, 0, local]);
-        Some(WalkedEntity::Edge(lists.to_vec()))
+        WalkedEntity::Edge(lists.to_vec())
     }
 
     /// Reads the hem edge chain of `elements`, and checks that it keeps `edges`.
@@ -733,10 +733,10 @@ mod tests {
 
     #[test]
     fn a_hem_chain_keeps_each_counted_edge() {
-        assert_hem_chain(&[hem_element([3, 0])], vec![hem_edge([3, 0])]);
+        assert_hem_chain(&[hem_element([3, 0])], vec![Some(hem_edge([3, 0]))]);
         assert_hem_chain(
             &[hem_element([3, 0]), hem_element([4, 0])],
-            vec![hem_edge([3, 0]), hem_edge([4, 0])],
+            vec![Some(hem_edge([3, 0])), Some(hem_edge([4, 0]))],
         );
     }
 
@@ -744,10 +744,13 @@ mod tests {
     fn a_hem_chain_keeps_the_place_of_an_element_that_names_no_edge() {
         let mut empty = declaration(HEM_EDGE_CLASS);
         empty.extend([0, 0]);
-        assert_hem_chain(&[hem_element([3, 0]), empty], vec![hem_edge([3, 0]), None]);
+        assert_hem_chain(
+            &[hem_element([3, 0]), empty],
+            vec![Some(hem_edge([3, 0])), None],
+        );
         assert_hem_chain(
             &[hem_element([3, 0]), vec![0, 0]],
-            vec![hem_edge([3, 0]), None],
+            vec![Some(hem_edge([3, 0])), None],
         );
     }
 
@@ -757,7 +760,7 @@ mod tests {
         let repeated = 1_u16.to_le_bytes().to_vec();
         assert_hem_chain(
             &[hem_element([3, 0]), repeated],
-            vec![hem_edge([3, 0]), hem_edge([3, 0])],
+            vec![Some(hem_edge([3, 0])), Some(hem_edge([3, 0]))],
         );
     }
 }
