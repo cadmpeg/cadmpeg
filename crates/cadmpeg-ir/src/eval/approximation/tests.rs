@@ -1723,26 +1723,24 @@ fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
 
     let face0 = ir.geometry.faces[face_index].id.clone();
     let extra = "test:model:face#extra";
-    // The second round gives the second face a bad trim as well.
-    for extra_range in [[0.0, len0], [0.0, 1.0e-9]] {
-        ir.geometry.coedges.last_mut().unwrap().pcurves[0].parameter_range =
-            Some(DirectedParameterRange::new(extra_range).unwrap());
-        let arena = DecodeArena::new();
-        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-        let mut approximator = Approximator::new(&ir, &context);
-        assert!(
-            approximator.surface(shared_surface.as_str()).is_some(),
-            "the trims that meet keep the shared procedural surface fitted"
-        );
-        let missed =
-            |face: &str, side: &str| approximator.trim_missed(shared_surface.as_str(), face, side);
-        assert!(missed(face0.as_str(), "test:model:pcurve#side0"));
-        assert!(!missed(face0.as_str(), "test:model:pcurve#side1"));
-        assert_eq!(
-            missed(extra, "test:model:pcurve#side0"),
-            extra_range[1] < len0
-        );
-    }
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut approximator = Approximator::new(&ir, &context);
+    assert!(
+        approximator.surface(shared_surface.as_str()).is_some(),
+        "the face whose trims meet keeps the shared procedural surface fitted"
+    );
+    let missed =
+        |face: &str, side: &str| approximator.trim_missed(shared_surface.as_str(), face, side);
+    assert!(missed(face0.as_str(), "test:model:pcurve#side0"));
+    assert!(!missed(face0.as_str(), "test:model:pcurve#side1"));
+    assert!(!missed(extra, "test:model:pcurve#side0"));
+
+    // With a bad trim on each face, no face shows that the fit is right.
+    ir.geometry.coedges.last_mut().unwrap().pcurves[0].parameter_range =
+        Some(DirectedParameterRange::new([0.0, 1.0e-9]).unwrap());
+    let mut approximator = Approximator::new(&ir, &context);
+    assert!(approximator.surface(shared_surface.as_str()).is_none());
 }
 
 mod trims;

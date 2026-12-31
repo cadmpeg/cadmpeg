@@ -1915,7 +1915,8 @@ fn keep_refusal<T, R>(
 }
 
 /// The (face, pcurve) of each stated trim on `faces` that misses its edge.
-/// `None` where a face cannot be read, or where a trim misses and none meets.
+/// `None` where a face cannot be read, or where a trim misses and no face has
+/// all its trims meet.
 fn missed_trims(
     index: &ModelIndex<'_>,
     edges: &CurveEdges<'_>,
@@ -1943,9 +1944,10 @@ fn missed_trims(
                 .map_or(0.0, crate::scalar::PositiveLength::get),
         ))
     };
-    let mut held = false;
+    let mut clean_face = false;
     let mut missed = Vec::new();
     for face in faces {
+        let (mut met, before) = (false, missed.len());
         let boundary = face.loops.boundary()?;
         for loop_id in boundary {
             let loop_ = index.loops(loop_id.as_str(), StandardIndex)?;
@@ -2183,7 +2185,7 @@ fn missed_trims(
                         true
                     };
                     if meets {
-                        held = true;
+                        met = true;
                     } else {
                         let pcurve = use_.pcurve.as_str().to_owned();
                         missed.push((face.id.as_str().to_owned(), pcurve));
@@ -2191,8 +2193,9 @@ fn missed_trims(
                 }
             }
         }
+        clean_face |= met && missed.len() == before;
     }
-    (held || missed.is_empty()).then_some(missed)
+    (clean_face || missed.is_empty()).then_some(missed)
 }
 
 fn face_domain(index: &ModelIndex<'_>, faces: &[&Face]) -> Option<[[f64; 2]; 2]> {
