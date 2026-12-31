@@ -268,6 +268,24 @@ fn a_later_loop_with_another_number_of_curves_takes_no_part() {
         .assert_assumed("later curves {304, 305, 306}", "{301, 302, 303}");
 }
 
+/// The square lies next to the hole, inside the later triangle.
+#[test]
+fn a_later_curve_inside_the_later_loop_keeps_the_native_profile() {
+    let near = square([Y + 10, Y + 11, Y + 12, Y + 13], (0.0, 0.0), 20.0);
+    let around: [Segment; 3] = [
+        (Y, (-20.0, -20.0), (80.0, -20.0)),
+        (Y2, (80.0, -20.0), (-20.0, 80.0)),
+        (Y2 + 1, (-20.0, 80.0), (-20.0, -20.0)),
+    ];
+    let crossing: Segment = (Y + 10, (-40.0, 25.0), (60.0, 25.0));
+    for later in [&near[..], &[crossing]] {
+        let segments = [&around[..], later].concat();
+        bind_outline(Form::Nested, &segments, &OLD_RING, &ROUND_HOLE).assert_native();
+    }
+    bind_outline(Form::Nested, &around, &OLD_RING, &ROUND_HOLE)
+        .assert_assumed("later curves {304, 305, 306}", "{301, 302, 303}");
+}
+
 #[test]
 fn a_later_loop_can_run_clockwise() {
     let clockwise = TRIANGLE.map(|(id, from, to)| (id, to, from));

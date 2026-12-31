@@ -16,7 +16,7 @@
 use super::super::cap_regions::distance;
 use super::super::own_rings::{self, Coincident};
 use super::super::stored_rings::{rings, Entry, Loop, StoredRegion};
-use super::super::{native_stream, ScopedExtrudeProfileResolution};
+use super::super::{native_stream, transition_check, ScopedExtrudeProfileResolution};
 use super::{area_beside, one_sided_curves, HeldCurves, StaleProfile, StoredProfile};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_core::CodecError;
@@ -315,7 +315,8 @@ fn lost_outline<'a>(region: &'a StoredRegion, held: &HeldCurves<'_>) -> Option<&
 
 /// The area of `region` with the only loop of `later` that has as many curves
 /// as its lost `outline`. `None` when another later curve can close a second
-/// loop: one that is no line, arc, or circle, or one that branches off.
+/// loop, or lies nearer to the holes: one that is no line, arc, or circle, one
+/// that branches off, or one inside the area.
 fn with_later_loop(
     region: &StoredRegion,
     outline: &Loop,
@@ -370,6 +371,9 @@ fn with_later_loop(
             return Ok(None);
         }
         if let Some(area) = area {
+            if !holds_no_curve(&area, &walk, later, held, resolution)? {
+                return Ok(None);
+            }
             let places = chosen
                 .into_iter()
                 .map(|(lost, choice)| (lost, BTreeSet::from([choice])))
@@ -378,6 +382,31 @@ fn with_later_loop(
         }
     }
     Ok(None)
+}
+
+/// Whether no curve of `later` beside the ones of `walk` runs into `area`: it
+/// can be a part of the outline that was drawn next to the holes.
+fn holds_no_curve(
+    area: &SketchProfileRegion,
+    walk: &[(&LaterCurve, bool)],
+    later: &[LaterCurve],
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<bool, CodecError> {
+    let others = later.iter().filter(|curve| {
+        !walk
+            .iter()
+            .any(|(taken, _)| taken.identity == curve.identity)
+    });
+    for curve in others {
+        let (start, end) = curve.segment.ends();
+        for point in [start, curve.segment.middle(), end] {
+            if transition_check::is_inside(point, area, held.sketch, resolution)? != Some(false) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 /// The loops of `later`. Each curve has a flag that states whether the walk
