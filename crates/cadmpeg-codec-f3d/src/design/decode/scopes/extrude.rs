@@ -382,15 +382,14 @@ fn exact_compact_shifted_extrude_prologue(
         side_extents,
         u32_pair_at(bytes, side_extents)?,
     )?;
-    if reference_count != compact_extrude_extent::REFERENCE_COUNT {
-        if !profile_normal_holds(bytes, operation_offset)?
+    if reference_count != compact_extrude_extent::REFERENCE_COUNT
+        && (!profile_normal_holds(bytes, operation_offset)?
             || reference_slots(bytes, prologue, false)?
                 .into_iter()
                 .flatten()
-                .any(|slot| !reference_members.contains(&slot))
-        {
-            return None;
-        }
+                .any(|slot| !reference_members.contains(&slot)))
+    {
+        return None;
     }
     Some(prologue)
 }
