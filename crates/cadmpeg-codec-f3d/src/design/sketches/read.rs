@@ -199,18 +199,14 @@ pub(crate) fn read(
         .push(&curve.id);
     }
     for (stream, [lines, circular]) in unprojected {
-        if !lines.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
                 &lines,
                 &format!("planar sketch line(s) in {stream} store a unit auxiliary normal and the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."),
             ));
-        }
-        if !circular.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note_records_if_any(
                 &circular,
                 &format!("circular sketch curve(s) in {stream} store the fixed byte `1` but project to no planar sketch entity; the reader emits no Fixed relation for them."),
             ));
-        }
     }
     Ok(out)
 }

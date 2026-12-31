@@ -119,12 +119,10 @@ pub(crate) fn rows(
             })
             .map(|rule| rule.id())
             .collect::<Vec<_>>();
-        if !unbound_rules.is_empty() {
-            losses.push(F3dLossCode::ConfigurationRuleUnbound.note_records(
-                &unbound_rules.iter().map(String::as_str).collect(),
-                "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
-            ));
-        }
+        losses.extend(F3dLossCode::ConfigurationRuleUnbound.note_records_if_any(
+            &unbound_rules.iter().map(String::as_str).collect(),
+            "nonempty Design configuration rule(s) were retained without an unambiguous neutral activation target.",
+        ));
         all.extend(rows);
     }
     Ok(all)

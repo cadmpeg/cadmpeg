@@ -1666,31 +1666,31 @@ fn place_contained_poses_in_members_cached(
     }
     pose_index.own_placed.extend(own_placed);
     pose_index.posed.extend(posed);
-    if !contained_placed.is_empty() {
-        let message = if qualified_constraints {
-            "occurrence instance(s) take component-path pose constraints in their composed owner frames; their stored placement records stay native."
-        } else {
-            "external occurrence instance(s) take the pose that the component-path carriers of the occurrences inside them store; their occurrence-placement matrices stay in the native frames."
-        };
-        losses.push(F3dLossCode::XrefContainedPose.note_records(&contained_placed, message));
-    }
-    if !disagreeing.is_empty() {
-        let message = if qualified_constraints {
-            "occurrence instance(s) keep their local placement: equally specific component-path carriers give different poses."
-        } else {
-            "external occurrence instance(s) keep their placement: the component-path carriers of the occurrences inside them give different poses."
-        };
-        losses.push(F3dLossCode::XrefContainedPoseDisagrees.note_records(&disagreeing, message));
-    }
+    let placed_message = if qualified_constraints {
+        "occurrence instance(s) take component-path pose constraints in their composed owner frames; their stored placement records stay native."
+    } else {
+        "external occurrence instance(s) take the pose that the component-path carriers of the occurrences inside them store; their occurrence-placement matrices stay in the native frames."
+    };
+    losses.extend(
+        F3dLossCode::XrefContainedPose.note_records_if_any(&contained_placed, placed_message),
+    );
+    let disagree_message = if qualified_constraints {
+        "occurrence instance(s) keep their local placement: equally specific component-path carriers give different poses."
+    } else {
+        "external occurrence instance(s) keep their placement: the component-path carriers of the occurrences inside them give different poses."
+    };
+    losses.extend(
+        F3dLossCode::XrefContainedPoseDisagrees.note_records_if_any(&disagreeing, disagree_message),
+    );
     own_counts.charge(losses);
-    if !unbound.is_empty() {
-        let message = if qualified_constraints || saved_state_native {
-            "contained component-path carrier(s) stay native: their member, target, owner scope or saved state is unresolved, or a carrier lists more of the instance's owners."
-        } else {
-            "component-path carrier(s) of occurrences inside external occurrences name no merged instance with their owner chain; they stay native."
-        };
-        losses.push(F3dLossCode::XrefContainedPoseNative.note_records(&unbound, message));
-    }
+    let unbound_message = if qualified_constraints || saved_state_native {
+        "contained component-path carrier(s) stay native: their member, target, owner scope or saved state is unresolved, or a carrier lists more of the instance's owners."
+    } else {
+        "component-path carrier(s) of occurrences inside external occurrences name no merged instance with their owner chain; they stay native."
+    };
+    losses.extend(
+        F3dLossCode::XrefContainedPoseNative.note_records_if_any(&unbound, unbound_message),
+    );
     Ok(left_identity)
 }
 

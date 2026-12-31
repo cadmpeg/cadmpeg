@@ -23,7 +23,7 @@ use crate::layout::{
     indexed_design_record_header as indexed_header, split_body_compact_group_prefix as split_group,
 };
 use crate::loss::named_records::NamedRecords;
-use crate::metastream::{next_indexed_record_offset_with_index, IndexedRecordOffsets};
+use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
@@ -212,7 +212,7 @@ pub(crate) fn decode_construction_operand_groups(
                     scope,
                     ordinal,
                     &RecordFrame::from(*header),
-                    Some(offsets),
+                    offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
                     metadata,
                 )
             }) {
@@ -381,18 +381,36 @@ impl From<&DesignRecordHeader> for RecordFrame {
 /// separate status record in place of record `N + 2`.
 /// Exactly one ordinal and flag combination reaches the same-index paired
 /// header with the required references.
+#[cfg(test)]
 pub(crate) fn parse_construction_operand_group(
     bytes: &[u8],
     scope: &DesignParameterScope,
     scope_reference_ordinal: u32,
     header: &RecordFrame,
 ) -> ConstructionOperandGroupParse {
+    let offsets = IndexedRecordOffsets::build(bytes);
+    parse_construction_operand_group_with_offsets(
+        bytes,
+        scope,
+        scope_reference_ordinal,
+        header,
+        &offsets,
+    )
+}
+
+pub(crate) fn parse_construction_operand_group_with_offsets(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    scope_reference_ordinal: u32,
+    header: &RecordFrame,
+    offsets: &IndexedRecordOffsets,
+) -> ConstructionOperandGroupParse {
     parse_construction_operand_group_in_stream(
         bytes,
         scope,
         scope_reference_ordinal,
         header,
-        None,
+        offsets,
         None,
     )
 }
@@ -402,7 +420,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
     scope: &DesignParameterScope,
     scope_reference_ordinal: u32,
     header: &RecordFrame,
-    offsets: Option<&OnceCell<IndexedRecordOffsets>>,
+    offsets: &IndexedRecordOffsets,
     split_metadata: Option<&crate::metastream::MetaStream>,
 ) -> ConstructionOperandGroupParse {
     use ConstructionOperandGroupParse::{Complete, NotAGroup, Unclosed};
@@ -423,7 +441,8 @@ pub(super) fn parse_construction_operand_group_in_stream(
     let Some(search_start) = start.checked_add(1_usize) else {
         return NotAGroup;
     };
-    let end = next_indexed_record_offset_with_index(bytes, search_start, header.record_index)
+    let end = offsets
+        .first_at_or_after(search_start, header.record_index)
         .unwrap_or(bytes.len());
     let Some(record_bytes) = bytes.get(..end) else {
         return NotAGroup;
@@ -616,14 +635,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
             };
             let separate_marker = repeats_ordinal
                 && close.status > nested_index
-                && offsets.is_some_and(|offsets| {
-                    is_following_tail_marker(
-                        bytes,
-                        offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
-                        close.status,
-                        marker_after,
-                    )
-                });
+                && is_following_tail_marker(bytes, offsets, close.status, marker_after);
             if !separate_marker {
                 continue;
             }
@@ -1156,12 +1168,10 @@ pub(crate) fn decode_construction_operand_identities(
 pub(crate) fn untyped_tracking_path_loss(
     groups: &NamedRecords,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (!groups.is_empty()).then(|| {
-        crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.note_records(
-            groups,
-            "construction tracking path reference(s) remain source-only because no matching indexed registration was admitted.",
-        )
-    })
+    crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.note_records_if_any(
+        groups,
+        "construction tracking path reference(s) remain source-only because no matching indexed registration was admitted.",
+    )
 }
 
 pub(crate) fn bind_lost_edge_groups(

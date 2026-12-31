@@ -7,7 +7,6 @@ use super::control_index_data_block;
 use crate::container::Container;
 use crate::om::compact_lane::scan::{abr_lanes, counted_lanes};
 use crate::om::compact_lane::{AbrLane, CountedLane};
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use serde::Deserialize;
 use wire::{DataBlockAbrReferenceLaneWire, DataBlockCountedIndexLaneWire};
@@ -42,7 +41,7 @@ fn push_resolved_lanes<L, T>(
     overflow_message: &'static str,
     mut build: impl FnMut(L, u64, usize, u32) -> Result<Option<T>, CodecError>,
 ) -> Result<(), CodecError> {
-    let Some(source_base) = entry_offset.checked_add(u64_from_index(relative_offset)) else {
+    let Some(source_base) = crate::om::checked_relocate(entry_offset, relative_offset) else {
         return Ok(());
     };
     let mut ordinal: usize = 0;

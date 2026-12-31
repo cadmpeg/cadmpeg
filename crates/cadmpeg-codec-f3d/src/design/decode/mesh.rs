@@ -1722,12 +1722,13 @@ fn mesh_operation_relation(
             byte_offset: group_identity.byte_offset(),
         };
         let crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse::Complete(group) =
-            crate::design::decode::operands::construction_groups::parse_construction_operand_group(
+            crate::design::decode::operands::construction_groups::parse_construction_operand_group_with_offsets(
                 context.bytes,
                 &scope,
                 u32::try_from(ordinal)
                     .map_err(|_| malformed_frame("mesh-operation-group", group_frame.entity_id))?,
                 &header,
+                context.records,
             )
         else {
             continue;

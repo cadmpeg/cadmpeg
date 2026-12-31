@@ -719,10 +719,7 @@ fn is_join_extrude(bytes: &[u8], frame: PrimaryRecordFrame) -> bool {
 }
 
 pub(super) fn entities_of(meta: &MetaStream, selected: impl Fn(&str) -> bool) -> HashSet<u64> {
-    meta.types
-        .iter()
-        .filter(|kind| selected(kind.type_guid.as_str()))
-        .flat_map(|kind| kind.entities.values().copied())
+    meta.entities_matching(move |kind| selected(kind.type_guid.as_str()))
         .collect()
 }
 

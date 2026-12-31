@@ -33,16 +33,16 @@ pub(crate) fn studio_post_branch_references(
         at: usize::try_from(start.checked_sub(origin)?).ok()?,
     };
     r.fixed(&PREFIX)?;
-    let first_at = origin.checked_add(u64_from_index(r.at))?;
+    let first_at = crate::om::checked_relocate(origin, r.at)?;
     let first = r.payload().filter(|token| token.value() != 0)?;
     let mut references = [(first, first_at); 8];
     for reference in &mut references[1..] {
-        let at = origin.checked_add(u64_from_index(r.at))?;
+        let at = crate::om::checked_relocate(origin, r.at)?;
         let token = r.payload().filter(|token| token.value() != 0)?;
         *reference = (token, at);
     }
     r.fixed(&SUFFIX)?;
-    if origin.checked_add(u64_from_index(r.at))?.checked_add(10)? != envelope.references()[11].1 {
+    if crate::om::checked_relocate(origin, r.at)?.checked_add(10)? != envelope.references()[11].1 {
         return None;
     }
     Some(references)

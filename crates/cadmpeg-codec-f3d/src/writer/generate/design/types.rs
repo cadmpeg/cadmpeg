@@ -352,7 +352,7 @@ pub(super) const SKETCH_GEOMETRY_MEMBER: TypeRow = row(
 );
 
 const SKETCH_GEOMETRY_MEMBER_GUID: &str = "37AD519C-AFB3-4CE2-9E6D-E3269FC6CDB9";
-const SKETCH_CURVE_GUID: &str = "9FF71F46-205F-484B-A2B5-A245D0D8FE33";
+const SKETCH_CURVE_GUID: &str = crate::metastream::SKETCH_CURVE_BASE_TYPE.0;
 const SKETCH_RELATION_GUID: &str = "60403D47-0C49-49B0-BDE8-1679608164A2";
 
 /// The ancestors of the records of a `Sketch` item that a design with
