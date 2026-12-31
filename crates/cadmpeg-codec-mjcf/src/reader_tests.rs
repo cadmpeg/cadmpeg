@@ -170,6 +170,8 @@ fn decodes_articulated_robot_arm_cleanly() {
         .any(|b| b.appearance == steel.id));
     assert!(!ir.model.appearance_bindings.is_empty());
 
+    assert!(decoded.report().geometry_transferred());
+
     // Verify inline mesh wedge scale (z scaled by 2 -> 200 mm).
     let wedge = ir
         .model
