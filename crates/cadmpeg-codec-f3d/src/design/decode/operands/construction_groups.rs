@@ -88,6 +88,7 @@ pub(crate) fn decode_construction_operand_groups(
     let mut record_offsets = HashMap::<&str, OnceCell<IndexedRecordOffsets>>::new();
     let mut split_metadata = HashMap::new();
     let mut stream_types = HashMap::new();
+    let mut without_first_target = std::collections::HashSet::new();
     for scope in scopes.iter_mut().filter(|scope| {
         use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind as Kind;
         let kind = scope.kind();
@@ -238,10 +239,15 @@ pub(crate) fn decode_construction_operand_groups(
             let groups = &mut out[scope_group_start..];
             assign_extrude_face_roles(scope, groups, slots.and_then(|slots| slots[6]));
             assign_slotted_extrude_face_targets(scope, groups, slots);
-            let first_target_absent = first_target_is_absent(scope, groups, slots);
-            if let Some(extrude) = scope.extrude_mut() {
-                extrude.extrude_first_target_absent = first_target_absent;
+            if first_target_is_absent(scope, groups, slots) {
+                without_first_target.insert(scope.id.clone());
             }
+        }
+    }
+    for scope in scopes.iter_mut() {
+        let absent = without_first_target.contains(&scope.id);
+        if let Some(extrude) = scope.extrude_mut() {
+            extrude.extrude_first_target_absent = absent;
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
