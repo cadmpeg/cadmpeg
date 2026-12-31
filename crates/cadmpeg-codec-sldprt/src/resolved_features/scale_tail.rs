@@ -29,7 +29,7 @@ use crate::layout::scale_tail as layout;
 use crate::records::classify;
 use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use crate::sole::sole;
-use crate::stored::{fixed_tail, ScaleCenter, ScaleFields};
+use crate::stored::{fixed_tail, ScaleFields};
 
 const SCALE_CLASS: &str = "moScale_c";
 
