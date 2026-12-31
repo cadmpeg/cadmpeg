@@ -113,7 +113,8 @@ fn read_note(
     if attribute.is_some() && text.is_none() {
         losses.push(
             CreoLossCode::PmiNoteTextUnresolved
-                .note(format!("Note {key} has an unread neutral text attribute.")),
+                .note(format!("Note {key} has an unread neutral text attribute."))
+                .with_entity(super::pmi_record(key)),
         );
     }
     let row = row.filter(|row| !row.text.trim().is_empty());
@@ -135,16 +136,24 @@ fn read_note(
         });
     }
     if row.is_some() {
-        losses.push(CreoLossCode::PmiNoteTextUnresolved.note(format!(
+        losses.push(
+            CreoLossCode::PmiNoteTextUnresolved
+                .note(format!(
             "Note {key} has conflicting attribute and Notes text; its attribute text is retained."
-        )));
+        ))
+                .with_entity(super::pmi_record(key)),
+        );
     }
     let text = text?;
     let dimensions = dimension_references(&text.content, text.cut);
     if text.cut || !text.formatted || text.content.contains('&') {
-        losses.push(CreoLossCode::PmiNoteTextUnresolved.note(format!(
+        losses.push(
+            CreoLossCode::PmiNoteTextUnresolved
+                .note(format!(
             "Note {key} has incomplete or unexpanded attribute text and no agreeing Notes row."
-        )));
+        ))
+                .with_entity(super::pmi_record(key)),
+        );
     }
     Some(Reading {
         text: Some(text.content),
@@ -295,7 +304,8 @@ pub(super) fn transfer(
         if element.annotation_type == Some(0x44) && note_slot.is_none() {
             losses.push(
                 CreoLossCode::PmiNoteOwnerUnresolved
-                    .note(format!("Note {key} has no unique Notes slot owner.")),
+                    .note(format!("Note {key} has no unique Notes slot owner."))
+                    .with_entity(super::pmi_record(&key)),
             );
         }
         let reading = match (element.annotation_type, attribute.map(|a| a.name)) {
@@ -334,15 +344,23 @@ pub(super) fn transfer(
             }
         }
         if unread {
-            losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
-                "Note {key} names a dimension that has no unique transferred slot."
-            )));
+            losses.push(
+                CreoLossCode::PmiAssociationsUnresolved
+                    .note(format!(
+                        "Note {key} names a dimension that has no unique transferred slot."
+                    ))
+                    .with_entity(super::pmi_record(&key)),
+            );
         }
         let targets = note_target(reading.leader, ir, &key, losses);
         if reading.leader != NoteLeader::Absent && targets.is_empty() {
-            losses.push(CreoLossCode::PmiNoteTargetUnresolved.note(format!(
-                "Note or symbol {key} has no resolved leader target."
-            )));
+            losses.push(
+                CreoLossCode::PmiNoteTargetUnresolved
+                    .note(format!(
+                        "Note or symbol {key} has no resolved leader target."
+                    ))
+                    .with_entity(super::pmi_record(&key)),
+            );
         }
         let mut presentation = Presentation::new(reading.text, None, semantics);
         presentation.form = Some(if element.annotation_type == Some(0x4c) {
@@ -371,7 +389,7 @@ pub(super) fn transfer(
                 cadmpeg_ir::codec_name!("creo:symbol_name"),
                 NativeOption::Text(Dimension::Literal(symbol)),
             );
-            losses.push(CreoLossCode::PmiSymbolUnresolved.note(format!("Symbol {key} retains its definition name; its definition geometry and leader are unread.")));
+            losses.push(CreoLossCode::PmiSymbolUnresolved.note(format!("Symbol {key} retains its definition name; its definition geometry and leader are unread.")).with_entity(super::pmi_record(&key)));
         }
         ctx.charge_entities(1, "Creo note or symbol")?;
         super::super::native::annotate(
@@ -385,7 +403,6 @@ pub(super) fn transfer(
         ir.model.pmi.push(annotation);
     }
     losses.extend(super::annotation_notes(
-        ir,
         CreoLossCode::PmiFirstAttributeAssumed,
         "The note or symbol uses its first text attribute by assumption",
         &repeated,

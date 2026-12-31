@@ -1,12 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unique paired entity and object selection.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{index_from_u64, unique_index};
 
 use super::entity_record::CatiaEntityRecord;
-use super::{CatiaObjectGraph, CatiaObjectRecord};
+use super::named_records::graph_catalogs;
+use super::{CatiaCatalog, CatiaNative, CatiaObjectGraph, CatiaObjectRecord};
+
+/// The entity records of each object graph, in the order of their numbers as
+/// [`pair_in_graph`] reads them.
+pub(crate) fn entities_by_graph(
+    entities: &[CatiaEntityRecord],
+) -> BTreeMap<&str, Vec<&CatiaEntityRecord>> {
+    let mut graphs = BTreeMap::<_, Vec<_>>::new();
+    for entity in entities {
+        graphs
+            .entry(entity.object_graph.as_str())
+            .or_default()
+            .push(entity);
+    }
+    for graph in graphs.values_mut() {
+        graph.sort_by_key(|entity| entity.entity_id);
+    }
+    graphs
+}
+
+/// The entity records of each object graph and the catalog that a graph names.
+pub(crate) struct GraphIndex<'a> {
+    entities: BTreeMap<&'a str, Vec<&'a CatiaEntityRecord>>,
+    catalogs: HashMap<&'a str, &'a CatiaCatalog>,
+}
+
+impl<'a> GraphIndex<'a> {
+    pub(crate) fn new(native: &'a CatiaNative) -> Self {
+        Self {
+            entities: entities_by_graph(&native.entity_records),
+            catalogs: graph_catalogs(&native.catalogs, &native.object_graphs),
+        }
+    }
+
+    pub(crate) fn entities(&self, graph: &str) -> &[&'a CatiaEntityRecord] {
+        self.entities.get(graph).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn catalog(&self, graph: &CatiaObjectGraph) -> Option<&'a CatiaCatalog> {
+        self.catalogs.get(graph.id.as_str()).copied()
+    }
+}
+
+/// Whether the entity record and the object record of the graph name each other
+/// under the number `id`.
+fn name_each_other(
+    graph: &str,
+    id: u32,
+    entity: &CatiaEntityRecord,
+    object: &CatiaObjectRecord,
+) -> bool {
+    object.id == entity.object_record
+        && object.parent == graph
+        && object.entity_id() == Some(id)
+        && object.entity_record() == Some(entity.id.as_str())
+}
 
 pub(crate) fn pair_in_graph<'a>(
     graph: &'a CatiaObjectGraph,
@@ -21,12 +77,8 @@ pub(crate) fn pair_in_graph<'a>(
         return None;
     };
     let object = graph.records.get(index_from_u64(entity.ordinal)?)?;
-    (object.id == entity.object_record
-        && object.parent == graph.id
-        && object.ordinal == entity.ordinal
-        && object.entity_id() == Some(id)
-        && object.entity_record() == Some(entity.id.as_str()))
-    .then_some((entity, object))
+    (object.ordinal == entity.ordinal && name_each_other(&graph.id, id, entity, object))
+        .then_some((entity, object))
 }
 
 pub(crate) struct PairedRecords<'e, 'o> {
@@ -73,10 +125,7 @@ impl<'e, 'o> PairedRecords<'e, 'o> {
             .get(&(graph, identity))
             .copied()
             .flatten()?;
-        (object.id == selected.id
-            && object.parent == graph
-            && object.entity_id() == Some(identity)
-            && object.entity_record() == Some(entity.id.as_str()))
-        .then_some((entity, object))
+        (object.id == selected.id && name_each_other(graph, identity, entity, object))
+            .then_some((entity, object))
     }
 }

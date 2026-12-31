@@ -47,16 +47,16 @@ const NUMBERED_POINT_ON: &[usize] = &[
 const PAIR: &[usize] = &[pair_relation_2d::FIRST, pair_relation_2d::SECOND];
 
 /// A projected curve and the operand that states it.
-struct Projected {
-    curve: PlanarCurve,
-    operand: Operand<Planar>,
-    older_tag: bool,
+pub(super) struct Projected {
+    pub(super) curve: PlanarCurve,
+    pub(super) operand: Operand<Planar>,
+    pub(super) older_tag: bool,
     /// Whether the proxy is of a reference plane, also when the plane does not
     /// resolve. The ends of its line then have no meaning.
-    plane: bool,
+    pub(super) plane: bool,
 }
 
-fn embedded(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Embedded> {
+pub(super) fn embedded(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Embedded> {
     let object = rctx
         .cluster
         .object_of_class(rctx.types, proxy, PROXY_CLASS)?;
@@ -97,7 +97,7 @@ fn plane_operand(
 
 /// The curve of the topology proxy `proxy` and the operand that states it: the
 /// reference plane it names, or a native selection with the curve as witness.
-fn resolve(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Projected> {
+pub(super) fn resolve(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Projected> {
     let Embedded {
         curve,
         older_tag,
@@ -190,7 +190,7 @@ pub(super) fn count_tag(rctx: &mut RelationCtx<'_, '_>, older_tag: bool) -> Resu
 
 /// Counts a relation that uses a projected curve in a place where that use is
 /// an assumption (§5.5).
-fn count_operand(rctx: &mut RelationCtx<'_, '_>) -> Result<(), CodecError> {
+pub(super) fn count_operand(rctx: &mut RelationCtx<'_, '_>) -> Result<(), CodecError> {
     rctx.out.assumed_projected_operands = rctx
         .out
         .assumed_projected_operands

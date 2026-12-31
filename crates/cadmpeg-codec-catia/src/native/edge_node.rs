@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Consolidated edge nodes and their vertex-identity arena join.
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -290,8 +292,9 @@ impl super::CatiaNative {
 }
 
 pub(super) fn consolidated_vertex_identities(
+    ctx: &DecodeContext<'_>,
     nodes: &[CatiaConsolidatedEdgeNode],
-) -> Vec<CatiaConsolidatedVertexIdentity> {
+) -> Result<Vec<CatiaConsolidatedVertexIdentity>, CodecError> {
     let mut identities = Vec::<CatiaConsolidatedVertexIdentity>::new();
     let mut identity_indices = HashMap::<IdentityKey, usize>::new();
     for node in nodes {
@@ -309,6 +312,7 @@ pub(super) fn consolidated_vertex_identities(
                 let id = format!("catia:consolidated:vertex-identity#{index:00}");
                 let reference_values = vec![identity];
                 let allocation_owner = node.allocation.as_ref().map(|(owner, _)| owner.to_owned());
+                ctx.charge_entities(1, "admit CATIA consolidated record")?;
                 identities.push(CatiaConsolidatedVertexIdentity {
                     id,
                     identity,
@@ -331,7 +335,7 @@ pub(super) fn consolidated_vertex_identities(
             }
         }
     }
-    identities
+    Ok(identities)
 }
 
 #[cfg(test)]

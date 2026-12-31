@@ -140,6 +140,7 @@ enum FixtureCase {
     BoundaryKeyMismatch,
     RuntimeClassMismatch,
     ActiveProjection,
+    DecreasingBounds,
 }
 
 #[derive(Clone, Copy)]
@@ -171,6 +172,11 @@ fn fixture(options: FixtureOptions) -> Vec<u8> {
     let wrong_key = matches!(case, FixtureCase::BoundaryKeyMismatch);
     let wrong_class = matches!(case, FixtureCase::RuntimeClassMismatch);
     let active_projection = matches!(case, FixtureCase::ActiveProjection);
+    let first_line = if matches!(case, FixtureCase::DecreasingBounds) {
+        [0.0, 0.0, -1.0, 0.0, 0.0, -3.0, -1.0]
+    } else {
+        [0.0, 0.0, 1.0, 0.0, 0.0, 3.0, 1.0]
+    };
     let mut parent = vec![0x3b, 0x83, 0x81];
     for id in [2, 3] {
         parent.extend(reference(id, wide));
@@ -241,7 +247,7 @@ fn fixture(options: FixtureOptions) -> Vec<u8> {
             names: ["2DLine", "Line"],
             owner: 2,
             payload: endpoints(5, 6, wide),
-            value: line_value([0.0, 0.0, 1.0, 0.0, 0.0, 3.0, 1.0], Some(1), None),
+            value: line_value(first_line, Some(1), None),
         },
         Item {
             names: ["2DLine", "Line"],
@@ -382,6 +388,27 @@ fn fill_binds_source_keys_members_endpoints_and_reversed_line_without_changing_n
             .iter()
             .any(|entity| entity.entity_id == 14));
     }
+}
+
+#[test]
+fn a_line_with_decreasing_bounds_and_negative_sense_gives_the_same_sheet() {
+    let bytes = fixture(FixtureOptions {
+        case: FixtureCase::DecreasingBounds,
+        ..FixtureOptions::default()
+    });
+    let native = CatiaNative::decode_with_record_ranges(&bytes, &[]);
+    crate::test_support::with_service_context(|ctx| {
+        let (result, _) = plans(
+            ctx,
+            View::over_retained(&bytes),
+            &native,
+            &ModelingGraphScope::Unscoped,
+            1.0e-6,
+        )
+        .expect("bounded source binding");
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].components[0].len(), 3);
+    });
 }
 
 #[test]
