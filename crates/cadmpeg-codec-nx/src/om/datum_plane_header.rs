@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::num::NonZeroU8;
 
 use super::compact::CompactIndexAtom;
@@ -289,9 +290,7 @@ fn read_datum_plane_branch<A>(
     let payload = record.payload();
     let (first, first_width) = read_first(payload.get(10..)?)?;
     let mut at = 10_usize.checked_add(first_width)?;
-    let sep_end = at.checked_add(separator.len())?;
-    (payload.get(at..sep_end) == Some(separator)).then_some(())?;
-    at = sep_end;
+    (take_at(payload, &mut at, separator.len())? == separator).then_some(())?;
     let second = PayloadIndexToken::read(payload.get(at..)?)?;
     let rest = payload.get(at.checked_add(second.raw().len())?..)?;
     rest.strip_prefix(suffix.0)?.strip_prefix(suffix.1)?;

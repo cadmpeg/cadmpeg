@@ -11,7 +11,7 @@
 //! keeps the value of the next level. With no configuration, the levels are
 //! the scope's own active arrangements.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::effective::PathResolver;
 use super::history::History;
@@ -334,10 +334,8 @@ impl CadIr {
         let configuration = configuration.into();
         let (levels, held) = self.configured_levels(scope, configuration)?;
         let design = self.design.design_scope(scope);
-        let mut records = HashMap::with_capacity(self.model.occurrences.len());
-        for record in &self.model.occurrences {
-            records.entry(&record.id).or_insert(record);
-        }
+        let records =
+            crate::queries::design::first_by(&self.model.occurrences, |r| &r.id, |_, r| r);
         let occurrences = match held {
             Some(held) => held.occurrences,
             None => self.spanned_occurrences(scope).collect(),
@@ -546,13 +544,11 @@ impl CadIr {
 
     fn scope_features(&self, scope: &ProductDefinitionId) -> BTreeMap<&FeatureId, &Feature> {
         let history = History::new(&self.design);
-        let mut features = BTreeMap::new();
-        for feature in &self.design.features {
-            if history.scope_of(&Member::Feature(feature.id.clone())) == Some(scope) {
-                features.entry(&feature.id).or_insert(feature);
-            }
-        }
-        features
+        super::design::by_id(&self.design.features, |f| f.id.as_str())
+            .into_values()
+            .filter(|feature| history.scope_of(&Member::Feature(feature.id.clone())) == Some(scope))
+            .map(|feature| (&feature.id, feature))
+            .collect()
     }
 
     fn spanned_occurrences<'a>(

@@ -17,6 +17,7 @@ use crate::design::scope::DesignScope;
 use crate::design::selection::OccurrencePath;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{Occurrence, ProductDefinition, RepresentationContent};
+use crate::queries::design::first_by;
 use crate::queries::presence::{Absence, Presence};
 use crate::transform::Transform;
 use crate::CadIr;
@@ -364,12 +365,12 @@ impl CadIr {
 
 impl<'ir, 'x> Walk<'ir, 'x> {
     fn new(ir: &'ir CadIr, resolver: &'x PathResolver<'ir>, through_absent: bool) -> Self {
-        let definitions = ir.model.product_definitions.iter();
+        let definitions = &ir.model.product_definitions;
         Self {
             ir,
             resolver,
             presence: Presence::new(ir),
-            definitions: definitions.map(|held| (&held.id, held)).collect(),
+            definitions: first_by(definitions, |held| &held.id, |_, held| held),
             entered: HashMap::new(),
             known: HashMap::new(),
             owners: Vec::new(),

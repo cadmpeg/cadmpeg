@@ -200,10 +200,8 @@ struct Poses<'a> {
 
 impl<'a> Index<'a> {
     fn new(ir: &'a CadIr) -> Self {
-        let mut occurrences = HashMap::with_capacity(ir.model.occurrences.len());
-        for record in &ir.model.occurrences {
-            occurrences.entry(&record.id).or_insert(record);
-        }
+        let occurrences =
+            crate::queries::design::first_by(&ir.model.occurrences, |r| &r.id, |_, r| r);
         let owners = crate::products::first_listing(&ir.model.product_definitions, |definition| {
             &definition.occurrences
         });
@@ -492,7 +490,7 @@ impl CadIr {
             .design
             .arrangements_in_force(reached.prototype, configuration.as_ref())?
         {
-            if !arrangements.iter().any(|held| held.replaces(arrangement)) {
+            if !crate::design::configuration::replaced(&arrangements, arrangement) {
                 arrangements.push(arrangement);
             }
         }
@@ -819,8 +817,8 @@ impl CadIr {
 pub struct DisplayQueries<'a> {
     ir: &'a CadIr,
     bindings: HashMap<&'a AppearanceTarget, Vec<&'a AppearanceBinding>, FastBuildHasher>,
-    base_colors: HashMap<&'a AppearanceId, Option<Color>, FastBuildHasher>,
-    meshes: HashMap<&'a TessellationId, &'a Tessellation, FastBuildHasher>,
+    base_colors: HashMap<&'a AppearanceId, Option<Color>>,
+    meshes: HashMap<&'a TessellationId, &'a Tessellation>,
     hidden_layers: Vec<&'a PresentationLayer>,
     current: OnceCell<DisplayIndex<'a>>,
 }
@@ -836,16 +834,16 @@ impl<'a> DisplayQueries<'a> {
                 .or_default()
                 .push(binding);
         }
-        let mut base_colors = HashMap::default();
-        for appearance in &ir.model.appearances {
-            base_colors
-                .entry(&appearance.id)
-                .or_insert(appearance.base_color);
-        }
-        let mut meshes = HashMap::default();
-        for mesh in &ir.model.tessellations {
-            meshes.entry(&mesh.id).or_insert(mesh);
-        }
+        let base_colors = crate::queries::design::first_by(
+            &ir.model.appearances,
+            |appearance| &appearance.id,
+            |_, appearance| appearance.base_color,
+        );
+        let meshes = crate::queries::design::first_by(
+            &ir.model.tessellations,
+            |mesh| &mesh.id,
+            |_, mesh| mesh,
+        );
         let hidden = hidden_layers(&ir.model.presentation_layers);
         Self {
             ir,
@@ -1502,7 +1500,7 @@ impl<'a> PathResolver<'a> {
             Err(error) => (Vec::new(), Some(error)),
         };
         for arrangement in active {
-            if !in_force.iter().any(|held| held.replaces(arrangement)) {
+            if !crate::design::configuration::replaced(&in_force, arrangement) {
                 in_force.push(arrangement);
             }
         }
@@ -1540,7 +1538,7 @@ impl<'a> PathResolver<'a> {
             for reference in chosen {
                 match self.arrangement_of(reference, scope) {
                     Some(arrangement) => {
-                        if !in_force.iter().any(|held| held.replaces(arrangement)) {
+                        if !crate::design::configuration::replaced(&in_force, arrangement) {
                             in_force.push(arrangement);
                         }
                     }
@@ -1556,7 +1554,7 @@ impl<'a> PathResolver<'a> {
         for reference in named {
             match self.arrangement_of(reference, scope) {
                 Some(arrangement) => {
-                    if !in_force.iter().any(|held| held.replaces(arrangement)) {
+                    if !crate::design::configuration::replaced(&in_force, arrangement) {
                         in_force.push(arrangement);
                     }
                 }

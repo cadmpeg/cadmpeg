@@ -13,7 +13,6 @@ use cadmpeg_ir::design::names::NameTable;
 use cadmpeg_ir::design::refs::{ConfigurationRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::relist;
 use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::queries::EditError;
@@ -357,7 +356,7 @@ fn install_terminal_fallback(
     let current = current_state(&resolved, terminal, status);
     let leaving = bodies_of_only(ir, scope);
     ir.retire_bodies(&leaving).map_err(edit_error)?;
-    install_state(ir, scope, resolved);
+    ir.install_state(scope, resolved);
     Ok(Some(current))
 }
 
@@ -424,7 +423,7 @@ fn install_stored_fallback(
         .resolved_evaluation_state(id, limits)
         .map_err(resolution_error)?;
     let current = current_state(&resolved, at, status);
-    install_state(ir, scope, resolved);
+    ir.install_state(scope, resolved);
     Ok(Some(current))
 }
 
@@ -529,18 +528,7 @@ fn install_only(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedStat
     }
     ir.geometry = Topology::default();
     ir.design.names = NameTable::default();
-    install_state(ir, scope, state);
-}
-
-fn install_state(ir: &mut CadIr, scope: &ProductDefinitionId, state: ResolvedState) {
-    let members = state.members().clone();
     ir.install_state(scope, state);
-    let members: Vec<_> = members.iter().collect();
-    relist(
-        &mut ir.model.product_definitions,
-        |definition| &mut definition.occurrences,
-        &members,
-    );
 }
 
 /// `state` as the current state of its scope.

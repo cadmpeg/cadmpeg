@@ -101,16 +101,17 @@ fn a_definition_with_a_missing_body_reports_target_unresolved() {
     use cadmpeg_ir::products::{ProductDefinition, Storage};
     use cadmpeg_ir::scalar::FiniteReal;
 
-    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-    let existing = &ir.geometry.bodies[0];
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let existing = ir.geometry.bodies[0].id.clone();
     let missing = BodyId::mint("test:geometry:body#missing").unwrap();
     let def_id = ProductDefinitionId::mint("test:model:product#part").unwrap();
     let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
-    def.bodies.push(existing.id.clone());
+    def.bodies.push(existing);
     def.bodies.push(missing);
 
+    ir.model.product_definitions.push(def);
     let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
-    let definitions_by_id = [(def_id.as_str(), &def)].into_iter().collect();
+    let ids = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     let measure = DeclaredMeasure::new(
         DeclaredMeasureId::mint("test:model:declared_measure#m1").unwrap(),
         DeclaredTarget::Definition {
@@ -120,14 +121,8 @@ fn a_definition_with_a_missing_body_reports_target_unresolved() {
             value: FiniteReal::new(1.0).unwrap(),
         },
     );
-    let err = super::resolve_member(
-        &ir,
-        &records,
-        &definitions_by_id,
-        &crate::FastMap::default(),
-        &measure,
-    )
-    .expect_err("missing body must be unresolved");
+    let err = super::resolve_member(&ir, &records, &ids, &measure)
+        .expect_err("missing body must be unresolved");
     assert_eq!(err.code, "declared.target-unresolved");
 }
 

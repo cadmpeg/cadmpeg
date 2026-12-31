@@ -166,6 +166,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
             stored: &stored,
             current: &[],
             given_up: &std::collections::BTreeSet::new(),
+            held_wrapped: &[],
         },
         &names,
         &mut Vec::new(),

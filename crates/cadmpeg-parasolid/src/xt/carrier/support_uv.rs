@@ -2025,7 +2025,7 @@ struct SupportUvAttempts<'inputs, 'd> {
 
 fn pending_intersection<'m, 'o>(
     model_index: &'m cadmpeg_ir::index::ModelIndex<'_>,
-    owners: &'o cadmpeg_ir::brep::ProceduralOwners<'_, CurveId>,
+    owners: &'o cadmpeg_ir::brep::ProceduralOwners<'_, &'o CurveId>,
     procedural_id: &ProceduralCurveId,
 ) -> Option<(
     &'o CurveId,
