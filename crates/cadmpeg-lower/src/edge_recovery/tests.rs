@@ -1047,6 +1047,7 @@ fn a_stored_pcurve_range_that_misses_the_vertices_does_not_stop_the_edge_recover
     ir.geometry.edges[0].carrier = EdgeCarrier::Free;
     ir.geometry.curves.retain(|curve| curve.id != old_curve);
     let coedge = coedges_for_first_edge(&ir)[0];
+    ir.geometry.coedges[coedge].sense = cadmpeg_ir::topology::Sense::Forward;
     attach_pcurve(&mut ir, coedge, false, 0.0);
     ir.geometry.coedges[coedge].pcurves[0].parameter_range = None;
     ir.geometry.pcurves.last_mut().unwrap().metadata = PcurveMetadata::General {
