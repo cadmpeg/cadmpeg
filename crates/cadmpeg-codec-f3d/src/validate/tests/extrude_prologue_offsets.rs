@@ -139,6 +139,9 @@ fn early_scope(
     let mut scope = plain_one_sided_scope(28);
     scope
         .try_edit(|draft| {
+            let frame = reference_count_offset + 200;
+            draft.frame_length = frame;
+            draft.paired_byte_offset = frame;
             draft.reference_count_offset = reference_count_offset;
             draft.reference_members = ReferenceRun::from_columns(
                 vec![11, 22, 33],
