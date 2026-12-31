@@ -410,34 +410,12 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
 const VERTEX_HOP_SEPARATOR: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 const VERTEX_TRAILER_WORD_MAX: u32 = 3;
-/// The trailer word that is read only where the version and u32 `0` follow the trailer.
-const VERTEX_TRAILER_VERSIONED_WORD: u32 = 4;
 
 /// Whether a vertex reference's 8-byte trailer starts at `at`: eight zero
-/// bytes, or u32 `1` to `3` and u32 `0`, or u32 `4` and u32 `0` before the
-/// version and u32 `0`.
+/// bytes, or u32 `1` to `3` and u32 `0`.
 fn vertex_trailer_at(r: &Reader<'_>, at: usize) -> bool {
-    let versioned = || {
-        at.checked_add(8)
-            .is_some_and(|version| super::feature::isver(r, version))
-            && at.checked_add(12).is_some_and(|zero| r.zeros(zero, 4))
-    };
-    r.pu32(at).is_ok_and(|word| {
-        word <= VERTEX_TRAILER_WORD_MAX || (word == VERTEX_TRAILER_VERSIONED_WORD && versioned())
-    }) && at.checked_add(4).is_some_and(|p| r.zeros(p, 4))
-}
-
-/// The hop count of the edge reference whose header stands directly before the open vertex
-/// reference.
-fn enclosing_edge_hops(r: &Reader<'_>) -> Option<u32> {
-    let [.., (parent, _), (_, start)] = r.open.as_slice() else {
-        return None;
-    };
-    let head = start.checked_sub(VERTEX_HEADER)?;
-    if &**parent != "moEdgeRef_c" || !marker_at(r, head) {
-        return None;
-    }
-    r.pu32(head.checked_add(header::HOP_COUNT)?).ok()
+    r.pu32(at).is_ok_and(|word| word <= VERTEX_TRAILER_WORD_MAX)
+        && at.checked_add(4).is_some_and(|p| r.zeros(p, 4))
 }
 
 pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
@@ -454,7 +432,6 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         r.ptr(None)?;
     }
     let mut own_hops = None;
-    let mut further = 0_u32;
     loop {
         let skip = if r.eq(r.p, &VERTEX_HOP_SEPARATOR)
             && r.p
@@ -477,20 +454,6 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         own_hops.get_or_insert_with(|| r.snapshot());
         while hop_at(r, r.p) {
             r.ptr(None)?;
-            further = further
-                .checked_add(1)
-                .ok_or_else(|| bad("vertex ref hop count overflow"))?;
-        }
-    }
-    if before_named_string(r)
-        && r.zeros(r.p, REF_TRAILER_BEFORE_10000)
-        && enclosing_edge_hops(r) == Some(further)
-    {
-        if let Some(end) = own_hops {
-            // The further hops and the four zero bytes after them are those of the edge that
-            // holds this vertex.
-            r.restore(end);
-            return Ok(V::from(cnt));
         }
     }
     if r.eq(r.p, &LAST_HOP_SEPARATOR)
